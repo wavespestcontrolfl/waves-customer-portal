@@ -849,6 +849,29 @@ async function withContextOrder(result, { search, offset, pageCustomerId, keepSo
   return { ...result, customers: order, note: keepSort ? EXACT_KEPT_ORDER_NOTE : EXACT_ORDER_NOTE };
 }
 
+// A visit is for a service by its own name or by an add-on line's: mosquito can ride on the pest visits. Two bindings, the
+// same pattern twice. `line` narrows which add-on lines count.
+const visitIsFor = (table, visitId, line = '') => `(${table}.service_type ~* ? OR EXISTS (SELECT 1 FROM scheduled_service_addons
+  WHERE scheduled_service_addons.scheduled_service_id = ${table}.${visitId} AND scheduled_service_addons.service_name ~* ? ${line}))`;
+const LAST_VISIT_SQL = `(SELECT MAX(service_date) FROM service_records
+  WHERE service_records.customer_id = customers.id AND ${visitIsFor('service_records', 'scheduled_service_id')})`;
+
+// The add-on line that carries the service, when the customer's open recurring visits for it all have another name.
+const addonLineSql = (planLine, terminalSql) => `(SELECT row_to_json(line) FROM (SELECT COALESCE(scheduled_service_addons.recurring_pattern, scheduled_services.recurring_pattern) AS pattern,
+  CASE WHEN scheduled_service_addons.recurring_pattern IS NULL THEN scheduled_services.recurring_interval_days ELSE scheduled_service_addons.recurring_interval_days END AS interval_days
+ FROM scheduled_services JOIN scheduled_service_addons ON scheduled_service_addons.scheduled_service_id = scheduled_services.id
+ WHERE scheduled_services.customer_id = customers.id AND scheduled_services.is_recurring = true AND scheduled_service_addons.service_name ~* ? ${planLine}
+  AND NOT EXISTS (SELECT 1 FROM scheduled_services own WHERE own.customer_id = customers.id AND own.is_recurring = true AND own.service_type ~* ? AND own.status NOT IN (${terminalSql}))
+ ORDER BY (scheduled_services.status IN (${terminalSql})), scheduled_services.scheduled_date DESC LIMIT 1) line)`;
+
+// Days between two visits for a service that is only an add-on line: the line's own cadence or the visit's it rides on, and
+// never less than the category's.
+function addonIntervalDays(line, categoryDays) {
+  if (!line) return categoryDays;
+  const { intervalDaysForPattern } = require('../recurring-appointment-seeder');
+  return Math.max(categoryDays, intervalDaysForPattern(line.pattern, line.interval_days) || 0);
+}
+
 async function findOverdueCustomers(input) {
   const { service_category, overdue_days = 0, limit: rawLimit } = input;
   const limit = Math.min(rawLimit || 50, 200);
@@ -927,6 +950,7 @@ async function findOverdueCustomers(input) {
     : [service_category];
 
   const results = [];
+  const planLine = `AND ${require('../service-library').ADDON_LINE_IS_PLAN_SQL}`;
 
   for (const cat of categories) {
     const baseFreq = frequencies[cat] || 90;
@@ -939,12 +963,13 @@ async function findOverdueCustomers(input) {
     const prefilterDays = cat === 'tree_shrub' ? intervalDaysForPattern('daily') : baseFreq;
     const cutoffEt = etDateString(addETDays(new Date(), -(prefilterDays + overdue_days)));
 
-    let customersQuery = db('customers')
+    const named = [patterns[cat], patterns[cat]];
+    const customersQuery = db('customers')
       .select(
         'customers.id', 'customers.first_name', 'customers.last_name',
         'customers.phone', 'customers.city', 'customers.waveguard_tier',
         'customers.monthly_rate', 'customers.active',
-        db.raw("(SELECT MAX(service_date) FROM service_records WHERE service_records.customer_id = customers.id AND service_type ~* ?) as last_service_date", [patterns[cat]]),
+        db.raw(`${LAST_VISIT_SQL} as last_service_date`, named),
         db.raw("(SELECT service_type FROM service_records WHERE service_records.customer_id = customers.id AND service_type ~* ? ORDER BY service_date DESC LIMIT 1) as last_service_type", [patterns[cat]]),
         // The plan row is matched to its catalog row by id, key snapshot or
         // label (service-library's holder identity predicates — an ID-less
@@ -991,22 +1016,19 @@ async function findOverdueCustomers(input) {
         db.raw(`(SELECT service_type FROM scheduled_services WHERE scheduled_services.customer_id = customers.id AND service_type ~* ? AND is_recurring = true AND status NOT IN (${terminalSql}) ORDER BY scheduled_date ASC LIMIT 1) as active_plan_service_type`, [patterns[cat], ...PLAN_TERMINAL_STATUSES]),
         // On a plan for this service: an open recurring visit, or a series that ran out without a cancel (nothing booked
         // next, so the most overdue of all). A one-time buyer has neither.
-        db.raw(`(SELECT status NOT IN ('cancelled', 'canceled') FROM scheduled_services WHERE scheduled_services.customer_id = customers.id AND service_type ~* ? AND is_recurring = true ORDER BY (status IN (${terminalSql})), scheduled_date DESC LIMIT 1) as on_plan`, [patterns[cat], ...PLAN_TERMINAL_STATUSES]),
-        db.raw("(SELECT MIN(scheduled_date) FROM scheduled_services WHERE scheduled_services.customer_id = customers.id AND scheduled_date >= CURRENT_DATE AND status NOT IN ('cancelled','completed') AND service_type ~* ?) as next_scheduled", [patterns[cat]]),
+        db.raw(`(SELECT status NOT IN ('cancelled', 'canceled') FROM scheduled_services WHERE scheduled_services.customer_id = customers.id AND ${visitIsFor('scheduled_services', 'id', planLine)} AND is_recurring = true ORDER BY (status IN (${terminalSql})), scheduled_date DESC LIMIT 1) as on_plan`, [...named, ...PLAN_TERMINAL_STATUSES]),
+        db.raw(`${addonLineSql(planLine, terminalSql)} as addon_line`, [...named, ...PLAN_TERMINAL_STATUSES, ...PLAN_TERMINAL_STATUSES]),
+        db.raw(`(SELECT MIN(scheduled_date) FROM scheduled_services WHERE scheduled_services.customer_id = customers.id AND scheduled_date >= CURRENT_DATE AND status NOT IN ('cancelled','completed') AND ${visitIsFor('scheduled_services', 'id')}) as next_scheduled`, named),
       )
       .modify(whereLiveCustomer).modify(whereNotInternalTestCustomer, 'customers.id')
-      .whereExists(function () {
-        this.select('*').from('service_records')
-          .whereRaw('service_records.customer_id = customers.id')
-          .whereRaw('service_type ~* ?', [patterns[cat]]);
-      })
       // A WHERE, not a HAVING: the query has no GROUP BY, and Postgres
       // rejects HAVING over plain columns ("customers.id must appear in the
       // GROUP BY clause"), which failed this tool for every category.
-      .whereRaw("(SELECT MAX(service_date) FROM service_records WHERE service_records.customer_id = customers.id AND service_type ~* ?) <= ?", [patterns[cat], cutoffEt])
+      // Never seen for this service is no date, so no row.
+      .whereRaw(`${LAST_VISIT_SQL} <= ?`, [...named, cutoffEt])
       // customers.id breaks last-service-date ties so the paged read below
       // sees each row exactly once (codex r21 on #4786).
-      .orderByRaw("(SELECT MAX(service_date) FROM service_records WHERE service_records.customer_id = customers.id AND service_type ~* ?) ASC, customers.id ASC", [patterns[cat]]);
+      .orderByRaw(`${LAST_VISIT_SQL} ASC, customers.id ASC`, named);
     // The prefilter admits customers who are not on a plan, and T&S ones not
     // yet due, oldest first — ANY SQL cap would let them crowd out a truly
     // overdue one (codex r11/r19 on #4786). Page through every prefiltered
@@ -1037,7 +1059,7 @@ async function findOverdueCustomers(input) {
         ? (activePlan?.recurring_pattern === 'seasonal_feb_oct'
           ? seasonalFebOctGapDays(c.last_service_date, activePlan)
           : treeShrubIntervalDays(c.active_plan_service_type || c.last_service_type, activePlan))
-        : baseFreq;
+        : addonIntervalDays(c.addon_line, baseFreq);
       if (daysSince < freq + overdue_days) continue;
 
       results.push({

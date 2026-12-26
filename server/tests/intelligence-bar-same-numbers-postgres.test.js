@@ -167,6 +167,26 @@ postgres('Waves AI answers against migrated PostgreSQL', () => {
     expect((await ask('dashboard', 'get_today_briefing')).overdue_pest_customers).toBe(2);
   });
 
+  test('a service carried as an add-on line is a plan for it, seen when the visit was, at the pace of the line', async () => {
+    const mosquito = async (line = {}) => {
+      const id = await customer();
+      const seen = async (date) => {
+        const visitId = await visit(id, { is_recurring: true, recurring_pattern: 'quarterly', scheduled_date: date, status: 'completed' });
+        await trx('scheduled_service_addons').insert({ scheduled_service_id: visitId, service_name: 'Mosquito Treatment', ...line });
+        await record(id, date, { scheduled_service_id: visitId });
+      };
+      return { id, seen };
+    };
+    const [late, current, once] = [await mosquito(), await mosquito(), await mosquito({ recurring_pattern: 'one_time' })];
+    await late.seen('2002-11-01');
+    await current.seen('2002-11-01');
+    await current.seen('2003-01-20'); // 50 days ago: past the 21 of a mosquito plan, inside the quarter it rides on
+    await once.seen('2002-11-01');
+    const { overdue_customers: overdue, total_found: found } = await ask('base', 'find_overdue_customers', { service_category: 'mosquito' });
+    expect([found, overdue[0].id, overdue[0].last_service_date && overdue[0].expected_frequency_days]).toEqual([1, late.id, expect.any(Number)]);
+    expect(overdue[0].expected_frequency_days).toBeGreaterThan(80);
+  });
+
   test('query_revenue counts billed invoices by Eastern day, last day included, for every grouping', async () => {
     const id = await customer();
     await invoice(id, { total: 100, credit_applied: 20, service_type: 'Pest Control', created_at: new Date('2003-02-01T06:00:00Z') });
