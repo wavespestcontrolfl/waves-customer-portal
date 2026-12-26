@@ -199,7 +199,7 @@ struct Receipt {
     let amountCents: Int
     let currency: String
     let customerName: String?
-    let card: String?        // "Visa •••• 4242 · Credit"
+    let card: String?        // "Visa credit card ending 4242"
     // The amount screen's invoice lines, and the amount due before any card
     // surcharge, so the Paid screen can list the same rows.
     var invoiceNumber: String? = nil

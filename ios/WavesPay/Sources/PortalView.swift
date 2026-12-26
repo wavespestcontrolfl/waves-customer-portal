@@ -672,12 +672,20 @@ final class PortalCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
 
     private func showOffline(on webView: WKWebView) {
         guard offlineView == nil else { return }
+        let logo = UIImageView(image: UIImage(named: "WavesLogo"))
+        logo.contentMode = .scaleAspectFit
         let label = UILabel()
-        label.text = "Can't reach the Waves portal. Check your signal, then tap Retry."
-        label.numberOfLines = 0
+        label.text = "Can't reach Waves"
+        label.font = .systemFont(ofSize: 20, weight: .bold)
         label.textAlignment = .center
-        label.textColor = .secondaryLabel
-        let retry = UIButton(type: .system, primaryAction: UIAction(title: "Retry") { [weak self, weak webView] _ in
+        label.textColor = .staffInk
+        var config = UIButton.Configuration.filled()
+        config.title = "Try again"
+        config.baseBackgroundColor = .staffGold
+        config.baseForegroundColor = UIColor(Brand.ink)
+        config.cornerStyle = .fixed
+        config.background.cornerRadius = 14
+        let retry = UIButton(configuration: config, primaryAction: UIAction { [weak self, weak webView] _ in
             guard let self, let webView else { return }
             self.offlineView?.removeFromSuperview()
             self.offlineView = nil
@@ -687,10 +695,9 @@ final class PortalCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
                 webView.reload()
             }
         })
-        retry.titleLabel?.font = .preferredFont(forTextStyle: .headline)
-        let stack = UIStackView(arrangedSubviews: [label, retry])
+        let stack = UIStackView(arrangedSubviews: [logo, label, retry])
         stack.axis = .vertical
-        stack.spacing = 16
+        stack.spacing = 20
         stack.translatesAutoresizingMaskIntoConstraints = false
         let overlay = UIView()
         overlay.backgroundColor = .systemBackground
@@ -702,6 +709,8 @@ final class PortalCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
             overlay.bottomAnchor.constraint(equalTo: webView.bottomAnchor),
             overlay.leadingAnchor.constraint(equalTo: webView.leadingAnchor),
             overlay.trailingAnchor.constraint(equalTo: webView.trailingAnchor),
+            logo.heightAnchor.constraint(equalToConstant: 96),
+            retry.heightAnchor.constraint(greaterThanOrEqualToConstant: 48),
             stack.centerYAnchor.constraint(equalTo: overlay.centerYAnchor),
             stack.leadingAnchor.constraint(equalTo: overlay.leadingAnchor, constant: 32),
             stack.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -32),
