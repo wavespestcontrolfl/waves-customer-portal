@@ -33,8 +33,8 @@ const LABEL_RATE_STEPS = {
   'Blindside Herbicide': between(0.115, 0.23).map((step, i) => (i ? { ...step, note: 'This is the last Blindside this year.' } : step)),
   // Gravex 20 EW (EPA 91234-283), home lawns: 1.2 fl oz only, in about 1 gal per 1,000 sq ft for leaf diseases. One rate, no slider.
   'Gravex 20 EW': [{ label: 'Low', ratePer1000: 1.2, galPer1000: 1 }],
-  // Dispatch Sprayable: 0.735 fl oz, its rate for the longest gap (4 weeks). Waves is never back sooner than 6 (owner 2026-12-26).
-  'Dispatch Sprayable Wetting Agent': [{ label: 'High', ratePer1000: 0.735 }],
+  // Dispatch Sprayable: 16, 24 or 32 fl oz an acre (owner 2026-12-26). Medium is the program's own 0.55 fl oz, where the slider starts.
+  'Dispatch Sprayable Wetting Agent': [{ label: 'Low', ratePer1000: 0.367 }, { label: 'Medium', ratePer1000: 0.55 }, { label: 'High', ratePer1000: 0.735 }],
 };
 // Headway (EPA 100-1216): a backpack mix may hold 0.615 fl oz a gallon at most, and the label's own spot mix is 1.5 fl oz in 2.5 gal or
 // 3 fl oz in 5 gal per 1,000 sq ft. So the tank is always the same strength, and a higher rate covers less lawn. Take-all is 3 fl oz only.
