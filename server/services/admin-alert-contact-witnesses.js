@@ -548,8 +548,9 @@ async function attachEmailReplies(conn, idents, bundles) {
 // Map(item id -> time). Items: { id, customerId, email (a lead's own address, used only with no customerId), anchor }.
 // A Gmail SENT row counts when a recipient is the item's address and emailCustomerLink names the same customer; for a
 // lead with no customer, when it names no customer at all. A reply the lead agent sent by itself is not a person's.
+// `emailIds` is filled with the id of the email behind each time.
 // Bounded: only rows after the earliest anchor whose To/Cc/Bcc text holds one of the addresses are read.
-async function personEmailsAfter(conn, items) {
+async function personEmailsAfter(conn, items, emailIds = new Map()) {
   const found = new Map();
   const customerIds = unique(items.map((i) => i.customerId));
   const people = customerIds.length ? await conn('customers').whereIn('id', customerIds).whereNull('deleted_at').whereNotNull('email')
@@ -572,7 +573,11 @@ async function personEmailsAfter(conn, items) {
     if (!named.length) continue;
     const link = await emailCustomerLink(conn, row);
     const reaches = (o) => (o.customerId ? String(link.customerId) === o.customerId : link.namesNoCustomer);
-    for (const owner of named.filter(reaches)) found.set(owner.id, later(found.get(owner.id), at));
+    for (const owner of named.filter(reaches)) {
+      const newest = later(found.get(owner.id), at);
+      if (newest === at) emailIds.set(owner.id, row.id);
+      found.set(owner.id, newest);
+    }
   }
   return found;
 }

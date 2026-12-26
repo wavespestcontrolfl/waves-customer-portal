@@ -37,6 +37,7 @@
 
 const crypto = require('crypto');
 const logger = require('./logger');
+const { contactKeepingCallback, lapsedContactCloses, CONTACT_BASES } = require('./callback-contact-proof');
 const MODELS = require('../config/models');
 const { anthropicMaxTokens } = require('./llm/anthropic-wire');
 const { levenshtein } = require('./intelligence-bar/name-match');
@@ -1854,8 +1855,9 @@ async function slotBookingProof(conn, slot, { customerId, propertyId }, after) {
 // callback by a call placed TO the caller, a service report by the report.
 // A visit booked says nothing about any of those: it keeps only a
 // schedule_visit promise. And the customer reaching us is never Waves
-// keeping its word: a visit booked on the customer's own chase call, or the
-// customer phoning in, closes nothing that Waves promised to send or do. A
+// keeping its word on anything it promised to send or do. The one exception is
+// a callback, also kept by the customer calling in and talking with a person,
+// or by a person's email (owner 2026-12-26, callback-contact-proof.js). A
 // callback's own direct proof, a staff call back or a person's text, reads
 // the texting lane's provenance and delivery rules (staff-contact.js). Every
 // lookup takes the same context — the call, the
@@ -3048,7 +3050,7 @@ async function resolveCallback(ctx) {
   const { conn, commitment, after, phone, customerId, evidence } = ctx;
   // A call with no usable contact phone (blocked caller ID) has no
   // phone-based direct proof to look for, but a customer linked to it can
-  // still keep the promise by phoning in (the association lookups below are
+  // still keep the promise by email (that lookup is
   // customer-scoped): skip only the phone-based lookups.
   // Each attempt is judged under the policy it was placed under. An
   // attempt under the CARD policy — the card's commitment link, or the
@@ -3098,15 +3100,16 @@ async function resolveCallback(ctx) {
   const outbound = phone ? await returnedOutboundCall(conn, { ...evidence, until: null }) : null;
   if (outbound) return { kind: "outbound_call", record_type: "call_log", record_id: outbound.id, matched_at: outbound.at, strength: "direct", basis: "callback_returned_connected_outbound_call" };
   const cardAttempt = await conn('call_log').whereRaw(policyLink, policyBindings).first('id');
-  if (cardAttempt) return null;
-  const text = phone ? await humanTextTo(conn, { ...evidence, until: null }) : null;
+  const text = phone && !cardAttempt ? await humanTextTo(conn, { ...evidence, until: null }) : null;
   // No local catch: a failed lookup must reach refreshFulfillment's
   // `failed` accounting so the watchdog leaves this call out of the bell.
   if (text) return { kind: "sms_sent", record_type: "sms_log", record_id: text.id, matched_at: text.at, strength: "direct", basis: "callback_returned_by_human_text" };
-  // Nothing else keeps a callback: not a visit booked or an estimate sent, and
-  // never the customer phoning in (owner audit 2026-10-05: the customer
-  // chasing Waves is not Waves calling them back). Only a call or text Waves
-  // placed to the caller, above, or the customer's own human-confirmed card.
+  // They called in and talked with a person, or a person emailed them (owner
+  // 2026-12-26). A card attempt that did not reach them takes neither away.
+  const contact = await contactKeepingCallback(conn, evidence, phoneWhere);
+  if (contact || cardAttempt) return contact;
+  // Nothing else keeps a callback: not a visit booked, an estimate sent, or a
+  // call in that no person answered.
   return associationProof(ctx, []);
 }
 
@@ -3457,6 +3460,8 @@ async function judgeOpenRow(conn, commitment, call) {
 // closed it (`closed_at`): fixed for as long as the row stays closed, unlike
 // updated_at, which a reprocess of the call rewrites on every untouched row.
 const CLOSED_BY_EVIDENCE = "promise_evidence";
+// Direct proofs found through the call's customer: written only while the call still has that customer.
+const CUSTOMER_BOUND_BASES = new Set([SLOT_BOOKING_BASIS, ...CONTACT_BASES]);
 const storedProof = (proof, customerId, closedAt = new Date().toISOString()) => (proof.strength === "direct" ? proof
   : { ...proof, closed_by: CLOSED_BY_EVIDENCE, judged_customer_id: customerId || null, closed_at: closedAt });
 // A close a MODEL judged (call-commitment-contact-check.js, PROMISE_CONTACT_CHECK):
@@ -3511,7 +3516,7 @@ async function refreshFulfillment(conn, callLogId, call = null) {
   // reprocessed to spam is a solicitor, not the office keeping its word, and
   // the resolvers refuse it (settledNonSpamCallback) or read it as callback_spam.
   const keptOnCall = await conn("call_commitments").where({ call_log_id: callLogId, status: "fulfilled" }).whereRaw(...refreshableVerdictSql())
-    .whereRaw("fulfillment ->> 'record_type' = 'call_log' AND fulfillment ->> 'kind' = 'outbound_call' AND fulfillment ->> 'strength' = 'direct'")
+    .whereRaw("((fulfillment ->> 'record_type' = 'call_log' AND fulfillment ->> 'kind' = 'outbound_call') OR fulfillment ->> 'basis' = ANY(?)) AND fulfillment ->> 'strength' = 'direct'", [CONTACT_BASES])
     .whereNotIn("id", kept.map((k) => k.id));
   let fulfilled = 0;
   let hinted = 0;
@@ -3563,7 +3568,7 @@ async function refreshFulfillment(conn, callLogId, call = null) {
         // either waits for this write (and the refresh after it re-judges
         // the row) or has already moved the call (and nothing is written).
         .modify((q) => {
-          if (proof.strength === "direct" && proof.basis !== SLOT_BOOKING_BASIS) return;
+          if (proof.strength === "direct" && !CUSTOMER_BOUND_BASES.has(proof.basis)) return;
           q.whereExists(function callStillHasThatCustomer() {
             this.select(t.raw("1")).from("call_log").where({ id: callLogId, customer_id: row.customer_id }).forShare();
           });
@@ -3690,7 +3695,7 @@ async function rejudgeAutoClosed(conn, kept, row, callLogId) {
       const left = keeps.kind === CUSTOMER_LEFT || keeps.kind === CALLBACK_SPAM;
       const settle = (t) => unchanged(t("call_commitments"))
         .modify((q) => {
-          if (keeps.strength === "direct" && keeps.basis !== SLOT_BOOKING_BASIS) return;
+          if (keeps.strength === "direct" && !CUSTOMER_BOUND_BASES.has(keeps.basis)) return;
           q.whereExists(function callStillHasThatCustomer() {
             this.select(t.raw("1")).from("call_log").where({ id: callLogId, customer_id: row.customer_id }).forShare();
           });
@@ -3791,6 +3796,8 @@ const cardLegSql = (t) => `(${t}.v2_extraction_status = 'valid'
 
 async function listLapsedEvidenceClosedCallIds(conn) {
   const ids = promiseEvidenceCloseLive() ? await listLapsedAssociationCloses(conn) : [];
+  const since = new Date(Date.now() - LAPSE_SCAN_DAYS * 24 * 60 * 60 * 1000);
+  for (const id of await lapsedContactCloses(conn, since)) if (!ids.includes(id)) ids.push(id);
   // A promise kept on a DIRECT outbound-call proof (resolveCallback's, no
   // closed_by marker) whose call is no longer a settled non-spam call: it was
   // reprocessed to spam, or is back in a pass that may yet say so. Listed so
