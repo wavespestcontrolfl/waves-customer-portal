@@ -508,8 +508,7 @@ export default function ProjectReportViewPage() {
     }}>
       {/* ---------- liquid glass ----------
           useGlassSurface sets html[data-glass-theme]; every rule below is
-          scoped under it. Card material comes from glass-theme.css —
-          this block clears the page wash and adds the print reset. */}
+          scoped under it. glass-theme.css has the card material; this block clears the page wash and adds the print reset. */}
       <style>{`
         html[data-glass-theme] .project-report-page { background: transparent !important; }
         /* the glass ::before/::after specular layers position against the card */
