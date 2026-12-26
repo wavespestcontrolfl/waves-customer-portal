@@ -51,7 +51,7 @@ test('gallonsOf takes more than 0 and up to 40', () => {
 test('the result line, as the owner approved it', () => {
   const rows = [celsius(2), certainty, surfactant(2)].map((row) => ({ ...row, sprayedGallons: 3 }))
     .map((row) => ({ ...row, totalAmount: gallonsDose(row).amount, amountUnit: gallonsDose(row).unit }));
-  expect(resultLine(rows)).toBe('3 gal = 3.6 g Celsius, 1.2 g Certainty, 0.96 fl oz surfactant.');
+  expect(resultLine(rows)).toBe('3.6 g Celsius · 1.2 g Certainty · 0.96 fl oz surfactant');
   expect(resultLine(rows.map((row) => ({ ...row, sprayedGallons: '' })))).toBe('');
 });
 

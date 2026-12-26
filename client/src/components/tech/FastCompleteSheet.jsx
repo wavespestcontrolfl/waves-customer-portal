@@ -1010,7 +1010,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
   const followVisitMethod = useCallback((visitMethod) => {
     setRows((prev) => prev.map((row) => {
       if (!followsVisitMethod(row)) return row;
-      const kept = row.rateAutoSized ? row : { ...row, rateInput: null, rateUnitOverride: null };
+      const kept = row.rateAutoSized || row.amountTyped ? row : { ...row, rateInput: null, rateUnitOverride: null };
       return sizedForMethod(kept, ctx, rowMethod(kept, visitMethod));
     }));
   }, [ctx]);

@@ -76,6 +76,7 @@ export function gallonsPatch(row, each, patch) {
   return {
     gallonsOther: !!row.gallonsOther,
     ...patch,
+    amountTyped: false,
     mixRate: String(each.amount),
     totalAmount: amount ? String(amount) : '',
     amountUnit: unit,
