@@ -107,7 +107,7 @@ describe('handleEstimateView — SSR viewability gate', () => {
     const { res, next } = await runView(row, API_MOUNT);
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(404);
-    expect(res.body).toContain('Estimate not found');
+    expect(res.body).toContain('We can’t find that estimate');
     expect(res.body).not.toContain(PII.customer_name);
     expect(res.body).not.toContain(PII.customer_email);
     expect(res.body).not.toContain(PII.customer_phone);
@@ -316,7 +316,7 @@ describe('handleEstimateView — SSR viewability gate', () => {
     await handleEstimateView(req, res, next);
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(404);
-    expect(res.body).toContain('Estimate not found');
+    expect(res.body).toContain('We can’t find that estimate');
   });
   test.each(['sent', 'viewed', 'expired'])('an expired %s legacy group anchor opens React navigation on both mounts', async (status) => {
     const row = { status, token: 'groupanchorvalidtoken', expires_at: PAST, use_v2_view: false,
