@@ -234,9 +234,9 @@ The trust boundary is unconditional (`GATE_IB_UI_CONFIRM` is retired and ignored
 
 ## Adding a new tool / tool module
 
-Template + 6-line route-wiring checklist:
+Template + 5-line route-wiring checklist:
 `server/services/intelligence-bar/README.md`. Tool modules export `TOOLS` +
-`executeTool`; wire 6 lines into the route file. Don't invent a new
+`executeTool`; wire 5 lines into the route file. Don't invent a new
 architecture.
 
 Every tool must pass the contract gate (`npm run test:contracts`, runs in

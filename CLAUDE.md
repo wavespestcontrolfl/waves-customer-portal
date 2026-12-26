@@ -46,7 +46,7 @@ Three interfaces:
 4. **Match the file's existing style.** Never mix `D` palette with `components/ui` primitives in one file (`check:domain-rules`).
 5. **Don't delete, rename, or move existing files** unless instructed (for superseded whole-file deletions, follow rule 19).
 6. **Test your SQL.** Intelligence Bar tools run Knex against PostgreSQL; wrap uncertain tables/columns in try/catch.
-7. **Keep the Intelligence Bar pattern.** Export `TOOLS` + `executeTool` and wire 6 lines into the route (`server/services/intelligence-bar/README.md`).
+7. **Keep the Intelligence Bar pattern.** Export `TOOLS` + `executeTool` and wire 5 lines into the route (`server/services/intelligence-bar/README.md`).
 8. **Stripe only — Square is retired.** Never reference Square in new code (`check:domain-rules`).
 9. **Native infra only.** Never reference Zapier, Make, Elementor, NitroPack, or RankMath in new code (`check:domain-rules`).
 10. **Plan first for non-trivial work.** Present a plan and get sign-off before coding; an approved plan needs no re-approval unless scope/risk/effect shifts. For authorized shipping tasks, own review follow-through, clean merges (`waves-ship` §§4–5), and explicit stop conditions.

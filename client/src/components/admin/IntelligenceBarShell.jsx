@@ -4,7 +4,7 @@
  * client/src/components/admin/IntelligenceBarShell.jsx
  *
  * Single source of truth for: the ask box (its plus, mic and send buttons are the
- * Ask Waves ones, AskBarTools), quick-action chips, loading skeleton, markdown
+ * Ask Waves ones, AskBarTools), loading skeleton, markdown
  * response render, Clear, recents. The answer grows with the page: it has no
  * scroll area of its own.
  * State/API/keyboard lives in `useIntelligenceBar` hook — this file is chrome.
@@ -12,7 +12,6 @@
  * Props:
  *   context              — IB context string, forwarded to the hook
  *   buildPageData        — fn → pageData (called per-submit)
- *   fallbackActions      — quick-actions fallback if API fails
  *   onAfterSubmit        — (responseData) =>void, runs on every success
  *   placeholder          — main input placeholder
  *   followupPlaceholder  — placeholder while an answer is on screen
@@ -20,12 +19,10 @@
  *   loadingLabel         — loading indicator text (default 'analyzing…')
  *   headerSlot           — ReactNode | (state) =>ReactNode — right of input
  *   responseSlot         — (structuredData) =>ReactNode, rendered under response
- *   promotions           — {actionId: {reason}} — surfaces chips as suggested
  *   skeletonBars         — widths array for loading skeleton bars
  *   bodyClassName        — extra classes on outer container
  *
- * Recents + favorites (Pinned) are persisted in localStorage per context by
- * the hook; Pinned prompts per staff account (utils/ibStorage).
+ * Recents are persisted in localStorage per context by the hook (utils/ibStorage).
  */
 
 import { useRef } from "react";
@@ -112,41 +109,12 @@ export function renderMarkdown(text) {
   return elements;
 }
 
-export function QuickChip({ label, onClick, title, promoted = false }) {
-  return (
-    <Button variant="primary" density="comfortable"
-      onClick={onClick}
-      title={title}
-      aria-label={title ? `${label} — ${title}` : label}
-      className="shrink-0 whitespace-nowrap"
-    >
-      {promoted && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />}
-      {label}
-    </Button>
-  );
-}
-
-function groupActions(actions) {
-  const groups = [];
-  const seen = new Map();
-  for (const a of actions) {
-    const key = a.group || null;
-    if (!seen.has(key)) {
-      seen.set(key, groups.length);
-      groups.push({ group: key, items: [] });
-    }
-    groups[seen.get(key)].items.push(a);
-  }
-  return groups;
-}
-
 const COMPOSER_MAX_HEIGHT = 148;
 const PROMPT_TAKES_WORDS = () => true;
 
 export default function IntelligenceBarShell({
   context,
   buildPageData,
-  fallbackActions,
   onAfterSubmit,
   placeholder = "Questions? Ask Waves AI…",
   followupPlaceholder = "Follow up…",
@@ -156,7 +124,6 @@ export default function IntelligenceBarShell({
   responseSlot = null,
   skeletonBars = [92, 75, 88, 60],
   bodyClassName = "",
-  promotions = null,
 }) {
   const {
     prompt,
@@ -174,12 +141,9 @@ export default function IntelligenceBarShell({
     refreshTask,
     onActionResolved,
     conversationHistory,
-    quickActions,
     expanded,
     setExpanded,
     recentPrompts,
-    favorites,
-    toggleFavorite,
     attachments,
     attachmentsLoading,
     addAttachments,
@@ -190,7 +154,6 @@ export default function IntelligenceBarShell({
   } = useIntelligenceBar({
     context,
     buildPageData,
-    fallbackActions,
     onAfterSubmit,
   });
 
@@ -288,117 +251,24 @@ export default function IntelligenceBarShell({
           ))}
         </div>
       )}
-      {/* Pinned favorites */}
-      {expanded && !response && !loading && favorites.length > 0 && (
-        <div className="px-4 pb-3">
-          {" "}
-          <div className="text-14 uppercase tracking-label font-medium text-ink-tertiary mb-1.5">Pinned</div>{" "}
-          <div className="flex gap-2 u-mobile-slider md:flex-wrap">
-            {favorites.map((p, i) => (
-              <div
-                key={i}
-                className="inline-flex shrink-0 items-center gap-1"
-              >
-                {" "}
-                <Button density="comfortable" variant="primary"
-                  onClick={() => {
-                    setPrompt(p);
-                    submit(p);
-                  }}
-                  title={p}
-                  aria-label={p}
-                  className="max-w-[220px]"
-                >
-                  <span className="truncate">{p}</span>
-                </Button>{" "}
-                <button
-                  onClick={() => toggleFavorite(p)}
-                  title="Unpin"
-                  aria-label={`Unpin ${p}`}
-                  className="!min-h-12 min-w-12 border-0 bg-transparent px-2 text-14 text-ink-primary hover:bg-zinc-50 u-focus-ring"
-                >
-                  Unpin
-                </button>{" "}
-              </div>
-            ))}
-          </div>{" "}
-        </div>
-      )}
-
-      {/* Quick actions */}
-      {expanded && !response && !loading && quickActions.length > 0 && (
-        <div className="px-4 pb-3">
-          {groupActions(quickActions).map((g, gi) => (
-            <div key={g.group ?? `g-${gi}`} className={gi === 0 ? "" : "mt-2"}>
-              {g.group && (
-                <div className="text-14 uppercase tracking-label font-medium text-ink-tertiary mb-1.5">
-                  {g.group}
-                </div>
-              )}
-              <div className="flex gap-2 u-mobile-slider md:flex-wrap">
-                {g.items.map((a) => {
-                  const promo = promotions?.[a.id];
-                  const title = promo?.reason
-                    ? `Suggested — ${promo.reason} · ${a.prompt}`
-                    : a.prompt;
-                  return (
-                    <QuickChip
-                      key={a.id}
-                      label={a.label}
-                      title={title}
-                      promoted={!!promo}
-                      onClick={() => {
-                        setPrompt(a.prompt);
-                        submit(a.prompt);
-                      }}
-                    />
-                  );
-                })}
-              </div>{" "}
-            </div>
-          ))}
-        </div>
-      )}
-
       {/* Recents */}
       {expanded && !response && !loading && recentPrompts.length > 0 && (
         <div className="px-4 pb-3">
           {" "}
           <div className="text-14 uppercase tracking-label font-medium text-ink-tertiary mb-1.5">Recent</div>
-          {recentPrompts.map((p, i) => {
-            const isFav = favorites.includes(p);
-            return (
-              <div
-                key={i}
-                className="flex items-center gap-1 px-2 py-1 rounded-xs hover:bg-zinc-50 transition-colors"
-              >
-                {" "}
-                <button
-                  onClick={() => {
-                    setPrompt(p);
-                    submit(p);
-                  }}
-                  className="min-w-0 flex-1 !min-h-12 border-0 bg-transparent text-left text-14 text-ink-secondary hover:text-ink-primary truncate u-focus-ring"
-                >
-                  {p}
-                </button>{" "}
-                <button
-                  onClick={() => toggleFavorite(p)}
-                  aria-pressed={isFav}
-                  title={isFav ? "Unpin" : "Pin"}
-                  aria-label={isFav ? `Unpin ${p}` : `Pin ${p}`}
-                  className={cn(
-                    "h-12 min-w-12 border-0 bg-transparent px-1.5 flex items-center justify-center text-14 rounded-xs u-focus-ring transition-colors",
-                    isFav
-                      ? "text-ink-primary"
-                      : "text-ink-tertiary hover:text-ink-primary",
-                  )}
-                >
-                  {isFav ? "Unpin" : "Pin"}
-                </button>{" "}
-              </div>
-            );
-          })}
+          {recentPrompts.map((p) => (
+            <button
+              key={p}
+              type="button"
+              onClick={() => {
+                setPrompt(p);
+                submit(p);
+              }}
+              className="block w-full !min-h-12 border-0 bg-transparent px-2 text-left text-14 text-ink-secondary rounded-xs hover:bg-zinc-50 hover:text-ink-primary truncate u-focus-ring transition-colors"
+            >
+              {p}
+            </button>
+          ))}
         </div>
       )}
 

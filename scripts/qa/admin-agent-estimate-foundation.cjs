@@ -36,7 +36,6 @@ async function main() {
         else if (key === 'GET /api/admin/leads') body = { leads: [lead] };
         else if (key === 'GET /api/admin/agent-estimate/lead/qa-lead') body = { context: { lead, current_estimate: draft, calls: [], sms_thread: [], quote_form: { message_fields: [] }, customer_account: { recognized: false } } };
         else if (key === 'GET /api/admin/agent-estimate/memory') body = { memories: [] };
-        else if (key === 'GET /api/admin/intelligence-bar/quick-actions') body = { actions: [] };
         else if (key === 'POST /api/admin/agent-estimate/memory') {
           if (failLearning) { status = 503; body = { error: 'Synthetic learning failure' }; }
           else body = { ok: true };

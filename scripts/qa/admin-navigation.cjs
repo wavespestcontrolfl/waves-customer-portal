@@ -56,7 +56,6 @@ async function main() {
         '/admin/services': { services: [] },
         '/admin/estimates': { estimates: [], total: 0, stats: {} },
         '/admin/estimates/source-performance': { sources: [] },
-        '/admin/intelligence-bar/quick-actions': { actions: [] },
         '/admin/intelligence-bar/threads/latest': { thread: null },
         '/admin/schedule': { services: [], technicians: [] },
         '/admin/dispatch/board': { technicians: [], services: [] },

@@ -24,8 +24,8 @@ export const STAFF_OFFLINE_PASS_KEY = 'waves_tech_offline_pass';
 // every login; no longer written) and the page bar's per-page recents (utils/ibStorage.js). A prompt
 // can name a customer or a private business question. The staff id is gone
 // by the time a session ends, so every login's prompts go, by key prefix.
-// Pinned prompts are deliberate saves kept per login (ib.pinned.<staff id>.*)
-// and stay; the older pinned lists shared by every login (ib.favorites.*) go.
+// Prompts staff pinned (ib.pinned.<staff id>.*) stay, though nothing shows them
+// since the pins were removed; the older pinned lists shared by every login (ib.favorites.*) go.
 // Today + tomorrow cached schedule stops & per-stop gate codes only
 // (adminOfflineCore.js), wiped on every sign-out / 401 / MFA hold.
 export const ADMIN_OFFLINE_SCHEDULE_CACHE_KEY = 'waves_admin_offline_schedule';

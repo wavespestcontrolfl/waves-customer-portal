@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom';
-import IntelligenceBarShell, { QuickChip } from './IntelligenceBarShell';
+import IntelligenceBarShell from './IntelligenceBarShell';
 
 const ok = body => ({ ok: true, json: async () => body });
 const target = { customer_id: 'customer-a', label: 'Synthetic Selected', address: '100 Test Street', href: '/admin/customers?customerId=customer-a' };
@@ -146,42 +146,31 @@ it('answer links open records in the app and https pages in a new tab; other tar
   expect(screen.getByTestId('where')).toHaveTextContent('/admin/customers');
 });
 
-it('keeps pinned prompts per staff login and never shows the older list shared by every login', async () => {
+it('opens to recent questions only: no suggested or pinned prompt buttons', async () => {
   localStorage.clear();
-  localStorage.setItem('ib.favorites.dispatch', JSON.stringify(['Older shared pin']));
   localStorage.setItem('ib.recents.dispatch', JSON.stringify(['Fixture recent question']));
-  vi.stubGlobal('fetch', vi.fn(async () => ok({ actions: [], tasks: [] })));
-  const open = user => {
-    const view = renderAs(user);
-    fireEvent.focus(screen.getByPlaceholderText(/Questions/));
-    return view;
-  };
-  let view = open({ id: 'staff-a' });
-  fireEvent.click(screen.getByRole('button', { name: 'Pin Fixture recent question' }));
-  expect(screen.getByText('Pinned')).toBeInTheDocument();
-  expect(JSON.parse(localStorage.getItem('ib.pinned.staff-a.dispatch'))).toEqual(['Fixture recent question']);
-  expect(screen.queryByText('Older shared pin')).not.toBeInTheDocument();
-  view.unmount();
-  view = open({ id: 'staff-b' });
-  expect(screen.queryByText('Pinned')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Pin Fixture recent question' })).toBeInTheDocument();
-  view.unmount();
-  open({ id: 'staff-a' });
-  expect(screen.getByText('Pinned')).toBeInTheDocument();
-  // The Pinned chip's Unpin and the Recent row's toggle.
-  expect(screen.getAllByRole('button', { name: 'Unpin Fixture recent question' })).toHaveLength(2);
+  localStorage.setItem('ib.pinned.staff-a.dispatch', JSON.stringify(['Fixture pinned question']));
+  // An older server still answers with prompts.
+  const fetch = vi.fn(async () => ok({ actions: [{ id: 'qa', group: 'Plan', label: 'Fixture quick action', prompt: 'Fixture quick prompt' }], tasks: [] }));
+  vi.stubGlobal('fetch', fetch);
+  renderAs({ id: 'staff-a' });
+  fireEvent.focus(screen.getByPlaceholderText(/Questions/));
+  await screen.findByText('Saved requests');
+  for (const name of ['Fixture quick action', 'Fixture pinned question', 'Pinned', 'Plan']) expect(screen.queryByText(name)).not.toBeInTheDocument();
+  expect(fetch.mock.calls.some(([url]) => url.includes('/quick-actions'))).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Fixture recent question' }));
+  await waitFor(() => expect(fetch.mock.calls.filter(([url]) => url.endsWith('/query'))).toHaveLength(1));
 });
 
 it('answer text and controls are at least 14px', async () => {
   localStorage.clear();
   localStorage.setItem('ib.recents.dispatch', JSON.stringify(['Fixture recent question']));
-  localStorage.setItem('ib.pinned.staff-a.dispatch', JSON.stringify(['Fixture pinned question']));
   vi.stubGlobal('fetch', vi.fn(async url => (url.endsWith('/query')
     ? ok({ response: '## Fixture heading\n1. **Bold** step with `CODE-1`\n- A bullet' })
-    : ok({ actions: [{ id: 'qa', group: 'Today', label: 'Fixture quick action', prompt: 'Fixture quick prompt' }], tasks: [] }))));
+    : ok({ tasks: [] }))));
   renderAs({ id: 'staff-a' });
   fireEvent.focus(screen.getByPlaceholderText(/Questions/));
-  await screen.findByText('Fixture quick action');
+  await screen.findByText('Fixture recent question');
   // tokens.css .u-label is 11px; the type scale classes under 14 are text-11/12/13.
   const small = () => [...document.querySelectorAll('[class]')]
     .filter(el => /(^|\s)(text-1[0-3]|sm:text-1[0-3]|u-label)(\s|$)/.test(el.getAttribute('class')));
@@ -192,13 +181,4 @@ it('answer text and controls are at least 14px', async () => {
   expect(screen.getAllByRole('textbox')).toHaveLength(1);
   expect(screen.getByPlaceholderText('Follow up…')).toBeInTheDocument();
   expect(small()).toEqual([]);
-});
-
-it('keeps the promoted prompt name and invokes its action once', () => {
-  const run = vi.fn();
-  render(<QuickChip label="Open tasks" title="Suggested" promoted onClick={run} />);
-  const prompt = screen.getByRole('button', { name: 'Open tasks — Suggested' });
-  expect(prompt).toHaveClass('ui-btn-primary', 'ui-control-comfortable');
-  fireEvent.click(prompt);
-  expect(run).toHaveBeenCalledTimes(1);
 });
