@@ -23,7 +23,8 @@ function fillPrepButton(text, prepUrl, html) {
   return text.replace(PREP_BUTTON_RE, () => (prepUrl ? line : ''));
 }
 
-// The guide page of the customer's next visit for this sequence, or null.
+// The guide page of the customer's next visit for this sequence, or null. The page 404s for an expired token and for a guide with
+// no active version (routes/prep-public.js), so neither gets a link.
 async function sequencePrepUrl(enrollment) {
   const prepKey = PREP_TEMPLATE_BY_SEQUENCE_KEY[enrollment.template_key];
   if (!prepKey || !enrollment.customer_id) return null;
@@ -33,6 +34,8 @@ async function sequencePrepUrl(enrollment) {
       .whereNotNull('prep_token')
       .whereNotIn('status', ['cancelled', 'completed', 'rescheduled', 'skipped', 'no_show'])
       .where('scheduled_date', '>=', etDateString())
+      .where((q) => q.whereNull('prep_expires_at').orWhere('prep_expires_at', '>=', new Date()))
+      .whereExists(db('email_templates').where({ template_key: prepKey }).whereNotNull('active_version_id'))
       .orderBy('scheduled_date', 'asc')
       .first('prep_token');
     return visit ? portalUrl(`/prep/${visit.prep_token}`) : null;

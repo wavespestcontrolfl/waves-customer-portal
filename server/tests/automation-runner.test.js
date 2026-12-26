@@ -70,6 +70,7 @@ function chain({ result = [], first, returning, updateResult = 1 } = {}) {
     'whereRaw',
     'whereIn',
     'whereNotIn',
+    'whereExists',
     'whereNot',
     'join',
     'whereNotNull',
@@ -925,7 +926,10 @@ describe('automation runner prep sequence delivery stamp', () => {
       ],
       email_suppressions: [chain({ result: [] })],
     };
-    if (stampChain) queues.scheduled_services = [chain({ first: { prep_token: 'tok-1' } }), stampChain];
+    if (stampChain) {
+      queues.scheduled_services = [chain({ first: { prep_token: 'tok-1' } }), stampChain];
+      queues.email_templates = [chain()];
+    }
     return queues;
   }
 

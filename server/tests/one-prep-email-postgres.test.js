@@ -66,7 +66,7 @@ const migration = require('../models/migrations/20261226100000_one_prep_email_pe
     }
   });
 
-  test('the automated email links the next open visit of that pest, never a past, cancelled or other one', async () => {
+  test('the automated email links the next open visit of that pest, never a past, cancelled or other one, or a page that will not open', async () => {
     const [customer] = await trx('customers').insert({ first_name: 'Prep', last_name: 'Test', phone: '+19415550123', address_line1: '1 Test St', city: 'Venice', zip: '34285' }).returning('id');
     const day = (n) => etDateString(new Date(Date.now() + n * 86400000));
     const visit = (days, status, key) => ({ customer_id: customer.id, scheduled_date: day(days), service_type: 'Flea', status, prep_template_key: key, prep_token: randomUUID().replace(/-/g, '') });
@@ -74,9 +74,12 @@ const migration = require('../models/migrations/20261226100000_one_prep_email_pe
     await trx('scheduled_services').insert([visit(-3, 'pending', 'prep.flea'), visit(1, 'cancelled', 'prep.flea'), visit(2, 'pending', 'prep.cockroach')]);
     expect(await sequencePrepUrl(enrollment)).toBeNull();
     const next = visit(5, 'pending', 'prep.flea');
-    await trx('scheduled_services').insert([visit(9, 'pending', 'prep.flea'), next]);
+    const expired = { ...visit(4, 'pending', 'prep.flea'), prep_expires_at: new Date(Date.now() - 1000) };
+    await trx('scheduled_services').insert([visit(9, 'pending', 'prep.flea'), next, expired]);
     expect(await sequencePrepUrl(enrollment)).toMatch(new RegExp(`/prep/${next.prep_token}$`));
     expect(await sequencePrepUrl({ ...enrollment, template_key: 'review_thank_you' })).toBeNull();
+    await trx('email_templates').where({ template_key: 'prep.flea' }).update({ active_version_id: null });
+    expect(await sequencePrepUrl(enrollment)).toBeNull();
   });
 
   test('the staff send delivers the short email and keeps a record of what was sent', async () => {
