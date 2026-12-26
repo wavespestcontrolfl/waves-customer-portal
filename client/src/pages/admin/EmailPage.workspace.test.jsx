@@ -179,6 +179,16 @@ describe("Email workspace feedback and request ownership", () => {
     expect(history.getByText("Fixture body 1")).toBeInTheDocument();
   });
 
+  it("keeps the email an opened reaction is on in view", async () => {
+    const sent = (id, extra) => ({ ...a, id, body_text: `Fixture ${id}`, label_ids: ["SENT"], ...extra });
+    overrides.set("/api/admin/email/thread/thread-a", () => response({ thread: [sent("older"), sent("liked", { reactions: [{ id: a.id, emoji: "👍", name: "Pat", at: a.received_at }] }), sent("follow-up")] }));
+    mount(); await open();
+    const history = within(screen.getByRole("region", { name: "Email history" }));
+    expect(await history.findByText("Fixture liked")).toBeInTheDocument();
+    expect(history.getByText("Fixture follow-up")).toBeInTheDocument();
+    expect(history.queryByText("Fixture older")).not.toBeInTheDocument();
+  });
+
   it("shows a website form's inquiry, which our site mails to itself, above our later answers", async () => {
     const ours = (id, to) => ({ ...a, id, body_text: `Fixture ${id}`, from_address: "contact@waves.invalid", to_address: to, label_ids: ["SENT"] });
     const opened = ours(a.id, "a@example.invalid");

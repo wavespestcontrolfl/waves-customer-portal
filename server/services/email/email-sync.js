@@ -573,7 +573,7 @@ async function upsertEmail(parsed, { backfill = false } = {}) {
       // regain unsubscribe/threading capability.
       list_unsubscribe: parsed.list_unsubscribe || existing.list_unsubscribe || null,
       list_unsubscribe_post: parsed.list_unsubscribe_post || existing.list_unsubscribe_post || null,
-      message_id: parsed.message_id || existing.message_id || null,
+      message_id: parsed.message_id || existing.message_id || null, ...parsed.reaction,
       // Backfill the recipient capture on resync, only where it never
       // happened (NULL): a captured value is never overwritten.
       cc_address: existing.cc_address ?? parsed.cc_address ?? null,

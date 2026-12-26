@@ -29,7 +29,10 @@ export function placePictures(html, pictures) {
 function carriesPictures(message) {
   // A reply just sent has no saved copy until the mail sync brings it.
   if (String(message.id).startsWith("sent:")) return false;
-  return /cid:/i.test(message.body_html || "") || Boolean(message.attachments?.some((file) => /^image\//i.test(file.mime_type || "")));
+  if (/cid:/i.test(message.body_html || "")) return true;
+  // An email we sent is saved with no list of its files, only that it has some.
+  if (!message.attachments?.length) return Boolean(message.has_attachments);
+  return message.attachments.some((file) => /^image\//i.test(file.mime_type || ""));
 }
 
 function PicturedBody({ message }) {

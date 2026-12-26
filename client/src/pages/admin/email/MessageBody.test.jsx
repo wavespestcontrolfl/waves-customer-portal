@@ -42,3 +42,9 @@ it("asks Gmail for nothing when an email carries no pictures of its own", () => 
     <MessageBody message={{ id: "sent:1", body_text: "Sent", attachments: [{ mime_type: "image/png" }] }} /></>);
   expect(fetchMock).not.toHaveBeenCalled();
 });
+
+it("shows a photo attached to an email we sent, which is saved without a list of its files", async () => {
+  answers({ pictures: [{ cid: null, name: "lawn.png", src }], missed: 0 });
+  render(<MessageBody message={{ id: "m1", body_text: "Sent", has_attachments: true, attachments: [] }} />);
+  expect(await screen.findByAltText("lawn.png")).toHaveAttribute("src", src);
+});

@@ -232,11 +232,11 @@ function ThreadMessage({ message, onDownload, onForward }) {
 }
 
 // The thread opens at the last message from the other side, with our answers
-// under it. Anything older folds away, but never the email that was opened.
+// under it. Anything older folds away, but never the email that was opened, or the one an opened reaction is on.
 function firstShownIndex(thread, openedId) {
   const ours = (message) => String(message.id).startsWith("sent:") || wentOut(message);
   const lastReceived = thread.findLastIndex((message) => !ours(message));
-  const opened = thread.findIndex((message) => message.id === openedId);
+  const opened = thread.findIndex((message) => [message, ...(message.reactions || [])].some(({ id }) => id === openedId));
   const start = lastReceived < 0 ? thread.length - 1 : lastReceived;
   return Math.max(0, opened < 0 ? start : Math.min(start, opened));
 }
