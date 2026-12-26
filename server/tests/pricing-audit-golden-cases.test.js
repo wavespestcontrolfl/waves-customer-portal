@@ -120,7 +120,7 @@ describe('pricing audit — lawn care golden + boundary cases', () => {
     }
   });
 
-  test('Lawn V13 cost basis: reference lawn clears the 35% floor at list price, while high-complexity SPARSE lawn flags below-floor', () => {
+  test('Lawn V13 cost basis: reference lawn clears the 35% floor at list price, landscaping and route density leave the reported margin alone, and dearer Zoysia flags below-floor', () => {
     const ref = line(generateEstimate({ ...BASE, services: { lawn: { track: 'st_augustine', tier: 'enhanced' } } }), 'lawn_care');
     expect(ref.marginFloorOk).toBe(true);
     expect(ref.margin).toBeGreaterThanOrEqual(constants.GLOBAL.MARGIN_FLOOR);
@@ -130,8 +130,11 @@ describe('pricing audit — lawn care golden + boundary cases', () => {
       features: { shrubs: 'heavy', trees: 'moderate', complexity: 'complex', hasPrivacyFence: true },
       services: { lawn: { track: 'st_augustine', tier: 'enhanced', routeDensity: 'SPARSE' } },
     }), 'lawn_care');
-    expect(complexSparse.marginFloorOk).toBe(false);
-    expect(complexSparse.margin).toBeLessThan(constants.GLOBAL.MARGIN_FLOOR);
+    expect(complexSparse.margin).toBe(ref.margin);
+
+    const zoysia = line(generateEstimate({ ...BASE, measuredTurfSf: 4500, services: { lawn: { track: 'zoysia', tier: 'enhanced' } } }), 'lawn_care');
+    expect(zoysia.marginFloorOk).toBe(false);
+    expect(zoysia.margin).toBeLessThan(constants.GLOBAL.MARGIN_FLOOR);
   });
 });
 

@@ -71,7 +71,8 @@ import {
   manualDiscountTypeForCatalogRow,
 } from "../../lib/discountCatalog";
 import { humanizeQuoteReason, quoteRequiredReasonNote } from "../../lib/quoteDisplay";
-import { largePalmHelpText, TREE_SHRUB_PROGRAM_LABELS, treeShrubFactsText, treeShrubPalmAddText } from "../../lib/treeShrubResult";
+import { etDateString, formatETDateOnly } from "../../lib/timezone";
+import { largePalmHelpText, shownTreeShrubRows, TREE_SHRUB_PROGRAM_LABELS, treeShrubFactsText, treeShrubPalmAddText } from "../../lib/treeShrubResult";
 import { EMPTY_PROPERTY_MEASUREMENTS, palmPrefillAllowed, pricedPalmFields, withProfilePalmCount, lookupHomeSqFtPrefill, homeSqFtIsUnverifiedPlatMedian, lookupLotIsUnitParcel, scopeUnitParcelProfile, scrubReopenedEstimateForm } from "../../lib/lookupPrefill";
 import { COMMERCIAL_SUITE_SOURCE_LABELS, sizedSuite } from "../../lib/commercialSuiteSize";
 import PropertyLookupResult from "../../components/admin/PropertyLookupResult";
@@ -90,6 +91,8 @@ import {
 } from "../../lib/areaAddOns";
 import { formatCalendarDate, moveEstimateForm } from "../../lib/moveEstimateForm";
 import { MISTING_FORM_DEFAULTS, NO_MISTING, defaultMistingLabel, mistingOption, readMistingAvailability } from "../../lib/mosquitoMisting";
+import { hydratedLawnTreatment, lawnTreatmentBlock, linkedLawnTreatment } from "../../lib/oneTimeLawnTreatment";
+import LawnTreatmentPicker from "../../components/estimates/LawnTreatmentPicker";
 import MistingLayoutDesigner from "../../components/admin/MistingLayoutDesigner";
 import RoofReadPanel, { roofSpotFrom, roofAddressDoubtful } from "../../components/admin/RoofReadPanel";
 import ExclusionStudioLauncher, { applyStudioPricingToForm, isStudioSaveCurrent, markStudioDraftsSynced, normalizeStudioState, studioSaveField } from "../../components/admin/exclusion-studio/ExclusionStudioLauncher";
@@ -1138,6 +1141,36 @@ const DEAD_ANIMAL_ACCESS_OPTIONS = [
   { value: "in_wall", label: "Inside a wall or ceiling (needs an opening) - custom quote" },
 ];
 const DEAD_ANIMAL_ACCESS_VALUES = DEAD_ANIMAL_ACCESS_OPTIONS.map((o) => o.value).filter(Boolean);
+const deadAnimalOptions = ({ deadAnimalAccess, deadAnimalSanitation, deadAnimalSameDayDate }) => ({
+  deadAnimalAccess: DEAD_ANIMAL_ACCESS_VALUES.includes(deadAnimalAccess) ? deadAnimalAccess : "",
+  ...(deadAnimalSanitation ? { deadAnimalSanitation: "light" } : {}),
+  ...(deadAnimalSameDayDate ? { deadAnimalSameDayDate } : {}),
+});
+const SAME_DAY_FORMAT = { weekday: "long", month: "long", day: "numeric" };
+// The $75 same-day fee (owner 2026-12-24): ticking it means the customer contacted us today and wants the visit today. The day is
+// kept, not worked out again later, so an estimate reopened tomorrow does not quietly become a price for tomorrow.
+function DeadAnimalSameDayBox() {
+  const { form, set } = useContext(FormCtx);
+  const day = form.deadAnimalSameDayDate;
+  return (
+    <div className="mb-1">
+      <Checkbox id="estimate-deadAnimalSameDay" label="Same-day visit: add the $75 fee" checked={!!day}
+        onChange={() => set("deadAnimalSameDayDate", day ? "" : etDateString())} />
+      {day && (
+        <div className="ml-7 text-14 text-zinc-600" data-testid="dead-animal-same-day-note">
+          {day < etDateString()
+            ? `This fee was for ${formatETDateOnly(day, SAME_DAY_FORMAT)}, which has passed. Untick it.`
+            : `Only bookable for today, ${formatETDateOnly(day, SAME_DAY_FORMAT)}.`}
+        </div>
+      )}
+    </div>
+  );
+}
+function deadAnimalNote({ deadAnimalAccess, deadAnimalSanitation }) {
+  if (!deadAnimalAccess) return "Pick the access. With no access chosen this line is a custom quote.";
+  if (deadAnimalAccess === "in_wall") return "Custom quote: the price is set after we look at the opening.";
+  return deadAnimalSanitation ? "One fixed price for both. For a larger area, untick light sanitation and use Rodent Sanitation." : "Fixed price.";
+}
 // The three rodent-guarantee eligibility confirmations (sanitation is not required, owner 2026-11-23). They are per-job
 // affirmations (work actually completed for THIS property), so they must reset
 // on a fresh estimate / customer-or-address change / when the guarantee toggle
@@ -1162,6 +1195,7 @@ const PER_JOB_ELIGIBILITY_KEYS = [
 const PER_JOB_RESET = {
   ...Object.fromEntries(PER_JOB_ELIGIBILITY_KEYS.map((k) => [k, false])),
   ...termiteTermsFormValues(null),
+  deadAnimalSameDayDate: "",
 };
 
 const MOSQUITO_PROTOCOL_STEPS = [
@@ -2065,16 +2099,16 @@ function WaveGuardSetupWaiverControl({ checked, reason, applicable, onToggle, on
 // ═══════════════════════════════════════════════════════════════
 // MAIN COMPONENT — EstimateToolViewV2
 // ═══════════════════════════════════════════════════════════════
-// The tree & shrub programs a staff quote can price: 6x, 9x, and the
+// The tree & shrub programs a staff quote can price: 6x and the
 // office-only 4x (four_x, owner 2026-12-22). Anything else a reopened estimate
-// carries (light, retired 2026-09-24) is shown as 6x in the Program picker and
+// carries (light, retired 2026-09-24; 9x, 2026-12-24) is shown as 6x in the Program picker and
 // submitted as 6x, never as a tier the builder rejects.
 export const treeShrubProgramOptions = ({ walkup }) => Object.entries(TREE_SHRUB_PROGRAM_LABELS)
   .map(([value, label]) => ({ value, label }))
   .filter((option) => !(walkup && option.value === "four_x"));
 
 export function sellableTreeShrubTier(tier) {
-  return ["enhanced", "four_x"].includes(tier) ? tier : "standard";
+  return tier === "four_x" ? tier : "standard";
 }
 
 export function hasAnyRecurringServiceSelected(form = {}) {
@@ -2167,6 +2201,7 @@ const DRAFT_ENUM_ALLOWLIST = {
   germanRoachSeverity: new Set(["light", "moderate", "heavy"]),
   roachModifier: new Set(["NONE", "REGULAR", "GERMAN"]),
   termitePlan: new Set(["quarterly", "annual_monitoring"]),
+  deadAnimalSanitation: new Set([true]),
 };
 
 function hydratedDraftServicePrefillFields(d) {
@@ -2754,7 +2789,7 @@ function EstimateToolViewV2({
     mosquitoDunkCount: "0",
     _legacyRecurringMosquitoStationCount: 0,
     _legacyRecurringMosquitoDunkCount: 0,
-    otLawnType: "FERT",
+    otLawnType: linkedLawnTreatment({}, serviceInterest),
     exclStandardWireMesh: "0",
     exclAdvancedWireMesh: "0",
     exclStandardBirdBox: "0",
@@ -2773,7 +2808,7 @@ function EstimateToolViewV2({
     sanitationAccess: "normal",
     // Dead Rodent Removal: no default access tier. An unchosen
     // tier goes to the server as a custom-quote line.
-    deadAnimalAccess: "",
+    deadAnimalAccess: "", deadAnimalSanitation: false, deadAnimalSameDayDate: "",
     bedbugRooms: "1",
     bedbugMethod: "CHEMICAL",
     bedbugSeverity: "light",
@@ -3192,7 +3227,7 @@ function EstimateToolViewV2({
           ...hydratedDraftServicePrefillFields(d),
           ...(d.inputs || {}),
           // Preserve legacy quarterly cadence on saved drafts that predate termitePlan.
-          ...hydratedTermitePlanFields(d), ...hydratedTrenchDepth(d),
+          ...hydratedTermitePlanFields(d), ...hydratedTrenchDepth(d), ...hydratedLawnTreatment(d.inputs),
           // Preserve legacy recurring mosquito add-on counts when reopening an older quote.
           ...hydratedRecurringMosquitoAddonFields(d),
           palmLabTestMode: hydratedPalmLabTestMode(d),
@@ -3950,7 +3985,7 @@ function EstimateToolViewV2({
     if (dropSearchLead) setLinkedLead(null);
     setForm((f) => ({
       ...f,
-      ...(dropSearchLead && f.leadId === linkedLead.id ? { leadId: "", leadServiceInterest: "" } : {}),
+      ...(dropSearchLead && f.leadId === linkedLead.id ? { leadId: "", leadServiceInterest: "", otLawnType: linkedLawnTreatment(f, "") } : {}),
       customerId: c.id || "",
       propertyId: "",
       // A different link is a different home: the roof style and eave feet were confirmed for the old one, address or not.
@@ -4011,7 +4046,7 @@ function EstimateToolViewV2({
       // removed (typedContact / pickedContactRef).
       customerPhone: lead.phone || (hadSelection ? "" : typedContact(f, "customerPhone", previousPick)),
       customerEmail: lead.email || (hadSelection ? "" : typedContact(f, "customerEmail", previousPick)),
-      leadServiceInterest: lead.service_interest || "",
+      leadServiceInterest: lead.service_interest || "", otLawnType: linkedLawnTreatment(f, lead.service_interest),
       // A lead is not a recurring customer; the loyalty flag may have been set
       // for whoever was linked before.
       isRecurringCustomer: "NO",
@@ -5272,10 +5307,10 @@ function EstimateToolViewV2({
     if (generating) return null;
     // An open scope question blocks pricing (the server refuses it too).
     if (scopeQuestion) return null;
-    const wholeHomeBlock = wholeHomeRegenerateBlock(calcForm, exclusionWholeHomeAvailable)
-      || roofStyleRegenerateBlock(calcForm, exclusionRoofStyleAvailable);
-    if (wholeHomeBlock) {
-      await tell(wholeHomeBlock);
+    const pricingBlock = [wholeHomeRegenerateBlock(calcForm, exclusionWholeHomeAvailable),
+      roofStyleRegenerateBlock(calcForm, exclusionRoofStyleAvailable), lawnTreatmentBlock(calcForm, isCommercialEstimateInput(calcForm))].find(Boolean);
+    if (pricingBlock) {
+      await tell(pricingBlock);
       return null;
     }
     // Snapshot the invalidation version. Inputs stay editable while the
@@ -5658,7 +5693,7 @@ function EstimateToolViewV2({
         sanitationAccess: form.sanitationAccess || "normal",
         // Only when the service is ticked: with it off the request is byte-for-byte what it was before.
         ...(form.svcRodentDeadAnimal
-          ? { deadAnimalAccess: DEAD_ANIMAL_ACCESS_VALUES.includes(form.deadAnimalAccess) ? form.deadAnimalAccess : "" }
+          ? deadAnimalOptions(form)
           : {}),
         roachType: form.roachType || "REGULAR",
         standaloneRoachTreatment: !!form.svcRoach && form.roachType === "REGULAR",
@@ -6911,7 +6946,7 @@ function EstimateToolViewV2({
                       palmProduct: "Tree-Age G-4",
                       palmLicensedApplicator: false,
                       treeCount: "",
-                      // Billable per-property T&S choices — a 9x / difficult
+                      // Billable per-property T&S choices — a 4x / difficult
                       // pick must not ride into the next property's quote
                       // (pre-push r8 P1).
                       tsTier: "standard",
@@ -7543,14 +7578,9 @@ function EstimateToolViewV2({
                       {/* Residential only: the commercial ornamental pricer
                           has a fixed cadence and no access term, so these
                           would be inert there. Tier names are application
-                          counts (owner directive 2026-08-04) and the 9x
-                          program is sellable here — the builder used to
-                          hardcode standard (audit INP-004). Keys stay
-                          light/standard/enhanced (light retained server-side
-                          for the one grandfathered quarterly customer), but
-                          4x — Light/Quarterly is dropped from this picker
-                          (owner directive 2026-09-24). A reopened estimate
-                          that still carries tsTier=light displays 6x here
+                          counts (owner directive 2026-08-04). A reopened
+                          estimate that still carries a retired program
+                          (light, or 9x since 2026-12-24) displays 6x here
                           and the payload builder submits 6x to match. The
                           office-only 4x (four_x, owner 2026-12-22) is a
                           different, full-product program: listed last, and
@@ -8247,19 +8277,8 @@ function EstimateToolViewV2({
               <SubGroupLabel className="mt-3">Lawn</SubGroupLabel>{" "}
               <CheckboxV2 k="svcOnetimeLawn" label="One-Time Lawn Care Service" />
               {form.svcOnetimeLawn && (
-                <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
-                  {" "}
-                  <Field label="Type" className="mb-0" id="estimate-otLawnType">
-                    <SelectV2
-                      k="otLawnType"
-                      options={[
-                        { value: "FERT", label: "Fertilization (base)" },
-                        { value: "WEED", label: "Weed Control (+15%)" },
-                        { value: "PEST", label: "Lawn Pest (+30%)" },
-                        { value: "FUNGICIDE", label: "Fungicide (+45%)" },
-                      ]}
-                    />
-                  </Field>{" "}
+                <div className="mb-3">
+                  <LawnTreatmentPicker commercial={commercialDetected} value={form.otLawnType} serviceInterest={form.leadServiceInterest} onPick={(value) => set("otLawnType", value)} />
                 </div>
               )}
               <details
@@ -9233,12 +9252,9 @@ function EstimateToolViewV2({
                       <Field label="Access (required)" id="estimate-deadAnimalAccess" className="mb-4">
                         <SelectV2 k="deadAnimalAccess" options={DEAD_ANIMAL_ACCESS_OPTIONS} />
                       </Field>
+                      <CheckboxV2 k="deadAnimalSanitation" label="Add light sanitation (up to 300 sq ft)" /><DeadAnimalSameDayBox />
                       <div className="text-14 text-zinc-600" data-testid="dead-animal-note">
-                        {form.deadAnimalAccess === "in_wall"
-                          ? "Custom quote: the price is set after we look at the opening."
-                          : form.deadAnimalAccess
-                            ? "Fixed price. It drops when this estimate has other rodent work."
-                            : "Pick the access. With no access chosen this line is a custom quote."}
+                        {deadAnimalNote(form)}
                       </div>
                     </div>
                   )}
@@ -9629,7 +9645,7 @@ function EstimateToolViewV2({
                   Save
                 </Button>
               )}
-              <OfficeOnly hide={!transport.canPreviewCustomer(savedViewUrl)}>{estimate && (
+              {estimate && (
                 <Button
                   variant="primary"
                   size="md"
@@ -9641,7 +9657,7 @@ function EstimateToolViewV2({
                   <ExternalLink size={14} strokeWidth={1.8} aria-hidden />
                   Preview
                 </Button>
-              )}</OfficeOnly>
+              )}
               <Button
                 variant="primary"
                 size="md"
@@ -9739,7 +9755,7 @@ function EstimateToolViewV2({
                 <Card className="p-5">
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <h2 className="text-18 font-medium">Pricing summary</h2>
-                    <OfficeOnly hide={!transport.canPreviewCustomer(savedViewUrl)}><Button variant="primary" onClick={previewCustomerEstimate} disabled={generateBusy || !savedId}><ExternalLink size={16} aria-hidden /> Preview saved estimate</Button></OfficeOnly>
+                    <Button variant="primary" onClick={previewCustomerEstimate} disabled={generateBusy || !savedId}><ExternalLink size={16} aria-hidden /> Preview saved estimate</Button>
                   </div>
                   <p className="text-14 text-zinc-600 mb-4">{savedId ? "Saved pricing. Preview shows the customer document." : "Working pricing. Save this version before previewing or sending."}</p>
                   {presentQuoteRequired ? <p role="status" className="text-14 mb-4">This scope requires a quote review before a firm price can be sent.</p> : (
@@ -10134,15 +10150,15 @@ function EstimateToolViewV2({
                               <div className="text-14 text-ink-secondary mb-2">{treeShrubPalmAddText(R.tsMeta)}</div>
                             )}
                             <TierGridV2>
-                              {R.ts.map((t, i) => (
+                              {shownTreeShrubRows(R.ts, sellableTreeShrubTier(form.tsTier)).map((t, i) => (
                                 <TierRowV2
                                   key={i}
-                                  name={TREE_SHRUB_PROGRAM_LABELS[t.tier] || t.name}
+                                  name={TREE_SHRUB_PROGRAM_LABELS[t.tier] || (t.v ? `${t.v}x applications/yr` : t.name)}
                                   detail={`${fmt(t.pa)}/app x ${t.v}`}
                                   price={`${fmt(t.mo)}/mo`}
                                   recommended={t.recommended}
                                   dimmed={t.dimmed}
-                                  selected={t.tier === sellableTreeShrubTier(form.tsTier)}
+                                  selected={t.chosen}
                                   onSelect={TREE_SHRUB_PROGRAM_LABELS[t.tier] && (() => { set("tsTier", t.tier); doGenerate({ tsTier: t.tier }); })}
                                 />
                               ))}

@@ -169,7 +169,7 @@ afterAll(() => {
 // Helpers in services/intelligence-bar/ that are not tool modules. A new
 // non-tool helper added to the directory must be listed here explicitly —
 // otherwise the suite fails, which is the safe default.
-const NON_TOOL_FILES = new Set(['circuit-breaker.js', 'plain-card.js', 'model-failure.js', 'estimate-detail.js', 'tool-events.js', 'write-gates.js', 'pending-actions.js', 'threads.js', 'authorization-contract.js', 'proposal-pins.js', 'action-registry.js', 'agent-estimate-policy.js', 'outcomes.js', 'task-context.js', 'tasks.js', 'tool-definition.js', 'scope-policy.js', 'pii-tools.js', 'ib-access.js', 'outside-write-pins.js', 'invoice-action-effects.js', 'owner-direct.js', 'price-read-back.js', 'rate-change.js', 'billing-mode-change.js', 'tier-upgrade-email.js', 'name-match.js', 'booking-service-match.js', 'tool-search.js', 'tool-additions.js', 'multi-card.js', 'ib-openai-backup.js', 'openai-tool-adapter.js', 'admin-write-snapshots.js', 'record-payment-fences.js', 'model-context.js', 'series-move.js', 'fast-mode.js', 'service-record-facts.js', 'safety-guards.js', 'lawn-field-tools.js', 'mix-coach-tools.js', 'voice-waiting.js', 'voice-fields.js', 'voice-spend.js', 'spoken-wallet.js', 'voice-words.js', 'voice-fast.js', 'voice-reply.js', 'turn-limits.js', 'likely-tools.js', 'current-stop-hint.js']);
+const NON_TOOL_FILES = new Set(['circuit-breaker.js', 'plain-card.js', 'model-failure.js', 'estimate-detail.js', 'tool-events.js', 'write-gates.js', 'pending-actions.js', 'threads.js', 'authorization-contract.js', 'proposal-pins.js', 'action-registry.js', 'agent-estimate-policy.js', 'outcomes.js', 'task-context.js', 'tasks.js', 'tool-definition.js', 'scope-policy.js', 'pii-tools.js', 'ib-access.js', 'outside-write-pins.js', 'invoice-action-effects.js', 'owner-direct.js', 'price-read-back.js', 'rate-change.js', 'billing-mode-change.js', 'tier-upgrade-email.js', 'name-match.js', 'booking-service-match.js', 'tool-search.js', 'tool-additions.js', 'multi-card.js', 'ib-openai-backup.js', 'openai-tool-adapter.js', 'admin-write-snapshots.js', 'record-payment-fences.js', 'model-context.js', 'series-move.js', 'fast-mode.js', 'service-record-facts.js', 'safety-guards.js', 'lawn-field-tools.js', 'mix-coach-tools.js', 'voice-waiting.js', 'voice-fields.js', 'voice-spend.js', 'spoken-wallet.js', 'voice-words.js', 'voice-fast.js', 'voice-reply.js', 'turn-limits.js', 'likely-tools.js', 'current-stop-hint.js', 'customer-card.js', 'card-ending.js', 'answer-stream.js']);
 
 function isToolShaped(entry) {
   return entry && typeof entry === 'object'
@@ -471,6 +471,8 @@ const READ_ONLY = [
   // billing-reader-tools.js (W9): read-only per-customer invoice list and invoice detail
   // with a payments timeline (attempts kept apart from received payments).
   'get_customer_invoices', 'get_invoice_detail',
+  // customer-history-tools.js: reads the profile's own timeline and call transcripts; writes nothing.
+  'get_customer_history',
   // admin-read-tools.js (GATE_IB_GENERAL_READ, owner ruling 2026-10-12): a catalog search and
   // one loopback GET to a reviewed admin endpoint. Reads only, owner login only (FULL_ACCESS_READ_TOOL_NAMES).
   'find_admin_reads', 'read_admin_data',

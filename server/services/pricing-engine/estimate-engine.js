@@ -4,6 +4,7 @@
 // into a complete customer estimate
 // ============================================================
 const { GLOBAL, WAVEGUARD, URGENCY, TREE_SHRUB, PEST, LAWN_PRICING_V2, TERMITE, PALM } = require('./constants');
+const { SAME_DAY_FEE_KEY } = require('./dead-rodent-lines');
 const { termiteAnnualPlanSelectionEnabled } = require('../../config/feature-gates');
 const { resolveLawnCostPlusBasis } = require('./lawn-cost-plus-knobs');
 
@@ -320,7 +321,7 @@ const {
   calculateExclusionPrice, calculateRodentGuaranteeCombo,
   resolvePalmCount, resolveGuaranteeHomeSize,
   normalizeRoachType, assertFinitePriceFields,
-  priceDeadAnimalRemoval, assertDeadAnimalRemovalEnabled, buildPricingError,
+  priceDeadAnimalRemoval, readDeadAnimalInput, withSameDayFee, buildPricingError,
 } = require('./service-pricing');
 const {
   determineWaveGuardTier, getEffectiveDiscount, applyDiscount, applyMarginGuard, lineFlagsBlockPercentDiscount,
@@ -462,12 +463,12 @@ function roundMoney(value) {
 // An override is keyed by service, so it must name exactly one line: a key
 // several lines share (every area add-on is `area_addon`) would reprice the
 // siblings too. Area add-ons stay out even alone: the add-on table prices
-// them and a booked visit re-checks the sold add-on price.
+// them and a booked visit re-checks the sold add-on price. The same-day fee is a flat charge.
 function linePriceOverrideEligible(item, serviceLineCounts) {
   if (!item || typeof item !== 'object') return false;
   if (item.annual || item.quoteRequired || item.requiresCustomQuote) return false;
   if (item.retainerBilling || item.trapOnlyRetainerBilling) return false;
-  if (item.service === 'area_addon' || serviceLineCounts.get(item.service) > 1) return false;
+  if (['area_addon', SAME_DAY_FEE_KEY].includes(item.service) || serviceLineCounts.get(item.service) > 1) return false;
   if (item.service === 'pest_initial_roach' || item.priceOverridden === true) return false;
   return (Number(item.price) > 0) || (Number(item.total) > 0);
 }
@@ -1774,6 +1775,11 @@ function addCommercialRecurringResult({
     if (!result.quoteRequired) activeServiceKeys.push(result.service);
   }
 }
+
+// Trapping or a sanitation on the estimate waives the exclusion inspection fee, however the sanitation is sold.
+const waivesExclusionInspectFee = ({ rodentTrapping, sanitation, deadAnimalRemoval }) => Boolean(
+  rodentTrapping || sanitation || deadAnimalRemoval?.sanitation === 'light',
+);
 
 function generateEstimate(rawInput, opts) {
   const { input, services, operatorAdjustmentsAllowed } = prepareEngineInputForAdjustments(rawInput, opts);
@@ -3336,9 +3342,7 @@ function generateEstimate(rawInput, opts) {
         'customBirdBoxes', 'meshSoftLF', 'meshConcreteLF']
         .some((k) => Number(services.exclusion[k]) > 0),
   })) {
-    const hasRodentServiceOptIn = !!(
-      services.rodentTrapping || services.sanitation
-    );
+    const hasRodentServiceOptIn = waivesExclusionInspectFee(services);
     if (services.exclusion.pricingVersion === 'v2') {
       const result = priceRodentExclusionV2({
         standardWireMeshPoints: services.exclusion.standardWireMeshPoints || 0,
@@ -3594,24 +3598,18 @@ function generateEstimate(rawInput, opts) {
 
   // Dead Rodent Removal (GATE_DEAD_ANIMAL_REMOVAL, NEW QUOTES
   // ONLY). One price per access tier (owner 2026-10-29): other rodent work on
-  // this estimate does not change it, and only `tier` is read from the request;
+  // this estimate does not change it; only `tier` and `sanitation` are read from the request;
   // staff discount on the estimate itself (manualDiscount). The gate is
   // enforced BEFORE the commercial hand-off so a commercial property cannot
   // swallow the input silently; a malformed envelope throws, never skips.
   // Commercial property: always a manual quote (no scopedOneTime opt-in, and the
   // key is not in COMMERCIAL_SCOPED_ONETIME_SERVICES).
   if (services.deadAnimalRemoval) {
-    assertDeadAnimalRemovalEnabled();
-    const deadAnimalInput = services.deadAnimalRemoval;
-    if (deadAnimalInput !== true && Object.prototype.toString.call(deadAnimalInput) !== '[object Object]') {
-      throw buildPricingError('deadAnimalRemoval must be an object like { tier }', { field: 'deadAnimalRemoval' });
-    }
-    if (!useCommercialManualQuote(deadAnimalInput, 'pest_control')) {
-      const result = priceDeadAnimalRemoval({
-        tier: deadAnimalInput === true ? undefined : deadAnimalInput.tier,
-      });
+    const deadAnimalInput = readDeadAnimalInput(services);
+    if (!useCommercialManualQuote(services.deadAnimalRemoval, 'pest_control')) {
+      const result = priceDeadAnimalRemoval(deadAnimalInput);
       (result.manualReviewReasons || []).forEach(addManualReviewReason);
-      lineItems.push(result);
+      lineItems.push(...withSameDayFee(result, deadAnimalInput.sameDayDate));
     }
   }
 

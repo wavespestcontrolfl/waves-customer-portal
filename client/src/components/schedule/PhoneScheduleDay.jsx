@@ -1,37 +1,9 @@
 // admin-ui-standard: v1
-import { useState } from 'react';
 import { CalendarDays } from 'lucide-react';
 import { etDateString, formatETDateOnly } from '../../lib/timezone';
-import { WavesFace } from '../WavesIcons';
-import { cn } from '../ui';
 import MobileDayStrip from './MobileDayStrip';
 import ScheduleClientSearch from './ScheduleClientSearch';
 import './phoneSchedule.css';
-
-const PHONE_VIEWS = [
-  { id: 'day', label: 'Day' },
-  { id: 'week', label: 'Week' },
-  { id: 'month', label: 'Month' },
-  { id: 'list', label: 'List' },
-];
-
-export const isPhoneView = (mode) => PHONE_VIEWS.some((view) => view.id === mode);
-
-export function PhoneViewSwitch({ viewMode, onViewModeChange }) {
-  return (
-    <div role="group" aria-label="Schedule view" className="my-2 flex gap-1.5">
-      {PHONE_VIEWS.map((view) => (
-        <button type="button" key={view.id} aria-pressed={viewMode === view.id} onClick={() => onViewModeChange(view.id)}
-          className={cn(
-            'inline-flex h-11 flex-1 items-center justify-center rounded-sm border-hairline border-solid px-2 text-14 font-medium transition-colors u-focus-ring',
-            viewMode === view.id ? 'waves-pill-selected' : 'waves-seg-btn',
-          )}>
-          {view.label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 // The day's controls while its first visits load.
 export function PendingDayControls({ date, onToday }) {
@@ -46,25 +18,21 @@ export function PendingDayControls({ date, onToday }) {
   );
 }
 
-export default function PhoneScheduleDay({ date, onSelect, viewSwitch, onAppointment, children }) {
-  const [searching, setSearching] = useState(false);
-  const tools = (
-    <div className="phone-day-tools">
-      {date !== etDateString() && <button type="button" onClick={() => onSelect(etDateString())}>Today</button>}
-      <button type="button" aria-label="Search appointments" aria-expanded={searching} onClick={() => setSearching(!searching)}>
-        <WavesFace />
-      </button>
-    </div>
-  );
+// The phone's Schedule is one day (owner 2026-12-24): the search, then the days to slide and tap.
+export default function PhoneScheduleDay({ date, onSelect, onAppointment }) {
+  const today = etDateString();
   return (
-    <div className="admin-phone-days">
-      <div className="my-2 flex gap-2 empty:hidden [&>button]:flex-1">{children}</div>
-      {viewSwitch}
-      <MobileDayStrip date={date} tools={tools} onSelect={onSelect} />
-      {searching && <ScheduleClientSearch autoFocus className="my-2" onSelect={(visit) => {
-        setSearching(false);
-        onAppointment(visit);
-      }} />}
-    </div>
+    <>
+      <ScheduleClientSearch className="mb-2" onSelect={onAppointment} />
+      <div className="admin-phone-days mb-2 flex">
+        {date !== today && (
+          <button type="button" onClick={() => onSelect(today)}
+            className="waves-seg-btn u-focus-ring mt-0.5 mr-0.5 h-14 min-w-[52px] shrink-0 rounded-[9px] px-1 text-14 font-medium">
+            Today
+          </button>
+        )}
+        <MobileDayStrip className="min-w-0 flex-1" date={date} onSelect={onSelect} />
+      </div>
+    </>
   );
 }

@@ -69,6 +69,20 @@ describe('reschedule proposal controls', () => {
   });
 });
 
+describe('a renter booked without waiting for approval', () => {
+  it('shows why ahead of the call summary; every other card keeps its summary', async () => {
+    const why = "The renter agreed this time with staff, so the property manager's approval does not hold the booking. Dead animal smell.";
+    const renter = { ...ordinary, id: 'renter', first_name: 'Renter', reason_code: 'caller_not_authorized', summary: why, lead_synopsis: 'Renter synopsis.' };
+    const other = { ...ordinary, summary: 'Card text.', lead_synopsis: 'Ordinary synopsis.' };
+    adminFetch.mockImplementation(async (url) => (url.startsWith('/admin/triage?')
+      ? { items: [renter, other], counts: { open: 2, resolved: 0, dismissed: 0 } } : { success: true }));
+    render(<TriageInboxTabV2 />);
+    expect(await screen.findByText(why)).toBeInTheDocument();
+    expect(screen.getByText('Ordinary synopsis.')).toBeInTheDocument();
+    expect(screen.queryByText('Renter synopsis.')).not.toBeInTheDocument();
+  });
+});
+
 describe('Deny question', () => {
   it('shows every "What was wrong?" choice in a grid, not a sliding row (answer sets stay fully visible)', async () => {
     render(<TriageInboxTabV2 />);

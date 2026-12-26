@@ -24,12 +24,12 @@ describe('estimate assistant service-library lookup', () => {
 });
 
 describe('admin pricing calculators (/estimate, /quick-quote) input', () => {
-  test.each(['light', 'LIGHT', 'four_x', 'premium', 'gold', ['standard'], 0])('rejects tier %p with a 400', async (tier) => {
+  test.each(['light', 'LIGHT', 'enhanced', 'four_x', 'premium', 'gold', ['standard'], 0])('rejects tier %p with a 400', async (tier) => {
     await expect(resolvePricingQuoteInput({ services: { treeShrub: { tier } } }))
       .rejects.toMatchObject({ statusCode: 400, isOperational: true });
   });
 
-  test.each([undefined, null, '', 'standard', 'enhanced'])('accepts tier %p', async (tier) => {
+  test.each([undefined, null, '', 'standard'])('accepts tier %p', async (tier) => {
     await expect(resolvePricingQuoteInput({ services: { treeShrub: { tier } } })).resolves.toBeTruthy();
   });
 

@@ -1,62 +1,8 @@
-// Day-only promise part E (owner 2026-11-05 "D2 a", 2026-11-06 "office"): the office's words and request fields for
-// the "Customer asked for this time" box and the "Told: ..." badge. Pure helpers, no styles, so the Tier 1 dialogs and the
-// legacy inline-style windows share one set of words.
-import { addETDays, etDateString, etDatetimeLocalToISO } from '../../lib/timezone';
-
-export const ASKED_TIME_LABEL = 'Customer asked for this time';
-export const PHONE_SCRIPT_HINT = "Promise the day only: 'We'll text your arrival window the day before.'";
-export const ASKED_TIME_CHECKED_HINT = 'Tell the customer this time.';
-
-// The server's DAY_PROMISE_CUTOFF_HOURS (services/time-promise.js): inside this many hours the 24-hour text takes over, so no
-// sender promises only the day. A server test pins this number to the server's.
-export const DAY_PROMISE_CUTOFF_HOURS = 24.25;
-
-/** Does the chosen slot start more than the cutoff from now? `slot` = { date 'YYYY-MM-DD', start 'HH:MM' (ET), timeChosen }.
- *  No date, no start or a time not chosen yet: false (the server's rule for a missing start: window copy stays). */
-export function startsBeyondCutoff(slot, now = new Date()) {
-  if (!slot || slot.timeChosen === false) return false;
-  const iso = etDatetimeLocalToISO(`${String(slot.date || '').slice(0, 10)}T${String(slot.start || '').slice(0, 5)}`);
-  return iso !== null && (Date.parse(iso) - now.getTime()) / 3600000 > DAY_PROMISE_CUTOFF_HOURS;
-}
-
-/** Is the slot's date today or tomorrow on the ET calendar? The server then always names the window (owner 2026-11-19):
- *  "the day before" would be today. */
-function startsByTomorrow(slot, now) {
-  return String(slot.date || '').slice(0, 10) <= etDateString(addETDays(now, 1));
-}
-
-/** Will the office be able to promise only the day for this slot? The server's rule (time-promise.shouldPromiseDayOnly): the
- *  slot starts after the cutoff, is not today or tomorrow, AND the customer's 24-hour reminder will go out
- *  (`slot.reminder24hOn === true`). A missing or unknown reminder answer reads as "will not go out", as the senders read
- *  unreadable preferences. */
-export function dayScriptApplies(slot, now = new Date()) {
-  return !!slot && slot.reminder24hOn === true && changesDate(slot) && startsBeyondCutoff(slot, now) && !startsByTomorrow(slot, now);
-}
-
-/** The MOVE rule of time-promise.dayOnlyMoveDecision: a same-date re-time always names the new window, so only a change of
- *  DATE can be promised as the day. `slot.originalDate` (the visit's date before this save) is given by the edit and
- *  reschedule windows; the booking window has none and is not a move. Both are plain 'YYYY-MM-DD' ET dates. */
-function changesDate(slot) {
-  if (!slot.originalDate) return true;
-  return String(slot.date || '').slice(0, 10) !== String(slot.originalDate).slice(0, 10);
-}
-
-/** The helper line under the time picker. Box checked: "Tell the customer this time." Box unchecked: the day-only phone
- *  script only while the server would really promise only the day (dayScriptApplies); otherwise the same "Tell the customer
- *  this time." line, since the text with the window never comes. */
-export function askedTimeHint(checked, slot, now = new Date()) {
-  if (checked === true) return ASKED_TIME_CHECKED_HINT;
-  return dayScriptApplies(slot, now) ? PHONE_SCRIPT_HINT : ASKED_TIME_CHECKED_HINT;
-}
+// The office's create-request field for a locked time, and the words of the "Told: ..." badge. Pure helpers, no styles.
 
 /** The create request field: only a checked box sends it (the server stores true; nothing else is written). */
 export function askedTimeCreateFields(checked) {
   return checked === true ? { customerAskedTime: true } : {};
-}
-
-/** The edit and reschedule request field: while `enabled`, a move sends the box as true or false. Otherwise nothing. */
-export function askedTimeMoveFields(enabled, checked) {
-  return enabled === true ? { customerAskedTime: checked === true } : {};
 }
 
 const SHORT_DAY = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });

@@ -106,7 +106,7 @@ const IRREVERSIBLE_TOOL_NAMES = new Set([
   'accept_estimate',
   // An estimate sent to the customer (text and/or email) cannot be unsent.
   'send_estimate',
-  // The Dispatch board has no Reopen for a resolved Action Queue card.
+  // A resolved dispatch alert has no Reopen.
   'resolve_dispatch_alert',
   // An email cannot be unsent.
   'compose_email',

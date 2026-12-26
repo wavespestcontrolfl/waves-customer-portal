@@ -266,8 +266,8 @@ async function annotateAttempt(alertId, reason, stillParked = null) {
         payload: db.raw("COALESCE(payload, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ auto_attempt: { at: new Date().toISOString(), reason } })]),
       })
       .returning(['id', 'type', 'severity', 'tech_id', 'job_id', 'payload', 'created_at', 'resolved_at', 'resolved_by']);
-    // Re-broadcast the still-open card so every open board shows the reason
-    // now (useDispatchAlerts merges a known id), not after a reload.
+    // Re-broadcast the still-open alert, so a technician pop-up open on the
+    // Board counts the waiting stops again now, not after a reload.
     if (row) emitAlert(row);
     return !!row;
   } catch (err) {
@@ -392,7 +392,7 @@ function makeStillParkedGuard({ alertId, absentTechId, date, stopId, toTechId, a
  * Pure: why `stop` (as read right now) cannot be attempted, or null if it
  * can. `skipped: true` means idempotent no-op (never annotated — nothing
  * changed that a dispatcher needs telling about); `skipped: false` means a
- * scope exclusion worth annotating on the alert for AlertCard to show.
+ * scope exclusion worth annotating on the alert for Follow-ups to show.
  */
 function stopMoveRefusal(stop, absentTechId, date) {
   if (!stop) return { reason: 'stop_not_found', skipped: false };

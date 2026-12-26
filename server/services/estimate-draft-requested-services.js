@@ -33,7 +33,7 @@ const SERVICE_KEY_GROUPS = Object.freeze([
   ['svcExclusion', ['rodentexclusion', 'exclusion', 'exclusionv2', 'rodentwiremesh', 'rodentbirdboxes', 'rodentbirdbox', 'rodentplugging']],
   ['svcRodentGuarantee', ['rodentguarantee', 'rodentguaranteecombo']],
   ['svcRodentSanitation', ['sanitation', 'rodentsanitation']],
-  ['svcRodentDeadAnimal', ['deadanimal', 'deadanimalremoval', 'rodentdeadanimalremoval']],
+  ['svcRodentDeadAnimal', ['deadanimal', 'deadanimalremoval', 'rodentdeadanimalremoval', 'rodentdeadanimalsanitation']],
   ['svcRoach', ['germanroach', 'germanroachinitial']],
   ['svcFlea', ['flea', 'fleapackage', 'fleaelimination']],
   ['svcFleaExterior', ['fleaexterior']],
@@ -120,6 +120,13 @@ function applyServiceSubtypes(key, val, flags) {
   }
 }
 
+function markService(cb, key, val, flags) {
+  flags[cb] = true;
+  // The cleanup sold with a dead rodent removal: lose it and a regenerated draft drops the sanitation price.
+  if (key === 'rodentdeadanimalsanitation' || val?.sanitation === 'light') flags.deadAnimalSanitation = true;
+  applyServiceSubtypes(key, val, flags);
+}
+
 function applyPestInitialRoach(val, flags, { fromRequestMap = false } = {}) {
   const obj = val && typeof val === 'object' ? val : {};
   const explicitMod = normalizedRoachModifier(obj.roachType);
@@ -150,10 +157,7 @@ function collectFromServiceMap(obj, flags) {
       continue;
     }
     const cb = STRUCTURED_SERVICE_KEY_MAP[key];
-    if (cb) {
-      flags[cb] = true;
-      applyServiceSubtypes(key, val, flags);
-    }
+    if (cb) markService(cb, key, val, flags);
   }
 }
 
@@ -183,10 +187,7 @@ function collectFromLineArray(arr, flags) {
       continue;
     }
     const cb = STRUCTURED_SERVICE_KEY_MAP[key];
-    if (cb) {
-      flags[cb] = true;
-      applyServiceSubtypes(key, item, flags);
-    }
+    if (cb) markService(cb, key, item, flags);
   }
 }
 

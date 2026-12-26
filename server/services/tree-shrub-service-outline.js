@@ -156,7 +156,7 @@ const TS_COPY = Object.freeze({
   treatments: Object.freeze([
     { key: 'inspection', label: 'Inspection', text: 'Every palm, bed and tree, each visit; some visits are inspection only.' },
     { key: 'barrier', label: 'Bed weed barrier', text: 'A granular pre-emergent in beds, at least 60 days apart; it stops weed seeds, not weeds already up.' },
-    { key: 'feeding', label: 'Palm fertilizer', text: 'Slow-release, spread under the whole canopy, at least three months apart.' },
+    { key: 'feeding', label: 'Palm fertilizer', text: 'Slow-release, spread under the whole canopy, about three months apart.' },
     { key: 'feeding', label: 'Shrub fertilizer', text: 'Slow-release and never routine: only for a documented plant or site need, up to twice a year in spring and late fall, below the bag’s amount to stay inside the county nitrogen limit.' },
     { key: 'micros', label: 'Micronutrients', text: 'Iron, manganese or soil acidifier, only where a shortage shows.' },
     { key: 'insects', label: 'Insect and mite control', text: 'Sprays on live finds, matched to the life stage. Root-zone (neonicotinoid) treatments only where the same pest has come back, within a yearly limit.' },

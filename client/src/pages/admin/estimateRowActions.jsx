@@ -4,6 +4,8 @@
 import React, { Suspense, useCallback, useState } from "react";
 import {
   Archive,
+  ArrowLeft,
+  CalendarCheck,
   CalendarPlus,
   Check,
   ClipboardList,
@@ -60,7 +62,7 @@ function canToggleEstimateOptions(estimate) {
     !EDIT_REFUSED_SOURCES.includes(estimate.source)
   );
 }
-function canMarkEstimateLost(estimate) {
+export function canMarkEstimateLost(estimate) {
   return (
     !estimate.archivedAt &&
     !estimate.repricePending &&
@@ -246,14 +248,16 @@ export function markLostMenuItem(estimate, onMarkLost) {
   );
 }
 
-export function archiveMenuItem(estimate, onArchive) {
+export function archiveMenuItem(estimate, on) {
+  if (estimate.archivedAt) {
+    return { key: "unarchive", label: "Unarchive", icon: <ArrowLeft {...ICON} />, onClick: () => on.unarchive(estimate) };
+  }
   return (
-    !estimate.archivedAt &&
     ["sent", "viewed", "declined", "expired", "accepted"].includes(estimate.status) && {
       key: "archive",
       label: "Archive",
       icon: <Archive {...ICON} />,
-      onClick: () => onArchive?.(estimate),
+      onClick: () => on.archive(estimate),
     }
   );
 }
@@ -281,4 +285,34 @@ export function ScheduleEstimateDialog({ estimate, onClose, refreshEstimates }) 
       />
     </Suspense>
   );
+}
+
+export function bookingLinkMenuItem(estimate, onLink) {
+  const offered = !estimate.archivedAt && ["sent", "viewed", "accepted"].includes(estimate.status) && estimate.bookingLinkEligible === true;
+  return offered && {
+    key: "send-booking",
+    label: "Send booking link",
+    icon: <CalendarCheck size={16} strokeWidth={1.75} />,
+    disabled: !estimate.customerPhone,
+    title: estimate.customerPhone ? "Text the customer a link to self-schedule" : "No phone on file",
+    onClick: () => onLink(estimate),
+  };
+}
+
+export function canExtendEstimate(estimate) {
+  if (estimate.archivedAt || estimate.fixedBidValidity) return false;
+  if (typeof estimate.extendEligible === "boolean") return estimate.extendEligible;
+  return (
+    ["sent", "viewed", "expired"].includes(estimate.status) &&
+    Boolean(estimate.sentAt || estimate.viewedAt)
+  );
+}
+
+export function extendMenuItem(estimate, onExtend) {
+  return canExtendEstimate(estimate) && {
+    key: "extend",
+    label: estimate.status === "expired" ? "Reopen + extend" : "Extend estimate",
+    icon: <CalendarCheck size={16} strokeWidth={1.75} />,
+    onClick: () => onExtend(estimate),
+  };
 }

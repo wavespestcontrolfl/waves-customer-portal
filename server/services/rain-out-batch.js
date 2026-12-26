@@ -38,7 +38,7 @@ const { normalizePreferences } = require('./auto-dispatch/preferences');
 const {
   applyAssignable, assertAssignableTechnician, isOffDay, loadTechShifts, absentTechDays, shiftBounds,
 } = require('./technician-eligibility');
-const { categoriesForServices, assertCapabilitiesActive } = require('./technician-capabilities');
+const { capabilitiesForServices, assertCapabilitiesActive } = require('./technician-capabilities');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('./stops-ahead');
 const { loadActiveOutdoorHolds, saveOutdoorHold } = require('./scheduling/rain-outdoor-hold');
 const { techScopedConfirmActive } = require('./scheduling/occupancy');
@@ -628,7 +628,7 @@ async function resolveBlockedTechIdsForStop(stop, { addonsByServiceId, conn, blo
         service_key_snapshot: a.service_key_snapshot || null,
       })),
     ]);
-    const cats = (await categoriesForServicesFn(conn, items)) || [];
+    const cats = ((await categoriesForServicesFn(conn, items)) || []).flat();
     for (const [tid, offSet] of blockedByTech.entries()) {
       if (cats.some((cat) => offSet.has(cat))) blocked.add(tid);
     }
@@ -724,7 +724,7 @@ function resolvePreviewDeps(conn, deps) {
     loadMowingPrefsFn: deps.loadMowingPrefs || defaultLoadMowingPrefs,
     loadOccupancyCoordsFn: deps.loadOccupancyCoords || defaultLoadOccupancyCoords,
     loadTechStartPointsFn: deps.loadTechStartPoints || loadTechStartPoints,
-    resolveDryHoursFn: deps.resolveDryHours || resolveDryHours, categoriesForServicesFn: deps.categoriesForServices || categoriesForServices,
+    resolveDryHoursFn: deps.resolveDryHours || resolveDryHours, categoriesForServicesFn: deps.categoriesForServices || capabilitiesForServices,
   };
 }
 

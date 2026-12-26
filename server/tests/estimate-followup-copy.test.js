@@ -147,6 +147,13 @@ describe('followupEmailVars', () => {
 });
 
 describe('truth scope — recurring-terms claims only where the estimate page makes them', () => {
+  // Owner 2026-12-26: the 90-day count is back, and same-day service is a promise for one-time work only.
+  test('the money-back guarantee says 90 days; only one-time estimates mention same-day service', () => {
+    for (const line of [RECURRING_TERMS_BENEFIT, LAWN_BENEFIT]) expect(line).toMatch(/90-day money-back guarantee/);
+    const sameDay = Object.keys(PACKS).filter((category) => /same-day/i.test(JSON.stringify(PACKS[category])));
+    expect(sameDay).toEqual(['one_time']);
+  });
+
   const NEUTRAL_CATEGORIES = ['rodent', 'termite', 'palm_injection', 'commercial', 'bundle', 'unknown'];
 
   test.each(NEUTRAL_CATEGORIES)('%s benefit line is terms-neutral', (category) => {

@@ -42,7 +42,7 @@ describe("buildMoneyCards", () => {
     const { Year } = slides(values).revenue;
     expect(Year).toMatchObject({ say: "November was your best month", sub: "Revenue by month, $14,775 in all" });
     expect(Year.line.map((c) => c.name)).toEqual(["October 2026", "November 2026", "December 2026 so far"]);
-    expect(Year).toMatchObject({ unfinished: true, note: "Dots: this month so far" });
+    expect(Year).toMatchObject({ unfinished: true });
   });
 
   it("ranks this month's work by service, and says how many visits have no price", () => {

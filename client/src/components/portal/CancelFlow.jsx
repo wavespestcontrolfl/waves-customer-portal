@@ -100,7 +100,7 @@ const isoDaysFromNow = (days) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-export default function CancelFlow({ tierName, styles, compact, onOpenRequest, refreshCustomer, movingEntryEnabled }) {
+export default function CancelFlow({ tierName, styles, compact, onOpenChange, onOpenRequest, refreshCustomer, movingEntryEnabled }) {
   const { muted, subtle, primaryButton, secondaryButton, smallLinkButton } = styles;
   const [stage, setStage] = useState('entry');
   const [busy, setBusy] = useState(false);
@@ -133,6 +133,8 @@ export default function CancelFlow({ tierName, styles, compact, onOpenRequest, r
   useEffect(() => {
     if (['review', 'reason', 'card', 'confirm', 'receipt', 'done'].includes(stage)) headingRef.current?.focus?.();
   }, [stage]);
+  // The Plan tab shows a plain "Cancel plan" link until the steps are open.
+  useEffect(() => { onOpenChange?.(stage !== 'entry'); }, [stage, onOpenChange]);
 
   const partial = excluded.length > 0 && excluded.length < families.length;
   const selectedFamilies = partial ? families.filter((f) => !excluded.includes(f.key)).map((f) => f.key) : undefined;
@@ -429,12 +431,7 @@ export default function CancelFlow({ tierName, styles, compact, onOpenRequest, r
 
   if (stage === 'entry' || stage === 'loading') {
     return (
-      <>
-        <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>Cancel your plan any time.</div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 }}>
-          <button type="button" onClick={start} disabled={busy} className="waves-focus-ring" style={smallLinkButton}>{busy ? 'Loading…' : 'Cancel'}</button>
-        </div>
-      </>
+      <button type="button" onClick={start} disabled={busy} className="waves-focus-ring" style={{ ...smallLinkButton, minHeight: 44 }}>{busy ? 'Loading…' : 'Cancel plan'}</button>
     );
   }
 

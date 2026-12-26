@@ -2,9 +2,12 @@ import { Link } from 'react-router-dom';
 import { Truck } from 'lucide-react';
 import { lastCheckedLabel } from './useTruckKit';
 
+// The Truck tab of Schedule with its check open (pages/admin/truck/TruckCheck.jsx).
+export const TRUCK_CHECK_LINK = '/admin/dispatch?tab=truck&check=1';
+
 // Today column card: shown only while a truck check is due,
-// so a checked truck costs the technician nothing on the Today page.
-export default function TechTruckCheckCard({ kit, base, visitSearch = '' }) {
+// so a checked truck costs the technician nothing on the page.
+export default function TechTruckCheckCard({ kit }) {
   if (!kit?.truck || !kit.due) return null;
   const count = kit.kit?.length || 0;
   return (
@@ -14,7 +17,7 @@ export default function TechTruckCheckCard({ kit, base, visitSearch = '' }) {
         <h2>{kit.truck.name}</h2>
         <p className="tf-muted">{lastCheckedLabel(kit.lastCheck?.checked_at)} · {count} {count === 1 ? 'item' : 'items'} on the list</p>
         <div className="tf-actions">
-          <Link className="tf-button tf-primary" to={`${base}/truck-check${visitSearch}`}>Check</Link>
+          <Link className="tf-button tf-primary" to={TRUCK_CHECK_LINK}>Check</Link>
         </div>
       </div>
     </section>

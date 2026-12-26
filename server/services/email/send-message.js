@@ -130,7 +130,8 @@ async function appendSavedGmailSignatureHtml(encodedBody, gmailClient, log = log
       safeWarn(log, `[email] saved signature unavailable (${contextId}) — refusing unsigned send`);
       return { ok: false, error: SIGNATURE_MISSING_ERROR };
     }
-    const sigDiv = `<div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature">${signature}</div>`;
+    // No gmail_signature label: it marks the block as one Gmail may fold behind its three dots (owner 2026-12-23).
+    const sigDiv = `<div dir="ltr">${signature}</div>`;
     return { ok: true, html: html.trimEnd().endsWith(sigDiv) ? html : `${html}<div><br></div>${sigDiv}` };
   } catch (err) {
     safeWarn(log, `[email] saved signature lookup failed (${contextId}): ${err?.code || 'error'}`);

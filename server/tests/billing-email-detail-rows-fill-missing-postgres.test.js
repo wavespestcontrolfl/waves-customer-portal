@@ -15,7 +15,7 @@ const { randomUUID } = require('node:crypto');
 const connection = process.env.APP_TEST_DATABASE_URL;
 const postgres = connection ? describe : describe.skip;
 const schema = `billing_email_fill_missing_${randomUUID().replaceAll('-', '')}`;
-const MARKERS = ['migration:20260930090000', 'migration:20260930100100'];
+const MARKERS = ['migration:20260930090000', 'migration:20260930100100', 'migration:20261226030000'];
 const MARKER = 'migration:20260930100100';
 let admin;
 let db;

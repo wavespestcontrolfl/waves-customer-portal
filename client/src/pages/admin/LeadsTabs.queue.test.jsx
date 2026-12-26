@@ -4,7 +4,8 @@ import '@testing-library/jest-dom/vitest';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LeadsSection, warmTab } from './LeadsTabs';
+import { warmTab } from './LeadsTabs';
+import { LeadsSection } from './quotes/leads-test-kit';
 import EstimatesPageV2 from './EstimatesPageV2';
 import { forgetLastLists } from '../../lib/adminReadCache';
 import { IntelligenceBarPageDataProvider, useIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
@@ -88,7 +89,7 @@ describe('Pipeline queue navigation', () => {
     mountWorkspace('/admin/pipeline?tab=leads&leadSearch=Prospect');
     fireEvent.click((await screen.findAllByRole('button', { name: 'QA Prospect' }))[0]);
     expect(screen.queryByRole('button', { name: 'Start quote' })).toBeNull();
-    const start = within(await screen.findByRole('group', { name: 'Actions for QA Prospect' })).getByRole('button', { name: 'Create estimate' });
+    const start = within((await screen.findAllByRole('group', { name: 'Actions for QA Prospect' }))[0]).getByRole('button', { name: 'Estimate' });
     const reads = queueCalls().length;
     fireEvent.click(start);
     // The real workspace lazy-loads its estimator on the first quote.
@@ -117,7 +118,7 @@ describe('Pipeline queue navigation', () => {
     }
     render(<MemoryRouter initialEntries={['/admin/pipeline?tab=leads&editEstimateId=old&customerId=stale']}><Pipeline /><Location /></MemoryRouter>);
     fireEvent.click((await screen.findAllByRole('button', { name: 'QA Prospect' }))[0]);
-    fireEvent.click(await screen.findByRole('button', { name: 'Create estimate' }));
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Estimate' }))[0]);
     const params = new URLSearchParams(screen.getByLabelText('Current route').textContent);
     expect(params.get('tab')).toBe('new');
     expect(params.get('leadId')).toBe(lead.id);
@@ -125,7 +126,7 @@ describe('Pipeline queue navigation', () => {
     expect(params.get('customerId')).toBeNull();
     expect(params.get('address')).toContain('100 Test Lane');
   });
-  it('sorts source before pagination and shows observed evidence separately from the caller’s answer', async () => {
+  it('shows observed evidence separately from the caller’s answer', async () => {
     const source = { kind: 'copilot', label: 'Microsoft Copilot', detail: 'AI assistant referral', basis: 'The saved referral identifies Microsoft Copilot.' };
     const base = fetch.getMockImplementation();
     fetch.mockImplementation(async (url, opts) => {
@@ -137,13 +138,8 @@ describe('Pipeline queue navigation', () => {
       return { ok: true, json: async () => ({ leads: [{ ...lead, heard_about: 'friend_neighbor', source_evidence: source }], total: 88 }) };
     });
     vi.stubGlobal('innerWidth', 1440);
-    mount('/admin/pipeline?leadPage=2');
+    mount();
     expect(await screen.findByText('Microsoft Copilot')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Sort by source, ascending' }));
-    await waitFor(() => {
-      const q = new URL(queueCalls().at(-1).path, 'http://localhost').searchParams;
-      expect([q.get('sort'), q.get('order'), q.get('page')]).toEqual(['source', 'asc', '1']);
-    });
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect', exact: true }));
     expect(await screen.findByText(source.basis)).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'How did you find us?' })).toHaveValue('friend_neighbor');
@@ -194,12 +190,10 @@ describe('Pipeline queue navigation', () => {
       ? pending.promise
       : base(url, opts));
     mount();
-    expect(screen.getAllByText('Loading leads…').length).toBeGreaterThan(0);
-    expect(screen.queryByText('No leads found')).not.toBeInTheDocument();
-    expect(screen.queryByText('0 leads')).not.toBeInTheDocument();
+    expect(screen.getByText('Loading…')).toBeVisible();
+    expect(screen.queryByText('Nobody is waiting')).not.toBeInTheDocument();
     await act(async () => pending.resolve({ ok: true, json: async () => ({ leads: [], total: 0 }) }));
-    expect(await screen.findByText('No leads found')).toBeInTheDocument();
-    expect(screen.getByText('0 leads')).toBeInTheDocument();
+    expect(await screen.findByText('Nobody is waiting')).toBeInTheDocument();
   });
   it('does not let a stale initial response replace newer filtered results', async () => {
     const pending = [];
@@ -229,8 +223,7 @@ describe('Pipeline queue navigation', () => {
       : base(url, opts));
     mount();
     expect(await screen.findByText(/Synthetic pipeline failure/)).toBeInTheDocument();
-    expect(screen.getByText('Lead results unavailable')).toBeInTheDocument();
-    expect(screen.queryByText('No leads found')).not.toBeInTheDocument();
+    expect(screen.queryByText('Nobody is waiting')).not.toBeInTheDocument();
   });
   it('collects a loss reason before the stage selector posts to the lost endpoint', async () => {
     mount();
@@ -251,14 +244,14 @@ describe('Pipeline queue navigation', () => {
   it('refreshes activity after messaging without collapsing the active lead', async () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Message', exact: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Text', exact: true }));
     expect(openMessages.mock.calls[0][1].leadId).toBe("lead-qa");
     const before = calls.filter(({ path }) => path === '/api/admin/leads/lead-qa').length;
     await act(async () => openMessages.mock.calls[0][1].onSent());
     await waitFor(() => expect(calls.filter(({ path }) => path === '/api/admin/leads/lead-qa').length).toBeGreaterThan(before));
     expect(screen.getByRole('button', { name: 'QA Prospect', exact: true })).toHaveAttribute('aria-expanded', 'true');
   });
-  it('Create estimate hands the builder the whole address when the city and ZIP sit in their own columns', async () => {
+  it('Estimate hands the builder the whole address when the city and ZIP sit in their own columns', async () => {
     const base = fetch.getMockImplementation();
     fetch.mockImplementation(async (url, opts) => {
       if (!String(url).includes('/admin/leads?')) return base(url, opts);
@@ -267,7 +260,7 @@ describe('Pipeline queue navigation', () => {
     });
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Create estimate' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Estimate' }));
     await waitFor(() => expect(new URLSearchParams(screen.getByLabelText('Current route').textContent).get('address'))
       .toBe('100 Test Palm Way, Parrish, FL 34219'));
   });
@@ -333,19 +326,28 @@ describe('Pipeline queue navigation', () => {
     expect(params.get('status')).toBeNull();
     expect(screen.getByLabelText('Current route')).toHaveTextContent('source_name=Synthetic');
   });
-  it('pages the list with the linked stage and sort, including viewed leads', async () => {
-    mount('/admin/pipeline?leadStatus=estimate_viewed&leadSort=name');
-    await screen.findByRole('button', { name: 'QA Prospect' });
+  it('reads every page of leads, so nobody is left off the list, and shows 50 people at a time', async () => {
+    const all = Array.from({ length: 230 }, (_, i) => ({ ...lead, id: `lead-${i}`, first_name: `N${i}`, phone: null, first_contact_at: new Date(Date.UTC(2026, 0, 1) - i * 60000).toISOString() }));
+    fetch.mockImplementation(async (url, options) => {
+      const path = String(url); calls.push({ path, options });
+      if (!path.includes('/admin/leads?')) return { ok: true, json: async () => ({}) };
+      const page = Number(new URL(path, 'http://localhost').searchParams.get('page'));
+      return { ok: true, json: async () => ({ leads: all.slice((page - 1) * 200, page * 200), total: 230 }) };
+    });
+    mount('/admin/pipeline?leadStatus=estimate_viewed');
+    await screen.findByRole('button', { name: 'N0 Prospect' });
+    expect(queueCalls().map(({ path }) => new URL(path, 'http://localhost').searchParams.get('page'))).toEqual(['1', '2']);
+    expect(queueCalls().every(({ path }) => path.includes('status=estimate_viewed'))).toBe(true);
+    expect(screen.queryByRole('button', { name: 'N50 Prospect' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(queueCalls().some(({path}) => new URL(path, 'http://localhost').searchParams.get('page') === '2')).toBe(true));
-    const params = new URL(queueCalls().at(-1).path, 'http://localhost').searchParams;
-    expect(params.get('status')).toBe('estimate_viewed'); expect(params.get('sort')).toBe('name'); expect(params.get('order')).toBe('asc');
+    expect(await screen.findByRole('button', { name: 'N50 Prospect' })).toBeVisible();
+    expect(screen.getByLabelText('Current route')).toHaveTextContent('leadPage=2');
   });
-  it('debounces search without reading the charts again', async () => {
+  it('debounces search and reads no charts', async () => {
     mount(); await screen.findByRole('button', { name: 'QA Prospect' });
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'QA mosquito' } });
     await waitFor(() => expect(queueCalls().at(-1).path).toContain('search=QA+mosquito'));
-    expect(calls.filter(({path}) => path.includes('/analytics/'))).toHaveLength(3);
+    expect(calls.filter(({path}) => path.includes('/analytics/'))).toHaveLength(0);
     expect(screen.getByLabelText('Current route')).toHaveTextContent('leadSearch=QA+mosquito');
   });
   it('creates a lead without estimator or property requirements', () => {
@@ -429,7 +431,7 @@ describe('Pipeline queue navigation', () => {
     });
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    await screen.findByRole('button', { name: 'Message' });
+    await screen.findByRole('button', { name: 'Text' });
     expect(screen.queryByRole('button', { name: 'Consultation link' })).toBeNull();
     expect(calls.some(({ path }) => path.includes('/consultation-link'))).toBe(false);
   });
@@ -468,13 +470,13 @@ describe('Actions on an open lead', () => {
     });
   }
 
-  it('offers only the everyday actions, all yellow, above the details', async () => {
+  it('puts the next step first and yellow, the rest white, above the details', async () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
     const row = await actionRow();
     const buttons = within(row).getAllByRole('button');
-    expect(buttons.map((button) => button.textContent)).toEqual(['Message', 'Call', 'Create estimate', 'Consultation link']);
-    expect(buttons.every((button) => button.classList.contains('ui-btn-primary'))).toBe(true);
+    expect(buttons.map((button) => button.textContent)).toEqual(['Call', 'Text', 'Estimate', 'Book', 'History']);
+    expect(buttons.map((button) => button.classList.contains('ui-btn-primary'))).toEqual([true, false, false, false, false]);
     expect(row.compareDocumentPosition(screen.getByRole('heading', { name: 'Details' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
@@ -489,7 +491,7 @@ describe('Actions on an open lead', () => {
     expect(screen.getByRole('heading', { name: 'Details' }).compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     fireEvent.click(button);
     let popup = within(screen.getByRole('dialog', { name: 'Delete lead' }));
-    expect(popup.getByText(/This removes QA Prospect from the pipeline/)).toBeVisible();
+    expect(popup.getByText(/This removes QA Prospect from Leads/)).toBeVisible();
     fireEvent.click(popup.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(deletes()).toHaveLength(0);
@@ -519,16 +521,16 @@ describe('Actions on an open lead', () => {
     serveLead({ status: 'duplicate' });
     mount();
     const stage = await screen.findByRole('combobox', { name: 'Stage for QA Prospect' });
-    expect([...stage.options].map((o) => o.textContent)).toEqual(['New', 'Contacted', 'Estimate sent', 'Won', 'Lost', 'Duplicate']);
+    expect([...stage.options].map((o) => o.textContent)).toEqual(['New', 'Contacted', 'Sent', 'Won', 'Lost', 'Duplicate']);
   });
 
-  it('offers no Message or Call on a lead with no phone number', async () => {
+  it('offers no Text or Call on a lead with no phone number', async () => {
     serveLead({ phone: null, email: 'qa@example.com' });
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
     const row = within(await actionRow());
-    expect(row.getByRole('button', { name: 'Create estimate' })).toBeVisible();
-    expect(row.queryByRole('button', { name: 'Message' })).toBeNull();
+    expect(row.getByRole('button', { name: 'Estimate' })).toBeVisible();
+    expect(row.queryByRole('button', { name: 'Text' })).toBeNull();
     expect(row.queryByRole('button', { name: 'Call' })).toBeNull();
   });
 
@@ -539,7 +541,7 @@ describe('Actions on an open lead', () => {
     fetch.mockImplementation((url, opts) => String(url).includes('/consultation-link') ? probe.promise : served(url, opts));
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    const link = within(await actionRow()).getByRole('button', { name: 'Consultation link' });
+    const link = await screen.findByRole('button', { name: 'Consultation link' });
     expect(link).toBeDisabled();
     await act(async () => probe.resolve({ ok: true, json: async () => ({ enabled: true, available: true }) }));
     expect(link).toBeEnabled();
@@ -570,7 +572,7 @@ describe('Actions on an open lead', () => {
       : served(url, opts));
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    const link = within(await actionRow()).getByRole('button', { name: 'Consultation link' });
+    const link = await screen.findByRole('button', { name: 'Consultation link' });
     await waitFor(() => expect(link).toBeEnabled());
     const seen = (part) => fetch.mock.calls.filter(([url]) => String(url).includes(part)).length;
     const [checks, lists] = [seen('/consultation-link'), seen('/admin/leads?')];
@@ -590,7 +592,7 @@ describe('Actions on an open lead', () => {
     fetch.mockImplementation((url, opts) => String(url).includes('/consultation-link') ? answers.shift() : served(url, opts));
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    const link = within(await actionRow()).getByRole('button', { name: 'Consultation link' });
+    const link = await screen.findByRole('button', { name: 'Consultation link' });
     expect(await screen.findByText('Check failed')).toBeVisible();
     await act(async () => { await timers.mock.calls.filter(([, ms]) => ms === 10_000).at(-1)[0](); });
     await waitFor(() => expect(answers).toHaveLength(0));
@@ -615,7 +617,7 @@ describe('Actions on an open lead', () => {
   });
 });
 
-describe('Pipeline shared table controls preview', () => {
+describe('Linked lists and pages', () => {
   function pagedLeadResponse(total = 240) {
     const base = fetch.getMockImplementation();
     fetch.mockImplementation(async (url, opts) => {
@@ -625,35 +627,20 @@ describe('Pipeline shared table controls preview', () => {
     });
   }
 
-  it('keeps a linked cohort through search, paging and source order, and starts each at page 1', async () => {
-    vi.stubGlobal('innerWidth', 1440);
+  it('keeps a linked cohort through a search, and starts it at page 1', async () => {
     pagedLeadResponse();
-    mount('/admin/pipeline?leadStatus=estimate_viewed&leadSort=status&leadPage=2&source_name=Synthetic&start_date=2020-01-01&end_date=2020-02-01&builder_warranty=expiring');
-    const search = await screen.findByRole('searchbox', { name: 'Search' });
+    mount('/admin/pipeline?leadStatus=estimate_viewed&leadPage=2&source_name=Synthetic&start_date=2020-01-01&end_date=2020-02-01&builder_warranty=expiring');
     const lastRequest = () => new URL(queueCalls().at(-1).path, 'http://localhost').searchParams;
     const route = screen.getByLabelText('Current route');
-    expect(Object.fromEntries(lastRequest())).toMatchObject({
-      status: 'estimate_viewed', sort: 'status', order: 'desc', page: '2', limit: '50',
-      source_name: 'Synthetic', start_date: '2020-01-01', end_date: '2020-02-01', builder_warranty: 'expiring',
-    });
-    expect(screen.getByText(/Builder warranty expiring · Estimate viewed/)).toBeInTheDocument();
-
-    fireEvent.change(search, { target: { value: 'QA mosquito' } });
+    await waitFor(() => expect(Object.fromEntries(lastRequest())).toMatchObject({
+      status: 'estimate_viewed', source_name: 'Synthetic', start_date: '2020-01-01', end_date: '2020-02-01', builder_warranty: 'expiring',
+    }));
+    expect(await screen.findByText(/Builder warranty expiring · Estimate viewed/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'QA mosquito' } });
     await waitFor(() => expect(lastRequest().get('search')).toBe('QA mosquito'));
-    expect(lastRequest().get('page')).toBe('1');
     expect(lastRequest().get('status')).toBe('estimate_viewed');
-    const nextPage = async () => {
-      fireEvent.click(await screen.findByRole('button', { name: 'Next page' }));
-      await waitFor(() => expect(lastRequest().get('page')).toBe('2'));
-    };
-    await nextPage();
-    fireEvent.click(screen.getByRole('button', { name: 'Sort by source, ascending' }));
-    await waitFor(() => expect(lastRequest().get('sort')).toBe('source'));
-    expect(lastRequest().get('page')).toBe('1');
-    expect(lastRequest().get('status')).toBe('estimate_viewed');
+    expect(route).not.toHaveTextContent('leadPage');
     expect(route).toHaveTextContent('source_name=Synthetic');
-    expect(route).toHaveTextContent('builder_warranty=expiring');
-
     fireEvent.click(screen.getByRole('button', { name: 'Show all leads' }));
     await waitFor(() => expect(lastRequest().get('source_name')).toBeNull());
     expect(lastRequest().get('status')).toBe('open');
@@ -661,33 +648,18 @@ describe('Pipeline shared table controls preview', () => {
     expect(screen.queryByRole('button', { name: 'Show all leads' })).toBeNull();
   });
 
-  it('goes back to the last page when the page in the address has no leads', async () => {
-    const base = fetch.getMockImplementation();
-    fetch.mockImplementation(async (url, opts) => {
-      if (!String(url).includes('/admin/leads?')) return base(url, opts);
-      calls.push({ path: String(url), options: opts });
-      const params = new URL(String(url), 'http://localhost').searchParams;
-      return { ok: true, json: async () => ({ leads: params.get('page') === '2' ? [lead] : [], total: 63 }) };
-    });
+  it('shows the last page when the page in the address has nobody on it', async () => {
+    pagedLeadResponse(1);
     mount('/admin/pipeline?leadPage=99');
     expect(await screen.findByRole('button', { name: 'QA Prospect' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Current route')).toHaveTextContent('leadPage=2');
   });
 
-  it('spans every column with an open lead on a wide screen', async () => {
-    const base = fetch.getMockImplementation();
-    fetch.mockImplementation(async (url, opts) => {
-      if (!String(url).includes('/admin/leads?')) return base(url, opts);
-      return {
-        ok: true,
-        json: async () => ({ leads: [{ ...lead, builder_warranty_expires_on: '2099-01-01' }], total: 1, consultationLinksEnabled: false }),
-      };
-    });
-    vi.stubGlobal('innerWidth', 1440);
+  it('says how big the home on a draft is', async () => {
+    const measurements = { homeSqFt: 1850, lotSqFt: 9200, features: { poolCage: true, poolCageSqft: 500 } };
+    fetch.mockResolvedValue({ ok: true, json: async () => ({ leads: [{ ...lead, estimate_preview: { sendReady: true, measurements } }], total: 1 }) });
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
-    expect(document.querySelector('td[colspan="7"]')).toBeTruthy();
-    expect(document.querySelector('td[data-label="Service"]')).toHaveTextContent('warranty exp 2099-01-01');
+    expect(screen.getByText('1,850 sq ft, 9,200 sq ft lot, 500 sq ft pool cage')).toBeVisible();
   });
 });
 
@@ -708,7 +680,7 @@ describe('Linked lead history preview', () => {
   it('requires explicit preview opt-in', async () => {
     linkedFixture();
     mount('/admin/pipeline?lead=lead-qa');
-    await screen.findByText('No activities logged');
+    await screen.findByText('Nothing yet');
     expect(screen.queryByRole('region', { name: 'Linked lead history' })).not.toBeInTheDocument();
     expect(calls.some(c => c.path.includes('leadReview=1'))).toBe(false);
   });
@@ -786,7 +758,6 @@ it('opens on the leads loaded ahead, locked until the fresh ones arrive, for the
   render(<MemoryRouter initialEntries={['/admin/pipeline']}><LeadsSection /></MemoryRouter>);
   const name = screen.getByRole('button', { name: 'QA Ahead' });
   expect(name).toBeDisabled();
-  expect(screen.getByText('1 lead')).toBeInTheDocument();
   expect(String(fetch.mock.calls.filter(([url]) => String(url).includes('/admin/leads?')).at(-1)[0])).toBe(ahead);
   await act(async () => answer(page('Fresh')));
   expect(screen.getByRole('button', { name: 'QA Fresh' })).toBeEnabled();

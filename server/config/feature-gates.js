@@ -8,6 +8,7 @@
  * Set these as environment variables on Railway:
  *   GATE_LINKED_JOBS_ONE_INVOICE=true (owner 2026-12-24 "perfect", $0/mo, dark by default because it is the switch for billing a customer's back-to-back same-day jobs on one invoice. On: the Same-day jobs box with the office's Link and Unlink, and a finished linked job waits (no invoice, charge, text or email) until the last one of the day is done; then one invoice, one charge, one text and one email go out. A group still waiting when its day ends goes out only when the office taps Send; the office gets a Billing alert at 7 AM. Off = no box, every close sends its own as before; jobs already waiting still go out. Read at call time via linkedJobsOneInvoiceLive(), strict 'true'. Kill = unset.)
  *   GATE_EMAIL_DRAFT_CLEANUP=true (owner 2026-12-23 "Yes", $0/mo, dark by default because it deletes drafts from Gmail: the nightly retention run deletes a reply draft the email agent wrote once its email was answered or the draft is 30 days old, only when nobody edited it)
+ *   GATE_EMAIL_LIKE=true (owner 2026-12-25 "finish the email", $0/mo, dark by default because a tap emails a customer: the thumbs-up on a received email sends its sender one Gmail reaction; strict `=== 'true'`, read at call time by emailLikeLive(). Off = no button and the route refuses; reactions people send still show on their email)
  *   GATE_EMAIL_FILE_CLEANUP=true (owner 2026-12-23 "both", $0/mo, dark by default because it deletes stored files: the nightly retention run deletes stored copies of email attachments 30 days after upload, except copies a scheduled email still needs)
  *   GATE_TECH_PRICE_CHANGES=true (owner 2026-12-23 "You might need to edit prices", $0/mo, dark by default because it changes what a customer is billed: a technician may change the price of an open visit on their own route, or add an item or discount at its checkout, with a short reason, and the admins get a Billing bell each time. One visit, never its series; no limit on the amount. Off = only the office changes a price. Read at call time via techPriceChangesLive(), strict 'true'. Owner-flip only. Kill = unset.)
  *   GATE_TECH_BILLING=true (owner 2026-12-22, a technician handles billing for customers on their own route and the admins get a Billing bell each time, $0/mo, dark by default because it records money: with it on, a technician whose Team tab switch Can handle billing (technicians.can_manage_billing, off for everyone) is on may switch a visit to annual prepay, collect that prepay by Tap to Pay, record a cash or check payment, void an invoice and refund a payment. Off = those routes stay admin only. Read at call time via techBillingLive(), strict 'true'. Owner-flip only. Kill = unset.)
@@ -123,6 +124,7 @@
  *   GATE_CALL_SCREEN_VOIP_C_VOICEMAIL=true (owner 2026-12-18 "fix both", $0/mo; needs GATE_CALL_PRECONNECT_SCREEN + GATE_CALL_SCREEN_SMART_SIGNALS: routes non-bypassed unknown out-of-area +1 NANP callers outside regional SWFL area codes 941/239/813/727/656/863 with BOTH STIR/SHAKEN C-level attestation (/-C$/) AND exact nonFixedVoip line type directly to Waves voicemail via buildSilentVoicemailTwiML instead of press-1, stopping live call-center reps from pressing 1 while letting any rare real caller leave a transcribed voicemail. Named kill-switch risk: a real caller routed to voicemail. Zero extra Twilio Lookups. Read at call time via callScreenVoipCVoicemailLive(); dark by default. Kill = unset.)
  *   GATE_LEAD_CALL_FALLBACK=true (owner 2026-12-14 "ok do your rec", ~$0.10-$0.20/mo: routes bare CALL replies during weekday office hours Mon-Fri 8 AM-5 PM ET to Virginia first (from WAVES_CSR_NUMBER_MAP / VIRGINIA_PHONE, 18 s timeout), falls back to Adam's cell if unanswered, and sends one 1-segment GSM-7 fallback text when the final staff ring goes unanswered (8 AM-8 PM ET, idempotent per root ring row, capped at <=3 automated outbound texts per phone in 24 h). Read at call time via leadCallFallbackLive(); dark by default; off = byte-identical Adam-only ring with no fallback text. Kill = unset.)
  *   GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT=true (owner 2026-12-14 "build now", $0/mo: adds a default-OFF tech toggle on single-service quotes and on the active On Site Waves Assessment job card so a customer accepting on site can choose "Treat today while tech is here" instead of booking a future day. Holds assessment auto-closeout for 30 minutes while armed (ends immediately if the tech starts another stop), creates a fresh paid Visit 1 already on_site via createScheduledService (preserving Oct 21 protection against adopting assessment rows), suppresses duplicate booking/reminder/arrival texts, quietly closes the original free assessment post-commit, and notifies the tech. Read at call time via estimateConvertOnsiteAssessmentLive(); dark by default. Kill = unset.)
+ *   GATE_APP_ALERTS_INVITE=true (owner 2026-12-26: the customer app shows its own "Know when we're coming" screen before the phone's notification pop-up, and a yes moves visit updates from text to the app; needs GATE_CUSTOMER_APP_NOTIFICATIONS; APP_ALERTS_INVITE_CUSTOMER_ALLOWLIST narrows it to named customers)
  *   GATE_CUSTOMER_APP_NOTIFICATIONS=true (customer App first preferences, account device resolution; strict opt-in via gateEnvValue)
  *   GATE_CARD_DETAILS_SYNC=true (owner 2026-11-05, Stripe audit: Stripe's card account updater renews saved cards and the portal never heard, so Auto Pay skipped a renewed card it read as expired. On, the payment_method.automatically_updated webhook and a daily 8:31 AM ET job re-read the card from Stripe and refresh the stored expiry, last four, brand and funding (services/card-details-sync.js). Sends nothing to a customer. Read at boot; dark by default in production; off = nothing is read or written. Kill switch: unset.)
  *   GATE_CALL_LIVE_ASSIST=true (owner 2026-11-16 "ok build all, use haiku", live-call suite parts 13 and 14: on the Live call panel, each call shows what the caller is asking for, the price and the next open times. While someone watches the panel, a Claude Haiku 5.5 read of the last 3 minutes runs at most once per 45 seconds and 12 times per call. The price is the pricing engine's own text; the open times come from the booking engine at the customer's account address or the address the caller said, and can call the paid Google geocoder. Text on the staff screen only; nothing reaches a customer. Off = no model call, no lookup, panel unchanged. Kill: unset)
@@ -295,6 +297,7 @@
  *   GATE_IB_SEND_ESTIMATE=true (the Intelligence Bar's send_estimate sends ONE existing unsent draft estimate to the customer from the bar, through the same handler the estimate page's Send dialog uses (same preview, review pins, send attempt record and pricing-authority gate), always behind a confirm card that shows the recipient, channel, the exact message and the totals; owner ruling 2026-11-24. Read at call time via ibSendEstimateLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, sending nothing.)
  *   GATE_SERIES_MOVE_CARRIES_VISIT=true (staff whole-schedule moves carry each grouped visit partner to the new stop in the same transaction instead of refusing with VISIT_SERIES_MOVE_UNSUPPORTED; read at call time via seriesMoveCarriesVisitLive(), dark by default; customer self-serve moves unchanged; frozen visits still refuse)
  *   GATE_WDO_AUTO_LOOKUP=true (owner 2026-12-24: the WDO form opened from a visit looks up the property and its past treatments by itself when it opens, fills the construction when blank and turns previous treatment to Yes when a record shows one; the WDO Intelligence panel is not shown there. Has a gate because each opening of a new form can make paid AI web searches (up to 8); a saved report and a recent address reuse the earlier answer; read at call time via wdoAutoLookupLive(), dark by default; off = the panel with its buttons, as before)
+ *   GATE_SOCIAL_VIDEOS=true (owner 2026-12-26 "Yes": a technician adds a clip on Complete service, and it becomes a short captioned video the office reviews and posts from the Social page. Has a gate because it posts publicly and the edit uses paid AI; read at call time via socialVideosLive(), dark by default; off = no + Clip and every /api/admin/social-videos route answers 404)
  *   GATE_FINISH_PEST_AND_BAIT=true (owner 2026-12-24: a rodent bait station visit finished on the same sheet as the pest visit of the same stop joins the pest report as a section, and the pest visit's completion text and report email are the only ones the customer gets; each visit keeps its own completion, price and invoice, and a bait station bill that needs its pay link still sends its own text. Has a gate because it changes which texts and emails a customer gets; services/finished-together.js; read at call time via finishPestAndBaitLive(), dark by default; reports already joined stay joined when it goes off)
  *   GATE_ONE_TEXT_PER_CUSTOMER_DAY=true (owner 2026-10-12/13: one on-the-way text and one arrived text per customer, service address, technician and ET day, however many services or visits that day has; appointment reminders are NOT changed (the existing same-slot merge owns them); the rule never reads visit_id, service_visits or visit_effects; read at call time via oneTextPerCustomerDayLive(), dark by default; off = every tracker text is byte-identical to before)
  *   GATE_DAY_REMINDER_FIRST_STOP=true (owner 2026-12-24 "yes, build it": a customer with 2+ visits on one ET day, at several homes or at one, gets ONE standard 72-hour and ONE standard 24-hour reminder, about the first stop, rental or not, when at least one visit that day has that reminder on; the appointment page it links to lists the day. Needs GATE_APPOINTMENT_PAGE. services/day-visits.js; dayReminderFirstStopLive(); $0; kill: unset)
@@ -590,7 +593,7 @@
  *   GATE_PAYROLL_MERCURY_PAY=true (basic payroll option A, owner plan 2026-10-30. Needs GATE_PAYROLL and GATE_PAYROLL_MERCURY_STATUS. Turns on Send to Mercury and Send again on a finalized pay run: for each bank-transfer paycheck with a Mercury recipient id the portal asks Mercury for an APPROVAL REQUEST (POST request-send-money); no money moves until a different Mercury user approves it in the Mercury app, and the portal never calls Mercury's direct send. A request is never sent twice by code: a lost answer becomes an 'unknown' payment the owner resolves. Read at call time via payrollMercuryPayLive(), strict 'true', dark by default; off = no request is ever made; rollback = unset (existing payment rows stay and still block a void).)
  *   GATE_BUG_ID_EXTENSION=true (owner 2026-10-31, "Let's do the insect identification": the Chrome extension's bug identifier, POST /api/public/bug-id-extension/identify. Anonymous and worldwide, so no lead capture, no pricing, no row and no stored photo; 1–3 photos go to the v2 species-catalog pest engine (identifyPestV2, Gemini-only ladder, as the customer app) and only its customer-facing v2 answer comes back. Paid vision per request, bounded by 6/hour and 15/day per IP plus one worldwide daily cap of its own (PUBLIC_LLM_DAILY_CAP_BUG_ID_EXTENSION, default 100, bucket bug-id-extension) that counts whatever GATE_PUBLIC_LLM_SHARED_CAP says and fails closed. Read at call time via bugIdExtensionLive(), strict 'true', dark by default; off = the whole /api/public/bug-id-extension surface answers 404 before cors(), any limiter or body parser. Sends nothing to anyone. Kill switch: unset.)
  *   GATE_OFFICE_CHAT=true (owner 2026-12-22: a technician's Message office button on Today and his thread at the top of the owner's SMS list. Questions reach the owner login only, as staff app alerts; stored in staff_chat_messages, apart from customer texts, and never sent to a customer. Off = no button, no thread, routes answer enabled:false or 404. Read at call time via officeChatLive())
- *   GATE_TECH_SNAP_ID=true (Waves Vision "Snap-to-ID" button in the tech Intelligence Bar: enables GET /api/tech/snap-id {enabled:true} and POST /api/tech/snap-id/analyze for 1-tap photo identification of pests, weeds/lawn issues, chemical labels, and gate codes with deterministic Waves protocol lookup from protocols.json. Stateless: stores no photos, writes no DB or customer records, and sends no customer messages. Has a gate as a paid vision API spend guard [Gemini vision primary, Claude vision fallback] and instant kill switch. Read at call time via techSnapIdLive(), strict 'true', dark by default; off = GET reports {enabled:false} and POST answers 404, zero vision calls. Kill = unset.)
+ *   GATE_TECH_SNAP_ID=true (Identify, the photo button on Schedule > SOPs: enables GET /api/tech/snap-id {enabled:true} and POST /api/tech/snap-id/analyze for 1-tap photo identification of pests, weeds/lawn issues, chemical labels, and gate codes with deterministic Waves protocol lookup from protocols.json. Stateless: stores no photos, writes no DB or customer records, and sends no customer messages. Has a gate as a paid vision API spend guard [Gemini vision primary, Claude vision fallback] and instant kill switch. Read at call time via techSnapIdLive(), strict 'true', dark by default; off = GET reports {enabled:false} and POST answers 404, zero vision calls. Kill = unset.)
  *
  * In development, most gates are OPEN by default so you can test locally.
  * Customer-facing auto-send gates still require explicit opt-in everywhere.
@@ -796,7 +799,7 @@ const gates = {
   // autopay_setup_link template, seeded inactive — and the text ALSO needs
   // GATE_AUTOPAY_CUSTOMER_SMS, since the message type classifies as an
   // Auto Pay customer SMS; the action reports autopay_sms_gate_off
-  // otherwise — or email it via the payment.autopay_setup_link email
+  // otherwise — or email it via the autopay.setup_invitation email
   // template through the template library). Gate off: the admin
   // action reports gate_off and mints nothing; already-minted links keep
   // working (the gate governs new links). Customer-facing money surface —
@@ -8667,6 +8670,17 @@ function visitLiveActivityAllowlist() {
 module.exports.visitLiveActivityAllowlist = visitLiveActivityAllowlist;
 module.exports.visitLiveActivityAllowlistStatus = visitLiveActivityAllowlistStatus;
 
+// GATE_APP_ALERTS_INVITE read at CALL time, for one customer. APP_ALERTS_INVITE_CUSTOMER_ALLOWLIST (comma-separated
+// customer ids) only ever NARROWS it, with the three states of the dunning allowlist above (unset = everyone; valid
+// ids = only those customers; set with no valid id = nobody). For the first test on the owner's phone.
+function appAlertsInviteLive(customerId) {
+  if (!gateEnvValue('GATE_APP_ALERTS_INVITE')) return false;
+  const allow = customerAllowlistStatus(process.env.APP_ALERTS_INVITE_CUSTOMER_ALLOWLIST);
+  return !allow.configured || allow.valid.includes(String(customerId).toLowerCase());
+}
+// GATE_APP_ALERTS_INVITE reader, on its own line so gate PRs never conflict.
+module.exports.appAlertsInviteLive = appAlertsInviteLive;
+
 // GATE_RESCHEDULE_CAP_ALL read at CALL time (so a flip needs no redeploy); strict 'true', dark (security audit run 3, owner 2026-11-05).
 // See the header entry. Consulted by scheduling/customer-move-limits.js and routes/reschedule-public.js.
 function rescheduleCapAllLive() {
@@ -10475,6 +10489,12 @@ function emailDraftCleanupLive() {
 // GATE_EMAIL_DRAFT_CLEANUP reader, on its own line so gate PRs never conflict.
 module.exports.emailDraftCleanupLive = emailDraftCleanupLive;
 
+// GATE_EMAIL_LIKE read at CALL time, strict `=== 'true'`, dark because a tap emails a customer (owner 2026-12-25).
+function emailLikeLive() {
+  return process.env.GATE_EMAIL_LIKE === 'true';
+}
+// GATE_EMAIL_LIKE reader, on its own line so gate PRs never conflict.
+module.exports.emailLikeLive = emailLikeLive;
 // GATE_EMAIL_FILE_CLEANUP read at CALL time, strict `=== 'true'`, dark because it deletes stored files (owner 2026-12-23).
 // Kill = unset.
 function emailFileCleanupLive() {
@@ -10528,3 +10548,10 @@ function attentionBellsLive() {
   return !['off', 'false', '0'].includes(String(process.env.ATTENTION_BELLS ?? '').trim().toLowerCase());
 }
 module.exports.attentionBellsLive = attentionBellsLive;
+
+// GATE_SOCIAL_VIDEOS read at CALL time (owner 2026-12-26, DARK by default). Strict `=== 'true'`. Public posts and paid AI.
+function socialVideosLive(env = process.env) {
+  return env.GATE_SOCIAL_VIDEOS === 'true';
+}
+// GATE_SOCIAL_VIDEOS reader, on its own line so gate PRs never conflict.
+module.exports.socialVideosLive = socialVideosLive;

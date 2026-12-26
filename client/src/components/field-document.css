@@ -226,6 +226,15 @@ html[data-glass-theme] .waves-field-document-body .field-section-heading {
   border-left: 1px solid var(--field-rule);
 }
 
+.doc-info-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+
+.doc-info-grid:has(> :nth-child(3)) {
+  grid-template-columns: 1.2fr 1.1fr 0.9fr;
+}
+
 .field-info-grid > div {
   min-width: 0;
   padding: 12px 14px;
@@ -642,4 +651,74 @@ html[data-glass-theme] .waves-field-document-body [data-glass='soft']::before {
     break-after: avoid-page;
     page-break-after: avoid;
   }
+  /* Customer estimates and service reports: a white card on pale blue, like the
+     PDFs the server draws. The named page also colors the paper margins. Staff
+     documents keep plain white paper. */
+  .estimate-document-v1,
+  .service-report-document {
+    page: waves-customer-document;
+    background: var(--field-print-canvas) !important;
+    line-height: 1.36;
+  }
+
+  /* The page shell around the document must not paint its own color below it. */
+  div:has(> #waves-shell-main > .estimate-document-v1),
+  div:has(> #waves-shell-main > .service-report-document) {
+    min-height: 0 !important;
+    background: transparent !important;
+  }
+
+  .estimate-document-v1 .field-document-sheet,
+  .service-report-document .field-document-sheet {
+    padding: 9px 18px !important;
+    border-left: 0;
+    border-radius: 14px;
+  }
+
+  .estimate-document-v1 .field-section-heading,
+  .service-report-document .field-section-heading {
+    margin: 9px 0 5px !important;
+    padding: 4px 9px !important;
+    border: 0 !important;
+    border-radius: 8px;
+    background: var(--field-print-band);
+  }
+
+  .estimate-document-v1 .field-info-grid .field-section-heading,
+  .service-report-document .field-info-grid .field-section-heading {
+    margin: 0 0 4px !important;
+    padding: 0 !important;
+    background: transparent;
+  }
+
+  .estimate-document-v1 .field-document-sheet p,
+  .service-report-document .field-document-sheet p {
+    line-height: 1.4 !important;
+  }
+
+  .estimate-document-v1 .field-document-masthead,
+  .service-report-document .field-document-masthead,
+  .estimate-document-v1 .field-document-title,
+  .service-report-document .field-document-title {
+    margin-bottom: 9px;
+  }
+
+  .estimate-document-v1 :is(td, th),
+  .service-report-document :is(td, th) {
+    padding-top: 4px !important;
+    padding-bottom: 4px !important;
+  }
+
+  .estimate-document-v1 .field-info-grid > div,
+  .service-report-document .field-info-grid > div {
+    padding: 5px 10px;
+  }
+
+  .service-report-document .field-info-label {
+    min-width: 66px !important;
+  }
+}
+
+@page waves-customer-document {
+  background: #edf4fa;
 }

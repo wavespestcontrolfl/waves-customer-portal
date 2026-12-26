@@ -563,14 +563,14 @@ router.put('/', autopayWriteLimiter, requireContactWalletUnlocked, async (req, r
     }
 
     // Authorization-copy backstop (Codex #2698 r3): a card ENTERING the
-    // in-charge role via the portal — the re-enable toggle or use-this-card
-    // — may never have received its enrollment copy (it was enrolled behind
+    // in-charge role via use-this-card (turning Auto Pay on sends it from
+    // sendAutopayEnabled) may never have received its enrollment copy (it was enrolled behind
     // a healthy incumbent under the in-charge-only rule, or before the gate
     // flipped). Consent-version-keyed idempotency makes this at-most-once
     // per agreement; the sender itself skips non-card methods and customers
     // with no enrollment-scoped consent row. Fire-and-forget; gate off =
     // total no-op.
-    if (willBeEnabled && activePaymentMethodId && (enabledEvent || methodChangedEvent)) {
+    if (willBeEnabled && activePaymentMethodId && !enabledEvent && methodChangedEvent) {
       try {
         const { sendAutopayEnrollmentConfirmation } = require('../services/card-enrollment-email');
         void sendAutopayEnrollmentConfirmation({

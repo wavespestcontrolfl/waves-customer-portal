@@ -60,19 +60,21 @@ postgres('admin neighborhood gate-code routes', () => {
     }).returning('id');
     return row.id;
   };
-  const property = async (neighborhoodId, { active = true, customerId: existing, source = 'office', deleted = false } = {}) => {
+  const property = async (neighborhoodId, {
+    active = true, customerId: existing, source = 'office', deleted = false, customer = {}, home = {},
+  } = {}) => {
     const customerId = existing || randomUUID();
     if (!existing) {
       await trx('customers').insert({
         id: customerId, first_name: 'Sample', last_name: 'Owner', phone: '+12025550177', email: `${customerId}@example.invalid`,
-        deleted_at: deleted ? new Date() : null,
+        deleted_at: deleted ? new Date() : null, ...customer,
       });
     }
     const propertyId = randomUUID();
     await trx('customer_properties').insert({
       id: propertyId, customer_id: customerId, label: 'Synthetic', occupancy_type: 'owner_occupied', is_primary: !existing,
       address_line1: '100 Synthetic Way', city: 'Lakewood Ranch', zip: '34202', active, address_key: randomUUID(),
-      neighborhood_id: neighborhoodId, neighborhood_source: neighborhoodId ? source : null,
+      neighborhood_id: neighborhoodId, neighborhood_source: neighborhoodId ? source : null, ...home,
     });
     return { customerId, propertyId };
   };
@@ -400,7 +402,7 @@ postgres('admin neighborhood gate-code routes', () => {
     expect(await trx('neighborhood_access').where({ id: a }).first()).toMatchObject({ access_type: 'keypad', code: '8642', instructions: null });
   });
 
-  test('list: ?neighborhood= returns only that neighborhood, and only when it passes the list rules', async () => {
+  test('list: ?neighborhood= returns only that neighborhood, an empty one too, and never a switched-off one', async () => {
     const a = await neighborhood('Palmetto Cove');
     await entry(a, { code: '1212' });
     const b = await neighborhood('Quail Run');
@@ -412,11 +414,43 @@ postgres('admin neighborhood gate-code routes', () => {
     const one = await list(`?neighborhood=${b}`);
     expect(one.body.neighborhoods.map((n) => n.name)).toEqual(['Quail Run']);
     expect(one.body.total).toBe(1);
-    expect((await list(`?neighborhood=${empty}`)).body.neighborhoods).toEqual([]);
+    // Missing codes lists empty ones, so one must open.
+    expect((await list(`?neighborhood=${empty}`)).body.neighborhoods).toMatchObject([
+      { id: empty, name: 'Rosemary Empty', propertyCount: 0, entries: [], properties: [] },
+    ]);
     expect((await list(`?neighborhood=${parked}`)).body.neighborhoods).toEqual([]);
     expect((await list(`?neighborhood=${randomUUID()}`)).body.neighborhoods).toEqual([]);
     expect((await list('?neighborhood=not-an-id')).status).toBe(400);
     expect((await list()).body.neighborhoods.map((n) => n.name)).toEqual(['Palmetto Cove', 'Quail Run']);
+  });
+
+  test('list: ?neighborhood= carries its homes by customer name; the count is of the same homes; the list itself has none', async () => {
+    const hood = await neighborhood('Tamarind Bend');
+    const other = await neighborhood('Umbrella Pines');
+    const zed = await property(hood, { customer: { first_name: 'Zed', last_name: 'Sample' }, home: { address_line1: '9 Fixture Loop' } });
+    const amy = await property(hood, {
+      customer: { first_name: 'Amy', last_name: 'Sample' }, home: { address_line1: '200 Fixture Loop', address_line2: 'Unit 4' },
+    });
+    const second = await property(hood, { customerId: amy.customerId, home: { address_line1: '300 Fixture Loop' } });
+    const company = await property(hood, {
+      source: 'caller', customer: { first_name: '', last_name: '', company_name: 'Middle Fixture LLC' }, home: { address_line1: '5 Fixture Loop' },
+    });
+    await property(hood, { active: false });
+    await property(hood, { deleted: true });
+    await property(other);
+
+    const one = (await list(`?neighborhood=${hood}`)).body.neighborhoods[0];
+    expect(one.properties).toEqual([
+      { id: amy.propertyId, customerId: amy.customerId, customerName: 'Amy Sample', address: '200 Fixture Loop, Unit 4', unconfirmed: false },
+      { id: second.propertyId, customerId: amy.customerId, customerName: 'Amy Sample', address: '300 Fixture Loop', unconfirmed: false },
+      { id: company.propertyId, customerId: company.customerId, customerName: 'Middle Fixture LLC', address: '5 Fixture Loop', unconfirmed: true },
+      { id: zed.propertyId, customerId: zed.customerId, customerName: 'Zed Sample', address: '9 Fixture Loop', unconfirmed: false },
+    ]);
+    expect(one.propertyCount).toBe(4);
+
+    const all = await list();
+    expect(all.body.neighborhoods.map((n) => [n.name, n.propertyCount])).toEqual([['Tamarind Bend', 4], ['Umbrella Pines', 1]]);
+    expect(all.body.neighborhoods.some((n) => 'properties' in n)).toBe(false);
   });
 
   test('list: nonblank ?q= and ?picker=1 include active neighborhoods with zero homes and entries; default and blank search do not', async () => {

@@ -4512,8 +4512,8 @@ async function executeMerge({ winnerId, loserId, performedBy, performedById = nu
     await prepareCustomerMovesAndCardRequestsBeforeSweep(trx, loser.id);
     // The loser's open pin suggestion (and its bell) is retired, not moved: it names the retired profile.
     await retirePinSuggestionsBeforeSweep(trx, loser.id);
-    const fks = await customerFkColumns(trx);
-    for (const { table_name: table, column_name: column } of fks) {
+    await require('./home-people').endTiesBeforeMerge(trx, winnerId, loserId);
+    for (const { table_name: table, column_name: column } of await customerFkColumns(trx)) {
       // Capture the moving row keys BEFORE the update, in an own savepoint:
       // a table without a plain `id` PK (and no REPOINT_PK_COLUMNS entry)
       // must not poison the outer transaction — it just journals count-only
@@ -5597,8 +5597,13 @@ const ACTIVITY_CHECKED_TABLES = new Set(['scheduled_services', 'estimates', 'cus
   // A home note only the archived customer had moves with the plain sweep; staff who then rewrite it for the kept
   // customer stamp updated_at, and the undo must not carry that edited text back to the restored profile.
   'home_notes',
+  // Who is who at a home: a role changed for the kept customer since the merge must not go back to the restored one.
+  'home_people',
   // Moving rows can accumulate post-merge service requests, estimates, or to_property_id on winner.
   'customer_moves']);
+// Tables whose moved-back rows an undo stamps as changed, so a writer holding an old read fails. A tie to a home has no such
+// reader (its writers lock both customers first), so it keeps its own time and an older merge can still be undone.
+const STAMPED_BY_UNDO = new Set([...ACTIVITY_CHECKED_TABLES].filter((table) => table !== 'home_people'));
 
 // The undo's email-clear guard probes every surface that delivers to a
 // denormalized copy of the customer email. This table MIRRORS the canonical
@@ -5836,6 +5841,7 @@ const TABLE_TIMESTAMP_COLUMNS = {
   customer_properties: ['created_at', 'updated_at'],
   // explicit pair (20261127134200): the staff note's last edit stamp.
   home_notes: ['created_at', 'updated_at'],
+  home_people: ['created_at', 'updated_at'],
   // created_at ONLY (20260617120000, 20260401000107, 20260424000014,
   // 20260511000002) — append-only ledgers/authorizations/audit rows; no
   // in-place update to detect.
@@ -7109,7 +7115,7 @@ async function revertMerge({ journalId, performedBy, performedById }) {
       // reads the bump as post-merge activity and refuses — fail-closed,
       // exactly the untouched-merges contract (an interleaved undo IS
       // activity).
-      if (ACTIVITY_CHECKED_TABLES.has(plan.table)) repointPayload.updated_at = trx.fn.now();
+      if (STAMPED_BY_UNDO.has(plan.table)) repointPayload.updated_at = trx.fn.now();
       const count = await trx(plan.table)
         .whereIn(plan.pkColumn, plan.ids)
         .where(plan.column, winnerId)
@@ -7425,8 +7431,7 @@ async function revertMerge({ journalId, performedBy, performedById }) {
         Object.prototype.hasOwnProperty.call(backfills, f)
         || Object.prototype.hasOwnProperty.call(priorValues, f));
       if (!touched.length) continue;
-      const checkSet = group.allMembers ? group.fields : touched;
-      if (checkSet.some(memberChangedSinceMerge)) {
+      if ((group.allMembers ? group.fields : touched).some(memberChangedSinceMerge)) {
         for (const f of group.fields) frozenGroupFields.add(f);
       }
     }
@@ -8003,6 +8008,7 @@ async function revertMerge({ journalId, performedBy, performedById }) {
       })
       .onConflict(['customer_id_a', 'customer_id_b'])
       .ignore();
+    await require('./home-people').restoreTiesAfterUndo(trx, [winnerId, loserId]);
 
     await trx('customer_merge_journal').where({ id: journalId }).update({
       undone_at: trx.fn.now(),

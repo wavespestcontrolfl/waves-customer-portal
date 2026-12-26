@@ -147,9 +147,13 @@ describe("Waves Admin shell chrome & scoping", () => {
     for (const line of selectorLines) {
       expect(line).toContain(".admin-shell-v2");
     }
-    expect(css).toContain(".admin-shell-v2 .md\\:bg-surface-page");
+  });
+
+  it("paints bg-surface-page as the page's own color in both themes, so a wrapper never shows as a lighter box", () => {
+    const tailwind = fs.readFileSync(path.resolve(process.cwd(), "tailwind.config.js"), "utf8");
+    expect(tailwind).toContain("page: 'var(--surface-page, ");
     const darkCss = fs.readFileSync(path.resolve(process.cwd(), "src/styles/admin-dark.css"), "utf8");
-    expect(darkCss).toContain(".md\\:bg-surface-page");
+    expect(darkCss).not.toMatch(/bg-surface-page[,) ]/);
   });
 
   it("keeps Leads action buttons free of dark-zinc !bg overrides that clash with V2 gold-CTA ink", () => {

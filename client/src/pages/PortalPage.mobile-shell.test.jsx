@@ -68,7 +68,7 @@ afterEach(() => {
 
 describe('reminder settings rows', () => {
   it('keeps accessible switches for legacy appointment alerts after the overflow restructure', async () => {
-    render(<ScheduleTab customer={customer} properties={[]} onRequestVisit={() => {}} />);
+    render(<ScheduleTab settingsView="reminders" customer={customer} properties={[]} onRequestVisit={() => {}} />);
 
     const switchNames = [
       'Appointment updates',
@@ -87,7 +87,7 @@ describe('reminder settings rows', () => {
   });
 
   it('keeps labelled channel selects on the alerts that offer delivery choice', async () => {
-    render(<ScheduleTab customer={customer} properties={[]} onRequestVisit={() => {}} />);
+    render(<ScheduleTab settingsView="reminders" customer={customer} properties={[]} onRequestVisit={() => {}} />);
     await screen.findByRole('switch', { name: 'Appointment updates' });
 
     const channelNames = [
@@ -106,7 +106,7 @@ describe('reminder settings rows', () => {
   it('uses a single accessible Service reports select at compact widths', async () => {
     window.innerWidth = 360;
     api.getNotificationPrefs.mockResolvedValue({ appPreferencesAvailable: true });
-    render(<ScheduleTab customer={customer} properties={[]} onRequestVisit={() => {}} />);
+    render(<ScheduleTab settingsView="reminders" customer={customer} properties={[]} onRequestVisit={() => {}} />);
 
     const channel = await screen.findByRole('combobox', { name: 'Delivery method for Service reports' });
     expect(screen.queryByRole('switch', { name: 'Service reports' })).not.toBeInTheDocument();
@@ -116,17 +116,16 @@ describe('reminder settings rows', () => {
 });
 
 describe('home quick actions on compact widths', () => {
-  it('renders all four actions at a 360px viewport', async () => {
+  it('renders all three actions in one row at a 360px viewport', async () => {
     window.innerWidth = 360; // useIsMobile reads innerWidth on mount
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
 
-    // Compact chips drop the sub-line, so the accessible name is the bare label.
-    const request = await screen.findByRole('button', { name: 'Request' });
-    for (const name of ['Text us', 'Billing', 'Refer']) {
+    const request = await screen.findByRole('button', { name: 'Request a visit' });
+    for (const name of ['Text us', 'Refer a friend']) {
       expect(screen.getByRole('button', { name })).toBeInTheDocument();
     }
 
-    expect(request.parentElement?.style?.gridTemplateColumns).toContain('repeat(2');
+    expect(request.parentElement?.style?.gridTemplateColumns).toContain('repeat(3');
   });
 
   // Owner pick 1A (UI audit 2026-11-02): on phones the shortcuts sat above the
@@ -135,8 +134,8 @@ describe('home quick actions on compact widths', () => {
     window.innerWidth = 360;
     render(<DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
 
-    const request = await screen.findByRole('button', { name: 'Request' });
-    const nextVisit = screen.getByText('Next Visit');
+    const request = await screen.findByRole('button', { name: 'Request a visit' });
+    const nextVisit = screen.getByText('No visit scheduled');
     expect(nextVisit.compareDocumentPosition(request) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Message' })).toBeNull();
   });

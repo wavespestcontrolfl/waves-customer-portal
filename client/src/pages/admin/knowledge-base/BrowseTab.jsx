@@ -13,6 +13,7 @@ import {
   SearchInput,
   Select,
   Textarea,
+  cn,
   useConfirmDialog,
 } from "../../../components/ui";
 import ActionSlider from "../../../components/admin/ActionSlider";
@@ -225,7 +226,7 @@ function EntryTags({ entry, showAudience }) {
   return (
     <>
       {entry.category && <Badge>{plainLabel(entry.category)}</Badge>}
-      {entry.confidence && <Badge>{confidenceLabel(entry.confidence)}</Badge>}
+      {entry.confidence && entry.confidence !== "high" && <Badge>{confidenceLabel(entry.confidence)}</Badge>}
       {entry.status && entry.status !== "active" && (
         <Badge tone={entry.status === "flagged" ? "alert" : "neutral"}>{plainLabel(entry.status)}</Badge>
       )}
@@ -392,10 +393,10 @@ function ArticleRowCard({ entry, selectedId, canEdit, readOnly, onSelect }) {
   const dateText = entry.readOnly ? `Updated ${formatDate(entry.updatedAt)}` : verified;
 
   return (
-    <Card className={`min-w-0 max-w-full${selectedId === entry.id ? " !border-[var(--waves-ocean)]" : ""}`}>
+    <li className={cn("min-w-0 max-w-full border-b border-zinc-200 last:border-b-0", selectedId === entry.id && "bg-[var(--waves-ice)]")}>
       <Button
         variant="ghost"
-        className="h-auto min-h-11 w-full max-w-full min-w-0 justify-start whitespace-normal [overflow-wrap:anywhere] rounded-md px-4 py-3 text-left"
+        className="h-auto min-h-11 w-full max-w-full min-w-0 justify-start whitespace-normal [overflow-wrap:anywhere] rounded-none px-4 py-3 text-left"
         aria-pressed={selectedId === entry.id}
         onClick={() => onSelect(entry)}
       >
@@ -410,7 +411,7 @@ function ArticleRowCard({ entry, selectedId, canEdit, readOnly, onSelect }) {
           </span>
         </span>
       </Button>
-    </Card>
+    </li>
   );
 }
 
@@ -470,7 +471,7 @@ function BrowseListBody({ loading, loadError, onRetry, entries, searchQuery, sel
     );
   }
   return (
-    <div className="grid min-w-0 grid-cols-1 gap-2" aria-label="Knowledge base entries">
+    <Card className="ui-tags-plain min-w-0 overflow-hidden"><ul className="m-0 list-none p-0" aria-label="Knowledge base entries">
       {entries.map((entry) => (
         <ArticleRowCard
           key={entry.id}
@@ -481,7 +482,7 @@ function BrowseListBody({ loading, loadError, onRetry, entries, searchQuery, sel
           onSelect={onSelect}
         />
       ))}
-    </div>
+    </ul></Card>
   );
 }
 

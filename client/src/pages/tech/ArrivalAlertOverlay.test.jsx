@@ -3,7 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ReadOnlyAlertVisitSheet, TodayEnRouteFeedbackToast, VisitArrivalBanner } from './ArrivalAlertOverlay';
+import { ReadOnlyAlertVisitSheet } from './ArrivalAlertOverlay';
 import ZeroChemPromptBanner from '../../components/ZeroChemPromptBanner';
 
 vi.mock('../../components/schedule/MobileAppointmentDetailSheet', () => ({ default: () => null }));
@@ -44,42 +44,6 @@ it('shows only Back while loading and keeps the admin actions in one row after l
   expect(order).toEqual(['sample', 'close']);
   fireEvent.click(button('Dispatch'));
   expect(order).toEqual(['sample', 'close', 'close', 'dispatch']);
-});
-
-it('keeps the active visit and notice callbacks distinct', () => {
-  const open = vi.fn();
-  const dismiss = vi.fn();
-  const service = { id: 'example-visit' };
-  render(<VisitArrivalBanner alert={{ ...target, service }} onOpenActions={open} onDismiss={dismiss} />);
-  expect(button('Actions')).toHaveClass('ui-btn-primary', 'ui-control-touch');
-  fireEvent.click(button('Actions'));
-  expect(open).toHaveBeenCalledWith(service);
-  fireEvent.click(button('Done'));
-  expect(dismiss).toHaveBeenCalledWith('sample');
-});
-
-it.each([
-  ['Leave now', 1, 60000],
-  ['Arrival window passed', 1, -60000],
-  ['Arrival window passed', 2, 60000],
-])('the visit banner says "%s" (stage %i, window ends in %i ms)', (title, stage, left) => {
-  const notice = { id: 'sample', payload: { stage, promised_window: { end_at: new Date(Date.now() + left).toISOString() } } };
-  render(<VisitArrivalBanner alert={{ ...target, notice, service: { id: 'example-visit' } }} onOpenActions={vi.fn()} />);
-  expect(screen.getByTestId('visit-arrival-banner')).toHaveTextContent(title);
-});
-
-it('only offers Dismiss on a visible error', () => {
-  const dismiss = vi.fn();
-  const error = { message: 'Unavailable', isError: true };
-  const { rerender } = render(<TodayEnRouteFeedbackToast enRouteState={error} onDismiss={dismiss} />);
-  expect(within(screen.getByRole('alert')).getByRole('button')).toHaveClass('ui-control-touch');
-  fireEvent.click(button('Dismiss'));
-  expect(dismiss).toHaveBeenCalledOnce();
-  rerender(<TodayEnRouteFeedbackToast enRouteState={{ message: 'Updated' }} />);
-  expect(screen.getByRole('status')).toHaveTextContent('Updated');
-  expect(screen.queryByRole('button')).toBeNull();
-  rerender(<TodayEnRouteFeedbackToast enRouteState={error} hidden />);
-  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 it('keeps the no-product confirmation quiet, explicit and disabled when requested', () => {

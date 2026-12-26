@@ -21,4 +21,19 @@ function autoDispatchBoxPatch(box = {}) {
   return flipped ? { auto_dispatch_locked: box.now } : {};
 }
 
-module.exports = { autoDispatchBoxPatch };
+// The form's one lock switch turned off on a visit that keeps its slot, when "the customer asked for this time" was what held it:
+// the recorded ask is cleared (NULL = not recorded). A save that moves the visit records its own choice after this.
+function releaseAskedTimePatch(release) {
+  return release === true ? { customer_asked_time: null, customer_asked_time_at: null } : {};
+}
+
+// A reschedule request's lock switch, as rebooker options: On is the agreed time of the new slot; Off with releaseStaffLock
+// also clears a staff lock already on the visit (office only: a technician's request never clears one).
+function moveLockOptions(body, techRole) {
+  return {
+    customerAskedTime: body?.customerAskedTime === true,
+    ...(techRole === 'admin' && body?.releaseStaffLock === true ? { releaseStaffLock: true } : {}),
+  };
+}
+
+module.exports = { autoDispatchBoxPatch, releaseAskedTimePatch, moveLockOptions };

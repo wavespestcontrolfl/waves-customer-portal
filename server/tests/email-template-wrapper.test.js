@@ -35,6 +35,14 @@ describe('email template wrappers', () => {
     }
   });
 
+  test('the footer has app links and no logo, email address or social icons; appPromo:false drops the app links', () => {
+    const footer = wrapServiceEmail({ body: '<p>Hi Taylor.</p>' }).split(WAVES_ADDRESS_LINE)[1];
+    expect(footer).toContain('>App Store</a>');
+    expect(footer).toContain('>Google Play</a>');
+    expect(footer).not.toMatch(/<img|contact@|facebook/);
+    expect(wrapServiceEmail({ body: '<p>Hi Taylor.</p>', appPromo: false })).not.toContain('App Store');
+  });
+
   test('renders the Google Preferred Sources line only when opted in', () => {
     const ctaUrl = 'https://www.google.com/preferences/source?q=wavespestcontrol.com';
 

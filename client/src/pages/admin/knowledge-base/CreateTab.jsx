@@ -95,7 +95,7 @@ export default function CreateTab({ showFeedback, onCreated, onCancel, onTyped, 
           </Field>
         </div>
 
-        <Field label="Tags (comma-separated)">
+        <Field label="Tags">
           <Input
             value={tags}
             onChange={(event) => setTags(event.target.value)}
@@ -112,18 +112,17 @@ export default function CreateTab({ showFeedback, onCreated, onCancel, onTyped, 
             <>
               <span className="font-medium">Visible to technicians</span>
               <span className="block text-ui-caption text-ink-secondary">
-                Off by default (office only). Turn on only for field-safe SOPs with no vendor pricing.
+                Leave off if it shows vendor prices.
               </span>
             </>
           )}
         />
 
-        <Field label="Content (Markdown)">
+        <Field label="Article">
           <Textarea
             value={content}
             onChange={(event) => setContent(event.target.value)}
             rows={isMobile ? 10 : 12}
-            placeholder={"# Entry Title\n\nWrite your knowledge base entry in markdown…"}
           />
         </Field>
       </fieldset>

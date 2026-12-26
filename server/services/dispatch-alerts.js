@@ -29,7 +29,7 @@
  * lives in this module. The dispatcher UI consuming the channel
  * is the client; payload shape is type-specific.
  *
- * Resolution also lives here. Single-card and bulk clears use
+ * Resolution also lives here, one alert at a time. It uses
  * dispatch:alert_resolved so the right-pane can clean up cards in
  * real time across multiple connected dispatchers.
  */
@@ -336,76 +336,6 @@ function emitResolved(row) {
   });
 }
 
-function summarizeResolvedAlerts(rows) {
-  const byKey = new Map();
-  for (const row of rows || []) {
-    const type = row.type || 'unknown';
-    const severity = row.severity || 'unknown';
-    const key = `${type}\u0000${severity}`;
-    const current = byKey.get(key) || { type, severity, count: 0 };
-    current.count += 1;
-    byKey.set(key, current);
-  }
-  return Array.from(byKey.values()).sort((a, b) => {
-    if (b.count !== a.count) return b.count - a.count;
-    if (a.type !== b.type) return a.type.localeCompare(b.type);
-    return a.severity.localeCompare(b.severity);
-  });
-}
-
-/**
- * Mark every currently open action-queue alert resolved.
- *
- * This is the operational "clear current Action Queue" path. Rows are
- * never deleted; resolved_at/resolved_by preserve the audit trail while
- * dispatch:alert_resolved broadcasts remove cards from connected boards.
- *
- * @param {object} args
- * @param {string} [args.resolvedBy] optional technicians.id of actor
- * @param {object} [args.trx] optional Knex transaction
- * @returns {Promise<{resolved: number, counts: Array, alerts: Array}>}
- */
-async function resolveAllOpenAlerts({ resolvedBy, trx } = {}) {
-  async function doWrite(t) {
-    const rows = await t('dispatch_alerts')
-      .whereNull('resolved_at')
-      // Protected decision cards are never swept away by bulk Clear (P0-8).
-      .whereNotIn('type', BULK_CLEAR_PROTECTED_ALERT_TYPES)
-      .update({
-        resolved_at: t.fn.now(),
-        resolved_by: resolvedBy || null,
-      })
-      .returning(['id', 'type', 'severity', 'tech_id', 'job_id', 'payload', 'created_at', 'resolved_at', 'resolved_by']);
-    await clearTrackingBells(t, rows);
-    return rows;
-  }
-
-  let rows;
-  if (trx) {
-    rows = await doWrite(trx);
-    const commitPromise = enclosingCommitPromise(trx);
-    if (commitPromise) {
-      commitPromise.then(() => rows.forEach(emitResolved)).catch(() => {
-        // Outer rollback. Suppress emits for rows that did not commit.
-      });
-    } else {
-      logger.warn('[dispatch-alerts] trx.executionPromise missing — emitting bulk resolves inline (test harness?)');
-      rows.forEach(emitResolved);
-    }
-  } else {
-    await db.transaction(async (innerTrx) => {
-      rows = await doWrite(innerTrx);
-    });
-    rows.forEach(emitResolved);
-  }
-
-  return {
-    resolved: rows.length,
-    counts: summarizeResolvedAlerts(rows),
-    alerts: rows,
-  };
-}
-
 // Statuses where any open OVERDUE-FAMILY alert (tech_late OR
 // unassigned_overdue) for the job becomes meaningless and should
 // be auto-cleared:
@@ -438,16 +368,6 @@ const DECISION_ONLY_ALERT_TYPES = Object.freeze([
   'visit_not_closed_out',
 ]);
 
-// Cards protected from bulk "Clear alerts" (resolveAllOpenAlerts) so clearing
-// informational backlog never wipes actionable office work (P0-8). Cards not in
-// DECISION_ONLY_ALERT_TYPES (follow_up_needed, tech_out_overflow) still allow
-// deliberate single-card dismissal via resolveAlertAsDispatcher.
-const BULK_CLEAR_PROTECTED_ALERT_TYPES = Object.freeze([
-  'visit_not_closed_out',
-  'follow_up_needed',
-  'tech_out_overflow',
-]);
-
 /**
  * The Action Queue's single-card Resolve, shared by the board's route
  * (PATCH /admin/dispatch/alerts/:id/resolve) and the Intelligence Bar's
@@ -472,7 +392,10 @@ async function resolveAlertAsDispatcher({ id, resolvedBy, trx } = {}) {
     return { outcome: 'decision_required' };
   }
   const row = await resolveAlert({ id, resolvedBy, trx });
-  if (row) return { outcome: 'resolved', alert: row };
+  if (row) {
+    await require('./dispatch-alert-bell-kinds').closeBellOfAlert(conn, id);
+    return { outcome: 'resolved', alert: row };
+  }
 
   const existing = await conn('dispatch_alerts').where({ id }).first();
   if (!existing) return { outcome: 'not_found' };
@@ -633,7 +556,6 @@ module.exports = {
   createAlertOnce,
   resolveAlert,
   resolveAlertAsDispatcher,
-  resolveAllOpenAlerts,
   autoResolveOverdueAlertsForJob,
   autoResolveOverdueAlertsForReschedule,
   autoResolveOverdueAlertsForReschedules,
@@ -642,7 +564,6 @@ module.exports = {
   OVERDUE_ALERT_AUTO_RESOLVE_STATUSES,
   OVERDUE_ALERT_TYPES,
   DECISION_ONLY_ALERT_TYPES,
-  BULK_CLEAR_PROTECTED_ALERT_TYPES,
   EVENT,
   EVENT_RESOLVED,
   ROOM,

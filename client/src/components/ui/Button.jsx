@@ -17,6 +17,9 @@ const VARIANTS = {
     'ui-btn-primary bg-zinc-900 text-white hover:bg-zinc-800 active:bg-zinc-950 border-hairline border-zinc-900',
   secondary:
     'ui-btn-secondary bg-white text-zinc-900 border-hairline border-zinc-300 hover:bg-zinc-50 active:bg-zinc-100',
+  // A repeated action on a list row, so the row's main action is the yellow one.
+  row:
+    'ui-btn-secondary bg-white text-zinc-900 border-hairline border-zinc-300 hover:bg-zinc-50 active:bg-zinc-100',
   ghost:
     'appearance-none border-0 bg-transparent text-zinc-700 hover:bg-zinc-100 active:bg-zinc-200',
   danger:

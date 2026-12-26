@@ -22,7 +22,7 @@ const dayWeather = { weatherTemp: 57, windSpeed: 5, rainProbability: 0, spraySta
 function App() {
  const [selected, setSelected] = useState(null);
  return React.createElement(React.Fragment, null,
-  React.createElement('div', { 'data-fixture': 'schedule' }, React.createElement(MobileDispatchList, { mode: 'day', date: '2026-10-26', dayWeather, services: [service, { ...service, id: 'fixture-second', customerName: 'Jordan Example', status: 'completed' }], technicians: [{ id: 'fixture-tech', name: 'Example Technician' }], onEdit: setSelected, onEnRoute: () => {}, onProtocol: () => {} })),
+  React.createElement('div', { 'data-fixture': 'schedule' }, React.createElement(MobileDispatchList, { date: '2026-10-26', dayWeather, services: [service, { ...service, id: 'fixture-second', customerName: 'Jordan Example', status: 'completed' }], technicians: [{ id: 'fixture-tech', name: 'Example Technician' }], onEdit: setSelected, onEnRoute: () => {}, onProtocol: () => {} })),
   selected && React.createElement(MobileAppointmentDetailSheet, { service: selected, onClose: () => setSelected(null), onEdit: () => {}, onReviewCheckout: () => {}, onCompleteService: () => {} }));
 }
 createRoot(document.getElementById('root')).render(React.createElement(App));

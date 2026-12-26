@@ -3,10 +3,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-const html = readFileSync(
-  join(dirname(fileURLToPath(import.meta.url)), "../../index.html"),
-  "utf8",
-);
+const read = (file) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../..", file), "utf8");
+const html = read("index.html");
 
 describe("Safari admin bookmark first paint", () => {
   it("declares apple-mobile-web-app-capable so home-screen launch is standalone", () => {
@@ -28,6 +26,11 @@ describe("Safari admin bookmark first paint", () => {
     expect(html).not.toMatch(/admin-manifest\.json/);
     expect(html).not.toMatch(/classList\.add/);
   });
+});
+
+// /admin/ lands a technician on Schedule, or on Today with no signal (fieldView.js), and an admin by their own rule.
+it.each(["admin-manifest.json", "manifest.tech.json", "tech-manifest.json"])("a staff icon saved with %s starts at /admin/", (file) => {
+  expect(JSON.parse(read(`public/${file}`)).start_url).toBe("/admin/");
 });
 
 describe("First-load mark inside #root (owner 2026-11-06)", () => {

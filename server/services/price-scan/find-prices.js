@@ -1,7 +1,7 @@
 // "Find a better price" on the Price Match page (owner plan 2026-12-23): every price we hold for one product and its approved
 // generics, side by side per ounce with delivery counted. Read-only, and it asks no store: what it shows is the approved price
 // list, SiteOne's own price of today when it was read later (price-watch.js), the prices the weekly check kept (keep-prices.js)
-// and what our SiteOne invoices say we pay.
+// and what our SiteOne invoices say we pay. Live deal emails are shown beside them and change no price.
 //
 // The best one is never a guess: not a price whose delivery cost is estimated, not one from another seller on a marketplace,
 // and not a generic we may not buy yet (approved_product_generics.buy_ok).
@@ -16,6 +16,7 @@ const { SOURCE } = require('./keep-prices');
 const { newestByItem } = require('./price-watch');
 const { isUnavailable } = require('./compare');
 const { listEntry } = require('./my-list');
+const { dealsForProduct } = require('../procurement/siteone-deals-digest');
 
 const LISTED_FOR_DAYS = 730; // a price list row this old still names the listing a newer SiteOne reading is of
 const MAX_MATCHES = 8;
@@ -214,7 +215,11 @@ async function pricesFor(product, catalog, { conn, now, scoreVendorRows }) {
   const family = new Set([...roots, ...products.filter((p) => related.some((g) => isGenericProduct(p, g)))].map((p) => p.id));
   const paid = items.filter((item) => family.has(item.productId)).map(paidFor);
   const offers = ranked.map((offer) => ({ ...offer, lessThanPaid: lessThanPaid(offer, paid) }));
+  const deals = await dealsForProduct({
+    names: [...new Set([product.name, ...offers.map((offer) => offer.name)])].filter(Boolean), stores: [...new Set(offers.map((offer) => offer.store))],
+  }, { conn, now });
   return {
+    deals,
     product: { id: product.id, name: product.name, genericOf: brands.map((brand) => brand.name) },
     offers, best: offers.find(canWin)?.id || null, paid: paid.map(({ item, ...line }) => line), ask: await askFor(offers, { paid, items, generics, byId, conn, now }),
   };

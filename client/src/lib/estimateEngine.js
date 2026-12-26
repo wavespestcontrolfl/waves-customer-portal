@@ -49,6 +49,7 @@ import {
   lawnMaterialCostPerVisit,
   lawnComplexityMinutes,
   computeLawnCostFloor,
+  computeLawnReportedCost,
 } from '@waves/lawn-cost-floor';
 import { assertNoAreaAddOns } from './areaAddOns';
 import { setLawnStandardRetired } from '../constants/retiredSaleLabels';
@@ -1281,8 +1282,7 @@ export function collectMarginReviewNotes(E) {
     : Array.isArray(E.recurring?.marginWarnings)
       ? E.recurring.marginWarnings
       : [];
-  for (const w of warnings) {
-    if (!w) continue;
+  for (const w of warnings.filter(Boolean)) {
     if (w.type === "manual_discount_below_margin_floor") {
       const m = pct(w.margin);
       const floor = pct(w.marginFloor);
@@ -1311,19 +1311,21 @@ export function collectMarginReviewNotes(E) {
     }
   }
 
+  const results = E.results || {};
   const lineSignals = [
-    { row: E.results?.pest, name: "Pest Control", floorAnn: E.results?.pest?.floorAnn },
-    { row: E.results?.tsMeta, name: "Tree & Shrub", floorAnn: null },
+    { row: results.pest, name: "Pest Control", floorAnn: results.pest?.floorAnn },
+    { row: results.tsMeta, name: "Tree & Shrub", floorAnn: null },
   ];
+  // Skipped when a discount warning above already covers the mosquito line.
+  if (!notes.some((n) => n.startsWith("Mosquito Control"))) lineSignals.push({ row: results.mqMeta, name: "Mosquito Control", floorAnn: null });
   for (const { row, name, floorAnn } of lineSignals) {
-    if (!row || typeof row !== "object") continue;
-    if (row.belowMarginFloor === true) {
+    if (row?.belowMarginFloor === true) {
       const m = pct(row.finalMargin);
       notes.push(
         `${name}: post-discount margin${m ? ` ${m}` : ""} is below the margin review floor. Price stands as discounted — adjust the line if needed.`,
       );
     }
-    if (row.belowProgramFloor === true) {
+    if (row?.belowProgramFloor === true) {
       const floor = money(floorAnn);
       notes.push(
         `${name}: discounted annual is below the program-floor reference for its cadence${floor ? ` (${floor}/yr)` : ""}.`,
@@ -2235,6 +2237,15 @@ function calcLawnFloorPrice(sf, grassType, visits, opts = {}) {
     adminAnnual: LAWN_PRICING_V2.adminAnnualDefault,
     targetGrossMargin: LAWN_PRICING_V2.targetCollectedMarginFloor,
   });
+  // Reported cost and margin: same shared math as the server, never a price input.
+  const reported = computeLawnReportedCost({
+    visits,
+    materialCostPerVisit,
+    laborRate: LAWN_PRICING_V2.laborRateLoaded,
+    callbackReservePerVisit: LAWN_PRICING_V2.callbackReservePerVisitDefault,
+    equipmentReservePerVisit: LAWN_PRICING_V2.equipmentReservePerVisit,
+    adminAnnual: LAWN_PRICING_V2.adminAnnualDefault,
+  });
   const pa = Math.ceil(floor.minimumCollectedAnnualPrice / visits);
   const ann = pa * visits;
   return {
@@ -2243,12 +2254,12 @@ function calcLawnFloorPrice(sf, grassType, visits, opts = {}) {
     mo: Math.round(ann / 12 * 100) / 100,
     costFloorAnnual: floor.minimumCollectedAnnualPrice,
     costs: {
-      annualMaterial: Math.round(floor.annualMaterial * 100) / 100,
-      annualLabor: Math.round(floor.annualLabor * 100) / 100,
-      annualDrive: Math.round(floor.annualDrive * 100) / 100,
-      annualCallbackReserve: Math.round(floor.annualCallbackReserve * 100) / 100,
+      annualMaterial: Math.round(reported.annualMaterial * 100) / 100,
+      annualLabor: Math.round(reported.annualLabor * 100) / 100,
+      annualDrive: Math.round(reported.annualDrive * 100) / 100,
+      annualCallbackReserve: Math.round(reported.annualCallbackReserve * 100) / 100,
       annualAdmin: LAWN_PRICING_V2.adminAnnualDefault,
-      total: Math.round(floor.annualCost * 100) / 100,
+      total: Math.round(reported.annualCost * 100) / 100,
       pricingVersion: LAWN_PRICING_V2.pricingVersion,
     },
   };
@@ -2621,7 +2632,7 @@ function buildBoraCareClientItem(opts) {
   return { name: 'Bora-Care Wood Treatment Service', price: fp, detail, atticIsEstimated: opts.atticIsEstimated, bcSqft: area.bcTotalSqft, gal: metrics.gal, lhr: metrics.lhr, isMultiDay, annualRenewalOffer, ...(metrics.v2Meta || {}) };
 }
 
-// Lines only the server prices. This engine's shrub ladder knows 6x and 9x, so
+// Lines only the server prices. This engine's shrub ladder knows 6x only, so
 // the office 4x program stops here instead of showing a 6x price.
 function assertPricedHere(inputs) {
   assertNoAreaAddOns(inputs);
@@ -3444,30 +3455,21 @@ export function calculateEstimate(inputs) {
     const osm = Math.max(25, 20 + Math.round(eb / 500) + Math.round(et * 1.5) + accessMin);
     const lpv = LABOR * ((osm + 10) / 60);
     // Tiers mirror the server engine (constants.js TREE_SHRUB): 6-visit
-    // Standard is the mandated default (protocol six_x); 4-visit Light
-    // (protocol four_x) is the downsell for clean / low-pest-history beds;
-    // 9-visit Enhanced is the every-6-weeks UPSELL (un-retired 2026-07-23,
-    // owner directive — never auto-recommended). 12x Premium stays retired.
+    // Standard is the only program this ladder prices. The office's 4x
+    // (four_x) is priced by the server; Light 4x, 9x and 12x are retired.
     // v4.6 material model is ANNUAL and protocol-derived:
-    //   (fixed $15 + $4/tree + $0.055/bed sqft) * tierFactor
-    //   (Light 0.75, Enhanced 1.25)
+    //   fixed $15 + $4/tree + $0.055/bed sqft
     // and price targets a 40% admin-INCLUSIVE margin (owner audit
     // 2026-10-21; 45% before):
     //   annual = (materials + labor + $51 admin) / (1 - 0.40)
-    // Floors are backstops only (Light $22/mo, Standard $35/mo, Enhanced
-    // $48/mo) and Light's floor must stay <= 2/3 of Standard's.
+    // The $35/mo floor is a backstop only.
     const TS_ADMIN_ANNUAL = 51;
     // Tier names are application counts (owner 2026-08-04: no Standard/
     // Enhanced/Premium naming) — mirrors server TREE_SHRUB.tiers labels.
-    // Light (4x/quarterly) is retired for new sales (owner directive
-    // 2026-09-24: "remove quarterly tree and shrub care from the estimates
-    // and services") — dropped from this ladder entirely, mirroring
-    // TREE_SHRUB.tiers.light.hidden server-side. The one existing quarterly
-    // customer's booked visits are untouched by this client-side estimator;
-    // this only stops a NEW estimate from offering/pricing it.
+    // Light (owner 2026-09-24) and 9x (owner 2026-12-24) left this ladder,
+    // mirroring TREE_SHRUB.tiers[...].hidden server-side.
     const tst = [
       { n: '6x applications/yr', v: 6, f: 35, mf: 1 },
-      { n: '9x applications/yr', v: 9, f: 48, mf: 1.25 },
     ];
     R.ts = [];
     R.tsMeta = { eb, et, bedAreaIsEstimated };

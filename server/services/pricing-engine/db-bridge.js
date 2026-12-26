@@ -1540,7 +1540,7 @@ function mosquitoCatalogPerUnit(row, per, parsePackCount) {
   return pack && MOSQUITO_COUNT_UNITS.includes(pack.unit) ? Math.round((price / pack.count) * 10000) / 10000 : null;
 }
 
-// Mosquito bifenthrin (Talak) and Bti dunk costs from the inventory catalog
+// Mosquito PolyZone and Bti dunk costs from the inventory catalog
 // (owner 2026-11-01: "talak, summit should be in inventory", then "go").
 // Same trust rules as the pre-slab and termite links: the named row's
 // best_price must be backed by an ACTIVE, APPROVED vendor price, and the

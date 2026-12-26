@@ -1,6 +1,7 @@
 // ============================================================
 // service-pricing.js — All service line pricing calculations
 // ============================================================
+const { validDateOnly } = require('../../utils/date-only');
 const {
   GLOBAL, PROPERTY_TYPE_ADJ, PEST, LAWN_TIERS, LAWN_SOLD_TIERS, LAWN_PRICING_V2, BERMUDA_SUPPRESSION_COST_DEFAULTS, LAWN_BERMUDA_REMOVAL_SPRAYS_PER_YEAR, LAWN_FREQS,
   LAWN_TABLE_MAX_SQFT, LAWN_TRACK_DISPLAY, GRASS_TYPE_ALIASES, LAWN_ONE_LANE, LAWN_BRACKETS,
@@ -31,6 +32,7 @@ const {
   lawnMaterialBudget,
   lawnMaterialCostPerVisit,
   lawnComplexityMinutes,
+  computeLawnReportedCost,
   computeLawnCostFloor,
 } = require('@waves/lawn-cost-floor');
 // Pest post-discount program floor (owner decision 2026-07-09). Tier rows
@@ -1602,14 +1604,14 @@ function normalizeMosquitoAddOnCount(value, key) {
 // ============================================================
 // Per-visit cost model shared by the footprint pricer and the bedroom-band
 // pricer — fully allocated (on-site + drive time + real house chemicals + callback reserve).
-// Keeps LESCO 90/10 Nonionic Surfactant 0.25 fl oz per 2026-11-19 ruling; adds 7.8% callback reserve
+// Adds 7.8% callback reserve
 // and indoor time/chemical cost when indoor service is selected (owner 2026-12-02 "all rec").
 function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0, indoor = false } = {}) {
   const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
-  // Real house chemical costs: Taurus SC ($1.95 @ 1.6 fl oz) is assigned only on quarterly visits (SPU recipe + 4x/yr label cap);
-  // bi-monthly & monthly visits use Crosscheck + Surfactant + Antapex + sign kit ($2.27). Antapex is 1 g a visit ($140.64 per
-  // 500 g), the 30 seconds of B&G spray an average home takes inside (owner 2026-12-21).
-  const chemCost = { bifenthrin: 0.60, taurus: 1.95, surfactant: 0.07, antapex: 0.28, signKit: 1.32 };
+  // Real house chemical costs, the two-tank amounts service_product_usage holds since 2026-12-24 for a home 240 ft around:
+  // Taurus SC 0.292 fl oz on quarterly visits only (4x/yr label cap); every visit takes Crosscheck 1.25 fl oz, Surfactant
+  // 0.125 fl oz, Antapex 1 g and the sign kit. $2.26 quarterly, $1.94 otherwise.
+  const chemCost = { bifenthrin: 0.302, taurus: 0.324, surfactant: 0.035, antapex: 0.281, signKit: 1.32 };
   const taurusPerVisit = frequency === 'quarterly' ? chemCost.taurus : 0;
   const baseMaterial = roachType === 'german'
     ? 15
@@ -2296,6 +2298,24 @@ function lawnCostFloorTuning(visits, property, options) {
   };
 }
 
+// The cost behind the REPORTED lawn margin: the owner's visit minutes and the default callback reserve, never a price input.
+// A saved cost-plus quote (options.costPlusBasis) keeps reporting the cost it was priced on.
+function lawnReportedCost(tune, floorCosts, { visits, materialCostPerVisit, costPlus }) {
+  if (costPlus) return floorCosts;
+  const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
+  const reported = computeLawnReportedCost({
+    visits,
+    materialCostPerVisit,
+    laborRate: tune.laborRate,
+    callbackReservePerVisit: tune.callbackReserveDefault,
+    equipmentReservePerVisit: tune.equipmentReserve,
+    adminAnnual: tune.annualAdmin,
+    onSiteMinutes: SERVICE_TIME_STANDARDS.recurringLawn.workMinutes,
+    driveMinutes: reportingDriveMinutes(),
+  });
+  return Object.fromEntries(Object.entries(reported).map(([key, value]) => [key, roundMoney(value)]));
+}
+
 function calcLawnAnnualCostFloorDetails(lawnSqFt, track, visits, property = {}, options = {}) {
   const turfK = lawnSqFt / 1000;
   const tune = lawnCostFloorTuning(visits, property, options);
@@ -2333,7 +2353,7 @@ function calcLawnAnnualCostFloorDetails(lawnSqFt, track, visits, property = {}, 
     adminAnnual: tune.annualAdmin,
     targetGrossMargin: tune.targetGrossMargin,
   });
-  return {
+  const floorCosts = {
     annualMaterial: roundMoney(floor.annualMaterial),
     annualLabor: roundMoney(floor.annualLabor),
     annualDrive: roundMoney(floor.annualDrive),
@@ -2341,6 +2361,10 @@ function calcLawnAnnualCostFloorDetails(lawnSqFt, track, visits, property = {}, 
     annualCallbackReserve: roundMoney(floor.annualCallbackReserve),
     annualAdmin: roundMoney(floor.annualAdmin),
     annualCost: roundMoney(floor.annualCost),
+  };
+  return {
+    ...floorCosts,
+    reportedCost: lawnReportedCost(tune, floorCosts, { visits, materialCostPerVisit, costPlus: Boolean(options.costPlusBasis) }),
     minimumCollectedAnnualPrice: floor.minimumCollectedAnnualPrice,
     laborMinutesPerVisit: roundMoney(floor.laborMinutesPerVisit),
     routeDriveMinutes: tune.routeDriveMinutes,
@@ -2696,7 +2720,7 @@ function priceLawnCare(property, options = {}) {
   const monthly = selected.monthly;
   const annual = selected.annual;
   const perApp = selected.perApp;
-  const selectedCosts = selected.costFloorDetails || {};
+  const selectedCosts = selected.costFloorDetails?.reportedCost || {};
   const selectedAnnualCost = (Number.isFinite(Number(selectedCosts.annualCost)) ? Number(selectedCosts.annualCost) : annualCost)
     + bermudaRemovalCost;
   const margin = annual > 0 ? (annual - selectedAnnualCost) / annual : 0;
@@ -2807,8 +2831,8 @@ function priceLawnCare(property, options = {}) {
       total: roundMoney(selectedAnnualCost),
     },
     minimumCollectedAnnualPrice: selected.minimumCollectedAnnualPrice,
-    pricingMode: selectedCosts.pricingMode || (selected.costFloorApplied ? LAWN_PRICING_V2.pricingMode : undefined),
-    pricingVersion: selectedCosts.pricingVersion || (selected.costFloorApplied ? LAWN_PRICING_V2.pricingVersion : undefined),
+    pricingMode: selected.costFloorDetails?.pricingMode,
+    pricingVersion: selected.costFloorDetails?.pricingVersion,
     margin: Math.round(margin * 1000) / 1000,
     marginFloorOk: margin >= GLOBAL.MARGIN_FLOOR,
   };
@@ -3049,11 +3073,11 @@ function resolveTreeShrubBedArea(property = {}, warnings = [], knobs = null) {
 // Internal: full recommendation result with reason codes. The recommended
 // tier is always the mandated 6-visit Standard; the reason codes are advisory
 // signals (admin UI, customer proposal) that the property warrants the full
-// program (Light 4x is retired for new sales — grandfathered replay only). `recommendTreeShrubTier` is the
+// program (Light 4x and 9x are retired for new sales — replay only). `recommendTreeShrubTier` is the
 // back-compat string-returning wrapper used by older callers and tests.
 function evaluateTreeShrubTierRecommendation(property = {}, knobs = null) {
   // 6-visit Standard is the MANDATED default program (protocol six_x). We
-  // always recommend it. The 4-visit Light tier (protocol four_x) was retired
+  // always recommend it. The 4-visit Light tier was retired
   // for new sales 2026-09-24 and is priced only to replay the grandfathered
   // quarterly plan. The reason codes below are retained for admin/customer
   // surfaces as "signals the property warrants the full 6x program"; they
@@ -3104,11 +3128,10 @@ function recommendTreeShrubTier(property = {}) {
 // warning so downstream consumers (admin UI, log aggregation, dashboards) can
 // match on a stable identifier. The legacy `premium` code is retained for
 // back-compat; premium (12x) maps to the 6-visit Standard, while enhanced
-// (9x) is live again — un-retired 2026-07-23 as the every-6-weeks upsell.
+// (9x, off new quotes since 2026-12-24) still prices as itself for saved data.
 const TS_PREMIUM_DEPRECATED_WARNING_CODE = 'tree_shrub_premium_deprecated_mapped_to_standard';
-// Kept for saved-payload consumers that filter on the historical code —
-// the enhanced tier was retired v4.5 and un-retired 2026-07-23 (owner
-// upsell directive), so new quotes never emit it.
+// Kept for saved-payload consumers that filter on the historical code;
+// nothing emits it now.
 const TS_ENHANCED_DEPRECATED_WARNING_CODE = 'tree_shrub_enhanced_deprecated_mapped_to_standard';
 
 function normalizeTreeShrubTier(requestedTier, warnings = [], warningCodes = []) {
@@ -5213,13 +5236,22 @@ function applyMosquitoWaterAndIrrigationPressure(basePressure, property, f, modi
   };
 }
 
+// Minutes on site behind the reported mosquito cost (MOSQUITO.visitCost); a full tank exactly used needs no refill.
+function mosquitoCostMinutes(sprayedSqFt, gallons) {
+  const std = MOSQUITO.visitCost;
+  const refills = Math.max(0, Math.ceil(gallons / std.tankGallons - 1e-9) - 1);
+  const minutes = std.fixedMinutes + std.fieldMinutes * sprayedSqFt / std.fieldSqFt + std.refillMinutes * refills;
+  return Math.ceil(minutes / std.roundToMinutes - 1e-9) * std.roundToMinutes;
+}
+
 function computeMosquitoAnnualAndMargin({ materialPerVisit, minutes, visits, addOnCost, annual }) {
-  const laborPerVisitCost = laborCost(minutes);
-  const annualCostRaw = (materialPerVisit + laborPerVisitCost) * visits + addOnCost + GLOBAL.ADMIN_ANNUAL;
+  const { driveMinutes, vehicle, callbackReserve } = MOSQUITO.visitCost;
+  const laborPerVisitCost = GLOBAL.LABOR_RATE * (minutes + driveMinutes) / 60;
+  const annualCostRaw = (materialPerVisit + laborPerVisitCost + vehicle + callbackReserve) * visits + addOnCost + GLOBAL.ADMIN_ANNUAL;
   const margin = annual > 0 ? (annual - annualCostRaw) / annual : 0;
   return {
     laborPerVisitCost,
-    annualCost: Math.round(annualCostRaw),
+    annualCost: roundMoney(annualCostRaw),
     margin: Math.round(margin * 1000) / 1000,
     marginFloorOk: margin >= GLOBAL.MARGIN_FLOOR,
   };
@@ -5328,25 +5360,19 @@ function priceMosquito(property, options = {}) {
   const monthly = Math.round(annual / 12 * 100) / 100;
 
   // Cost estimate
-  const treatableThousands = Math.max(1, areaResolution.mosquitoTreatableSqFt / 1000);
   const usage = MOSQUITO.productUsage;
   const costs = MOSQUITO.productCosts;
-  const adulticideCost = Math.max(usage.bifenthrinBaseOz, usage.bifenthrinOzPer1000 * treatableThousands) * costs.bifenthrinOz;
-  const igrCost = usage.tekkoProOz * costs.tekkoProOz;
-  const materialPerVisit = Math.round((adulticideCost + igrCost) * 100) / 100;
+  const sprayedSqFt = lotSqFtUsed * usage.sprayedLotShare;
+  const gallons = sprayedSqFt / usage.sprayedSqFtPerGallon;
+  const costPerGallon = usage.polyzoneOz * costs.polyzoneOz + usage.tekkoProOz * costs.tekkoProOz;
+  const materialPerVisit = Math.round(gallons * costPerGallon * 100) / 100;
   const addOnCost = stationQty * costs.in2CareStation + dunkQty * costs.summitDunkTablet;
-  const prodCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: 30, visits, addOnCost, annual });
+  const prodCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: mosquitoCostMinutes(sprayedSqFt, gallons), visits, addOnCost, annual });
   const estimatedOnSiteMinutes = require('./service-duration')._internals.mosquitoOnSiteMinutes(
     { mosquitoTreatableSqFt: areaResolution.mosquitoTreatableSqFt, pricingSqFt },
     property,
   );
-  const diagCosting = computeMosquitoAnnualAndMargin({
-    materialPerVisit,
-    minutes: estimatedOnSiteMinutes,
-    visits,
-    addOnCost,
-    annual,
-  });
+  const diagCosting = computeMosquitoAnnualAndMargin({ materialPerVisit, minutes: estimatedOnSiteMinutes, visits, addOnCost, annual });
 
   const tiers = MOSQUITO.programs.map((name, idx) => {
     const pv = resolveTierPerVisit(idx);
@@ -5380,7 +5406,6 @@ function priceMosquito(property, options = {}) {
     // priceOneTimeMosquito; owner ruling 2026-09-03).
     options.lotSizeMeasured === false ? 'mosquito_treatable_area_unverified' : null,
     pressureBeforeCap > MOSQUITO.pressureCap ? 'pressure_cap_reached' : null,
-    prodCosting.marginFloorOk ? null : 'margin_below_floor',
     stationQty >= 6 ? 'high_station_count' : null,
     dunkQty >= 10 ? 'high_dunk_count' : null,
     lotCategory === 'ACRE' ? 'acre_or_larger_property' : null,
@@ -5433,16 +5458,18 @@ function priceMosquito(property, options = {}) {
       annualAddOns,
     },
     costs: {
-      adulticide: 'Bifenthrin',
+      adulticide: 'Deltamethrin',
       igr: 'Pyriproxyfen + Novaluron',
       materialPerVisit,
       addOnCost: Math.round(addOnCost * 100) / 100,
       laborPerVisit: Math.round(prodCosting.laborPerVisitCost * 100) / 100,
+      vehiclePerVisit: MOSQUITO.visitCost.vehicle,
+      callbackReservePerVisit: MOSQUITO.visitCost.callbackReserve,
       annualCost: prodCosting.annualCost,
     },
     margin: prodCosting.margin,
     marginFloorOk: prodCosting.marginFloorOk,
-    // Read-only calibrated duration & shadow diagnostic margin (>15k treatable sf lifts above 30m; never mutates laborCost or marginFloorOk).
+    // Read-only calibrated duration & shadow diagnostic margin (scheduling's minutes; never mutates laborCost or marginFloorOk).
     estimatedOnSiteMinutes,
     diagnosticEstimatedMinutes: estimatedOnSiteMinutes,
     diagnosticLaborPerVisit: Math.round(diagCosting.laborPerVisitCost * 100) / 100,
@@ -6842,7 +6869,10 @@ function priceSanitation(options = {}) {
 // (the owner's add-on cost formula is documented there and in the pricing
 // engine README; it is NOT evaluated here).
 //
-// Input: { tier: 'reachable' | 'attic' | 'in_wall' }
+// Input: { tier: 'reachable' | 'attic' | 'in_wall', sanitation: 'light' (optional) }
+//   sanitation 'light'  sells Dead Rodent Removal & Sanitation instead (owner 2026-12-24): the tier's price plus the
+//              light sanitation price, no bundle discount. Light scope only (its included square feet); a larger area
+//              is this removal plus a separate sanitation line.
 //   reachable  easy reach (garage, crawl-space opening, under a cabinet, attic floor near the hatch)
 //   attic      attic search (found by smell, insulation moved as needed)
 //   in_wall    inside a wall or ceiling (needs an opening): a CUSTOM QUOTE, never priced here
@@ -6878,13 +6908,44 @@ function normalizeDeadAnimalTier(rawTier) {
   return rawTier;
 }
 
+// The cleanup sold with the removal (owner 2026-12-24: "light scope only, up to 300 sq ft"). The estimator, the customer
+// copy and the job card say this number, so the price is the light tier's for this area, whatever its included area is set to.
+const DEAD_RODENT_SANITATION_SQFT = 300;
+
+function wantsLightSanitation(raw, separateSanitation) {
+  if (raw === undefined || raw === null) return false;
+  // One cleanup, one charge.
+  if (separateSanitation) {
+    throw buildPricingError('Dead Rodent Removal & Sanitation already includes light sanitation. For a larger area, take it off the removal and price Rodent Sanitation on its own.', { field: 'deadAnimalRemoval.sanitation' });
+  }
+  if (raw === 'light') return true;
+  throw buildPricingError("deadAnimalRemoval.sanitation must be 'light' or left out", { field: 'deadAnimalRemoval.sanitation' });
+}
+
+// The estimate input, checked before the commercial hand-off too: a manual quote never hides a bad or double cleanup.
+function readDeadAnimalInput({ deadAnimalRemoval: input, sanitation: separateSanitation }) {
+  assertDeadAnimalRemovalEnabled();
+  if (input !== true && Object.prototype.toString.call(input) !== '[object Object]') {
+    throw buildPricingError('deadAnimalRemoval must be an object like { tier }', { field: 'deadAnimalRemoval' });
+  }
+  const { tier, sanitation, sameDayDate } = input;
+  wantsLightSanitation(sanitation, separateSanitation);
+  // The day the customer contacted us, as a real date: the booking is checked against it.
+  if (sameDayDate !== undefined && sameDayDate !== null && !validDateOnly(sameDayDate)) {
+    throw buildPricingError('deadAnimalRemoval.sameDayDate must be a YYYY-MM-DD date or left out', { field: 'deadAnimalRemoval.sameDayDate' });
+  }
+  return { tier, sanitation, separateSanitation, sameDayDate };
+}
+
 function priceDeadAnimalRemoval(options = {}) {
   assertDeadAnimalRemovalEnabled();
   const cfg = RODENT.deadAnimalRemoval;
   const tier = normalizeDeadAnimalTier(options.tier);
+  const withSanitation = wantsLightSanitation(options.sanitation, options.separateSanitation);
   const base = {
-    service: 'rodent_dead_animal_removal',
-    name: 'Dead Rodent Removal',
+    ...(withSanitation
+      ? { service: 'rodent_dead_animal_sanitation', name: 'Dead Rodent Removal & Sanitation' }
+      : { service: 'rodent_dead_animal_removal', name: 'Dead Rodent Removal' }),
     tier,
     oneTime: true,
   };
@@ -6905,6 +6966,21 @@ function priceDeadAnimalRemoval(options = {}) {
   if (tier === 'in_wall') return customQuote('dead_animal_in_wall_custom_quote');
 
   const tierCfg = cfg[tier];
+  if (withSanitation) {
+    const durationMin = tierCfg.durationMin + RODENT.sanitation.light.durationMin;
+    // No stated cost: like the sanitation line, its material is not in the price table.
+    return {
+      ...base,
+      price: tierCfg.alone + priceSanitation({ tier: 'light', affectedSqFt: DEAD_RODENT_SANITATION_SQFT }).price,
+      pricingBasis: 'fixed_tier',
+      durationMin,
+      sanitationSqFt: DEAD_RODENT_SANITATION_SQFT,
+      manualReviewReasons: [],
+      warnings: [],
+      // Customer-visible: no access tier, no minutes.
+      detail: `Includes light sanitation up to ${DEAD_RODENT_SANITATION_SQFT} sq ft`,
+    };
+  }
   // `alone` is the tier's one price (the key predates the one-price rule; the stored
   // pricing_config row keeps it).
   const price = tierCfg.alone;
@@ -11151,7 +11227,7 @@ function areaAddOnCatalog() {
 const AREA_ADDON_NON_HOST_SERVICES = new Set([
   'area_addon', 'waveguard_setup', 'manual_discount', 'rodent_bundle_discount', 'rodent_guarantee',
   // Fees, riders and agreements that ride another line (no visit of their own).
-  'rodent_bait_setup', 'rodent_trapping_emergency_surcharge', 'termite_bond', 'termite_station_rental',
+  'rodent_bait_setup', 'rodent_trapping_emergency_surcharge', 'dead_rodent_same_day_fee', 'termite_bond', 'termite_station_rental',
   'trap_only_retainer', 'trap_only_setup', 'trap_only_extra_callback',
 ]);
 // pest_initial_roach is one service key for two lines: the first-visit fee the engine adds to a recurring pest plan
@@ -12595,7 +12671,7 @@ module.exports = {
   termiteMonitoringMonthlyForStations,
   priceRodentBait, rodentBaitBracketFor, priceRodentTrapping,
   priceRodentTrappingFollowups, priceSanitation, priceBaitSetup,
-  priceDeadAnimalRemoval, assertDeadAnimalRemovalEnabled,
+  priceDeadAnimalRemoval, readDeadAnimalInput, withSameDayFee: require('./dead-rodent-lines').withSameDayFee,
   priceRodentInspection, priceTrapOnlyRetainer, priceRodentWireMesh,
   estimateRodentWireMeshLinearFeet, priceRodentBirdBoxes,
   selectRodentBundle, applyRodentBundle,

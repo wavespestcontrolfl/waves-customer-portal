@@ -87,11 +87,18 @@ function SodCard({ sod }) {
   );
 }
 
-export default function LawnPhotoCards({ cards }) {
-  const urls = cards.photo_urls || {};
+export default function LawnPhotoCards({ cards, withHeadline = false, hidePhotos = false }) {
+  const urls = hidePhotos ? {} : cards.photo_urls || {};
   return (
     <>
       <style>{LAYOUT_CSS}</style>
+      {withHeadline ? (
+        <SectionCard>
+          <SectionTitle>{headlineFor(cards, null)}</SectionTitle>
+          {cards.intro ? <p style={LINE}>{cards.intro}</p> : null}
+          <p style={{ margin: '10px 0 0', color: TEXT, fontSize: 14, fontWeight: 600 }}>{cards.dated}</p>
+        </SectionCard>
+      ) : null}
       <SectionCard>
         <SectionTitle>What we found</SectionTitle>
         {cards.findings.length ? (

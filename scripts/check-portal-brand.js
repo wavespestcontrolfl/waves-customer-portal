@@ -96,14 +96,10 @@ const EXCLUDED_DIR_HINTS = [
 //   is gone from this list entirely.
 // - BrandFooter and AppShowcaseCard's 7.5px is App Store / Google Play badge
 //   artwork reproduced as inline SVG — fixed proportions, not page type.
-// - ServiceRecapModal carries emoji the Icon sweep has not reached. (Icon.jsx
-//   itself is no longer listed: its one "violation" was the word-emoji inside
-//   the comment describing that sweep, which the comment skip above retires.)
 const LEGACY_BASELINE = {
   'client/src/App.jsx': { 'banned-font-size': 1 },
   'client/src/components/BrandFooter.jsx': { 'banned-font-size': 2 },
   'client/src/components/NotificationBell.jsx': { 'banned-font-size': 5 },
-  'client/src/components/ServiceRecapModal.jsx': { 'emoji': 8 },
   'client/src/components/StationMapCard.jsx': { 'banned-font-size': 2 },
   'client/src/components/estimate/AppShowcaseCard.jsx': { 'banned-font-size': 2 },
   'client/src/components/estimate/CustomerReviews.jsx': { 'emoji': 1 },

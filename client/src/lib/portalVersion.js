@@ -14,6 +14,8 @@
 // old one that restarted during a rollout) cannot hold the tab. main.jsx
 // installs the watch once, before any other fetch wrapper.
 
+import { isAdminPath } from './adminBookmarkMeta';
+
 const BUILD_HEADER = 'x-portal-build';
 const BOOT_HEADER = 'x-portal-boot';
 const API_PATH = /^\/api\//;
@@ -90,6 +92,16 @@ export function requestsInFlight() {
   return requests;
 }
 
+// A request that gets no answer, or an answer cut off half-way, fails with the browser's own words ("Failed to fetch";
+// "Load failed" on an iPhone), and pages print them. On a staff page it fails in these. They do not say to try again: what
+// was sent may have arrived. It is still a TypeError, which is how callers know that nothing answered. A request the page
+// stopped, or got wrong ("Failed to execute ..."), stays as it is.
+export const NO_ANSWER = 'No answer from Waves.';
+function inPlainWords(err) {
+  if (err?.name !== 'TypeError' || /^Failed to execute/.test(err.message) || !isAdminPath(window.location.pathname)) return err;
+  return new TypeError(NO_ANSWER, { cause: err });
+}
+
 const BODY_READS = ['json', 'text', 'blob', 'arrayBuffer', 'formData'];
 
 // The answer stays the same object. Each read of its body, or of a copy of
@@ -103,7 +115,7 @@ function countBodyReads(response) {
       const result = read.apply(this, args);
       if (typeof result?.then !== 'function') return result;
       requests += 1;
-      return Promise.resolve(result).finally(() => { requests -= 1; });
+      return Promise.resolve(result).catch((err) => { throw inPlainWords(err); }).finally(() => { requests -= 1; });
     };
   }
   const clone = response.clone;
@@ -174,6 +186,8 @@ export function installPortalVersionWatch({ target = globalThis } = {}) {
         try { countBodyReads(response); } catch { /* never breaks the caller's request */ }
       }
       return response;
+    } catch (err) {
+      throw request.api ? inPlainWords(err) : err;
     } finally {
       if (request.write) {
         writes -= 1;

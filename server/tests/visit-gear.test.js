@@ -39,6 +39,7 @@ describe('visit gear', () => {
     // What fastens, marks and cleans belongs to exclusion and sanitation.
     expect(VISIT_GEAR['rodent/3'].keys).toEqual(expect.arrayContaining(['driver', 'marker']));
     expect(VISIT_GEAR['rodent/8'].keys).toContain('bleach');
+    expect(keys('Dead Rodent Removal & Sanitation')).toEqual(['bleach', 'respirator', 'safety_glasses', 'headlamp', 'gloves']);
     const both = gearFor({ services: [{ name: 'Quarterly Pest Control' }, { name: 'Rodent Bait Station Service' }], required: [[tool('flashlight')], []], products: [] });
     expect(both).toEqual([
       { key: 'flashlight', name: 'Flashlight', checklist: 'flashlight label' },
@@ -56,9 +57,9 @@ describe('visit gear', () => {
     }
   });
 
-  test('the FlowZone battery and the glue boards show their own stock pictures', () => {
+  test('the FlowZone battery, the glue boards, the Invatech and the air injector show their own stock pictures', () => {
     const photos = gearPhotos();
-    for (const key of ['flowzone_battery', 'glue_boards']) expect(photos[key]).toMatch(/^data:image\/webp;base64,/);
+    for (const key of ['flowzone_battery', 'glue_boards', 'mist_blower', 'injector']) expect(photos[key]).toMatch(/^data:image\/webp;base64,/);
     expect(photos.flowzone_battery).not.toBe(photos.backpack_sprayer);
   });
 

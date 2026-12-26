@@ -226,11 +226,11 @@ describe("applyServerPestPricingConfig — live pest floor re-arm in the fallbac
 
 describe("fallback lawn margin visibility — report-only WaveGuard breach warning", () => {
   it("surfaces the below-margin lawn warning on a discounted fallback bundle and renders a review note", () => {
-    // 12,000 sqft enhanced/9x St. Augustine is a thin-margin cell; the
+    // 4,500 sqft enhanced/9x St. Augustine is a thin-margin cell; the
     // Silver 10% (pest + lawn) drops collected margin under the 35% review
     // floor. Nothing is capped — the warning is the visibility the ruling
     // depends on (codex P2 round 8 #2827).
-    const est = calculateEstimate(lawnInput({ svcPest: true, measuredTurfSf: 12000, lawnFreq: "9" }));
+    const est = calculateEstimate(lawnInput({ svcPest: true, measuredTurfSf: 4500, lawnFreq: "9" }));
     expect(est.error).toBeUndefined();
     const warning = (est.recurring.marginWarnings || []).find(
       (w) => w.service === "lawn_care" && w.type === "waveguard_discount_below_margin_floor",
@@ -321,16 +321,14 @@ describe("fallback lawn margin visibility — report-only WaveGuard breach warni
 
 describe("collectMarginReviewNotes — standing lawn margin (no discount) — codex P2 round 12 #2827", () => {
   it("surfaces a thin market-priced lawn line with no discounts at all", () => {
-    // Complex/heavy-shrub/fenced 4,500 sqft enhanced/9x St. Augustine sits
-    // below the 35% review floor at its $576 MARKET price under V13 — no
+    // 4,500 sqft enhanced/9x Zoysia (the dearest material) sits below the
+    // 35% review floor at its MARKET price — no
     // WaveGuard (single service), no manual discount, so the discount warnings
     // stay silent, but the owner still needs the report-only note before sending.
     const est = calculateEstimate(lawnInput({
       measuredTurfSf: 4500,
       lawnFreq: "9",
-      landscapeComplexity: "COMPLEX",
-      shrubDensity: "HEAVY",
-      hasPrivacyFence: true,
+      grassType: "zoysia",
     }));
     expect(est.error).toBeUndefined();
     const notes = collectMarginReviewNotes(est);
@@ -404,6 +402,19 @@ describe("collectMarginReviewNotes — report-only low-margin signals for the es
     expect(notes[1]).toContain("$356.00");
     expect(notes[2]).toContain("Tree & Shrub");
     expect(notes[2]).toContain("31.0%");
+  });
+
+  it("notes a thin mosquito line once: its own signal at the quoted price, the discount warning when there is one", () => {
+    const results = { mqMeta: { belowMarginFloor: true, finalMargin: 0.297 } };
+    const plain = collectMarginReviewNotes({ results });
+    expect(plain).toHaveLength(1);
+    expect(plain[0]).toMatch(/^Mosquito Control: .*29\.7%/);
+    const discounted = collectMarginReviewNotes({
+      results,
+      marginWarnings: [{ service: "mosquito", type: "waveguard_discount_below_margin_floor", margin: 0.22, marginFloor: 0.35 }],
+    });
+    expect(discounted).toHaveLength(1);
+    expect(discounted[0]).toContain("22.0%");
   });
 
   it("renders manual-discount margin warnings from the mapped payload", () => {

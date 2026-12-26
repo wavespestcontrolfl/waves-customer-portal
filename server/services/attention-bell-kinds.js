@@ -20,12 +20,15 @@ const db = require('../models/db');
 const { fitAction } = require('./admin-alert-names');
 const { callButtons } = require('./alert-call-button');
 const { CHECK_KINDS } = require('./attention-bell-checks');
+const { DISPATCH_ALERT_KINDS } = require('./dispatch-alert-bell-kinds');
 const { DUPLICATE_KINDS } = require('./duplicate-bell-kinds');
+const { FAILING_CODE_KIND } = require('./gate-code-results');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { etDateString, addETDays, dateOnlyString } = require('../utils/datetime-et');
 
 const OVERDUE_DAYS = 30;
 const CARD_DAYS = 7;
+const MAX_SEND_TRIES = 5; // invoice.js processScheduledSends stops picking a bill up here
 const DAY_MS = 24 * 60 * 60 * 1000;
 const RISK_LEVELS = ['at_risk', 'critical', 'high'];
 const SETTLED_STATUSES = { accepted: 'Estimate was accepted', declined: 'Estimate was declined', expired: 'Estimate expired' };
@@ -183,6 +186,30 @@ async function loadOverdueInvoices() {
   }));
 }
 
+// A scheduled bill the sender gave up on: five failed tries, or a send that stopped partway, so the customer may or may not have
+// it. Either way nothing sends it again by itself. A bill behind a customer hold that still has its own bell is left to that one.
+async function loadUnsentInvoices() {
+  const { STALE_SEND_PARK_ERROR, invoiceAmountDue } = require('./invoice-helpers');
+  const rows = await db('invoices as i').leftJoin('customers as c', 'c.id', 'i.customer_id')
+    .where('i.status', 'scheduled').whereNull('i.archived_at')
+    .whereRaw("COALESCE(i.scheduled_send_error, '') NOT LIKE 'chemical_addon_review:%'")
+    .where((q) => q.where('i.scheduled_send_attempts', '>=', MAX_SEND_TRIES)
+      .orWhere((parked) => parked.whereNull('i.scheduled_send_at').whereRaw('starts_with(i.scheduled_send_error, ?)', [STALE_SEND_PARK_ERROR])))
+    .whereNotExists(function ownHoldBell() {
+      this.select(1).from('notifications as n').where('n.recipient_type', 'admin').whereNull('n.done_at')
+        .whereRaw("split_part(n.metadata->>'dedupeKey', ':', 1) IN ('hold-claim-stranded', 'hold-claim-maybe-stuck')")
+        .whereRaw("split_part(n.metadata->>'dedupeKey', ':', 2) = i.id::text");
+    })
+    .select('i.id', 'i.total', 'i.credit_applied', 'i.amount_paid', 'i.scheduled_send_at', 'c.first_name', 'c.last_name');
+  return rows.filter((row) => !isTest(nameOf(row))).map((row) => item({
+    id: row.id, area: 'Billing', name: nameOf(row) || 'A customer', templates: [(who) => `${possessive(who)} invoice did not send`],
+    // Parked partway through a send: a second copy could reach a customer who already has the first.
+    why: `${money(invoiceAmountDue(row))} ${row.scheduled_send_at ? `failed to send ${MAX_SEND_TRIES} times.` : 'may have reached them already, so check before you send it again.'}`,
+    link: `/admin/invoices?invoice=${row.id}`, subject: { type: 'invoice', id: String(row.id) },
+    doneWhen: 'invoice_sent', refs: { invoiceId: String(row.id) },
+  }));
+}
+
 async function loadOverdueVisits() {
   const { applyStaleVisitEligibility } = require('./stale-visit-sweep');
   const rows = await applyStaleVisitEligibility(db('scheduled_services as ss'), etDateString(), 'ss')
@@ -280,6 +307,8 @@ const KINDS = [
     group: { area: 'Leads', action: (n) => `${plural(n, 'older caller needs', 'older callers need')} an estimate`, link: '/admin/leads' } },
   { prefix: 'invoice-overdue:', category: 'billing', load: loadOverdueInvoices, backlog: true, done: 'Invoice was paid or closed',
     group: { area: 'Billing', action: (n) => `${plural(n, 'older invoice is', 'older invoices are')} overdue`, link: '/admin/invoices' } },
+  { prefix: 'invoice-unsent:', category: 'billing', load: loadUnsentInvoices, backlog: true, done: 'Invoice was sent, scheduled again or closed',
+    group: { area: 'Billing', action: (n) => `${plural(n, 'more invoice', 'more invoices')} did not send`, link: '/admin/invoices' } },
   // The nightly stale-visit sweep counts the older ones.
   { prefix: 'visit-overdue:', category: 'schedule', load: loadOverdueVisits, backlog: true, done: 'Visit was closed or moved' },
   { prefix: 'stock-low:', category: 'inventory', load: loadLowStock, backlog: true, done: 'Back in stock',
@@ -290,6 +319,8 @@ const KINDS = [
     group: { area: 'Customers', action: (n) => `${plural(n, 'more customer', 'more customers')} may cancel`, link: '/admin/customers?healthRisk=at_risk' } },
   { prefix: 'card-expiring:', category: 'billing', load: loadExpiringCards, backlog: true, settled: cardsDone,
     group: { area: 'Billing', action: (n) => `${plural(n, 'more card is', 'more cards are')} expiring`, link: '/admin/customers' } },
+  FAILING_CODE_KIND,
+  ...DISPATCH_ALERT_KINDS,
   ...DUPLICATE_KINDS,
   ...CHECK_KINDS,
 ];
@@ -297,4 +328,4 @@ const KINDS = [
 // These also close once a person called, texted or emailed the customer back (admin-alert-relevance.js).
 const CONTACT_CLOSES = [['estimate-viewed:', 'estimate'], ['estimate-declined:', 'estimate'], ['estimate-expiring:', 'estimate'], ['may-cancel:', 'customer']];
 
-module.exports = { KINDS, CONTACT_CLOSES, WORK_THE_LIST, estimateItem };
+module.exports = { KINDS, CONTACT_CLOSES, WORK_THE_LIST, estimateItem, item };

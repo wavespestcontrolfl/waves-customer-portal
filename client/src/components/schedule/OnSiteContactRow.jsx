@@ -6,7 +6,7 @@ import BeforeYouGoBox from './BeforeYouGoBox';
 
 const TECH_CARD = { bg: '#FAFAFA', border: '#E4E4E7', text: '#18181B', muted: '#71717A' };
 
-export function resolveOnSiteContact(service) {
+function resolveOnSiteContact(service) {
   return service?.onSiteContact || service?.on_site_contact || null;
 }
 
@@ -113,7 +113,7 @@ export function JobOnSiteContactSection({ job }) {
   );
 }
 
-export function JobOnSiteContact({ job, contact, nameButtons = false }) {
+function JobOnSiteContact({ job, contact, nameButtons = false }) {
   const [smsOpen, setSmsOpen] = useState(false);
   useEffect(() => { setSmsOpen(false); }, [job?.id]);
   if (!contact?.name) return null;

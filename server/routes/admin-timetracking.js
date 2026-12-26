@@ -21,7 +21,7 @@ const { rowBlockMinutes } = require('../services/scheduling/window-rules');
 const { normalizeRampMinutes, validateRampMinutesInput } = require('../services/scheduling/tech-ramp');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const {
-  categoriesForServices,
+  capabilitiesForServices,
   listCapabilities,
   normalizeCapabilityEntries,
   seedNewHireCapabilities,
@@ -1909,8 +1909,8 @@ async function putTechnicianCapabilities(req, res, next) {
         if (turnedOff.size) {
           // The same category the capability checks use (catalog first with GATE_TECH_JOB_TYPE_CHECKS).
           const future = await listFutureAssignedVisits(trx, target.id);
-          const categories = await categoriesForServices(trx, future);
-          futureAssignedVisits = future.filter((v, i) => turnedOff.has(categories[i]));
+          const needed = await capabilitiesForServices(trx, future);
+          futureAssignedVisits = future.filter((v, i) => needed[i].some((category) => turnedOff.has(category)));
         }
         const capabilities = await listCapabilities(trx, target.id);
         return { capabilities, futureAssignedVisits };

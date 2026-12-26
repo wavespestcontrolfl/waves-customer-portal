@@ -18,14 +18,14 @@ const LISTS = [
   { kind: 'same_name', find: 'findSameNameGroups', live: () => duplicatesSameNameLive() },
 ];
 
-// [{ id, kind, winner, loser, evidence }]. `id` is the two customer ids in order, so A+B and B+A are one pair.
+// [{ id, kind, winner, loser, evidence, tier, reasons }]. `id` is the two customer ids in order, so A+B and B+A are one pair.
 async function customerDuplicatePairs(conn = db, { hideUndone = false } = {}) {
   const dedupe = require('./customer-dedupe');
   const pairs = new Map();
   for (const { kind, find, live } of LISTS) {
     if (!live()) continue;
     const groups = await dedupe[find](conn, { failClosedOnDismissals: true, respectUndoMergeSuppression: hideUndone });
-    const found = groups.flatMap(({ winner, candidates }) => candidates.map(({ loser, evidence }) => ({ kind, winner, loser, evidence })));
+    const found = groups.flatMap(({ winner, candidates }) => candidates.map(({ loser, evidence, tier, reasons }) => ({ kind, winner, loser, evidence, tier, reasons })));
     for (const pair of found) {
       const id = [String(pair.winner.id), String(pair.loser.id)].sort().join(':');
       if (!pairs.has(id)) pairs.set(id, { id, ...pair });

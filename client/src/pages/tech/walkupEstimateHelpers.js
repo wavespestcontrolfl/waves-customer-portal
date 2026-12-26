@@ -109,7 +109,6 @@ export function createEstimateTransport(walkupScope, officeOpenSend) {
         : officeOpenSend(id, opts)
     ),
     canAddressMatch: (alreadyLinked) => !isWalkupScope && !alreadyLinked,
-    canPreviewCustomer: (savedViewUrl) => !isWalkupScope || Boolean(savedViewUrl),
     restoreSavedDraft: (seedForm) => !isWalkupScope && !seedForm,
     isAdminOperator: (checkFn) => !isWalkupScope && Boolean(checkFn()),
     pickOffice: (val, fallback = undefined) => (isWalkupScope ? fallback : val),

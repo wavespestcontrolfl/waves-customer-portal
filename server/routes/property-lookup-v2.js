@@ -5855,7 +5855,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     const enumInput = (value, fallback) => (isBlankInput(value) ? fallback
       : (typeof value === 'string' ? value.trim().toLowerCase() : value));
     const tsTier = enumInput(o.treeShrubTier, 'standard');
-    if (!isStaffTreeShrubTier(tsTier)) throw treeShrubInputError('Tree & Shrub program must be 6x, 9x or 4x.');
+    if (!isStaffTreeShrubTier(tsTier)) throw treeShrubInputError('Tree & Shrub program must be 6x or 4x.');
     const tsAccess = enumInput(o.treeShrubAccess, 'easy');
     if (!TREE_SHRUB_ACCESS.has(tsAccess)) throw treeShrubInputError('Tree & Shrub access must be easy, moderate, or difficult.');
     // Palms: the same resolution the property block uses below — the
@@ -6261,10 +6261,10 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
   // Dead Rodent Removal (GATE_DEAD_ANIMAL_REMOVAL, new quotes
   // only: the engine refuses the input with a 400 when the gate is off). The
   // access tier comes from the required Access select; no default, so an unchosen
-  // tier reaches the engine as a custom-quote line. Only the tier is sent: the
+  // tier reaches the engine as a custom-quote line. The tier and the light-sanitation choice are sent: the
   // price is one per tier, and staff discount on the estimate itself.
   if (sel.has('RODENT_DEAD_ANIMAL')) {
-    services.deadAnimalRemoval = { tier: o.deadAnimalAccess || undefined };
+    services.deadAnimalRemoval = { tier: o.deadAnimalAccess || undefined, sanitation: o.deadAnimalSanitation, sameDayDate: o.deadAnimalSameDayDate };
   }
 
   // Features — normalize v2's UPPERCASE enum shape to v1's lowercase boolean/string shape

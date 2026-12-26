@@ -1,0 +1,6 @@
+# December 25, 2026 — Codes from messages wait under Review on Gates
+
+**Decision:** Review starts with "Codes from messages": who sent it, the kind, the code, the customer's own words, and two buttons, Save and Dismiss. Save keeps the code as it was read. It opens the message only when something still has to be chosen, which is the visit of a one-visit code or the home. The name opens the message too, where every part can be changed first. A code from a number or address that nobody on file has says Link instead of Save: one tap when the message names a customer's home, else a search in the message. The tab Found is gone, and its bell and old links open Review. Gates has the four views of the approved picture, and the address says which one shows.
+**Context:** The approved picture of Gates (December 24) has four views: Neighborhoods, Review, Missing and Entrances. Found was one more that came and went with its count, and every code in it stood as an open form of four fields.
+**Reasoning:** Most codes are read right, so the customer's words beside the code are enough to save it, and a form for each hides how few there are. Codes from messages stand first because their bell links here and a technician sees none of them until the office saves it.
+**Revisit if:** codes that were read wrong get saved from the row.

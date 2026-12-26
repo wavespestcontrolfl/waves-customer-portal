@@ -60,7 +60,7 @@ const expectEqualPair = (a, b) => {
 };
 
 const openReview = async () => {
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel plan' }));
   return screen.findByRole('heading', { name: /review cancelling my plan/i });
 };
 
@@ -481,7 +481,7 @@ describe('gate off', () => {
   it('falls back to the H0 single-step form when the preview answers 404', async () => {
     api.cancelResolutionPreview.mockRejectedValue(Object.assign(new Error('Not found'), { status: 404 }));
     renderFlow();
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel plan' }));
     await screen.findByRole('heading', { name: 'Cancel My Plan' });
     expect(screen.getByRole('button', { name: 'Switching providers' })).toBeInTheDocument();
     expectEqualPair(screen.getByRole('button', { name: 'Keep My Plan' }), screen.getByRole('button', { name: 'Cancel My Plan' }));

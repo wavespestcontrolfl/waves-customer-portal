@@ -36,7 +36,7 @@ describe("Admin billing failure and draft boundaries", () => {
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findByText("No uninvoiced visits in the last 90 days.");
-    expect(screen.getByText("0 visits · 0 customers · $0.00")).toBeInTheDocument();
+    expect(screen.queryByText(/0 visits/)).not.toBeInTheDocument();
     expect(fetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
   });
 

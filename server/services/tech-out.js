@@ -69,7 +69,7 @@ function customerDisplayName(row) {
  * `redistribution.parked` summary (frozen at mark-out time, only amended by
  * the late-arrival sweep), this reflects a dispatcher resolving cards by
  * hand or an auto-move run resolving them since — a Codex r8 P2 on #4678
- * (TechOutSection was showing a permanently stale count).
+ * (the board was showing a permanently stale count).
  */
 async function openParkedStopCount({ technicianId, date, conn = db }) {
   const rows = await conn('dispatch_alerts')
@@ -291,7 +291,7 @@ async function parkTechDay(trx, { technicianId, date, reason, absentTechName, ab
  * OPEN, and also once a dispatcher dismissed it BY HAND for this same
  * absence (resolved, `payload.absence_id` = this absence, no
  * `payload.superseded_at` — the stamp resolveAlert({auto: true}) leaves;
- * same provenance rule no-show-detector uses): Resolve / Clear alerts must
+ * same provenance rule no-show-detector uses): a Resolve must
  * not grow the same card back five minutes later (auditor P1). A system
  * auto-resolve does not cover — the stop may legitimately need a fresh
  * card — and a NEW absence (marked again after "Tech is back") starts with

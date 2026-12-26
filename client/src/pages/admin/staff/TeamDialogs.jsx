@@ -214,8 +214,13 @@ const CAPABILITY_CHOICES = [
   ["review_required", "Needs review"],
   ["off", "Off"],
 ];
+// WDO inspection and Arborjet injection: a person is cleared or not.
+const CLEARANCE_CHOICES = [
+  ["qualified", "Cleared"],
+  ["off", "Off"],
+];
 
-// One dispatch category: its name and who verified it, the three choices, and an optional note.
+// One dispatch category or clearance: its name and who verified it, the choices, and an optional note.
 function CapabilityRow({ row, onChange }) {
   const name = `capability-${row.service_category}`;
   const when = row.verified_at && formatETDate(row.verified_at, { month: "short", day: "numeric", year: "numeric" });
@@ -227,7 +232,7 @@ function CapabilityRow({ row, onChange }) {
         {when ? `Verified ${when}${row.verified_by_name ? ` by ${row.verified_by_name}` : ""}` : unverified}
       </p>
       <div className="flex flex-wrap gap-x-5 gap-y-2">
-        {CAPABILITY_CHOICES.map(([value, label]) => (
+        {(row.clearance ? CLEARANCE_CHOICES : CAPABILITY_CHOICES).map(([value, label]) => (
           <Radio key={value} id={`${name}-${value}`} name={name} label={label} checked={row.state === value} onChange={() => onChange({ state: value })} />
         ))}
       </div>
@@ -257,8 +262,9 @@ export function CapabilitiesDialog({ tech, onClose, onSaved, showToast }) {
         if (cancelled) return;
         setLoaded(res.capabilities || []);
         // Every unset category starts at "Needs review", so a save without touching a row still gives
-        // auto-dispatch a real answer instead of the half credit of unset.
-        setRows((res.capabilities || []).map((c) => ({ ...c, state: c.state === "unset" ? "review_required" : c.state, notes: c.notes || "" })));
+        // auto-dispatch a real answer instead of the half credit of unset. An unset clearance blocks
+        // nothing, so it shows as cleared.
+        setRows((res.capabilities || []).map((c) => ({ ...c, state: c.state !== "unset" ? c.state : c.clearance ? "qualified" : "review_required", notes: c.notes || "" })));
       })
       .catch((e) => {
         if (!cancelled) setLoadError(errMessage(e));

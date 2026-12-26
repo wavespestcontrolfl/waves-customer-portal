@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatETDateTime } from '../../lib/timezone';
 
-// Same tokens as VisitBriefPanel's DARK palette (resolved inside .tech-field).
+// The field tokens (resolved inside .tech-field).
 const COLORS = {
   card: 'var(--tfx-card, #ffffff)',
   border: 'var(--tfx-border, #d6d3d1)',

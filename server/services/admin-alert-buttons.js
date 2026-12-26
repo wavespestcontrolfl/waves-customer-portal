@@ -45,6 +45,8 @@ const KINDS = {
   integrity_tier_badge: () => require('./account-integrity-tier-button').buttonHandler,
   // Owner 2026-12-14 ("ok do your rec"): 1-tap Approve & send on held AI estimate draft bells (plus Call fallback).
   estimate_draft_send: () => require('./estimate-draft-send-button').buttonHandler,
+  // Owner 2026-12-24 ("ok go ahead"): Merge, Tie to home and Not a duplicate on an alert about two customer records.
+  customer_duplicate: () => require('./duplicate-alert-buttons').buttonHandler,
 };
 
 // Close-only buttons an emitter puts on its row: Handled on a customer's texts, Called back on a call-back

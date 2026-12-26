@@ -43,7 +43,7 @@ function mount(role, techPriceChanges) {
     services: [{ id: 'svc-1', customerName: 'Fixture One', serviceType: 'Rodent Inspection', status: 'completed', technicianId: 'staff-1', scheduledDate: '2026-09-12', estimatedPrice: price, customerAskedTime: null }],
     technicians: [], techSummary: [], products: [], types: [], techPriceChanges,
   }));
-  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
 }
 const openVisit = async () => { fireEvent.click(await screen.findByRole('button', { name: 'Open svc-1' })); await screen.findByText(/^Details/); };
 

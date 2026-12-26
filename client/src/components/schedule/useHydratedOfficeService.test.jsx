@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-import { needsOfficeFields, usePropertyReminderAnswer, withOfficeFields } from './useHydratedOfficeService';
+import { lockSeed } from './AutoDispatchLockSwitch';
+import { needsOfficeFields, withOfficeFields } from './useHydratedOfficeService';
 
 const Probe = ({ service }) => (
   <div data-testid="probe">{String(service.customerAskedTime)}|{service.told ? service.told.level : '-'}|{String(service.reminder24hOn)}</div>
@@ -101,6 +102,13 @@ describe('withOfficeFields', () => {
     expect(asText()).toBe('undefined|-|undefined');
   });
 
+  it('a row from a feed without the staff lock opens with it (Codex on PR #11245)', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => reply({ visit: null, office: { customerAskedTime: null, autoDispatchLocked: true } })));
+    const Locked = withOfficeFields(({ service }) => <div data-testid="lock">{String(lockSeed(service))}</div>, { block: true });
+    render(<Locked service={{ id: 'v1', windowStart: '08:00' }} />);
+    expect((await screen.findByTestId('lock')).textContent).toBe('true');
+  });
+
   it('no request: a row that carries the fields, or a technician\'s sheet', async () => {
     const fetcher = vi.fn(async () => reply({}));
     vi.stubGlobal('fetch', fetcher);
@@ -128,24 +136,5 @@ describe('a late reply for an earlier row never replaces the current row\'s answ
     releaseA();
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(screen.getByTestId('probe').textContent).toBe('false|-|undefined');
-  });
-
-  it('property reminder answer: customer A\'s late reply after switching to B leaves B\'s answer', async () => {
-    let releaseA;
-    const heldA = new Promise((resolve) => { releaseA = resolve; });
-    vi.stubGlobal('fetch', vi.fn(async (url) => {
-      if (String(url).includes('/cust-a/')) { await heldA; return reply({ reminder24hOn: false, reminder24hByProperty: {} }); }
-      return reply({ reminder24hOn: true, reminder24hByProperty: {} });
-    }));
-    const Answer = ({ customerId }) => {
-      const on = usePropertyReminderAnswer({ id: 'v', customerId, propertyId: 'p-home', reminder24hOn: false }, 'p-other');
-      return <div data-testid="answer">{String(on)}</div>;
-    };
-    const view = render(<Answer customerId="cust-a" />);
-    view.rerender(<Answer customerId="cust-b" />);
-    await waitFor(() => expect(screen.getByTestId('answer').textContent).toBe('true'));
-    releaseA();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(screen.getByTestId('answer').textContent).toBe('true');
   });
 });

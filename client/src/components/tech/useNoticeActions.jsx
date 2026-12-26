@@ -11,7 +11,7 @@ import { confirmEnRoute } from '../schedule/DispatchStagedHoldStrip';
 import RainOutSheet from '../schedule/RainOutSheet';
 import { appointmentUrl, canMarkEnRoute, canRescheduleVisit, finishVisitUrl, scheduleDayUrl } from '../schedule/visitActions';
 
-const CLOCK_PAGES = new Set(['/admin/today', '/admin/schedule', '/admin/dispatch']);
+const CLOCK_PAGES = new Set(['/admin/schedule', '/admin/dispatch']);
 
 const readDay = (request, date) => request(`/admin/schedule?date=${encodeURIComponent(date)}`);
 const inDay = (day, id) => (day?.services || []).find((s) => String(s.id) === String(id)) || null;
@@ -55,9 +55,8 @@ function useQuickMoveSheet(onVisitMoved) {
 /**
  * The buttons an alert can offer. Each maker returns { key, label, run }, or nothing when it cannot work for that visit,
  * so a card lists what it wants and shows what is left. `visit` comes from the feed (server tech-notice-visits.js).
- * Today passes its own `onQuickMove` and `onEnRoute`, which know its route; elsewhere they work as on Schedule.
  */
-export default function useNoticeActions({ techLine, request, onVisitMoved, onChanged, onQuickMove, onEnRoute }) {
+export default function useNoticeActions({ techLine, request, onVisitMoved, onChanged }) {
   const navigate = useNavigate();
   const openMessages = useCustomerSms();
   const bridge = useWavesBridgeCall({ techLine, request });
@@ -70,7 +69,7 @@ export default function useNoticeActions({ techLine, request, onVisitMoved, onCh
     const service = inDay(day, visit.id);
     if (!canMarkEnRoute(service)) throw new Error('This visit changed. Open it to see where it stands.');
     if (!(await confirmEnRoute(day, service, confirm))) return;
-    // The feed holds only this person's own visits, so this is Today's route: it moves their other visits in that driveway too.
+    // The feed holds only this person's own visits, so it moves their other visits in that driveway too.
     await request(`/tech/services/${visit.id}/en-route`, { method: 'POST' });
     onVisitMoved?.();
     onChanged?.();
@@ -83,7 +82,7 @@ export default function useNoticeActions({ techLine, request, onVisitMoved, onCh
     closeOut: (visit, minutes) => visit && go('close-out', 'Close out', finishVisitUrl(visit.id, visit.date, minutes)),
     messages: () => go('messages', 'Messages', '/admin/communications'),
     scoreboard: () => go('scoreboard', 'Scoreboard', '/admin/dispatch?tab=scoreboard'),
-    // Today and Schedule show the clock themselves.
+    // Schedule shows the clock itself.
     clock: () => !CLOCK_PAGES.has(window.location.pathname) && go('clock', 'Clock', '/admin/dispatch?tab=schedule'),
     day: (date) => ({ key: 'day', label: 'Schedule', run: () => {
       navigate(scheduleDayUrl(date || etDateString()));
@@ -102,12 +101,10 @@ export default function useNoticeActions({ techLine, request, onVisitMoved, onCh
       return call.canCall && { key: 'call', label: 'Call', disabled: call.busy, run: call.onCall };
     },
     quickMove: (visit, reason, onMoved) => visit && canRescheduleVisit(visit) && visit.status !== 'on_site' && {
-      key: 'move', label: 'Move', run: () => (onQuickMove
-        ? onQuickMove(visit, reason)
-        : setMove({ service: { id: visit.id, customerName: visit.customerName }, reason, onMoved })),
+      key: 'move', label: 'Move', run: () => setMove({ service: { id: visit.id, customerName: visit.customerName }, reason, onMoved }),
     },
     enRoute: (visit) => visit && visit.date === etDateString() && canMarkEnRoute(visit) && {
-      key: 'enroute', label: 'En route', run: () => (onEnRoute ? onEnRoute(visit) : markEnRoute(visit)),
+      key: 'enroute', label: 'En route', run: () => markEnRoute(visit),
     },
   };
   const callNote = (visit) => { const { note, error } = bridge.forService(visit); return { note, error }; };

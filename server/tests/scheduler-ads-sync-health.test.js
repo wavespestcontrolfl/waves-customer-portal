@@ -193,8 +193,8 @@ describe('Meta Ads 6:15 cron', () => {
   });
 });
 
-describe('Local Services Ads 6:10 cron', () => {
-  const lsaTick = () => tick('10 6 * * *', 'google-lsa');
+describe('Local Services Ads 5:10 and 6:10 cron', () => {
+  const lsaTick = () => tick('10 5,6 * * *', 'google-lsa');
 
   test('runs the sync under runExclusive("google-lsa-sync")', async () => {
     await lsaTick()();

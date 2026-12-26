@@ -93,7 +93,7 @@ function PartnerList({ partners, busyId, onPatch, onRemove }) {
   if (partners.length === 0) {
     return (
       <div className="py-4 text-ui-body text-ink-secondary">
-        No referral partners saved yet. Add one below to make it searchable in Quick Links.
+        No partners yet
       </div>
     );
   }
@@ -166,11 +166,6 @@ export default function ReferralPartnersCard({ partners = [], partnerNotifySmsEn
         </Badge>
       </CardHeader>
       <CardBody className="space-y-4">
-        <p className="text-ui-body text-ink-secondary">
-          Active partners appear under Quick Links &rsaquo; Referral partners in Messages and Email.
-          Picking one inserts their name, phone, and optional link with a plain independent-pro note.
-          Heads-up texts to partners never include customer details.
-        </p>
         {notice && <ActionFeedback error={!notice.ok}><span>{notice.text}</span></ActionFeedback>}
         <PartnerList partners={partners} busyId={busyId} onPatch={handlePatch} onRemove={handleRemove} />
         <PartnerAddForm

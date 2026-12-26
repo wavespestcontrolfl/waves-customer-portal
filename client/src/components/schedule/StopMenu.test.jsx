@@ -3,7 +3,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 const setup = vi.hoisted(() => ({ reads: 0, value: { services: [{ key: 'pest' }] } }));
@@ -16,24 +16,35 @@ vi.mock('../tech/TechTreatmentZoneModal', () => ({ default: (props) => <div role
 vi.mock('../tech/FieldLeadModal', () => ({ default: ({ service, initialProspect, onClose }) => <div role="dialog" aria-label={`Flag ${service.id} ${initialProspect?.phone || ''}`.trim()}><button type="button" onClick={onClose}>Done</button></div> }));
 vi.mock('../tech/TechEstimateSheet', () => ({ default: ({ service, onHandOff }) => <button type="button" onClick={() => onHandOff({ service, prospect: { phone: '555' } })}>Hand off</button> }));
 vi.mock('../../hooks/useLinkLibrary', () => ({ default: () => ({}) }));
+const flags = vi.hoisted(() => new Set());
+vi.mock('../../hooks/useFeatureFlag', async (original) => ({ ...(await original()), useFeatureFlag: (name) => flags.has(name) }));
+vi.mock('../protocols/VisitSop', () => ({ VisitSopSheet: ({ visit }) => <div role="dialog" aria-label={`SOP ${visit.id}`} /> }));
+vi.mock('../tech/VisualNotesPanel', () => ({ default: ({ service, onBusyChange }) => <><p>Notes for {service.id}</p><button type="button" onClick={() => onBusyChange(true)}>Save</button></> }));
+vi.mock('../../pages/tech/TechRecapCapture', () => ({ default: ({ service, staffId, recoveryStore }) => <p>Clips for {service.id} by {staffId}, {recoveryStore.failedDrafts.size} failed</p> }));
+const adminFetch = vi.hoisted(() => vi.fn());
+vi.mock('../../utils/admin-fetch', () => ({ adminFetch }));
 import StopMenu from './StopMenu';
 
 const VISIT = { id: 'v1', customerId: 'c1', customerName: 'Dana Sample', status: 'confirmed', technicianId: 't1', propertyId: 'h1', serviceType: 'Lawn care' };
-const TOOLS = ['Photos', 'Zone', 'Flag', 'Estimate'];
+const TOOLS = ['Photos', 'Photo check', 'Zone', 'Fertilizer', 'Flag', 'Estimate', 'SOP'];
+const ON_SITE_TOOLS = ['Visual notes', 'Clips', 'Treat today'];
 const menu = (visit, more = {}) => (
   <MemoryRouter><StopMenu staffId="t1" service={visit} onClose={vi.fn()} dayActions={visit && { visit, technicians: [], onRefresh: vi.fn() }} {...more} /></MemoryRouter>
 );
-const shown = () => TOOLS.filter((name) => screen.queryByRole('button', { name }));
-const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
+const shown = () => [...TOOLS, ...ON_SITE_TOOLS].filter((name) => screen.queryByRole('button', { name, exact: true }));
+const tap = (name) => fireEvent.click(screen.getByRole('button', { name, exact: true }));
 
-beforeEach(() => { setup.reads = 0; setup.value = { services: [{ key: 'pest' }] }; });
+beforeEach(() => { flags.clear(); setup.reads = 0; setup.value = { services: [{ key: 'pest' }] }; });
 afterEach(cleanup);
 
 it.each([
   ['an own stop', VISIT, TOOLS],
   ['an own stop on site', { ...VISIT, status: 'on_site' }, TOOLS],
-  ['a visit with nothing to trace', { ...VISIT, traceEligible: false }, ['Photos', 'Flag', 'Estimate']],
-  ['a skipped visit', { ...VISIT, status: 'skipped' }, ['Photos', 'Zone', 'Flag']],
+  ['a visit with nothing to trace', { ...VISIT, traceEligible: false }, ['Photos', 'Photo check', 'Fertilizer', 'Flag', 'Estimate', 'SOP']],
+  ['a tree visit', { ...VISIT, serviceType: 'Tree & Shrub Care' }, ['Photos', 'Zone', 'Fertilizer', 'Flag', 'Estimate', 'SOP']],
+  ['a pest visit', { ...VISIT, serviceType: 'Pest Control' }, ['Photos', 'Zone', 'Flag', 'Estimate', 'SOP']],
+  ['a finished lawn visit', { ...VISIT, status: 'completed' }, ['Photos', 'Zone', 'Fertilizer', 'Flag', 'Estimate', 'SOP']],
+  ['a skipped visit', { ...VISIT, status: 'skipped' }, ['Photos', 'Zone', 'Flag', 'SOP']],
   ["someone else's stop", { ...VISIT, technicianId: 't2' }, []],
 ])('offers the tools of %s', (_, visit, tools) => {
   render(menu(visit));
@@ -46,13 +57,22 @@ it('has no Estimate while the tool is off, and reads its setup once, only for an
   rerender(menu({ ...VISIT, technicianId: 't2' }));
   expect(setup.reads).toBe(0);
   rerender(menu(VISIT));
-  expect(shown()).toEqual(['Photos', 'Zone', 'Flag']);
+  expect(shown()).toEqual(TOOLS.filter((name) => name !== 'Estimate'));
   rerender(menu(null));
   rerender(menu(VISIT));
   expect(setup.reads).toBe(1);
 });
 
-it.each([['Photos', 'Photos v1'], ['Zone', 'Zone v1 true h1'], ['Flag', 'Flag v1']])('opens %s for the stop, and it stays when the menu closes', async (name, dialog) => {
+it('keeps an open menu when the saved copy gives way to the day', () => {
+  const { rerender } = render(menu(VISIT, { dayActions: null }));
+  const open = screen.getByRole('dialog');
+  expect(shown()).toEqual([]);
+  rerender(menu(VISIT));
+  expect(screen.getByRole('dialog')).toBe(open);
+  expect(shown()).toEqual(TOOLS);
+});
+
+it.each([['Photos', 'Photos v1'], ['Zone', 'Zone v1 true h1'], ['Flag', 'Flag v1'], ['SOP', 'SOP v1']])('opens %s for the stop, and it stays when the menu closes', async (name, dialog) => {
   const onClose = vi.fn();
   const { rerender } = render(menu(VISIT, { onClose }));
   tap(name);
@@ -69,4 +89,83 @@ it('hands an estimate only the office can price on as a flag, with what was type
   expect(await screen.findByRole('dialog', { name: 'Flag v1 555' })).toBeInTheDocument();
   tap('Done');
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+});
+
+const openTool = (name) => {
+  const { rerender } = render(menu(VISIT));
+  tap(name);
+  rerender(menu(null));
+};
+
+it('opens the photo check ready for photos, and shows a check already done instead', async () => {
+  adminFetch.mockResolvedValue({ facts: {} });
+  openTool('Photo check');
+  expect(await screen.findByRole('button', { name: 'Front' })).toBeEnabled();
+  cleanup();
+  adminFetch.mockResolvedValue({ facts: { lawnPreSprayBrief: { photoBrief: { assessmentId: 'a1', status: 'complete', summary: 'Dry spots by the drive.' } } } });
+  openTool('Photo check');
+  expect(await screen.findByText('Dry spots by the drive.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Front' })).toBeNull();
+  expect(adminFetch).toHaveBeenLastCalledWith('/admin/schedule/v1/visit-brief?peek=1');
+});
+
+it("opens the fertilizer map of the stop's property", async () => {
+  adminFetch.mockResolvedValue({ map: null, version: 0 });
+  openTool('Fertilizer');
+  expect(await screen.findByRole('button', { name: /Row 1, column 1/ })).toBeEnabled();
+  expect(adminFetch).toHaveBeenCalledWith('/admin/schedule/v1/property-areas/fertilizer-map');
+});
+
+const AT_HOME = { ...VISIT, status: 'on_site', serviceType: 'Pest Control', completionProfile: { category: 'pest_control' }, onsiteTreatTodayOffer: { estimateId: 'e1', active: false } };
+
+it.each([
+  ['at the home', AT_HOME, ON_SITE_TOOLS],
+  ['at a lawn home', { ...AT_HOME, serviceType: 'Lawn care', completionProfile: { category: 'lawn_care' } }, ['Visual notes', 'Treat today']],
+  ['with no estimate to offer', { ...AT_HOME, onsiteTreatTodayOffer: null }, ['Visual notes', 'Clips']],
+  ['on the way', { ...AT_HOME, status: 'en_route' }, []],
+  ['finished', { ...AT_HOME, status: 'completed' }, []],
+])('has the on-site tools only while on site: %s', (_, visit, tools) => {
+  flags.add('visual_service_notes_enabled').add('pest-recap-v1');
+  render(menu(visit));
+  expect(shown().filter((name) => ON_SITE_TOOLS.includes(name))).toEqual(tools);
+});
+
+it('has no visual notes or clips while they are off', () => {
+  render(menu(AT_HOME));
+  expect(shown().filter((name) => ON_SITE_TOOLS.includes(name))).toEqual(['Treat today']);
+});
+
+it('keeps visual notes open while one saves', async () => {
+  flags.add('visual_service_notes_enabled');
+  render(menu(AT_HOME));
+  tap('Visual notes');
+  const sheet = await screen.findByRole('dialog', { name: 'Visual notes' });
+  expect(sheet).toHaveTextContent('Notes for v1');
+  tap('Save');
+  expect(within(sheet).getByRole('button', { name: 'Close' })).toBeDisabled();
+});
+
+it('takes recap clips as the signed-in person', async () => {
+  flags.add('pest-recap-v1');
+  render(menu(AT_HOME));
+  tap('Clips');
+  expect(await screen.findByRole('dialog', { name: 'Clips' })).toHaveTextContent('Clips for v1 by t1, 0 failed');
+});
+
+it('offers treatment today, and says when that did not save', async () => {
+  adminFetch.mockResolvedValueOnce({ active: true }).mockRejectedValueOnce(new Error('The estimate was accepted.'));
+  const onRefresh = vi.fn();
+  const { rerender } = render(menu(AT_HOME, { dayActions: { visit: AT_HOME, technicians: [], onRefresh } }));
+  tap('Treat today');
+  // The menu closes under the screen, and the day's actions go with it.
+  rerender(menu(null));
+  const offer = await screen.findByRole('switch', { name: 'Offer treatment today' });
+  expect(offer).not.toBeChecked();
+  fireEvent.click(offer);
+  await waitFor(() => expect(offer).toBeChecked());
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+  expect(adminFetch).toHaveBeenLastCalledWith('/admin/schedule/v1/onsite-treat-today', { method: 'POST', body: JSON.stringify({ estimateId: 'e1', enabled: true }) });
+  fireEvent.click(offer);
+  expect(await screen.findByText('The estimate was accepted.')).toBeInTheDocument();
+  expect(offer).toBeChecked();
 });

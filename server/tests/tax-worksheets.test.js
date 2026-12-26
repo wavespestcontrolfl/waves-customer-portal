@@ -20,10 +20,12 @@
  */
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
+const mockSelected = [];
 function chain(result) {
   const b = new Proxy(function chainable() {}, {
     get(_t, prop) {
       if (prop === 'then') return (res, rej) => Promise.resolve(result('then')).then(res, rej);
+      if (prop === 'select') return (...cols) => { mockSelected.push(...cols); return b; };
       if (prop === 'first') return () => Promise.resolve(result('first'));
       return () => b;
     },
@@ -222,6 +224,19 @@ describe('1099 list', () => {
     expect(r.left_out).toEqual({ count: 2, total: 125, by_channel: { card: { count: 1, total: 50 }, platform: { count: 1, total: 75 } } });
   });
 
+  test('a shared bill counts only its business share, and a fully personal one is not listed', () => {
+    const lee = { payment_method: 'check', vendor_name: 'Zelle money sent to Lee Sample' };
+    const r = ws.build1099List(2026, [
+      row({ ...lee, expense_id: 's1', amount: '3000.00', notes: 'Imported [Shared bill: Yard help 50%]' }),
+      row({ ...lee, expense_id: 's2', amount: '400.00', notes: 'plain note' }),
+      row({ expense_id: 's3', amount: '2500.00', payment_method: 'check', vendor_name: 'Check 1044', notes: '[Shared bill: Home loan 0%]' }),
+      row({ expense_id: 's4', amount: '80.00', payment_method: 'card', vendor_name: 'FIVERR', notes: '[Shared bill: Design 25%]' }),
+    ]);
+    expect(r.payees.map((p) => [p.name, p.total, p.count, p.needs_1099])).toEqual([['Lee Sample', 1900, 2, false]]);
+    expect(r.payees[0].payments.map((p) => p.amount)).toEqual([1500, 400]);
+    expect(r.left_out).toMatchObject({ count: 1, total: 20 });
+  });
+
   test('payments that name no person are never added together', () => {
     const r = ws.build1099List(2026, [
       row({ expense_id: 'k1', amount: 1100, payment_method: 'check', vendor_name: 'Check 1042', bank_text: 'Check 1042' }),
@@ -397,6 +412,8 @@ describe('form1099List', () => {
     expect(r.payees[0].payments[0]).toMatchObject({ date: '2026-02-03', channel: 'zelle', line: '11' });
     expect(r.inbox_pending).toEqual({ count: 3, total: 410.5 });
     expect(r.notes.some((n) => n.includes('1099-MISC'))).toBe(true);
+    // the shared-bill share is read from the expense's notes
+    expect(mockSelected).toContain('e.notes');
     // the payee can come from the matched bank row's original wording
     expect(mockDb.raw.mock.calls.some(([sql]) => /select b\.original_description from bank_transactions b where b\.matched_expense_id = e\.id .* as bank_original/.test(String(sql)))).toBe(true);
     // the Inbox count never puts a "?" in raw SQL (knex would read it as a binding)

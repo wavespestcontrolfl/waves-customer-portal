@@ -1,135 +1,65 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
-import TimePromiseChoice, {
-  RescheduleSlotPreview,
-  moveTimePromiseBlocked,
-  rescheduleTimePromiseBlocked,
-} from "./TimePromiseChoice";
+import fs from "node:fs";
+import path from "node:path";
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import MoveNotificationSection, { moveTimePromiseBlocked, rescheduleTimePromiseBlocked } from "./TimePromiseChoice";
 
-vi.mock("../../utils/admin-fetch", () => ({
-  adminFetch: vi.fn(),
-}));
+afterEach(cleanup);
+const props = (over) => ({
+  service: { saveTimePromiseGuard: true }, notificationType: "none", setNotificationType: vi.fn(),
+  locked: false, setLocked: vi.fn(), picked: false, onPicked: vi.fn(), ...over,
+});
 
-import { adminFetch } from "../../utils/admin-fetch";
-
-describe("TimePromiseChoice", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+describe("MoveNotificationSection", () => {
+  it("shows the lock switch and two text buttons, nothing picked while the guard waits", () => {
+    const p = props();
+    render(<MoveNotificationSection {...p} />);
+    expect(screen.getByRole("button", { name: "Text customer" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Don\u2019t text" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByTestId("move-text-required")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Don\u2019t text" }));
+    expect(p.setNotificationType).toHaveBeenCalledWith("none");
+    expect(p.onPicked).toHaveBeenCalledOnce();
+    expect(p.setLocked).not.toHaveBeenCalled(); // the text choice never changes the lock
   });
 
-  afterEach(() => {
-    cleanup();
+  it("shows the pick, and presses the lock on and off", () => {
+    const p = props({ picked: true, notificationType: "sms" });
+    const view = render(<MoveNotificationSection {...p} />);
+    expect(screen.getByRole("button", { name: "Text customer" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByTestId("move-text-required")).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Lock from auto-dispatch" }));
+    expect(p.setLocked).toHaveBeenLastCalledWith(true);
+    view.rerender(<MoveNotificationSection {...p} locked />);
+    fireEvent.click(screen.getByRole("switch", { name: "Lock from auto-dispatch" }));
+    expect(p.setLocked).toHaveBeenLastCalledWith(false);
   });
 
-  it("renders all 3 explicit move options and does not fetch preview when 'none' is selected", () => {
-    const onChoice = vi.fn();
-    render(
-      <TimePromiseChoice
-        mode="series_move"
-        choice="none"
-        onChoice={onChoice}
-        slot={{ date: "2026-12-20", start: "13:00", originalDate: "2026-12-10", reminder24hOn: true }}
-        previewContext={{ serviceId: "svc-1", firstName: "Alex", serviceType: "Quarterly Pest Control" }}
-      />
-    );
-
-    expect(screen.getByText(/Don’t text — I already told them/i)).toBeTruthy();
-    expect(screen.getByText(/Text the agreed time & lock it/i)).toBeTruthy();
-    expect(screen.getByText(/Text the day only/i)).toBeTruthy();
-    expect(screen.queryByTestId("time-promise-preview")).toBeNull();
-    expect(adminFetch).not.toHaveBeenCalled();
-
-    fireEvent.click(screen.getByLabelText(/Text the agreed time & lock it/i));
-    expect(onChoice).toHaveBeenCalledWith("agreed_time");
+  // The dark theme paints a switch's child spans as its knob; on this switch they are the words (blank in dark mode, 2026-12-25).
+  it("is left out of every dark-theme knob rule", () => {
+    render(<MoveNotificationSection {...props()} />);
+    expect(screen.getByRole("switch")).toHaveAttribute("data-label-switch");
+    const css = fs.readFileSync(path.join(process.cwd().replace(/\/client$/, ""), "client/src/styles/admin-dark.css"), "utf8");
+    const rules = css.match(/\[role="switch"\][^{,]*/g);
+    expect(rules.length).toBeGreaterThan(0);
+    for (const rule of rules) expect(rule).toContain(":not([data-label-switch])");
   });
 
-  it("fetches and renders the exact server-rendered SMS preview when agreed_time is selected", async () => {
-    adminFetch.mockResolvedValue({
-      enabled: true,
-      mode: "agreed_time",
-      dayOnly: false,
-      locksTime: true,
-      body: "Hi Alex, your next Waves visit is now Sunday, Dec 20, 1:00 PM - 3:00 PM.\n\nFuture visits will follow this new schedule, and we'll text a reminder before each visit.",
-    });
-
-    render(
-      <TimePromiseChoice
-        mode="series_move"
-        choice="agreed_time"
-        onChoice={vi.fn()}
-        slot={{ date: "2026-12-20", start: "13:00", originalDate: "2026-12-10", reminder24hOn: true }}
-        previewContext={{ serviceId: "svc-1", firstName: "Alex", serviceType: "Quarterly Pest Control" }}
-      />
-    );
-
-    await waitFor(() => {
-      expect(adminFetch).toHaveBeenCalledWith(
-        "/admin/schedule/sms-preview",
-        expect.objectContaining({ method: "POST" }),
-      );
-      expect(screen.getByTestId("time-promise-preview").textContent).toContain("Sunday, Dec 20, 1:00 PM - 3:00 PM");
-    });
+  it("without the guard the default is Don\u2019t text and nothing waits", () => {
+    render(<MoveNotificationSection {...props({ service: {} })} />);
+    expect(screen.getByRole("button", { name: "Don\u2019t text" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByTestId("move-text-required")).toBeNull();
   });
 
-  it("says so when the text template is disabled", async () => {
-    adminFetch.mockResolvedValue({ enabled: true, body: null, disabled: true });
-    render(
-      <TimePromiseChoice
-        mode="move"
-        choice="day_only"
-        onChoice={vi.fn()}
-        slot={{ date: "2026-12-22", start: "09:00", reminder24hOn: true }}
-        previewContext={{ firstName: "Alex", serviceType: "Quarterly Pest Control" }}
-      />
-    );
-    await waitFor(() => {
-      expect(screen.getByTestId("time-promise-preview").textContent).toContain("template is disabled");
-    });
-  });
-
-  it("binds RescheduleSlotPreview to each option's exact date and window", async () => {
-    adminFetch.mockImplementation(async (_url, opts) => {
-      const body = JSON.parse(opts.body);
-      return { enabled: true, body: `Preview for ${body.date} ${body.windowStart}` };
-    });
-    const service = {
-      id: "svc-1", customerId: "cust-1", customerName: "Alex Sample",
-      serviceType: "Quarterly Pest Control", scheduledDate: "2026-12-10",
-      reminder24hOn: true, saveTimePromiseGuard: true,
-    };
-    render(
-      <>
-        <RescheduleSlotPreview service={service} notificationType="sms" customerAskedTime={false} date="2026-12-20" start="09:00" idPrefix="opt-0" />
-        <RescheduleSlotPreview service={service} notificationType="sms" customerAskedTime={false} date="2026-12-24" start="13:00" idPrefix="opt-1" />
-        <RescheduleSlotPreview service={service} notificationType="none" customerAskedTime={false} date="2026-12-24" start="13:00" idPrefix="opt-none" />
-      </>
-    );
-
-    expect(screen.queryByTestId("opt-none-preview")).toBeNull();
-    await waitFor(() => {
-      expect(screen.getByTestId("opt-0-preview").textContent).toContain("Preview for 2026-12-20 09:00");
-      expect(screen.getByTestId("opt-1-preview").textContent).toContain("Preview for 2026-12-24 13:00");
-    });
-  });
-
-  it("exposes independent time lock when Don't text is selected, and requires an explicit choice when unpicked", () => {
-    const onLockChange = vi.fn();
-    render(
-      <TimePromiseChoice
-        mode="move"
-        choice="none"
-        onChoice={vi.fn()}
-        lockChecked={false}
-        onLockChange={onLockChange}
-        requireSelection
-      />
-    );
-    fireEvent.click(screen.getByLabelText(/Lock this arrival window from auto-dispatch/i));
-    expect(onLockChange).toHaveBeenCalledWith(true);
-
-    expect(moveTimePromiseBlocked({ service: { saveTimePromiseGuard: true }, moveNotifyOffered: true, picked: false })).toBe(true);
-    expect(moveTimePromiseBlocked({ service: { saveTimePromiseGuard: true }, moveNotifyOffered: true, picked: true })).toBe(false);
-    expect(rescheduleTimePromiseBlocked({ service: { saveTimePromiseGuard: false }, picked: false })).toBe(false);
+  it("the guard holds a moving save until a text choice is picked", () => {
+    const service = { saveTimePromiseGuard: true };
+    expect(moveTimePromiseBlocked({ service, moveNotifyOffered: true, picked: false })).toBe(true);
+    expect(moveTimePromiseBlocked({ service, moveNotifyOffered: true, picked: true })).toBe(false);
+    expect(moveTimePromiseBlocked({ service, moveNotifyOffered: false, picked: false })).toBe(false);
+    expect(rescheduleTimePromiseBlocked({ service, picked: false })).toBe(true);
+    expect(rescheduleTimePromiseBlocked({ service: {}, picked: false })).toBe(false);
   });
 });

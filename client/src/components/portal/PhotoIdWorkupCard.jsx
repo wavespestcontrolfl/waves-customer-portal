@@ -39,7 +39,7 @@ function SafetyLine({ text }) {
 
 function SectionHeading({ children }) {
   return (
-    <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 8 }}>
+    <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, marginBottom: 8 }}>
       {children}
     </div>
   );
@@ -104,7 +104,7 @@ function ObservedSection({ observed }) {
 // scrim has `backdrop-filter`, which establishes a containing block for
 // `position: fixed` descendants — left un-portaled, this sheet would be
 // positioned within, and clipped/scrolled by, that ancestor instead of the
-// viewport (same pattern as ConsultationOutcomeSheet / ServiceRecapModal).
+// viewport (same pattern as ConsultationOutcomeSheet).
 function PossibilitySheet({ possibility, onClose }) {
   useLockBodyScroll(!!possibility);
   const dialogRef = useModalFocus(!!possibility, onClose);
@@ -323,7 +323,7 @@ export default function PhotoIdWorkupCard({ v2, photos, unavailablePhotoIds, onP
         <SubjectPlant plant={subject.plant} subjectType={v2.subject_type} />
         <WeedChips weeds={subject.weeds} />
         {tierLabel && (
-          <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{tierLabel}</div>
+          <div style={{ fontSize: 14, fontWeight: 700, color: SHELL.muted, }}>{tierLabel}</div>
         )}
         <ResultPhotos photos={photos} unavailablePhotoIds={unavailablePhotoIds} onPhotoUnavailable={onPhotoUnavailable} />
       </section>

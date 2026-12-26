@@ -25,7 +25,7 @@ const {
   createTechnician, getTechnicianCapabilities, listTechnicians, putTechnicianCapabilities,
 } = router._handlers;
 const {
-  CAPABILITY_CATEGORIES, normalizeCapabilityEntries, stateOf,
+  CAPABILITY_CATEGORIES, EDITOR_CATEGORIES, normalizeCapabilityEntries, stateOf,
 } = require('../services/technician-capabilities');
 
 const TECH = {
@@ -105,6 +105,8 @@ describe('stateOf / normalizeCapabilityEntries', () => {
     expect(normalizeCapabilityEntries([]).error).toMatch(/non-empty array/);
     expect(normalizeCapabilityEntries([{ service_category: 'plumbing', state: 'qualified' }]).error).toMatch(/service_category/);
     expect(normalizeCapabilityEntries([{ service_category: 'lawn', state: 'expert' }]).error).toMatch(/state/);
+    expect(normalizeCapabilityEntries([{ service_category: 'wdo', state: 'review_required' }]).error).toBe('state must be one of qualified, off');
+    expect(normalizeCapabilityEntries([{ service_category: 'wdo', state: 'qualified' }]).entries).toHaveLength(1);
     expect(normalizeCapabilityEntries([
       { service_category: 'lawn', state: 'qualified' }, { service_category: 'lawn', state: 'off' },
     ]).error).toMatch(/more than once/);
@@ -135,7 +137,7 @@ describe('GET /technicians/:id/capabilities', () => {
     }));
     const res = await invoke(getTechnicianCapabilities, { params: { id: 'tech-1' } });
     expect(res.statusCode).toBe(200);
-    expect(res.body.capabilities.map((c) => c.service_category)).toEqual(CAPABILITY_CATEGORIES);
+    expect(res.body.capabilities.map((c) => c.service_category)).toEqual(EDITOR_CATEGORIES);
     const byCat = Object.fromEntries(res.body.capabilities.map((c) => [c.service_category, c]));
     expect(byCat.lawn).toMatchObject({ state: 'qualified', verified_by_name: 'Adam', label: 'Lawn, tree & shrub' });
     expect(byCat.termite).toMatchObject({ state: 'off', notes: 'not yet' });
@@ -199,7 +201,7 @@ describe('PUT /technicians/:id/capabilities', () => {
     expect(res.body.futureAssignedVisits).toEqual([
       { id: 'v1', scheduledDate: '2026-09-10', serviceType: 'Lawn Fertilization', customerName: 'Pat Lee' },
     ]);
-    expect(res.body.capabilities).toHaveLength(CAPABILITY_CATEGORIES.length);
+    expect(res.body.capabilities).toHaveLength(EDITOR_CATEGORIES.length);
   });
 
   test('no future-visit read when nothing is turned off; 404 for an unknown tech', async () => {
@@ -459,9 +461,11 @@ describe('roster summary + new-hire seed', () => {
     expect(res.statusCode).toBe(200);
     expect(conn.writes).toHaveLength(1);
     const rows = conn.writes[0];
-    expect(rows.map((r) => r.service_category)).toEqual(CAPABILITY_CATEGORIES);
+    expect(rows.map((r) => r.service_category)).toEqual(EDITOR_CATEGORIES);
     for (const r of rows) {
-      expect(r).toMatchObject({ technician_id: 'new-1', capability_level: 'review_required', active: true, source: 'system_default' });
+      // WDO and Arborjet: a new hire starts Cleared for both (owner 2026-12-26).
+      const level = ['wdo', 'arborjet'].includes(r.service_category) ? 'qualified' : 'review_required';
+      expect(r).toMatchObject({ technician_id: 'new-1', capability_level: level, active: true, source: 'system_default' });
     }
   });
 

@@ -324,13 +324,13 @@ describe('last-visit report handoff on Home', () => {
     nativeState.enabled = true;
     nativeState.platform = 'android';
     renderDashboardReport('/api/reports/last-published', '/report/last-published');
-    fireEvent.click(await screen.findByRole('button', { name: 'View service report' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'See report' }));
     const dialog = screen.getByRole('dialog', { name: 'Visit Report — Quarterly Pest Control' });
     expect(dialog.querySelector('iframe')).toHaveAttribute('src', '/report/last-published?source=portal_home');
-    expect(screen.getByText('Last Visit')).toBeInTheDocument();
+    expect(screen.getByText('Last visit')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Close preview' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'View service report' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'See report' })).toBeInTheDocument();
     expect(api.fetchRaw).not.toHaveBeenCalled();
     expect(saveBlobNative).not.toHaveBeenCalled();
   });
@@ -341,12 +341,12 @@ describe('last-visit report handoff on Home', () => {
     const visit = { id: 'last-record', date: '2026-11-17', type: 'Quarterly Pest Control' };
     api.getServices.mockResolvedValue({ services: [{ ...visit, reportUrl: '/report/last', reportAvailable: true }] });
     render(<PortalReadProvider enabled><DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} /></PortalReadProvider>);
-    fireEvent.click(await screen.findByRole('button', { name: 'View service report' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'See report' }));
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     api.getServices.mockResolvedValue({ services: [{ ...visit, reportAvailable: false }] });
     fireEvent(window, new Event('online'));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(screen.queryByRole('button', { name: 'View service report' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'See report' })).not.toBeInTheDocument();
   });
 
   it('resolves the configured API origin and previews the last-visit PDF on iOS', async () => {
@@ -358,7 +358,7 @@ describe('last-visit report handoff on Home', () => {
       blob: async () => new Blob(['report'], { type: 'application/pdf' }),
     });
     renderDashboardReport('/api/documents/service-report/last-record');
-    fireEvent.click(await screen.findByRole('button', { name: 'View service report' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'See report' }));
     expect(await screen.findByRole('dialog', { name: 'Service report' })).toBeInTheDocument();
     expect(api.fetchRaw).toHaveBeenCalledWith('https://api.example.test/api/documents/service-report/last-record');
     expect(saveBlobNative).not.toHaveBeenCalled();
@@ -373,7 +373,7 @@ describe('last-visit report handoff on Home', () => {
       blob: async () => new Blob(['report'], { type: 'application/pdf' }),
     });
     renderDashboardReport('/api/documents/service-report/last-android');
-    fireEvent.click(await screen.findByRole('button', { name: 'View service report' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'See report' }));
     await waitFor(() => expect(saveBlobNative).toHaveBeenCalledTimes(1));
     expect(api.fetchRaw).toHaveBeenCalledWith('https://api.example.test/api/documents/service-report/last-android');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

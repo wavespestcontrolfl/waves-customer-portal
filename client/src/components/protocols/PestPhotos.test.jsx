@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import SopPhotos from './PestPhotos';
 import PestPhotoLibrary from './PestPhotoLibrary';
 
-const CARD = { id: 'a', subject: 'chinch-bug', name: 'Chinch bug', line: 'lawn', caption: null, looksLike: ['Black body, white wings'], confusedWith: [{ subject: 'big-eyed-bug', name: 'Big-eyed bug', difference: 'It has large eyes.', photoUrl: 'https://photos.example/b.jpg' }], handCheck: 'Float test', protocolTerm: 'chinch', approved: true, photoUrl: 'https://photos.example/a.jpg' };
-const PAIR = { ...CARD, id: 'b', subject: 'big-eyed-bug', name: 'Big-eyed bug', confusedWith: [], protocolTerm: null, photoUrl: 'https://photos.example/b.jpg' };
+const CARD = { id: 'a', subject: 'chinch-bug', name: 'Chinch bug', line: 'lawn', caption: null, looksLike: ['Black body, white wings'], confusedWith: [{ subject: 'big-eyed-bug', name: 'Big-eyed bug', difference: 'It has large eyes.', photoUrl: 'https://photos.example/b.jpg' }], handCheck: 'Float test', protocol: { program: 'lawn', month: 'Apr' }, approved: true, photoUrl: 'https://photos.example/a.jpg' };
+const PAIR = { ...CARD, id: 'b', subject: 'big-eyed-bug', name: 'Big-eyed bug', confusedWith: [], protocol: null, photoUrl: 'https://photos.example/b.jpg' };
 const LIST = { photos: [{ ...CARD, approved: false }, PAIR], canDecide: true };
 const SUBJECTS = { subjects: [{ value: 'chinch-bug', label: 'Chinch bug', group: 'Lawn' }, { value: 'ghost-ant', label: 'Ghost ant', group: 'Ants' }], suggested: '' };
 const answers = {};
@@ -20,15 +20,18 @@ beforeEach(() => {
 afterEach(cleanup);
 const show = (ui) => render(<MemoryRouter>{ui}</MemoryRouter>);
 
-it('shows the facts, the look-alike with its picture, and a link to the protocol', async () => {
+it('opens one photo with its facts, the look-alike with its picture, and a link to the protocol', async () => {
   answers['GET /admin/protocols/photos?line=lawn'] = () => reply({ photos: [CARD, PAIR] });
   show(<SopPhotos line="lawn" />);
-  const card = (await screen.findAllByRole('group'))[0];
-  expect(card).toHaveTextContent('Black body, white wings');
-  expect(card).toHaveTextContent('Confused with Big-eyed bug: It has large eyes.');
-  expect(card.querySelector('img[src$="b.jpg"]')).toBeInTheDocument();
-  expect(card.querySelector('a')).toHaveAttribute('href', '/admin/today/reference?q=chinch');
-  expect(screen.getByText(/Not named in our protocols/)).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: 'Chinch bug' }));
+  const sheet = screen.getByRole('dialog', { name: 'Chinch bug' });
+  for (const text of ['Black body, white wings', 'Big-eyed bug: It has large eyes.', 'Float test']) expect(within(sheet).getByText(text)).toBeVisible();
+  expect(within(sheet).getByRole('img', { name: 'Big-eyed bug' })).toHaveAttribute('src', 'https://photos.example/b.jpg');
+  expect(within(sheet).getByRole('link', { name: 'Our protocol' })).toHaveAttribute('href', '/admin/dispatch?tab=protocols&program=lawn&month=Apr');
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
+  expect(screen.getByRole('button', { name: 'Chinch bug' })).toHaveFocus();
+  fireEvent.click(screen.getByRole('button', { name: 'Big-eyed bug' }));
+  expect(screen.getByText(/Not named in our protocols/)).toBeVisible();
 });
 
 it('shows nothing when no photo is approved, and says so when they do not load', async () => {
@@ -39,6 +42,14 @@ it('shows nothing when no photo is approved, and says so when they do not load',
   cleanup();
   show(<SopPhotos line="termite" />);
   expect(await screen.findByText('Photos did not load.')).toBeInTheDocument();
+});
+
+it('loads the office list again from Retry', async () => {
+  show(<PestPhotoLibrary />);
+  expect(await screen.findByText('Could not load the Pest ID photos.')).toBeVisible();
+  answers['GET /admin/protocols/pest-photos'] = () => reply(LIST);
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByRole('heading', { name: 'Chinch bug' })).toBeVisible();
 });
 
 it('approves a waiting photo from the office list', async () => {

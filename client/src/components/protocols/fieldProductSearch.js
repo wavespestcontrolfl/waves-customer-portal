@@ -2,7 +2,7 @@
 // can open a product. Keep grades, decimals and formulation codes distinct.
 const norm = s => String(s || "").toLowerCase().trim().replace(/[?]+$/, "").replace(/\s+/g, " ");
 const intent = /\b(?:what(?:'s| is)|show me|how much|mix(?:ing)?|rates?|dos(?:age|e)|label|sds|msds|safety|ppe)\b/g;
-const withoutIntent = s => norm(s.replace(intent, " "));
+export const withoutIntent = s => norm(norm(s).replace(intent, " "));
 const includesName = (query, name) => (" " + query + " ").includes(" " + name + " ");
 
 export function productSearch(products, query) {
@@ -17,8 +17,10 @@ export function productSearch(products, query) {
   const prefix = fragment.split(/\s+(?:for|on|with|using|in)\s+/)[0];
   const rest = fragment.slice(prefix.length);
   if (!prefix) return [];
+  // "ant" starts a word of "Fire Ant Bait". What has it inside a word ("Surfactant"), or in what is in it, comes after.
+  const starts = p => (" " + norm(p.product)).includes(" " + prefix);
   return products.filter(p => norm(p.product).includes(prefix) || norm(p.searchAlias).includes(prefix) || norm(p.epa) === prefix)
-    .map(p => ({ ...p, choiceQuestion: p.product + rest }));
+    .sort((a, b) => starts(b) - starts(a)).map(p => ({ ...p, choiceQuestion: p.product + rest }));
 }
 
 export function namedProduct(products, query) {

@@ -19,11 +19,11 @@ const {
 } = require('../services/call-hygiene-guards');
 
 describe('PR A2: brand fix, routing version bump, and on-file partial address restatement', () => {
-  test('V1 extraction prompt uses "Waves Pest Control" and V2_DECISION_VERSION is bumped to v2-1.54.0', () => {
+  test('V1 extraction prompt uses "Waves Pest Control" and V2_DECISION_VERSION is bumped to v2-1.55.0', () => {
     const { system } = buildExtractionPromptParts('Caller: test', '+19415550100', '2026-11-28', {});
     expect(system).toContain('Waves Pest Control');
     expect(system).not.toContain('Waves Pest Control & Lawn Care');
-    expect(V2_DECISION_VERSION).toBe('v2-1.54.0');
+    expect(V2_DECISION_VERSION).toBe('v2-1.55.0');
     expect(V2_DECISION_VERSIONS).toContain('v2-1.53.0');
     expect(V2_DECISION_VERSIONS).toContain('v2-1.54.0');
   });

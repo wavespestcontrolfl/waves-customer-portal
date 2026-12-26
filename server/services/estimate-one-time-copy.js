@@ -92,6 +92,7 @@ const SERVICE_KEY_TO_COPY = {
   rodent_inspection: 'rodent_inspection',
   rodent_sanitation: 'rodent_sanitation',
   rodent_dead_animal_removal: 'rodent_dead_animal_removal',
+  rodent_dead_animal_sanitation: 'rodent_dead_animal_sanitation',
   rodent_bait_setup: 'rodent_bait_setup',
   termite_bait: 'termite_bait',
   bora_care: 'bora_care',

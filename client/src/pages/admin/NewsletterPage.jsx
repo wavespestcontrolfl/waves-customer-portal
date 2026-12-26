@@ -189,6 +189,9 @@ function useEventList(queue, search) {
   return { events, hasMore, loading, loadingMore, loadError, selected, setSelected, read, cancel };
 }
 
+// The feeds stored a town as a lowercase code ("st-petersburg", "north-port"): a row writes it as a name.
+const townName = (code) => code && code.replace(/-/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+
 // One event: its name, when and where, a mark only for what needs a look, and its actions in one row that
 // swipes when it is too narrow. When the event has a page, the name and its facts are one link to it.
 function EventRow({ event: ev, showState, ticked, onTick, onPatch }) {
@@ -209,7 +212,7 @@ function EventRow({ event: ev, showState, ticked, onTick, onPatch }) {
             {state && <Badge tone="neutral">{state}</Badge>}
             {mark && <Badge tone="warn">{mark}</Badge>}
           </div>
-          <div className="text-ui-body text-ink-tertiary">{[day, ev.city, ev.venueName].filter(Boolean).join(" · ")}</div>
+          <div className="text-ui-body text-ink-tertiary">{[day, townName(ev.city), ev.venueName].filter(Boolean).join(" · ")}</div>
         </Text>
         <div className="u-scroll-strip -m-1 mt-1 flex gap-2 p-1 [&>*]:shrink-0 md:mt-0">
           {ev.adminStatus !== "approved" && ev.adminStatus !== "featured" && <Button onClick={() => onPatch({ adminStatus: "approved" })}>Approve</Button>}

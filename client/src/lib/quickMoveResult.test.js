@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  customerFirstName, customerLastName, pickNotTextedMessage, pickSentMessage,
-  summarizeCustomerPickResult, summarizeQuickMoveResult, usablePick,
+  customerFirstName, pickNotTextedMessage, pickSentMessage, summarizeCustomerPickResult, summarizeQuickMoveResult, usablePick,
 } from './quickMoveResult';
 
 const display = 'Today, 3:00 PM-4:00 PM';
@@ -86,12 +85,6 @@ describe('customer pick helpers', () => {
     expect(customerFirstName({}, { first_name: 'Cy', customer_name: 'Bo Fixture' })).toBe('Cy');
     expect(customerFirstName({}, { customer_name: ' Bo  Fixture ' })).toBe('Bo');
     expect(customerFirstName({}, {})).toBe('the customer');
-  });
-
-  it('reads the surname for a card heading and keeps a one-word name whole', () => {
-    expect(customerLastName({ customerName: 'Bo Van Fixture' })).toBe('Van Fixture');
-    expect(customerLastName({ customer_name: 'Fixture' })).toBe('Fixture');
-    expect(customerLastName({})).toBe('Customer');
   });
 
   it('offers the pick only when the payload says so and the reason is not custom', () => {

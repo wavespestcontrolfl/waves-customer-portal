@@ -84,7 +84,7 @@ describe('ScheduleAccessSection (Details)', () => {
 
   it('reports a wrong code only after the in-page confirm, then shows the fresh row', async () => {
     fetch.mockResolvedValueOnce(json(200, { accessCodes: [] }));
-    const fresh = { ...SERVICE, propertyAlerts: [{ type: 'gate', text: 'Gate: #4821 (neighborhood)', neighborhoodEntryId: 'entry-1', neighborhoodEntryCode: '#4821', reportedWrong: true }] };
+    const fresh = { ...SERVICE, propertyAlerts: [{ type: 'gate', text: 'Gate: #4821 (neighborhood)', neighborhoodEntryId: 'entry-1', neighborhoodEntryCode: '#4821', reportedWrong: true, failedHere: true }] };
     const onChanged = vi.fn().mockResolvedValue(fresh);
     render(<ScheduleAccessSection service={SERVICE} variant="sheet" actions onChanged={onChanged} />);
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
@@ -105,6 +105,38 @@ describe('ScheduleAccessSection (Details)', () => {
     expect(onChanged).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Reported wrong')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Wrong code' })).not.toBeInTheDocument();
+  });
+
+  it('a code reported wrong from another stop says so and can still be reported from this one', async () => {
+    fetch.mockResolvedValueOnce(json(200, { accessCodes: [] }));
+    const service = { ...SERVICE, propertyAlerts: [{ type: 'gate', text: 'Gate: #4821 (neighborhood, confirm on site)', neighborhoodEntryId: 'entry-1', neighborhoodEntryCode: '#4821', reportedWrong: true }] };
+    render(<ScheduleAccessSection service={service} variant="sheet" actions />);
+    expect(screen.getByText('Gate · reported wrong')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Wrong code' })).toBeEnabled();
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+  });
+
+  it('offers Worked only where the neighborhood has two codes, and saves it in one tap', async () => {
+    fetch.mockResolvedValueOnce(json(200, { accessCodes: [] }));
+    const two = { ...SERVICE, propertyAlerts: [...SERVICE.propertyAlerts, { type: 'gate', text: 'Service gate: 9090 (neighborhood)', neighborhoodEntryId: 'entry-2', neighborhoodEntryCode: '9090', reportedWrong: false }] };
+    const swapped = { ...two, propertyAlerts: [two.propertyAlerts[3], ...SERVICE.propertyAlerts] };
+    const onChanged = vi.fn().mockResolvedValue(swapped);
+    const { unmount } = render(<ScheduleAccessSection service={SERVICE} variant="sheet" actions onChanged={onChanged} />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('button', { name: /worked/ })).not.toBeInTheDocument();
+    unmount();
+
+    fetch.mockResolvedValueOnce(json(200, { accessCodes: [] }));
+    render(<ScheduleAccessSection service={two} variant="sheet" actions onChanged={onChanged} />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    fetch.mockResolvedValueOnce(json(200, { id: 'entry-2', status: 'active' }));
+    fireEvent.click(screen.getByRole('button', { name: '9090 worked' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Saved. That code is shown first from now on.');
+    expect(fetch).toHaveBeenLastCalledWith(
+      '/api/admin/neighborhood-access/visits/visit-1/entries/entry-2/worked',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ code: '9090' }) }),
+    );
+    expect(screen.getAllByRole('button', { name: /worked/ }).map((b) => b.getAttribute('aria-label'))).toEqual(['9090 worked', '#4821 worked']);
   });
 
   it("adds a gate code to the stop's neighborhood", async () => {

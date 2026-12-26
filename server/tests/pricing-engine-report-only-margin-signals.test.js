@@ -41,7 +41,7 @@ const waveGuardWarning = (estimate, service) => estimate.marginWarnings.find((w)
 // Cost steering per service: [rate that lands below the floor, rate that is healthy].
 const RATES = {
   rodent_bait: { low: 45, healthy: 5 }, // at 12-min reporting drive, $35/hr stays >35% after Silver; $45/hr exercises the low-margin signal
-  mosquito: { low: 120, healthy: ORIGINAL_LABOR_RATE },
+  mosquito: { low: 120, healthy: 5 }, // $5/hr keeps the Silver line clear of the 35% floor whatever the product costs
   termite_bait: { low: 45, healthy: 5 }, // 12 stations at 20 ft: $35/hr stays above 35% after Silver; $45/hr exercises the low-margin signal
 };
 
@@ -134,6 +134,7 @@ describe('mosquito manual-discount audit', () => {
   });
 
   test('a manual discount that stays above the floor raises no warning', () => {
+    constants.GLOBAL.LABOR_RATE = RATES.mosquito.healthy;
     const estimate = silver('mosquito', {
       manualDiscount: { type: 'PERCENT', value: 5, source: 'test', eligibilityConfirmed: true },
     });

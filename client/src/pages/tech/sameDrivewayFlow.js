@@ -1,16 +1,14 @@
 // client/src/pages/tech/sameDrivewayFlow.js
 // Same-Driveway Tech Flow (PR 1B): sequential closeout progression, next-stop
-// drive-off guard, Customer-home-only carry-over, and background Undo Send polling.
+// Customer-home-only carry-over, and background Undo Send polling.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TERMINAL_STATUSES } from './routeStops';
-import { CUSTOMER_HOME_CHOICES } from '../../components/tech/FastCompleteReport';
+import { isCarriedCustomerHome } from '../../components/tech/FastCompleteReport';
 import { deleteFastCompletionAttempt, getFastCompletionAttempt, putFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { genIdempotencyKey } from '../../hooks/useFastCompleteSubmit';
 import { finishedVisitNeeds } from '../../lib/finished-visit-needs';
 
-export const VALID_CUSTOMER_HOME = new Set(CUSTOMER_HOME_CHOICES.map((c) => c.value));
-
-export const serviceLabelOf = (row) => String(row?.serviceTypeDisplay || row?.serviceType || row?.service_type || 'Service').trim() || 'Service';
+const serviceLabelOf = (row) => String(row?.serviceTypeDisplay || row?.serviceType || row?.service_type || 'Service').trim() || 'Service';
 export const isActiveBackgroundHold = (hold) => hold?.status === 'pending' || hold?.status === 'committing';
 
 export function findDrivewayProgress(stops, serviceId, heldById = {}) {
@@ -21,43 +19,6 @@ export function findDrivewayProgress(stops, serviceId, heldById = {}) {
   const idx = stop.services.findIndex((m) => String(m.id) === idStr);
   const nextService = stop.services.find((m) => String(m.id) !== idStr && !TERMINAL_STATUSES.has(m.status) && !isActiveBackgroundHold(heldById[String(m.id)])) || null;
   return { stop, stopKey: stop.key, position: idx + 1, total: stop.services.length, nextService, nextLabel: nextService ? serviceLabelOf(nextService) : '' };
-}
-
-export function findEarlierIncompleteStop(stops, targetServiceId, heldById = {}, acknowledgedKeys = null) {
-  if (!targetServiceId || !Array.isArray(stops)) return null;
-  const idStr = String(targetServiceId);
-  const targetIdx = stops.findIndex((s) => Array.isArray(s?.services) && s.services.some((m) => String(m.id) === idStr));
-  if (targetIdx <= 0) return null;
-  for (let i = targetIdx - 1; i >= 0; i -= 1) {
-    const stop = stops[i];
-    if (!stop || !Array.isArray(stop.services) || stop.services.length <= 1) continue;
-    if (acknowledgedKeys && acknowledgedKeys.has(stop.key)) continue;
-    const hasFinishedOrHeld = stop.services.some((m) => m.status === 'completed' || isActiveBackgroundHold(heldById[String(m.id)]));
-    if (!hasFinishedOrHeld) continue;
-    const openServices = stop.services.filter((m) => !TERMINAL_STATUSES.has(m.status) && !isActiveBackgroundHold(heldById[String(m.id)]));
-    if (openServices.length > 0) return { stop, openServices };
-  }
-  return null;
-}
-
-// Catches an earlier single-service (or unstarted-closeout) stop left `on_site` before rolling to the next stop.
-export function findUnclosedOnSiteStop(stops, targetServiceId, heldById = {}, acknowledgedKeys = null) {
-  if (!targetServiceId || !Array.isArray(stops)) return null;
-  const idStr = String(targetServiceId);
-  const targetIdx = stops.findIndex((s) => Array.isArray(s?.services) && s.services.some((m) => String(m.id) === idStr));
-  if (targetIdx <= 0) return null;
-  for (let i = targetIdx - 1; i >= 0; i -= 1) {
-    const stop = stops[i];
-    if (!stop || !Array.isArray(stop.services) || !stop.services.length) continue;
-    if (acknowledgedKeys && acknowledgedKeys.has(stop.key)) continue;
-    const openOnSite = stop.services.filter((m) => (
-      (m.status === 'on_site' || m.trackState === 'on_property')
-      && !TERMINAL_STATUSES.has(m.status)
-      && !isActiveBackgroundHold(heldById[String(m.id)])
-    ));
-    if (openOnSite.length > 0) return { stop, openServices: openOnSite };
-  }
-  return null;
 }
 
 const BG_HOLDS_STORAGE_KEY = 'waves_tech_bg_holds_v1';
@@ -96,7 +57,7 @@ async function clearSettledBackgroundAttempt(serviceId, operatorId, idempotencyK
   } catch { /* best-effort IndexedDB cleanup */ }
 }
 
-export const extractCustomerHomeFromStage = (staged) => (VALID_CUSTOMER_HOME.has(staged?.submittedBody?.customerInteraction) ? staged.submittedBody.customerInteraction : null);
+export const extractCustomerHomeFromStage = (staged) => (isCarriedCustomerHome(staged?.submittedBody?.customerInteraction) ? staged.submittedBody.customerInteraction : null);
 
 function holdRowFromPoll(prev, next) {
   if (prev.dayDone || !next || next.status === 'cancelled' || next.status === 'committed') return null;
@@ -328,6 +289,12 @@ async function cancelStagedHoldRequest({ hold, operatorId, request, clearHold, f
   }
 }
 
+// Keeps the stop's customer answer for its next sheet; '' takes back one the note no longer says.
+function carryCustomerHome(answers, stopKey, value) {
+  if (!value) answers.delete(stopKey);
+  else if (isCarriedCustomerHome(value)) answers.set(stopKey, value);
+}
+
 // `closeOnHold`: the page shows the held send itself (the green strip), so no sheet waits on it.
 function buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule, onFinished }) {
   const onOneTapStaged = (staged, facts) => {
@@ -351,7 +318,7 @@ function buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trac
     driveway: {
       ...baseCallbacks,
       position: progress.position, total: progress.total, nextLabel: progress.nextLabel,
-      onCustomerHomeChange: (val) => { if (VALID_CUSTOMER_HOME.has(val)) customerHomeByStopRef.current.set(progress.stopKey, val); },
+      onCustomerHomeChange: (val) => carryCustomerHome(customerHomeByStopRef.current, progress.stopKey, val),
       onOpenNext: onOneTapStaged,
       onOpenNextAfterSave: () => {
         clearHold(serviceRow.id); clearActiveSheets(); fetchSchedule({ background: true });
@@ -364,48 +331,13 @@ function buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trac
 const visitRowOf = (stops, id) => (Array.isArray(stops) ? stops : []).flatMap((stop) => stop?.services || [])
   .find((row) => String(row?.id) === String(id)) || { id };
 
-// A finished visit's own page closes with it, back to the day, where the next visit is first.
-export function useLeaveVisitPage(visitKey, setSearchParams) {
-  return useCallback(() => {
-    if (visitKey) setSearchParams((params) => { params.delete('visit'); return params; });
-  }, [visitKey, setSearchParams]);
-}
-
-export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawHandleEnRoute, askFirst = null, openServiceReport, clearActiveSheets, fetchSchedule, onFinished = null }) {
+export function useDrivewaySheetBridge({ stops, operatorId = null, request, openServiceReport, clearActiveSheets, fetchSchedule, onFinished = null }) {
   const [sentVisit, setSentVisit] = useState(null); // the last held visit that really went out
   const { holdsById, holds, trackHold, clearHold } = useBackgroundStagedHolds({
     request, stops, operatorId, onCommitted: (id) => { fetchSchedule({ background: true }); setSentVisit(visitRowOf(stops, id)); },
   });
   const customerHomeByStopRef = useRef(new Map());
-  const acknowledgedStopsRef = useRef(new Set());
-  const [guard, setGuard] = useState(null);
-  const [guardBusy, setGuardBusy] = useState(false);
-  const [guardError, setGuardError] = useState('');
   const [cancellingId, setCancellingId] = useState(null);
-
-  const handleEnRoute = useCallback(async (serviceId) => {
-    const incomplete = findEarlierIncompleteStop(stops, serviceId, holdsById, acknowledgedStopsRef.current)
-      || findUnclosedOnSiteStop(stops, serviceId, holdsById, acknowledgedStopsRef.current);
-    if (incomplete) { setGuardError(''); setGuard({ ...incomplete, targetServiceId: serviceId }); return; }
-    if (askFirst && !(await askFirst(serviceId))) return;
-    rawHandleEnRoute(serviceId);
-  }, [stops, holdsById, askFirst, rawHandleEnRoute]);
-
-  const sendNotDoneAlert = useCallback(async (openSvc, reason) => {
-    if (!openSvc?.id || guardBusy) return;
-    setGuardBusy(true); setGuardError('');
-    try {
-      await request(`/tech/services/${openSvc.id}/not-done-alert`, { method: 'POST', body: JSON.stringify(reason ? { reason } : {}) });
-      const target = guard?.targetServiceId;
-      const remaining = (guard?.openServices || []).filter((s) => String(s.id) !== String(openSvc.id));
-      if (remaining.length > 0) setGuard((prev) => (prev ? { ...prev, openServices: remaining } : null));
-      else {
-        if (guard?.stop?.key) acknowledgedStopsRef.current.add(guard.stop.key);
-        setGuard(null);
-        if (target) rawHandleEnRoute(target);
-      }
-    } catch (err) { setGuardError(err?.message || 'Could not notify office — try again.'); } finally { setGuardBusy(false); }
-  }, [guardBusy, guard?.openServices, guard?.stop?.key, guard?.targetServiceId, request, rawHandleEnRoute]);
 
   const cancelHold = useCallback(async (hold) => {
     if (!hold?.serviceId || !hold?.stageId || typeof request !== 'function') return false;
@@ -429,18 +361,7 @@ export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawH
   return {
     sentVisit,
     finishVisit: (serviceId) => { clearHold(serviceId); fetchSchedule(); onFinished?.(); },
-    holds, holdsById, clearHold, cancelHold: operatorId ? cancelHold : null, cancellingId, fieldsFor, handleEnRoute,
+    holds, holdsById, clearHold, cancelHold: operatorId ? cancelHold : null, cancellingId, fieldsFor,
     reopenHeldService: useCallback((row) => { if (!row?.id) return; openServiceReport(row); }, [openServiceReport]),
-    guardProps: {
-      guard, busy: guardBusy, error: guardError,
-      onCloseService: (openSvc) => { setGuard(null); setGuardError(''); if (openSvc) openServiceReport(openSvc); },
-      onNotDoneAlert: sendNotDoneAlert,
-      onProceedAnyway: () => {
-        if (guard?.stop?.key) acknowledgedStopsRef.current.add(guard.stop.key);
-        const target = guard?.targetServiceId; setGuard(null); setGuardError('');
-        if (target) rawHandleEnRoute(target);
-      },
-      onDismiss: () => { setGuard(null); setGuardError(''); },
-    },
   };
 }

@@ -236,8 +236,10 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
       ]);
       if (table === 'scheduled_services') return makeChain({ scheduled_date: '2034-10-14', service_type: 'Quarterly Pest' });
       if (table === 'property_preferences') return makeChain({ pets_secured_plan: 'Two dogs in backyard' });
+      if (table === 'home_people as h') return makeChain([{ id: 'cust-2', first_name: 'Pat', last_name: 'Renter', phone: '+19415550199', pipeline_stage: 'new_lead', home_id: 'cust-1', role: 'tenant', source: 'agent' }]);
       return makeChain([]);
     });
+    fakeDb.raw = (sql) => sql;
 
     const detail = await buildScreenPopForCall(
       { id: CALL_ID, customer_id: 'cust-1', from_phone: '+19415550101', status: 'completed', created_at: '2035-01-02T15:00:00Z', duration_seconds: 300 },
@@ -254,6 +256,26 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
     expect(detail.previous_context.open_estimates[0].price_summary).toBe('$492/yr');
     expect(detail.previous_context.balance_due).toBe(100);
     expect(detail.previous_context.property_notes).toEqual(['Pets: Two dogs in backyard']);
+    // A name and a role: no phone, bill, note or code of the other person.
+    expect(detail.home_people).toEqual([{ name: 'Pat Renter', role: 'Tenant', is_home: true }]);
+  });
+
+  test('with two homes, the card names the people at the picked one, and a person whose home is not known', async () => {
+    const person = (id, first_name, address_key, home_id = 'cust-1') => ({ id, first_name, last_name: 'Fixture', home_id, role: 'tenant', source: 'person', address_key });
+    const tables = {
+      customers: { id: 'cust-1', first_name: 'Tom', last_name: 'Miller', address_line1: '1240 Palm Ct' },
+      customer_properties: [{ id: 'prop-1', address_line1: '1240 Palm Ct', address_key: 'palm' }, { id: 'prop-2', address_line1: '810 Bayview Dr', address_line2: 'Unit 4', address_key: 'bay' }],
+      'home_people as h': [person('a', 'Ann', 'palm'), person('b', 'Bob', 'bay'), person('c', 'Cy', null), person('d', 'Dee', 'palm', 'd')],
+    };
+    const fakeDb = jest.fn((table) => makeChain(tables[table] || []));
+    fakeDb.raw = (sql) => sql;
+    const detail = await buildScreenPopForCall(
+      { id: CALL_ID, customer_id: 'cust-1', from_phone: '+19415550101', status: 'completed', created_at: '2035-01-02T15:00:00Z', duration_seconds: 300 },
+      { now: new Date('2035-01-02T15:10:00Z'), db: fakeDb, propertyId: 'prop-2', findSlotsFn: async () => ({ slots: [] }), guardSlotsFn: async () => ({ every: [], ranked: [] }) },
+    );
+    expect(detail.selected_property_id).toBe('prop-2');
+    expect(detail.customer.address).toBe('810 Bayview Dr, Unit 4');
+    expect(detail.home_people.map(({ name }) => name)).toEqual(['Bob Fixture', 'Cy Fixture']);
   });
 
   test('listActiveScreenPopCalls keeps long live calls and measures ended-call 15m grace from hang-up (not updated_at)', async () => {

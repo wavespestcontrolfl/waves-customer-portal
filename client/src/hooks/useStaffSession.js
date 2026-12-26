@@ -83,7 +83,7 @@ export default function useStaffSession() {
       navigate(adminLoginUrl(signInReturnLocation(location)), { replace: true });
       return undefined;
     }
-    // Offline Core routes (/admin/today, Schedule, Quotes, Menu) must open
+    // Offline Core routes (Schedule, Quotes, Menu) must open
     // with no signal from the same-day 12h offline pass a verified check left
     // for THIS token. Every other admin page keeps the plain online-only check.
     const offlineAllowed = onOfflineCore;
@@ -290,7 +290,7 @@ export default function useStaffSession() {
     // The verified account id flags are read for (null until verified).
     userId: session.user?.id ?? null,
     authStatus,
-    // Whether the page is the field workspace (/admin/today).
+    // Whether the address is under the removed Today page, which sends it on to Schedule.
     onField,
     // Whether the page runs under the bounded offline pass.
     onOfflineCore,

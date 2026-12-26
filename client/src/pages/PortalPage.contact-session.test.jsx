@@ -109,8 +109,9 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 async function renderSchedule(customer, props = {}) {
-  render(<ScheduleTab customer={customer} onRequestVisit={props.onRequestVisit ?? null} />);
+  render(<ScheduleTab customer={customer} onRequestVisit={props.onRequestVisit ?? null} settingsView={props.settingsView} />);
   await waitFor(() => expect(api.getSchedule).toHaveBeenCalled());
+  if (props.settingsView) return;
   await screen.findByText(/Quarterly Pest Control/);
 }
 
@@ -120,15 +121,12 @@ describe('ScheduleTab — contact session is view-only', () => {
     expect(screen.getByText(/Quarterly Pest Control/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^confirm/i })).not.toBeInTheDocument();
     expect(screen.queryByText('Reschedule')).not.toBeInTheDocument();
-    expect(screen.queryByText('Request Visit')).not.toBeInTheDocument();
-    // The holder's "You'll hear from us" timeline is built from the holder's
-    // prefs; a contact's own choices live on their card (codex r6).
-    expect(screen.queryByText("You'll hear from us")).not.toBeInTheDocument();
+    expect(screen.queryByText('Request a visit')).not.toBeInTheDocument();
     expect(api.getNotificationPrefs).not.toHaveBeenCalled();
     expect(api.getPropertyNotificationPrefs).not.toHaveBeenCalled();
     // The holder's cards are gone; the contact's own card is up.
-    expect(screen.queryByText('Reminder Settings')).not.toBeInTheDocument();
-    expect(screen.queryByText('On-location contacts')).not.toBeInTheDocument();
+    expect(screen.queryByText('Visit reminders')).not.toBeInTheDocument();
+    expect(screen.queryByText('Who else gets updates')).not.toBeInTheDocument();
     expect(await screen.findByTestId('contact-notification-card')).toBeInTheDocument();
   });
 
@@ -146,7 +144,7 @@ describe('ScheduleTab — contact session is view-only', () => {
     await renderSchedule(holderCustomer, { onRequestVisit: vi.fn() });
     expect(screen.getByRole('button', { name: /^confirm/i })).toBeInTheDocument();
     expect(screen.getByText('Reschedule')).toBeInTheDocument();
-    expect(screen.getByText("You'll hear from us")).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Visit reminders/ })).toBeInTheDocument();
     expect(api.getNotificationPrefs).toHaveBeenCalled();
     expect(api.getContactNotificationPrefs).not.toHaveBeenCalled();
     expect(screen.queryByTestId('contact-notification-card')).not.toBeInTheDocument();
@@ -334,8 +332,8 @@ describe('Full-access contact session (GATE_CONTACT_FULL_ACCESS)', () => {
     expect(screen.getByText('Reschedule')).toBeInTheDocument();
     expect(api.getNotificationPrefs).not.toHaveBeenCalled();
     expect(api.getPropertyNotificationPrefs).not.toHaveBeenCalled();
-    expect(screen.queryByText('Reminder Settings')).not.toBeInTheDocument();
-    expect(screen.queryByText('On-location contacts')).not.toBeInTheDocument();
+    expect(screen.queryByText('Visit reminders')).not.toBeInTheDocument();
+    expect(screen.queryByText('Who else gets updates')).not.toBeInTheDocument();
     expect(await screen.findByTestId('contact-notification-card')).toBeInTheDocument();
   });
 
@@ -363,7 +361,7 @@ describe('Full-access contact session (GATE_CONTACT_FULL_ACCESS)', () => {
       serviceContacts: body.serviceContacts.map((c) => ({ ...c, eligibleForFullAccess: c.phone !== '+19415550111' })),
     }));
 
-    await renderSchedule(holderCustomer, { onRequestVisit: vi.fn() });
+    await renderSchedule(holderCustomer, { onRequestVisit: vi.fn(), settingsView: 'contacts' });
     const fullRadiosInitial = await screen.findAllByRole('radio', { name: /Full access/i });
     expect(fullRadiosInitial[0]).toBeDisabled();
     expect(screen.getByText(/Tenants and managed-property contacts can receive visit alerts only/)).toBeInTheDocument();
@@ -427,10 +425,10 @@ describe('Full-access contact session (GATE_CONTACT_FULL_ACCESS)', () => {
     expect(screen.queryByRole('button', { name: /Add payment/i })).not.toBeInTheDocument();
     expect(screen.queryByTestId('auto-apply-credit-row')).not.toBeInTheDocument();
     expect(screen.queryByText(/Pay \$89 now/i)).not.toBeInTheDocument();
-    expect(screen.getAllByText('Managed by payer').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Managed by property payer')).toBeInTheDocument();
   });
 
-  it('MyPlanTab hides Account Options (Cancel/Moving) and termite annual plan decline button for contacts', async () => {
+  it('MyPlanTab hides Cancel plan, Moving and termite annual plan decline button for contacts', async () => {
     api.getNextService.mockResolvedValue({ next: upcomingVisit });
     api.getSchedule.mockResolvedValue({ upcoming: [upcomingVisit], hasCancellableWork: true });
     api.getServices.mockResolvedValue({ services: [] });
@@ -444,8 +442,8 @@ describe('Full-access contact session (GATE_CONTACT_FULL_ACCESS)', () => {
     api.getPestFrequency.mockResolvedValue({ available: false });
 
     render(<MyPlanTab customer={fullAccessContactCustomer} onOpenRequest={vi.fn()} />);
-    expect(await screen.findByText('Termite Annual Plan')).toBeInTheDocument();
-    expect(screen.queryByText('Account Options')).not.toBeInTheDocument();
+    expect(await screen.findByText('Termite annual plan')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel plan' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Don’t renew my plan/i })).not.toBeInTheDocument();
     expect(api.getMovingStatus).not.toHaveBeenCalled();
   });

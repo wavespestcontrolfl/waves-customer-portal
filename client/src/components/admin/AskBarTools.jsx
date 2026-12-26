@@ -3,7 +3,8 @@ import { useRef } from 'react';
 import { ArrowUp, Plus } from 'lucide-react';
 
 // The yellow buttons inside the Waves AI box and the Schedule search: a plus for
-// photos and the mic (`children`), shown only while the box is in use. The plus
+// photos and the mic (`children`), shown only while the box is in use. (The
+// Schedule search shows its mic at rest too.) The plus
 // opens the device's own picker, which offers the camera on a phone. With
 // `onSend`, the mic gives way to a send arrow once there is text. The mic is
 // hidden, not removed: words can land while it still records. The "About this

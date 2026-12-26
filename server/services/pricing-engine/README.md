@@ -49,7 +49,7 @@ Single source of truth for what this engine prices, how, and with what constants
 |---|---|---|---|
 | Pest Control | ✅ quarterly / bimonthly / monthly | ✅ | ✅ |
 | Lawn Care | ✅ enhanced 9x / premium 12x (standard 6x is a hidden internal anchor; basic 4x retired) | ✅ per-treatment | ✅ |
-| Tree & Shrub | ✅ standard/enhanced (light retired 2026-09-24) | — | ✅ |
+| Tree & Shrub | ✅ standard 6x, office-only 4x `four_x` (light retired 2026-09-24, 9x 2026-12-24) | — | ✅ |
 | Palm Injection | ✅ (see the treatment table in §6; public quote is assessment-only) | — | ❌ flat credit in V1 only; $0 under `GATE_PALM_PRICING_V2` |
 | Mosquito | ✅ Seasonal/Monthly | ✅ treatable area | ✅ |
 | Termite Bait | ✅ quarterly monitoring billed per application | install only | ✅ |
@@ -104,6 +104,8 @@ hidden internal anchor; new residential offers expose Enhanced 9x and Premium
 **Tracks:** `st_augustine` · `bermuda` · `zoysia` · `bahia` (bracket tables in `constants.js:LAWN_BRACKETS`)
 
 **One lawn price lane (new quotes only, owner 2026-11-26):** a `bermuda` or `zoysia` plan reads the `st_augustine` rows of the market table (`LAWN_ONE_LANE`, `lawnMarketTrack` in `service-pricing.js`), at every size and cadence, so the three grasses quote one price. `bahia` keeps its own rows. Only the market rows move: the line's `track` and `grassType`, the program, the Bermuda add-ons, the cost floor and the cost-plus list still read the real grass. A quote saved before the rule runs the existing code on its own grass's rows (estimate stamp `pricingMetadata.legacyLawnOneLane`; a priced estimate with no stamp, or inputs that ask for lawn, read as saved before). The `bermuda` and `zoysia` tables stay for those quotes.
+
+**Reported cost and margin:** `computeLawnReportedCost` (`@waves/lawn-cost-floor`): material + 20 minutes on site + 12 minutes drive at the loaded labor rate + the default callback reserve + admin. It never sets a price. The cost floor (`minimumCollectedAnnualPrice`) and saved cost-plus quotes keep their own minutes and callback adders, described below.
 
 **St. Augustine shade handling (PROTOCOL ONLY — not a pricing input):** sun/shade
 affects the agronomic protocol (nitrogen rate / product selection) but NOT price —
@@ -164,11 +166,11 @@ allocation and before final discounts. Database pricing config (`global_margin_t
 | Tier (sold) | Freq | Floor (monthly, pre-discount) |
 |---|---|---|
 | Standard (default) | 6x | $35 |
-| Enhanced (upsell) | 9x | $48 |
+| Office only (`four_x`) | 4x | $22 |
 
-Material is a bottom-up model (`TREE_SHRUB.materialModel` in `constants.js`), not a flat $/sqft rate. Light (4x, $22 floor) remains in `constants.js` only to replay the grandfathered quarterly plan — it is not a sales tier.
+Material is a bottom-up model (`TREE_SHRUB.materialModel` in `constants.js`), not a flat $/sqft rate. Light (4x, $22 floor) and Enhanced (9x, $48 floor) remain in `constants.js` only to replay saved data; neither is a sales tier.
 
-The 6-visit Standard program is the mandated default and the pre-selected/auto-recommended tier (matches the protocol `six_x` cadence). Light (4x/Quarterly; the protocol's `four_x` text was removed 2026-10-09) is RETIRED for new sales (owner directive 2026-09-24: "remove quarterly tree and shrub care from the estimates and services") — `TREE_SHRUB.tiers.light.hidden` drops it from every offering surface, mirroring lawn's 6x/bi-monthly retirement; it stays priceable only for the one grandfathered existing quarterly customer's plan. `tier: "premium"` (12x) is likewise retired and normalizes to Standard with a warning. Enhanced (9x) is a live, customer-selectable upsell (un-retired 2026-07-23), never auto-recommended.
+The 6-visit Standard program is the mandated default and the pre-selected/auto-recommended tier (matches the protocol `six_x` cadence). Light (4x/Quarterly; the protocol's `four_x` text was removed 2026-10-09) is RETIRED for new sales (owner directive 2026-09-24: "remove quarterly tree and shrub care from the estimates and services") — `TREE_SHRUB.tiers.light.hidden` drops it from every offering surface, mirroring lawn's 6x/bi-monthly retirement; it stays priceable only for the one grandfathered existing quarterly customer's plan. `tier: "premium"` (12x) is likewise retired and normalizes to Standard with a warning. Enhanced (9x) is RETIRED for new sales the same way (owner 2026-12-24, replacing the 2026-07-23 upsell order).
 
 **Standard positioning:** six core seasonal applications across the year.
 
@@ -295,6 +297,8 @@ anchor at their top edge. The terminal ACRE anchor location is derived by
 
 **Visits/yr:** seasonal9 = 9 · monthly12 = 12
 
+**Reported material:** 20% of the lot is sprayed (owner standard, moderate landscaping) at 1,500 sq ft a gallon; a gallon is Suspend PolyZone 1.1 fl oz + Tekko Pro 1 fl oz, about $6.59. **Reported visit (`MOSQUITO.visitCost`, owner 2026-12-25):** 10 min + 15 min per 1,600 sprayed sq ft + 5 min per refill of the 14 L tank, rounded up to 5 min, plus 10 min drive at `GLOBAL.LABOR_RATE`, $5 vehicle and equipment, $3 callback reserve. Scheduling minutes are separate. Report only: a low margin sets `marginFloorOk` and never holds the quote for review.
+
 **Pressure factors (add % to base):** trees heavy +15%, trees moderate +5%, complexity complex +10%, complexity moderate +5%, pool +5%, nearWater +10%, irrigation +8%, lot acre +15%, lot half +5%.
 
 ---
@@ -373,6 +377,14 @@ add-on cost formula is the floor under each price; it is not evaluated at quote 
 |---|---:|---:|---:|
 | `reachable` | 45 min | $12 | (45 + 20) min: $37.92 + $12 + $8 = $57.92 / 0.40 = $144.79 -> $149 -> **$199** |
 | `attic` | 90 min | $15 | (90 + 20) min: $64.17 + $15 + $8 = $87.17 / 0.40 = $217.92 -> $219 -> **$299** |
+
+**Dead Rodent Removal & Sanitation** (owner 2026-12-24; line key `rodent_dead_animal_sanitation`, same gate and pricer):
+`deadAnimalRemoval: { tier, sanitation: 'light' }` sells the removal plus a light sanitation as ONE line: `reachable`
+$199 + $395 = **$594** (165 min), `attic` $299 + $395 = **$694** (210 min), no bundle discount; `in_wall` or no tier =
+custom quote. Both parts come from the prices staff already edit (`rodent_dead_animal_removal`, `rodent_sanitation`
+light), so there is no separate price row. It covers the light tier's 300 sq ft only: any other `sanitation` value, or a
+separate `services.sanitation` on the same estimate, is a 400. For a larger area sell the plain removal and Rodent
+Sanitation separately. Staff-sold only (not self-bookable, not in the public price ranges).
 
 Until 2026-10-29 a second, lower "riding" price applied when the estimate had other
 priced rodent work; the owner retired it the same day. Only `tier` is read from the

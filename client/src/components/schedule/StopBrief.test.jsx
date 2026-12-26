@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 const adminFetch = vi.hoisted(() => vi.fn());
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch }));
-import { StopBrief } from './StopBrief';
+import StopBriefSheet, { StopBrief } from './StopBrief';
 
 const VISIT = { id: 'v1', customerId: 'c1', propertyId: 'home-1', address: '12 Palm Ave, Parrish, FL' };
 const brief = (item) => ({ facts: { customer_asked: { items: [{ kind: 'portal_message', at: '2026-12-20T15:00:00Z', ...item }] } } });
@@ -246,4 +246,65 @@ it.each([
   await act(async () => {});
   await act(async () => {});
   expect([...document.querySelectorAll('.stop-brief-row--warn dd')].map((el) => el.textContent)).toEqual(warnings);
+});
+
+it('leads with what to do on site, and does not say the renter line again in the visit note', async () => {
+  const line = 'Call the property manager from the site before starting: confirm approval, the price and who gets the bill.';
+  adminFetch.mockResolvedValue({ facts: { visit_context: { why: { text: 'Dead rat smell' }, waiting: [], emails: [], do_on_site: [
+    { label: 'First', text: `A renter booked this. ${line}`, replaces: line }, { label: 'Price', text: 'Say it before starting' },
+  ] } } });
+  render(show({ ...VISIT, propertyAlerts: [{ type: 'note', text: `${line} Booked via phone call. Call SID: CA123. Park on the left` }] }));
+  const block = await screen.findByRole('region', { name: 'Do on site' });
+  expect(block).toHaveTextContent(`FirstA renter booked this. ${line}`);
+  expect(screen.getByTestId('stop-brief').firstChild).toBe(block);
+  expect(screen.getAllByText(/property manager/)).toHaveLength(1);
+  expect(screen.getByText('Park on the left')).toBeVisible();
+});
+
+it('shows no Do on site block on an ordinary visit', async () => {
+  adminFetch.mockResolvedValue({ facts: { visit_context: { why: { text: 'Ants' }, waiting: [], emails: [] } } });
+  render(show(VISIT));
+  expect(await screen.findByText('Ants')).toBeVisible();
+  expect(screen.queryByText('Do on site')).toBeNull();
+});
+
+it('adds a note about the home from the brief, and a half-typed one stops a pull down from closing it', async () => {
+  adminFetch.mockImplementation(async (path, options) => (options?.method === 'PUT'
+    ? { note: { id: 'n1', revision: 1, body: 'Key under the pot' } } : { facts: {}, homeNote: { customerId: 'c1', note: null } }));
+  const onClose = vi.fn();
+  render(<MemoryRouter><StopBriefSheet visit={VISIT} dayServices={[VISIT]} onOpenDetails={vi.fn()} onClose={onClose} /></MemoryRouter>);
+  const pull = () => {
+    const panel = screen.getByRole('dialog').lastChild;
+    fireEvent.touchStart(panel, { touches: [{ clientX: 10, clientY: 10 }] });
+    fireEvent.touchMove(panel, { touches: [{ clientX: 10, clientY: 400 }] });
+    fireEvent.touchEnd(panel, { changedTouches: [{ clientX: 10, clientY: 400 }] });
+  };
+  const bar = await screen.findByRole('textbox', { name: 'About this home' });
+  fireEvent.change(bar, { target: { value: 'Key under the pot' } });
+  pull();
+  expect(onClose).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.keyDown(bar, { key: 'Enter' }); });
+  const [path, options] = adminFetch.mock.calls.find(([, opts]) => opts?.method === 'PUT');
+  expect(path).toBe('/admin/schedule/v1/home-note');
+  expect(JSON.parse(options.body)).toMatchObject({ body: 'Key under the pot', expectedCustomerId: 'c1' });
+  pull();
+  expect(onClose).toHaveBeenCalled();
+});
+
+it("lists the AI's notes for a WDO inspection, and leaves out a question with no answer", async () => {
+  adminFetch.mockResolvedValue({ facts: {}, brief: { type: 'wdo_inspection', brief: {
+    risk_score: 'High', risk_reason: 'Built in 1978', top_3_priorities: ['Garage sill', 'Lanai posts'], top_3_unknowns: [], vulnerabilities: ['Slab foundation'], homeowner_questions: ['Any past treatment?'],
+  } } });
+  render(show(VISIT));
+  await screen.findByText('Slab foundation');
+  expect([...document.querySelectorAll('.stop-brief-row')].map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
+    ['Risk', 'High. Built in 1978'], ['Look at', 'Garage sill\nLanai posts'], ['Weak spots', 'Slab foundation'], ['Ask', 'Any past treatment?'],
+  ]);
+});
+
+it('names the plan to offer when the home has none', async () => {
+  adminFetch.mockResolvedValue({ facts: { addon_prompt: { targetLabel: 'Lawn Care', headline: 'No Lawn Care plan on file' } } });
+  render(show(VISIT));
+  expect(await screen.findByText('No Lawn Care plan on file')).toBeVisible();
+  expect(screen.getByText('Offer')).toBeVisible();
 });

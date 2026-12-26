@@ -11,7 +11,7 @@ const { getCustomerSchedulingPreferences } = require('../auto-dispatch/preferenc
 const { inBlackout, violatesPreferredDay, violatesPreferredTime, _internals: { weekdayOf } } = require('../auto-dispatch/candidate-slots');
 const { toDateStr, shiftDateStr } = require('../auto-dispatch/dates');
 const mowingDays = require('../auto-dispatch/mowing-days');
-const { categoriesForServices } = require('../technician-capabilities');
+const { capabilitiesForServices } = require('../technician-capabilities');
 
 async function loadGapCandidate(serviceId, conn) {
   const service = await conn('scheduled_services').leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
@@ -23,7 +23,7 @@ async function loadGapCandidate(serviceId, conn) {
   if (require('../visit-hold').rowIsHeld(service)) return { unavailable: 'candidate_on_hold' };
   if (service.auto_dispatch_locked || service.auto_dispatch_excluded) return { unavailable: 'candidate_locked_or_excluded' };
   const preferences = await getCustomerSchedulingPreferences(service.customer_id, service.service_type, conn, { serviceId: service.service_id, serviceKey: service.service_key_snapshot });
-  const deactivated = await conn('technician_capabilities').where({ service_category: preferences.service_category, active: false }).pluck('technician_id');
+  const deactivated = await deactivatedFor(conn, [service]);
   const families = await planFamilies(conn, service);
   const holds = await planHoldsFor(conn, service.customer_id, families);
   let siblingDates = [];
@@ -160,10 +160,10 @@ function planHoldsFor(conn, customerId, families) {
 /**
  * The technicians set to Off for any of the services in `rows` ({ service_type, service_id?, service_key_snapshot? }):
  * the office list's capability rule, by each service's catalog category or name (technician-capabilities.js
- * categoriesForServices). A failed read throws.
+ * capabilitiesForServices). A failed read throws.
  */
 async function deactivatedFor(conn, rows) {
-  const categories = [...new Set(await categoriesForServices(conn, rows))];
+  const categories = [...new Set((await capabilitiesForServices(conn, rows)).flat())];
   return conn('technician_capabilities').whereIn('service_category', categories).where('active', false).pluck('technician_id');
 }
 

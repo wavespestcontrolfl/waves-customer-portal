@@ -381,6 +381,7 @@ export default function MobileAppointmentDetailSheet({
   const { note, setNote, noteSavedAt, setNoteSavedAt, noteDirty: syncedNoteDirty } = useSyncedAppointmentNote(service);
   const navigate = useOptionalNavigate();
   const [showOutcome, setShowOutcome] = useState(false);
+  const [linkedJobs, setLinkedJobs] = useState(0);
   const [savingNote, setSavingNote] = useState(false);
   const [actionBusy, setActionBusy] = useState('');
   // Cancel confirm panel — replaces the old window.confirm so the operator
@@ -1073,7 +1074,7 @@ export default function MobileAppointmentDetailSheet({
           )}
         </section>
 
-        <SameDayJobs visitId={service.id} onChanged={() => onAccessChanged?.()} />
+        <SameDayJobs visitId={service.id} onChanged={() => onAccessChanged?.()} onLinkedJobs={setLinkedJobs} />
 
         {/* Estimate provenance — quoted vs current, plus the exact payment
             posture (annual prepay / setup fee / deposit) from the estimate.
@@ -1105,8 +1106,7 @@ export default function MobileAppointmentDetailSheet({
         <PrepaidYearBox visitId={service.id} onAnswered={() => onAccessChanged?.()} />
         <VisitAgreementBanner serviceId={service.id} adminActions={adminActions} adminFetch={adminFetch} style={{ marginTop: 12 }} />
         {/* Server-computed billing lane + completion money outcome. */}
-        <BillingLaneCard
-          billingLane={service.billingLane}
+        <BillingLaneCard billingLane={service.billingLane} linkedJobs={linkedJobs}
           // Same handler the Customer section's button uses — one send path,
           // two entry points, so the money-gap warning can be acted on where
           // it is read instead of sending the tech hunting for the button.

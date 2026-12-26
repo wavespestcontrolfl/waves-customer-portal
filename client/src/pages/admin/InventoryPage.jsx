@@ -371,7 +371,7 @@ export default function InventoryPage() {
   return (
     <UiSurface
       density="comfortable"
-      className="inv-compact mx-auto max-w-[1300px] text-ui-body text-ink-primary"
+      className="inv-compact ui-tags-plain mx-auto max-w-[1300px] text-ui-body text-ink-primary"
     ><MobileActionScope>
       <InventorySectionHeader
         visibleTabs={visibleTabs} vendorTabs={VENDOR_TABS}
@@ -635,7 +635,7 @@ function LawnFactsTab({ showToast }) {
                   <TD>
                     {row.product && (
                       <div className="flex gap-2">
-                        <Button variant="primary" className="flex-1" onClick={() => startEdit(row)}>Edit</Button>
+                        <Button variant="row" className="flex-1" onClick={() => startEdit(row)}>Edit</Button>
                         {row.readiness?.eligible && row.readiness?.status !== "approved" && (
                           <Button variant="primary" className="flex-1" onClick={() => approveRow(row)}>Approve</Button>
                         )}
@@ -812,7 +812,7 @@ function LawnContentModulesTab({ showToast }) {
                     <div className="line-clamp-3 overflow-hidden">{module.plain_text}</div>
                   </TD>
                   <TD>
-                    <Button variant="primary" className="w-full" onClick={() => startEdit(module)}>Edit</Button>
+                    <Button variant="row" className="w-full" onClick={() => startEdit(module)}>Edit</Button>
                   </TD>
                 </TR>
               ))}
@@ -1776,10 +1776,8 @@ export function ProductsTab({
             <TR>
               {[
                 "Product",
-                "Category",
                 "Active Ingredient",
                 "MOA",
-                "Size",
                 "Stock",
                 // Prices, vendor and the priced flag are the owner's: the
                 // server sends a technician none of them (owner 2026-10-03,
@@ -1794,7 +1792,7 @@ export function ProductsTab({
             {products.map((p) => {
               if (editing === p.id) return (
                 <TR key={p.id} className="inv-expanded-row">
-                  <TD colSpan={11}>
+                  <TD colSpan={9}>
                     <ProductForm title={p.name} form={editForm} setForm={setEditForm} saving={saving}
                       onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} />
                   </TD>
@@ -1811,17 +1809,11 @@ export function ProductsTab({
                   <TD className="inv-cell-name font-medium text-zinc-900" data-label="Product">
                     <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />
                   </TD>
-                  <TD className="inv-cell-category" data-label="Category">
-                    <Badge tone="neutral">{p.categoryGroup || p.category}</Badge>
-                  </TD>
                   <TD className="inv-cell-ingredient text-ink-secondary" data-label="Active Ingredient">
                     {p.activeIngredient || "—"}
                   </TD>
                   <TD className="inv-cell-moa text-ink-secondary" data-label="MOA">
                     {p.moaGroup || "—"}
-                  </TD>
-                  <TD className="inv-cell-size" data-label="Size">
-                    {p.containerSize || "—"}
                   </TD>
                   <TD nums className="inv-cell-stock" data-label="Stock">
                     <ProductStock product={p} />
@@ -1850,14 +1842,14 @@ export function ProductsTab({
                     <TD className="inv-cell-actions min-w-[128px]">
                       <div onClick={(e) => e.stopPropagation()} className="grid grid-cols-2 gap-2 xl:flex xl:gap-1">
                         <Button variant="ghost" onClick={() => setDeleting(p)}>Delete</Button>
-                        <Button variant="primary" onClick={(e) => startEdit(p, e)}>Edit</Button>
+                        <Button variant="row" onClick={(e) => startEdit(p, e)}>Edit</Button>
                       </div>
                     </TD>
                   )}
                 </TR>,
                 isExpanded && (
                   <TR key={`${p.id}-exp`} className="inv-expanded-row">
-                    <TD colSpan={canAuthor ? 11 : 6}>
+                    <TD colSpan={canAuthor ? 9 : 4}>
                       {" "}
                       <ExpandedProduct
                         product={p}
@@ -2839,7 +2831,7 @@ function RegistryTab({ showToast }) {
                 {!isEditing && (
                   <>
                     {p.publicSummary && <div className="basis-full text-ui-body text-ink-secondary md:order-1">{p.publicSummary}</div>}
-                    <Button onClick={() => startEdit(p)} variant="primary" className="w-full md:w-auto">Edit</Button>
+                    <Button onClick={() => startEdit(p)} variant="row" className="w-full md:w-auto">Edit</Button>
                   </>
                 )}
               </div>

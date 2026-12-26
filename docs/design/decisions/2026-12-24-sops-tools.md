@@ -1,0 +1,9 @@
+# December 24, 2026 — SOPs holds the field tools, the scripts and the checklists
+
+**Decision:** The SOPs tab of Schedule carries the field tools as yellow buttons above its tabs, and ends each view with the Scripts and Checklists of that kind; All also has the ones for every kind. The search box covers them. The first tool is **Identify**: one photo names a pest, a weed or lawn problem, a product label or a gate code. Take photo lets the photo decide; the rows under it (Pest, Weed or lawn, Product label, Gate code) say what to look for. Product label asks for the service, and on a lawn the grass, so the label is checked for the job in one read. Mix and Diagnose join it as buttons.
+
+**Context:** Owner, 2026-12-24: "ID guided scripts, should this go into protocols?", "We just have too much redundancy across the board", and a yes to the finished pictures ("You know, it's good. Just do it."). Identify was under Resources with its own colors and six mode buttons. The scripts and checklists were on an older field page, where the words of a script did not show.
+
+**Reasoning:** Someone at a stop has the SOP open and needs the tool beside it, not in another tab. Every photo read is paid, so nothing is read again by itself: Retry and Check are taps. What the old tool warned about stays in its words, and comes before our products and rates: Adam's look, our safety rules, the reminder to check the physical label. A label's warnings come right under its name. No line says that a label is fine for the job, only what is wrong or not confirmed. The old tool's optional note is gone, because the row already says what to look for. A script's row is what the customer says or asks about, since its heading already says Scripts.
+
+**Revisit if:** a photo often needs words with it, or a view gets more scripts than its SOPs.

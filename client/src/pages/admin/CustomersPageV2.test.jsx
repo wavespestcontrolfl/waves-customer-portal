@@ -137,7 +137,6 @@ describe('CustomersPageV2 workflow state', () => {
     const field = controls.getByRole('searchbox', { name: 'Search' });
     expect(field).not.toHaveAttribute('placeholder');
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    expect(screen.queryByRole('button', { name: 'Directory' })).toBeNull();
     expect(screen.getAllByRole('button', { name: 'New customer' })).toHaveLength(1);
     expect(newCustomer).toHaveClass('ui-btn-primary');
     expect(newCustomer).toHaveTextContent(/^New$/);
@@ -158,7 +157,7 @@ describe('CustomersPageV2 workflow state', () => {
     expect(await controls.findByText('1 result')).toBeVisible();
     vi.stubGlobal('innerWidth', 1200);
     fireEvent(window, new Event('resize'));
-    expect(screen.getByRole('button', { name: 'Directory' })).toBeVisible();
+    expect(screen.getByRole('searchbox', { name: 'Customers search' })).toBeVisible();
     expect(screen.getAllByRole('button', { name: 'New customer' })).toHaveLength(1);
     expect(screen.getAllByText('1 result')).toHaveLength(1);
     expect(reads()).toHaveLength(2);
@@ -171,7 +170,6 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.getByRole('region', { name: 'Customers controls' })).toBeVisible();
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByRole('button', { name: /filter/i })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Directory' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'New customer' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Duplicates' })).toBeNull();
   });

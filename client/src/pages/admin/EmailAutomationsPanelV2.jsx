@@ -92,7 +92,7 @@ function AutomationRow({ template: t, onToggle, onSend, onEdit }) {
       </div>
       <div className="col-span-full row-start-2 flex gap-2 [&>*]:flex-1 md:col-start-2 md:col-end-3 md:row-start-1 md:[&>*]:flex-none">
         {t.enabled && t.has_local_content && <Button onClick={() => onSend(t)}>Send</Button>}
-        <Button onClick={() => onEdit(t.key)}>Edit</Button>
+        <Button variant="row" onClick={() => onEdit(t.key)}>Edit</Button>
       </div>
       <Switch aria-label={t.name} checked={!!t.enabled} onChange={() => onToggle(t)} className="col-start-2 row-start-1 md:col-start-3" />
     </li>

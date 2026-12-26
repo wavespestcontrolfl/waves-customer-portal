@@ -4,14 +4,9 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  extractCustomerHomeFromStage,
-  findDrivewayProgress,
-  findEarlierIncompleteStop,
-  findUnclosedOnSiteStop,
-  useBackgroundStagedHolds,
-  useDrivewaySheetBridge,
+  extractCustomerHomeFromStage, findDrivewayProgress, useBackgroundStagedHolds, useDrivewaySheetBridge,
 } from './sameDrivewayFlow';
-import { BackgroundHoldStrip, DriveOffGuardModal } from '../../components/tech/SameDrivewayParts';
+import { BackgroundHoldStrip } from '../../components/tech/SameDrivewayParts';
 import { DrivewayProgressStrip, StagedSheetBody, UndoSendCountdownBar } from '../../components/tech/FastCompleteSpeedParts';
 import * as resumeStore from '../../lib/completion-resume-store';
 
@@ -56,65 +51,19 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       expect(findDrivewayProgress([stopA, stopB], 'svc-3', {})).toBeNull();
     });
 
-    it('fires Drive-Off Guard only for earlier unacknowledged stops with 1 held/completed + 1 open sibling', () => {
-      expect(findEarlierIncompleteStop([stopA, stopB], 'svc-3', {})).toBeNull();
-
-      const hitHeld = findEarlierIncompleteStop([stopA, stopB], 'svc-3', { 'svc-1': { status: 'pending' } });
-      expect(hitHeld.stop.key).toBe(stopA.key);
-      expect(hitHeld.openServices.map((s) => s.id)).toEqual(['svc-2']);
-
-      const stopACompleted1 = { ...stopA, services: [{ ...stopA.services[0], status: 'completed' }, stopA.services[1]] };
-      expect(findEarlierIncompleteStop([stopACompleted1, stopB], 'svc-3', {}).openServices.map((s) => s.id)).toEqual(['svc-2']);
-      expect(findEarlierIncompleteStop([stopACompleted1, stopB], 'svc-2', {})).toBeNull();
-      expect(findEarlierIncompleteStop([stopB, stopACompleted1], 'svc-3', {})).toBeNull();
-      expect(findEarlierIncompleteStop([stopACompleted1, stopB], 'svc-3', {}, new Set([stopA.key]))).toBeNull();
-    });
-
-    it('catches earlier single-service on_site stops via findUnclosedOnSiteStop before driving off', () => {
-      const singleOpen = {
-        key: 'row:svc-single',
-        primary: { id: 'svc-single', customerName: 'Alex Ray', serviceType: 'Every 6 Weeks Lawn Care Service', status: 'on_site' },
-        services: [{ id: 'svc-single', customerName: 'Alex Ray', serviceType: 'Every 6 Weeks Lawn Care Service', status: 'on_site' }],
+    it('the next service at the stop opens on the last answer, until it is taken back', () => {
+      let bridge = null;
+      const Harness = () => {
+        bridge = useDrivewaySheetBridge({ stops: [stopA], operatorId: 'tech-1', request: vi.fn(), openServiceReport: vi.fn(), clearActiveSheets: vi.fn(), fetchSchedule: vi.fn() });
+        return null;
       };
-      const hit = findUnclosedOnSiteStop([singleOpen, stopB], 'svc-3', {});
-      expect(hit?.stop.key).toBe('row:svc-single');
-      expect(hit?.openServices.map((s) => s.id)).toEqual(['svc-single']);
-      expect(findUnclosedOnSiteStop([singleOpen, stopB], 'svc-3', { 'svc-single': { status: 'pending' } })).toBeNull();
-      expect(findUnclosedOnSiteStop([singleOpen, stopB], 'svc-3', {}, new Set(['row:svc-single']))).toBeNull();
-    });
-
-    it('useDrivewaySheetBridge.handleEnRoute triggers DriveOffGuard for an earlier single-service on_site stop', async () => {
-      const singleOpen = {
-        key: 'row:svc-single',
-        primary: { id: 'svc-single', customerName: 'Alex Ray', serviceType: 'Every 6 Weeks Lawn Care Service', status: 'on_site' },
-        services: [{ id: 'svc-single', customerName: 'Alex Ray', serviceType: 'Every 6 Weeks Lawn Care Service', status: 'on_site' }],
-      };
-      const rawHandleEnRoute = vi.fn();
-      let bridgeRef = null;
-      function EnRouteHarness() {
-        const bridge = useDrivewaySheetBridge({
-          stops: [singleOpen, stopB],
-          operatorId: 'tech-1',
-          request: vi.fn(),
-          rawHandleEnRoute,
-          openServiceReport: vi.fn(),
-          clearActiveSheets: vi.fn(),
-          fetchSchedule: vi.fn(),
-        });
-        bridgeRef = bridge;
-        return (
-          <button type="button" onClick={() => bridge.handleEnRoute('svc-3')}>
-            Go next
-          </button>
-        );
-      }
-      render(<EnRouteHarness />);
-      fireEvent.click(screen.getByRole('button', { name: 'Go next' }));
-      expect(rawHandleEnRoute).not.toHaveBeenCalled();
-      expect(bridgeRef.guardProps.guard?.stop?.key).toBe('row:svc-single');
-      expect(bridgeRef.guardProps.guard?.openServices?.map((s) => s.id)).toEqual(['svc-single']);
-      fireEvent.click(screen.getByRole('button', { name: 'Go next' }));
-      expect(rawHandleEnRoute).not.toHaveBeenCalled();
+      render(<Harness />);
+      const next = () => bridge.fieldsFor(stopA.services[1]).initialCustomerHome;
+      const { onCustomerHomeChange } = bridge.fieldsFor(stopA.services[0]).driveway;
+      onCustomerHomeChange('customer_not_home');
+      expect(next()).toBe('customer_not_home');
+      onCustomerHomeChange('');
+      expect(next()).toBeUndefined();
     });
 
     it('scopes persisted holds to operatorId, clears matching IndexedDB attempt on commit, and tracks holds on stage independent of Next', async () => {
@@ -176,6 +125,7 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
         submittedBody: { customerInteraction: 'not_home_full_access', technicianNotes: 'Foamed wall', products: [{ name: 'Termidor' }] },
       })).toBe('not_home_full_access');
       expect(extractCustomerHomeFromStage({ submittedBody: { customerInteraction: 'not_home_partial_access' } })).toBe('not_home_partial_access');
+      expect(extractCustomerHomeFromStage({ submittedBody: { customerInteraction: 'customer_not_home' } })).toBe('customer_not_home');
       expect(extractCustomerHomeFromStage({ submittedBody: { customerInteraction: 'bogus' } })).toBeNull();
       expect(extractCustomerHomeFromStage(null)).toBeNull();
     });
@@ -223,32 +173,6 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       expect(screen.getByRole('button', { name: /Bee \/ Wasp Removal not sent — tap to fix/i }).closest('.tf-hold-pill')).toHaveClass('tf-error');
     });
 
-    it('DriveOffGuardModal offers Close now, Not done today — tell office (with optional note), and Head anyway', () => {
-      const onCloseService = vi.fn();
-      const onNotDoneAlert = vi.fn();
-      const onProceedAnyway = vi.fn();
-      render(
-        <DriveOffGuardModal
-          guard={{ stop: stopA, openServices: [stopA.services[1]] }}
-          onCloseService={onCloseService}
-          onNotDoneAlert={onNotDoneAlert}
-          onProceedAnyway={onProceedAnyway}
-          onDismiss={vi.fn()}
-        />,
-      );
-
-      fireEvent.click(screen.getByRole('button', { name: 'Close Bee / Wasp Removal now' }));
-      expect(onCloseService).toHaveBeenCalledWith(stopA.services[1]);
-
-      fireEvent.click(screen.getByRole('button', { name: 'Not done today — tell office' }));
-      fireEvent.change(screen.getByLabelText(/Optional note for the office/i), { target: { value: 'Customer asked to hold' } });
-      fireEvent.click(screen.getByRole('button', { name: /Confirm — tell office/i }));
-      expect(onNotDoneAlert).toHaveBeenCalledWith(stopA.services[1], 'Customer asked to hold');
-
-      fireEvent.click(screen.getByRole('button', { name: 'Head to next stop anyway' }));
-      expect(onProceedAnyway).toHaveBeenCalledTimes(1);
-    });
-
     // The minute's wait ends one of two ways: this screen asks and hears it went, or the schedule already says completed.
     it.each([
       ['the check hears it went', 'on_site', 'committed', true],
@@ -263,7 +187,7 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       const request = vi.fn().mockResolvedValue({ staged: { id: 'stg-9', status: stage, idempotencyKey: 'key-9' } });
       const stops = [{ key: 'row:svc-1', services: [{ id: 'svc-1', customerName: 'Pat Rivera', serviceType: 'Termite Foam', status }] }];
       let bridge = null;
-      const steady = { rawHandleEnRoute: vi.fn(), openServiceReport: vi.fn(), clearActiveSheets: vi.fn(), fetchSchedule: vi.fn() };
+      const steady = { openServiceReport: vi.fn(), clearActiveSheets: vi.fn(), fetchSchedule: vi.fn() };
       function Harness() { bridge = useDrivewaySheetBridge({ stops, operatorId: 'tech-1', request, ...steady }); return null; }
       render(<Harness />);
       await waitFor(() => expect(request).toHaveBeenCalled());
@@ -273,7 +197,7 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
 
     describe('what a visit that went out still needs waits on the strip', () => {
       const owed = { success: true, completionSmsStatus: 'no_phone', invoiceId: 'inv-1', invoiceTotal: 95, invoiceStatus: 'sent' };
-      const steady = { rawHandleEnRoute: vi.fn(), openServiceReport: vi.fn(), clearActiveSheets: vi.fn(), fetchSchedule: vi.fn() };
+      const steady = { openServiceReport: vi.fn(), clearActiveSheets: vi.fn(), fetchSchedule: vi.fn() };
       const run = async ({ result, stage = 'committed', status = 'on_site', mine = true }) => {
         window.sessionStorage.setItem('waves_tech_bg_holds_v1:tech-1', JSON.stringify({
           'svc-1': { serviceId: 'svc-1', serviceName: 'Termite Foam', stageId: 'stg-9', idempotencyKey: 'key-9', sendAfter: new Date(Date.now() - 5000).toISOString(), status: 'pending', error: '', mine },
@@ -387,7 +311,7 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
           stops: [stopWithHold],
           operatorId: 'tech-1',
           request,
-          rawHandleEnRoute: vi.fn(),
+         
           openServiceReport,
           clearActiveSheets: vi.fn(),
           fetchSchedule,

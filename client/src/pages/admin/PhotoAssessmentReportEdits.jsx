@@ -13,6 +13,7 @@ import {
   Textarea,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
+import { CARD_EDITOR } from "./PhotoAssessmentCardFields";
 
 // One of the assessment's POST routes. The server's own refusal is the error.
 async function post(path, body) {
@@ -98,7 +99,8 @@ const EDITORS = {
 
 // Mounted new for each open, so the form starts from the edits on file.
 function EditReportForm({ type, path, data, onClose, onSaved }) {
-  const editor = EDITORS[type];
+  // A lawn report made of photo cards has its own editor.
+  const editor = data.edits.kind === "cards" ? CARD_EDITOR : EDITORS[type];
   const [draft, setDraft] = useState(() => editor.start(data.edits, data.customer_preview));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

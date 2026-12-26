@@ -30,14 +30,18 @@ function monthsAfter(value, count) {
 }
 
 // One palm-spacing rule for every completion surface (full form defaults
-// and Fast Complete warnings): a feeding is too soon until three calendar
-// months after the last one. The longest three-month span is 92 days, so a
-// history read needs no further lookback than this.
+// and Fast Complete warnings): a feeding is too soon until 7 days before three
+// calendar months after the last one (owner 2026-12-24: visits land on the same
+// weekday 91 days apart, and three months can be 92 days). The 4-a-year limit
+// reads its 12 months with the same 7 days, and never allows five in one calendar year: the
+// approved change says a fifth feeding must not wait only because the first was 51 weeks ago. The longest three-month span is 92
+// days, so a history read needs no further lookback than this.
+const PALM_EARLY_DAYS = 7;
 const PALM_SPACING_LOOKBACK_DAYS = 92;
 function palmFeedingTooSoon(lastApplicationDate, visitDate) {
   const today = dayNumber(visitDate);
   if (!Number.isFinite(today) || !Number.isFinite(dayNumber(lastApplicationDate))) return false;
-  return today < monthsAfter(lastApplicationDate, 3);
+  return today < monthsAfter(lastApplicationDate, 3) - PALM_EARLY_DAYS;
 }
 
 // lb/1,000 sq ft for one recorded Snapshot application. The full form saves
@@ -83,7 +87,10 @@ function treeShrubDueReason(key, history, scheduledDate, propertyId, zone = 'oth
   // Future/same-day records also suppress a suggestion; never infer a due
   // product by silently dropping a conflicting application date.
   if (relevant.some(row => dayNumber(row.application_date) >= today)) return 'An application is already recorded on or after this visit.';
-  const annual = relevant.filter(row => today < monthsAfter(row.application_date, 12));
+  const earlyDays = ['f8012', 'f0016'].includes(key) ? PALM_EARLY_DAYS : 0;
+  // A palm feeding 51 weeks old no longer counts toward the four, unless it was in this same calendar year.
+  const nextNewYear = value => dayNumber(`${Number(etCalendarDayOf(value).slice(0, 4)) + 1}-01-01`);
+  const annual = relevant.filter(row => today < Math.max(monthsAfter(row.application_date, 12) - earlyDays, nextNewYear(row.application_date)));
   if (ornamental) {
     if (annual.length >= ORNAMENTAL_MAX_PER_YEAR) return 'Two 13-0-13 applications are already recorded in the past year.';
     if (annual.some(row => today < monthsAfter(row.application_date, ORNAMENTAL_MIN_MONTHS_APART))) return 'The last 13-0-13 application was less than five months ago.';
@@ -103,11 +110,8 @@ function treeShrubDueReason(key, history, scheduledDate, propertyId, zone = 'oth
     // A weed-specific rate has not been selected yet. Reserve the label's
     // highest possible rate instead of assuming the low end is appropriate.
     if (total + SNAPSHOT_LABEL_MAX_LB_PER_1000 > MAX_SNAPSHOT_LB_PER_1000) return 'Select a weed rate and review Snapshot’s rolling annual limit.';
-  } else {
-    const latest = annual.sort((a, b) => dayNumber(b.application_date) - dayNumber(a.application_date))[0];
-    if (latest) {
-      if (palmFeedingTooSoon(latest.application_date, scheduledDate)) return 'The last palm feeding was less than three months ago.';
-    }
+  } else if (annual.some(row => palmFeedingTooSoon(row.application_date, scheduledDate))) {
+    return 'The last palm feeding was less than three months ago.';
   }
   return null;
 }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 
@@ -170,6 +170,17 @@ describe("Social media workspace foundation", () => {
       expect(approveCall[1]).toEqual(expect.objectContaining({ method: "POST" }));
       expect(JSON.parse(approveCall[1].body)).toEqual({ variantIndex: 0 });
     });
+  });
+
+  it("picks campaign channels with buttons and always keeps one", async () => {
+    renderPage();
+    const picks = within(await screen.findByRole("group", { name: "Channels" }));
+    const pressed = () => picks.getAllByRole("button", { pressed: true }).map((b) => b.textContent);
+    expect(pressed()).toEqual(["Google", "Facebook", "Instagram"]);
+    fireEvent.click(picks.getByRole("button", { name: "Google" }));
+    fireEvent.click(picks.getByRole("button", { name: "Facebook" }));
+    fireEvent.click(picks.getByRole("button", { name: "Instagram" }));
+    expect(pressed()).toEqual(["Instagram"]);
   });
 
   it("deep-links leaf tabs and restores them with browser history", async () => {
@@ -341,14 +352,15 @@ describe("Social media stale copy, failed reads and dismissal", () => {
     ]);
     renderPage(["/admin/social-media?tab=compose"]);
     const title = await screen.findByPlaceholderText("Blog post title or topic...");
-    const publish = () => screen.getByRole("button", { name: "Publish All" });
+    // The first Publish is the section tab.
+    const publish = () => screen.getAllByRole("button", { name: "Publish" }).at(-1);
     for (const [placeholder, value] of [
       ["Blog post title or topic...", "Bradenton lawn guide"],
       ["Brief description or excerpt...", "Lawn tips"],
       ["https://www.wavespestcontrol.com/blog/...", "https://example.test/lawn"],
     ]) {
       fireEvent.change(title, { target: { value: "Sarasota termite" } });
-      fireEvent.click(screen.getByRole("button", { name: "Generate AI Preview" }));
+      fireEvent.click(screen.getByRole("button", { name: "Preview" }));
       await screen.findByDisplayValue("Termite facebook caption");
       expect(publish()).toBeEnabled();
       fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value } });
@@ -384,7 +396,7 @@ describe("Social media stale copy, failed reads and dismissal", () => {
     let healthy = false;
     routeFetch([["/admin/social-media/autonomous/status", () => (healthy ? undefined : unavailable())]]);
     renderPage();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Autonomous studio status unavailable: HTTP 503");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Autopilot status did not load: HTTP 503");
     expect(screen.getByText("Status unknown")).toBeInTheDocument();
     expect(screen.queryByText("Not fully enabled")).not.toBeInTheDocument();
     healthy = true;

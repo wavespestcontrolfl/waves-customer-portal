@@ -247,8 +247,8 @@ it("keeps a restored page through initial loading, then clamps it after the load
   expect(await screen.findByText("Page 2 of 2")).toBeInTheDocument();
   expect(screen.getByText("Project 101")).toBeInTheDocument();
 
-  fireEvent.change(screen.getByLabelText("Mark an email as a bid"), { target: { value: "mail-1" } });
-  fireEvent.click(screen.getByRole("button", { name: "Mark as bid" }));
+  fireEvent.change(screen.getByLabelText("Email link"), { target: { value: "mail-1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
   await waitFor(() => expect(listLoads).toBe(2));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Next page" })).toBeNull());
   expect(screen.getAllByText("Project 001").length).toBeGreaterThan(0);
@@ -379,7 +379,7 @@ it("says so when the gate is off", async () => {
   route({ "GET /admin/bid-desk/": () => reply({ error: "Not found" }, { ok: false, status: 404 }) });
   renderPage();
   expect(await screen.findByText("Bid Desk is not turned on yet.")).toBeInTheDocument();
-  expect(screen.queryByText("Mark an email as a bid")).toBeNull();
+  expect(screen.queryByText("Email link")).toBeNull();
 });
 
 it("opens a bid from the link in its bell, shows its emails and saves a typed date as confirmed", async () => {
@@ -456,7 +456,10 @@ it("an untouched date field shows the saved date after a decision save", async (
   await waitFor(() => expect(screen.getByLabelText("Due date (Eastern time)")).toHaveValue("2026-10-28T14:00"));
 });
 
-it("marks an email as a bid by id and opens the bid", async () => {
+it.each([
+  ["its id", " 11111111-2222-4333-8444-555555555555 "],
+  ["its link", "https://portal.example.test/admin/communications?id=11111111-2222-4333-8444-555555555555#tab=email"],
+])("marks an email as a bid by %s and opens the bid", async (_name, pasted) => {
   const post = vi.fn(() => reply({ ok: true, bid_id: "b9", created: true }, { status: 201 }));
   route({
     "GET /admin/bid-desk/": () => reply({ bids: LIST }),
@@ -465,8 +468,8 @@ it("marks an email as a bid by id and opens the bid", async () => {
   });
   renderPage();
   await screen.findByText("Sample Ridge Residences");
-  fireEvent.change(screen.getByLabelText("Mark an email as a bid"), { target: { value: " 11111111-2222-4333-8444-555555555555 " } });
-  fireEvent.click(screen.getByRole("button", { name: "Mark as bid" }));
+  fireEvent.change(screen.getByLabelText("Email link"), { target: { value: pasted } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
   await waitFor(() => expect(post).toHaveBeenCalled());
   expect(post.mock.calls[0][0].body).toEqual({ email_id: "11111111-2222-4333-8444-555555555555" });
   expect(await screen.findByText("Marked Plaza")).toBeInTheDocument();
@@ -699,7 +702,6 @@ it("uses MobileListFilters beside search on phones and preserves query, sort and
   const toggle = screen.getByRole("button", { name: "Filters" });
   expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(toggle).toHaveAttribute("aria-expanded", "false");
-  expect(screen.getByText("Search, filters, sorting, and page counts apply to the loaded bids.")).toBeInTheDocument();
   expect(screen.getByText("Only the first 500 bids are loaded. Search and filters apply to this set.")).toBeInTheDocument();
 
   fireEvent.change(search, { target: { value: "Sample" } });

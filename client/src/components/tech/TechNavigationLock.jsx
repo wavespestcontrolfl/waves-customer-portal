@@ -6,7 +6,7 @@ const NavigationLock = createContext(null);
 let busyLocks = 0;
 registerReloadHold('visit-step', () => busyLocks > 0);
 
-// Shared ref-counted handle for surfaces outside TechFieldShell (e.g.
+// Shared ref-counted handle for surfaces outside this lock (e.g.
 // DispatchPageV2 closeout/checkout sheets) so they participate in the same
 // 'visit-step' hold without overwriting TechNavigationLock's registration.
 export function acquireVisitStepReloadHold() {

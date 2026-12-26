@@ -40,13 +40,13 @@ describe("the pest mix sheet", () => {
     expect(first.getByRole("button", { name: "220 ft" })).toHaveAttribute("aria-pressed", "true");
     expect(first.getByText("Fill ½ gal once.")).toBeInTheDocument();
     expect(first.queryByText(/Rinse/)).toBeNull();
-    expect(amount(TAURUS, "Taurus SC")).toBe("1⅛ tsp");
+    expect(amount(TAURUS, "Taurus SC")).toBe("0.2 fl oz");
     expect(first.queryByText("Crosscheck Plus")).toBeNull();
     expect(second.getByText("Rinse the tank or switch tanks.")).toBeInTheDocument();
     expect(second.getByText("Fill 1¾ gal once.")).toBeInTheDocument();
     expect(second.getByText(/6 ft band.*Trelona/)).toBeInTheDocument();
-    expect(amount(CROSSCHECK, "Crosscheck Plus")).toBe("1.05 fl oz");
-    expect(amount(CROSSCHECK, "90/10 Surfactant")).toBe("⅝ tsp");
+    expect(amount(CROSSCHECK, "Crosscheck Plus")).toBe("1.09 fl oz");
+    expect(amount(CROSSCHECK, "90/10 Surfactant")).toBe("0.11 fl oz");
     expect(second.queryByText("Taurus SC")).toBeNull();
     expect(second.queryByText("Atticus Antapex WSG")).toBeNull();
     expect(screen.queryByText("Full cards")).toBeNull();
@@ -160,7 +160,7 @@ describe("the pest mix sheet", () => {
     expect(section(TAURUS).getByText("Fill 1½ gal once.")).toBeInTheDocument();
     expect(section(CROSSCHECK).getByText("Fill 4 gal, then ½ gal.")).toBeInTheDocument();
     expect(amount(CROSSCHECK, "Crosscheck Plus")).toBe("2.5 fl oz");
-    expect(section(CROSSCHECK).getByText("then 1⅞ tsp")).toBeInTheDocument();
+    expect(section(CROSSCHECK).getByText("then 0.31 fl oz")).toBeInTheDocument();
     fireEvent.click(section(TAURUS).getByRole("button", { name: "300 ft" }));
     expect(section(CROSSCHECK).getByText("Fill 2½ gal once.")).toBeInTheDocument();
   });
@@ -178,7 +178,7 @@ describe("the pest mix sheet", () => {
     cleanup();
     show(cardWith({ pestSizing: undefined }));
     expect(section("Crosscheck").getByText("Home size not on file")).toBeInTheDocument();
-    expect(section("Skip today").getByText(/count is unavailable/)).toBeInTheDocument();
+    expect(section("Skip today").getByText("Skip Taurus: yearly count unavailable.")).toBeInTheDocument();
   });
 
   it("gives the inside ant mix only as a spot treatment", () => {
@@ -194,7 +194,7 @@ describe("the pest mix sheet", () => {
     const tick = { name: "Tick Treatment", serviceKey: "tick", procedure: { mixRates: rowsOf(4) } };
     show(cardWith({ addons: [tick] }));
     expect(section("Added services").getByText(/4 fl oz in 4 gal/)).toBeInTheDocument();
-    expect(amount(CROSSCHECK, "Crosscheck Plus")).toBe("1.05 fl oz");
+    expect(amount(CROSSCHECK, "Crosscheck Plus")).toBe("1.09 fl oz");
   });
 
   it("shows a tank product's warning beside its amount", () => {
@@ -228,10 +228,12 @@ describe("the pest mix sheet", () => {
     for (const feet of [150, 200, 220, 300, 400]) {
       const tanks = pestTanks(feet);
       const recorded = pestTankPatches(rows, feet);
-      const told = (row, gallons) => Number(fillAmounts(row, gallons)[0].replace(/ (tsp|fl oz)$/, "").replace(/([½¼¾⅛⅜⅝⅞])$/, (mark) => `.${{ "½": 5, "¼": 25, "¾": 75, "⅛": 125, "⅜": 375, "⅝": 625, "⅞": 875 }[mark]}`)) / (/tsp$/.test(fillAmounts(row, gallons)[0]) ? 6 : 1);
-      expect(Math.abs(Number(recorded.t.totalAmount) - told(taurus, tanks.taurusGal))).toBeLessThan(0.0006); // saved to 3 decimals
-      expect(Math.abs(Number(recorded.c.totalAmount) - told(crosscheck, tanks.crosscheckGal))).toBeLessThan(0.0006); // saved to 3 decimals
-      expect(Math.abs(Number(recorded.s.totalAmount) - told(surfactant, tanks.crosscheckGal))).toBeLessThan(0.0006); // saved to 3 decimals
+      // Said to the hundredth, saved to three decimals.
+      const gap = (id, row, gallons) => Math.abs(Number(recorded[id].totalAmount) - parseFloat(fillAmounts(row, gallons)[0]));
+      expect(fillAmounts(taurus, tanks.taurusGal)[0]).toMatch(/ fl oz$/);
+      expect(gap("t", taurus, tanks.taurusGal)).toBeLessThanOrEqual(0.0051);
+      expect(gap("c", crosscheck, tanks.crosscheckGal)).toBeLessThanOrEqual(0.0051);
+      expect(gap("s", surfactant, tanks.crosscheckGal)).toBeLessThanOrEqual(0.0051);
     }
   });
 
@@ -241,7 +243,7 @@ describe("the pest mix sheet", () => {
     expect(asked()).toMatchObject({
       sized_from: "Home 2,350 sq ft · 220 ft around",
       steps: [
-        { tank: "Taurus", rinse_or_switch_tanks_first: false, gallons: 0.5, fills_gal: [0.5], mix: [{ product: "Taurus SC", amount_each_fill: ["1⅛ tsp"] }] },
+        { tank: "Taurus", rinse_or_switch_tanks_first: false, gallons: 0.5, fills_gal: [0.5], mix: [{ product: "Taurus SC", amount_each_fill: ["0.2 fl oz"] }] },
         { tank: "Crosscheck", rinse_or_switch_tanks_first: true, gallons: 1.75, mix: [{ product: "LESCO Crosscheck Plus" }, {}] },
       ],
     });

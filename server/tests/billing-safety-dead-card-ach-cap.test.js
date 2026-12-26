@@ -578,7 +578,8 @@ describe('billing-cron dead-card stop with 6-day grace (#13)', () => {
     mockChargeableMethodError = new Error('db connection dropped');
     mockFailedPayments = [failedMonthlyRow({ payment_method_id: 'pm-bank-1', payment_method_type: 'us_bank_account', retry_count: MAX_ACH_RETRY_RUNGS })];
 
-    await BillingCron.processPaymentRetries();
+    // The run then says that a payment was not tried, so a lasting fault reaches the failing-jobs alert.
+    await expect(BillingCron.processPaymentRetries()).rejects.toThrow('not tried because of an error: 1');
 
     expect(StripeService.charge).not.toHaveBeenCalled();
     expect(mockPaymentUpdates).toHaveLength(0);

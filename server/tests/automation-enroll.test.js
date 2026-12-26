@@ -300,16 +300,16 @@ describe('enrollReviewThankYou', () => {
     const result = await enrollReviewThankYou({ customerId: 'cust-1', locationId: 'parrish', starRating: 5, reviewCreatedAt: recent() });
 
     expect(result).toEqual({ enrolled: true, reason: 'enrolled' });
-    expect(enrollCustomer).toHaveBeenCalledWith(expect.objectContaining({ templateKey: 'review_thank_you_parrish' }));
+    expect(enrollCustomer).toHaveBeenCalledWith(expect.objectContaining({ templateKey: 'review_thank_you', context: { town: 'Parrish' } }));
     expect(enrollmentWhereInArgs[0][1]).toEqual(expect.arrayContaining([
-      'review_thank_you_lwr', 'review_thank_you_parrish', 'review_thank_you_sarasota', 'review_thank_you_venice',
+      'review_thank_you', 'review_thank_you_lwr', 'review_thank_you_parrish', 'review_thank_you_sarasota', 'review_thank_you_venice',
     ]));
   });
 
   test('bradenton GBP routes to the LWR-keyed sequence', async () => {
     await enrollReviewThankYou({ customerId: 'cust-1', locationId: 'bradenton', starRating: 4, reviewCreatedAt: recent() });
 
-    expect(enrollCustomer).toHaveBeenCalledWith(expect.objectContaining({ templateKey: 'review_thank_you_lwr' }));
+    expect(enrollCustomer).toHaveBeenCalledWith(expect.objectContaining({ templateKey: 'review_thank_you', context: { town: 'Lakewood Ranch' } }));
   });
 
   test('gate off → gate_off, nothing queried', async () => {

@@ -1254,7 +1254,7 @@ async function computeCurrentPlacement(service, prefs, ctx) {
   const geo = resolveGeo(service);
   const dateStr = toDateStr(service.scheduled_date);
   const techId = service.technician_id || null;
-  const category = prefs.service_category;
+  const category = capabilityNeeds(prefs);
 
   let neighbors = [];
   // Gate on: sharedModelCurrentPlacement reads the day itself and replaces
@@ -1471,6 +1471,9 @@ const HARD_FILTERS = [
   ['other_tech', (slot, h) => h.ctx.keepTech === true && !!h.service.technician_id && String(slotTechId(slot)) !== String(h.service.technician_id)],
   ['other_territory', (slot, h) => !!h.territoryTechId && !isTerritoryHolder(slotTechId(slot), h)],
 ];
+
+// What ctx.capabilityFor is asked: the visit's category, with its clearance (WDO, Arborjet) when it needs one.
+const capabilityNeeds = (prefs) => prefs.capability_categories || prefs.service_category;
 
 // One find-time slot through the auto-dispatch HARD filters, as a candidate;
 // null (and a tally in `drops`) when a filter drops it. Also the filter every
@@ -1918,7 +1921,7 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
     return { current, candidates: [], drops: null, feasible: 0, search: { date_from: dateFrom, date_to: dateTo, open_starts_by_date: {} }, ...mowingField(mowing) };
   }
   const duration = service.estimated_duration_minutes || DEFAULT_DURATION;
-  const category = prefs.service_category;
+  const category = capabilityNeeds(prefs);
 
   const siblingDates = await seriesDatesInWindow(service, ctx, dateFrom, dateTo);
 

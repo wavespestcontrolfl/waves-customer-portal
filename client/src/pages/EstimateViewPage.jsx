@@ -72,6 +72,7 @@ import { FIRST_INVOICE_AT_CONFIRM_COPY, captureTimingProps, resolvePaymentTiming
 import CustomerReviews from '../components/estimate/CustomerReviews';
 import AppShowcaseCard, { AppStoreBadge, GooglePlayBadge, StoreBadge, APP_STORE_URL, PLAY_STORE_URL } from '../components/estimate/AppShowcaseCard';
 import { isNativeApp } from '../native/platform';
+import { isAdminLogin } from '../lib/adminAuth';
 import { WAVES_FL_LICENSE_LINE, WAVES_OWNERSHIP_LINE, WAVES_PRODUCTS_SAFETY_URL } from '../constants/business';
 import useIsMobile from '../hooks/useIsMobile';
 import DocumentActionBar from '../components/DocumentActionBar';
@@ -4934,7 +4935,8 @@ export function DraftPreviewBanner({ draft = true, estimateId = null }) {
       <div style={{ fontSize: 14, color: COLORS.navy, marginTop: 4 }}>
         This shows the saved customer estimate. Booking, payment, and requests are disabled in preview.
       </div>
-      {estimateId && <nav aria-label="Edit saved estimate" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 8 }}>
+      {/* The links open the office's estimate screen, which a technician does not have. */}
+      {estimateId && isAdminLogin() && <nav aria-label="Edit saved estimate" style={{ display: 'flex', flexWrap: 'wrap', gap: 12, marginTop: 8 }}>
         {Object.entries({ customer: 'Customer & property', services: 'Services', pricing: 'Pricing & terms', review: 'Review & send' }).map(([key, label]) =>
           <a key={key} href={`/admin/pipeline?tab=new&editEstimateId=${encodeURIComponent(estimateId)}#estimate-${key}`} style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, fontSize: 14, color: COLORS.navy }}>Edit {label.toLowerCase()}</a>)}
       </nav>}
@@ -5368,7 +5370,7 @@ const ONE_TIME_SPECIALTY_GUIDE_MAP = {
   rodent: 'rodent', rodent_exclusion: 'rodent', exclusion: 'rodent', exclusion_v2: 'rodent',
   rodent_trapping: 'rodent', trap_only: 'rodent', trap_only_retainer: 'rodent',
   rodent_sanitation: 'rodent', rodent_inspection: 'rodent',
-  rodent_dead_animal_removal: 'rodent', rodent_bait_setup: 'rodent', rodent_bait: 'rodent', rodent_monitoring: 'rodent',
+  rodent_dead_animal_removal: 'rodent', rodent_dead_animal_sanitation: 'rodent', rodent_bait_setup: 'rodent', rodent_bait: 'rodent', rodent_monitoring: 'rodent',
   rodent_guarantee: 'rodent', rodent_guarantee_combo: 'rodent',
   rodent_plugging: 'rodent', rodent_wire_mesh: 'rodent', rodent_bird_box: 'rodent',
   german_roach: 'german_roach', roach_cleanout: 'german_roach', german_cockroach: 'german_roach',
@@ -11040,7 +11042,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
         {/* aiPanelBlock below renders the Ask bar on this branch (regulated
             certificate surfaces excepted), so the action follows that. */}
-        {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={!isRegulatedCertificateSurface} /> : null}<CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} />
+        {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={!isRegulatedCertificateSurface} /> : null}<CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} hidePhotos={walkthroughState.generalItems.length > 0} />
         {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
         {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
         <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
@@ -11636,7 +11638,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       {(ctaPhase === 'review' || (ctaPhase === 'submitting' && inlineCardIntent)) && reservation ? (
         reviewContent
       ) : (
-        <><CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} />
+        <><CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} hidePhotos={walkthroughState.renderedCount > 0} />
           {/* One-time mode toggle — only rendered when admin opted this
               estimate into the one-time option AND there's a non-zero
               one-time price to offer. Default mode is 'recurring' so

@@ -23,4 +23,19 @@ function treeShrubFieldGuide(visit) {
   };
 }
 
-module.exports = { treeShrubFieldGuide };
+/** The palm table as a guide of its own, in the shape of the staff articles beside it: each palm with its facts under it. */
+function palmTypesGuide() {
+  const { title, intro, planNote, countNote, feedingNote, columns, rows, selfCleaningNote, otherHosts, sources } = reference.palmTypes;
+  const list = (lines) => lines.map((line) => `- ${line}`);
+  const facts = (row) => ['lethalBronzing', 'nutrients', 'selfCleaning'].map((key) => `  - ${columns[key]}: ${row[key]}`);
+  const palms = rows.flatMap((row) => [`- **${row.name}**${row.scientific && ` (*${row.scientific}*)`}`, ...facts(row), `  - ${row.note}`]);
+  return {
+    id: 'palm-types', title, category: 'Tree & Shrub', summary: null, tags: ['tree_shrub'], updatedAt: null,
+    content: [
+      ...list([intro]), '', '## Palms', ...palms, '',
+      '## Notes', ...list([otherHosts, selfCleaningNote, planNote, countNote, feedingNote, ...sources.map(({ label, url }) => `[${label}](${url})`)]),
+    ].join('\n'),
+  };
+}
+
+module.exports = { treeShrubFieldGuide, palmTypesGuide };

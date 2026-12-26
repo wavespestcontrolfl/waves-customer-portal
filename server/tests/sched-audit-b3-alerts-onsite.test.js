@@ -1,12 +1,12 @@
 /**
  * Schedule & Dispatch audit — Batch 3 alerts, stuck on_site & board backend fixes.
  * Covers:
- *   - P0-8:  DECISION_ONLY_ALERT_TYPES protects visit_not_closed_out, follow_up_needed,
- *            and tech_out_overflow from resolveAlertAsDispatcher and resolveAllOpenAlerts.
+ *   - P0-8:  DECISION_ONLY_ALERT_TYPES protects visit_not_closed_out from
+ *            resolveAlertAsDispatcher; a follow-up to book may still be resolved.
  *   - P1-16: MissedAppointment.logSkip accepts yesterday's stuck en_route/on_site candidate
  *            while still rejecting a pending/confirmed candidate that moved to on_site mid-run;
  *            tech-open-visit-nudge carryover query includes stuck past en_route/on_site visits.
- *   - P1-18/P2: dispatch-alerts createAlert & resolveAllOpenAlerts defer emits on
+ *   - P1-18/P2: dispatch-alerts createAlert defers its emit on
  *            commitPromiseOf(trx) (savepoint-safe); tech-late-detector &
  *            unassigned-overdue-detector exclude rescheduled, slot holds, terminal track_state,
  *            and test customers, and unassigned-overdue normalizes scheduled_date + caps delay;
@@ -17,14 +17,12 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 
 describe('P0-8 & P2: dispatch-alerts decision-only protection and savepoint-safe post-commit emits', () => {
-  test('BULK_CLEAR_PROTECTED_ALERT_TYPES protects all 3 decision cards from bulk Clear while follow_up_needed retains single-card Resolve', async () => {
+  test('visit_not_closed_out needs its own decision while follow_up_needed keeps the single-card Resolve', async () => {
     await jest.isolateModulesAsync(async () => {
       const targetRows = new Map([
         ['a-nco', { id: 'a-nco', type: 'visit_not_closed_out', resolved_at: null }],
         ['a-fu', { id: 'a-fu', type: 'follow_up_needed', resolved_at: null }],
-        ['a-to', { id: 'a-to', type: 'tech_out_overflow', resolved_at: null }],
       ]);
-      const whereNotInCalls = [];
       const makeChain = (id) => ({
         where: jest.fn(({ id: qid }) => ({
           first: jest.fn().mockResolvedValue(targetRows.get(qid) || null),
@@ -33,13 +31,6 @@ describe('P0-8 & P2: dispatch-alerts decision-only protection and savepoint-safe
           returning: jest.fn().mockResolvedValue(targetRows.get(qid) ? [{ ...targetRows.get(qid), resolved_at: new Date(), resolved_by: 'admin-1' }] : []),
         })),
         whereNull: jest.fn().mockReturnThis(),
-        whereNotIn: jest.fn((col, vals) => {
-          whereNotInCalls.push([col, vals]);
-          return {
-            update: jest.fn().mockReturnThis(),
-            returning: jest.fn().mockResolvedValue([]),
-          };
-        }),
         whereIn: jest.fn().mockReturnThis(),
         update: jest.fn().mockResolvedValue(0),
       });
@@ -51,22 +42,10 @@ describe('P0-8 & P2: dispatch-alerts decision-only protection and savepoint-safe
       jest.doMock('../sockets', () => ({ getIo: jest.fn(() => null) }));
       jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-      const {
-        DECISION_ONLY_ALERT_TYPES,
-        BULK_CLEAR_PROTECTED_ALERT_TYPES,
-        resolveAlertAsDispatcher,
-        resolveAllOpenAlerts,
-      } = require('../services/dispatch-alerts');
+      const { DECISION_ONLY_ALERT_TYPES, resolveAlertAsDispatcher } = require('../services/dispatch-alerts');
 
-      // Bulk Clear protects all three decision cards (P0-8).
-      expect(BULK_CLEAR_PROTECTED_ALERT_TYPES).toEqual(
-        expect.arrayContaining(['visit_not_closed_out', 'follow_up_needed', 'tech_out_overflow']),
-      );
-      await resolveAllOpenAlerts({ resolvedBy: 'admin-1' });
-      expect(whereNotInCalls[0]).toEqual(['type', BULK_CLEAR_PROTECTED_ALERT_TYPES]);
-
-      // Single-card Resolve still requires dedicated buttons for visit_not_closed_out,
-      // while allowing explicit office dismissal of follow_up_needed and tech_out_overflow.
+      // Single-card Resolve requires dedicated buttons for visit_not_closed_out,
+      // while allowing explicit office dismissal of follow_up_needed.
       expect(DECISION_ONLY_ALERT_TYPES).toEqual(['visit_not_closed_out']);
       expect(await resolveAlertAsDispatcher({ id: 'a-nco', resolvedBy: 'admin-1' }))
         .toEqual({ outcome: 'decision_required' });
@@ -75,7 +54,7 @@ describe('P0-8 & P2: dispatch-alerts decision-only protection and savepoint-safe
     });
   });
 
-  test('createAlert and resolveAllOpenAlerts wait on commitPromiseOf(trx) instead of raw trx.executionPromise', async () => {
+  test('createAlert waits on commitPromiseOf(trx) instead of raw trx.executionPromise', async () => {
     await jest.isolateModulesAsync(async () => {
       const emit = jest.fn();
       jest.doMock('../sockets', () => ({ getIo: jest.fn(() => ({ to: jest.fn(() => ({ emit })) })) }));
@@ -92,7 +71,6 @@ describe('P0-8 & P2: dispatch-alerts decision-only protection and savepoint-safe
           return {
             insert: jest.fn().mockReturnThis(),
             whereNull: jest.fn().mockReturnThis(),
-            whereNotIn: jest.fn().mockReturnThis(),
             update: jest.fn().mockReturnThis(),
             returning: jest.fn().mockResolvedValue([insertedRow]),
           };
@@ -104,9 +82,8 @@ describe('P0-8 & P2: dispatch-alerts decision-only protection and savepoint-safe
       fakeTrx.executionPromise = savepointPromise;
       fakeTrx.parentTransaction = { executionPromise: outerPromise };
 
-      const { createAlert, resolveAllOpenAlerts } = require('../services/dispatch-alerts');
+      const { createAlert } = require('../services/dispatch-alerts');
       await createAlert({ type: 'tech_late', severity: 'warn', techId: 't1', jobId: 'j1', trx: fakeTrx });
-      await resolveAllOpenAlerts({ resolvedBy: 'admin-1', trx: fakeTrx });
 
       // Savepoint releases, outer transaction has NOT committed yet -> zero emits!
       resolveSavepoint();
@@ -128,7 +105,6 @@ describe('P0-8 & P2: dispatch-alerts decision-only protection and savepoint-safe
       fakeTrx.executionPromise = innerFailPromise;
       fakeTrx.parentTransaction = { executionPromise: outerOkPromise };
       await createAlert({ type: 'tech_late', severity: 'warn', techId: 't1', jobId: 'j2', trx: fakeTrx });
-      await resolveAllOpenAlerts({ resolvedBy: 'admin-1', trx: fakeTrx });
       rejectInner(new Error('savepoint rollback'));
       resolveOuterOk();
       await new Promise((r) => setImmediate(r));

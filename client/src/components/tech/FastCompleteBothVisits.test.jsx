@@ -11,6 +11,7 @@ vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" a
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
 vi.mock('../../pages/admin/SchedulePage', () => ({ StationMarkingStep: () => null }));
 
+import { sprayBothTanks } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 import { getFastCompletionAttempt } from '../../lib/completion-resume-store';
 
@@ -98,6 +99,7 @@ const press = async (name) => {
 async function toReport(request, props = {}) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} {...props} />);
   await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 5000 });
+  sprayBothTanks();
 }
 async function generate() {
   fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
@@ -350,7 +352,7 @@ describe('pest and bait stations on one sheet', () => {
     await generate();
     await screen.findByRole('region', { name: 'Bait used' }, { timeout: 5000 });
     setBaitAmount();
-    await press('Write again');
+    await press('Rewrite');
     await waitFor(() => expect(request.mock.calls.filter(([path]) => path.endsWith('/generate-report'))).toHaveLength(2), { timeout: 5000 });
     await screen.findByText('Report the customer will see', {}, { timeout: 5000 });
     await waitFor(() => expect(button('Send and finish both').disabled).toBe(false), { timeout: 5000 });
@@ -392,7 +394,6 @@ describe('pest and bait stations on one sheet', () => {
     setBaitAmount();
     await press('Back');
     fireEvent.click(screen.getByRole('button', { name: /^Taurus SC/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Didn’t use' }));
     await waitFor(() => expect(screen.getByText('Select at least one product.')).toBeTruthy());
   });
 });

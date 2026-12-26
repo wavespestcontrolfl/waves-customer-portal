@@ -32,8 +32,7 @@
 //
 // Single source of truth for BOTH completion surfaces (codex P1 on
 // #3611): the full CompletionPanel (admin dispatch) seeds complete
-// product rows with the totals; ServiceRecapModal (the tech portal's
-// primary pest completion, also the admin quick lane) pre-selects the
+// product rows with the totals; the pest recap pre-selects the
 // same three products — its payload records rates only, so the totals
 // live on the full form. Everything stays editable/deselectable on both.
 
@@ -43,7 +42,7 @@
 // broad /surfactant/ fallback could silently auto-record the LESCO lawn
 // surfactant as the applied chemical at the pest total).
 export const PEST_DEFAULT_MIX = [
-  { key: "taurus", pattern: /^taurus\s*sc\b/i, totalAmount: 0.292 },
+  { key: "taurus", pattern: /^taurus\s*sc\b/i, totalAmount: 0.3 },
   { key: "crosscheck", pattern: /^lesco\s*cross-?check\s*plus\b/i, totalAmount: 1.25 },
   { key: "surfactant", pattern: /^lesco\s*90\s*\/?\s*10\s*non-?ionic\s+surfactant$/i, totalAmount: 0.125 },
 ];

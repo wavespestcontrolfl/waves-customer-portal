@@ -1,12 +1,5 @@
 /* Scoped compact Inventory layout — semantic Waves Admin V2 theme tokens only. */
-.inv-compact .inv-header { margin-bottom: 8px; }
-.inv-compact .inv-header-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 4px; }
-.inv-compact .inv-header-title { margin: 0; color: var(--waves-navy); font-size: 20px; font-weight: 600; line-height: 1.25; }
-.inv-compact .inv-add-btn { flex-shrink: 0; min-height: 44px; padding-inline: 12px; gap: 6px; font-size: 14px; }
-.inv-compact .inv-section-strip { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; border-bottom: 1px solid var(--border-default); scroll-snap-type: x proximity; }
-.inv-compact .inv-section-btn { appearance: none; flex: 0 0 auto; display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--text-secondary); font-size: 14px; font-weight: 500; white-space: nowrap; scroll-snap-align: start; cursor: pointer; }
-.inv-compact .inv-section-btn:hover { color: var(--waves-navy); }
-.inv-compact .inv-section-btn-active { color: var(--waves-ocean); border-bottom-color: var(--waves-ocean); font-weight: 600; }
+
 
 
 .inv-compact .inv-search-sticky { position: sticky; top: 0; z-index: 15; padding-top: 4px; margin-bottom: 8px; background: var(--surface-page); }
@@ -21,9 +14,9 @@
 .inv-compact .inv-tab-active { color: var(--waves-ocean); border-bottom-color: var(--waves-ocean); font-weight: 600; }
 
 .inv-compact :is(.inv-product-row, .inv-expanded-row) :is(button, input, select) { scroll-margin-top: 108px; }
-.inv-compact .inv-row-toggle { appearance: none; display: inline-flex; align-items: center; width: 100%; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--text-primary); font-size: 14px; font-weight: 500; line-height: 1.35; text-align: left; cursor: pointer; }
+.inv-compact .inv-row-toggle { appearance: none; display: inline-flex; flex-direction: column; align-items: flex-start; justify-content: center; width: 100%; min-height: 44px; padding: 0; border: 0; background: transparent; color: var(--text-primary); font-size: 14px; font-weight: 500; line-height: 1.35; text-align: left; cursor: pointer; }
 .inv-compact .inv-row-toggle:hover { color: var(--waves-ocean); }
-.inv-compact .inv-row-name { overflow-wrap: anywhere; }
+.inv-compact .inv-row-meta { margin-top: 2px; font-size: 14px; font-weight: 400; line-height: 1.3; color: var(--text-secondary); }
 .inv-compact .inv-row-inactive { color: var(--text-secondary); font-weight: 500; }
 /* A list in a card keeps the card's rounded corners. */
 .inv-compact .ui-card:has(> .ui-records-table) { overflow: hidden; }
@@ -41,9 +34,6 @@
 .inv-compact .inv-stock-low { font-size: 14px; font-weight: 600; }
 
 @media (max-width: 767px) {
-  .inv-compact .inv-header-top { margin-bottom: 0; }
-  .inv-compact .inv-header-top:has(.inv-add-btn) { margin-bottom: 10px; }
-  .inv-compact .inv-add-btn { flex: 1 0 auto; width: 100%; padding: 8px; }
   .inv-compact .inv-search-sticky { top: -16px; } /* Remove only the gutter. Shell padding includes the 52px header and safe area. */
 }
 
@@ -52,7 +42,9 @@
   .inv-compact .inv-cell-actions button { padding-inline: 9px; }
   .inv-compact .inv-products-table .ui-table-heading { height: 44px; padding: 6px 10px; }
   .inv-compact .inv-products-table .ui-table-cell { padding: 8px 10px; vertical-align: middle; }
-  .inv-compact :is(.inv-row-meta, .inv-row-chevron) { display: none; }
+  .inv-compact :is(.inv-meta-warn, .inv-row-chevron) { display: none; }
+  /* Under the name only where the list has no column for it. */
+  .inv-compact .inv-product-row:has(.inv-cell-category) .inv-row-meta { display: none; }
 }
 
 /* Mobile & tablet continuous list (single DOM, zero horizontal panning) */
@@ -66,17 +58,15 @@
   .inv-compact .inv-product-row > .ui-table-cell { display: block; min-width: 0; padding: 0; border: 0; line-height: 1.35; overflow-wrap: anywhere; }
   .inv-compact .inv-product-row > .inv-cell-name { grid-area: name; }
   .inv-compact .inv-product-row > .inv-cell-stock { grid-area: stock; text-align: right; justify-self: end; }
-  .inv-compact .inv-row-toggle { flex-direction: column; align-items: flex-start; justify-content: center; }
   .inv-compact .inv-row-name { font-size: 16px; font-weight: 600; line-height: 1.25; }
-  .inv-compact .inv-row-meta { display: block; margin-top: 2px; font-size: 14px; font-weight: 400; line-height: 1.3; color: var(--text-secondary); overflow-wrap: anywhere; }
   .inv-compact .inv-meta-warn { color: var(--waves-tint-warn-ink); font-weight: 500; }
   .inv-compact .inv-stock-values { flex-direction: column; align-items: flex-end; gap: 1px; line-height: 1.25; }
   .inv-compact .inv-stock-qty { font-size: 16px; font-weight: 700; }
   .inv-compact .inv-row-chevron { color: var(--text-tertiary); flex-shrink: 0; transition: transform 120ms ease; }
   .inv-compact [data-expanded="true"] .inv-row-chevron { transform: rotate(90deg); }
-  .inv-compact .inv-product-row:not([data-expanded="true"]) > :is(.inv-cell-category, .inv-cell-size, .inv-cell-ingredient, .inv-cell-moa, .inv-cell-price, .inv-cell-unit-cost, .inv-cell-vendor, .inv-cell-status, .inv-cell-actions) { display: none; }
+  .inv-compact .inv-product-row:not([data-expanded="true"]) > :is(.inv-cell-category, .inv-cell-ingredient, .inv-cell-moa, .inv-cell-price, .inv-cell-unit-cost, .inv-cell-vendor, .inv-cell-status, .inv-cell-actions) { display: none; }
   .inv-compact .inv-product-row[data-expanded="true"] { align-items: start; }
-  .inv-compact .inv-product-row[data-expanded="true"] > :is(.inv-cell-category, .inv-cell-size) { display: none; }
+  .inv-compact .inv-product-row[data-expanded="true"] > .inv-cell-category { display: none; }
   .inv-compact .inv-product-row[data-expanded="true"] > :is(.inv-cell-ingredient, .inv-cell-moa, .inv-cell-price, .inv-cell-unit-cost, .inv-cell-vendor, .inv-cell-status) { grid-column: 1 / -1; display: grid; grid-template-columns: 118px minmax(0, 1fr); column-gap: 10px; padding-top: 6px; margin-top: 4px; border-top: 1px solid var(--border-subtle); text-align: left; justify-self: stretch; }
   .inv-compact .inv-product-row[data-expanded="true"] > :is(.inv-cell-ingredient, .inv-cell-moa, .inv-cell-price, .inv-cell-unit-cost, .inv-cell-vendor, .inv-cell-status)::before { content: attr(data-label); color: var(--text-secondary); font-weight: 500; }
   .inv-compact .inv-product-row > .inv-cell-status > * { justify-self: start; }

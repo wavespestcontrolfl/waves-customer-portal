@@ -182,6 +182,10 @@ export const FIELD_DOCUMENT = {
   warm: '#FAF8F3',
   paper: '#FFFFFF',
   canvas: '#E5EAF0',
+  // Printed page behind the white card, and the heading band on it: the same
+  // values as PDF_COLORS canvas/band in server/services/pdf/pdf-tokens.js.
+  printCanvas: '#EDF4FA',
+  printBand: '#E6F2FA',
   screen: {
     prose: 16,
     meta: 14,

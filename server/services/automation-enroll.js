@@ -25,6 +25,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
+const { WAVES_LOCATIONS } = require('../config/locations');
 
 // Template enabled + first enabled step has content. Mirrors the
 // appointment tagger's isTreatmentSequenceSendable. Fails CLOSED.
@@ -68,6 +69,8 @@ async function enrollSequenceFromEvent({
   // would suppress the fallback while delivery stays broken. Callers WITHOUT
   // a fallback (review thank-you) keep the default retry-by-reactivation.
   retryFailedUnsent = true,
+  // Passed to enrollCustomer as is (the review thank-you's town).
+  context,
   source = 'event',
 } = {}) {
   try {
@@ -75,9 +78,7 @@ async function enrollSequenceFromEvent({
 
     if (!(await isSequenceSendable(templateKey))) return { enrolled: false, reason: 'not_sendable' };
 
-    const dedupeKeys = Array.isArray(dedupeAcross) && dedupeAcross.length
-      ? Array.from(new Set([templateKey, ...dedupeAcross]))
-      : [templateKey];
+    const dedupeKeys = [...new Set([templateKey, ...(dedupeAcross || [])])];
     const priorQuery = db('automation_enrollments')
       .whereIn('template_key', dedupeKeys)
       .where({ customer_id: customerId })
@@ -155,6 +156,7 @@ async function enrollSequenceFromEvent({
         first_name: firstName,
         last_name: lastName,
       },
+      context,
     });
     if (result?.enrolled) {
       logger.info(`[automation-enroll] ${source}: enrolled customer ${customerId} in ${templateKey}`);
@@ -175,16 +177,13 @@ async function enrollSequenceFromEvent({
 // office's manual match flow (review-incentives). Gate + 4-5-star bar +
 // location mapping live here so no attribution path can drift.
 
-// Sequence per GBP location (Automations tab). The 'bradenton' location id is
-// the Lakewood Ranch-branded GBP — its sequence key stays 'lwr' for the same
-// segment-continuity reason as the Beehiiv-era tag (see the WAVES_LOCATIONS
-// header comment in config/locations.js).
-const REVIEW_THANKYOU_BY_LOCATION = Object.freeze({
-  bradenton: 'review_thank_you_lwr',
-  parrish: 'review_thank_you_parrish',
-  sarasota: 'review_thank_you_sarasota',
-  venice: 'review_thank_you_venice',
-});
+// One sequence for every location; the email names the location's town (owner
+// 2026-12-26). The four per-town sequences it replaced still count as a
+// thank-you already sent.
+const REVIEW_THANKYOU_KEY = 'review_thank_you';
+const FORMER_REVIEW_THANKYOU_KEYS = Object.freeze([
+  'review_thank_you_lwr', 'review_thank_you_parrish', 'review_thank_you_sarasota', 'review_thank_you_venice',
+]);
 
 // "We saw your Google review" reads wrong weeks later: a review matched to its
 // customer long after it posted (a late name match, a manual match from the
@@ -194,8 +193,8 @@ const REVIEW_THANKYOU_MAX_AGE_DAYS = 14;
 async function enrollReviewThankYou({ customerId, locationId, starRating, reviewCreatedAt, source = 'google_review' } = {}) {
   const { isEnabled } = require('../config/feature-gates');
   if (!isEnabled('reviewThankYouEnroll')) return { enrolled: false, reason: 'gate_off' };
-  const templateKey = REVIEW_THANKYOU_BY_LOCATION[locationId] || null;
-  if (!templateKey) return { enrolled: false, reason: 'no_template' };
+  const location = WAVES_LOCATIONS.find((l) => l.id === locationId);
+  if (!location) return { enrolled: false, reason: 'no_template' };
   // 4-5 stars only: an automated "thank you for your review" on a 1-3 star
   // review reads as tone-deaf.
   if (Number(starRating || 0) < 4) return { enrolled: false, reason: 'low_rating' };
@@ -206,11 +205,12 @@ async function enrollReviewThankYou({ customerId, locationId, starRating, review
     return { enrolled: false, reason: 'review_too_old' };
   }
   return enrollSequenceFromEvent({
-    templateKey,
+    templateKey: REVIEW_THANKYOU_KEY,
     customerId,
     dedupe: 'ever',
     // One thank-you per customer across ALL locations.
-    dedupeAcross: Object.values(REVIEW_THANKYOU_BY_LOCATION),
+    dedupeAcross: FORMER_REVIEW_THANKYOU_KEYS,
+    context: { town: location.name },
     source,
   });
 }
@@ -219,5 +219,5 @@ module.exports = {
   enrollSequenceFromEvent,
   isSequenceSendable,
   enrollReviewThankYou,
-  REVIEW_THANKYOU_BY_LOCATION,
+  REVIEW_THANKYOU_KEY,
 };

@@ -50,11 +50,11 @@ it('names the card opener from its visible details and the expanded state', asyn
  expect(opener).toHaveAccessibleName(/Expand/);
  expect(opener).toHaveAttribute('aria-expanded', 'false');
 });
-it('keeps the alert tone on lost equipment and neutral on the rest', async () => {
+it('shows a status only when equipment is not active, in the alert tone when lost', async () => {
  render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
  await screen.findByText('Missing blower');
- expect(screen.getByText('lost').className).toContain('text-alert-fg');
- expect(screen.getByText('active').className).not.toContain('text-alert-fg');
+ expect(screen.getByText('Lost', { selector: '.ui-tag' }).className).toContain('text-alert-fg');
+ expect(screen.queryByText('Active', { selector: '.ui-tag' })).not.toBeInTheDocument();
 });
 it('keeps date and amount cells on one line in the detail tables', async () => {
  await expandCard();

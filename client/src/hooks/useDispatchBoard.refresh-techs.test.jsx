@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useDispatchBoard, TECH_ABSENCE_EVENT, UNKNOWN_TECH_REFETCH_MS } from './useDispatchBoard';
+import { useDispatchBoard, TECH_ABSENCE_EVENT, TECH_OUT_ALERTS_EVENT, UNKNOWN_TECH_REFETCH_MS } from './useDispatchBoard';
 
 // Handlers the hook registers, by event name, so a test can fire a
 // broadcast at the hook exactly as socket.io would.
@@ -126,6 +126,30 @@ describe('dispatch:tech_absence broadcast (pre-push auditor P1 on PR #4678)', ()
     await waitFor(() => expect(result.current.loading).toBe(false));
     unmount();
     expect(socketHandlers['dispatch:tech_absence']).toBeUndefined();
+  });
+});
+
+// An open technician pop-up counts the stops that wait because its technician is out.
+describe('dispatch:alert and dispatch:alert_resolved broadcasts', () => {
+  it('tells an open technician pop-up about a waiting stop and about any settled alert, and reads nothing itself', async () => {
+    const heard = [];
+    const listen = (event) => heard.push(event.detail);
+    window.addEventListener(TECH_OUT_ALERTS_EVENT, listen);
+    fetch.mockResolvedValueOnce({ ok: true, json: async () => initialBoard });
+    const { result, unmount } = renderHook(() => useDispatchBoard());
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    socketHandlers['dispatch:alert']({ id: 'a1', type: 'tech_late', tech_id: 'tech-1' });
+    expect(heard).toEqual([]);
+    socketHandlers['dispatch:alert']({ id: 'a2', type: 'tech_out_overflow', tech_id: 'tech-1' });
+    socketHandlers['dispatch:alert_resolved']({ id: 'a2', resolved_at: 't1', resolved_by: null });
+    expect(heard).toEqual([{ tech_id: 'tech-1' }, { tech_id: null }]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    unmount();
+    expect(socketHandlers['dispatch:alert']).toBeUndefined();
+    expect(socketHandlers['dispatch:alert_resolved']).toBeUndefined();
+    window.removeEventListener(TECH_OUT_ALERTS_EVENT, listen);
   });
 });
 

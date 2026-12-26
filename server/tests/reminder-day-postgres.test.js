@@ -127,11 +127,16 @@ postgres('one reminder for a customer\'s day', () => {
     });
     return row;
   }
-  // One pass of the scan at an ET clock time today. Only Date is faked.
-  async function scan(clock = '12:00', day = TODAY) {
-    jest.useFakeTimers({ now: parseETDateTime(`${day}T${clock}`), doNotFake: REAL_TIMERS });
-    const results = await Reminders.checkAndSendReminders();
-    jest.useRealTimers();
+  // Only Date is faked. `clock`: the time of the latest pass.
+  let clock = parseETDateTime(`${TODAY}T12:00`);
+  async function atClock(fn) {
+    jest.useFakeTimers({ now: clock, doNotFake: REAL_TIMERS });
+    try { return await fn(); } finally { jest.useRealTimers(); }
+  }
+  // One pass of the scan at an ET clock time today.
+  async function scan(time = '12:00', day = TODAY) {
+    clock = parseETDateTime(`${day}T${time}`);
+    const results = await atClock(() => Reminders.checkAndSendReminders());
     expect(results.errors).toBe(0);
     return results;
   }
@@ -142,7 +147,9 @@ postgres('one reminder for a customer\'s day', () => {
   const sentFlag = async (row, col = 'reminder_24h_sent') => (await mockPg('appointment_reminders').where({ scheduled_service_id: row.id }).first())[col];
   // The page opened from the day text about this visit (its link carries the signed key), or from any other link to it.
   const dayKeyOf = (row) => texts().filter((m) => m.appointmentId === row.id).map((m) => m.body.match(/\?day=([0-9a-f]+)/)?.[1]).filter(Boolean).pop();
-  const list = (row, key = dayKeyOf(row)) => dayVisitsField(row, key).then((f) => f.dayVisits);
+  // Read at the clock of the latest pass. At the real clock a run before 7:45 AM is over 24.25 hours from tomorrow's 8:00, and
+  // the page then shows only the day.
+  const list = (row, key = dayKeyOf(row)) => atClock(() => dayVisitsField(row, key)).then((f) => f.dayVisits);
 
   test('rental first, own home, family home: one standard text and one email, about the first stop; the page lists the day', async () => {
     const c = await makeCustomer(['own_home', RENTAL, 'family_home']);

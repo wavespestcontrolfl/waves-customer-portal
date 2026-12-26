@@ -1,28 +1,31 @@
+// admin-ui-standard: v1
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import { adminFetch } from "../../utils/admin-fetch";
+import useReadAgain from "../../hooks/useReadAgain";
 import useStaffDocumentsAvailable from "../../hooks/useStaffDocumentsAvailable";
-import OnboardingCard from "../../components/staffDocuments/OnboardingCard";
+import { InfoSheet } from "../../components/protocols/SheetRows";
+import { useOutstandingDocuments } from "../../components/staffDocuments/OnboardingCard";
 import ClockLine from "../../components/tech/ClockLine";
 import TechNoticeFeed from "../../components/tech/TechNoticeFeed";
-import TechTruckCheckCard from "../../components/tech/TechTruckCheckCard";
-import TimecardSignoffCard from "../../components/tech/TimecardSignoffCard";
-import UnfinishedVisits from "../../components/tech/UnfinishedVisits";
+import { TimecardForm, useSignoffWeek } from "../../components/tech/TimecardSignoffCard";
+import useUnfinishedVisits from "../../components/tech/UnfinishedVisits";
 import { useTechNavigationLock } from "../../components/tech/TechNavigationLock";
 import useTruckKit from "../../components/tech/useTruckKit";
+import { UiSurface, cn } from "../../components/ui";
+import ToDoRows from "./toDo/ToDoRows";
 import "../../components/tech/tech-field.css";
 
-const BASE = "/admin/today";
-
-// A failed read keeps a known line and never says "no line": see TechHomePage's fetchTechLine.
+// A failed read keeps a known line and never says "no line".
 function useTechLine() {
   const [line, setLine] = useState({ unknown: true });
+  const [round, failed] = useReadAgain();
   useEffect(() => {
     let live = true;
-    adminFetch("/tech/line").then((d) => { if (live) setLine(d?.line ? d : null); }).catch(() => {});
+    adminFetch("/tech/line").then((d) => { if (live) setLine(d?.line ? d : null); }).catch((err) => { if (live) failed(err); });
     return () => { live = false; };
-  }, []);
+  }, [round, failed]);
   return line;
 }
 
@@ -49,48 +52,65 @@ export function AlertCards({ onVisitMoved }) {
   const lock = useTechNavigationLock();
   if (!open) return null;
   return (
-    <div ref={top} className="tech-field tf-page tf-landing-notices">
+    <div ref={top} className="tech-field tf-page tf-landing-notices pb-3 empty:pb-0">
       <TechNoticeFeed techLine={techLine} onReplySending={lock?.setNavigationBusy} navigationBusy={Boolean(lock?.navigationBusy)} onVisitMoved={onVisitMoved} />
     </div>
   );
 }
 
-// One line for what can wait and for unfinished visits, so the route shows under it (owner 2026-12-23). What needs the
-// technician now, such as a customer's text, shows above it (TechNoticeFeed NoticeStack).
-function NoticeLine({ total, open, onToggle }) {
+// One line for everything that waits, so the route shows under it (owner 2026-12-23).
+function ToDoLine({ total, open, onToggle }) {
   if (!total) return null;
   return (
-    <button type="button" className="tf-notice-line" aria-expanded={open} onClick={onToggle}>
-      <span>Later <span className="u-nums">{total}</span></span>
-      <ChevronDown aria-hidden="true" />
+    <button type="button" aria-expanded={open} onClick={onToggle}
+      className="box-border flex min-h-12 w-full items-center justify-between gap-3 border-0 border-t border-solid border-hairline border-zinc-200 bg-transparent px-4 text-left text-16 font-medium text-zinc-900 u-focus-ring">
+      <span className="u-nums">{total} to do</span>
+      <ChevronRight size={18} aria-hidden="true" className={cn("shrink-0 text-ink-secondary", open && "rotate-90")} />
     </button>
   );
 }
 
-// A technician's time clock and what waits for them, above their route (owner 2026-12-23). Each card is absent until it has
-// something to say.
+// Everything of a technician that waits, besides their alerts.
+function useToDo(onToday) {
+  const visits = useUnfinishedVisits(onToday);
+  const documents = useOutstandingDocuments(useStaffDocumentsAvailable(true) === true);
+  const { week, load } = useSignoffWeek();
+  const truck = useTruckKit().data;
+  const toSign = week?.pending ? week : null;
+  const truckDue = Boolean(truck?.truck && truck.due);
+  return { rows: { visits, documents, week: toSign, truckDue }, total: visits.length + documents.length + (toSign ? 1 : 0) + (truckDue ? 1 : 0), reloadWeek: load };
+}
+
+// A technician's time clock and what waits for them, above their route (owner 2026-12-23). What needs them now, such as a customer's
+// text or "Leave now", always shows under it; other alerts wait with the rows.
 export default function FieldNotices({ onVisitMoved, today, onToday }) {
   const { user } = useOutletContext() || {};
   // A reply in flight holds the page, as on Today: leaving would lose whether it was sent.
   const lock = useTechNavigationLock();
   const busy = Boolean(lock?.navigationBusy);
   const holdLinks = (event) => { if (busy && event.target.closest("a")) { event.preventDefault(); event.stopPropagation(); } };
-  const truck = useTruckKit();
   // The clock follows this person's own stops, as on Today.
   const mine = today?.filter((visit) => String(visit.technicianId) === String(user?.id));
   const techLine = useTechLine();
-  const documentsAvailable = useStaffDocumentsAvailable(true);
   const [open, setOpen, top] = useOpenFromAlert();
   const [notices, setNotices] = useState({ total: 0 });
-  const [unfinished, setUnfinished] = useState(0);
+  const { rows, total, reloadWeek } = useToDo(onToday);
+  const [signing, setSigning] = useState(null);
+  const signed = () => { reloadWeek(); setSigning((now) => (now === signing ? null : now)); };
   return (
-    <div className="tech-field tf-page tf-landing-notices" ref={top} onClickCapture={holdLinks}>
-      <ClockLine services={mine} />
-      <TechNoticeFeed laterLine={<NoticeLine total={notices.total + unfinished} open={open} onToggle={() => setOpen(!open)} />} collapsed={!open} onCount={setNotices} techLine={techLine} onReplySending={lock?.setNavigationBusy} navigationBusy={busy} onVisitMoved={onVisitMoved} />
-      <UnfinishedVisits collapsed={!open} onCount={setUnfinished} onDay={onToday} busy={busy} />
-      <OnboardingCard available={documentsAvailable === true} base={BASE} />
-      <TechTruckCheckCard kit={truck.data} base={BASE} />
-      <TimecardSignoffCard techName={user?.name} />
+    <div ref={top} onClickCapture={holdLinks} className="space-y-3 pb-3">
+      <UiSurface density="comfortable" className="space-y-3">
+        <ClockLine services={mine}><ToDoLine total={total + notices.total} open={open} onToggle={() => setOpen(!open)} /></ClockLine>
+        {open && <ToDoRows {...rows} busy={busy} onSign={() => setSigning(rows.week)} />}
+      </UiSurface>
+      <div className="tech-field tf-page tf-landing-notices empty:hidden">
+        <TechNoticeFeed collapsed={!open} onCount={setNotices} techLine={techLine} onReplySending={lock?.setNavigationBusy} navigationBusy={busy} onVisitMoved={onVisitMoved} />
+      </div>
+      {signing && (
+        <InfoSheet title="Timecard" swipeToClose={false} onClose={() => setSigning(null)}>
+          <TimecardForm week={signing} onSigned={signed} />
+        </InfoSheet>
+      )}
     </div>
   );
 }

@@ -23,8 +23,9 @@ const CLOCK_SKEW_TOLERANCE_MS = 5 * 60 * 1000;
 const MAX_OFFLINE_QUOTE_NOTES = 20;
 
 export const OFFLINE_BLOCKED_MESSAGES = Object.freeze({
-  sms: 'Offline: customer texts require a live connection and cannot be sent offline.',
-  en_route: 'Offline: On my way alerts require a live connection and cannot be sent offline.',
+  sms: 'No signal. The text was not sent.',
+  en_route: 'En route was not sent.',
+  call: 'No signal. The call was not started.',
   quote_send: 'Offline: sending quotes requires a live connection. Save offline notes and price online.',
   charge: 'Offline: card charges and Tap to Pay require a live connection and cannot run offline.',
   invoice_send: 'Offline: sending invoices requires a live connection and cannot be sent offline.',
@@ -124,6 +125,7 @@ function sanitizePropertyAlert(alert) {
     neighborhoodEntryId: alert.neighborhoodEntryId || null,
     neighborhoodEntryCode: alert.neighborhoodEntryCode || null,
     reportedWrong: alert.reportedWrong === true,
+    ...(alert.failedHere === true ? { failedHere: true } : {}),
   };
 }
 
@@ -326,11 +328,14 @@ export function removeOfflineQuoteNote(staffId, noteId, storage = defaultStorage
   return next;
 }
 
+// "11:39 AM", or "Thu 8:12 PM" when that was another day.
 export function formatOfflineSnapshotTime(savedAt) {
   if (!savedAt) return '';
   try {
-    return new Date(savedAt).toLocaleTimeString('en-US', {
+    const at = new Date(savedAt);
+    return at.toLocaleString('en-US', {
       timeZone: 'America/New_York',
+      weekday: etDateString(at) === etDateString() ? undefined : 'short',
       hour: 'numeric',
       minute: '2-digit',
     });

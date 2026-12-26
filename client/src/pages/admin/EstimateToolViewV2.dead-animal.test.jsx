@@ -9,6 +9,7 @@ import { MemoryRouter } from "react-router-dom";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EstimateToolViewV2 from "./EstimateToolViewV2";
+import { etDateString } from "../../lib/timezone";
 
 vi.setConfig({ testTimeout: 30000 });
 vi.mock("../../components/admin/EstimateSendDialog", () => ({ useEstimateSend: () => vi.fn() }));
@@ -154,5 +155,31 @@ describe("what the calculate request carries", () => {
     const body = await generate();
     expect(body.selectedServices).toEqual(expect.arrayContaining(["RODENT_SANITATION", "RODENT_DEAD_ANIMAL"]));
     expect(JSON.stringify(body)).not.toMatch(/riding/i);
+  });
+
+  it("sends the light sanitation choice only when it is ticked, and the note says when not to use it", async () => {
+    renderNew();
+    fireEvent.click(await checkbox());
+    await lookUp();
+    fireEvent.change(screen.getByLabelText("Access (required)"), { target: { value: "attic" } });
+    expect(screen.getByTestId("dead-animal-note")).toHaveTextContent("Fixed price.");
+    expect((await generate()).options).not.toHaveProperty("deadAnimalSanitation");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Add light sanitation (up to 300 sq ft)" }));
+    expect(screen.getByTestId("dead-animal-note")).toHaveTextContent(/larger area, untick light sanitation and use Rodent Sanitation/);
+    expect((await generate()).options).toMatchObject({ deadAnimalAccess: "attic", deadAnimalSanitation: "light" });
+  });
+
+  it("sends today's date with the same-day fee ticked, and nothing once it is unticked", async () => {
+    renderNew();
+    fireEvent.click(await checkbox());
+    await lookUp();
+    fireEvent.change(screen.getByLabelText("Access (required)"), { target: { value: "reachable" } });
+    expect((await generate()).options).not.toHaveProperty("deadAnimalSameDayDate");
+    const box = screen.getByRole("checkbox", { name: "Same-day visit: add the $75 fee" });
+    fireEvent.click(box);
+    expect(screen.getByTestId("dead-animal-same-day-note")).toHaveTextContent(/Only bookable for today/);
+    expect((await generate()).options.deadAnimalSameDayDate).toBe(etDateString());
+    fireEvent.click(box);
+    expect((await generate()).options).not.toHaveProperty("deadAnimalSameDayDate");
   });
 });

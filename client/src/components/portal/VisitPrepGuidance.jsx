@@ -1,5 +1,4 @@
-import { COLORS as B, CUSTOMER_SECTION_LABEL, FONTS } from '../../theme-brand';
-import Icon from '../Icon';
+import { COLORS as B, FONTS } from '../../theme-brand';
 
 export const VISIT_PREP_HEADING = 'Before & after your visit';
 
@@ -128,7 +127,7 @@ export function visitPrepItems({ serviceType, serviceFamily = null, isCommercial
   return isCommercial ? group.commercial : group.default;
 }
 
-export default function VisitPrepGuidance({ visit, subtle = '#FAF8F3' }) {
+export default function VisitPrepGuidance({ visit }) {
   const items = visitPrepItems({
     serviceType: visit?.serviceType,
     serviceFamily: visit?.serviceFamily,
@@ -136,26 +135,11 @@ export default function VisitPrepGuidance({ visit, subtle = '#FAF8F3' }) {
   });
 
   return (
-    <div style={{
-      marginTop: 12,
-      padding: 12,
-      borderRadius: 10,
-      background: subtle,
-      border: '1px solid #E7E2D7',
-      fontFamily: FONTS.body,
-    }}>
-      <div data-glass="chip" style={{ ...CUSTOMER_SECTION_LABEL, marginBottom: 8 }}>
-        <Icon name="clipboard" size={14} strokeWidth={2} />
-        {VISIT_PREP_HEADING}
-      </div>
-      <div style={{ display: 'grid', gap: 6 }}>
-        {items.map((item) => (
-          <div key={item} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 14, color: B.grayDark, lineHeight: 1.45 }}>
-            <Icon name="check" size={14} strokeWidth={2} style={{ color: B.glassNavy, marginTop: 3, flexShrink: 0 }} />
-            <span>{item}</span>
-          </div>
-        ))}
-      </div>
+    <div style={{ marginTop: 14, fontFamily: FONTS.body }}>
+      <div style={{ fontSize: 16, fontWeight: 700, color: B.glassNavy }}>{VISIT_PREP_HEADING}</div>
+      <ul style={{ margin: '4px 0 0', paddingLeft: 20, display: 'grid', gap: 4, fontSize: 16, color: B.grayDark, lineHeight: 1.45 }}>
+        {items.map((item) => <li key={item}>{item}</li>)}
+      </ul>
     </div>
   );
 }

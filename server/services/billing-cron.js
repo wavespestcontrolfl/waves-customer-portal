@@ -27,7 +27,8 @@ const { withRunBudget } = require('./spend-write-guard');
 const {
   guardPreChargeRetryPolicy,
   buildChargeCallOpts,
-  isRetryPolicyDeferral,
+  leavesRetryArmed,
+  RETRY_POLICY_RESCHEDULED,
   graceAnchorForPayment,
   planRetrySchedule,
   evaluateRetryFailure,
@@ -52,6 +53,20 @@ const { isBillingDayMatch } = require('./billing-helpers');
 const DuesEligibility = require('./monthly-dues-eligibility');
 const { withCustomerBillingLock } = require('../utils/customer-billing-lock');
 const { billingChannelAllowed } = require('./billing-delivery-channels');
+
+const UNREADABLE = 'unreadable';
+
+// One armed retry row with its customer and the shared verdict. A row we cannot read is skipped and stays armed,
+// so it never stops the customers after it.
+async function readArmedRetry(payment, ctx) {
+  try {
+    const customer = await db('customers').where({ id: payment.customer_id }).first();
+    return { customer, verdict: await classifyFailedPaymentRetry({ payment, customer, ctx }) };
+  } catch (err) {
+    logger.error(`[billing-cron] Retry for payment ${payment.id} could not be read: ${err.message}`);
+    return { customer: null, verdict: { disposition: RETRY_DISPOSITIONS.SKIP_SILENT, reason: UNREADABLE } };
+  }
+}
 
 async function paymentIssueEmailChoice(customerId) {
   try {
@@ -1102,6 +1117,7 @@ const BillingCron = {
     const failedPayments = await armedRetryQuery(db, { dueBy: now }).select('*');
 
     let retried = 0; let succeeded = 0; let processing = 0; let failedAgain = 0;
+    let errored = 0; // rows a fault of ours kept from being tried; each stays armed
     for (const payment of failedPayments) {
       retried++;
       // Anchor for the concurrent-settlement guard at the final-failure
@@ -1110,19 +1126,12 @@ const BillingCron = {
       // resumes billing; racing webhook order must not strand a customer
       // who just paid behind a pause their payment would have cleared).
       const attemptStartedAt = new Date();
-      const customer = await db('customers')
-        .where({ id: payment.customer_id })
-        .first();
-
-      const verdict = await classifyFailedPaymentRetry({ payment, customer, ctx });
+      const { customer, verdict } = await readArmedRetry(payment, ctx);
       const { obligationMonth } = verdict;
 
-      if (verdict.reason === RETRY_REASONS.CUSTOMER_MISSING) {
-        logger.warn(`[billing-cron] Customer ${payment.customer_id} not found for retry — skipping`);
-        continue;
-      }
-      if (verdict.reason === RETRY_REASONS.CUSTOMER_DELETED) {
-        logger.warn(`[billing-cron] Customer ${payment.customer_id} is soft-deleted — skipping retry for payment ${payment.id}`);
+      if (verdict.disposition === RETRY_DISPOSITIONS.SKIP_SILENT) {
+        errored += Number(verdict.reason === UNREADABLE);
+        logger.warn(`[billing-cron] Retry for payment ${payment.id} skipped (${verdict.reason}); left armed`);
         continue;
       }
 
@@ -1476,7 +1485,8 @@ const BillingCron = {
           }
           continue;
         }
-        if (isRetryPolicyDeferral(err)) {
+        if (leavesRetryArmed(err)) {
+          errored += Number(err.code !== RETRY_POLICY_RESCHEDULED);
           logger.warn(`[billing-cron] Retry for payment ${payment.id} deferred (${err.code}: ${err.message}); left armed`);
           continue;
         }
@@ -2059,8 +2069,10 @@ const BillingCron = {
       logger.info(`[billing-cron] Retry succeeded for customer id=${customer.id}: $${newPayment?.amount ?? baseAmount}`);
     }
 
-    logger.info(`[billing-cron] Retries complete: ${retried} attempted, ${succeeded} succeeded, ${processing} processing, ${failedAgain} failed again`);
+    logger.info(`[billing-cron] Retries complete: ${retried} attempted, ${succeeded} succeeded, ${processing} processing, ${failedAgain} failed again, ${errored} not tried`);
 
+    // Every row had its turn. The job is marked failed, so a fault that lasts two days reaches the failing-jobs alert.
+    if (errored) throw new Error(`Payment retries not tried because of an error: ${errored}. Left armed for the next run.`);
     return { retried, succeeded, processing, failed: failedAgain };
   },
 };

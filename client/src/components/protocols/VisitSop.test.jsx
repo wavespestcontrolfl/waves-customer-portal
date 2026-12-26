@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import VisitSopButtons from "./VisitSop";
 import SopStepReports from "./SopStepReports";
+import { forgetProductPhotos } from "../../lib/productPhotos";
 
 const sop = {
   available: true, revision: "1a2b3c4d5e", products: [], safetyRules: ["Wear gloves"], primaryLines: ["Knock on the door", "Treat the outside"], secondaryLines: [], notes: [],
@@ -28,6 +29,23 @@ describe("SOP on the visit", () => {
     const fetchMock = open(async () => answer(sop));
     expect(await screen.findByText("Treat the outside")).toBeInTheDocument();
     expect(calls(fetchMock).filter(([url]) => !url.includes("/photos"))).toEqual([["/admin/protocols/visit-sop/v1", "GET"]]);
+  });
+
+  it("shows each product and tool with its picture, and its label and SDS or that none is on file", async () => {
+    forgetProductPhotos();
+    const products = [{ id: "p1", product: "Fixture Bait", epa: "123-456", labelUrl: "https://example.test/label.pdf", sdsUrl: "https://example.test/sds.pdf" }, { id: "p2", product: "Fixture Dust" }];
+    const gear = [{ key: "bg_sprayer", name: "B&G sprayer", photo: "data:image/webp;base64,gear" }, { key: "flashlight", name: "Flashlight", photo: null }];
+    open(async (url) => answer(String(url).endsWith("/inventory/photos") ? { photos: { p1: "data:image/webp;base64,bait" } } : { ...sop, products, gear }));
+    const [bait, dust] = within(await screen.findByRole("list", { name: "Products" })).getAllByRole("listitem");
+    await waitFor(() => expect(bait.querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,bait"));
+    expect(bait).toHaveTextContent("Fixture BaitEPA 123-456LabelSDS");
+    expect(within(bait).getByRole("link", { name: "Label" })).toHaveAttribute("href", "https://example.test/label.pdf");
+    expect(dust.querySelector("img")).toBeNull();
+    expect(dust).toHaveTextContent("Fixture DustNo label on fileNo SDS on file");
+    const [sprayer, light] = within(screen.getByRole("list", { name: "Equipment" })).getAllByRole("listitem");
+    expect(sprayer.querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,gear");
+    expect(light.querySelector("img")).toBeNull();
+    expect(light).toHaveTextContent("Flashlight");
   });
 
   it.each([["an error", answer({}, false, 500)], ["no list", answer({})]])("keeps the SOP open when the pictures answer with %s", async (_name, photos) => {
@@ -84,5 +102,15 @@ describe("open step reports", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Mark as fixed" }));
     await waitFor(() => expect(screen.queryByText("Inside comes first")).not.toBeInTheDocument());
     expect(calls(fetchMock)).toContainEqual(["/admin/protocols/step-reports/r1/close", "POST"]);
+  });
+
+  it("loads the reports again from Retry", async () => {
+    let up = false;
+    vi.stubGlobal("fetch", vi.fn(async () => (up ? answer({ reports: [report] }) : { ok: false, status: 500, json: async () => ({}) })));
+    render(<SopStepReports />);
+    expect(await screen.findByText("Could not load the SOP step reports.")).toBeVisible();
+    up = true;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Inside comes first")).toBeVisible();
   });
 });

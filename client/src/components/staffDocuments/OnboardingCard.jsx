@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ClipboardCheck } from 'lucide-react';
+import useReadAgain from '../../hooks/useReadAgain';
 import { request } from './common';
 
 // Today-page card for staff onboarding documents. It sits in the
@@ -10,33 +11,35 @@ export function outstandingLabel(count) {
   return count === 1 ? 'Sign 1 document to finish setup' : `Sign ${count} documents to finish setup`;
 }
 
-// The first outstanding document, opened in the reader. A form or procedure starts the member's
+// The first outstanding document, opened in Staff > Team > Documents. A form or procedure starts the member's
 // own record there; nothing is pre-created.
-export function onboardingLink(base, visitSearch, item) {
-  const params = new URLSearchParams(visitSearch);
-  params.set('document', item.document_id);
-  params.set('version', item.version_id);
-  return `${base}/documents?${params}`;
-}
+export const onboardingLink = (item) => `/admin/timetracking?${new URLSearchParams({ tab: 'documents', document: item.document_id, version: item.version_id })}`;
 
-export default function OnboardingCard({ available, base, visitSearch = '' }) {
+// What is left to sign: none while staff documents are unavailable, the server says onboarding is off, or the read failed.
+export function useOutstandingDocuments(available) {
   const [outstanding, setOutstanding] = useState([]);
+  const [round, failed] = useReadAgain();
   useEffect(() => {
     setOutstanding([]);
     if (!available) return undefined;
     const controller = new AbortController();
     Promise.resolve(request('/onboarding', undefined, controller.signal))
       .then(result => { if (!controller.signal.aborted && result?.enabled === true) setOutstanding(result.documents || []); })
-      .catch(() => { if (!controller.signal.aborted) setOutstanding([]); });
+      .catch((err) => { if (!controller.signal.aborted) failed(err); });
     return () => controller.abort();
-  }, [available]);
+  }, [available, round, failed]);
+  return outstanding;
+}
+
+export default function OnboardingCard({ available }) {
+  const outstanding = useOutstandingDocuments(available);
   if (!available || !outstanding.length) return null;
   return <section className="tf-card" data-testid="onboarding-card" aria-label="Finish setup" style={{ marginBottom: 12 }}>
     <div className="tf-card-top" style={{ fontSize: 14 }}><ClipboardCheck aria-hidden="true" />Finish setup</div>
     <div className="tf-card-main">
       <h2>{outstandingLabel(outstanding.length)}</h2>
       <p className="tf-muted">Next: {outstanding[0].title}</p>
-      <div className="tf-actions"><Link className="tf-button tf-primary" to={onboardingLink(base, visitSearch, outstanding[0])}>Open</Link></div>
+      <div className="tf-actions"><Link className="tf-button tf-primary" to={onboardingLink(outstanding[0])}>Open</Link></div>
     </div>
   </section>;
 }

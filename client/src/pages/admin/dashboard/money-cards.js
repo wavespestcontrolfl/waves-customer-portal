@@ -19,8 +19,6 @@ function against(now, before) {
   return `${money(Math.abs(gap))} ${gap > 0 ? "ahead" : "behind"}`;
 }
 
-const SO_FAR = "Dots: this month so far";
-
 // This month in weeks of its dates, each beside the same dates last month.
 function revenueMonth({ compare }, errors) {
   const [now, before] = [compare?.period, compare?.against];
@@ -50,7 +48,7 @@ function revenueYear({ revenueByMonth: feed }, errors) {
   return {
     name: "Year", say: `${formatETDateOnly(best.month, { month: "long" })} was your best month`, sub: `Revenue by month, ${money(sum(months, (m) => m.total))} in all`,
     line: months.map((m, i) => ({ ...monthColumn(m.month, i === months.length - 1), value: money(m.total), sub: "collected", text: compact(m.total), amount: m.total })),
-    unfinished: true, note: SO_FAR,
+    unfinished: true,
   };
 }
 
@@ -75,7 +73,7 @@ function serviceMonths(months, top) {
   return {
     name: "Trend", say: `${money(now.services[top] || 0)} of ${serviceName(top)} so far`, sub: `Completed work by month, all and ${serviceName(top)}`,
     legend: [["All services", CHART_BAR], [serviceName(top), CHART_BAR_SOFT]],
-    unfinished: true, note: SO_FAR,
+    unfinished: true,
     line: months.map((m) => {
       const [first, total] = [m.services[top] || 0, totalOf(m.services)];
       const parts = inOrder(m.services).slice(0, 3).map(([service, amount]) => `${serviceName(service)} ${compact(amount)}`);
@@ -153,7 +151,7 @@ function recurringSlides({ recurringPlansBridge: bridge }, errors) {
       note: floor > 0 && `Columns start at ${money(floor)}` },
     { name: "Changes", say: againstLost(net), tone: bad(net), sub: `Plan dollars by month. ${moved({ added: { count: added }, lost: { count: lost } })}`,
       legend: [["Added", CHART_BAR], ["Lost", CHART_ALERT]],
-      unfinished: true, note: SO_FAR,
+      unfinished: true,
       line: months.map((m) => ({
         ...monthColumn(m.month, isLast(m)), value: signedMoney(m.net), text: compact(m.added.monthly),
         sub: `${m.added.count} added (${money(m.added.monthly)}), ${m.lost.count} lost (${money(m.lost.monthly)})`,

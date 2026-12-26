@@ -101,7 +101,7 @@ function ServiceRow({ row, tool, quick }) {
     <SwipeRow name={service.label} onRemove={() => quick.remove(service.key)}>
       <PricingRow name={service.label} facts={rowFacts(service, row, tool)} figure={rowFigure(row)} open={open} onToggle={() => setOpen(!open)}>
         <div className="space-y-4 px-4 pb-4">
-          {change && (
+          {change && !change.spokenOnly && (
             <div role="group" aria-label={change.label}>
               <div className="mb-2 text-14 text-ink-secondary">{change.label}</div>
               <div className="flex flex-wrap gap-2">
@@ -244,8 +244,8 @@ function Finish({ tool, quick }) {
     );
   }
   return (
-    <div className={`sticky bottom-0 z-[2] -mx-1 grid gap-2 bg-[var(--surface-page)] px-1 py-2 shadow-[0_32px_0_var(--surface-page)] ${tool.canPreview ? 'grid-cols-2' : 'grid-cols-1'}`}>
-      {tool.canPreview && <Button variant="primary" className="min-h-[48px]" disabled={busy} onClick={quick.finish.preview}>Preview</Button>}
+    <div className="sticky bottom-0 z-[2] -mx-1 grid gap-2 bg-[var(--surface-page)] px-1 py-2 shadow-[0_32px_0_var(--surface-page)] grid-cols-2">
+      <Button variant="primary" className="min-h-[48px]" disabled={busy} onClick={quick.finish.preview}>Preview</Button>
       <Button variant="primary" className="min-h-[48px]" loading={tool.saving || tool.sending} disabled={busy} onClick={quick.finish.send}>Send</Button>
     </div>
   );

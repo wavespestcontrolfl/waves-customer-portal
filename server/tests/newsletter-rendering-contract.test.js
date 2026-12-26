@@ -75,23 +75,23 @@ describe('newsletter rendering contract', () => {
       footerAddressCount: occurrenceCount(html, WAVES_ADDRESS_LINE),
       footerPhoneLinkCount: occurrenceCount(html, `href="tel:${WAVES_SUPPORT_PHONE_E164}"`),
       wavesLogoCount: occurrenceCount(html, 'waves-logo.png'),
-      appBadgeCount: (html.match(/app-email\/(?:apple-app-store|google-play)-badge\.png/g) || []).length,
-      socialIconCount: occurrenceCount(html, 'app-email/social/'),
+      appLinkCount: (html.match(/>(?:App Store|Google Play)<\/a>/g) || []).length,
+      footerImageCount: occurrenceCount(html, 'app-email/'),
       unsubscribeCount: occurrenceCount(html, '>Unsubscribe</a>'),
     }).toMatchInlineSnapshot(`
       {
-        "appBadgeCount": 2,
+        "appLinkCount": 2,
         "documentTitle": "Waves Newsletter",
         "footerAddressCount": 1,
+        "footerImageCount": 0,
         "footerPhoneLinkCount": 1,
         "hasBeehiivHostedAsset": false,
         "mastheadUrl": "https://portal.wavespestcontrol.com/waves-logo.png",
         "mastheadWidth": 72,
         "retiredTaglineCount": 0,
-        "socialIconCount": 5,
         "unsubscribeCount": 1,
         "visibleHeading": "Waves Newsletter",
-        "wavesLogoCount": 2,
+        "wavesLogoCount": 1,
       }
     `);
   });
@@ -108,7 +108,7 @@ describe('newsletter rendering contract', () => {
     expect(html).toContain('alt="Waves Newsletter"');
   });
 
-  test('keeps universal footer copy and social targets readable on mobile', () => {
+  test('keeps universal footer copy and app links readable on mobile', () => {
     const html = wrapNewsletter({
       body: '<p>Issue body</p>',
       unsubscribeUrl: 'https://portal.wavespestcontrol.com/unsubscribe/test-token',
@@ -122,8 +122,7 @@ describe('newsletter rendering contract', () => {
     expect(mutedColor).toBe('#4F5B70');
     expect(contrastRatio(mutedColor, pageBackground)).toBeGreaterThanOrEqual(4.5);
     expect(html).not.toMatch(/font-size:(?:11|12|13)px/);
-    expect(html).toContain('padding:12px');
-    expect(html).toContain('width="20" height="20"');
+    expect(html).toContain('padding:11px 8px');
   });
 
   test('dark-mode layer: designed dark overrides + hooks ship on every glass page; only the newsletter opts its cards in', () => {

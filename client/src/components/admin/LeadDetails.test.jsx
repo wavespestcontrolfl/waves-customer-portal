@@ -4,7 +4,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import LeadDetails from './LeadDetails';
+import LeadDetails, { formatLeadAddress } from './LeadDetails';
 
 const basis = 'The recorded lead source is a Google Business Profile.';
 const lead = {
@@ -14,46 +14,34 @@ const lead = {
   source_evidence: { kind: 'google_business', label: 'Google Business Profile', detail: 'GBP — Parrish', strength: 'proven', basis },
   extracted_data: JSON.stringify({ pain_points: 'HOA letters', quote_promised: true, preferred_date_time: '2026-12-28T14:00' }),
 };
-const show = (changes = {}, phone = true) =>
-  render(<LeadDetails lead={{ ...lead, ...changes }} phone={phone} saveHeardAbout={vi.fn()} read={vi.fn()} onWarranty={vi.fn()} />).container;
+const show = (changes = {}) =>
+  render(<LeadDetails lead={{ ...lead, ...changes }} saveHeardAbout={vi.fn()} read={vi.fn()} onWarranty={vi.fn()} />).container;
 afterEach(cleanup);
 
 describe('LeadDetails', () => {
   it('leaves out what the row above already shows', () => {
     const text = show().textContent;
-    for (const repeated of ['Waves Assessment (Lawn)', 'Google Business Profile', 'GBP', 'Source:', 'Proven', 'First contact', 'inbound call', '--']) {
+    for (const repeated of ['Waves Assessment (Lawn)', 'Google Business Profile', 'GBP', 'Source:', 'Proven', 'First contact', 'inbound call', '--', '(941)', 'qa@example.test', '100 Test Lane']) {
       expect(text).not.toContain(repeated);
     }
   });
 
-  it('keeps the phone, email and address together, then the request', () => {
+  it('says what they asked for, and when', () => {
     const text = show().textContent;
-    expect(text).toMatch(/^Contact\(941\) 555-0123qa@example\.test100 Test Lane, Parrish, 34219Details/);
-    expect(screen.getByRole('link', { name: 'qa@example.test' })).toBeVisible();
-    expect(screen.getByRole('link', { name: '100 Test Lane, Parrish, 34219' })).toHaveAttribute('href', expect.stringContaining('google.com/maps'));
     for (const fact of ['Bare lawn section.', 'Concerns: HOA letters', 'Asked for: Lawn Care', 'Quote promised to caller',
-      'Preferred time: 12/28/2026, 2:00 PM ET']) expect(text).toContain(fact);
+      'Preferred time: 12/28/2026, 2:00 PM ET', 'Received: Dec 22, 12:59 PM']) expect(text).toContain(fact);
   });
 
   it('never repeats the city inside a full address, but keeps a city that only matches the street name', () => {
-    show({ address: '5 Oak St, Palmetto, FL 34221', city: 'Palmetto', zip: '34221' });
-    expect(screen.getByRole('link', { name: '5 Oak St, Palmetto, FL 34221' })).toBeVisible();
-    cleanup();
-    show({ address: '123 Palmetto Rd', city: 'Palmetto', zip: '34221' });
-    expect(screen.getByRole('link', { name: '123 Palmetto Rd, Palmetto, 34221' })).toBeVisible();
+    expect(formatLeadAddress({ address: '5 Oak St, Palmetto, FL 34221', city: 'Palmetto', zip: '34221' })).toBe('5 Oak St, Palmetto, FL 34221');
+    expect(formatLeadAddress({ address: '123 Palmetto Rd', city: 'Palmetto', zip: '34221' })).toBe('123 Palmetto Rd, Palmetto, 34221');
   });
 
-  it('shows the time received on a phone, where the row leaves it out, and not on a wider row that has it', () => {
-    expect(show().textContent).toContain('Received: Dec 22, 12:59 PM');
+  it('names the page, campaign or town the row has no room for', () => {
+    expect(show().textContent).toContain('Town: Parrish');
     cleanup();
-    expect(show({}, false).textContent).not.toContain('Received');
-  });
-
-  it('names the page or campaign a phone row has no room for', () => {
     const source_evidence = { kind: 'website', label: 'Website', detail: 'Contact form', strength: 'proven', basis };
     expect(show({ source_evidence }).textContent).toContain('Source: Contact form');
-    cleanup();
-    expect(show({ source_evidence }, false).textContent).not.toContain('Contact form');
   });
 
   it('explains the source only when it is not proven', () => {

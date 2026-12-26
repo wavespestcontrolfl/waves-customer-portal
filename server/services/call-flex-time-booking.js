@@ -279,14 +279,14 @@ async function resolveFlexServiceCategory(serviceType, catalogRow, capabilityCat
     return capabilityCategoryFn({ serviceType, catalogRow });
   }
   try {
-    const { categoriesForServices } = require('./technician-capabilities');
-    const [category] = await categoriesForServices(db, [{
+    const { capabilitiesForServices } = require('./technician-capabilities');
+    const [categories] = await capabilitiesForServices(db, [{
       service_type: serviceType,
       service_id: catalogRow ? catalogRow.id : null,
       service_key: catalogRow ? catalogRow.service_key : null,
       name: (catalogRow && catalogRow.name) || serviceType || '',
     }]);
-    return category || null;
+    return categories || null;
   } catch {
     return null;
   }

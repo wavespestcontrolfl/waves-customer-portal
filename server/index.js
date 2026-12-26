@@ -985,6 +985,7 @@ app.use('/api/admin/customers/:customerId/consumer-notices', require('./routes/a
 app.use('/api/admin/customers/:customerId/documents', require('./routes/admin-customer-documents'));
 app.use('/api/admin/customers', adminCustomerRoutes);
 app.use('/api/admin/customer-duplicates', require('./routes/admin-customer-duplicates'));
+app.use('/api/admin/home-people', require('./routes/admin-home-people'));
 app.use('/api/admin/neighborhood-access', require('./routes/admin-neighborhood-access'));
 app.use('/api/admin/community-gates', require('./routes/admin-community-gates'));
 app.use('/api/admin/payroll', require('./routes/admin-payroll'));
@@ -1185,6 +1186,7 @@ app.use('/api/admin/drafts', require('./routes/admin-drafts'));
 app.use('/api/admin/gbp', require('./routes/admin-gbp'));
 app.use('/api/admin/automations', require('./routes/admin-automations'));
 app.use('/api/admin/social-media', require('./routes/admin-social-media'));
+app.use('/api/admin/social-videos', require('./routes/admin-social-videos'));
 app.use('/api/admin/call-recordings', require('./routes/admin-call-recordings'));
 app.use('/api/admin/call-screen-pop', require('./routes/admin-call-screen-pop'));
 app.use('/api/admin/triage', require('./routes/admin-triage'));
@@ -1373,16 +1375,6 @@ if (config.nodeEnv === 'production') {
   //
   // Add new sections here if a future surface needs its own PWA.
   const SECTIONS = [
-    // The technician field workspace inside the admin shell keeps the field
-    // PWA identity (first, so it wins over the /admin prefix below).
-    {
-      prefix: '/admin/today',
-      manifest: '/tech-manifest.json',
-      title: 'Waves Admin',
-      appleTitle: 'Waves Admin',
-      themeColor: '#18181B',
-      htmlClass: 'admin-app',
-    },
     {
       prefix: '/admin',
       manifest: '/admin-manifest.json',

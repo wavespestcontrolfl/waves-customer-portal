@@ -29,6 +29,8 @@ const {
   NON_ENROLLMENT_CONSENT_SOURCES,
 } = require('./payment-method-consents');
 const { portalUrl } = require('../utils/portal-url');
+const { formatDisplayDate } = require('../utils/date-only');
+const { etDateString } = require('../utils/datetime-et');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 
 const BILLING_EMAIL = 'billing@wavespestcontrol.com';
@@ -63,6 +65,9 @@ function cardLineFor(pm) {
   if (last4) return `your card ending ${last4}`;
   return 'your card on file';
 }
+
+// The same card or bank account as a table value: "Visa ending 4242".
+const asTableValue = (line) => line.replace(/^your (.)/, (_m, first) => first.toUpperCase());
 
 async function loadCustomerEmail(customerId) {
   const customer = await db('customers')
@@ -140,6 +145,22 @@ async function chargeTimingLine(customerId, { tender = 'your card', verb = 'char
   return `After each completed service, ${tender} is ${verb} that service's amount automatically, and you get a receipt every time.`;
 }
 
+// The timing sentence under the name each Auto Pay template reads.
+async function autopayTimingPayload(customerId, isBank) {
+  return isBank
+    ? { debit_timing_line: await chargeTimingLine(customerId, { tender: 'your bank account', verb: 'debited' }) }
+    : { charge_timing_line: await chargeTimingLine(customerId) };
+}
+
+// Bank wording never goes over a card authorization, or the other way round.
+const CARD_COPY = {
+  templateKey: 'autopay.enrollment_confirmation', lineKey: 'card_line', lineFor: cardLineFor, heading: 'Your authorization',
+};
+const BANK_COPY = {
+  templateKey: 'autopay.enrollment_confirmation_ach', lineKey: 'bank_line', lineFor: bankLineFor,
+  heading: 'Your authorization (keep this copy for your records)',
+};
+
 async function sendAutopayEnrollmentConfirmation({ customerId, paymentMethodRowId } = {}) {
   try {
     if (!emailsEnabled() || !customerId || !paymentMethodRowId) return null;
@@ -188,18 +209,18 @@ async function sendAutopayEnrollmentConfirmation({ customerId, paymentMethodRowI
       logger.info(`[card-enrollment-email] no enrollment-scoped consent for customer ${customerId}; autopay confirmation skipped (no agreement of record)`);
       return null;
     }
-    const templateKey = isBank ? 'autopay.enrollment_confirmation_ach' : 'autopay.enrollment_confirmation';
-    const timingLine = await chargeTimingLine(customerId, isBank
-      ? { tender: 'your bank account', verb: 'debited' }
-      : { tender: 'your card', verb: 'charged' });
+    const { templateKey, lineKey, lineFor, heading } = isBank ? BANK_COPY : CARD_COPY;
+    const methodLine = lineFor(pm);
     const result = await EmailTemplateLibrary.sendTemplate({
       templateKey,
       to: email,
       payload: {
         first_name: clean(customer.first_name) || 'there',
-        ...(isBank
-          ? { bank_line: bankLineFor(pm), debit_timing_line: timingLine }
-          : { card_line: cardLineFor(pm), charge_timing_line: timingLine }),
+        [lineKey]: methodLine,
+        ...await autopayTimingPayload(customerId, isBank),
+        payment_method_label: asTableValue(methodLine),
+        autopay_enabled_date: formatDisplayDate(etDateString()),
+        authorization_heading: heading,
         authorization_text: clean(consentRow.consent_text_snapshot),
         customer_portal_url: portalUrl('/login'),
         company_phone: WAVES_SUPPORT_PHONE_DISPLAY,
@@ -220,6 +241,10 @@ async function sendAutopayEnrollmentConfirmation({ customerId, paymentMethodRowI
       triggerEventId: `${templateKey}:${customerId}:${paymentMethodRowId}:${consentRow.consent_text_version}`,
       categories: ['autopay_enrollment_confirmation'],
       suppressProviderErrorLog: true,
+    }).catch((err) => {
+      // The card save is sending this same copy right now: it counts as sent.
+      if (err.code !== 'EMAIL_SEND_IN_PROGRESS') throw err;
+      return { sent: true, deduped: true, message: { recipient_email_snapshot: email } };
     });
     logger.info(`[card-enrollment-email] autopay confirmation sent for customer ${customerId} (${isBank ? 'bank' : 'card'})`);
     return result;
@@ -322,6 +347,7 @@ async function sendAutopaySetupInvitation({ customerId, scheduledServiceId, serv
         first_name: clean(customer.first_name) || 'there',
         service_type: clean(serviceType) || 'service',
         date_line: dateLine || '',
+        visit_date: clean(dateLine).replace(/^on /, ''),
         secure_link: secureUrl,
         charge_timing_line: timingLine,
         cancel_fee_line: cancelFeeSentence,
@@ -418,6 +444,7 @@ async function sendCardHoldConfirmation({ estimateId, customerId } = {}) {
 
 module.exports = {
   sendAutopayEnrollmentConfirmation,
+  autopayTimingPayload,
   sendAutopaySetupInvitation,
   sendCardHoldConfirmation,
   _private: { cardLineFor, emailsEnabled },

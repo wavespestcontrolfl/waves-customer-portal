@@ -133,7 +133,7 @@ import { LAWN_DEFAULT_AREAS, knownLawnArea } from '../../lib/lawn-completion';
 import { normalizeApplicationMethod } from '@application-method';
 import { defaultApplicationMethodForLine, isPerBasisUnit, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
-  UNIT_CHOICES, amountText, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
+  UNIT_CHOICES, amountText, hasAmount, measureUnit, productUnits, stockHolds,
 } from '../../lib/fast-complete-products';
 import { isMlUnit, submittedAmount } from '../../lib/measure-units';
 import {
@@ -828,15 +828,14 @@ function guideHoldReason({ gov, status }) {
 // ── products ────────────────────────────────────────────────────────────────
 
 // The plan's quantity as the row starts: the plan's own measure and amount
-// when the plan gave one in a unit the row's measures know (a small liquid dose
-// in spoons), else the product's own measure with an empty box.
+// when the plan gave one in a unit the row's measures know, else the product's own measure with an empty box.
 function plannedSeed(planned, own) {
   const amount = Number(planned?.amount);
   const dimension = measureUnit(planned?.amountUnit, own.dimension)
     ? own.dimension
     : Object.keys(UNIT_CHOICES).find((name) => measureUnit(planned?.amountUnit, name));
   if (!dimension || !(amount > 0)) return { dimension: own.dimension, amount: '', unit: own.unit };
-  return { dimension, ...seededAmount(amount, measureUnit(planned.amountUnit, dimension)) };
+  return { dimension, amount, unit: measureUnit(planned.amountUnit, dimension) };
 }
 
 // The plan's own rate (ratePer1000 in rateUnit), in the record's spelling of
@@ -1022,7 +1021,7 @@ function derivedSurfactantAmount(row, area) {
   const inFlOz = plan.flOzPerGal * gallons;
   const shown = row.unitPicked
     ? { amount: convertAmount(inFlOz, 'fl_oz', row.amountUnit, row.dimension), unit: row.amountUnit }
-    : seededAmount(inFlOz, 'fl_oz');
+    : { amount: inFlOz, unit: 'fl_oz' };
   if (shown.amount == null) return null;
   const places = shown.unit === 'fl_oz' || shown.unit === 'gal' ? 1000 : 100;
   const amount = Math.round(shown.amount * places) / places;
@@ -1046,8 +1045,8 @@ function derivedAmount(row, lawnSqft) {
   const { rate, base } = figured;
   const unit = measureUnit(base, row.dimension);
   if (!unit) return null;
-  // In the unit the tech picked for the row (unitPicked), else the rate's own
-  // (spoons for a small liquid dose). Rounded ONCE, after that conversion, to
+  // In the unit the tech picked for the row (unitPicked), else the rate's own.
+  // Rounded ONCE, after that conversion, to
   // the precision the record keeps for the unit (three decimals for fl oz and
   // gal, as submittedAmount sends them; two for spoons and dry weights): a
   // two-decimal pre-round in fl oz would zero a tiny dose (0.004 fl oz) and
@@ -1057,7 +1056,7 @@ function derivedAmount(row, lawnSqft) {
   const inBase = rate * (area / 1000);
   const shown = row.unitPicked
     ? { amount: convertAmount(inBase, unit, row.amountUnit, row.dimension), unit: row.amountUnit }
-    : seededAmount(inBase, unit);
+    : { amount: inBase, unit };
   if (shown.amount == null) return null;
   const places = THREE_DECIMAL_UNITS.has(shown.unit) || (row.spotRule && !SPOON_UNITS.has(shown.unit)) ? 1000 : 100;
   const amount = Math.round(shown.amount * places) / places;
@@ -1585,7 +1584,7 @@ function FieldCustomerContact({ svc, visit, customerId, email }) {
   );
 }
 
-// `catalog` null: the parent is still reading it (the Today page reads it at the
+// `catalog` null: the parent is still reading it (Schedule reads it at the
 // tap); the form waits for it, and `catalogError` says why it never came. Admin
 // Dispatch passes the array it read with the route.
 // `collectOnSheet`: the saved view offers Take payment now (CollectPayment) for a bill
@@ -2334,7 +2333,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           <TreatmentZoneMapSection eligible={service.traceEligible !== false} traced={traced} hasCurrent={ctx.hasCurrentTreatmentZone} hasPrior={ctx.hasPriorTreatmentZone} reusableOutline={ctx.reusableOutline} outlineReuse={outlineReuse} disabled={locked || dictationPending} onOpen={openTracer} />
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          <CloseoutExtras wrapUp={wrapUp} optional={[tipsAvailable, blog.available, form.blogPost]}>
+          <CloseoutExtras wrapUp={wrapUp} optional={[tipsAvailable, blog.available, form.blogPost]} clip={{ service, request, locked }}>
             {tipsAvailable && <TipSection quiet library={tips} tipId={form.tipId} customTip={form.customTip} locked={locked} onPick={tipBlog.pickTip} mic={{ serviceId, onPendingChange: dictating.tip }} />}
             {(blog.available || form.blogPost) && <BlogPostSection quiet serviceId={serviceId} search={blog.search} value={form.blogPost} locked={locked} onChange={tipBlog.changeBlog} />}
           </CloseoutExtras>

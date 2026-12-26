@@ -36,8 +36,7 @@ describe('treeShrubLegacyTierRows — replaying a retired Light selection', () =
     const tsLI = lightLineItem();
     const rows = treeShrubLegacyTierRows({ property: PROPERTY }, tsLI);
     const standardRow = rows.find((r) => r.tier === 'standard');
-    const enhancedRow = rows.find((r) => r.tier === 'enhanced');
-    expect(rows.map((r) => r.tier)).toEqual(['standard', 'enhanced']);
+    expect(rows.map((r) => r.tier)).toEqual(['standard']);
 
     // Display fallback: Standard is marked selected (Light is off the
     // ladder), but its NUMBERS are its own — never Light's 4-visit figures.
@@ -54,8 +53,6 @@ describe('treeShrubLegacyTierRows — replaying a retired Light selection', () =
     const freshStandardAnnual = Math.round(freshStandard.annual);
     expect(standardRow.mo).toBe(Math.round(freshStandardAnnual / 12 * 100) / 100);
     expect(standardRow.ann).toBe(freshStandardAnnual);
-    expect(enhancedRow.v).toBe(9);
-    expect(enhancedRow.selected).toBe(false);
   });
 
   test('a live standard selection still takes the fast path (reuses the priced line item verbatim)', () => {

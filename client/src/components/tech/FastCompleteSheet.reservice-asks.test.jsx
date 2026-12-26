@@ -11,6 +11,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="region" aria-label="Tracer" /> }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
 
+import { sprayBothTanks } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 
 vi.setConfig({ testTimeout: 30000 });
@@ -86,6 +87,7 @@ describe('the short re-service form', () => {
   async function openShort(request, service = SHORT_FLAGGED) {
     render(<FastCompleteSheet service={service} request={request} onClose={() => {}} />);
     await screen.findByRole('button', { name: /Taurus SC/ });
+    sprayBothTanks();
   }
   const tapRequired = () => {
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
@@ -176,7 +178,9 @@ describe('the report flow', () => {
   const FLAGGED = { ...REPORT_SERVICE, reserviceAsksEnabled: true };
   async function openReport(request, service = FLAGGED) {
     render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
-    await screen.findByText('¾ gal · 1¾ tsp');
+    await screen.findByRole('button', { name: /^Taurus SC/ });
+    sprayBothTanks();
+    expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
   }
   async function generate() {
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Ghost ants on the counter, light. Baited the counter edge.' } });

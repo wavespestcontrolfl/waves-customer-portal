@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { SPRAYERS, formatMixAmount, mixTable, partTankOptions, sprayersForMixRates } from "./protocol-mix-amounts";
+import { formatMixAmount, mixTable } from "./protocol-mix-amounts";
 import protocols from "../../../server/config/protocols.json";
 
 describe("protocol mix amounts", () => {
@@ -23,19 +23,6 @@ describe("protocol mix amounts", () => {
     expect(formatMixAmount(10, "g", 30, 4)).toBe("40 to 120 g");
     expect(formatMixAmount(10, "g", 30, 100)).toBe("1 to 3 kg");
     expect(formatMixAmount(0.625, "fl oz", undefined, 0)).toBe("");
-  });
-
-  it("lists only sprayers present on a card in first-seen order and computes part-tank options", () => {
-    const sprayers = sprayersForMixRates([
-      { product: "Gel Bait", dose: "0.5 g per spot" },
-      { product: "Outside Spray", perGallon: { amount: 0.625, unit: "fl oz" }, sprayers: ["flowzone_4_gal"] },
-      { product: "Inside Spray", perGallon: { amount: 10, unit: "g" }, sprayers: ["bg_1_gal", "flowzone_4_gal"] },
-    ]);
-    expect(sprayers.map((s) => s.key)).toEqual(["flowzone_4_gal", "bg_1_gal"]);
-    expect(partTankOptions(SPRAYERS[0])).toEqual([1]);
-    expect(partTankOptions(SPRAYERS[1])).toEqual([1, 2, 3]);
-    expect(partTankOptions(SPRAYERS[2])).toEqual([1, 2, 3, 4]);
-    expect(partTankOptions(SPRAYERS[3])).toEqual([25, 50, 75, 100]);
   });
 
   it("shows a label band and large units", () => {

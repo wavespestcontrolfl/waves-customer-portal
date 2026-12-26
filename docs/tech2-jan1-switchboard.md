@@ -35,7 +35,7 @@ Both access gates already read `true`. Confirm they still do before Tech #2 gets
 - **Leave "Can be assigned field work" off** on his Team row until Jan 18. It keeps him out of booking slots and auto-dispatch.
 - **Work days:** Mon–Thu on his row. Leave Adam's blank, which means any day.
 - **Capabilities** (Team tab): leave all six lines on, rodent exclusion included (owner 2026-12-22). Mark a line *Qualified* once Adam has seen him do it.
-- **Licenses and training still apply.** WDO inspections need the license category, and Arborjet needs its training, before he does them alone. Neither has a switch of its own, so check those visits by hand.
+- **WDO and Arborjet are Cleared** for every technician (owner 2026-12-26), so from his first solo day booking and auto-dispatch can give him both. To keep either with Adam, set it to Off for him: Staff, open his row, Skills. The office can still assign one by hand and sees a warning.
 - **Clock in and out by hand** in the app during the ride-along. Truck clock-in cannot start a trainee's shift, and Adam's truck device must not be linked to him.
 - `GATE_COMMISSION_SOLD_BY=true` records who sold each estimate. A seller cannot be added after the customer accepts. It pays nothing by itself.
 - `GATE_TECH_SHIFT_HOURS=true`, then fill in his shift hours. It keeps bookings inside them and lets the app remind him to clock in.
@@ -58,7 +58,7 @@ Set his "Ramp extra minutes" on the Team row (added to each stop while he is new
 
 **Moving existing visits to him.** `GATE_AUTO_DISPATCH_KEEP_TECH` keeps every assigned visit on its technician, so nothing above gives him one. `ops/agents/second-tech-handover.js` does it, and only plans unless told to write. Before using it:
 - It moves every service line, one-time visits included (owner 2026-12-22).
-- WDO inspections and Arborjet injections stay with Adam. The app has no record of his license or training, so remove the `TRAINING_LINES` entry in the script once he is cleared.
+- WDO inspections and Arborjet injections move too, because he is Cleared for both. If either is set to Off in his Skills, that work stays with Adam.
 - It stops at 12 stops a day. A customer who does not fit stays with Adam that day only, and the dry run lists those days.
 - A production dry run on 2026-12-22 for Jan 18 moved 877 of the 1,007 open Mon–Thu visits. Run it again before writing: the numbers change daily.
 - Grouped visits stay with Adam. So does a customer with a pest, mosquito, rodent or termite visit on his days off in the first 13 weeks; a lawn or exclusion series like that stays by itself.

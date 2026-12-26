@@ -23,7 +23,7 @@ const GEAR = {
   lawn_spray_gun: { name: 'Lawn spray gun', machine: 'LESCO Lawn Spray Gun' },
   push_spreader: { name: 'LESCO spreader', machine: 'LESCO 50 lb broadcast spreader' },
   hand_spreader: { name: 'Hand spreader', machine: 'LESCO 5 lb handheld spreader' },
-  mist_blower: { name: 'Invatech sprayer' },
+  mist_blower: { name: 'Invatech sprayer', machine: 'Invatech Italia Mister Duster' },
   eye_ear_protection: { name: 'Eye and ear protection' },
   soil_probe: { name: 'Soil probe' },
   soil_thermometer: { name: 'Soil thermometer' },
@@ -79,7 +79,7 @@ const VISIT_GEAR = {
   'rodent/1': { keys: LIGHT_AND_GLOVES }, 'rodent/2': { keys: TRAPS }, 'rodent/3': { keys: [...EXCLUDE, 'peanut_butter'] }, 'rodent/4': { keys: TRAPS },
   'rodent/5': { keys: ['station_key', 'gloves'] }, 'rodent/6': { keys: [...TRAPS, ...EXCLUDE] }, 'rodent/7': { keys: [...LIGHT_AND_GLOVES, 'peanut_butter'] },
   'rodent/8': { keys: CLEAN }, 'rodent/9': { keys: CLEAN }, 'rodent/10': { keys: ['ladder', 'driver', 'gloves', 'safety_glasses'] },
-  'rodent/11': { keys: [...TRAPS, ...EXCLUDE, ...CLEAN] },
+  'rodent/11': { keys: [...TRAPS, ...EXCLUDE, ...CLEAN] }, 'rodent/12': { keys: CLEAN },
   'termite/1': { keys: INSPECT }, 'termite/3': { keys: ['gloves', 'safety_glasses', 'spill_kit'] }, 'termite/6': { keys: INSPECT }, 'termite/8': { keys: INSPECT },
   'field_nonchemical/1': { keys: ['scraper', 'gloves', 'safety_glasses'] },
 };
@@ -99,12 +99,13 @@ const isGranular = (product) => {
 };
 
 // One service's own gear, beside its checklist. A consultation brings nothing; mechanical work brings its machine.
-function gearOfService({ name, serviceKey = null }) {
+// `protocolVisit`: the program and visit, when they are known already (an SOP); else the booked name gives them.
+function gearOfService({ name, serviceKey = null, protocolVisit = null }) {
   if (truckKit.isConsultation(name, serviceKey)) return { keys: [] };
   const machine = MACHINE_JOBS.find(([test]) => test.test(`${name || ''} ${serviceKey || ''}`));
   if (machine) return { keys: [machine[1]] };
-  const match = matchServiceProtocol(protocols, name, { serviceKey });
-  return VISIT_GEAR[`${match?.programKey}/${match?.matchedVisit?.visit}`] || { keys: [] };
+  const match = protocolVisit ? null : matchServiceProtocol(protocols, name, { serviceKey });
+  return VISIT_GEAR[protocolVisit || `${match?.programKey}/${match?.matchedVisit?.visit}`] || { keys: [] };
 }
 
 // What the products add: a spreader for granules, and a sprayer the mix row names when none brought so far is one of them.
@@ -142,7 +143,7 @@ function gearFor({ services, required, products, isLawn = false }) {
 /** The gear of a booked visit, read for its job card facts. Never fatal: a failed read leaves it out (null). */
 async function gearForVisit({ facts, products, conn = db }) {
   try {
-    const services = [{ name: facts.serviceType, serviceKey: facts.serviceKey, category: facts.serviceCategory }, ...(facts.addons || [])];
+    const services = [{ name: facts.serviceType, serviceKey: facts.serviceKey, category: facts.serviceCategory, protocolVisit: facts.protocolVisit }, ...(facts.addons || [])];
     const required = [];
     for (const { name, serviceKey, category } of services) {
       const { lines, promote, restrict } = truckKit.requirementsFor(name, { serviceKey, serviceCategory: category });
@@ -160,4 +161,7 @@ async function gearForVisit({ facts, products, conn = db }) {
 /** Gear key -> its stock picture, where there is one. */
 const gearPhotos = () => Object.fromEntries(Object.entries(GEAR).map(([key, { machine }]) => [key, productThumb(machine)]).filter(([, url]) => url));
 
-module.exports = { gearFor, gearForVisit, gearPhotos, GEAR, VISIT_GEAR };
+/** The same gear, each with its stock picture or null, for a screen. */
+const withGearPhotos = (gear) => { const photos = gearPhotos(); return gear.map((item) => ({ ...item, photo: photos[item.key] || null })); };
+
+module.exports = { gearFor, gearForVisit, gearPhotos, withGearPhotos, GEAR, VISIT_GEAR };

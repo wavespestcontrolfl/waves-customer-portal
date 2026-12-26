@@ -28,17 +28,18 @@ function MissingVisit({ missing, onClose }) {
 }
 
 const GONE = { title: 'Visit not on this day', body: 'It moved to another day or to someone else.' };
-const UNREAD = { title: 'Could not load this visit', body: 'Check your signal, then tap the alert again.' };
+const UNREAD = { title: 'Could not load this visit', body: 'Check your signal, then open it again.' };
+// The copy this phone saved (`savedAt`) may be older than the visit.
+const notThere = (day) => (day && !day.savedAt ? GONE : UNREAD);
 
 /**
- * Waits until the page shows the linked day. `onOpen(visit, params)` opens it; `onGone` tells a plain
- * link its visit is not there. `selected` is the visit whose sheet is open. Returns the open arrival alert, for the visit's sheet, and the dialog to render.
+ * Waits until the page shows the linked day. `onOpen(visit, params)` opens it. `selected` is the visit whose sheet is open. Returns the open arrival alert, for the visit's sheet, and the dialog to render.
  */
-export default function useVisitLink({ params, setParams, loading, data, date, viewMode, setDate, setViewMode, fetchDay, selected, onOpen, onGone }) {
+export default function useVisitLink({ params, setParams, loading, data, date, viewMode, setDate, setViewMode, fetchDay, selected, onOpen }) {
   const [arrival, setArrival] = useState(null);
   const [missing, setMissing] = useState(null);
   const latest = useRef({});
-  latest.current = { date, selected, onOpen, onGone };
+  latest.current = { date, selected, onOpen };
   const turn = useRef(0);
   useEffect(() => () => { turn.current += 1; }, []);
 
@@ -47,15 +48,15 @@ export default function useVisitLink({ params, setParams, loading, data, date, v
     const mine = turn.current;
     const before = latest.current.selected;
     setMissing(null);
-    const [fresh, notice] = await Promise.all([fetchDay(day, { silent: true }), readArrival(id)]);
+    const [read, notice] = await Promise.all([fetchDay(day, { silent: true }), readArrival(id)]);
     // Another link, another day, or a visit the person opened while this was read: that comes first. The alert's card stays.
     const { selected: open, date: shown } = latest.current;
     if (turn.current !== mine || shown !== day || (open && open !== before)) return;
-    const visit = rowIn(fresh || known, id);
+    const visit = rowIn(read || known, id);
     // Its Move and En route need the day as it is now, not what was loaded before.
-    setArrival(fresh && visit ? notice : null);
+    setArrival(visit && read && !read.savedAt ? notice : null);
     if (visit) latest.current.onOpen(visit, linked);
-    else setMissing(fresh ? GONE : UNREAD);
+    else setMissing(notThere(read));
   }, [fetchDay]);
 
   useEffect(() => {
@@ -75,7 +76,7 @@ export default function useVisitLink({ params, setParams, loading, data, date, v
     turn.current += 1;
     const visit = rowIn(data, id);
     if (visit) latest.current.onOpen(visit, params);
-    else latest.current.onGone();
+    else setMissing(notThere(data));
   }, [params, setParams, loading, data, date, viewMode, setDate, setViewMode, openFromAlert]);
 
   const closeArrival = useCallback(() => setArrival(null), []);

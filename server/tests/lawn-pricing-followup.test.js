@@ -788,7 +788,7 @@ describe('lawn pricing production follow-up', () => {
     expect(lawn.selected.costFloorApplied).toBe(false);
     // Cost-floor MATH still runs for reporting and sits below market here.
     expect(lawn.selected.costFloorAnnual).toBeLessThan(lawn.selected.marketAnnual);
-    expect(lawn.margin).toBeGreaterThan(0.39); // 0.395 on the $516 tapered market price (2026-08-04 re-grid)
+    expect(lawn.margin).toBeCloseTo(0.39, 2); // the reported cost: 20 minutes on site + 12 drive, on the $516 market price
   });
 
   test('reviewed 2,870 sqft estimate stays at 9 applications and Silver-discounted market price', () => {
@@ -862,17 +862,17 @@ describe('lawn pricing production follow-up', () => {
     // Owner 2026-07-17 ("forget all pricing floors"): the $576/yr market
     // cell IS the customer price ($64/app, $48/mo). Under Lawn V13 9x
     // ($20.35/1k/yr whole-lawn + $0.75/1k/visit spot reserve -> $122 at 4.5k),
-    // the reporting floor (~$506.54 minimum-collected, costs ~$329.25) sits
-    // cleanly below the $576 market price (42.8% margin).
+    // the floor (~$506.54 minimum-collected) sits cleanly below the $576
+    // market price. The reported cost is its own figure (20 minutes on site,
+    // 12 drive, $2 callback): $352.22, a 38.9% margin.
     expect(lawn.selected.perApp).toBe(64);
     expect(lawn.annual).toBe(576);
     expect(lawn.monthly).toBe(48);
     expect(lawn.selected.costFloorApplied).toBe(false);
-    expect(lawn.costs.total).toBeGreaterThanOrEqual(329);
-    expect(lawn.costs.total).toBeLessThan(330);
+    expect(lawn.costs.total).toBe(352.22);
     expect(lawn.minimumCollectedAnnualPrice).toBeGreaterThanOrEqual(506);
     expect(lawn.minimumCollectedAnnualPrice).toBeLessThan(507);
-    expect(lawn.margin).toBeCloseTo(0.428, 2);
+    expect(lawn.margin).toBeCloseTo(0.389, 3);
     expect(lawn.pricingBasis).toBe('TABLE_INTERPOLATION');
     expect(lawn.pricingSource).toBe('MARKET_TABLE');
     expect(lawn.selected.marketAnnual).toBe(576);
@@ -1058,7 +1058,7 @@ describe('lawn pricing production follow-up', () => {
     expect(warning.manualDiscountShare).toBeCloseTo(estimate.summary.manualDiscount.amount, 2);
   });
 
-  test('re-armed: a manual discount inside non-lawn headroom raises no margin warning and leaves lawn audit fields at the floor', () => {
+  test('re-armed: a manual discount inside non-lawn headroom leaves the lawn at its floor and raises no pest warning', () => {
     const estimate = generateEstimate(baseInput({
       measuredTurfSf: 5012,
       services: {
@@ -1073,11 +1073,11 @@ describe('lawn pricing production follow-up', () => {
 
     expect(estimate.summary.manualDiscount.capped).toBe(false);
     expect(lawn.manualFinalAnnual).toBeGreaterThanOrEqual(lawn.minimumCollectedAnnualPrice - 0.01);
-    expect(lawn.manualMarginWarning).toBeUndefined();
     expect(pest.manualFinalAnnual).toBeCloseTo(pest.annualAfterDiscount - estimate.summary.manualDiscount.amount, 2);
     // Pest still clears the 35% margin floor under full absorption.
     expect(pest.manualFinalMargin).toBeGreaterThanOrEqual(0.35);
-    expect(estimate.marginWarnings.find((w) => w.type === 'manual_discount_below_margin_floor'))
+    // The lawn line may warn: its reported cost (owner minutes) is not the cost the armed floor is built on.
+    expect(estimate.marginWarnings.find((w) => w.type === 'manual_discount_below_margin_floor' && w.service !== 'lawn_care'))
       .toBeUndefined();
   });
 

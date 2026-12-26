@@ -100,7 +100,7 @@ describe('the portal Irrigation section is the target of the report button', () 
     window.history.replaceState(null, '', '/?tab=property#irrigation');
     render(<PropertyTab customer={lawnCustomer} />);
     await irrigationSection();
-    expect(document.getElementById('irrigation')).toHaveTextContent('Weekly Inches');
+    expect(document.getElementById('irrigation')).toHaveTextContent('Weekly inches');
   });
 
   it('a customer the server does not count as lawn care sees no Weekly Inches field (the report button cannot help them)', async () => {
@@ -108,7 +108,7 @@ describe('the portal Irrigation section is the target of the report button', () 
     window.history.replaceState(null, '', '/?tab=property#irrigation');
     render(<PropertyTab customer={{ ...lawnCustomer, tier: null }} />);
     await irrigationSection();
-    expect(document.getElementById('irrigation')).not.toHaveTextContent('Weekly Inches');
+    expect(document.getElementById('irrigation')).not.toHaveTextContent('Weekly inches');
   });
 });
 

@@ -177,7 +177,7 @@ postgres('neighborhood gate codes from a visit', () => {
     const feed = await neighborhoodGateEntriesForVisits(trx, [v]);
     const alerts = compilePropertyAlerts({ neighborhoodGate: feed.get(v.id), neighborhoodActions: true });
     expect(alerts).toEqual([{
-      type: 'gate', text: 'Gate: 5555 (neighborhood, confirm on site)', neighborhoodEntryId: id, neighborhoodEntryCode: '5555', reportedWrong: true,
+      type: 'gate', text: 'Gate: 5555 (neighborhood, confirm on site)', neighborhoodEntryId: id, neighborhoodEntryCode: '5555', reportedWrong: true, failedHere: true,
     }]);
     // The office sees who reported it, and confirming clears the report.
     mockStaff = admin;
@@ -197,6 +197,161 @@ postgres('neighborhood gate codes from a visit', () => {
     mockStaff = admin;
     expect((await call('PATCH', `/entries/${id}`, { action: 'retire' })).status).toBe(200);
     expect((await rows(n))[0]).toMatchObject({ status: 'retired', flagged_wrong_at: null, flagged_wrong_by: null });
+  });
+
+  describe('Worked, where a neighborhood has two codes', () => {
+    const { loadFailingCodes } = require('../services/gate-code-results');
+    const worked = (visitId, entryId, code) => call('POST', `/visits/${visitId}/entries/${entryId}/worked`, { code });
+    const shown = async (v) => (await neighborhoodGateEntriesForVisits(trx, [v])).get(v.id).map((e) => e.code);
+    // One transaction has one clock: put the answers so far a day back.
+    const nextDay = async () => {
+      await trx('gate_code_results').update({ tried_at: trx.raw("tried_at - interval '1 day'") });
+      await trx('neighborhood_access').update({ last_confirmed_at: trx.raw("last_confirmed_at - interval '1 day'") });
+    };
+
+    test('confirms that code, shows it first, and leaves the other one as it was', async () => {
+      const n = await neighborhood('Maple Court');
+      const [resident, vendor] = [await entry(n, { code: '1111' }), await entry(n, { code: '2222', gate_label: 'Service gate' })];
+      const v = await visit(n);
+      expect(await shown(v)).toEqual(['1111', '2222']);
+      expect(await worked(v.id, vendor, '2222')).toEqual({ status: 200, body: { id: vendor, status: 'active' } });
+      expect(await shown(v)).toEqual(['2222', '1111']);
+      expect((await rows(n)).map((r) => [r.code, r.status])).toEqual([['1111', 'active'], ['2222', 'active']]);
+      expect(await trx('gate_code_results').first()).toMatchObject({ neighborhood_access_id: vendor, scheduled_service_id: v.id, technician_id: tech.id, code: '2222', worked: true });
+      // The other gate's code works on the next visit: it moves up, and neither is lost.
+      await nextDay();
+      await worked((await visit(n)).id, resident, '1111');
+      expect(await shown(v)).toEqual(['1111', '2222']);
+    });
+
+    test('takes back a wrong report, and a second tap on one visit is one answer', async () => {
+      const n = await neighborhood('Oak Bend');
+      const id = await entry(n, { code: '3131' });
+      const v = await visit(n);
+      await wrong(v.id, id);
+      await worked(v.id, id, '3131');
+      expect((await rows(n))[0]).toMatchObject({ status: 'active', flagged_wrong_at: null, flagged_wrong_by: null });
+      expect((await trx('gate_code_results').where({ neighborhood_access_id: id })).map((r) => r.worked)).toEqual([true]);
+    });
+
+    test('refuses a code that changed, no code, and a stop that is not theirs', async () => {
+      const n = await neighborhood('Pine Walk');
+      const id = await entry(n, { code: '4141' });
+      const v = await visit(n);
+      expect((await worked(v.id, id, '9999')).status).toBe(409);
+      expect((await worked(v.id, id)).status).toBe(400);
+      expect((await worked((await visit(n, { technician_id: otherTech.id })).id, id, '4141')).status).toBe(404);
+      expect((await call('POST', `/visits/${v.id}/entries/${id}/maybe`, { code: '4141' })).status).toBe(403);
+      expect(await trx('gate_code_results')).toEqual([]);
+    });
+
+    test('a code typed at the gate is one that worked: listed first, and its old failures no longer count', async () => {
+      const n = await neighborhood('Elm Crossing');
+      const older = await entry(n, { code: '7171' });
+      const v = await visit(n);
+      await worked(v.id, older, '7171');
+      await nextDay();
+      await wrong(v.id, older);
+      await call('POST', `/visits/${v.id}/entries`, { code: '8181' });
+      expect(await shown(v)).toEqual(['8181', '7171']);
+      await nextDay();
+      await call('POST', `/visits/${(await visit(n)).id}/entries`, { code: '7171' });
+      expect(await shown(v)).toEqual(['7171', '8181']);
+      await wrong((await visit(n)).id, older);
+      expect((await loadFailingCodes(trx)).map((bell) => bell.id)).not.toContain(older);
+    });
+
+    test('a report from one stop leaves the next stop free to report the same code', async () => {
+      const n = await neighborhood('Ash Landing');
+      const id = await entry(n, { code: '9191' });
+      const [first, second] = [await visit(n), await visit(n)];
+      await wrong(first.id, id);
+      const feed = await neighborhoodGateEntriesForVisits(trx, [first, second]);
+      const [here, next] = [first, second].map((v) => compilePropertyAlerts({ neighborhoodGate: feed.get(v.id), neighborhoodActions: true })[0]);
+      expect([here.reportedWrong, here.failedHere]).toEqual([true, true]);
+      expect([next.reportedWrong, next.failedHere]).toEqual([true, undefined]);
+    });
+
+    test("a technician's login reaches both answers and nothing else on a code", () => {
+      const { technicianMayReach } = require('../middleware/technician-scope');
+      const at = (answer) => `/api/admin/neighborhood-access/visits/${randomUUID()}/entries/${randomUUID()}/${answer}`;
+      expect(['worked', 'wrong', 'retire'].map((answer) => Boolean(technicianMayReach('POST', at(answer))))).toEqual([true, true, false]);
+    });
+
+    test('two visits in a row that could not get in ring the office, by neighborhood and never with the code', async () => {
+      const n = await neighborhood('Willow Bay');
+      const id = await entry(n, { code: '5151#' });
+      const [first, second] = [await visit(n), await visit(n)];
+      const ringing = async () => (await loadFailingCodes(trx)).filter((bell) => bell.id === id);
+      await wrong(first.id, id);
+      await wrong(first.id, id);
+      expect(await ringing()).toEqual([]);
+      await wrong(second.id, id);
+      const [bell] = await ringing();
+      expect(bell.spec).toMatchObject({ action: 'check a gate code at Willow Bay', why: 'It did not work on two visits in a row.' });
+      expect(JSON.stringify(bell)).not.toContain('5151#');
+      // It worked since: quiet, and one more failure alone does not ring again.
+      await nextDay();
+      await worked((await visit(n)).id, id, '5151#');
+      expect(await ringing()).toEqual([]);
+      await nextDay();
+      await wrong((await visit(n)).id, id);
+      expect(await ringing()).toEqual([]);
+    });
+
+    test.each([
+      ['confirms it', { action: 'confirm' }], ['types a new code', { code: '6262' }], ['retires it', { action: 'retire' }],
+    ])('the office %s: the bell clears', async (_what, change) => {
+      const n = await neighborhood('Birch Hollow');
+      const id = await entry(n, { code: '6161' });
+      await wrong((await visit(n)).id, id);
+      await wrong((await visit(n)).id, id);
+      expect((await loadFailingCodes(trx)).map((bell) => bell.id)).toContain(id);
+      mockStaff = admin;
+      expect((await call('PATCH', `/entries/${id}`, change)).status).toBe(200);
+      expect((await loadFailingCodes(trx)).map((bell) => bell.id)).not.toContain(id);
+    });
+
+    test('two services for one customer on one day are one stop: one answer, and no alert, though one is moved later; another home that day is its own stop', async () => {
+      const n = await neighborhood('Cypress Row');
+      const id = await entry(n, { code: '6565' });
+      const first = await visit(n);
+      const [second] = await trx('scheduled_services').insert({
+        customer_id: first.customer_id, property_id: null, technician_id: tech.id, scheduled_date: TODAY, service_type: 'Lawn Care', status: 'confirmed',
+      }).returning('*');
+      await wrong(first.id, id);
+      expect((await neighborhoodGateEntriesForVisits(trx, [second])).get(second.id)[0].failed_here).toBe(true);
+      await wrong(second.id, id);
+      expect((await loadFailingCodes(trx)).map((bell) => bell.id)).not.toContain(id);
+      await trx('scheduled_services').where({ id: first.id }).update({ scheduled_date: etDateString(addETDays(new Date(), -1)) });
+      expect((await loadFailingCodes(trx)).map((bell) => bell.id)).not.toContain(id);
+      const otherHome = randomUUID();
+      await trx('customer_properties').insert({
+        id: otherHome, customer_id: first.customer_id, label: 'Synthetic two', occupancy_type: 'owner_occupied', address_line1: '102 Synthetic Way',
+        city: 'Lakewood Ranch', zip: '34202', active: true, address_key: randomUUID(), neighborhood_id: n, neighborhood_source: 'office',
+      });
+      const [third] = await trx('scheduled_services').insert({
+        customer_id: first.customer_id, property_id: otherHome, technician_id: tech.id, scheduled_date: TODAY, service_type: 'Pest Control', status: 'confirmed',
+      }).returning('*');
+      expect((await neighborhoodGateEntriesForVisits(trx, [third])).get(third.id)[0].failed_here).toBeUndefined();
+      await wrong(third.id, id);
+      expect((await loadFailingCodes(trx)).map((bell) => bell.id)).toContain(id);
+    });
+
+    test('one failure after the office confirmed a code does not ring again', async () => {
+      const n = await neighborhood('Hazel Glen');
+      const id = await entry(n, { code: '6464' });
+      await wrong((await visit(n)).id, id);
+      await wrong((await visit(n)).id, id);
+      await nextDay();
+      mockStaff = admin;
+      await call('PATCH', `/entries/${id}`, { action: 'confirm' });
+      mockStaff = tech;
+      await wrong((await visit(n)).id, id);
+      expect((await loadFailingCodes(trx)).map((bell) => bell.id)).not.toContain(id);
+      await wrong((await visit(n)).id, id);
+      expect((await loadFailingCodes(trx)).map((bell) => bell.id)).toContain(id);
+    });
   });
 
   test('a technician reaches only a visit on their own route', async () => {

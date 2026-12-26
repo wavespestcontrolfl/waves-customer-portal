@@ -26,12 +26,15 @@ const express = require('express');
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const { ANSWER: HOME_TIE_REASON } = require('../services/home-people');
 const { duplicatesSameAddressLive, duplicatesSameNameLive } = require('../config/feature-gates');
 const {
   findDuplicateGroups, findSameAddressGroups, SAME_ADDRESS_KIND, findSameNameGroups, SAME_NAME_KIND, duplicatePairEligibility, executeMerge, revertMerge, recordLinkedProperty, acquirePairAdjudicationLock,
   REVERT_FINANCIAL_TABLES, CONSENT_CRITICAL_TABLES,
   countActivityRows, activityColumnsFor, UNDO_MERGE_DISMISSAL_REASON, movedPrefUndoRefusals,
+  predictWinnerBackfills,
 } = require('../services/customer-dedupe');
+const { recordNotDuplicate } = require('../services/duplicate-answers');
 
 const router = express.Router();
 router.use(adminAuthenticate, requireAdmin);
@@ -47,6 +50,21 @@ function performedBy(req) {
 // above is journal/audit-column material, never log material).
 function performedById(req) {
   return req.technicianId || (req.technician && req.technician.id) || null;
+}
+
+// Says on each pair when merging it would clear the kept customer's permission to text their contacts: the merge's own
+// prediction, over the full rows the queue does not select.
+async function markClearedTextPermission(groups) {
+  const ids = groups.flatMap((g) => [g.winner.id, ...g.candidates.map((c) => c.customer.id)]);
+  if (!ids.length) return;
+  const rows = new Map((await db('customers').whereIn('id', ids).select('*')).map((row) => [String(row.id), row]));
+  for (const { winner, candidates } of groups) {
+    for (const candidate of candidates) {
+      const [kept, other] = [rows.get(String(winner.id)), rows.get(String(candidate.customer.id))];
+      if (!kept?.service_contacts_consent_at || !other) continue;
+      if (predictWinnerBackfills(kept, other).backfills.service_contacts_consent_at === null) candidate.evidence = { ...candidate.evidence, clears_text_permission: true };
+    }
+  }
 }
 
 router.get('/', async (req, res) => {
@@ -104,6 +122,13 @@ router.get('/', async (req, res) => {
         payload.sameNameGroups = [];
         payload.sameNameError = 'Could not load same-name duplicates';
       }
+    }
+    const listed = [payload.groups, payload.sameAddressGroups, payload.sameNameGroups].flatMap((list) => list || []);
+    try {
+      await markClearedTextPermission(listed);
+    } catch (err) {
+      for (const candidate of listed.flatMap((g) => g.candidates)) candidate.evidence = { ...candidate.evidence, clears_text_permission: 'unknown' };
+      logger.error(`[admin-customer-duplicates] text permission check failed: ${err.message}`);
     }
     res.json(payload);
   } catch (err) {
@@ -706,40 +731,17 @@ router.post('/dismiss', async (req, res) => {
   if (!UUID_RE.test(idA) || !UUID_RE.test(idB) || idA === idB) {
     return res.status(400).json({ error: 'customerIdA and customerIdB must be distinct customer UUIDs' });
   }
-  const [a, b] = idA < idB ? [idA, idB] : [idB, idA];
   // The undo-merge sentinel is system metadata that rides in this same
   // column (Codex round 3 P2): an operator typing that exact word as their
   // reason would record a "not a duplicate" verdict findDuplicateGroups
   // reads as an undo suppression — the pair would stay visible and
   // mergeable instead of leaving the queue. Reserved, refused up front.
   const reasonText = reason == null ? '' : String(reason).trim();
-  if (reasonText === UNDO_MERGE_DISMISSAL_REASON) {
-    return res.status(400).json({ error: `"${UNDO_MERGE_DISMISSAL_REASON}" is a reserved system reason — describe why these are different people instead` });
+  if ([UNDO_MERGE_DISMISSAL_REASON, HOME_TIE_REASON].includes(reasonText)) {
+    return res.status(400).json({ error: `"${reasonText}" is a reserved system reason — describe why these are different people instead` });
   }
   try {
-    // Under the pair's adjudication lock: a confirmed-card merge of this
-    // pair re-decides eligibility under the same lock, so a verdict here
-    // and a merge there cannot interleave (customer-dedupe.js).
-    await db.transaction(async (trx) => {
-      await acquirePairAdjudicationLock(trx, a, b);
-      // MERGE, not ignore (Codex round 1 P1): revertMerge stamps this same
-      // row with the UNDO_MERGE_DISMISSAL_REASON sentinel, which
-      // findDuplicateGroups treats as non-hiding by default specifically so
-      // the pair stays reviewable here. An .ignore() would leave that
-      // sentinel in place forever — the operator's explicit "not a
-      // duplicate" verdict must replace it (and any prior verdict's stale
-      // reason/timestamp) so the pair is actually excluded from the queue
-      // going forward, the ordinary dismissal contract.
-      await trx('customer_duplicate_dismissals')
-        .insert({
-          customer_id_a: a,
-          customer_id_b: b,
-          reason: reasonText ? reasonText.slice(0, 500) : null,
-          created_by: performedBy(req),
-        })
-        .onConflict(['customer_id_a', 'customer_id_b'])
-        .merge(['reason', 'created_by']);
-    });
+    await recordNotDuplicate({ idA, idB, reason: reasonText ? reasonText.slice(0, 500) : null, by: performedBy(req) });
     res.json({ ok: true });
   } catch (err) {
     logger.error(`[admin-customer-duplicates] dismiss failed: ${err.message}`);

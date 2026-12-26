@@ -88,13 +88,13 @@ describe('PR 2: General Pest & Cockroach $0 cleanups (2026-12-02 all rec)', () =
     expect(unknownUsage.warning).toBeTruthy();
   });
 
-  test('pestVisitCostModel uses real $4.22 house mix (Antapex 1 g, owner 2026-12-21) + 7.8% callback reserve + indoor time/chem while keeping customer prices & floor untouched', () => {
+  test('pestVisitCostModel uses real $2.26 house mix (two-tank recipe, 2026-12-24) + 7.8% callback reserve + indoor time/chem while keeping customer prices & floor untouched', () => {
     expect(PEST.floor).toBe(89); // in-code default unchanged (prod DB pricing_config keeps $79 untouched)
     expect(PEST.enforceFloorPostDiscount).toBe(false);
 
     const ext = pricePestControl({ homeSqFt: 2500, lotSqFt: 9000 }, { frequency: 'quarterly' });
     expect([ext.perApp, ext.annual, ext.monthly]).toEqual([115, 460, 38.33]);
-    expect(ext.costs.materialPerVisit).toBe(4.22);
+    expect(ext.costs.materialPerVisit).toBe(2.26);
     expect(ext.costs.callbackReservePerVisit).toBeGreaterThan(0);
     expect(ext.costs.fullyAllocatedCost).toBeCloseTo(
       ext.costs.directServiceCost + ext.costs.driveLaborCost + ext.costs.callbackReservePerVisit,
@@ -106,15 +106,15 @@ describe('PR 2: General Pest & Cockroach $0 cleanups (2026-12-02 all rec)', () =
       { frequency: 'quarterly' },
     );
     expect(withIndoor.perApp).toBe(130);
-    expect(withIndoor.costs.materialPerVisit).toBe(8.22); // $4.22 + $4.00 indoor
+    expect(withIndoor.costs.materialPerVisit).toBe(6.26); // $2.26 + $4.00 indoor
     expect(withIndoor.costs.onSiteLaborCost).toBeGreaterThan(ext.costs.onSiteLaborCost);
     expect(withIndoor.costs.callbackReservePerVisit).toBeGreaterThan(ext.costs.callbackReservePerVisit);
 
-    // Monthly & Bi-Monthly visits omit Taurus SC ($1.95) per inventory recipes & 4x/yr Taurus cap
+    // Monthly & Bi-Monthly visits omit Taurus SC ($0.32) per inventory recipes & 4x/yr Taurus cap
     const bimonthly = pricePestControl({ homeSqFt: 2500, lotSqFt: 9000 }, { frequency: 'bimonthly' });
     const monthly = pricePestControl({ homeSqFt: 2500, lotSqFt: 9000 }, { frequency: 'monthly' });
-    expect(bimonthly.costs.materialPerVisit).toBe(2.27);
-    expect(monthly.costs.materialPerVisit).toBe(2.27);
+    expect(bimonthly.costs.materialPerVisit).toBe(1.94);
+    expect(monthly.costs.materialPerVisit).toBe(1.94);
     expect(bimonthly.margin).toBeGreaterThan(0.5);
     expect(monthly.margin).toBeGreaterThan(0.5);
 
@@ -125,7 +125,7 @@ describe('PR 2: General Pest & Cockroach $0 cleanups (2026-12-02 all rec)', () =
       frequency: 'quarterly',
       bedroomCount: 1,
     });
-    expect(unitInterior.costs.materialPerVisit).toBe(8.22);
+    expect(unitInterior.costs.materialPerVisit).toBe(6.26);
     expect(unitInterior.costs.onSiteLaborCost).toBeGreaterThan(ext.costs.onSiteLaborCost);
     expect(unitInterior.margin).toBeGreaterThan(0);
     expect(unitInterior.margin).toBeLessThan(1);
