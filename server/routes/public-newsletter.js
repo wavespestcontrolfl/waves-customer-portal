@@ -593,6 +593,8 @@ router.post('/subscribe', subscribeLimiter, async (req, res) => {
 // docs/design/DECISIONS.md). Tokens mirror GLASS_THEME in
 // email-template.js: canonical navy #04395E ink, orb-scene background,
 // frosted card, gold action bar; 16px prose, nothing under 14px.
+// The background is a fixed layer so it covers a page of any length
+// (iPhones ignore background-attachment: fixed).
 function renderConfirmPage(heading, bodyHtml) {
   return `
       <!doctype html>
@@ -604,9 +606,7 @@ function renderConfirmPage(heading, bodyHtml) {
         <title>${heading} — Waves Pest Control</title>
         <style>
           * { box-sizing: border-box; }
-          body { font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Inter, Arial, sans-serif; margin: 0; padding: clamp(40px, 8vw, 72px) 20px; color: #04395E; min-height: 100vh; background: #EDF4FA; }
-          /* Fixed layer, so the background covers the whole page however long it is (iPhones ignore background-attachment: fixed). */
-          body::before { content: ''; position: fixed; inset: 0; z-index: -1; background-image: radial-gradient(1200px 800px at -8% 12%,rgba(10,126,194,.22),transparent 60%),radial-gradient(1000px 700px at 108% 0%,rgba(56,170,225,.16),transparent 60%),radial-gradient(900px 700px at 96% 90%,rgba(6,90,140,.13),transparent 62%),radial-gradient(800px 600px at -6% 100%,rgba(240,165,0,.15),transparent 58%),linear-gradient(180deg,#EAF3FB 0%,#F6FAFE 48%,#EAF2F9 100%); }
+          body { font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Inter, Arial, sans-serif; margin: 0; padding: clamp(40px, 8vw, 72px) 20px; color: #04395E; min-height: 100vh; background: #EDF4FA; } body::before { content: ''; position: fixed; inset: 0; z-index: -1; background-image: radial-gradient(1200px 800px at -8% 12%,rgba(10,126,194,.22),transparent 60%),radial-gradient(1000px 700px at 108% 0%,rgba(56,170,225,.16),transparent 60%),radial-gradient(900px 700px at 96% 90%,rgba(6,90,140,.13),transparent 62%),radial-gradient(800px 600px at -6% 100%,rgba(240,165,0,.15),transparent 58%),linear-gradient(180deg,#EAF3FB 0%,#F6FAFE 48%,#EAF2F9 100%); }
           main { max-width: 520px; margin: 0 auto; overflow-wrap: anywhere; }
           h1 { font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Inter, Arial, sans-serif; font-size: 32px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 10px; color: #04395E; }
           p { line-height: 1.6; color: #2A3F5F; font-size:16px; }
@@ -635,8 +635,7 @@ function renderConfirmPage(heading, bodyHtml) {
             .box, .btn { background: Canvas; color: CanvasText; border: 1px solid CanvasText; backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: none; }
           }
           @media print {
-            body { background: #FFFFFF; padding: 16px; }
-            body::before { display: none; }
+            body { background: #FFFFFF; padding: 16px; } body::before { display: none; }
             .box { background: #FFFFFF; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none; border-color: #D7D2C4; break-inside: avoid; }
           }
         </style>

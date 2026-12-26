@@ -144,7 +144,7 @@ export default function ServiceOutlinePage() {
               onClick={() => trackCtaClick(estimatePath)}
               data-glass-accent=""
               data-glass-size="primary"
-              className="inline-flex h-12 items-center justify-center rounded-[10px] bg-waves-blue-deeper px-4 text-sm font-semibold text-white hover:bg-waves-blue-dark"
+              className="inline-flex h-12 items-center justify-center rounded-[10px] bg-waves-blue-deeper px-4 text-sm font-semibold text-white no-underline hover:bg-waves-blue-dark"
             >
               View Estimate
             </a>
