@@ -194,13 +194,10 @@ export default function BuilderProspectsPage({ embedded = false }) {
   const jobSites = useJobSites(kind);
 
   return (
-    <UiSurface density="comfortable" className="mx-auto max-w-[1100px]">
+    <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
       {!embedded && <AdminCommandHeader variant="workspace" title="Builders" icon={Hammer} />}
 
-      <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-ink-secondary">
-        Builders who pull permits from the county, so you can pitch them pre-slab termite treatment. Unincorporated Manatee County only.
-        The county list updates each Monday. Press a builder to see the job sites it opened most recently.
-      </div>
+      <p className="m-0 mb-3 text-ui-body text-ink-secondary">Unincorporated Manatee only</p>
 
       <div className="mb-3 flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Kind of builder">
         {KINDS.map((entry) => (
@@ -213,7 +210,7 @@ export default function BuilderProspectsPage({ embedded = false }) {
       {loading && <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Loading builders…</div>}
       {error && <ActionFeedback error onRetry={load} className="mb-3">{error}</ActionFeedback>}
       {/* No permit on file yet (before the first county sync): no week and no 12-month claim to make. */}
-      {data && !data.week && <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">No county permit data on file.</div>}
+      {data && !data.week && <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">No permits yet</div>}
       {data && data.week && (
         <>
           <p className="mb-3 text-ui-body text-zinc-900">{summaryText(data, active.noun)}</p>

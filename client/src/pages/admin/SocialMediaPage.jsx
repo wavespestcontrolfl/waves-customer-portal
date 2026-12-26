@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback, useRef, Suspense } from "react";
-import AdminLink from "../../components/admin/AdminLink";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Share2 } from "lucide-react";
@@ -132,6 +131,8 @@ const SOCIAL_TAB_GROUPS = [
     tabs: ["analytics"],
   },
 ];
+// The automation card shows where automatic posting is run from.
+const STATUS_TABS = ["campaigns", "rss"];
 const SOCIAL_LEAF_BY_KEY = Object.fromEntries(
   SOCIAL_TABS.map((s) => [s.key, s]),
 );
@@ -272,7 +273,7 @@ export default function SocialMediaPage() {
         }}
       />
       <AutomationStatus
-        automation={status?.automation}
+        automation={STATUS_TABS.includes(tab) ? status?.automation : null}
         busy={pauseLoading}
         onToggle={async () => {
           setPauseLoading(true);
@@ -292,12 +293,6 @@ export default function SocialMediaPage() {
           }
         }}
       />
-      <AdminLink
-        href="/admin/settings?tab=integrations&category=social"
-        className="mb-4 flex min-h-11 w-fit items-center text-14 font-medium text-[var(--waves-ocean)] u-focus-ring"
-      >
-        Open Integrations
-      </AdminLink>
       <TabBody tab={tab} showToast={showToast} loadData={loadData} history={history} stats={stats} failed={Boolean(readError)} />
       {toast && (
         <UiCard role="status" className="pointer-events-none fixed right-4 top-[calc(20px+env(safe-area-inset-top))] z-[300] max-w-[calc(100vw-32px)] px-4 py-3 text-14">
@@ -382,7 +377,7 @@ function ChannelToggles({ channels, onChange }) {
             checked={channels.includes(channel)}
             onChange={() => toggle(channel)}
           />
-          {channel === "gbp" ? "GBP" : channel}
+          {platformLabel(channel, { gbp: "Google" })}
         </label>
       ))}
     </div>
@@ -399,7 +394,13 @@ function autonomousRunMessage(result, mode) {
 function autonomousStateLabel(status) {
   if (!status) return "Status unknown";
   if (status.paused) return "Paused";
-  return status.enabled && status.globalAutomationEnabled ? "Autonomous" : "Not fully enabled";
+  return status.enabled && status.globalAutomationEnabled ? "Autonomous" : "Not set up";
+}
+
+// The channels and how often, such as "Google, every 20 hours".
+function autopilotLine(status) {
+  const channels = (status?.channels || CAMPAIGN_CHANNELS).map((key) => platformLabel(key, { gbp: "Google" }));
+  return [...channels, `every ${status?.intervalHours || 24} hours`, status?.mode === "draft" && "drafts only"].filter(Boolean).join(", ");
 }
 
 function AutonomousStudioPanel({ showToast, onRan }) {
@@ -440,33 +441,30 @@ function AutonomousStudioPanel({ showToast, onRan }) {
   return (
     <Card
       className={cn(
-        "mb-4 flex justify-between items-center gap-4 border-l-4 flex-wrap",
-        stateIsAlert ? "border-l-alert-fg" : "border-l-zinc-900",
+        "mb-4 flex justify-between items-center gap-4 flex-wrap",
+        stateIsAlert && "border-alert-fg",
       )}
     >
       <div>
         <div className="flex gap-2 items-center mb-1">
           <div className="text-ui-body text-zinc-900 font-medium">
-            Autonomous Social Studio
+            Autopilot
           </div>
           <Badge tone={stateIsAlert ? "alert" : "neutral"}>{stateLabel}</Badge>
           {status?.dryRun && <Badge>Dry run</Badge>}
         </div>
         {statusError ? (
           <ActionFeedback error onRetry={load}>
-            Autonomous studio status unavailable: {statusError}
+            Autopilot status did not load: {statusError}
           </ActionFeedback>
         ) : (
           <div className="text-ui-body text-ink-secondary">
-            Mode: {status?.mode || "publish"} · Cadence: every{" "}
-            {status?.intervalHours || 24}h · Channels:{" "}
-            {(status?.channels || []).join(", ") || "gbp, facebook, instagram"}
+            {autopilotLine(status)}
           </div>
         )}
         {latest && (
           <div className="text-ui-body text-ink-secondary mt-1">
-            Last run: {latest.status} · {latest.topic || "no topic"} ·{" "}
-            {formatRunDate(latest.started_at)}
+            Last run: {[latest.status, latest.topic, formatRunDate(latest.started_at)].filter(Boolean).join(", ")}
           </div>
         )}
       </div>
@@ -785,7 +783,7 @@ function AutonomousRunCard({ run, variantChoice, setVariantChoice, acting, appro
                 <div className="flex gap-1.5 flex-wrap mt-2.5">
                   {channels.map((channel) => (
                     <Badge key={`${run.id}-${channel}`}>
-                      {channel === "gbp" ? "GBP" : channel}
+                      {platformLabel(channel, { gbp: "Google" })}
                     </Badge>
                   ))}
                   {run.post?.status && <Badge>post {run.post.status}</Badge>}
@@ -963,14 +961,13 @@ function AutonomousRunAuditTab({ showToast, onRan }) {
       <Card className="flex justify-between items-center gap-4 flex-wrap">
         <div>
           <div className="text-ui-body font-medium text-zinc-900">
-            Autonomous Run Audit
+            Autopilot runs
           </div>
-          <div className="text-ui-body text-ink-secondary mt-1">
-            Last run:{" "}
-            {lastRun
-              ? `${lastRun.status} · ${formatRunDate(lastRun.startedAt)}`
-              : "none"}
-          </div>
+          {lastRun && (
+            <div className="text-ui-body text-ink-secondary mt-1">
+              Last run: {lastRun.status}, {formatRunDate(lastRun.startedAt)}
+            </div>
+          )}
         </div>
         <div className="flex gap-2 flex-wrap">
           <Button
@@ -1000,7 +997,7 @@ function AutonomousRunAuditTab({ showToast, onRan }) {
         </Card>
       )}
 
-      <div className="flex gap-2.5 mb-4 flex-wrap">
+      {runs.length > 0 && <div className="flex gap-2.5 mb-4 flex-wrap">
         {[
           { label: "Runs", value: runs.length },
           { label: "Pending Approval", value: pending },
@@ -1028,7 +1025,7 @@ function AutonomousRunAuditTab({ showToast, onRan }) {
             </div>
           </Card>
         ))}
-      </div>
+      </div>}
 
       {loading ? (
         <div className="text-ink-secondary p-10 text-center">
@@ -1036,7 +1033,7 @@ function AutonomousRunAuditTab({ showToast, onRan }) {
         </div>
       ) : runs.length === 0 ? (
         <Card className="text-center text-ink-secondary">
-          No autonomous social studio runs yet.
+          No runs yet
         </Card>
       ) : (
         <div className="grid gap-3">
@@ -1136,7 +1133,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
       <AutonomousStudioPanel showToast={showToast} onRan={onSaved} />
       <div
         style={{
-          gridTemplateColumns: isMobile ? "1fr" : "360px 1fr",
+          gridTemplateColumns: isMobile || !preview ? "1fr" : "360px 1fr",
         }}
         className="grid gap-4"
       >
@@ -1252,20 +1249,8 @@ function CampaignBuilderTab({ showToast, onSaved }) {
           )}
         </div>
 
-        <div>
-          {!preview ? (
-            <Card className="min-h-[280px] grid place-items-center text-ink-secondary text-center">
-              <div>
-                <div className="text-ui-body text-zinc-900 font-medium mb-1.5">
-                  Build autonomous local posts
-                </div>
-                <div className="text-ui-body">
-                  The studio uses service facts, content history,
-                  review proof, and competitor patterns.
-                </div>
-              </div>
-            </Card>
-          ) : (
+        {preview && (
+          <div>
             <div className="grid gap-3">
               {Object.entries(drafts).map(([platform, text]) => {
                 const validation = preview.validation?.[platform];
@@ -1334,8 +1319,8 @@ function CampaignBuilderTab({ showToast, onSaved }) {
                 </Card>
               )}
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </>
   );
@@ -1939,7 +1924,7 @@ function ComposeTab({ showToast, onPublished }) {
   return (
     <div
       style={{
-        gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr",
+        gridTemplateColumns: isMobile || !preview ? "1fr" : "1fr 1fr",
       }}
       className="grid gap-4"
     >
@@ -1949,7 +1934,7 @@ function ComposeTab({ showToast, onPublished }) {
         <Card>
           {" "}
           <div className="text-ui-body font-medium text-zinc-900 mb-4">
-            Content Source
+            Post
           </div>{" "}
           <div className="mb-3">
             {" "}
@@ -1993,32 +1978,21 @@ function ComposeTab({ showToast, onPublished }) {
               disabled={generating}
               className="flex-1"
             >
-              {generating ? "Generating AI Content..." : "Generate AI Preview"}
+              {generating ? "Writing..." : "Preview"}
             </Button>{" "}
             <Button
               onClick={handlePublish}
               disabled={publishing || !preview}
               className="flex-1"
             >
-              {publishing ? "Publishing..." : "Publish All"}
+              {publishing ? "Publishing..." : "Publish"}
             </Button>{" "}
           </div>{" "}
         </Card>{" "}
       </div>
       {/* Right — Preview */}
-      <div>
-        {!preview ? (
-          <Card className="text-center !p-[60px] text-ink-secondary">
-            {" "}
-            <div className="text-[32px] mb-3"></div>{" "}
-            <div className="text-ui-body">
-              Enter content and click Generate AI Preview
-            </div>{" "}
-            <div className="text-ui-body mt-1">
-              AI will create platform-optimized versions for each channel
-            </div>{" "}
-          </Card>
-        ) : (
+      {preview && (
+        <div>
           <div className="grid gap-2.5">
             {["facebook", "instagram", "linkedin", "gbp"].map((platform) => (
               <Card
@@ -2046,8 +2020,8 @@ function ComposeTab({ showToast, onPublished }) {
               </Card>
             ))}
           </div>
-        )}
-      </div>{" "}
+        </div>
+      )}
     </div>
   );
 }
@@ -2117,7 +2091,7 @@ function RSSTab({ showToast, onPublished }) {
   if (loadError)
     return (
       <ActionFeedback error onRetry={load}>
-        RSS feed unavailable: {loadError}
+        RSS feed did not load: {loadError}
       </ActionFeedback>
     );
   return (
