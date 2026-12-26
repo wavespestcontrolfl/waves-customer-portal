@@ -76,6 +76,8 @@ const SERVICE_OPTION_SCHEMAS = {
       // named, so the retired recurring tiers stay harmless here.
       tier: { enum: ['basic', 'standard', 'enhanced', 'premium'] },
     },
+    // Without one the pricer picks weeds: the call must say which, or the composer skips (owner 2026-12-26), as with mosquito's tier.
+    required: ['treatmentType'],
     additionalProperties: false,
   },
   lawnPestControl: { type: 'object', additionalProperties: false, properties: {} },
