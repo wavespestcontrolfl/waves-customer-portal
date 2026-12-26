@@ -52,11 +52,6 @@ const SORTS = [
   ["amount-asc", /\b(lowest|smallest|cheapest)( first| amount)?\b/],
 ];
 
-// What is left to look for in the leads: an order ("oldest") puts every open lead in order, it does not name one.
-export const leadSearchWords = (text) => (
-  SORTS.reduce((words, [, re]) => words.replace(new RegExp(re.source, "gi"), " "), text).trim().replace(/\s+/g, " ")
-);
-
 export const estimateListWords = (list) => LISTS.find(([key]) => key === list)?.[1] || "";
 
 // `list` is "all" and `period` and `sort` are null when nothing typed asks for one.
@@ -76,6 +71,21 @@ export function readEstimateSearch(text) {
   const sort = SORTS.find(([, re]) => take(re))?.[0] || null;
   const asks = list !== "all" || Boolean(period || sort);
   return { list, period, sort, asks, words: words.trim().replace(/\s+/g, " ") };
+}
+
+// What is left to look for in the leads. An order ("oldest") or a period ("this month") narrows the leads read; neither
+// is a name.
+export function leadSearchWords(text) {
+  const period = readEstimateSearch(text).period && PERIODS.find(([re]) => re.test(text.toLowerCase()));
+  return [...SORTS.map(([, re]) => re), ...(period ? [period[0]] : [])]
+    .reduce((words, re) => words.replace(new RegExp(re.source, "gi"), " "), text).trim().replace(/\s+/g, " ");
+}
+
+// Whether a lead came in during the typed period. One whose own name or address holds the typed words always counts.
+export function leadInPeriod(lead, { period }, text, now = Date.now()) {
+  if (!period) return true;
+  const own = normalizeSearchText([lead.first_name, lead.last_name, lead.address, lead.city].filter(Boolean).join(" "));
+  return period(Date.parse(lead.first_contact_at || lead.created_at), now) || own.includes(normalizeSearchText(text));
 }
 
 // Whether the search finds an estimate. A row whose own name or address holds the typed words always counts, so

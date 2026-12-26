@@ -384,6 +384,20 @@ it("orders every open lead when an order is typed, and looks only for the other 
   expect(new Set(reads)).toEqual(new Set([null, "ann"]));
 });
 
+it("a typed period keeps the leads that came in during it, with or without a name", async () => {
+  const reads = serveLeads(() => [leadFor("1", "Ann", { first_contact_at: ago(2 * DAY) }), leadFor("2", "Bea", { first_contact_at: ago(20 * DAY) })]);
+  const { container } = renderPage(1440);
+  const shown = () => [...container.querySelectorAll("[data-person]")].map((row) => row.dataset.person);
+  await waitFor(() => expect(shown()).toHaveLength(2));
+  type("7 days");
+  await waitFor(() => expect(shown()).toEqual(["lead:lead-1"]));
+  type("Bea last 30 days");
+  await waitFor(() => expect(shown()).toEqual(["lead:lead-2"]));
+  type("bea 7 days");
+  await waitFor(() => expect(shown()).toEqual([]));
+  expect(reads.filter((search) => /day/i.test(search || ""))).toEqual([]);
+});
+
 it("a deleted lead leaves its estimate on a row of its own", async () => {
   let leads = [leadFor("1", "Ann")];
   listRows = [toCall("1", "Ann")];

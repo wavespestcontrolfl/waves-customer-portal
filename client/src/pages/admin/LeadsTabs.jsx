@@ -23,7 +23,7 @@ import { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import useIsMobile from "../../hooks/useIsMobile";
 import { isAdminLogin } from "../../lib/adminAuth";
 import PersonRow from "./quotes/PersonRow";
-import { leadSearchWords } from "./quotes/estimateSearch";
+import { leadInPeriod, leadSearchWords } from "./quotes/estimateSearch";
 import { draftHold, eventTime, groupPeople, isOutWithCustomer, orderPeople, stageWord } from "./quotes/quote-people";
 import {
   ActionFeedback,
@@ -1350,8 +1350,8 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
   // PIPELINE TAB
   // ═════════════════════════════════════════════════════════════════════════
   const people = useMemo(
-    () => orderPeople(groupPeople({ leads, openLeads, found: leadsOnly ? NONE : desk.found, estimates: desk.estimates }), desk.typed),
-    [leads, openLeads, leadsOnly, desk.found, desk.estimates, desk.typed],
+    () => orderPeople(groupPeople({ leads: leads.filter((lead) => leadInPeriod(lead, desk.typed, filters.search)), openLeads, found: leadsOnly ? NONE : desk.found, estimates: desk.estimates }), desk.typed),
+    [leads, openLeads, leadsOnly, filters.search, desk.found, desk.estimates, desk.typed],
   );
   const shownLeads = useMemo(() => people.map((person) => person.lead).filter(Boolean), [people]);
   const { callLead, callDialog } = useLeadCalls(shownLeads, () => pipelineLoadState === "success");
