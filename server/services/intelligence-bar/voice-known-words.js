@@ -42,7 +42,7 @@ function saysWhere(word, { city = '', address = '' }) {
 const plain = (text) => String(text || '').toLowerCase().replace(/[’']s\b/g, '').replace(/[^a-z0-9 ]/g, ' ').split(' ').filter(Boolean);
 
 // A name in the middle of a sentence is written with a capital: "is Miguel on the books tomorrow" is not about his own day.
-const NAMES = /(?<=[a-z,;0-9] )(?!I\b|OK\b|Waves\b)[A-Z][a-z]+/g;
+const NAMES = /(?<=[a-z,;0-9] )(?!I\b|I(?:ve|m|ll|d)\b|OK\b|Waves\b)[A-Z][a-z]+/g;
 const CALENDAR_NAME = /^(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|january|february|march|april|may|june|july|august|september|october|november|december|christmas|new|years?|eve|day)$/;
 
 // "What does miguel have tomorrow", "where is miguel headed": somebody else's day, also when his name has no capital.

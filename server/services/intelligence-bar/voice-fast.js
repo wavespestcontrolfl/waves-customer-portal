@@ -180,11 +180,20 @@ async function customerPicked(fields, words, find, chosenId) {
   return another || !(exact.length + alike.length || POINTS_AT_SCREEN.test(norm(fields.person)) || soundOf(fields.person) === soundOf(nameOf(chosen))) ? bar('another_person_named') : asCustomer(chosen);
 }
 
-async function findCustomer(fields, words, screen, find, chosenId) {
+/** "Sarasota Mary Smith": the city said before the name says which one, like "Mary Smith in Sarasota". */
+function cityFirst(fields, everyone) {
+  const person = norm(fields.person);
+  const city = !fields.street && everyone.map((c) => norm(c.city)).find((place) => place && person.startsWith(`${place} `));
+  return city && !namedLike(everyone, person).exact.length ? { ...fields, person: person.slice(city.length + 1), street: city } : fields;
+}
+
+async function findCustomer(heard, words, screen, find, chosenId) {
+  let fields = heard;
   if (chosenId) return customerPicked(fields, words, find, chosenId);
   if (!fields.person || POINTS_AT_SCREEN.test(norm(fields.person))) return customerOnScreen(fields, words, screen, find);
   if (!nameSaid(fields.person, words)) return bar('person_not_in_words');
   const everyone = await find.allCustomers();
+  fields = cityFirst(fields, everyone);
   const { exact, alike } = namedAs(everyone, fields, words);
   if (!exact.length) return bar('person_not_found');
   const found = everyone.filter((c) => exact.includes(c) || alike.includes(c)); // one order, whichever spelling was heard: "the second one"
@@ -565,6 +574,7 @@ const GENERIC_SERVICE = new RegExp(`\\b(?:${MONTHS.join('|')}|visits?|appointmen
 function cleaned(answer) {
   const fields = Object.fromEntries(Object.entries(answer || {}).map(([k, v]) => [k, typeof v === 'string' ? (/[a-z0-9]/i.test(v) ? v.replace(/^["'`\s]+|["'`\s]+$/g, '') : '') : v]));
   if (POINTS_AT_SCREEN.test(norm(fields.person))) Object.assign(fields, { person: '', open_record: true }); // "her" names nobody
+  if (fields.action === 'next_stop' && fields.person) fields.action = 'next_visit'; // "Mary Smith's next stop" is hers, not his
   return { ...fields, service: String(fields.service || '').replace(GENERIC_SERVICE, ' ').replace(/\s+/g, ' ').trim() };
 }
 

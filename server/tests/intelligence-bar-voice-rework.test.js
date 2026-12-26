@@ -117,4 +117,18 @@ describe('a fresh set, 2026-12-26', () => {
     expect((await check('gimme the next stop I got today', { action: 'next_stop', day: '2026-12-21' })).reply).toMatch(/Sam Porter at 2 PM/);
     expect((await check('gimme the next stop I got tomorrow', { action: 'next_stop', day: '2026-12-22' })).kind).toBe('full_bar');
   });
+  test('"asking whether" leaves the words to be written: no text goes out like that', async () => {
+    const text = (words, message) => check(words, { action: 'text_customer', person: 'Karen Whitlock', message });
+    expect((await text('text Karen Whitlock asking whether the backyard gate is open', 'asking whether the backyard gate is open')).kind).toBe('full_bar');
+    expect((await text('text Karen Whitlock asking whether the backyard gate is open', 'the backyard gate is open')).kind).toBe('full_bar');
+  });
+  test('the city before the name says which one; another city finds nobody', async () => {
+    const cancel3 = (city) => check(`scratch ${city} Mary Smith's Wednesday visit.`, cancel({ person: `${city} Mary Smith`, current_day: '2026-12-23' }));
+    expect((await cancel3('Sarasota')).toolUse.input).toEqual({ appointment_id: 'mary1-pest' });
+    expect((await cancel3('Venice')).kind).not.toBe('action');
+  });
+  test('"Mary Smith\'s next stop" is hers, and "my next stop" is his', async () => {
+    expect((await check("Mary Smith's next stop?", { action: 'next_stop', person: 'Mary Smith' })).reason).toBe('two_people');
+    expect((await check("what's my next stop after Jane Doe", { action: 'next_stop', person: 'Jane Doe' })).kind).toBe('full_bar');
+  });
 });
