@@ -231,3 +231,57 @@ describe('recorded commands', () => {
     expect(right).toBeGreaterThanOrEqual(Math.ceil(recorded[set].length * 0.9));
   });
 });
+
+describe('off the route is no move', () => {
+  const World = require('./fixtures/ib-voice/world');
+  const { ground } = require('../services/intelligence-bar/voice-fast');
+  const check = (words, fields) => ground({ action: 'move_visit', person: 'John Carver', ...fields }, { words, screen: World.screenOf(''), now: World.NOW, find: World.find, technicianId: World.TECHNICIAN });
+
+  test.each([
+    'pull John Carver in Venice off my route for the 29th',
+    'take John Carver in Venice off the schedule for the 29th',
+    'remove John Carver in Venice from my calendar on the 29th',
+    'take John Carver in Venice off my pest control route for the 29th',
+  ])('%s', async (words) => {
+    expect(await check(words, { day: '2026-12-29' })).toMatchObject({ kind: 'full_bar', reason: 'off_the_route' });
+  });
+
+  test('also when the day is another one than the visit is on', async () => {
+    for (const words of ['take John Carver in Venice off my pest control route for the 30th', 'remove John Carver in Venice from my Venice pest control route on the 30th', 'on my route for the 30th, take John Carver in Venice off']) {
+      expect(await check(words, { day: '2026-12-30' })).toMatchObject({ kind: 'full_bar', reason: 'off_the_route' });
+    }
+  });
+
+  test('a move to the day it is on already changes nothing, so it is no card', async () => {
+    expect(await check('pull John Carver in Venice for the 29th', { day: '2026-12-29' })).toMatchObject({ kind: 'full_bar', reason: 'already_then' });
+    expect(await check('move John Carver in Venice to the 29th at 3 PM', { day: '2026-12-29', time: '15:00' })).toMatchObject({ kind: 'full_bar', reason: 'already_then' });
+    expect((await check('move John Carver in Venice to the 29th at 4 PM', { day: '2026-12-29', time: '16:00' })).toolUse.input).toEqual({ appointment_id: 'john-pest', new_date: '2026-12-29', new_time_window: '4 PM' });
+  });
+
+  test('a real move still gets its card', async () => {
+    expect(await check('move John Carver in Venice to the 30th', { day: '2026-12-30' })).toMatchObject({ kind: 'action', toolUse: { name: 'reschedule_appointment', input: { appointment_id: 'john-pest', new_date: '2026-12-30' } } });
+  });
+});
+
+test('"her garage code changed" beside the new code is no note', async () => {
+  const words = "Tom Nguyen's garage code changed, it's 9035 now";
+  const heard = { action: 'save_access', person: 'Tom Nguyen', garage_code: '9035', access_note: "Tom Nguyen's garage code changed" };
+  expect((await check(words, heard)).toolUse.input).toEqual({ customer_id: 'tom', garage_code: '9035' });
+});
+
+test('how to get in stays a note beside a code', async () => {
+  const words = "Tom Nguyen's lockbox code is 4402, for entry it's the side gate";
+  const heard = { action: 'save_access', person: 'Tom Nguyen', lockbox_code: '4402', access_note: "for entry it's the side gate" };
+  expect((await check(words, heard)).toolUse.input).toEqual({ customer_id: 'tom', lockbox_code: '4402', access_notes: "for entry it's the side gate" });
+  const door = { ...heard, access_note: "Tom Nguyen's main entry is the back door" };
+  expect((await check("Tom Nguyen's lockbox code is 4402, Tom Nguyen's main entry is the back door", door)).toolUse.input.access_notes).toContain('back door');
+  // The whole note stays when the words after the code say more than that it changed.
+  const garage = { action: 'save_access', person: 'Tom Nguyen', garage_code: '9035' };
+  for (const note of ["Tom Nguyen's garage code changed, main entry is the back door", "Tom Nguyen's garage code changed, back door entry"]) {
+    expect((await check(`${note}, it's 9035`, { ...garage, access_note: note })).toolUse.input.access_notes).toBe(note);
+  }
+  const unnamed = 'garage code changed, main entry is the back door';
+  expect((await check(`Tom Nguyen's ${unnamed}, it's 9035`, { ...garage, access_note: unnamed })).toolUse.input.access_notes).toBe(unnamed);
+  const both = { ...heard, access_note: "lockbox code is new, for entry it's the side gate" };
+  expect((await check("Tom Nguyen's lockbox code is new, 4402, for entry it's the side gate", both)).toolUse.input.access_notes).toContain('the side gate');
+});
