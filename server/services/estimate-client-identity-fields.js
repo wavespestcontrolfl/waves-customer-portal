@@ -32,6 +32,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   // Flea interior size basis a stored estimate replays under (estimate-flea-size-replay): a posted copy would pick the retired
   // ground-floor price.
   'fleaSizeBasisReplay',
+  // The price and visits a saved German roach cleanout was sold with (estimate-german-roach-replay).
+  'germanRoachReplay',
   // Route-set flea inputs of the public website quote (the server lookup's measured home beside the substituted 2,000 default).
   'fleaMeasuredHomeSqFt',
   'homeSqFtIsDefault',

@@ -11334,10 +11334,9 @@ async function scheduleCreateHandler(req, res, next) {
     const stampCreatedRowsFromEstimateProperty = async () => {
       if (!createdAppointments.length) return;
       await require('../services/estimate-property-linkage').linkAcceptedEstimateProperty({
-        estimateId: linkedEstimateId,
-        customerId,
-        onlyServiceIds: createdAppointments.map((a) => a.id),
+        estimateId: linkedEstimateId, customerId, onlyServiceIds: createdAppointments.map((a) => a.id),
       });
+      await require('../services/package-followup-booking').bookFollowUpAfterEstimateLink(db, svc.id);
     };
     // Record the win for a phone-accepted quote — only now that the appointment
     // series is committed, so a booking failure can never strand an accepted

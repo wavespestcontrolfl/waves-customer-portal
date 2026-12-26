@@ -13770,9 +13770,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             .update(stampSameDayFee(updates, { estimate: acceptedEstimateForScheduling, serviceMode: treatAsOneTime ? 'one_time' : serviceMode, visitDate: lockedAdoptRow.scheduled_date, adopted: lockedAdoptRow }));
           assertExistingAppointmentUpdateApplied(updatedCount);
           reservationCommitted = true;
-          await writeAdoptedAreaAddOnRows(trx, {
-            treatAsOneTime, appointmentId: existingAppointmentRow.id, estimate: acceptedEstimateForScheduling, updates, lockedAdoptRow,
-          });
+          await writeAdoptedAreaAddOnRows(trx, { treatAsOneTime, appointmentId: existingAppointmentRow.id, estimate: acceptedEstimateForScheduling, updates, lockedAdoptRow });
+          await require('../services/package-followup-booking').bookCleanoutFollowUpOnEstimateLink({ trx, primary: { ...lockedAdoptRow, ...updates } });
           // The adopted appointment is a REAL booking committed by THIS
           // accept — record the inspection-credit evidence in the same trx
           // (Codex #3178 r25 P1). The post-commit redeemer and the sweep
@@ -21039,6 +21038,8 @@ function savedFloorReplayOverrides(estData, estimate = null, now) {
   // Flea interior size basis (owner ruling 2026-11-26 "whole home"): a sent flea package quoted on the ground-floor footprint keeps it.
   // Set even when empty, so a copy inside the stored inputs never prices.
   Object.assign(overrides, require('../services/estimate-flea-size-replay').fleaSizeReplayOverrides(estData));
+  // German roach cleanout saved before the one-price rule (owner 2026-12-26) keeps its own price and visit count.
+  Object.assign(overrides, require('../services/estimate-german-roach-replay').germanRoachReplayOverrides(estData));
   // Termite station-cost snapshot (plan 2026-09-03 §A1) — same home, same
   // tri-state: stamped replays verbatim, unstamped termite replays the
   // pre-stamp constant, no termite line injects nothing.

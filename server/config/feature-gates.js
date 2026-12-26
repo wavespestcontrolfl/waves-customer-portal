@@ -404,7 +404,7 @@
  *   GATE_ADS_BUDGET_LIVE_PUSH=true (capacity cron pushes budget changes to Google Ads)
  *   GATE_ADS_CAPACITY_WORK_DAYS=true (ads capacity counts a technician only on dates they work: absences and, with GATE_TECH_WORK_DAYS, off weekdays; strict 'true', read at call time via adsCapacityWorkDaysLive(); off = every assignable technician every day; changes ad budgets only, sends nothing to a customer)
  *   GATE_ADS_GAP_RULE=shadow|true (the 2-hour Google Ads budget job decides from the technician's next 7 days of open stops instead of one day: runs the ad at its base budget while open stops are plentiful, drops it to the 1% floor when few are left, and keeps its state between; the owner can also hold a campaign at base or stop until a chosen end date. 'shadow' records what the new rule would do and changes nothing; 'true' makes it the rule. Read at call time via adsGapRuleMode(); unset or anything else = off, byte-identical to today. Changes ad budgets only; sends nothing to a customer)
- *   GATE_SECOND_TECH_LOWS=true (owner 2026-10-25, second technician census lows L1 + L3: (L1) the admin dashboard tech utilization counts only assignable field staff (active and field-dispatchable) and, for each, only the days in the window they work (technicians.work_days; no list = every day), 8 hours a work day, instead of every active row on every calendar day; (L3) the four Intelligence Bar schedule-tool sites that pick a technician by name text with an unordered first() match use resolveTechnicianByName instead: assignable technicians only, and a name that fits two technicians is an error that lists them, never a guess. Strict opt-in: exactly 'true', read at call time via secondTechLowsLive(). Ships DARK; off = both paths byte-identical to before. Admin-only, sends nothing to a customer.)
+ *   GATE_SECOND_TECH_LOWS=true (owner 2026-10-25, second technician census low L3: the four Intelligence Bar schedule-tool sites that pick a technician by name text with an unordered first() match use resolveTechnicianByName instead: assignable technicians only, and a name that fits two technicians is an error that lists them, never a guess. Strict opt-in: exactly 'true', read at call time via secondTechLowsLive(). Ships DARK; off = byte-identical to before. Admin-only, sends nothing to a customer.)
  *   GATE_LLM_DISPATCH_METRICS=true (log dispatcher outcomes + daily exception digest email)
  *   GATE_LLM_CALL_LEDGER=true   (one llm_dispatch_log row per provider call — tokens, latency, served model, lane / run correlation; dark in dev AND prod)
  *   GATE_LLM_CIRCUIT_BREAKER=true (sliding-window provider circuit breaker for multi-provider dispatchWithFallback chains; trips on 429/5xx or >=15s provider timeouts and fails over while a usable backup exists; strict 'true', read at call time via llmCircuitBreakerLive(); dark by default; owner-flipped because cooldown failover can route to a pricier backup; kill = unset)
@@ -4338,9 +4338,9 @@ const gates = {
   // CALL time. Kill switch: unset - capability checks classify by visit name only.
   techJobTypeChecks: process.env.GATE_TECH_JOB_TYPE_CHECKS === 'true',
 
-  // Second technician census lows L1 + L3 (owner 2026-10-25). Ships DARK: exactly 'true'.
+  // Second technician census low L3 (owner 2026-10-25). Ships DARK: exactly 'true'.
   // Registered for logGateStatus only; consumers read secondTechLowsLive() at
-  // CALL time. Kill switch: unset - dashboard utilization and the IB name picks stay as before.
+  // CALL time. Kill switch: unset - the IB name picks stay as before.
   secondTechLows: process.env.GATE_SECOND_TECH_LOWS === 'true',
 
   // Admin alert catalog watch (owner 2026-10-29). Registered for logGateStatus only; NotificationService.create reads
@@ -6189,10 +6189,8 @@ function techJobTypeChecksLive() {
 }
 
 // GATE_SECOND_TECH_LOWS read at CALL time - strict `=== 'true'`. The one reader for census
-// lows L1 (admin dashboard tech utilization counts assignable staff on their work days,
-// routes/admin-dashboard.js) and L3 (Intelligence Bar schedule tools resolve a technician
-// by name through resolveTechnicianByName, services/intelligence-bar/schedule-tools.js):
-// off, both are byte-identical to before.
+// low L3 (Intelligence Bar schedule tools resolve a technician by name through
+// resolveTechnicianByName, services/intelligence-bar/schedule-tools.js): off, byte-identical to before.
 function secondTechLowsLive() {
   return process.env.GATE_SECOND_TECH_LOWS === 'true';
 }

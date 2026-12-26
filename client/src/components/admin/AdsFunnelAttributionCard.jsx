@@ -22,10 +22,10 @@ const fmtMoney = (n) => (n == null ? "--" : `$${Number(n).toLocaleString(undefin
 function FunnelSection({ funnelData }) {
   const entries = Object.entries(funnelData?.funnel || {}).filter(([, v]) => Number(v) > 0);
   if (!funnelData || (entries.length === 0 && !funnelData.totalLeads)) {
-    return <div className="text-ui-body text-ink-secondary">No leads in the last 30 days.</div>;
+    return <div className="text-ui-body text-ink-secondary">No leads from ads in the last 30 days.</div>;
   }
   const maxVal = Number(funnelData.totalLeads) || Math.max(1, ...entries.map(([, v]) => Number(v) || 0));
-  const roasTone = Number(funnelData.roas) >= 2 ? "text-ink-primary" : "text-amber-700";
+  const roasTone = funnelData.roas == null || Number(funnelData.roas) >= 2 ? "text-ink-primary" : "text-amber-700";
   return (
     <div className="flex flex-col gap-3">
       <div className="text-ui-body font-medium text-ink-primary">Acquisition funnel</div>
@@ -49,7 +49,7 @@ function FunnelSection({ funnelData }) {
       <div className="grid grid-cols-3 gap-2 pt-3 border-t border-zinc-200 text-center u-nums">
         <div>
           <div className="text-18 font-medium text-ink-primary">{fmt(funnelData.totalLeads)}</div>
-          <div className="text-ui-body text-ink-secondary">Total leads</div>
+          <div className="text-ui-body text-ink-secondary">Leads from ads</div>
         </div>
         <div>
           <div data-metric="revenue" className="text-18 font-medium text-ink-primary">{fmtMoney(funnelData.totalRevenue)}</div>

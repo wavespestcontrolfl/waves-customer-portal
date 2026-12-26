@@ -55,7 +55,7 @@ describe("AdsFunnelAttributionCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show funnel & sources" }));
     expect(await screen.findByText(/Couldn't load funnel/)).toBeInTheDocument();
     // The half that failed shows the error only, never "no data yet".
-    expect(screen.queryByText("No leads in the last 30 days.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No leads from ads in the last 30 days.")).not.toBeInTheDocument();
     expect(screen.queryByText("Acquisition funnel")).not.toBeInTheDocument();
     expect(screen.getByText("Google Ads")).toBeInTheDocument();
     expect(screen.getByText("Google Ads").parentElement.querySelector("img")).not.toBeNull();

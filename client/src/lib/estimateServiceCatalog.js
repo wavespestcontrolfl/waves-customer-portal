@@ -52,8 +52,6 @@ export const ESTIMATE_SERVICES = [
     say: ['roach', 'roaches', 'cockroach', 'cockroaches', 'german roach', 'german roaches', 'palmetto bugs'],
     ask: [
       { field: 'roachType', label: 'Which roach?', always: true, options: [{ value: 'GERMAN', label: 'German' }, { value: 'REGULAR', label: 'Other' }] },
-      { field: 'germanRoachSeverity', label: 'How bad is it?', when: (form) => form.roachType === 'GERMAN',
-        options: [{ value: 'light', label: 'Light' }, { value: 'moderate', label: 'Moderate' }, { value: 'heavy', label: 'Heavy' }] },
     ] },
   { key: 'svcFlea', label: 'Flea control', group: 'Pest', lines: ['flea_package'], size: 'home', details: true,
     say: ['flea', 'fleas'] },

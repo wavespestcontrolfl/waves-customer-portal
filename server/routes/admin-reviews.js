@@ -8,6 +8,7 @@ const ReviewIncentives = require('../services/review-incentives');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { sendCharts } = require('../services/chart-window');
+const { allOffices } = require('../services/google-rating');
 const { isTechnicianRequest, technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
 const { WAVES_LOCATIONS, resolveReviewLocationId } = require('../config/locations');
 const logger = require('../services/logger');
@@ -443,9 +444,8 @@ router.get('/', async (req, res, next) => {
     // completeness computed but ignored here previously meant stale _stats
     // rows (removed Maps key, persistent Places failures) kept feeding the
     // overview while the corrected live-row fallback never ran.
-    const totalGoogleReviews = googleStatsComplete
-      ? Object.values(googleStats).reduce((s, g) => s + (g.totalReviews || 0), 0)
-      : 0;
+    const google = allOffices(googleStatsComplete ? Object.values(googleStats) : []);
+    const totalGoogleReviews = google.total;
 
     // For the response-rate calc, the numerator and denominator must come
     // from the same population. `totalGoogleReviews` only sums locations
@@ -459,9 +459,6 @@ router.get('/', async (req, res, next) => {
     const unrespondedInRatedRow = ratedLocationIds.length > 0
       ? await reviewsOnly.clone().whereIn('location_id', ratedLocationIds).modify(whereNeedsRealReply).modify(whereNotDismissed).whereNull('missing_since').count('* as count').first()
       : { count: 0 };
-    const avgGoogleRating = googleStatsComplete && Object.values(googleStats).some(g => g.rating)
-      ? (Object.values(googleStats).reduce((s, g) => s + (g.rating || 0), 0) / Object.values(googleStats).filter(g => g.rating).length).toFixed(1)
-      : parseFloat(totals?.avg_rating || 0);
 
     const locationStatuses = await getReviewLocationStatuses();
 
@@ -518,7 +515,7 @@ router.get('/', async (req, res, next) => {
       stats: {
         totalReviews: totalGoogleReviews || parseInt(totals?.total || 0),
         googleStatsComplete,
-        avgRating: parseFloat(avgGoogleRating) || parseFloat(totals?.avg_rating || 0),
+        avgRating: parseFloat(google.rating ?? totals?.avg_rating ?? 0),
         unresponded: parseInt(unresponded?.count || 0),
         // Unresponded count scoped to locations that contribute to
         // `totalReviews` — used as the response-rate denominator's

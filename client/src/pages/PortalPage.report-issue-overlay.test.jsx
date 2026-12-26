@@ -353,4 +353,75 @@ describe('ReportIssueOverlay mount safety', () => {
     expect(screen.getByRole('button', { name: /routine/i })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('button', { name: /urgent/i })).toHaveAttribute('aria-pressed', 'false');
   });
+
+  // The page reloads its reads by remounting everything under a new key, this
+  // form included. Doing that on submit wiped "Request sent" and showed a blank form.
+  it('keeps "Request sent" up until the form closes, then refreshes the page once', async () => {
+    echo.value = undefined;
+    const { fireEvent } = await import('@testing-library/react');
+    const refreshed = vi.fn();
+    function Page() {
+      const [open, setOpen] = React.useState(true);
+      const [refreshKey, setRefreshKey] = React.useState(0);
+      return (
+        <div key={refreshKey}>
+          <ReportIssueOverlay
+            open={open} onClose={() => setOpen(false)} customer={customer} propertyAddress="418 Oak Ave" currentEntry={secondary} savedScope
+            onSubmitted={() => { refreshed(); setRefreshKey((k) => k + 1); }}
+          />
+        </div>
+      );
+    }
+    render(<Page />);
+    fireEvent.click(await screen.findByRole('button', { name: /pest issue/i }));
+    fireEvent.change(document.querySelector('#portal-request-description'), { target: { value: 'Ants by the window' } });
+    fireEvent.click(screen.getByRole('button', { name: /submit request/i }));
+
+    expect(await screen.findByText('Request sent')).toBeInTheDocument();
+    expect(refreshed).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(screen.queryByText('Request sent')).toBeNull(), { timeout: 4000 });
+    expect(document.querySelector('#portal-request-description')).toBeNull();
+    expect(refreshed).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes once and reopens blank when the customer closes the form before the answer arrives', async () => {
+    echo.value = undefined;
+    const { act, fireEvent } = await import('@testing-library/react');
+    const api = (await import('../utils/api')).default;
+    let answer;
+    api.createRequest.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    const refreshed = vi.fn();
+    const form = (open) => (
+      <ReportIssueOverlay open={open} onClose={() => {}} onSubmitted={refreshed} customer={customer} propertyAddress="418 Oak Ave" currentEntry={secondary} savedScope />
+    );
+    const { rerender } = render(form(true));
+    fireEvent.click(await screen.findByRole('button', { name: /pest issue/i }));
+    fireEvent.change(document.querySelector('#portal-request-description'), { target: { value: 'Ants by the window' } });
+    fireEvent.click(screen.getByRole('button', { name: /submit request/i }));
+    rerender(form(false));
+    expect(refreshed).not.toHaveBeenCalled();
+
+    await act(async () => { answer({ id: 'r1' }); });
+    expect(refreshed).toHaveBeenCalledTimes(1);
+
+    rerender(form(true));
+    await screen.findByRole('button', { name: /submit request/i });
+    expect(screen.queryByText('Request sent')).toBeNull();
+    expect(document.querySelector('#portal-request-description')).toHaveValue('');
+  });
+
+  it.each([
+    [/pest issue/i, 'Tell us what you are seeing.', /I am seeing ants/],
+    [/lawn concern/i, 'Tell us what you are seeing.', /brown patches/],
+    [/billing help/i, 'Tell us what you need.', /my last invoice/],
+    [/schedule change/i, 'Tell us what you need.', /move my next visit/],
+  ])('asks for details in plain words after picking %s, with an example that fits', async (type, words, example) => {
+    echo.value = undefined;
+    const { fireEvent } = await import('@testing-library/react');
+    render(<ReportIssueOverlay open onClose={() => {}} customer={customer} propertyAddress="418 Oak Ave" currentEntry={secondary} savedScope />);
+    fireEvent.click(await screen.findByRole('button', { name: type }));
+    expect(await screen.findByText(words)).toBeInTheDocument();
+    expect(screen.getByPlaceholderText(example)).toBeInTheDocument();
+  });
 });
