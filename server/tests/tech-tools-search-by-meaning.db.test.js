@@ -93,6 +93,23 @@ const TECH = { techId: '00000000-0000-4000-8000-000000000001', techName: 'Pat', 
     }
   });
 
+  test('a protocol comes with the safety rule and the second step that matched', async () => {
+    const step = 'Inspect declining palms: photo, note, and refer for diagnosis';
+    await index('protocol', 'field_nonchemical', 'Field protocol', 'bat maternity blackout');
+    await index('protocol', 'tree_shrub', 'Tree protocol', step);
+    const [field] = await ask('bat maternity blackout');
+    expect(field.snippet).toContain('bat maternity blackout (Apr 15 to Aug 15: never seal occupied bat roosts)');
+    const [tree] = await ask('declining palms photo diagnosis');
+    expect(tree.snippet).toContain(step);
+    expect(tree.snippet).not.toMatch(/\$\d/);
+  });
+
+  test('a question in other words gets the passage that matched, not the top of the article', async () => {
+    await article('zz-for-techs', { content: `## Intro\n${'Filler line.\n'.repeat(200)}## Drying\nKeep animals inside until surfaces dry.` });
+    await index('kb', 'zz-for-techs', 'zz-for-techs', 'quibblefrost. Keep animals inside until surfaces dry.');
+    expect((await ask('quibblefrost'))[0].snippet).toContain('Keep animals inside until surfaces dry.');
+  });
+
   test('a stalled embedding call is given up in 5 seconds and the word results still come', async () => {
     process.env.OPENAI_API_KEY = 'test';
     const wait = jest.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort());

@@ -207,7 +207,7 @@ function normalizeAllowedSources(sources) {
  *   { results: [{ source, sourceId, title, snippet, score, lists }], usedVector }
  * or null when the search cannot run at all (caller falls back to lane A1).
  */
-async function hybridKnowledgeSearch(query, { limit = 15, sources = null, eligible = null, visibleToTechsOnly = false, embedTimeoutMs } = {}) {
+async function hybridKnowledgeSearch(query, { limit = 15, sources = null, eligible, visibleToTechsOnly, embedTimeoutMs } = {}) {
   const q = String(query || '').trim();
   if (!q) return null;
   // null = every active source. An empty/all-retired list is a caller bug or retired
@@ -221,7 +221,7 @@ async function hybridKnowledgeSearch(query, { limit = 15, sources = null, eligib
       vectorList(q, allow, { eligible, embedTimeoutMs }).catch((err) => { logger.warn(`[knowledge-index] vector list failed: ${err.message}`); return { list: [], usedVector: false }; }),
       chunkFtsList(q, allow, eligible).catch((err) => { logger.warn(`[knowledge-index] chunk FTS list failed: ${err.message}`); return []; }),
       (wants('kb')
-        ? KnowledgeBridge.unifiedSearch(q, { limit: LIST_LIMIT, trustedOnly: true, ...(visibleToTechsOnly ? { visibleToTechsOnly } : {}) })
+        ? KnowledgeBridge.unifiedSearch(q, { limit: LIST_LIMIT, trustedOnly: true, visibleToTechsOnly })
         : Promise.resolve({ claudeopedia: [], wiki: [] }))
         .catch((err) => { logger.warn(`[knowledge-index] unified list failed: ${err.message}`); return { claudeopedia: [], wiki: [] }; }),
     ]);

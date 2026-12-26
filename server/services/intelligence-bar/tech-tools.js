@@ -770,6 +770,7 @@ function withoutMlLabelRate(content) {
 // Long enough to carry every non-lawn program page whole (the longest,
 // termite, renders about 2,000 characters).
 const PROTOCOL_SNIPPET_CHARS = 2500;
+const PROTOCOL_DETAIL_CHARS = 1500;
 const ARTICLE_SNIPPET_CHARS = 1500;
 
 const PROTOCOL_STOP_WORDS = new Set([
@@ -919,6 +920,19 @@ function formatLiveProtocolSnippet(safe, fullKey, query, { forTech, maxChars = P
   return Array.from(joined).slice(0, maxChars).join('');
 }
 
+// The words to pick a part by: the question's, or the matched passage's when the text has none of the question's.
+const wordsToFind = (text, query, passage) => (passage && !scoreSection(text, extractQueryTokens(query)) ? passage : query);
+
+// Safety rules, then each visit's second steps and notes: the lines the question matches first, then as many as fit.
+function protocolDetail(safe, query, passage) {
+  const lines = [
+    ...(Array.isArray(safe.safety_rules) ? safe.safety_rules : []).map((rule) => `Safety: ${rule}`),
+    ...safe.visits.flatMap((v) => [v.secondary, v.notes].filter(Boolean)
+      .flatMap((text) => String(text).split('\n')).map((line) => `Visit ${v.visit}: ${line}`)),
+  ];
+  return selectLinesWithinBudget(lines, extractQueryTokens(wordsToFind(lines.join('\n'), query, passage)), PROTOCOL_DETAIL_CHARS);
+}
+
 function formatLiveProductSnippet(product, { forTech, technician }) {
   const withheldRate = forTech && (isMlUnit(product.default_unit) || !product.label_verified_at);
   const lines = [
@@ -969,8 +983,8 @@ async function searchLiveProducts(query, { forTech, technician }) {
   }
 }
 
-// `foundKey`: the one protocol the meaning search found, read by its key and not by its name.
-function searchLiveProtocols(query, { forTech, technician }, foundKey = null) {
+// `found`: the one protocol the meaning search found, read by its key and not by its name.
+function searchLiveProtocols(query, { forTech, technician }, found = null) {
   const needle = String(query || '').trim().toLowerCase();
   if (needle.length < 3) return [];
   try {
@@ -985,12 +999,12 @@ function searchLiveProtocols(query, { forTech, technician }, foundKey = null) {
         const fullKey = keyPath ? `${keyPath}.${key}` : key;
         if (!Array.isArray(value.visits)) { walk(value, fullKey); continue; }
         const label = String(value.name || fullKey);
-        if (foundKey ? fullKey !== foundKey : ![label, fullKey].some((text) => text.toLowerCase().includes(needle))) continue;
+        if (found ? fullKey !== found.sourceId : ![label, fullKey].some((text) => text.toLowerCase().includes(needle))) continue;
         const safe = technician ? deepStripPriceTokens(stripOwnerOnlyProtocolCostFields(value)) : value;
         hits.push({
           title: technician ? technicianText(label) : label,
           category: 'protocols',
-          snippet: formatLiveProtocolSnippet(safe, fullKey, query, { forTech, maxChars: PROTOCOL_SNIPPET_CHARS }),
+          snippet: [formatLiveProtocolSnippet(safe, fullKey, query, { forTech }), protocolDetail(safe, query, found?.snippet)].filter(Boolean).join('\n'),
         });
       }
     };
@@ -1002,12 +1016,12 @@ function searchLiveProtocols(query, { forTech, technician }, foundKey = null) {
 }
 
 // What an article says about the question, for this reader. Null for a technician when it is not marked for them.
-function articleResult(row, query, { forTech, technician }) {
+function articleResult(row, query, { forTech, technician }, passage = null) {
   if (technician && !technicianKnowledgeRow(row)) return null;
   const clean = (text) => (technician ? technicianText(text) : text);
   const content = row.content == null ? null : clean(forTech ? withoutMlLabelRate(row.content) : row.content);
   const room = row.category === 'protocols' ? PROTOCOL_SNIPPET_CHARS : ARTICLE_SNIPPET_CHARS;
-  return { title: clean(row.title), category: row.category, snippet: content && extractProtocolSnippet(content, query, room) };
+  return { title: clean(row.title), category: row.category, snippet: content && extractProtocolSnippet(content, wordsToFind(content, query, passage), room) };
 }
 
 const MEANING_SOURCES = ['kb', 'protocol', 'product_label'];
@@ -1040,11 +1054,11 @@ async function searchByMeaning(query, reader) {
       productsFor(reader).whereIn('id', ids('product_label')).select(...PRODUCT_COLUMNS),
     ]);
     const read = {
-      kb: (id) => articles.filter((row) => row.slug === id).map((row) => articleResult(row, query, reader)),
-      product_label: (id) => products.filter((row) => String(row.id) === id).map((row) => productResult(row, query, reader)),
-      protocol: (id) => searchLiveProtocols(query, reader, id),
+      kb: (hit) => articles.filter((row) => row.slug === hit.sourceId).map((row) => articleResult(row, query, reader, hit.snippet)),
+      product_label: (hit) => products.filter((row) => String(row.id) === hit.sourceId).map((row) => productResult(row, query, reader)),
+      protocol: (hit) => searchLiveProtocols(query, reader, hit),
     };
-    return hits.flatMap(({ source, sourceId }) => read[source](sourceId)).filter(Boolean);
+    return hits.flatMap((hit) => read[hit.source](hit)).filter(Boolean);
   } catch (err) {
     logger.warn(`[intelligence-bar:tech] meaning search unavailable: ${err.message}`);
     return [];
