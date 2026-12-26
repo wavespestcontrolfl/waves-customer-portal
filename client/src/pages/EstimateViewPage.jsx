@@ -3383,30 +3383,31 @@ export function MeasurementReviewSheet({ token, measuredBasis, onClose }) {
 // The sheet's words are owner-approved (2026-11-21, estimate page changes,
 // change 1): change them only on the owner's word.
 export const SOFT_EXIT_REASONS = [
-  { key: 'price', label: 'Too expensive' },
-  { key: 'timing', label: 'Not the right time' },
-  { key: 'competitor', label: 'Going with someone else' },
-  { key: 'not_needed', label: "Don't need it after all" },
-  { key: 'other', label: 'Something else' },
+  { key: 'price', label: 'Price' },
+  { key: 'timing', label: 'Timing' },
+  { key: 'competitor', label: 'Competitor' },
+  { key: 'not_needed', label: 'Not needed' },
+  { key: 'other', label: 'Other' },
 ];
 export const SOFT_EXIT_TOPICS = [
-  { key: 'price', label: 'The price' },
-  { key: 'services', label: 'Which services are included' },
-  { key: 'schedule', label: 'How often you visit' },
-  { key: 'other', label: 'Something else' },
+  { key: 'price', label: 'Price' },
+  { key: 'services', label: 'Services' },
+  { key: 'schedule', label: 'How often' },
+  { key: 'other', label: 'Other' },
 ];
 
 export const SOFT_EXIT_DECIDING_REASONS = [
-  { key: 'price', label: 'A lower price' },
-  { key: 'person', label: 'Talking to a person first' },
-  { key: 'quotes', label: 'Comparing other quotes' },
-  { key: 'timing', label: 'Not the right time yet' },
-  { key: 'other', label: 'Something else' },
+  { key: 'price', label: 'Price' },
+  { key: 'person', label: 'A call' },
+  { key: 'quotes', label: 'Other quotes' },
+  { key: 'timing', label: 'Timing' },
+  { key: 'other', label: 'Other' },
 ];
 
 const softExitChipStyle = (on) => ({
-  padding: '8px 14px',
-  borderRadius: 999,
+  minHeight: 44,
+  padding: '8px 12px',
+  borderRadius: 8,
   border: `1.5px solid ${on ? COLORS.glassNavy : ESTIMATE_BORDER}`,
   background: on ? COLORS.glassNavy : COLORS.white,
   color: on ? COLORS.white : COLORS.glassNavy,
@@ -3443,6 +3444,27 @@ function softExitDoneCopy(doneKind, callPromised, expiresDisplay) {
 }
 
 const softExitQuietButtonStyle = { padding: '10px 16px', borderRadius: 10, border: 'none', background: 'none', color: ESTIMATE_BODY, fontSize: 14, cursor: 'pointer' };
+
+// The answers of one step, in two even columns; an odd last answer takes the whole row.
+function SoftExitChoices({ options, isOn, onPick, disabled = false }) {
+  const wideLast = options.length % 2 === 1;
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, margin: '14px 0' }}>
+      {options.map(({ key, label }, i) => (
+        <button
+          key={key}
+          type="button"
+          onClick={() => onPick(key)}
+          disabled={disabled}
+          aria-pressed={isOn(key)}
+          style={{ ...softExitChipStyle(isOn(key)), ...(wideLast && i === options.length - 1 ? { gridColumn: '1 / -1' } : {}) }}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 // The two buttons of the "What would help you decide?" step.
 function SoftExitDecidingButtons({ picked, submitting, onSend, onSkip }) {
@@ -3612,14 +3634,8 @@ export function SoftExitSheet({ token, expiresAt = null, changeEligible = true, 
         ) : null}
 
         {step === 'deciding' ? (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '14px 0' }}>
-            {SOFT_EXIT_DECIDING_REASONS.map(({ key, label }) => (
-              // Locked while Send is in flight: the request already carries the picked reason.
-              <button key={key} type="button" onClick={() => setHelp(key)} disabled={submitting} aria-pressed={help === key} style={softExitChipStyle(help === key)}>
-                {label}
-              </button>
-            ))}
-          </div>
+          // Locked while Send is in flight: the request already carries the picked reason.
+          <SoftExitChoices options={SOFT_EXIT_DECIDING_REASONS} isOn={(key) => help === key} onPick={setHelp} disabled={submitting} />
         ) : null}
 
         {step === 'change' ? (
@@ -3627,13 +3643,7 @@ export function SoftExitSheet({ token, expiresAt = null, changeEligible = true, 
             <div style={{ fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5, margin: '8px 0 14px' }}>
               We&rsquo;ll send a revised estimate &mdash; usually same day. This one stays as-is until then.
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
-              {SOFT_EXIT_TOPICS.map(({ key, label }) => (
-                <button key={key} type="button" onClick={() => toggleTopic(key)} aria-pressed={topics.has(key)} style={softExitChipStyle(topics.has(key))}>
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SoftExitChoices options={SOFT_EXIT_TOPICS} isOn={(key) => topics.has(key)} onPick={toggleTopic} />
             <textarea
               value={note}
               onChange={(e) => setNote(e.target.value)}
@@ -3651,13 +3661,7 @@ export function SoftExitSheet({ token, expiresAt = null, changeEligible = true, 
             <div style={{ fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5, margin: '8px 0 14px' }}>
               Pick the closest reason. This closes the estimate; you can always call for a fresh one.
             </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
-              {SOFT_EXIT_REASONS.map(({ key, label }) => (
-                <button key={key} type="button" onClick={() => setReason(key)} aria-pressed={reason === key} style={softExitChipStyle(reason === key)}>
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SoftExitChoices options={SOFT_EXIT_REASONS} isOn={(key) => reason === key} onPick={setReason} />
             {reason === 'competitor' ? (
               <div style={{ display: 'grid', gap: 10, marginBottom: 12 }}>
                 <input

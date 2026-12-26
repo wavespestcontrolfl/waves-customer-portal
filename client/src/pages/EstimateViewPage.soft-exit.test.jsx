@@ -57,7 +57,7 @@ describe('SoftExitSheet', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(lastCall()).toEqual({ url: expect.stringMatching(/\/estimates\/tok\/change-request$/), method: 'POST', body: { kind: 'still_deciding' } });
     expect(SOFT_EXIT_DECIDING_REASONS.map((r) => r.label)).toEqual([
-      'A lower price', 'Talking to a person first', 'Comparing other quotes', 'Not the right time yet', 'Something else',
+      'Price', 'A call', 'Other quotes', 'Timing', 'Other',
     ]);
     for (const { label } of SOFT_EXIT_DECIDING_REASONS) expect(screen.getByRole('button', { name: label })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
@@ -77,10 +77,10 @@ describe('SoftExitSheet', () => {
 
   it('Send posts the picked reason once and closes with the same words as Skip', async () => {
     await openDecidingStep();
-    fireEvent.click(screen.getByRole('button', { name: 'Comparing other quotes' }));
-    fireEvent.click(screen.getByRole('button', { name: 'A lower price' }));
-    expect(screen.getByRole('button', { name: 'A lower price' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Comparing other quotes' })).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Other quotes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Price' }));
+    expect(screen.getByRole('button', { name: 'Price' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Other quotes' })).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'No rush' })).toBeInTheDocument());
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -91,10 +91,10 @@ describe('SoftExitSheet', () => {
   // The server reads the phone as it saves the reason and answers callPromised; the sheet says only what it answered.
   const promisedCall = { ok: true, json: async () => ({ success: true, deduped: true, callPromised: true }) };
 
-  it('"Talking to a person first", and the server promises the call: "We will call you" and the open-through date', async () => {
+  it('"A call", and the server promises the call: "We will call you" and the open-through date', async () => {
     await openDecidingStep();
     fetchMock.mockResolvedValueOnce(promisedCall);
-    fireEvent.click(screen.getByRole('button', { name: 'Talking to a person first' }));
+    fireEvent.click(screen.getByRole('button', { name: 'A call' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'We will call you' })).toBeInTheDocument());
     expect(lastCall().body).toEqual({ kind: 'still_deciding', reason: 'person' });
@@ -102,9 +102,9 @@ describe('SoftExitSheet', () => {
     expect(screen.queryByText(/Take your time/)).not.toBeInTheDocument();
   });
 
-  it('"Talking to a person first", and the server promises no call (no phone on the estimate): our number instead', async () => {
+  it('"A call", and the server promises no call (no phone on the estimate): our number instead', async () => {
     await openDecidingStep();
-    fireEvent.click(screen.getByRole('button', { name: 'Talking to a person first' }));
+    fireEvent.click(screen.getByRole('button', { name: 'A call' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(screen.getByRole('dialog', { name: 'No rush' })).toBeInTheDocument());
     expect(lastCall().body).toEqual({ kind: 'still_deciding', reason: 'person' });
@@ -115,7 +115,7 @@ describe('SoftExitSheet', () => {
   it('a reason that fails to send shows the error and stays on the step, with no call promised', async () => {
     await openDecidingStep();
     fetchMock.mockResolvedValueOnce({ ok: false, json: async () => ({ error: 'Too many requests. Please call our office and we’ll get you sorted.' }) });
-    fireEvent.click(screen.getByRole('button', { name: 'Talking to a person first' }));
+    fireEvent.click(screen.getByRole('button', { name: 'A call' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/Too many requests/));
     expect(screen.getByRole('dialog', { name: 'What would help you decide?' })).toBeInTheDocument();
@@ -138,7 +138,7 @@ describe('SoftExitSheet', () => {
     await openDecidingStep();
     let answer;
     fetchMock.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
-    fireEvent.click(screen.getByRole('button', { name: 'A lower price' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Price' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Sending…' })).toBeDisabled());
     for (const { label } of SOFT_EXIT_DECIDING_REASONS) expect(screen.getByRole('button', { name: label })).toBeDisabled();
@@ -146,13 +146,13 @@ describe('SoftExitSheet', () => {
     answer({ ok: false, json: async () => ({}) });
     await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
     for (const { label } of SOFT_EXIT_DECIDING_REASONS) expect(screen.getByRole('button', { name: label })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'A lower price' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Price' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('Skip after a reason that failed to send closes with the general words and no error', async () => {
     await openDecidingStep();
     fetchMock.mockResolvedValueOnce({ ok: false, json: async () => ({}) });
-    fireEvent.click(screen.getByRole('button', { name: 'A lower price' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Price' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
@@ -175,7 +175,7 @@ describe('SoftExitSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: /change something/i }));
     const submit = screen.getByRole('button', { name: 'Request a revised estimate' });
     expect(submit).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'The price' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Price' }));
     fireEvent.change(screen.getByLabelText('What should be different?'), { target: { value: 'Drop mosquito, keep pest.' } });
     expect(submit).toBeEnabled();
     fireEvent.click(submit);
@@ -189,9 +189,10 @@ describe('SoftExitSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: /isn’t for me/i }));
     const submit = screen.getByRole('button', { name: 'Close this estimate' });
     expect(submit).toBeDisabled();
+    expect(SOFT_EXIT_REASONS.map((r) => r.label)).toEqual(['Price', 'Timing', 'Competitor', 'Not needed', 'Other']);
     for (const { label } of SOFT_EXIT_REASONS) expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
     expect(screen.queryByLabelText('Who did you go with?')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Going with someone else' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Competitor' }));
     fireEvent.change(screen.getByLabelText('Who did you go with?'), { target: { value: 'Bugs-R-Us' } });
     fireEvent.change(screen.getByLabelText('Their price'), { target: { value: '39' } });
     expect(submit).toBeEnabled();
@@ -207,10 +208,10 @@ describe('SoftExitSheet', () => {
     expect(onDeclined).toHaveBeenCalledTimes(1);
   });
 
-  it('"Something else" stays disabled until a note is typed', () => {
+  it('"Other" stays disabled until a note is typed', () => {
     render(<SoftExitSheet token="tok" onClose={vi.fn()} onDeclined={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /isn’t for me/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Something else' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Other' }));
     const submit = screen.getByRole('button', { name: 'Close this estimate' });
     expect(submit).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Tell us a little more'), { target: { value: 'moving' } });
@@ -221,7 +222,7 @@ describe('SoftExitSheet', () => {
     fetchMock.mockResolvedValueOnce({ ok: false, json: async () => ({ error: 'Tell us a little more so we can do better next time.' }) });
     render(<SoftExitSheet token="tok" onClose={vi.fn()} onDeclined={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /isn’t for me/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Too expensive' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Price' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close this estimate' }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(/little more/));
     expect(screen.getByRole('button', { name: 'Close this estimate' })).toBeInTheDocument();
@@ -233,7 +234,7 @@ describe('SoftExitSheet', () => {
     fireEvent.change(screen.getByLabelText('What should be different?'), { target: { value: 'drop mosquito' } });
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('button', { name: /isn’t for me/i }));
-    fireEvent.click(screen.getByRole('button', { name: 'Something else' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Other' }));
     expect(screen.getByLabelText('Tell us a little more')).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Close this estimate' })).toBeDisabled();
   });
@@ -314,7 +315,7 @@ describe('estimate page: the "Not ready yet?" link', () => {
     fireEvent.click((await screen.findAllByText(LINK))[0]);
     fireEvent.click(sheet().getByRole('button', { name: /still deciding/i }));
     await waitFor(() => expect(sheetTitle()).toBe('What would help you decide?'));
-    fireEvent.click(sheet().getByRole('button', { name: 'Talking to a person first' }));
+    fireEvent.click(sheet().getByRole('button', { name: 'A call' }));
     fireEvent.click(sheet().getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(sheetTitle()).toBe('We will call you'));
     const posts = pageFetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url, init]) => [String(url), JSON.parse(init.body)]);
