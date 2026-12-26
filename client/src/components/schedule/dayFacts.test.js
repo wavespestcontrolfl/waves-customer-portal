@@ -29,6 +29,23 @@ describe('finishTimeOf', () => {
     expect(finishTimeOf([visit('14:00', { status: 'en_route', enRouteAt: at('14:50').toISOString(), ...drive(20) })], at('15:00'))).toBe('4:10 PM');
   });
 
+  it('gives the rest of a grouped stop its own time once one service is done', () => {
+    const group = { visitId: 'v', checkInTime: at('09:00').toISOString() };
+    expect(finishTimeOf([
+      visit('09:00', { ...group, status: 'completed', checkOutTime: at('10:00').toISOString() }),
+      visit('09:00', { ...group, status: 'on_site' }),
+    ], at('10:00'))).toBe('11:00 AM');
+  });
+
+  it('drives back to a stop that was passed over', () => {
+    const later = (more) => visit('14:00', { ...drive(20), ...more });
+    const there = { status: 'on_site', checkInTime: at('15:00').toISOString() };
+    expect(finishTimeOf([visit('13:00'), later(there)], at('15:00'))).toBe('5:20 PM');
+    expect(finishTimeOf([visit('13:00'), later({ status: 'completed', checkOutTime: at('15:00').toISOString() })], at('15:00'))).toBe('4:20 PM');
+    // Left at 3:00: 20 min there, an hour, 20 min back, an hour.
+    expect(finishTimeOf([visit('13:00'), later({ status: 'en_route', enRouteAt: at('15:00').toISOString() })], at('15:00'))).toBe('5:40 PM');
+  });
+
   it('says nothing once every visit is done, skipped or a no-show', () => {
     expect(finishTimeOf(['completed', 'skipped', 'no_show'].map((status) => visit('14:00', { status })), at('15:00'))).toBeNull();
   });

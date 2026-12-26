@@ -42,36 +42,51 @@ const byRoute = (a, b) => (a.displayOrder != null && b.displayOrder != null
   ? a.displayOrder - b.displayOrder
   : startMinutes(a) - startMinutes(b));
 
+// A leg is stamped on a stop's first card only, so visits at one address share it.
+const legIn = (s) => (s.driveInShown ? s.driveFromPrevMin || 0 : 0);
+const outAt = (s) => Date.parse(s.checkOutTime) || 0;
+
 // When the visits already begun end: their planned time from the check-in, never before now.
-function hereUntil(arrived, nowMs) {
+// Visits of one group share a check-in, so what is left starts when the last finished one did.
+function hereUntil(arrived, done, nowMs) {
   if (!arrived.length) return nowMs;
-  const began = Math.min(...arrived.map((s) => Date.parse(s.checkInTime) || nowMs));
+  const groups = new Set(arrived.map((s) => s.visitId).filter(Boolean));
+  const checkedIn = Math.min(...arrived.map((s) => Date.parse(s.checkInTime) || nowMs));
+  const began = Math.max(checkedIn, ...done.filter((s) => groups.has(s.visitId)).map(outAt));
   return Math.max(nowMs, began + arrived.reduce((sum, s) => sum + plannedMinutes(s), 0) * MIN);
 }
 
 // One technician's open visits in turn: the drive, a wait for the booked start, then the planned time.
-function routeEnd(visits, now) {
+// Null with nothing left. Stops taken out of order drive back along the route the legs were measured on.
+function routeEnd(rows, now) {
+  const visits = [...rows].sort(byRoute);
+  const place = new Map();
+  visits.reduce((along, s) => { place.set(s, along + legIn(s)); return place.get(s); }, 0);
+  const done = visits.filter((s) => s.status === 'completed').sort((a, b) => outAt(a) - outAt(b));
+  const arrived = visits.filter((s) => ARRIVED.has(s.status));
+  const ahead = visits.filter((s) => !ARRIVED.has(s.status) && !NOT_OCCUPYING.has(s.status))
+    .sort((a, b) => (b.status === 'en_route') - (a.status === 'en_route'));
+  if (!arrived.length && !ahead.length) return null;
   const { hour, minute } = etParts(now);
   const midnight = Math.floor(now.getTime() / MIN) * MIN - (hour * 60 + minute) * MIN;
-  const ahead = visits.filter((s) => !ARRIVED.has(s.status))
-    .sort((a, b) => (b.status === 'en_route') - (a.status === 'en_route') || byRoute(a, b));
-  return ahead.reduce((clock, s) => {
+  const last = arrived.at(-1) || done.at(-1);
+  let at = last ? place.get(last) : place.get(ahead[0]) - legIn(ahead[0]);
+  let clock = hereUntil(arrived, done, now.getTime());
+  for (const s of ahead) {
     const left = (s.status === 'en_route' && Date.parse(s.enRouteAt)) || clock;
-    // A leg is stamped on a stop's first card only, so visits at one address share it.
-    const drive = s.driveInShown ? (s.driveFromPrevMin || 0) * MIN : 0;
-    return Math.max(clock, left + drive, midnight + startMinutes(s) * MIN) + plannedMinutes(s) * MIN;
-  }, hereUntil(visits.filter((s) => ARRIVED.has(s.status)), now.getTime()));
+    const drive = Math.abs(place.get(s) - at) * MIN;
+    clock = Math.max(clock, left + drive, midnight + startMinutes(s) * MIN) + plannedMinutes(s) * MIN;
+    at = place.get(s);
+  }
+  return clock;
 }
 
 // When the last technician's day ends. Null with nothing left, so nothing reads "ETA now".
 export function finishTimeOf(services, now) {
   const byTech = new Map();
-  for (const s of services) {
-    if (NOT_OCCUPYING.has(s.status)) continue;
-    byTech.set(s.technicianId, [...(byTech.get(s.technicianId) || []), s]);
-  }
-  if (!byTech.size) return null;
-  return formatETTime(new Date(Math.max(...[...byTech.values()].map((visits) => routeEnd(visits, now)))));
+  for (const s of services) byTech.set(s.technicianId, [...(byTech.get(s.technicianId) || []), s]);
+  const ends = [...byTech.values()].map((rows) => routeEnd(rows, now)).filter(Boolean);
+  return ends.length ? formatETTime(new Date(Math.max(...ends))) : null;
 }
 
 // Today's finish time, kept current while the screen stays open.
