@@ -29,6 +29,7 @@ beforeEach(() => {
       if (u.searchParams.get("page") === "2") return response({ promoters: [promoter(51)], hasMore: false });
       return response({ promoters: [promoter(1)], hasMore: true });
     }
+    if (key === "charts") return response({ unit: "month", buckets: [], steps: { opened: 0, referred: 0, customers: 0 }, promoters: [] });
     if (key === "queue") return response({ referrals: [] });
     if (key === "payouts") return response({ payouts: [] });
     if (key === "inbound") return response({ enabled: false, items: [] });
@@ -41,37 +42,37 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const renderPage = (link = "/admin/referrals") => render(<MemoryRouter initialEntries={[link]}><ReferralsPageV2 /></MemoryRouter>);
 
 describe("Referrals page: one Overview", () => {
-  it("an old Analytics link opens Overview: the month's results, and rewards and ROI only once", async () => {
+  it("an old Analytics link opens Overview: the charts of the time picked, and the all-time totals once", async () => {
+    const reads = [];
     vi.stubGlobal("fetch", vi.fn(async (url) => {
-      const key = new URL(url, "http://x").pathname.replace("/api/admin/referrals/", "");
+      const u = new URL(url, "http://x");
+      const key = u.pathname.replace("/api/admin/referrals/", "");
+      if (key === "charts") reads.push(u.search);
       return response({
         stats: { activePromoters: 3, totalReferrals: 9, convertedReferrals: 2, pendingReferrals: 1, totalRewardsDollars: 75, totalPaidOutCents: 5000, pendingPayouts: 1, programROI: 320 },
-        analytics: {
-          funnel: { clicks: 41, uniqueClicks: 30, referrals: 4, clickToReferralRate: 13, converted: 1, conversionRate: 25, lost: 2, pending: 1 },
-          financial: { totalRewardsDollars: 999, totalPaidOutCents: 5000, totalMonthlyValue: 55, estimatedAnnualRevenue: 660, roi: 888 },
-          topPromoters: [],
+        charts: {
+          unit: "month", unfinished: true, buckets: [{ start: "2026-11-01", end: "2026-11-30", referrals: 1 }, { start: "2026-12-01", end: "2026-12-26", referrals: 3 }],
+          steps: { opened: 30, referred: 4, customers: 1 }, promoters: [{ id: 1, name: "Example Promoter", customers: 1 }],
         },
-        promoters: { promoters: [{ ...promoter(1), total_referrals_converted: 2, total_referrals_sent: 5, total_earned_cents: 5000 }], hasMore: false },
-        queue: { referrals: [] }, payouts: { payouts: [] }, inbound: { items: [] },
+        promoters: { promoters: [], hasMore: false }, queue: { referrals: [] }, payouts: { payouts: [] }, inbound: { items: [] },
       }[key] || {});
     }));
     const { container } = renderPage("/admin/referrals?tab=analytics");
-    expect(await screen.findByText("41 · 30 unique")).toBeInTheDocument();
+    expect(await screen.findByText("3 referrals in December, the most of these 2 months")).toBeInTheDocument();
+    expect(screen.getByText("25% of referrals become customers")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("button", { name: "Analytics" })).toBeNull();
     expect(screen.getAllByText(/rewards/i)).toHaveLength(1);
-    expect(screen.getAllByText(/ROI/)).toHaveLength(1);
     expect(container).toHaveTextContent("320%");
-    expect(container).not.toHaveTextContent("888%");
-    expect(container).not.toHaveTextContent("999");
-    expect(screen.getByText("2 converted / 5 sent")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Time"), { target: { value: "30d" } });
+    await waitFor(() => expect(reads).toEqual(["?period=6m", "?period=30d"]));
   }, 30000);
 
-  it("a failed month read shows its own retry and leaves the totals up", async () => {
-    failing.add("analytics");
+  it("charts that cannot be read show their own retry and leave the totals up", async () => {
+    failing.add("charts");
     renderPage();
-    expect(await screen.findByText(/Could not load this month's referrals/)).toBeInTheDocument();
-    expect(screen.getByText("Active promoters")).toBeInTheDocument();
+    expect(await screen.findByText(/The charts could not be loaded/)).toBeInTheDocument();
+    expect(await screen.findByText("Active promoters")).toBeInTheDocument();
   }, 30000);
 });
 

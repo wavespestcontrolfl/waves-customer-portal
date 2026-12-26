@@ -1,10 +1,10 @@
-const URL = process.env.DATABASE_URL;
+const SKIP = !process.env.DATABASE_URL;
 const migration = require('../models/migrations/20261226190000_dismiss_nxt_and_speedzone_label_range');
 const { calculatorUses } = require('../config/label-rate-steps');
 
-(URL ? describe : describe.skip)('the label ranges of Dismiss NXT and SpeedZone Southern', () => {
+(SKIP ? describe.skip : describe)('the label ranges of Dismiss NXT and SpeedZone Southern', () => {
   let knex;
-  beforeAll(() => { knex = require('knex')({ client: 'pg', connection: URL }); });
+  beforeAll(() => { knex = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL }); });
   afterAll(() => knex.destroy());
 
   test('moves only the old value, and holds every rate the calculator offers', async () => {

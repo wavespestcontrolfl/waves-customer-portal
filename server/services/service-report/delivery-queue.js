@@ -3,6 +3,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { sendServiceReportV1Email } = require('./email-delivery');
 const { alertServiceReportDeliveryFailed } = require('./failure-alerts');
+const { claimStops, sendStop } = require('./stop-email');
 
 const CLAIM_LIMIT = 10;
 const STALE_CLAIM_MS = 30 * 60 * 1000;
@@ -134,7 +135,7 @@ async function recoverStaleServiceReportDeliveryClaims(now = new Date(), knex = 
   }
 }
 
-async function claimDueServiceReportDeliveries(now = new Date(), limit = CLAIM_LIMIT, knex = db) {
+async function claimDueServiceReportDeliveries(now = new Date(), limit = CLAIM_LIMIT, knex = db, { only = null } = {}) {
   try {
     const result = await knex.raw(`
       WITH due AS (
@@ -142,6 +143,7 @@ async function claimDueServiceReportDeliveries(now = new Date(), limit = CLAIM_L
         FROM service_report_deliveries
         WHERE status = 'queued'
           AND next_attempt_at <= ?
+          AND (?::uuid[] IS NULL OR id = ANY(?::uuid[]))
         ORDER BY next_attempt_at ASC, created_at ASC
         FOR UPDATE SKIP LOCKED
         LIMIT ?
@@ -155,7 +157,7 @@ async function claimDueServiceReportDeliveries(now = new Date(), limit = CLAIM_L
       FROM due
       WHERE d.id = due.id
       RETURNING d.*
-    `, [now, limit, now, now, now]);
+    `, [now, only, only, only ? only.length : limit, now, now, now]);
     return result.rows || [];
   } catch (err) {
     if (isMissingQueueError(err)) return [];
@@ -226,7 +228,7 @@ async function markDeliveryFailed(delivery, err, knex = db) {
   return exhausted ? 'failed' : 'queued';
 }
 
-async function processServiceReportDelivery(delivery, knex = db) {
+async function processServiceReportDelivery(delivery, knex = db, meet) {
   if (!delivery || delivery.channel !== 'email' || delivery.report_template_version !== 'service_report_v1') {
     await markDeliverySkipped(delivery, { error: 'Unsupported service report delivery' }, knex);
     return { status: 'skipped' };
@@ -486,7 +488,7 @@ async function processServiceReportDelivery(delivery, knex = db) {
       // none), while the seal still guards the held assessment's copy.
       pinnedLawnAssessmentId: isLawnDelivery ? (canonicalAtResolve || PIN_NO_ASSESSMENT) : null,
       propertyHistoryEnabled,
-      verifyBeforeSend: lawnFenceCheck,
+      verifyBeforeSend: lawnFenceCheck, meet,
       verifySendSealHeld,
     });
     if (result.ok) {
@@ -520,10 +522,11 @@ async function processDueServiceReportDeliveries({ now = new Date(), limit = CLA
   const recovered = await recoverStaleServiceReportDeliveryClaims(now, knex);
   summary.recovered = recovered.recovered || 0;
 
-  const deliveries = await claimDueServiceReportDeliveries(now, limit, knex);
-  summary.claimed = deliveries.length;
-  for (const delivery of deliveries) {
-    const result = await processServiceReportDelivery(delivery, knex);
+  const groups = await claimStops(now, knex, (conn, which) => claimDueServiceReportDeliveries(now, limit, conn, which), limit);
+  summary.claimed = groups.flat().length;
+  const results = [];
+  for (const group of groups) results.push(...await sendStop(group, (delivery, meet) => processServiceReportDelivery(delivery, knex, meet)));
+  for (const result of results) {
     if (result.status === 'sent') summary.sent += 1;
     else if (result.status === 'skipped') summary.skipped += 1;
     else if (result.status === 'failed') summary.failed += 1;

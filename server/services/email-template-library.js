@@ -2201,6 +2201,7 @@ module.exports = {
   dedupedResultForExistingMessage,
   shouldRetryExistingMessage,
   queuedRowInFlight,
+  inFlightCollisionError,
   ABORTED_BEFORE_DISPATCH,
   QUEUED_IN_FLIGHT_MS,
   createDraftVersion,

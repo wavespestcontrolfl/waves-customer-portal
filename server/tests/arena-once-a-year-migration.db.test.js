@@ -3,7 +3,8 @@
 const knexFactory = require('knex');
 const migration = require('../models/migrations/20261226110000_arena_once_a_year');
 
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 const parsed = (value) => (typeof value === 'string' ? JSON.parse(value) : value);
 
 describeDb('Arena once a year, through PostgreSQL', () => {

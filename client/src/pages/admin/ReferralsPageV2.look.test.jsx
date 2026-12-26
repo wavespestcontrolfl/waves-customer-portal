@@ -39,7 +39,7 @@ beforeEach(() => {
     'GET /admin/referrals/queue': () => json(200, { referrals: QUEUE }),
     'GET /admin/referrals/payouts': () => json(200, { payouts: [] }),
     'GET /admin/referrals/inbound': () => json(200, { items: [] }),
-    'GET /admin/referrals/analytics': () => json(500, { error: 'down' }),
+    'GET /admin/referrals/charts': () => json(500, { error: 'down' }),
     'GET /admin/referrals/thank-you-notes': () => json(200, { notes: [], total: 0 }),
     'GET /admin/referrals/settings': () => json(200, { settings: SETTINGS }),
   };
@@ -137,21 +137,12 @@ describe('Referrals: the promoters', () => {
 });
 
 describe('Referrals: Overview and Settings', () => {
-  it('Overview has no copy of the queue; Top promoters lists members with a conversion', async () => {
+  it('Overview has no copy of the queue', async () => {
     open('dashboard');
     expect(await screen.findByText('All time')).toBeInTheDocument();
     expect(screen.queryByText('Recent activity')).toBeNull();
     expect(screen.queryByText('Pat Friend')).toBeNull();
-    expect(screen.getByText('Top promoters')).toBeInTheDocument();
-    expect(screen.getByText('$1,416.00')).toBeInTheDocument();
     expect(screen.queryByText('0 pending')).toBeNull();
-  });
-
-  it('Top promoters is left out when nobody has a conversion', async () => {
-    routes['GET /admin/referrals/promoters'] = () => json(200, { promoters: [PROMOTERS[1]] });
-    open('dashboard');
-    await screen.findByText('All time');
-    expect(screen.queryByText('Top promoters')).toBeNull();
   });
 
   it('Settings shows no setting that nothing reads, and names the link field in plain words', async () => {

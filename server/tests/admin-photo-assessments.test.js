@@ -1653,12 +1653,13 @@ describe('tree & shrub — third assessment type', () => {
     });
   });
 
-  test('GET /funnel covers only the funnel types — tree_shrub (no funnel, no claim/view columns) is never queried', async () => {
+  test('GET /charts covers only the funnel types — tree_shrub (no funnel, no claim/view columns) is never queried', async () => {
     await withServer(async (base) => {
-      const res = await fetch(`${base}/api/admin/photo-assessments/funnel?days=30`);
+      const res = await fetch(`${base}/api/admin/photo-assessments/charts?period=30d`);
       expect(res.status).toBe(200);
       const body = await res.json();
-      expect(Object.keys(body).sort()).toEqual(['days', 'lawn', 'pest']);
+      expect(Object.keys(body)).toEqual(expect.arrayContaining(['lawn', 'pest']));
+      expect(body).not.toHaveProperty('tree_shrub');
       const tablesQueried = mockDb.mock.calls.map(([table]) => String(table).split(' ')[0]);
       expect(tablesQueried).not.toContain('tree_shrub_identifications');
     });

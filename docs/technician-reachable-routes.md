@@ -82,6 +82,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/dispatch/:reserviceAsksServiceId/reservice-asks` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/agreement-status` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/blog-posts` | admin-dispatch |
+| GET | `/api/admin/dispatch/:serviceId/card-hold` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/complete` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/complete-preview` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/completion-profile` | admin-dispatch |
@@ -291,6 +292,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/schedule/:id/home-note/photos` | admin-schedule |
 | DELETE | `/api/admin/schedule/:id/home-note/photos/:photoId` | admin-schedule |
 | POST | `/api/admin/schedule/:id/invoice` | admin-schedule |
+| PUT | `/api/admin/schedule/:id/lawn-treatment` | admin-schedule |
 | GET | `/api/admin/schedule/:id/next-visit` | admin-schedule |
 | POST | `/api/admin/schedule/:id/next-visit` | admin-schedule |
 | POST | `/api/admin/schedule/:id/no-show-report` | admin-schedule |
@@ -677,8 +679,8 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/admin/photo-assessments/:type/:id/generate-link` | admin-photo-assessments |
 | POST | `/api/admin/photo-assessments/:type/:id/link` | admin-photo-assessments |
 | POST | `/api/admin/photo-assessments/:type/:id/send-report` | admin-photo-assessments |
+| GET | `/api/admin/photo-assessments/charts` | admin-photo-assessments |
 | GET | `/api/admin/photo-assessments/customer/:type/:id` | admin-photo-assessments |
-| GET | `/api/admin/photo-assessments/funnel` | admin-photo-assessments |
 | GET | `/api/admin/photo-assessments/visit/:scheduledServiceId/photos` | admin-photo-assessments |
 | POST | `/api/admin/protocols/pest-photos` | admin-protocols |
 | DELETE | `/api/admin/protocols/pest-photos/:id` | admin-protocols |

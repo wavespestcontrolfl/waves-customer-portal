@@ -19,7 +19,7 @@ export default function MobileListFilters({
   const hasActiveFilters = activeFilterCount > 0;
 
   return (
-    <div className={cn("space-y-2 min-w-0", className)}>
+    <div data-swipe-free className={cn("space-y-2 min-w-0", className)}>
       <div className="flex items-center gap-2 min-w-0">
         {/* A list with no text search passes no onSearchChange: the Filters button
             stands alone, and searchLabel still names the filter region. */}

@@ -15,7 +15,7 @@ test('plain Gentrol IGR has one label rate, so no level changes it', () => {
 
 describe('a German roach re-service', () => {
   const rows = roachRows({
-    rows: [row('antapex', 'Atticus Antapex WSG', 'g', '10-30'), row('gentrol', 'Gentrol Complete EC3', 'fl_oz', '2.6')],
+    rows: [row('antapex', 'Atticus Antapex WSG', 'g', '10-30'), row('gentrol', 'Gentrol Complete EC3', 'fl_oz', '1.3-5.2')],
     card: { programKey: 'cockroach', matchedVisit: { reason: 'reservice_german_roach' } }, products: [], blankStart: true,
   });
 

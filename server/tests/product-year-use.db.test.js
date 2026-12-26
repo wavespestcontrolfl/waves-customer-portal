@@ -3,7 +3,8 @@ const { randomUUID } = require('crypto');
 const { createLawnHistoryDb, fixture } = require('./helpers/lawn-history-db');
 const { yearUseForProduct } = require('../services/product-card-facts');
 
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 jest.setTimeout(30000);
 
 describeDb('yearUseForProduct', () => {

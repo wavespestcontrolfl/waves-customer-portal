@@ -8436,6 +8436,7 @@ const ReviewService = {
    */
   async getOutreachAnalytics({ days = 90 } = {}) {
     const {
+      ASK_STEPS_SQL,
       loadAttributedGoogleReviews,
       tallyAttributedGoogleReviews,
       formatOutreachAnalytics,
@@ -8443,18 +8444,9 @@ const ReviewService = {
     const window = Math.max(1, Math.min(365, Number(days) || 90));
     const since = new Date(Date.now() - window * 86400000);
 
-    // The live /rate/<token> flow (review-gate.js) records score / category /
-    // submitted_at — NOT the legacy rating / rated_at / redirected_to_google
-    // (those belong to the older review-public.js submitRating path). Count
-    // BOTH families so the funnel reflects real conversions on either flow.
-    // A bare 8-10 score TAP stores category='promoter' with no submitted_at and
-    // no Google redirect (review-gate.js /score). Those drafts must NOT count as
-    // rated/promoter/Google-directed — so the live-flow promoter is gated on submitted_at.
-    const SENT_SQL = "(sms_sent_at IS NOT NULL OR sent_at IS NOT NULL)";
-    const RATED_SQL = "(submitted_at IS NOT NULL OR rated_at IS NOT NULL)";
-    const OPENED_SQL = "(opened_at IS NOT NULL OR submitted_at IS NOT NULL OR rated_at IS NOT NULL)";
+    const { sent: SENT_SQL, opened: OPENED_SQL, rated: RATED_SQL, reviewed: REVIEWED_SQL } = ASK_STEPS_SQL;
+    // Gated on submitted_at like REVIEWED_SQL.
     const PROMOTER_SQL = "((category = 'promoter' AND submitted_at IS NOT NULL) OR rating >= 7)";
-    const REVIEWED_SQL = "(redirected_to_google = true OR (category = 'promoter' AND submitted_at IS NOT NULL))";
 
     // The funnel measures review ASKS, so exclude no-link private check-ins
     // (same predicate as the cap stats).

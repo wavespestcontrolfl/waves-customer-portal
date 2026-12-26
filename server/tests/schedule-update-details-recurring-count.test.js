@@ -1296,9 +1296,11 @@ describe('update-details wiring (source guards)', () => {
     expect(seriesBranch).not.toContain('trackTransitions.cancel');
   });
 
-  test('the dispatch waive-fee gate survives the extraction (admin-only)', () => {
+  test('the dispatch waive-fee gate survives the extraction (admin, or a technician who may cancel)', () => {
     const dispatchSrc = fs.readFileSync(path.join(__dirname, '../routes/admin-dispatch.js'), 'utf8');
-    expect(dispatchSrc).toContain("waiveFee: req.techRole === 'admin' && req.body?.waiveCardHoldFee === true");
+    // Who may waive is tech-cancel-visit.js waivesFee (behaviour: tech-cancel-visit-postgres.test.js).
+    expect(dispatchSrc.match(/waiveFee: /g)).toHaveLength(2);
+    expect(dispatchSrc.match(/waiveFee: techCancel\.waivesFee\(req\)/g)).toHaveLength(2);
     // The trim has no waiver control and refuses fee-bearing visits up front,
     // so it must never waive one silently.
     const trimCall = src.slice(src.indexOf("source: 'schedule/visit-count'") - 700, src.indexOf("source: 'schedule/visit-count'"));

@@ -11,10 +11,10 @@ const catalog = (gentrol, tekko) => [
 const facts = { serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', cardKey: 'pest_re_service_german_roach', scheduledDate: '2026-12-24' };
 
 const cases = [
-  ['Gentrol on the shelf', 32, 16, 'g', 2.6],
+  ['Gentrol on the shelf', 32, 16, 'g', 1.3],
   ['no Gentrol, Tekko on the shelf', 0, 16, 't', 2],
-  ['neither on the shelf', 0, 0, 'g', 2.6],
-  ['Gentrol never counted', null, 16, 'g', 2.6],
+  ['neither on the shelf', 0, 0, 'g', 1.3],
+  ['Gentrol never counted', null, 16, 'g', 1.3],
 ];
 
 describe.each(cases)('%s', (_name, gentrol, tekko, id, rate) => {
@@ -44,7 +44,7 @@ describe.each(cases)('%s', (_name, gentrol, tekko, id, rate) => {
 describe('the stock check', () => {
   const readiness = async (gentrol, tekko) => {
     const { lines } = await resolveVisitProducts({ facts, protocols, catalog: catalog(gentrol, tekko) });
-    return _test.dispatchReadiness({ facts: { serviceId: 's' }, lines: lines.map((line) => ({ ...line, tankNeed: line.selected && line.product.id === 'g' ? { amount: 2.6, unit: 'fl_oz', gallons: 1 } : null })), blocks: [], sprayCheck: { verdicts: [] }, tank: { calibrated: true }, isToday: false, now: new Date('2026-12-24T12:00:00Z') });
+    return _test.dispatchReadiness({ facts: { serviceId: 's' }, lines: lines.map((line) => ({ ...line, tankNeed: line.selected && line.product.id === 'g' ? { amount: 5.2, unit: 'fl_oz' } : null })), blocks: [], sprayCheck: { verdicts: [] }, tank: { calibrated: true }, isToday: false, now: new Date('2026-12-24T12:00:00Z') });
   };
   const held = (result) => result.issues.filter((issue) => issue.status === 'hold').map((issue) => issue.label);
 
@@ -54,10 +54,10 @@ describe('the stock check', () => {
   });
 
   test('a Tekko count too small for the job does not hide a Gentrol shortage', async () => {
-    // One B&G: 2.6 fl oz of Gentrol, or 2 of Tekko.
-    expect(held(await readiness(1, 0.01))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
-    expect(held(await readiness(1, 1.9))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
-    expect(held(await readiness(1, 2))).toEqual([]);
+    // 5.2 fl oz of Gentrol at 1.3 a gallon, the low end, is a 4 gallon job: 8 fl oz of Tekko at 2 a gallon.
+    expect(held(await readiness(4, 0.01))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
+    expect(held(await readiness(4, 7.9))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
+    expect(held(await readiness(4, 8))).toEqual([]);
   });
 
   test('with neither, or too little Gentrol and no Tekko, it does', async () => {
@@ -75,5 +75,5 @@ test('the German roach mix goes in the 1 gallon B&G only, and the buy list count
   const rows = protocols.cockroach.visits[0].mixRates.filter((row) => row.perGallon);
   expect(rows.map((row) => row.sprayers)).toEqual([['bg_1_gal'], ['bg_1_gal'], ['bg_1_gal']]);
   const { items } = plannedVisitUse(facts, { catalog: catalog(null, null) });
-  expect(items.map((item) => item.need)).toEqual([10, 2.6]);
+  expect(items.map((item) => item.need)).toEqual([10, 1.3]);
 });

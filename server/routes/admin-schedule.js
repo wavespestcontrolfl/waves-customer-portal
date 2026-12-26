@@ -8155,8 +8155,8 @@ router.get('/', async (req, res, next) => {
       // GATE_NEW_CALLER_BOOKING: New Appointment's Book saves a new caller's visit by address, no customer yet.
       newCallerBooking: isEnabled('newCallerBooking'),
       // GATE_VISIT_HOLD: both apps show the hold action only when this is true.
-      // GATE_TECH_PRICE_CHANGES and GATE_TECH_BOOK_VISIT: a technician's Edit opens the price, and their stop menu has Book, only when true.
-      visitHold: visitHoldService.visitHoldLive(), techPriceChanges: require('../config/feature-gates').techPriceChangesLive(), techBookVisit: require('../config/feature-gates').techBookVisitLive(),
+      // GATE_TECH_PRICE_CHANGES and GATE_TECH_BOOK_VISIT: a technician's Edit opens the price, and their stop menu has Book, only when true. GATE_TECH_CANCEL_VISITS: the same for Cancel appointment.
+      visitHold: visitHoldService.visitHoldLive(), techPriceChanges: require('../config/feature-gates').techPriceChangesLive(), techBookVisit: require('../config/feature-gates').techBookVisitLive(), techCancelVisits: require('../config/feature-gates').techCancelVisitsLive(),
       // GATE_RAINOUT_BATCH_MOVER: Dispatch shows 1-tap Post-Rain Route Mover to admins only when true.
       rainoutBatchMover: rainoutBatchMoverEnabledFor(req.techRole),
       techSummary: Object.values(byTech),
@@ -26044,6 +26044,18 @@ router.delete('/:id/home-note/photos/:photoId', require('../services/home-note')
   require('../services/home-note-photos').removePhoto({ photoId: req.params.photoId, actor: require('../services/home-note').homeNoteActor(req) }, authorize)
 )));
 
+// PUT /api/admin/schedule/:id/lawn-treatment   body { treatment: 'weed' | 'fertilizer' | 'pest' | 'fungicide' }
+// The job card's pick for a one-time lawn visit booked without a treatment (services/one-time-lawn-visit.js). A technician
+// reaches only their own open visit. Changes no price and sends nothing.
+router.put('/:id/lawn-treatment', async (req, res, next) => {
+  try {
+    res.json(await require('../services/one-time-lawn-visit').saveLawnTreatment(req, req.params.id, req.body?.treatment));
+  } catch (err) {
+    if (err.status && err.code) return res.status(err.status).json({ error: err.message, code: err.code });
+    next(err);
+  }
+});
+
 // POST /api/admin/schedule/:id/access-flags/:questionId   body { verdict: 'right' | 'wrong', evidenceId }
 // The technician's tap on one visit access flag (GATE_VISIT_ACCESS_FLAGS=on; off or shadow = 404). `evidenceId` is
 // the stored state row the card was read from (it belongs to one customer): when it is no longer the visit's newest
@@ -26390,6 +26402,7 @@ router.get('/card-request-availability', async (req, res, next) => {
     // The bait station visits New Appointment books beside a pest visit, for one sheet to finish.
     const stations = [gates.finishPestAndTermiteLive() && 'termite', gates.finishPestAndBaitLive() && 'rodent'].filter(Boolean);
     if (stations.length) payload.stationsWithPest = stations;
+    if (gates.bookEachServiceLive()) payload.visitPerService = require('../services/stop-reports').SHARED.map(({ source }) => source);
     res.json(payload);
   } catch (err) { next(err); }
 });

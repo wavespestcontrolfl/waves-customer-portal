@@ -186,13 +186,12 @@ describe("the pest mix sheet", () => {
     expect(section("Skip today").getByText("Skip Taurus: yearly count unavailable.")).toBeInTheDocument();
   });
 
-  it("gives the inside ant mix only as a spot treatment", () => {
+  it("gives the inside ant mix only as a spot treatment, in the 1 gal sprayer", () => {
     show(cardWith());
     const seen = section("Only if you see it");
     expect(seen.getByText("Add 10 g")).toBeInTheDocument();
     expect(seen.getByRole("alert")).toHaveTextContent("Not for Pharaoh ants");
-    fireEvent.click(seen.getByRole("button", { name: "4 gal" }));
-    expect(seen.getByText("Add 40 g")).toBeInTheDocument();
+    expect(seen.queryByText(/4 gal/)).toBeNull();
   });
 
   it("keeps an added service's own rate for a product that is also in the tank", () => {

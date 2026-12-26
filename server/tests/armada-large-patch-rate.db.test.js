@@ -1,4 +1,4 @@
-const URL = process.env.DATABASE_URL;
+const SKIP = !process.env.DATABASE_URL;
 const { up, NAME, WINDOWS, NEW } = require('../models/migrations/20261226190100_armada_large_patch_rate');
 const { calculatorUses } = require('../config/label-rate-steps');
 
@@ -8,9 +8,9 @@ test('it is the owner\'s medium large patch rate', () => {
   expect(NEW.rate * 2).toBeLessThanOrEqual(NEW.year);
 });
 
-(URL ? describe : describe.skip)('Armada at the large patch rate', () => {
+(SKIP ? describe.skip : describe)('Armada at the large patch rate', () => {
   let knex;
-  beforeAll(() => { knex = require('knex')({ client: 'pg', connection: URL }); });
+  beforeAll(() => { knex = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL }); });
   afterAll(() => knex.destroy());
 
   test('moves the two fall rows and the catalog, leaves February, and adds the yearly warning once', async () => {

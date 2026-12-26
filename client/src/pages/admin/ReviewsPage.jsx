@@ -17,6 +17,7 @@ import ActionSlider from "../../components/admin/ActionSlider";
 import MobileListFilters from "../../components/admin/MobileListFilters";
 import useIsMobile from "../../hooks/useIsMobile";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import {
   Badge,
   Button,
@@ -801,7 +802,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                   Edit
                 </Button>{" "}
                 <Button
-                  onClick={handleAiReply}
+                  onClick={handleAiReply} {...swipeHold(aiLoading)}
                   disabled={aiLoading}
                 >
                   {aiLoading ? "Generating..." : "AI Reply"}
@@ -820,7 +821,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
             )}{" "}
           </div>
         ) : !review.missingSince && (editing || !review.reply) ? (
-          <div>
+          <div {...swipeHold(editing)}>
             {" "}
             <Textarea
               value={replyText}
@@ -847,7 +848,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                     : "Reply"}
               </Button>{" "}
               <Button
-                onClick={handleAiReply}
+                onClick={handleAiReply} {...swipeHold(aiLoading)}
                 disabled={aiLoading}
               >
                 {aiLoading ? "Generating..." : "AI Reply"}
@@ -2276,7 +2277,7 @@ export default function ReviewsPage() {
     <UiSurface density="comfortable">
       {dialog}
       {" "}
-      <AdminCommandHeader
+      <AdminCommandHeader swipe
         variant="workspace"
         title="Reviews"
         icon={Star}

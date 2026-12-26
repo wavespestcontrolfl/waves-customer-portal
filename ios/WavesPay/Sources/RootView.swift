@@ -43,31 +43,38 @@ private struct GlassesWiFiAwarePairingSheet: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            Text("Set up Meta Glasses Wi-Fi")
+            Text("Connect your glasses")
                 .font(.title3.bold())
-            Text("One-time Wi-Fi Aware setup. Enter this code when iOS asks:")
-                .font(.subheadline)
+                .foregroundStyle(Color(uiColor: .staffInk))
+            Text("Enter this code when your iPhone asks.")
+                .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Text(handle.pairingCode)
                 .font(.system(size: 44, weight: .bold, design: .rounded))
+                .foregroundStyle(Color(uiColor: .staffInk))
                 .padding()
                 .frame(maxWidth: .infinity)
                 .background(Color(uiColor: .secondarySystemBackground))
                 .clipShape(RoundedRectangle(cornerRadius: 16))
             if isPairing {
-                ProgressView("Pairing glasses…")
+                ProgressView("Connecting your glasses…")
             } else {
                 Button("Continue") {
                     isPairing = true
                     handle.confirm()
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                Button("Cancel", role: .destructive) {
+                .buttonStyle(StaffButtonStyle())
+                Button {
                     handle.cancel()
+                } label: {
+                    Text("Cancel")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(Color(uiColor: .staffInk))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
             }
         }
         .padding(24)
@@ -134,7 +141,7 @@ struct SuccessView: View {
     let receipt: Receipt
     @State private var shown = false
 
-    // A credit card's surcharge, as its own row above the total paid.
+    // A credit card's surcharge, as its own row.
     private var surchargeRows: [(label: String, cents: Int)] {
         guard let due = receipt.amountDueCents, receipt.amountCents > due else { return [] }
         return [("Card surcharge", receipt.amountCents - due)]
@@ -169,14 +176,9 @@ struct SuccessView: View {
                     if !receipt.items.isEmpty {
                         ServicesList(
                             items: receipt.items, adjustments: receipt.adjustments, extraRows: surchargeRows,
-                            totalLabel: "Total paid", totalCents: receipt.amountCents,
                             invoiceNumber: receipt.invoiceNumber, currency: receipt.currency
                         )
                     }
-                    Text(receipt.paymentIntentId)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundStyle(Brand.body.opacity(0.6))
-                        .padding(.top, 4)
                 }
             }
         } actions: {
@@ -266,7 +268,7 @@ enum PaymentPreview {
         case "success":
             app.flow = .success(Receipt(
                 paymentIntentId: "pi_preview", amountCents: 19448, currency: "usd",
-                customerName: "Sample Customer", card: "Visa •••• 4242 · Credit",
+                customerName: "Sample Customer", card: "Visa credit card ending 4242",
                 invoiceNumber: "WPC-2026-0123", items: items, amountDueCents: 18900
             ))
         case "failure":

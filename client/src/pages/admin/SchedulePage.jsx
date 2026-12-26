@@ -112,6 +112,7 @@ import { outsideRowFields, tracedSprayFill } from "../../lib/outside-spray-rules
 import { pickedFeetByStop, shownTanks } from "../../lib/pest-tanks";
 import { bandOf, pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
+import JobCardLawnTreatment from "../../components/schedule/JobCardLawnTreatment";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import MixSheet from "../../components/protocols/MixSheet";
 import VisitDiagnose, { OVER_VISIT } from "../../components/admin/VisitDiagnose";
@@ -7362,7 +7363,7 @@ function ProductSheetBody({ right, corner, aside, summary, children }) {
 function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, Frame }) {
   const amount = pending ? null : fmtAmount(p.planned?.amount, p.planned?.unit);
   // What a short row needs: the plan's amount, even when no dose is stated, or one full tank when none is planned.
-  const need = p.tankNeed ? `One ${p.tankNeed.gallons || 4}-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : `This visit needs ${fmtAmount(p.demand?.amount, p.demand?.unit)}.`;
+  const need = p.tankNeed ? `One ${p.tankNeed.gallons}-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : `This visit needs ${fmtAmount(p.demand?.amount, p.demand?.unit)}.`;
   // The stock is said once, beside the name, in words (owner 2026-12-26); a problem is red and brings Order with it.
   const lacking = pending ? null : stockProblem(p);
   const stock = lacking || (!pending && p.onHand != null && "In stock");
@@ -7674,6 +7675,12 @@ function JobCardCareful({ notes, careful = [], D }) {
   ));
 }
 
+// Why the card lists no products. A one-time lawn visit still waiting for its treatment says so in the pick at the top.
+function NoProductsNote({ card, products, D }) {
+  if (products.length > 0 || card.lawnTreatment?.picked === null) return null;
+  return <div style={{ fontSize: 14, color: D.muted }}>{card.lineNote || "No protocol products matched this visit."}</div>;
+}
+
 // The stop's one screen (owner 2026-12-23): how to reach them, what to check, amounts, then what to know. A product's name,
 // Tank and SOP open over it.
 // `lawn` (lawn visits): { selectedIds, ticks, pending, onSet(productIds, wanted), plan } from the panel, which holds the
@@ -7709,6 +7716,7 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
   return (
     <div>
       {/* The customer and the home are the Brief's; only what changes the spraying is said here too (owner 2026-12-26). */}
+      <JobCardLawnTreatment lawnTreatment={card.lawnTreatment} {...grassBox} serviceId={card.serviceId} request={adminFetch} D={D} />
       <JobCardLawnGrass {...grassBox} lawnGrass={card.lawnGrass} request={adminFetch} D={D} />
       <JobCardCareful notes={notes} careful={careful} D={D} />
       <JobCardWeatherSection card={card} products={products} D={D} />
@@ -7729,9 +7737,7 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
         <div key={a.name} style={{ fontSize: 13, color: D.muted, marginBottom: 6 }}>{a.name}: {a.note}</div>
       ))}
       {products.map((p) => productCard(p))}
-      {products.length === 0 && (
-        <div style={{ fontSize: 13, color: D.muted }}>{card.lineNote || "No protocol products matched this visit."}</div>
-      )}
+      <NoProductsNote card={card} products={products} D={D} />
       </ServiceMixSheet>
       </TreeShrubMixSheet>
       </LawnMixSheet>

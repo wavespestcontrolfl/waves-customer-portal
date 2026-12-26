@@ -1,10 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('./adminAuth', () => ({
-  getAdminAuthToken: () => 'tok',
-  getAdminUser: () => ({ role: 'admin' }),
-}));
+vi.mock('./adminAuth', () => ({ getAdminAuthToken: () => 'tok' }));
 
 vi.mock('../components/admin/showAdminDialog', () => ({
   showAdminDialog: vi.fn(),

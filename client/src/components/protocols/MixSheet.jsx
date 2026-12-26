@@ -18,7 +18,7 @@ import { byWater, counted, dialFor, firstUse, fits, hasRate, acreMix, mixOf, noD
 import { productSearch } from "./fieldProductSearch";
 import useProducts from "./useProducts";
 
-const SPRAYERS = { 1: "1 gallon B&G", 3: "3 gallon mist blower", 4: "4 gallon backpack", 100: "100 gallon rig", 110: "110 gallon rig", other: "Other amount" };
+const SPRAYERS = [["1", "1 gallon B&G"], ["3.7", "3.7 gallon mist blower"], ["4", "4 gallon backpack"], ["100", "100 gallon rig"], ["110", "110 gallon rig"], ["other", "Other amount"]];
 const SIZE_NAMES = { sqft: "Lawn (sq ft)", bedSqft: "Beds (sq ft)", dbhIn: "Trunk (inches)", shrubHeightFt: "Height (ft)" };
 const PER = { per_1000: "per 1,000 sq ft", per_100_bed: "per 100 sq ft", per_gallon: "per gallon", per_dbh_in: "per inch", per_shrub_ft: "per foot" };
 
@@ -28,11 +28,13 @@ function Size({ size, sizes, onSizes }) {
   const field = (label, name, help) => <NumberField label={label} help={help} value={sizes[name]} onChange={(value) => onSizes({ [name]: value })} />;
   if (size !== "gallons") return size && field(SIZE_NAMES[size], size);
   const pick = ({ target: { value } }) => onSizes(value === "other" ? { sprayer: value } : { sprayer: value, gallons: value });
+  // A size kept from before that is no longer a sprayer's own shows as another amount.
+  const sprayer = SPRAYERS.some(([gallons]) => gallons === String(sizes.sprayer)) ? String(sizes.sprayer) : "other";
   return <>
-    <Select aria-label="Sprayer" value={sizes.sprayer} onChange={pick}>
-      {Object.entries(SPRAYERS).map(([gallons, name]) => <option key={gallons} value={gallons}>{name}</option>)}
+    <Select aria-label="Sprayer" value={sprayer} onChange={pick}>
+      {SPRAYERS.map(([gallons, name]) => <option key={gallons} value={gallons}>{name}</option>)}
     </Select>
-    {sizes.sprayer === "other" && field("Gallons", "gallons", "To top off a tank, only the water you add")}
+    {sprayer === "other" && field("Gallons", "gallons", "To top off a tank, only the water you add")}
   </>;
 }
 

@@ -21,12 +21,6 @@ struct CollectView: View {
         SheetLayout {
             GlassCard {
                 VStack(spacing: 10) {
-                    Text("Collect")
-                        .font(.system(size: 13, weight: .bold))
-                        .tracking(1.4)
-                        .textCase(.uppercase)
-                        .foregroundStyle(Brand.ink.opacity(0.7))
-
                     Text(dollarAmount)
                         .font(.system(size: 64, weight: .bold))
                         .monospacedDigit()
@@ -80,7 +74,6 @@ struct CollectView: View {
                     if let items = handoff.items, !items.isEmpty {
                         ServicesList(
                             items: items, adjustments: handoff.adjustments ?? [],
-                            totalLabel: "Total due", totalCents: handoff.amount_cents,
                             invoiceNumber: handoff.invoice_number, currency: handoff.currency
                         )
                     }
@@ -145,15 +138,13 @@ enum Money {
     }
 }
 
-// What the customer pays for: the invoice's services and the totals rows down
-// to the amount due, as the invoice PDF prints them. When the server sends no
+// What the customer pays for: the invoice's services, discounts and card
+// surcharge. The total is the big amount above it, shown once. When the server sends no
 // prices (its rows did not add up to the charge), it lists the names only.
 struct ServicesList: View {
     let items: [API.ValidatedHandoff.Item]
     let adjustments: [API.ValidatedHandoff.Adjustment]
     var extraRows: [(label: String, cents: Int)] = []
-    let totalLabel: String
-    let totalCents: Int
     let invoiceNumber: String?
     let currency: String
 
@@ -179,8 +170,6 @@ struct ServicesList: View {
                 ForEach(Array(extraRows.enumerated()), id: \.offset) { _, row in
                     LineRow(label: row.label, cents: row.cents, currency: currency, muted: true)
                 }
-                Divider().padding(.vertical, 2)
-                LineRow(label: totalLabel, cents: totalCents, currency: currency, bold: true)
             }
             if let invoiceNumber, !invoiceNumber.isEmpty {
                 Text("Invoice \(invoiceNumber)")
@@ -203,7 +192,6 @@ private struct LineRow: View {
     let cents: Int?
     let currency: String
     var muted = false
-    var bold = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -215,7 +203,7 @@ private struct LineRow: View {
                     .monospacedDigit()
             }
         }
-        .font(.system(size: 16, weight: bold ? .semibold : .medium))
+        .font(.system(size: 16, weight: .medium))
         .foregroundStyle(muted ? Brand.body : Brand.ink)
     }
 }

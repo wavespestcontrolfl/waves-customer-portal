@@ -437,7 +437,7 @@ export default function OwedTabV2({ navigation }) {
 
   return (
     <>
-    <AdminCommandHeader {...navigation} secondarySections={PARTIES} secondaryActiveKey={party} onSecondaryChange={setParty} secondaryAriaLabel="Whose promises" />
+    <AdminCommandHeader swipe {...navigation} secondarySections={PARTIES} secondaryActiveKey={party} onSecondaryChange={setParty} secondaryAriaLabel="Whose promises" />
     <UiSurface className="space-y-3 text-14">
       <SearchInput aria-label="Search promises" maxLength={100} value={text} onChange={(e) => setText(e.target.value)} />
       <OpenSummary ready={state.status === "ready"} counted={anySet(state.enabled, openCount)} open={`${openCount}${moreMark}`} overdue={overdueCount} />

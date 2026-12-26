@@ -1,0 +1,3 @@
+[
+  {"id":"35a89123738434437a9eea03","module":"shared admin","ui":{"file":"client/src/components/schedule/NoteBox.jsx","line":41,"handler":"save"},"operation":{"method":"POST","endpoint":"/admin/customers/:param/home-note/photos","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"URQ5mOrQ2EHvz2IZMNGUHr5qugZrEmSaLNNRf0S1nSM","exception":{"review":"client/src/components/schedule/NoteBox.test.jsx; server/tests/home-note-photos-postgres.test.js; docs/design/decisions/2026-12-26-new-appointment-discount-list-and-notes.md","reason":"Uploads pictures a person picked on their device to the home's staff-only photos after New Appointment books. The bar cannot pick a file, and photos of a home never go to a model call."}}
+]

@@ -22,7 +22,7 @@ const { visitWasPerformed } = require('./visit-outcomes');
 const { JOIN_INELIGIBLE_STATUSES } = require('./visit-context/statuses');
 const { etDateString } = require('../utils/datetime-et');
 
-// The services that share a text, by catalog key. Left out on purpose: WDO and pretreatment paperwork, inspections,
+// The services that share a text, by catalog key. New Appointment also books each kind (one line here) as its own visit. Left out on purpose: WDO and pretreatment paperwork, inspections,
 // assessments, re-services, honey bees, wildlife, dead animal removal, soil tests and billing-only rows.
 const SHARED = [
   /^(pest_(general|initial)|one_time_pest_control$|cockroach_control$|german_roach|vehicle_|area_addon_)/,
@@ -32,7 +32,8 @@ const SHARED = [
   /^termite_(bait|active_|cartridge_|monitoring$)/,
   /^(termite_(liquid|trenching|spot_treatment)$|foam_|bora_care$)/,
   /^rodent_(bait(?!_setup)|monitoring$)/,
-  /^(rodent_(trapping|trap_check|sanitation|exclusion|wire_mesh|bird_box)|trap_only_retainer)/,
+  /^(rodent_trap|trap_only_retainer)/,
+  /^rodent_(sanitation|exclusion|wire_mesh|bird_box)/,
   /^(bed_bug_treatment|bee_wasp_removal|flea_tick|tick_control|fire_ant|mud_dauber_removal)$/,
 ];
 const sharesText = (visit) => visit?.is_callback !== true && SHARED.some((keys) => keys.test(visit?.service_key || ''));
@@ -115,4 +116,4 @@ async function sameStopPayload(service, reportData, conn) {
   return sameStopServices.length ? { sameStopServices } : {};
 }
 
-module.exports = { joinStop, otherServices, sameStopPayload, sharesText };
+module.exports = { SHARED, joinStop, otherServices, sameStopPayload, sharesText, stopVisits };

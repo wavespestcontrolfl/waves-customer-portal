@@ -1,13 +1,14 @@
 import React, { useContext } from "react";
 import { AdminMobileTitleContext } from "./AdminMobileTitleContext";
 import AdminSectionNav from "./AdminSectionNav";
+import { keysOf, TabSwipe } from "./PageSwipe";
 import { cn } from "../ui";
 import "./moneyLayout.css";
 
 export function MoneyHeader({ title, icon: Icon, right }) {
   const repeated = useContext(AdminMobileTitleContext) === title;
   return (
-    <header className={cn("money-header", repeated && "money-repeat-title")}>
+    <header data-swipe-still className={cn("money-header", repeated && "money-repeat-title")}>
       <div className="money-title">
         {Icon && (
           <div className="money-title-icon" aria-hidden="true">
@@ -41,10 +42,12 @@ function MoneyTabs({ label, sections, activeKey, onChange, secondary }) {
 
 export function MoneySectionNav({
   label, sections, activeKey, onChange,
-  secondarySections, secondaryActiveKey, onSecondaryChange, secondaryAriaLabel,
+  secondarySections, secondaryActiveKey, onSecondaryChange, secondaryAriaLabel, swipe,
 }) {
   return (
-    <div className="money-nav-shell">
+    <div className="money-nav-shell" data-swipe-still>
+      <TabSwipe on={swipe} sections={keysOf(sections)} active={activeKey} onSelect={onChange}
+        secondary={{ sections: keysOf(secondarySections), active: secondaryActiveKey, onSelect: onSecondaryChange }} />
       <div className="money-nav-bar">
         <MoneyTabs sections={sections} activeKey={activeKey} label={label} onChange={onChange} />
       </div>

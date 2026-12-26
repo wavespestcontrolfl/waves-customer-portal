@@ -1751,7 +1751,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
 
   // The page header, drawn here as on the Email tab, so it stays in place while the templates load.
   const header = (
-    <AdminCommandHeader {...navigation}
+    <AdminCommandHeader swipe {...navigation}
       onSectionChange={(key) => leaveEdits(() => navigation.onSectionChange(key))}
       onSecondaryChange={(key) => (isEmailView(key) ? navigation.onSecondaryChange(key) : leaveEdits(() => navigation.onSecondaryChange(key)))}
       action={{ key: "new-template", label: "New Template", onClick: () => { showTemplates(); setNewTemplateOpen(true); } }} />
