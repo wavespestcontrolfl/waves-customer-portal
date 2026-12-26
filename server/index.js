@@ -667,6 +667,8 @@ app.use('/api/estimates', estimatePublicRoutes.firstVisitRequestPreGuard);
 // Dark estimate routes whose gate is read in the handler (referral-link, measurement-review, extension-request, service-opt-out,
 // change-request, promo-code, the service-details and warranty-comparison PDFs): same reason, one table in estimate-public.js.
 app.use('/api/estimates', estimatePublicRoutes.darkEstimateRoutePreGuard);
+// Spoken questions on an estimate (GATE_ESTIMATE_ASK_VOICE): same reason.
+app.use('/api/public/estimates', require('./routes/estimate-ask-voice-public').darkPreGuard);
 // Public moving page (/api/public/moving/:token): privacy headers land BEFORE
 // rejectUndecodablePath (404) and the global /api/ limiter (429), matching
 // secure-card so bearer tokens are never cached or leaked via Referer.
@@ -1100,6 +1102,7 @@ app.use('/api/public/pest-identifier', photoAssessmentDailyLimiter, require('./r
 app.use('/api/public/bug-id-extension', require('./routes/public-bug-id-extension'));
 app.use('/api/public/careers/offer', require('./routes/public-careers-offer'));
 app.use('/api/public/careers', require('./routes/public-careers'));
+app.use('/api/public/estimates', require('./routes/estimate-ask-voice-public'));
 app.use('/api/public/estimates', require('./routes/estimate-slots-public'));
 app.use('/api/public/products', require('./routes/public-products'));
 app.use('/api/public/pest-forecast', require('./routes/public-pest-forecast'));

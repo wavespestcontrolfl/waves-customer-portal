@@ -70,6 +70,7 @@ import {
 } from '../lib/paymentMethodConsentText';
 import { FIRST_INVOICE_AT_CONFIRM_COPY, captureTimingProps, resolvePaymentTiming } from '../lib/paymentTiming';
 import CustomerReviews from '../components/estimate/CustomerReviews';
+import AskForm from '../components/estimate/AskForm';
 import AppShowcaseCard, { AppStoreBadge, GooglePlayBadge, StoreBadge, APP_STORE_URL, PLAY_STORE_URL } from '../components/estimate/AppShowcaseCard';
 import { isNativeApp } from '../native/platform';
 import { isAdminLogin } from '../lib/adminAuth';
@@ -1022,7 +1023,7 @@ export function ReturnVisitStrip({ returnVisit }) {
 const askContactLink = { color: ESTIMATE_TEXT, fontWeight: 600, whiteSpace: 'nowrap' };
 
 export function EstimateAskBar({
-  estimate = null, token, askToken, selectedFrequency, serviceMode = 'recurring', chips, preview = false, glassCard = false }) {
+  estimate = null, token, askToken, askVoice = false, selectedFrequency, serviceMode = 'recurring', chips, preview = false, glassCard = false }) {
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
   const [asking, setAsking] = useState(false);
@@ -1036,7 +1037,8 @@ export function EstimateAskBar({
     ? chips.map((chip) => String(chip || '').trim()).filter(Boolean).slice(0, 6)
     : ESTIMATE_ASK_PROMPTS;
 
-  const ask = useCallback(async (prompt) => {
+  // `spoken` keeps the words in the box, so the customer sees what was heard.
+  const ask = useCallback(async (prompt, spoken = false) => {
     const q = String(prompt ?? question).trim();
     if (preview || !q || asking) return;
     const controller = new AbortController();
@@ -1062,7 +1064,7 @@ export function EstimateAskBar({
       if (controller.signal.aborted) return;
       if (!response.ok) throw new Error(body.error || 'question_failed');
       setAnswer(body.answer || 'I could not answer that from this estimate.');
-      setQuestion('');
+      if (!spoken) setQuestion('');
     } catch {
       if (controller.signal.aborted) return;
       setFailed(true);
@@ -1086,52 +1088,9 @@ export function EstimateAskBar({
         Questions?
       </h2>
 
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          ask();
-        }}
-        style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: 12, alignItems: 'center' }}
-      >
-        <input
-          value={question}
-          onChange={(event) => setQuestion(event.target.value)}
-          placeholder="Ask about services, pricing, scheduling, or Waves"
-          aria-label="Ask Waves about this estimate"
-          disabled={preview}
-          maxLength={500}
-          style={{
-            width: '100%',
-            minHeight: 48,
-            border: '1px solid #CFE7F5',
-            borderRadius: 10,
-            padding: '12px 16px',
-            font: `500 15px/1.35 ${FONT_BODY}`,
-            color: ESTIMATE_TEXT,
-            background: '#F8FCFE',
-                        boxSizing: 'border-box',
-          }}
-        />
-        <button
-          type="submit"
-          data-glass="chip"
-          disabled={preview || asking || !question.trim()}
-          style={{
-            minHeight: 48,
-            border: `1px solid ${ESTIMATE_BUTTON_BG}`,
-            borderRadius: 10,
-            padding: '0 20px',
-            background: COLORS.white,
-            color: ESTIMATE_BUTTON_BG,
-            fontSize: 16,
-            fontWeight: 700,
-            cursor: asking || !question.trim() ? 'not-allowed' : 'pointer',
-            opacity: asking || !question.trim() ? 0.8 : 1,
-          }}
-        >
-          {asking ? 'Asking...' : 'Ask'}
-        </button>
-      </form>
+      <AskForm token={token} askToken={askToken} askVoice={askVoice} preview={preview} asking={asking}
+        question={question} setQuestion={setQuestion} ask={ask}
+        onProblem={(message) => { setFailed(true); setAnswer(message); }} />
 
       <div
         data-glass="soft"
@@ -10408,7 +10367,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             estimate={estimate}
             preview={readOnlyPreview}
             token={token}
-            askToken={estimate.askToken}
+            askToken={estimate.askToken} askVoice={estimate.askVoice}
             selectedFrequency={selectedFrequency}
             serviceMode={serviceMode}
             chips={askChips}
@@ -10483,7 +10442,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             estimate={estimate}
             preview={readOnlyPreview}
             token={token}
-            askToken={estimate.askToken}
+            askToken={estimate.askToken} askVoice={estimate.askVoice}
             selectedFrequency={selectedFrequency}
             serviceMode={serviceMode}
             chips={askChips}
@@ -11220,7 +11179,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                   estimate={estimate}
                   preview={readOnlyPreview}
                   token={token}
-                  askToken={estimate.askToken}
+                  askToken={estimate.askToken} askVoice={estimate.askVoice}
                   selectedFrequency={selectedFrequency}
                   serviceMode={serviceMode}
                   chips={askChips}

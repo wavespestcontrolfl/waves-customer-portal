@@ -1170,6 +1170,18 @@ questions — bypass the budget and never consume quota. Quota is reserved
 atomically across all three buckets immediately before the first paid model
 call (no counter increments if any bucket is at its limit), and fails closed on
 counter/DB errors, returning `429` with the shared `DAILY_LIMIT_MESSAGE`),
+`/api/public/estimates/:token/ask-voice` (dark, `GATE_ESTIMATE_ASK_VOICE`,
+owner 2026-12-26 "Customer mic, $1 a day is fine. Cap."; off = `404
+{ error: 'Not found' }` before the global limiter and any read, and `/data` carries no
+`estimate.askVoice`). `POST`, multipart `audio`, answers `{ text }`: the
+customer's own words, at most 500 characters, which the page then asks through
+`/ask`. Checks run in this order: 6/min per IP, token format, the call-side
+block, the signed ask token (`403`), answerable (`409`), then the clip (2 MB,
+webm/mp4/m4a/ogg; `413`/`415`/`400`), its first 30 seconds as measured by
+ffmpeg (`422` when unreadable), then the daily budget in
+`public_llm_daily_usage`: 20 clips per estimate, 40 per IP hash and 400 for
+everyone (at most $0.90 a day), `429` when spent or when the count cannot be
+read. No clip and no words are stored or logged,
 `/api/public/estimates/:token/find-slots`,
 `/api/public/estimates/:token/available-slots`, `/reserve` and
 `/reserve/:scheduledServiceId/extend` (the recurring

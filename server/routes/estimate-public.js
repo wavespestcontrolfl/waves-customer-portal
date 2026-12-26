@@ -1039,6 +1039,11 @@ function signEstimateAskToken(estimate = {}, tokenOverride) {
   }, ESTIMATE_ASK_TOKEN_SECRET, { expiresIn: ESTIMATE_ASK_TOKEN_TTL_SECONDS });
 }
 
+// What /data gives the Ask Waves box: the signed token, and the mic while GATE_ESTIMATE_ASK_VOICE is on.
+function estimateAskFields(estimate) {
+  return { askToken: signEstimateAskToken(estimate), ...(featureGates.estimateAskVoiceLive() ? { askVoice: true } : {}) };
+}
+
 function verifyEstimateAskToken(req, estimate) {
   const supplied = req.get('x-estimate-ask-token') || req.body?.askToken;
   if (!supplied) return false;
@@ -33602,7 +33607,7 @@ async function composeEstimateDataPayload(estimate, {
         ...(await resolveEstimateContactPhone(estimate)),
         referenceCode: estimateReferenceCode(estimate),
         address: contact.address,
-        askToken: signEstimateAskToken(estimate),
+        ...estimateAskFields(estimate),
         category: estimate.category || 'RESIDENTIAL',
         createdAt: estimate.created_at,
         // Pinned override only on a signed pdf render pass — see docRenderPin.
@@ -34437,6 +34442,9 @@ module.exports.isWaveGuardSetupOneTimeItem = isWaveGuardSetupOneTimeItem;
 module.exports.oneTimeItemAmount = oneTimeItemAmount;
 module.exports.handleEstimateAsk = handleEstimateAsk;
 module.exports.consumeEstimateAskBudget = consumeEstimateAskBudget;
+// The spoken question's own daily budget (routes/estimate-ask-voice-public.js) counts through these.
+module.exports.estimateAskIpHash = estimateAskIpHash;
+module.exports.reserveAtomicEstimateAskBudget = reserveAtomicEstimateAskBudget;
 module.exports.handleEstimateView = handleEstimateView;
 module.exports.verifyEstimateAskToken = verifyEstimateAskToken;
 module.exports.buildPricingBundle = buildPricingBundle;
