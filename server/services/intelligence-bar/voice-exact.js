@@ -12,7 +12,7 @@ const tokens = (text) => [...String(text || '').matchAll(/(?:(?<!\S)[.-](?=\p{N}
 const COMMON = 'please okay ok hey uh um so and can could you i need want a an the to for at on over as with her him them his their this that customer';
 const ASKS = {
   message: new Set(`${COMMON} text texted send message sms tell let know saying say says shoot drop give gets fire off by via quick in one needs heads up`.split(' ')),
-  note: new Set(`${COMMON} add put stick jot log down make save keep leave write take new house home note notes about says saying of in visit stop one get place property`.split(' ')),
+  note: new Set(`${COMMON} add tack here put stick jot log down make save keep leave write take new house home note notes about says saying of in visit stop one get place property`.split(' ')),
 };
 // After "that": these begin his sentence ("that we're late" says "We're late"), and with those "that" belongs to it ("that won't
 // work"). Before any other word it could be either.

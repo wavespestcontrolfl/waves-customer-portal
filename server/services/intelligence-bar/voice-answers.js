@@ -40,7 +40,8 @@ const booked = (visit) => `${longDay(visit.date)}${visit.time ? ` at ${clockText
 function nextVisit(customer, visits, service, visit) {
   if (visit) return `${customer.name}'s next visit is ${booked(visit)}`;
   if (!visits.length) return `${customer.name} has no visit booked.`;
-  return `${customer.name} has no ${service} visit booked. The next visit is ${booked(visits[0])}`;
+  const kind = service.replace(/ (?:care|control|service|treatment)\b/gi, ''); // "no lawn visit", not "no lawn care visit"
+  return `${customer.name} has no ${kind} visit booked. The next visit is ${booked(visits[0])}`;
 }
 
 module.exports = { nextStop, mySchedule, nextVisit, clockText };

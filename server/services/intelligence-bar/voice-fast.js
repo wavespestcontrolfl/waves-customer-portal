@@ -242,6 +242,9 @@ function sameService(visit, service) {
     && (asked || tag === 'general' || classifyAppointmentType(visit.service_type).tag === tag);
 }
 
+// "Her Tuesday morning visit": any visit that starts in that half of the day.
+const atTime = (booked, said) => booked === said || (Boolean(booked) && ((said === 'morning' && booked < '12:00') || (said === 'afternoon' && booked >= '12:00')));
+
 const visitText = (v) => `${v.service_type}, ${longDay(v.date)}${v.time ? ` at ${clockText(v.time)}` : ''}`;
 
 // "Her pest and lawn visit" is two of them: one card cannot hold both.
@@ -262,7 +265,7 @@ function pickVisit(visits, fields, said, screen) {
   }
   if (said.month) fits = fits.filter((v) => Number(v.date.slice(5, 7)) === said.month);
   if (said.currentDay) fits = fits.filter((v) => said.currentDay.includes(v.date));
-  if (said.currentTime) fits = fits.filter((v) => said.currentTime.includes(v.time)); // a visit with no time on file is never "the three o'clock"
+  if (said.currentTime) fits = fits.filter((v) => said.currentTime.some((time) => atTime(v.time, time))); // a visit with no time on file is never "the three o'clock"
   if (!fits.length) return ask('no_visit_fits', 'I found no visit like that. Which one?', visits.map(visitText));
   // "Next Thursday" or "seven o'clock" can be two days or two hours: a visit on each is a question, not the first one.
   const twoWays = (readings, key) => readings?.length > 1 && new Set(fits.map((v) => v[key])).size > 1;
@@ -295,7 +298,11 @@ function readDayAndTime(fields, words, now) {
   const day = Words.daysIn(folded, now);
   const clock = Words.timesIn(day.rest);
   if (day.unsupported || clock.unsupported) return bar('day_or_time_not_read');
-  const days = matchValues({ said: day.days, current: fields.current_day, wanted: fields.day, folded, format: longDay, what: 'day' });
+  // "New Year's Eve, December 31": one day, said twice in a row.
+  const said = day.days.filter((d, i, all) => !(i && d.readings.length === 1 && String(d.readings) === String(all[i - 1].readings) && !folded.slice(all[i - 1].end, d.index).trim()));
+  // The model may put "March 22" in the year that is over; the words say no year, and code read the next one.
+  const comingYear = (date) => (date && date < etDateString(now) && said.flatMap((d) => d.readings).find((read) => read.slice(4) === date.slice(4))) || date;
+  const days = matchValues({ said, current: comingYear(fields.current_day), wanted: comingYear(fields.day), folded, format: longDay, what: 'day' });
   if (days.kind) return days;
   const times = matchValues({ said: clock.times, current: fields.current_time, wanted: fields.time, folded: day.rest, format: clockText, what: 'time' });
   if (times.kind) return times;
@@ -401,13 +408,14 @@ function alreadyBooked(fields, words, visits) {
 const A_QUESTION = /^(?:(?:uh|um|hey|so|ok|okay|and|waves) )*(?:is|are|has|have|did|was|were|do|does)\b|\b(?:is|are|was|were|has|did|does) (?:her|his|their|the|this|that|it|she|he|they|we|you)\b/;
 const ONE_VISIT = /\b(?:visit|appointment|stop)\b/;
 // It removes something, so he must say so: a cancellation needs one of these, not only the absence of another request.
-const CANCELS = /\b(?:cancel|(?:needs?|wants?|get|have|like|please)\b.*\bcancell?ed|call (?:\w+ ){0,4}off|(?:take|pull|cross|knock|get|come|comes|scratch|strike)\b.*\boff|get rid of|remove|drop|scratch|kill|nix|dump|ditch|axe|scrap|wipe|cut|clear|delete)\b/;
+const CANCELS = /\b(?:cancel|(?:needs?|wants?|get|have|like|please)\b.*\bcancell?ed|call (?:\w+ ){0,4}off|(?:take|pull|cross|knock|get|come|comes|scratch|strike)\b.*\b(?:off|(?:from|out of) the (?:schedule|calendar|books?))|get rid of|remove|drop|scratch|kill|nix|dump|ditch|axe|scrap|wipe|cut|clear|delete)\b/;
 const MAY_CANCEL = /\b(?:might|may|undo|uncancel|reminder|discount|can (?!you|we|i)\w+)\b/;
 const OFF_A_ROUTE = /\b(?:routes?|my)\b|\b(?:his|her|their) (?:schedule|calendar|list)\b/; // "take her off my route": somebody else can still go
-function cancelsOneVisit(words, { said, pointed }) {
-  const plain = norm(words);
+function cancelsOneVisit(words, { said, pointed, screen }) {
+  const plain = norm(words).replace(/\b(?:on|from) my screen\b/, '').trim();
+  const theOpenOne = Boolean(screen?.visitId) && /\bthis(?: (?:please|now|here|for me))*$/.test(plain); // "go ahead and cancel this"
   if (!CANCELS.test(plain) || MAY_CANCEL.test(plain) || A_QUESTION.test(plain)) return false;
-  return (/\bcancel/.test(plain) || !OFF_A_ROUTE.test(plain)) && Boolean(ONE_VISIT.test(plain) || pointed || said.currentDay || said.currentTime);
+  return (/\bcancel/.test(plain) || !OFF_A_ROUTE.test(plain)) && Boolean(ONE_VISIT.test(plain) || pointed || theOpenOne || said.currentDay || said.currentTime);
 }
 const HOUSE_NOTE = /\b(?:house|home) notes?\b/;
 // A code has its own fields, which are kept from screens and models; the note is not the place (house-note-tools.js).
@@ -577,7 +585,7 @@ function readSaid(fields, words, now) {
   const on = { current_day: fields.current_day || fields.day, current_time: fields.current_time || fields.time, day: '', time: '' };
   // The model left out the one day he said ("scratch tomorrow's stop"): code read it, and it can only be the visit's.
   const { days } = Words.daysIn(Words.fold(words), now);
-  if (!on.current_day && days.length === 1 && days[0].readings.length === 1) [on.current_day] = days[0].readings;
+  if (!on.current_day && days.length === 1 && days[0].readings.length) [on.current_day] = days[0].readings;
   return readDayAndTime({ ...fields, ...on }, words, now);
 }
 

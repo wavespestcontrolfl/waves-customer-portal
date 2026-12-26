@@ -61,3 +61,30 @@ describe('a word that changes what he wants', () => {
     expect((await check('check in 32 ounces of Demand CS', { action: 'stock_add', product: 'Demand CS', amount: 32, unit: 'fl_oz' })).toolUse.input.unit).toBe('oz');
   });
 });
+
+describe('a fresh set, 2026-12-26', () => {
+  const cancel = (over) => ({ action: 'cancel_visit', ...over });
+  test('"tomorrow morning" fits a visit at 8 AM, and no visit in the afternoon', async () => {
+    const heard = cancel({ person: 'Tom Nguyen', current_day: '2026-12-22', current_time: 'morning' });
+    expect((await check('take Tom Nguyen off tomorrow morning', heard)).toolUse).toEqual({ name: 'cancel_appointment', input: { appointment_id: 'tom-pest' } });
+    expect((await check('take Tom Nguyen off tomorrow afternoon', { ...heard, current_time: 'afternoon' })).kind).toBe('ask');
+  });
+  test('a day the model put in the year that is over is the coming one; a wrong day stays a question', async () => {
+    const heard = cancel({ person: 'Jane Doe', current_day: '2026-03-22' });
+    expect((await check("Cancel Jane Doe's March 22 appointment, please.", heard)).toolUse.input).toEqual({ appointment_id: 'jane-pest-2' });
+    expect((await check("Cancel Jane Doe's March 22 appointment, please.", { ...heard, current_day: '2026-03-23' })).kind).not.toBe('action');
+  });
+  test('"cancel this" is the visit open on his screen, and nothing without one', async () => {
+    expect((await check('Go ahead and cancel this.', cancel({ open_record: true }), { screen: 'karen-mosquito' })).toolUse.input).toEqual({ appointment_id: 'karen-mosquito' });
+    expect((await check('Uh, scratch this stop on my screen.', cancel({ open_record: true }), { screen: 'jon-pest' })).toolUse.input).toEqual({ appointment_id: 'jon-pest' });
+    expect((await check('Go ahead and cancel this.', cancel({ open_record: true }), { screen: 'karen' })).kind).not.toBe('action');
+  });
+  test('off the schedule is a cancellation, off my route is not', async () => {
+    const heard = cancel({ person: 'Alice Brandt', service: 'lawn', current_day: '2027-01-06' });
+    expect((await check("Pull Alice Brandt's January 6th lawn visit from the schedule.", heard)).toolUse.input).toEqual({ appointment_id: 'alice-lawn' });
+    expect((await check("Pull Alice Brandt's January 6th lawn visit from my schedule.", heard)).kind).toBe('full_bar');
+  });
+  test('one day said twice is one day', async () => {
+    expect((await check("Do I have any jobs sitting on New Year's Eve, December 31?", { action: 'my_schedule', day: '2026-12-31' })).reply).toContain('no stops on Thursday, December 31');
+  });
+});
