@@ -30070,8 +30070,8 @@ async function resolveEstimateAcceptance(estimate, estData, pricingBundle) {
     multiHourMultiDay,
     acceptance,
     // The service of an already booked first visit (never a hold: the page follows the customer's pick) when it bills alone.
-    bookedFirstService: linkedAppointment?.customer_id && process.env.GATE_VISIT_COMBINED_CAPACITY !== 'true'
-      ? require('../services/recurring-appointment-seeder').serviceKeyFor({ service_key: linkedAppointment.catalog_service_key, service_type: linkedAppointment.service_type })
+    bookedFirstService: linkedAppointment?.customer_id && !linkedAppointment.reservation_service_mix && process.env.GATE_VISIT_COMBINED_CAPACITY !== 'true'
+      ? require('../services/recurring-appointment-seeder').serviceKeyFor({ service_key: linkedAppointment.catalog_service_key || linkedAppointment.service_key_snapshot, service_type: linkedAppointment.service_type })
       : null,
   };
 }

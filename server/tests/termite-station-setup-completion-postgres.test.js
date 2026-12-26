@@ -95,7 +95,7 @@ async function seed({ data = termiteData(), visit = {} } = {}) {
     method_type: 'card', is_default: true, autopay_enabled: true, exp_month: 12, exp_year: 2099, card_brand: 'visa', last_four: '4242',
   });
   await mockPg('customers').where({ id: f.customerId }).update({ autopay_payment_method_id: f.pmId });
-  await mockPg('technicians').insert({ id: f.techId, name: 'Fixture Technician', role: 'technician', active: true });
+  await mockPg('technicians').insert({ id: f.techId, name: 'Fixture Technician', role: 'technician', active: true, employment_status: 'active', field_dispatchable: true });
   await mockPg('estimates').insert({
     id: f.estimateId, customer_id: f.customerId, status: 'accepted', accepted_at: new Date(), price_locked_by: 'customer_accept',
     monthly_total: 24.92, estimate_data: JSON.stringify(data),
@@ -349,6 +349,73 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
       expect((await officeAlerts(f)).map((a) => Number(a.payload.amount))).toEqual([SETUP]);
       expect((await visitRow(f.rootId)).pending_setup_fee).toBeNull();
     });
+  });
+
+  test('the bill keeps failing at closeout: the office gets the setup, nothing stays queued', async () => {
+    const f = await make();
+    const create = jest.spyOn(require('../services/invoice'), 'create').mockRejectedValue(new Error('fixture mint failure'));
+    try { await complete(f, f.rootId); } finally { create.mockRestore(); }
+    expect(await invoicesOf(f)).toHaveLength(0);
+    expect((await officeAlerts(f)).map((a) => Number(a.payload.amount))).toEqual([SETUP]);
+    expect((await visitRow(f.rootId)).pending_setup_fee).toBeNull();
+  });
+
+  test('queued by a closeout that crashed, then the gate turned off: the retry bills the year only', async () => {
+    const f = await make();
+    const { queueSetupForVisit } = require('../services/termite-station-setup');
+    await queueSetupForVisit(mockPg, await visitRow(f.rootId));
+    expect(Number((await visitRow(f.rootId)).pending_setup_fee)).toBe(SETUP);
+    process.env.GATE_TERMITE_SETUP_WITH_FIRST_YEAR = 'false';
+    await complete(f, f.rootId);
+    expect((await invoicesOf(f)).map((inv) => Number(inv.subtotal))).toEqual([YEAR]);
+    expect((await visitRow(f.rootId)).pending_setup_fee).toBeNull();
+    // Another fee on the series is not ours to take back.
+    await mockPg('scheduled_services').where({ id: f.rootId }).update({ pending_setup_fee: 99 });
+    await queueSetupForVisit(mockPg, await visitRow(f.childId));
+    expect(Number((await visitRow(f.rootId)).pending_setup_fee)).toBe(99);
+  });
+
+  test('extra termite visits under the series, coming or done, do not take the place of the install', async () => {
+    const f = await make();
+    const { id: _id, ...root } = await visitRow(f.rootId);
+    f.setupVisitId = randomUUID();
+    await mockPg('scheduled_services').insert({
+      id: f.setupVisitId, customer_id: f.customerId, service_id: root.service_id, service_type: root.service_type, source_estimate_id: f.estimateId,
+      recurring_parent_id: f.rootId, scheduled_date: root.scheduled_date, status: 'pending', estimated_price: 85, is_recurring: false,
+    });
+    const owed = async () => setupOwedAtVisit(mockPg, await visitRow(f.rootId));
+    expect(await owed()).toMatchObject({ amount: SETUP });
+    await mockPg('scheduled_services').where({ id: f.setupVisitId }).update({ status: 'completed' });
+    expect(await owed()).toMatchObject({ amount: SETUP });
+    await mockPg('scheduled_services').where({ id: f.setupVisitId }).update({ is_recurring: true, is_callback: true });
+    expect(await owed()).toMatchObject({ amount: SETUP });
+  });
+
+  test('a setup already booked is not offered again, and a form opened earlier cannot book it twice', async () => {
+    const f = await make();
+    const estimate = await mockPg('estimates').where({ id: f.estimateId }).first();
+    const booking = [{ source: 'recurring', serviceKey: 'termite_bait' }, { source: 'one_time', serviceKey: 'termite_bait' }];
+    const termite = await mockPg('services').where({ service_key: 'termite_bait' }).first('id', 'name');
+    const { etDateString } = require('../utils/datetime-et');
+    const book = () => require('../routes/admin-schedule').createScheduleBooking({
+      actor: { technicianId: f.techId, techRole: 'admin', technician: { id: f.techId, role: 'admin', name: 'Fixture Technician' } },
+      body: {
+        customerId: f.customerId, scheduledDate: etDateString(new Date(Date.now() + 9 * 86400000)), windowStart: '13:00', windowEnd: '14:00',
+        serviceType: termite.name, serviceId: termite.id, primaryLinePrice: SETUP, estimatedPrice: SETUP, isRecurring: false,
+        sourceEstimateId: f.estimateId, sendConfirmationSms: false, technicianId: f.techId,
+      },
+    });
+    expect(await withoutBilledSetupLine(mockPg, estimate, booking)).toEqual(booking);
+    await bookSetup(f.rootId);
+    expect(await withoutBilledSetupLine(mockPg, estimate, booking)).toEqual([booking[0]]);
+    const before = await mockPg('scheduled_services').where({ customer_id: f.customerId });
+    expect(await book()).toMatchObject({ status: 409, json: { code: 'TERMITE_SETUP_ALREADY_BILLED' } });
+    expect(await mockPg('scheduled_services').where({ customer_id: f.customerId })).toHaveLength(before.length);
+    // Not taken: the same booking goes through.
+    await mockPg('scheduled_service_addons').where({ scheduled_service_id: f.rootId }).del();
+    const saved = await book();
+    expect(saved.status).toBeLessThan(300);
+    f.setupVisitId = (await mockPg('scheduled_services').where({ customer_id: f.customerId }).whereNotIn('id', before.map((row) => row.id)).first('id')).id;
   });
 
   test('an install that bills nothing itself hands the setup to the office once', async () => {

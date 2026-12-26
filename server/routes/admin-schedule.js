@@ -10614,6 +10614,8 @@ async function scheduleCreateHandler(req, res, next) {
       // ... and an add-on this estimate already has on an appointment is not booked from it a second time (one estimate sells
       // one application). Read inside this transaction, after the booking's customer lock.
       await require('../services/area-addon-visit-rows').assertAreaAddOnsNotYetBooked(trx, lockedLinkedEstimate, postedAreaAddOnLines(pricing).map((line) => line.key));
+      // ... nor the yearly termite plan's one-time station setup, which acceptance may have billed since the form was opened.
+      await require('../services/termite-station-setup').assertSetupNotTaken(trx, lockedLinkedEstimate, pricing, { isRecurring });
       // Global lock order for recurring creators: CUSTOMER ROW first, series
       // advisory lock second — the same order estimate-converter uses (it
       // updates the customer, then waits on the advisory lock). Taking the
