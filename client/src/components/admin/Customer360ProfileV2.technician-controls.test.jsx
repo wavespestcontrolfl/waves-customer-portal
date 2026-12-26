@@ -136,3 +136,33 @@ describe('Billing for a technician', () => {
     expect(requests.filter((path) => /autopay|credits|collection-hold/.test(path))).toEqual([]);
   });
 });
+
+describe('Edit for a technician', () => {
+  const putCalls = () => fetch.mock.calls.filter(([, options]) => options?.method === 'PUT');
+  const openEditor = async () => {
+    mount('technician', {});
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    return screen.findByRole('dialog', { name: 'Edit contact' });
+  };
+
+  it('has the phone and the email only, and saves just the one that changed', async () => {
+    const dialog = await openEditor();
+    expect(within(dialog).getAllByRole('textbox').map((box) => box.id && dialog.querySelector(`label[for="${box.id}"]`).textContent)).toEqual(['Phone', 'Email']);
+    expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('Email'), { target: { value: 'avery@example.invalid' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit contact' })).toBeNull());
+    expect(putCalls().map(([url, options]) => [String(url).replace(/^.*\/admin/, '/admin'), JSON.parse(options.body)]))
+      .toEqual([['/admin/customers/customer-a/contact', { email: 'avery@example.invalid' }]]);
+  });
+
+  it('keeps what was typed and says why when it is refused', async () => {
+    const usual = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options) => (options?.method === 'PUT' ? response({ error: 'Another customer has that phone. Ask the office.' }, 409) : usual(url, options)));
+    const dialog = await openEditor();
+    fireEvent.change(within(dialog).getByLabelText('Phone'), { target: { value: '941 555 0199' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Another customer has that phone. Ask the office.');
+    expect(within(dialog).getByLabelText('Phone')).toHaveValue('941 555 0199');
+  });
+});
