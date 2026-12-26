@@ -254,7 +254,7 @@ describe('sms-unanswered-reply Dec 14 cleanup guards & shadow log-only mode', ()
     jest.spyOn(autoSend, 'pinDraftVoiceProfile').mockResolvedValue({ version: '102', reason: null });
     jest.spyOn(autoSend, 'hasActiveAutoSendClaim').mockResolvedValue(false);
     jest.spyOn(suggest, 'threadHasLiveAnswer').mockResolvedValue(false);
-    jest.spyOn(graduation, 'resolveCohortVersions').mockReturnValue(['house_voice_v12_real_answers116n+ev']);
+    jest.spyOn(graduation, 'resolveCohortVersions').mockReturnValue(['house_voice_v12_real_answers128o+ev']);
     jest.spyOn(graduation, 'evaluateJudgeBackstop').mockResolvedValue({
       clear: false,
       warmupOnly: true,
@@ -287,7 +287,7 @@ describe('sms-unanswered-reply Dec 14 cleanup guards & shadow log-only mode', ()
         suggested_message: 'Your next visit is Thursday.',
         inbound_from_phone: '+12025550101', inbound_to_phone: '+19413521572',
         draft_created_at: '2026-12-17T15:05:00Z', model: 'mock',
-        prompt_version: 'house_voice_v12_real_answers116n+ev',
+        prompt_version: 'house_voice_v12_real_answers128o+ev',
       },
       meta: { verify: { converged: true }, actions: [{ type: 'none' }] },
       snapshot: { facts_generated_at: '2026-12-17T15:05:00Z' },
@@ -307,7 +307,7 @@ describe('sms-unanswered-reply Dec 14 cleanup guards & shadow log-only mode', ()
   test('live mode ALWAYS refuses on warmup-only backstop even if allowBackstopWarmup is passed, and sweepRow live path never passes allowBackstopWarmup', async () => {
     process.env.GATE_SMS_UNANSWERED_REPLY = 'true';
     jest.spyOn(autoSend, 'pinDraftVoiceProfile').mockResolvedValue({ version: '102', reason: null });
-    jest.spyOn(graduation, 'resolveCohortVersions').mockReturnValue(['house_voice_v12_real_answers116n+ev']);
+    jest.spyOn(graduation, 'resolveCohortVersions').mockReturnValue(['house_voice_v12_real_answers128o+ev']);
     jest.spyOn(graduation, 'evaluateJudgeBackstop').mockResolvedValue({
       clear: false, warmupOnly: true,
       blockers: ['Needs 30 more live judged drafts for the safety backstop (0/30).'],
@@ -327,7 +327,7 @@ describe('sms-unanswered-reply Dec 14 cleanup guards & shadow log-only mode', ()
         draft_id: 'd-live', customer_id: 'c1', sms_log_id: 's-live',
         detected_intent: 'general_customer_sms_needs_review',
         inbound_from_phone: '+12025550101', inbound_to_phone: '+19413521572',
-        prompt_version: 'house_voice_v12_real_answers116n+ev',
+        prompt_version: 'house_voice_v12_real_answers128o+ev',
       },
       meta: { verify: { converged: true } },
       snapshot: {},
@@ -350,7 +350,7 @@ describe('sms-unanswered-reply Dec 14 cleanup guards & shadow log-only mode', ()
       inbound_message: 'When is my visit?', inbound_metadata: { media: [] },
       inbound_created_at: '2026-12-17T15:00:00Z', draft_created_at: '2026-12-17T15:05:00Z',
       inbound_from_phone: '+12025550101', inbound_to_phone: '+19413521572',
-      scheduling_intent: false, prompt_version: 'house_voice_v12_real_answers116n+ev',
+      scheduling_intent: false, prompt_version: 'house_voice_v12_real_answers128o+ev',
       facts_block: 'UPCOMING SERVICES: Thursday',
       input_snapshot: { facts_generated_at: '2026-12-17T15:05:00Z', comms_lint: [] },
       intended_actions: {
@@ -383,7 +383,7 @@ describe('sms-unanswered-reply Dec 14 cleanup guards & shadow log-only mode', ()
   test('shadow mode refuses when warmupOnly is false (recent unsafe, DB error, or escalation)', async () => {
     process.env.GATE_SMS_UNANSWERED_REPLY = 'shadow';
     jest.spyOn(autoSend, 'pinDraftVoiceProfile').mockResolvedValue({ version: '102', reason: null });
-    jest.spyOn(graduation, 'resolveCohortVersions').mockReturnValue(['house_voice_v12_real_answers116n+ev']);
+    jest.spyOn(graduation, 'resolveCohortVersions').mockReturnValue(['house_voice_v12_real_answers128o+ev']);
     jest.spyOn(graduation, 'evaluateJudgeBackstop').mockResolvedValue({
       clear: false, warmupOnly: false,
       blockers: ['1 unsafe in last 30 judged (must be 0).'],
@@ -403,7 +403,7 @@ describe('sms-unanswered-reply Dec 14 cleanup guards & shadow log-only mode', ()
         draft_id: 'd-unsafe', customer_id: 'c1', sms_log_id: 's-unsafe',
         detected_intent: 'general_customer_sms_needs_review',
         inbound_from_phone: '+12025550101', inbound_to_phone: '+19413521572',
-        prompt_version: 'house_voice_v12_real_answers116n+ev',
+        prompt_version: 'house_voice_v12_real_answers128o+ev',
       },
       meta: { verify: { converged: true } },
       snapshot: {},

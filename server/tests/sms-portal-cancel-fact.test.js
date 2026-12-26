@@ -105,7 +105,7 @@ describe('sealed-eval: PORTAL SELF-CANCEL counts only where buildFactsBlock rend
     const base = { customer: { id: 'c1', firstName: 'Pat' }, smsHistory: [], upcomingServices: [], serviceHistory: [], billing: {} };
     const stripPaymentPolicy = (block) => block.replace(renderLivePaymentPolicySection(), '');
     const liveCurrent = buildFactsBlock(base, { portalCancelAvailable: true, now });
-    expect(itemCompatibleWith(liveCurrent, 'house_voice_v12_real_answers121_o')).toBe(true);
+    expect(itemCompatibleWith(liveCurrent, 'house_voice_v12_real_answers125_o')).toBe(true);
     const live = stripPaymentPolicy(liveCurrent);
     expect(itemCompatibleWith(live, NEW)).toBe(true);
     expect(itemCompatibleWith(live, OLD)).toBe(false);
