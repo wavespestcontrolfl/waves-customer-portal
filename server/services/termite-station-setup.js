@@ -20,6 +20,8 @@ const TERMITE_KEY = 'termite_bait';
 // The catalog's own "Termite Installation Setup" service, which staff can book instead of the quoted setup line.
 const SETUP_SERVICE_KEY = 'termite_installation_setup';
 const TERMITE_SETUP_LINE = 'Termite Station Setup — one-time setup fee';
+// The same fee on an invoice line, also as staff type it by hand. A plain "one-time setup fee" on a termite visit is it too.
+const SETUP_LINE_RE = /one-time setup fee|termite (?:bait )?(?:station|installation) setup/i;
 // Money that was never collected: the setup is still owed. A refunded one stays settled.
 const UNCOLLECTED = new Set(['void', 'cancelled', 'canceled']);
 
@@ -187,7 +189,7 @@ async function setupCentsInvoiced(conn, visits, exceptInvoiceId = null) {
     .whereNotIn('status', [...UNCOLLECTED]).select('id', 'line_items');
   const lines = invoices.filter((invoice) => String(invoice.id) !== String(exceptInvoiceId))
     .flatMap((invoice) => list(parseJson(invoice.line_items, [])))
-    .filter((line) => /one-time setup fee/i.test(line?.description || '') && !/waveguard|bait station/i.test(line.description));
+    .filter((line) => SETUP_LINE_RE.test(line?.description || '') && !/waveguard|bait station/i.test(line.description));
   return lines.length ? lines.reduce((sum, line) => sum + (toCents(line.amount ?? line.unit_price) || 0), 0) : null;
 }
 
@@ -220,17 +222,31 @@ async function setupOwedAtVisit(conn, visit) {
   return invoiced >= toCents(amount) ? null : { rootId, amount, forOffice: invoiced != null };
 }
 
-// The gate was turned off while a queued setup waited for a retry of its bill: it is taken back before anything bills it.
-// It loses nothing, since the setup is worked out again at the visit. Any other fee on the series stays.
-async function withdrawQueuedSetup(database, visit) {
-  const root = await database('scheduled_services').where({ id: visit.recurring_parent_id || visit.id })
-    .first('id', 'source_estimate_id', 'pending_setup_fee', 'service_type', 'service_id');
+// The series root whose queued (or, negative, claimed by a closeout) fee is this plan's setup, or null for any other fee.
+async function rootWithQueuedSetup(conn, visit) {
+  const root = await conn('scheduled_services').where({ id: visit.recurring_parent_id || visit.id })
+    .first('id', 'source_estimate_id', 'pending_setup_fee', 'updated_at', 'service_type', 'service_id');
   const estimateId = visit.source_estimate_id || root?.source_estimate_id;
-  if (!(Number(root?.pending_setup_fee) > 0) || !estimateId) return;
-  if ((await require('./secure-appointment-plans').authoritativeServiceKey(database, root)) !== TERMITE_KEY) return;
-  const estimate = await database('estimates').where({ id: estimateId }).first('estimate_data');
-  if (toCents(disclosedSetup(estimate?.estimate_data)) !== toCents(root.pending_setup_fee)) return;
-  await database('scheduled_services').where({ id: root.id, pending_setup_fee: root.pending_setup_fee })
+  if (!Number(root?.pending_setup_fee) || !estimateId) return null;
+  if ((await require('./secure-appointment-plans').authoritativeServiceKey(conn, root)) !== TERMITE_KEY) return null;
+  const estimate = await conn('estimates').where({ id: estimateId }).first('estimate_data');
+  return toCents(disclosedSetup(estimate?.estimate_data)) === Math.abs(toCents(root.pending_setup_fee)) ? root : null;
+}
+
+// What the completion bill calls the fee it claimed. Under its own name the setup never settles another fee, such as
+// the WaveGuard one.
+const queuedSetupLineName = async (conn, visit) => ((await rootWithQueuedSetup(conn, visit)) ? TERMITE_SETUP_LINE : 'One-time setup fee');
+
+// The gate was turned off while a queued setup waited for a retry of its bill: it is taken back before anything bills it.
+// It loses nothing, since the setup is worked out again at the visit. Any other fee on the series stays. A claimed one is
+// taken back only once its closeout is dead (idle past the lease) and no invoice carries it.
+async function withdrawQueuedSetup(database, visit) {
+  const root = await rootWithQueuedSetup(database, visit);
+  if (!root) return;
+  const idle = Date.now() - new Date(root.updated_at).getTime() > require('./completion-attempts').STALE_SIDE_EFFECTS_MS;
+  if (Number(root.pending_setup_fee) < 0
+    && (!idle || (await setupCentsInvoiced(database, await termiteVisits(database, { rootIds: [root.id] }))) != null)) return;
+  await database('scheduled_services').where({ id: root.id, pending_setup_fee: root.pending_setup_fee, updated_at: root.updated_at })
     .update({ pending_setup_fee: null, updated_at: new Date() });
 }
 
@@ -248,7 +264,7 @@ async function queueSetupForVisit(database, visit) {
     if (owed.forOffice) {
       await require('./setup-fee-obligation').parkSetupFeeStampForOffice(trx, {
         parentId: owed.rootId, rawAmount: owed.amount, customerId: visit.customer_id, estimateId: visit.source_estimate_id || null,
-        origin: 'an invoice already bills part of the termite station setup', alertContext: { visitId: visit.id }, visit,
+        origin: 'an invoice already bills part of the termite station setup', alertContext: { visitId: visit.id }, visit, setupLineRe: SETUP_LINE_RE,
       });
     }
     return owed;
@@ -266,12 +282,12 @@ async function setupForCombinedInvoice(trx, members) {
   return null;
 }
 
-// The quote page's pricing when the first visit is already booked for another service: that visit's bill leaves the setup
-// to the termite visit.
-function withoutSetupBesideAppointment(bundle, serviceKey) {
-  if (!serviceKey || serviceKey === TERMITE_KEY || !bundle?.termiteStationSetupFee) return bundle;
-  const { termiteStationSetupFee: _later, ...rest } = bundle;
-  return rest;
+// The quote page's pricing when the first visit is already booked: it names that visit's service, the only one its bill
+// carries. Another service's bill leaves the setup to the termite visit.
+function pricingBesideAppointment(bundle, serviceKey) {
+  if (!serviceKey || !bundle) return bundle;
+  const { termiteStationSetupFee: setup, ...rest } = bundle;
+  return { ...rest, bookedFirstService: serviceKey, ...(setup && serviceKey === TERMITE_KEY ? { termiteStationSetupFee: setup } : {}) };
 }
 
 // Whether the estimate's setup is already on a bill or an appointment, whatever the gate says now.
@@ -281,17 +297,23 @@ async function setupAlreadyTaken(conn, estimate) {
   const estimateId = estimate.id;
   const rootIds = await termiteRootIds(conn, { estimateId, customerId: estimate.customer_id });
   if (await setupClaimed(conn, { estimateId, rootIds, amount })) return true;
+  // Queued or being billed right now by a closeout.
+  for (const id of rootIds) if (await rootWithQueuedSetup(conn, { id, source_estimate_id: estimateId })) return true;
   const visits = await termiteVisits(conn, { estimateId, rootIds });
   return (await setupBookedAsLine(conn, visits, null)) || (await setupCentsInvoiced(conn, visits)) > 0;
 }
 
 // Refuses a booking that would bill the estimate's setup again: a form opened before the customer accepted still offers
-// it. The caller holds the estimate row, which acceptance writes. `pricing` is the booking's own priced lines.
+// it. The caller holds the estimate row, which acceptance writes; the series roots are locked here, so a closeout queueing
+// the setup waits. `pricing` is the booking's own priced lines.
 async function assertSetupNotTaken(trx, estimate, pricing, { isRecurring }) {
   const primary = pricing.primaryServiceKey;
   const posted = primary === SETUP_SERVICE_KEY || (primary === TERMITE_KEY && !isRecurring)
     || list(pricing.addonLines).some((line) => line.serviceKey === SETUP_SERVICE_KEY || (line.serviceKey === TERMITE_KEY && line.recurringPattern === 'one_time'));
-  if (!posted || !(await setupAlreadyTaken(trx, estimate))) return;
+  if (!posted || !(disclosedSetup(estimate?.estimate_data) > 0) || !estimate.customer_id) return;
+  const rootIds = await termiteRootIds(trx, { estimateId: estimate.id, customerId: estimate.customer_id });
+  await trx('scheduled_services').whereIn('id', rootIds).orderBy('id').forUpdate().select('id');
+  if (!(await setupAlreadyTaken(trx, estimate))) return;
   throw Object.assign(new Error('The termite station setup from this estimate is already billed or booked. Remove that line and save again.'),
     { status: 409, statusCode: 409, code: 'TERMITE_SETUP_ALREADY_BILLED', isOperational: true });
 }
@@ -327,5 +349,5 @@ module.exports = {
   frozenTermiteStationSetup, setupForAcceptInvoice, setupInvoiceLine,
   recordSetupOnAcceptInvoice, setupOwedAtVisit, queueSetupForVisit, withoutBilledSetupLine,
   termiteSetupClaim, voidedSetupNeedsOffice, setupBilledElsewhere, withSetupPreview,
-  assertSetupNotTaken, setupForCombinedInvoice, withoutSetupBesideAppointment,
+  assertSetupNotTaken, queuedSetupLineName, setupForCombinedInvoice, pricingBesideAppointment,
 };

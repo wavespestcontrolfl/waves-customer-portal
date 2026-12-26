@@ -266,6 +266,8 @@ suite('public accept — the yearly termite plan bills its station setup with th
     const booked = await read();
     expect(JSON.stringify(booked)).toContain('"mode":"existing_appointment"');
     expect(booked.pricing.termiteStationSetupFee).toBeUndefined();
+    // The page counts only this service in the first bill, takeover home or not.
+    expect(booked.pricing.bookedFirstService).toBe('pest_control');
   });
 
   test('a takeover home (setup waived) is never billed one', async () => {

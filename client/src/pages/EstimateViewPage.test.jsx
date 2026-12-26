@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { confirmStepFirstVisitAmount } from '../components/estimate/PaymentPreferenceButtons';
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -8,7 +9,7 @@ import { setGlassDefault } from '../lib/estimate-glass-copy';
 import WavesShell from '../components/brand/WavesShell';
 import TrustFooter from '../components/brand/TrustFooter';
 import { applicationMonthsBreakdown } from '../lib/estimateMonthlyAverage';
-import EstimateViewPage, { CombinedRecurringPriceCard, ContactGapFields, EstimateAskBar, OneTimeBreakdownCard, OneTimePriceCard, OneTimeModeToggle, MonthlyAverageSummary, PlanTotalSummary, ProposalGuideRows, ReviewPhase, SectionOneTimeBlock, ServiceSection, SuccessCard, estimateAddServiceOffer, estimateHasRegulatedCertificateSurface, oneTimeExtrasForPaymentNote, oneTimeLawnGuideOffered, oneTimePriceCopy, oneTimeRowIdentityKey, oneTimeToggleLabels, pricingForFirstBill, reportShowcaseVariantForServices } from './EstimateViewPage';
+import EstimateViewPage, { CombinedRecurringPriceCard, ContactGapFields, EstimateAskBar, OneTimeBreakdownCard, OneTimePriceCard, OneTimeModeToggle, MonthlyAverageSummary, PlanTotalSummary, ProposalGuideRows, ReviewPhase, SectionOneTimeBlock, ServiceSection, SuccessCard, estimateAddServiceOffer, estimateHasRegulatedCertificateSurface, oneTimeExtrasForPaymentNote, oneTimeLawnGuideOffered, oneTimePriceCopy, oneTimeRowIdentityKey, frequencyForFirstBill, oneTimeToggleLabels, pricingForFirstBill, reportShowcaseVariantForServices } from './EstimateViewPage';
 import oneTimeCopyModule from '../../../server/services/estimate-one-time-copy.js';
 
 const { oneTimeOnlyIntelligenceCopy, resolveOneTimeServiceCopy } = oneTimeCopyModule;
@@ -2591,6 +2592,10 @@ describe('oneTimeExtrasForPaymentNote', () => {
     expect(pricingForFirstBill(pricing, 'pest_control').termiteStationSetupFee).toBeNull();
     expect(oneTimeExtrasForPaymentNote(pricingForFirstBill(pricing, 'pest_control'), {}, 'recurring')).toBe(609);
     for (const service of [null, 'termite_bait']) expect(pricingForFirstBill(pricing, service)).toBe(pricing);
+    // The first application's row follows the same service, either way round; any other quote is as it was.
+    const quote = (termiteVisits) => ({ perServiceTreatments: [{ service: 'pest_control', displayPrice: 100.8, visitsPerYear: 4 }, { service: 'termite_bait', displayPrice: 299, visitsPerYear: termiteVisits }] });
+    const amount = (first, visits = 1) => confirmStepFirstVisitAmount({ serviceMode: 'recurring', selectedFrequency: frequencyForFirstBill(quote(visits), first) });
+    expect([amount('pest_control'), amount('termite_bait'), amount(null), amount('pest_control', 4)]).toEqual([100.8, 299, 399.8, 399.8]);
   });
 
   it('subtracts the misting installation too — it is invoiced up front beside the first application, not after completion (misting PR 2a)', () => {

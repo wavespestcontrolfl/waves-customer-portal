@@ -191,14 +191,16 @@ async function officeParkedSetupFeeSeries(conn, seriesIds) {
   return !!parked;
 }
 
+const SETUP_LINE_RE = /one-time setup fee/i;
+
 // Cents an invoice's line items bill for a one-time setup fee (the line the
 // completion mint and the office write, "… one-time setup fee"). Unreadable
 // lines count as nothing, so an unclear invoice never retires a fee.
-function setupLineCents(lineItems) {
+function setupLineCents(lineItems, setupLineRe = SETUP_LINE_RE) {
   let lines = lineItems;
   if (typeof lines === 'string') { try { lines = JSON.parse(lines); } catch { lines = []; } }
   return rows(lines)
-    .filter((li) => /one-time setup fee/i.test(String(li?.description || '')))
+    .filter((li) => setupLineRe.test(String(li?.description || '')))
     .reduce((sum, li) => {
       const qty = Number(li?.quantity ?? 1);
       const value = li?.amount != null ? Number(li.amount) : Number(li?.unit_price) * (Number.isFinite(qty) ? qty : 1);
@@ -334,7 +336,7 @@ async function deferredSetupFeeCovers(conn, estimate, { completingVisitId = null
 // is left alone and null is returned); a negative stamp is a completion
 // mid-mint that bills the fee itself and is never touched here. Failures
 // propagate so the stamp clear and the alert commit or roll back together.
-async function parkSetupFeeStampForOffice(trx, { parentId, rawAmount, customerId, estimateId = null, origin = '', alertContext = null, billToScheduledServiceId = null, visit = null } = {}) {
+async function parkSetupFeeStampForOffice(trx, { parentId, rawAmount, customerId, estimateId = null, origin = '', alertContext = null, billToScheduledServiceId = null, visit = null, setupLineRe = SETUP_LINE_RE } = {}) {
   if (!parentId || !customerId || !(Number(rawAmount) > 0)) return null;
   // An annual prepay covering the PERFORMED visit waives this fee: it waits,
   // it is not the office's.
@@ -363,10 +365,10 @@ async function parkSetupFeeStampForOffice(trx, { parentId, rawAmount, customerId
         .orWhereIn('service_record_id', trx('service_records').select('id').whereIn('scheduled_service_id', seriesVisitIds));
     })
     .whereNotIn('status', ['void', 'cancelled', 'canceled', 'refunded'])
-    .whereRaw('line_items::text ILIKE ?', ['%one-time setup fee%'])
+    .whereRaw('line_items::text ~* ?', [setupLineRe.source])
     .select('id', 'line_items');
   const setupCharges = rows(candidates)
-    .map((inv) => ({ invoiceId: String(inv.id), cents: setupLineCents(inv.line_items) }))
+    .map((inv) => ({ invoiceId: String(inv.id), cents: setupLineCents(inv.line_items, setupLineRe) }))
     .filter((c) => c.cents > 0);
   const billedByHand = setupCharges.find((c) => c.cents >= feeCents) ? { id: setupCharges.find((c) => c.cents >= feeCents).invoiceId } : null;
   // Partly billed (one $40 line, or several lines that only add up to the

@@ -13594,6 +13594,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
               setupFeeClaimInFlight = true;
             }
           }
+          if (secureSetupFee) secureSetupFee.description = await require('../services/termite-station-setup').queuedSetupLineName(db, svc);
         }
       } catch (e) {
         // The claim (or the prepay-coverage read that decides it) could not
@@ -13777,7 +13778,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           // one auto-charge) — the claim above is the idempotency authority.
           extraLineItems: secureSetupFee
             ? [{
-              description: 'One-time setup fee',
+              description: secureSetupFee.description,
               quantity: 1,
               unit_price: secureSetupFee.amount,
               amount: secureSetupFee.amount,
@@ -13845,7 +13846,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             }];
           if (secureSetupFee) {
             typedMintLines = [...typedMintLines, {
-              description: 'One-time setup fee',
+              description: secureSetupFee.description,
               quantity: 1,
               unit_price: secureSetupFee.amount,
               amount: secureSetupFee.amount,

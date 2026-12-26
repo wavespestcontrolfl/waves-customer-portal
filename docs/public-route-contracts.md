@@ -6593,6 +6593,8 @@ No route, auth, header or status code changes. While the gate is `true`, GET `/a
 quote whose stored setup is above zero, not waived, not beside a rodent bait setup, and not booked with another service first (an existing appointment); the page lists it in the first bill. The same row
 stays in `pricing.oneTimeBreakdown`. PUT `/api/estimates/:token/accept` keeps its shape; an acceptance invoice that bills the plan's first
 year also carries a "Termite Station Setup" line, so its amounts include the setup. Gate off or any other quote: no key and no line. With or
+without the gate, GET `/data` adds the optional `pricing.bookedFirstService` (a service key such as `pest_control`) when the first visit is already
+booked and bills on its own; a quote with the yearly termite plan then counts only that service in the first bill. With or
 without the gate, a bill-by-invoice accept of the yearly plan alone titles its line "first year", not "first quarterly visit".
 
 `GATE_INVENTORY_MANUAL_PRICE_COSTS` keeps stated shipping and tax on manual

@@ -1246,6 +1246,16 @@ export function pricingForFirstBill(pricing, firstVisitService) {
   return { ...pricing, termiteStationSetupFee: null };
 }
 
+// The first bill's treatment rows on a quote with the yearly termite plan: only the service booked first, as acceptance
+// bills it. Whether the plan has a setup fee does not matter (a takeover home has none).
+export function frequencyForFirstBill(frequency, firstVisitService) {
+  const rows = Array.isArray(frequency?.perServiceTreatments) ? frequency.perServiceTreatments : [];
+  const yearlyTermite = rows.some((row) => row.service === 'termite_bait' && Number(row.visitsPerYear) === 1);
+  if (!firstVisitService || !yearlyTermite) return frequency;
+  const own = rows.filter((row) => row.service === firstVisitService);
+  return own.length ? { ...frequency, perServiceTreatments: own } : frequency;
+}
+
 // The misting installation rides the one-time breakdown but is invoiced up front with the accept (PPB previews it via
 // extraInvoiceRows), so it is not an "after completion" extra either.
 export function isMistingInstallBreakdownRow(item = {}) {
@@ -9606,7 +9616,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // Up-front rows beyond the WaveGuard setup (codex #3591 r33 P1): the
   // frozen rodent bait-station setup is invoiced beside the first
   // application by BOTH accept paths, so the payment choice previews it.
-  const firstBillPricing = pricingForFirstBill(pricing, firstVisitService || firstServiceBooked);
+  const firstBilledService = pricing.bookedFirstService || firstVisitService || firstServiceBooked;
+  const firstBillPricing = pricingForFirstBill(pricing, firstBilledService);
+  const firstBillFrequency = frequencyForFirstBill(combinedFrequency, firstBilledService);
   const rodentSetupInvoiceRows = [
     ...(Number(pricing?.rodentBaitSetupFee?.amount) > 0
       ? [{ label: pricing.rodentBaitSetupFee.label || 'Bait Station Setup', amount: Number(pricing.rodentBaitSetupFee.amount) }]
@@ -9763,7 +9775,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     siteConfirmationHold: !!estimate.siteConfirmationHold,
     setupFee: setupFeeEffective,
     extraInvoiceRows: rodentSetupInvoiceRows,
-    selectedFrequency: combinedFrequency,
+    selectedFrequency: firstBillFrequency,
     oneTimeExtrasTotal: oneTimeExtrasForPaymentNote(firstBillPricing, estimate, serviceMode),
     firstVisitFees: pricing.firstVisitFees,
     creditApplies: firstBillCreditApplies,
@@ -10547,7 +10559,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 annualPrepayEligible={annualPrepayEligibleEffective}
                 invoiceMode={!!estimate.billByInvoice}
                 siteConfirmationHold={!!estimate.siteConfirmationHold}
-                selectedFrequency={combinedFrequency}
+                selectedFrequency={firstBillFrequency}
                 cardHold={data?.cardHoldPolicy || null}
                 prepayInLane={!!effectiveRecurringCardPolicy?.prepayInLane}
                 prepayAfterFirstVisit={prepayAfterVisit}
@@ -10684,7 +10696,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             website={websiteMode}
             paymentTiming={paymentTiming}
             firstVisitAmount={confirmStepFirstVisitAmount({
-              serviceMode, paymentPreference, siteConfirmationHold: !!estimate.siteConfirmationHold, selectedFrequency: combinedFrequency,
+              serviceMode, paymentPreference, siteConfirmationHold: !!estimate.siteConfirmationHold, selectedFrequency: firstBillFrequency,
             })}
             slotId={selectedSlotId}
             slotMeta={selectedSlotMeta}
@@ -10955,7 +10967,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 invoiceMode={!!estimate.billByInvoice}
                 invoiceOnly={invoiceOnlyAccept}
                 siteConfirmationHold={!!estimate.siteConfirmationHold}
-                selectedFrequency={combinedFrequency}
+                selectedFrequency={firstBillFrequency}
                 cardHold={data?.cardHoldPolicy || null}
                 prepayInLane={!!effectiveRecurringCardPolicy?.prepayInLane}
                 prepayAfterFirstVisit={prepayAfterVisit}
