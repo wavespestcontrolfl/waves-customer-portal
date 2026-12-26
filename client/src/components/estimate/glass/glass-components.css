@@ -348,6 +348,8 @@
   white-space: nowrap;
 }
 @media (max-width: 640px) {
+  /* Scrolling or tabbing to a control stops above the bar, never under it. */
+  html[data-glass-theme]:has(.gc-mbb) { scroll-padding-bottom: 104px; }
   [data-glass-theme] .gc-mbb {
     display: flex;
   }
