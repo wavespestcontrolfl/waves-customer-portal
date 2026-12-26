@@ -1091,7 +1091,7 @@ const BOOKING_SERVICE_RULES = Object.freeze([
   [/web\s*sweep/, { id: 'area_addon_web_sweep', label: 'Web Sweep Service' }], [/fire\s*ant/, { id: 'area_addon_fire_ant_yard', label: 'Fire Ant Yard Treatment' }],
   [/\bwdo\b/, { id: 'wdo_inspection', label: 'WDO Inspection Service' }], [/misting.*refill/, { id: 'mosquito_misting_refill', label: 'Mosquito Misting Refill' }],
   [/misting.*(service|plan|maintenance)/, { id: 'mosquito_misting_service', label: 'Mosquito Misting Service Plan' }],
-  [/lawn.*knockdown|knockdown.*lawn/, { id: 'lawn_pest_knockdown', label: 'Lawn Pest Knockdown Service' }], [/rodent.*inspection/, { id: 'rodent_inspection', label: 'Rodent Inspection Service' }],
+  [/lawn.*knockdown|knockdown.*lawn|time lawn pest control/, { id: 'lawn_pest_knockdown', label: 'One-Time Lawn Pest Control Service' }], [/rodent.*inspection/, { id: 'rodent_inspection', label: 'Rodent Inspection Service' }],
   [/lawn|turf|aeration|seed|weed/, { id: 'lawn_care', label: 'Lawn Care' }], [/mosquito/, { id: 'mosquito', label: 'Mosquito Control' }],
   [/tree|shrub|palm|ornamental/, { id: 'tree_shrub', label: 'Tree & Shrub Service' }], [/termite/, { id: 'termite', label: 'Termite Inspection' }], [/rodent|rat|mouse/, { id: 'rodent', label: 'Rodent Control' }],
 ]);
@@ -1117,7 +1117,7 @@ const lineCatalogKeyFor = (lines, svc) => {
 function recoveredOneTimeLawnCatalogKey(estData, src) {
   if (!src || typeof src !== 'object' || src.service !== 'one_time_lawn') return null;
   const label = String(src.label || src.name || '');
-  if (/\blawn\s+pest\s+knockdown\b/i.test(label)) return 'lawn_pest_knockdown';
+  if (require('../config/one-time-lawn-names').isLawnPestName(label)) return 'lawn_pest_knockdown';
   const directType = String(src.treatmentType || '').trim().toLowerCase();
   if (directType) return directType === 'pest' ? 'lawn_pest_knockdown' : 'lawn_care_one_time';
   const authRows = (normalizeOneTimeBreakdown(estData).items || []).filter((r) => r.service === 'one_time_lawn');

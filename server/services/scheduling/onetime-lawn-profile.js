@@ -5,6 +5,8 @@
  * both direct rows and `show_one_time_option` synthetic primaries.
  */
 
+const { LAWN_PEST_CONTROL, isLawnPestName, lawnTreatmentName } = require('../../config/one-time-lawn-names');
+
 const RECURRING_ENGINE_KEYS = new Set([
   'pest_control',
   'lawn_care',
@@ -42,7 +44,7 @@ function commercialOneTimeProfileFields(item, estimateIsCommercial = false) {
 function isLawnKnockdownOneTimeItem(item = {}) {
   if (String(item.catalogServiceKey || '').trim().toLowerCase() === 'lawn_pest_knockdown') return true;
   if (String(item.treatmentType || '').trim().toLowerCase() === 'pest') return true;
-  return /\blawn\s+pest\s+knockdown\b/i.test(String(item.label || item.name || ''));
+  return isLawnPestName(item.label || item.name);
 }
 
 function isNonDispatchableFeeRow(item) {
@@ -108,7 +110,7 @@ function oneTimeRowDisplayLabel(service, item, category, labelForCategory) {
     label = (category && labelForCategory(category)) || label;
   }
   if (service === 'one_time_lawn' && isLawnKnockdownOneTimeItem(item) && /^one[- ]time lawn$/i.test(label)) {
-    return 'Lawn Pest Knockdown Service';
+    return LAWN_PEST_CONTROL;
   }
   return label;
 }
@@ -154,6 +156,22 @@ function legacyOneTimeLawnTreatment(estData, result, list, item) {
   return normLawnTreatment(inputs.otLawnType ?? inputs.onetimeLawnType) || singleOneTimeLawnInputTreatment(replaySvcs);
 }
 
+// The engine's own names say nothing about the treatment; a name the office typed stays. `name` keeps the name the row was saved
+// under: the readers that sort the row by name (its category, its terms, a one-time choice's price) decide as they did.
+function soldLawnLabel(item, treatmentType) {
+  const written = String(item.label || item.displayName || item.name || 'One-Time Lawn').trim();
+  const engineNamed = /^one[-_ ]time[_ ]lawn$/i.test(written);
+  const label = isLawnPestName(written) ? LAWN_PEST_CONTROL : engineNamed && lawnTreatmentName(treatmentType);
+  return label ? { label, name: written } : {};
+}
+
+/** The booked name of a visit that is one one-time lawn treatment, or the name it was given. */
+function bookedLawnName(serviceProfile, name) {
+  const services = serviceProfile?.services || [];
+  if (services.length !== 1 || services[0].engineKey !== 'one_time_lawn') return name;
+  return lawnTreatmentName(services[0].treatmentType) || name;
+}
+
 function breakdownIdentityFields(item, service, estData, result, list) {
   const catalogServiceKey = item.catalogServiceKey || null;
   const directTreatment = service === 'one_time_lawn' && typeof item.treatmentType === 'string' && item.treatmentType.trim()
@@ -162,7 +180,7 @@ function breakdownIdentityFields(item, service, estData, result, list) {
   const treatmentType = directTreatment || (service === 'one_time_lawn' && !catalogServiceKey
     ? legacyOneTimeLawnTreatment(estData, result, list, item)
     : null);
-  return { catalogServiceKey, ...(treatmentType ? { treatmentType } : {}) };
+  return { catalogServiceKey, ...(treatmentType ? { treatmentType } : {}), ...(service === 'one_time_lawn' ? soldLawnLabel(item, treatmentType) : {}) };
 }
 
 function registerBreakdownDedupe(seen, baseKey, catalogKey, rows) {
@@ -191,5 +209,6 @@ module.exports = {
   oneTimeRowDisplayLabel,
   profileDedupeKey,
   breakdownIdentityFields,
+  bookedLawnName,
   registerBreakdownDedupe,
 };

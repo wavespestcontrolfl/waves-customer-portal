@@ -428,7 +428,7 @@ describe('lawnPestControl — one-time turf-pest knockdown (owner decision 2026-
     expect(line).toBeTruthy();
     // Persistence compacts lines to service + name — without the distinct
     // name a lawn-pest row renders as generic one_time_lawn downstream.
-    expect(line.name).toBe('Lawn Pest Knockdown Service');
+    expect(line.name).toBe('One-Time Lawn Pest Control Service');
     // ONE_TIME.lawn floor ($115) is the engine's owner-set minimum.
     expect(line.price).toBeGreaterThanOrEqual(115);
     expect(Number(estimate.summary?.oneTimeTotal || 0)).toBeGreaterThanOrEqual(line.price);
