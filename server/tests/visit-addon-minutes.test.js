@@ -83,6 +83,13 @@ describe('a service booked inside a visit', () => {
     }
   });
 
+  test('at the hour it is already booked for, the added minutes do not count against it; at any other hour they do', () => {
+    const target = visit(PEST, { addOns: [TERMITE], technician_id: 't1' });
+    const minutes = (hour, day = '2027-01-26') => workDuration(buildPlacementTarget(
+      { target, date: day, placedAt: { date: '2027-01-26', technicianId: 't1', windowStart: '09:00' } }, hour, `${hour.slice(0, 2)}:59`, 60));
+    expect([minutes('09:00'), minutes('11:00'), minutes('09:00', '2027-01-27')]).toEqual([30, 60, 60]);
+  });
+
   test('two separate bookings at one house still add up as before', () => {
     const [pest, termite] = [visit(PEST), visit(TERMITE)];
     expect(advanceCoVisit({ clock: 0, arrivalMin: 0, ...startCoVisitChain(pest) }, termite).coMerged).toBe(60);

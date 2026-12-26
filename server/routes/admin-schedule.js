@@ -25293,8 +25293,7 @@ router.post('/optimize', requireAdmin, async (req, res, next) => {
     if (!services.length) {
       return res.json({ success: true, order: [], totalDistanceMeters: 0, totalDurationMinutes: 0, legs: [], source: 'empty' });
     }
-    await require('../services/property-sizing-sync').attachAddOnVisits(db, services);
-    const guardSnapshot = new Map(services.map((s) => [s.id, routeWriteGuardSignature(s)]));
+    const guardSnapshot = new Map((await require('../services/property-sizing-sync').attachAddOnVisits(db, services)).map((s) => [s.id, routeWriteGuardSignature(s)]));
 
     // Assign zone from customer city/zip if not already set
     for (const svc of services) {
@@ -25503,8 +25502,7 @@ router.post('/optimize-route', requireAdmin, async (req, res, next) => {
     if (!services.length) {
       return res.json({ success: true, order: [], totalDistanceMeters: 0, totalDurationMinutes: 0, legs: [], source: 'empty' });
     }
-    await require('../services/property-sizing-sync').attachAddOnVisits(db, services);
-    const guardSnapshot = new Map(services.map((s) => [s.id, routeWriteGuardSignature(s)]));
+    const guardSnapshot = new Map((await require('../services/property-sizing-sync').attachAddOnVisits(db, services)).map((s) => [s.id, routeWriteGuardSignature(s)]));
 
     // Assign zone
     for (const svc of services) {

@@ -15,7 +15,6 @@ const {
   _internals: durInternals,
 } = require('../services/pricing-engine/service-duration');
 const { tableMinutes } = require('../services/scheduling/planning-minutes');
-const { sizedServiceMinutes } = require('../services/scheduling/service-time-standards');
 const { bookingServiceFor } = require('../routes/estimate-public');
 
 describe('server-side service booking policy (service-booking-policy.js)', () => {

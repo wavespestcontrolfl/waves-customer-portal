@@ -376,8 +376,7 @@ async function applyApprovedRouteOrder({ date, approvedIds, services, lockKeys, 
       // COORDLESS_STOPS guard refuses, and filtering it out here would hide
       // it while the ids and signatures still matched (codex #4430 r3 P1).
       const dayRows = await loadEligibleIds(trx);
-      await annotateRowRamps(trx, dayRows);
-      await require('../property-sizing-sync').attachAddOnVisits(trx, dayRows);
+      await annotateRowRamps(trx, await require('../property-sizing-sync').attachAddOnVisits(trx, dayRows));
       const approvedSet = new Set(approvedIds);
       const geocodedIds = dayRows.filter((row) => row.lat && row.lng).map((row) => String(row.id));
       if (geocodedIds.length !== approvedIds.length || geocodedIds.some((id) => !approvedSet.has(id))) {
@@ -487,8 +486,7 @@ async function optimizeAllRoutes(input) {
 
   const stopsWithCoords = services.filter(s => s.lat && s.lng);
   if (stopsWithCoords.length < 2) return { blocked: true, message: 'Need at least 2 geocoded stops to optimize', geocoded: stopsWithCoords.length, total: services.length };
-  await annotateRowRamps(db, services);
-  await require('../property-sizing-sync').attachAddOnVisits(db, services);
+  await annotateRowRamps(db, await require('../property-sizing-sync').attachAddOnVisits(db, services));
 
   // The card's approved sequence IS the plan (GH r14 P1): a confirmed run
   // with the fingerprint-verified order applies exactly that order under
@@ -689,8 +687,7 @@ async function optimizeTechRoute(input) {
 
   const stopsWithCoords = services.filter(s => s.lat && s.lng);
   if (stopsWithCoords.length < 2) return { blocked: true, message: 'Need at least 2 geocoded stops', geocoded: stopsWithCoords.length };
-  await annotateRowRamps(db, services);
-  await require('../property-sizing-sync').attachAddOnVisits(db, services);
+  await annotateRowRamps(db, await require('../property-sizing-sync').attachAddOnVisits(db, services));
 
   // This tech's day starts and ends at their start point (GATE_TECH_START_POINTS;
   // the office when unset or the gate is off). The tech row is `select *`, so
