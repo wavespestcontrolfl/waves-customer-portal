@@ -694,7 +694,10 @@ function savedLegacyMosquitoWaterFlatSignal(rawEstData) {
 const storedMosquitoLine = (container) => [].concat(container.lineItems || []).find((item) => item?.service === 'mosquito') || container.results?.mqMeta;
 const storedHasMosquito = (rawEstData) => {
   const estData = normalizeStored(rawEstData);
-  return Boolean(storedMosquitoLine(readRuleStamp(estData, 'legacyMosquitoPlanPrices').container)) || storedRequestsMosquito(estData);
+  const { container } = readRuleStamp(estData, 'legacyMosquitoPlanPrices');
+  // The oldest saved results hold only the plan's summary row or its price tiers.
+  const summary = [].concat(container.recurring?.services || []).some((row) => row?.service === 'mosquito' || /^mosquito(?!.*mist)/i.test(row?.name || ''));
+  return summary || Boolean(storedMosquitoLine(container) || container.results?.mq) || storedRequestsMosquito(estData);
 };
 
 // Mosquito plan prices by lot size (new quotes only, owner 2026-12-25): the mosquito line's own stamp, else the estimate's. A priced or

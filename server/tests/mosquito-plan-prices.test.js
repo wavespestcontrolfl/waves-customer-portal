@@ -139,7 +139,9 @@ describe('a quote already made', () => {
     const technician = { operatorAdjustmentsAllowed: false };
     const [before, after] = [made(false), made(true)];
     const pest = { ...HOME, lotSqFt: 10000, services: { pest: { frequency: 'quarterly' } }, legacyMosquitoPlanPrices: true };
-    for (const kept of [before, unstamped(before)]) {
+    const { recurring, results } = unstamped(before).result;
+    const oldest = [{ result: { recurring } }, { result: { results: { mq: results.mq } } }];
+    for (const kept of [before, unstamped(before), ...oldest]) {
       expect(revised(kept, { legacyMosquitoPlanPrices: false })).toEqual(OLD_10000);
       expect(revised(kept, technician)).toEqual(OLD_10000);
     }

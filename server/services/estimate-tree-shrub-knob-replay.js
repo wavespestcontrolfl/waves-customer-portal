@@ -1128,7 +1128,7 @@ function applySavedMosquitoPlanPrices(v1Input, services, storedEstimateData) {
   const { storedHasMosquito, savedLegacyMosquitoPlanPricesSignal } = require('./estimate-floor-signal-replay');
   if (!services.mosquito || !storedHasMosquito(storedEstimateData)) return;
   const { QUOTED_ON_OLD_PRICES } = require('./pricing-engine/mosquito-plan-prices');
-  v1Input[QUOTED_ON_OLD_PRICES] = savedLegacyMosquitoPlanPricesSignal(storedEstimateData).legacyMosquitoPlanPrices;
+  v1Input[QUOTED_ON_OLD_PRICES] = savedLegacyMosquitoPlanPricesSignal(storedEstimateData).legacyMosquitoPlanPrices ?? true;
 }
 
 // Staff revisions reprice changed services on live config, but MUST preserve
