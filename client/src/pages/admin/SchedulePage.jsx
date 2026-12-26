@@ -114,6 +114,7 @@ import { pickedFeetByStop, shownTanks } from "../../lib/pest-tanks";
 import { bandOf, pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
+import ServiceMixSheet from "../../components/admin/ServiceMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
 import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
@@ -7793,6 +7794,7 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
       <PestMixSheet card={card} colors={D} {...pestSize}>
       <LawnMixSheet card={card} colors={D} lawn={lawn}>
       <TreeShrubMixSheet card={card} colors={D} request={adminFetch} onSaved={onInfoChanged}>
+      <ServiceMixSheet card={card} colors={D}>
       {products.length > 0 && (
         <div style={{ fontSize: 14, fontWeight: 500, color: D.muted, margin: "14px 0 6px" }}>
           Products{card.visit?.number ? ` · visit ${card.visit.number}` : ""}{card.addons?.length ? ` · + ${card.addons.map((a) => (a.visit?.number ? `${a.name} (visit ${a.visit.number})` : a.name)).join(", ")}` : ""}
@@ -7805,6 +7807,7 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
       {products.length === 0 && (
         <div style={{ fontSize: 13, color: D.muted }}>{card.lineNote || "No protocol products matched this visit."}</div>
       )}
+      </ServiceMixSheet>
       </TreeShrubMixSheet>
       </LawnMixSheet>
       </PestMixSheet>

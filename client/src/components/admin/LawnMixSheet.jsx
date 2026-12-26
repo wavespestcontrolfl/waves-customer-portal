@@ -90,26 +90,26 @@ function mixLine(mix, gallons) {
 // The slider moves every product in the mix that has label rates. A surfactant goes by the water, so it stays.
 const atStep = (product, step) => {
   const picked = product.lawnDose.rateSteps?.[step];
-  return picked ? { ...product, lawnDose: { ...product.lawnDose, rate: { ...product.lawnDose.rate, ratePer1000: picked.ratePer1000 } } } : product;
+  return picked ? { ...product, lawnDose: { ...product.lawnDose, rate: { ...product.lawnDose.rate, ratePer1000: picked.ratePer1000, galPer1000: picked.galPer1000 || product.lawnDose.rate.galPer1000 } } } : product;
 };
 
-// The slider starts where no product is over the program's own rate for it.
-const startStep = (mix) => Math.max(0, Math.min(9, ...mix.filter(({ lawnDose }) => lawnDose.rateSteps)
-  .map(({ lawnDose: { rateSteps, rate } }) => rateSteps.findLastIndex(({ ratePer1000 }) => ratePer1000 <= rate?.ratePer1000))));
+// The slider starts at the program's own rate for the mix's first product: medium for the Celsius mix (owner 2026-12-26).
+const startStep = (lead) => Math.max(0, (lead?.lawnDose.rateSteps || []).findIndex(({ ratePer1000 }) => ratePer1000 === lead.lawnDose.rate?.ratePer1000));
 
 function SpotMix({ mix, gallons, when }) {
   const lead = mix.find(({ lawnDose }) => lawnDose.rateSteps);
   const steps = lead?.lawnDose.rateSteps;
-  const [step, setStep] = useState(() => startStep(mix));
+  const [step, setStep] = useState(() => startStep(lead));
+  const dosed = mix.map((product) => atStep(product, step));
   const alerts = [...new Set(mix.flatMap((product) => [product.lawnDose.rateSteps?.[step]?.note, product.amountNote, ...product.lawnDose.required]).filter(Boolean))];
   return (
     <div>
       {when && <div style={MUTED}>{when}</div>}
-      <div style={MUTED}>{mixLine(mix, gallons)}</div>
+      <div style={MUTED}>{mixLine(dosed, gallons)}</div>
       {steps && <RateSlider steps={steps} step={step} onStep={setStep} name={lead.name} />}
-      {mix.map((product) => (
+      {dosed.map((product) => (
         <div key={product.id} style={{ marginTop: 6 }}>
-          <ProductName product={product} amount={spotAmount(atStep(product, step).lawnDose, gallons)} />
+          <ProductName product={product} amount={spotAmount(product.lawnDose, gallons)} />
           <Used product={product} />
         </div>
       ))}

@@ -29,15 +29,14 @@ function shortDose({ row, procedure }, only) {
 }
 
 const STEPS = ["Low", "Medium", "High"];
-// A label range in the picked tank as three amounts, medium halfway, for the sheet's slider.
-function rangeSteps({ perGallon: { amount, amountMax, unit }, smallSprayer }, gallons) {
-  if (!(amountMax > amount)) return null;
+// A label's own named rates, where they are not a plain range. Gentrol Complete EC3: maintenance, clean-out, severe.
+const LABEL_GALLON_STEPS = { "89459-119": [1.3, 2.6, 5.2] };
+// The label's rates in the picked tank as three amounts for the sheet's slider: its named ones, or a range with medium halfway.
+function rateSteps({ epa, perGallon: { amount, amountMax, unit }, smallSprayer }, gallons) {
   const tsp = smallSprayer && gallons <= 4;
   const [low, high] = tsp ? [smallSprayer.tsp, smallSprayer.tspMax] : [amount, amountMax];
-  return STEPS.map((label, i) => {
-    const each = (low + ((high - low) * i) / 2) * gallons;
-    return { label, text: tsp ? `${each} tsp` : formatFlOzRange(each, null, unit) };
-  });
+  const each = LABEL_GALLON_STEPS[epa] || (amountMax > amount ? [low, (low + high) / 2, high] : null);
+  return each && each.map((perGal, i) => ({ label: STEPS[i], house: perGal === amount, text: tsp ? `${perGal * gallons} tsp` : formatFlOzRange(perGal * gallons, null, unit) }));
 }
 
 // `smallSprayer`: the label's own tsp per gallon. A single rate is not cut to a truck measure: that could mix it too weak.
@@ -64,7 +63,9 @@ export function visitProductRates(protocol, product, gallons = null) {
       where: [service, ...(mixed ? [row.product, condition] : []), row.where].filter(Boolean).join(" · ") || null,
       condition,
       tank: tanks.length > 0,
-      steps: picked.length === 1 ? rangeSteps(row, picked[0]) : null,
+      steps: picked.length === 1 ? rateSteps(row, picked[0]) : null,
+      tanks: allowed,
+      volume: row.sprayVolume || null,
       rules: [row.note, row.limit].filter(Boolean),
       dose: row.dose || null,
       amounts,

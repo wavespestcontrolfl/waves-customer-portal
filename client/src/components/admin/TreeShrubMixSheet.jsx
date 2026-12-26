@@ -88,7 +88,7 @@ function RateLines({ rate, name, lines, where }) {
 }
 
 // "2 to 4 tsp per gal. Repeat at 14 to 21 days." reads as one instruction for each sentence.
-const sentences = (texts) => [...new Set(texts.flatMap((text) => text.split(/(?<=[.;])\s+(?=[A-Z])/)).map((text) => text.replace(/[.;]$/, "")))];
+export const sentences = (texts) => [...new Set(texts.flatMap((text) => text.split(/(?<=[.;])\s+(?=[A-Z])/)).map((text) => text.replace(/[.;]$/, "")))];
 
 function SeenProduct({ product, dose, protocol, gallons, condition }) {
   const [step, setStep] = useState(0);
@@ -113,7 +113,7 @@ function SeenProduct({ product, dose, protocol, gallons, condition }) {
   );
 }
 
-const conditionOf = (protocol, product) => {
+export const conditionOf = (protocol, product) => {
   const conditions = new Set(visitProductRates(protocol, product).map((rate) => rate.condition));
   return conditions.size === 1 ? [...conditions][0] : null;
 };
@@ -128,7 +128,8 @@ export function IfSeenRow({ product, protocol, ...rest }) {
 export function SeenList({ rows, protocol, gallons }) {
   const groups = new Map();
   for (const row of rows) {
-    const condition = conditionOf(protocol, row.product);
+    const said = conditionOf(protocol, row.product);
+    const condition = said === "Optional" ? null : said;
     const problem = condition || fieldName(row.product.name);
     groups.set(problem, [...(groups.get(problem) || []), { ...row, condition }]);
   }
