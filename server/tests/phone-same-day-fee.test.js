@@ -89,6 +89,8 @@ test.each([
   ['asked for when staff ask if there are questions', "Agent: It is $669 with the same-day fee. That is the total. Any questions?\nCaller: Please drop the upcharge.\nAgent: Sure."],
   ['asked for right after an answer', "Agent: It's $669 with the same-day fee.\nCaller: Okay.\nAgent: What is your address?\nCaller: 410 Cedar Lane. Skip the rush part.\nAgent: Sure."],
   ['staff leave it out before the customer agrees', "Agent: It's $669 with the same-day fee. I'll leave the rush part off.\nCaller: Okay."],
+  ['left out after no more than a "hmm"', "Agent: It is $669 with the same-day fee. That is the total.\nCaller: Hmm.\nAgent: I'll leave the rush part off.\nCaller: Okay."],
+  ['asked for at the end of an answer', "Agent: It is $669 with the same-day fee.\nCaller: Okay.\nAgent: What is your address?\nCaller: 410 Cedar Lane, and please skip the rush part.\nAgent: Sure."],
   ['asked for while answering a question', "Agent: It's $669 with the same-day fee.\nCaller: Okay.\nAgent: What is your address?\nCaller: 410 Cedar Lane, and can you skip the rush part?\nAgent: Sure."],
   ['skipped as the answer about the price', "Agent: It's $669 with the same-day fee. Does that work?\nCaller: Skip the rush part.\nAgent: Sure."],
   ['the customer settles on the list price', "Agent: It's $669 with the same-day fee.\nCaller: Let's do $594.\nAgent: That works."],
@@ -107,12 +109,12 @@ test('$75 for something else is not the same-day fee', () => {
 test.each([
   ['the customer repeats the total', "Agent: It's $594 plus $75 for same day, so $669.\nCaller: Okay, $669 is fine, let's do it.\nAgent: Perfect. We will see you at five."],
   ['times and an address after it', "Agent: It is $669 with the same-day fee.\nCaller: Okay.\nAgent: We will see you at 5.\nCaller: That works, see you at 5:30 pm.\nAgent: What is the address?\nCaller: 410 Cedar Lane.\nAgent: And your phone number?\nCaller: It's 239-555-0188."],
-  ['the address, the gate and the time', "Agent: It is $669 with the same-day fee.\nCaller: Okay.\nAgent: Can I get your address?\nCaller: It is 410 Cedar Lane.\nAgent: Thank you. Where do you smell the odor?\nCaller: It's under the kitchen.\nAgent: Got you. We will see you soon.\nCaller: What time will they be here?\nAgent: Around five."],
+  ['the address, the gate and the time', "Agent: It is $669 with the same-day fee.\nCaller: Okay.\nAgent: Can I get your address?\nCaller: It is 410 Cedar Lane.\nAgent: Thank you. What is your name?\nCaller: My name is Sam Example.\nAgent: Got you. We will see you soon.\nCaller: What time will they be here?\nAgent: Around five."],
   ['the arrival time and goodbyes', "Agent: It is $669 with the same-day fee. We can be there between 3 and 5. Any questions?\nCaller: Yes, that works. What time can you make it?\nAgent: The technician will text you around 2.\nCaller: Okay, thanks. Bye.\nAgent: You have a nice day. Bye."],
   ['staff say it again', "Agent: It's $594 plus $75 for same day, so $669.\nCaller: Okay.\nAgent: That's $669 with the same-day fee."],
   ['staff ask if the price is good', "Agent: It's $669 including the $75 same-day fee. Does that price work for you?\nCaller: Yes, that sounds good."],
   ['the pieces said over two turns', "Agent: It's $594.\nCaller: Okay.\nAgent: Plus $75 for same day. That's $669.\nCaller: That works."],
-  ...['That works for me.', "That'll be fine, thank you.", "Yes please, let's book it.", 'Okay then, $669 works.', "That's great, sir."].map((yes) => [yes, `Agent: It is $669 with the same-day fee.\nCaller: ${yes}\nAgent: Perfect.`]),
+  ...['That works for me.', "That'll be fine, thank you.", "Yes please, let's book it.", 'Okay then, $669 works.', "That's great, sir.", "Okay, let's go ahead with that.", 'Yes. Thank you so much.'].map((yes) => [yes, `Agent: It is $669 with the same-day fee.\nCaller: ${yes}\nAgent: Perfect.`]),
 ])('a plain yes keeps the mark: %s', (_, transcript) => {
   expect(book(669, transcript)).toEqual({ price: 669, source: 'transcript', visitFields: { same_day_fee: 75 } });
 });

@@ -24,7 +24,7 @@ const mayMeanPrice = (text) => talksPrice(text) || /\b(?:that|this|it)\b/i.test(
 const asks = (text) => /\?\s*$/.test(text);
 const TIME_QUESTION_RE = /^(?:(?:and|so|okay|ok|great),? )?(?:(?:what time|how soon|how long)\b|when\b(?!.*\b(?:that|this|it)\b))/i;
 // Staff asking for something the visit needs, which the customer's next sentence answers.
-const VISIT_QUESTION_RE = /\b(?:address|street|city|zip|name|spell|phone|number|email|gate|code|where)\b/i;
+const VISIT_QUESTION_RE = /\b(?:address|street|city|zip|name|spell|phone|number|gate|code)\b/i;
 // The only ways to say the $75 is the same-day fee, that a total includes it, and that a total is what it adds up to.
 const FEE_75_RE = /\$?75(?:\.00)?(?: dollars?| bucks)?(?: for)?(?: the)? (?:same[- ]day|emergency)(?: service)?(?: fee| charge)?(?=[,.;?!]|$| so\b)|(?:same[- ]day|emergency) (?:service )?(?:fee|charge) (?:is|of) \$?75\b/i;
 const INCLUDES_FEE_RE = /\b(?:includ(?:es?|ing|ed) (?:(?:the|a|our) )?(?:\$?75(?:\.00)?(?: dollars?| bucks)? )?|with (?:(?:the|our) )?)(?:same[- ]day|emergency) (?:service )?(?:fee|charge)\b(?! removal)|\b(?:same[- ]day|emergency) (?:service )?(?:fee|charge) (?:is )?included\b/i;
@@ -43,7 +43,11 @@ const SUM_WORDS = new Set("for the same day same-day emergency service fee charg
 const AGREED_WORDS = new Set(`okay ok so alright all right yes yeah yep sure perfect great now well it's it is that's that this be the a our your total price
   and for today you we i fine good sounds sound works work does do thanks thank let's go ahead see at schedule scheduled book booked dollars bucks
   me us that'll then please absolutely definitely awesome correct sir ma'am oh um uh hmm any questions
-  bye goodbye too nice have night soon later can there here between by around tech technician`.split(/\s+/));
+  bye goodbye too nice have night soon later can there here between by around tech technician with so much very appreciate`.split(/\s+/));
+const YES_RE = /\b(?:okay|ok|alright|yes|yeah|yep|sure|perfect|great|fine|good|works?|absolutely|definitely|awesome|let's)\b/i;
+// An address, a name or a phone number: small words from here, and names, which are written with a capital.
+const ANSWER_WORDS = new Set([...AGREED_WORDS, ...'my number address name phone code gate zip in on of street lane drive road court avenue unit apartment north south east west'.split(' ')]);
+const answersVisitQuestion = (text) => (text.match(/[a-z][a-z'-]*/gi) || []).every((word) => /^[A-Z]/.test(word) || ANSWER_WORDS.has(word));
 
 const cents = (value) => Math.round(Number(value || 0) * 100);
 const dollars = (amount) => `$${Number(amount).toFixed(2)}`;
@@ -100,8 +104,8 @@ function leavesItIn({ text, staff }, before, amounts) {
     if (agrees || (staff && saysItAgain(text, amounts))) return true;
   }
   const last = before[before.length - 1];
-  if (!staff) return !talksPrice(text) && (asks(text) ? TIME_QUESTION_RE.test(text) : last.staff && isVisitQuestion(last.text));
-  return !mayMeanPrice(text) && (isVisitQuestion(text) || before.some((one) => !one.staff));
+  if (!staff) return !talksPrice(text) && (asks(text) ? TIME_QUESTION_RE.test(text) : last.staff && isVisitQuestion(last.text) && answersVisitQuestion(text));
+  return !mayMeanPrice(text) && (isVisitQuestion(text) || before.some((one) => !one.staff && !asks(one.text) && YES_RE.test(one.text)));
 }
 
 // Staff said the agreed total holds the fee, in plain words, and nothing said about the price since is in any doubt.
