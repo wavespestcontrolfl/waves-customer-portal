@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearAdminReadCache } from "../../../lib/adminReadCache";
 import DashboardPageV2 from "../DashboardPageV2";
 import { adminFetch } from "../../../utils/admin-fetch";
 
@@ -108,11 +109,11 @@ const FIXTURES = {
   },
   "/admin/dashboard/cash-runway": {
     window_end: "2026-09-30",
+    months_of_cash: { months: 3.24, with_hire: null },
     opening: { bank_usd: 15200, partial: false, card_owed_usd: 1200 },
     expected_available: true,
     lowest: { booked: { week_start: "2026-08-10", usd: 4200 }, expected: { week_start: "2026-07-20", usd: 9800 } },
   },
-  "/admin/dashboard/profit-by-zip": { zips: [{ zip: "00001", revenue: 5400, profit: 3100, visits: 60, callbacks: 2, cancels: 1 }] },
   "/admin/dashboard/compare": {
     deltas: { revenue: 230.6 },
     period: { series: [] },
@@ -143,32 +144,13 @@ const FIXTURES = {
     },
   },
   "/admin/dashboard/core-kpis": CORE_KPIS,
-  "/admin/dashboard/aging": {
-    aging: {},
-    invoice_count: 12,
-    total_outstanding: 2660,
-    total_overdue: 2410,
+  "/admin/dashboard/charts": {
+    unit: "month", unfinished: true,
+    office: [{ month: "2026-05-01", stops: 80, perStop: 15, ownerTime: true }, { month: "2026-06-01", stops: 90, perStop: 11, ownerTime: true }],
+    owner: { owner: 12, other: 88 },
+    buckets: [{ start: "2026-05-01", end: "2026-05-31", stops: 80, hours: 53 }, { start: "2026-06-01", end: "2026-06-30", stops: 90, hours: 50 }],
   },
   "/admin/dashboard/mrr-trend": { trend: [], avg_growth_pct: 7 },
-  "/admin/dashboard/recurring-plans-bridge": {
-    today: "2026-07-04",
-    reconstructed: true,
-    basis: "customers_lifecycle",
-    summary: { customers: 249, monthly: 13320, byLane: { per_application: 190, annual_prepay: 45, monthly_membership: 14 } },
-    months: [
-      { month: "2026-06-01", label: "Jun ’26", inProgress: false, reconstructed: true, monthly: 13100, customers: 245, added: { monthly: 350, count: 6 }, lost: { monthly: 120, count: 2 }, net: 230 },
-      { month: "2026-07-01", label: "Jul ’26", inProgress: true, reconstructed: true, monthly: 13320, customers: 249, added: { monthly: 300, count: 5 }, lost: { monthly: 80, count: 1 }, net: 220 },
-    ],
-  },
-  "/admin/dashboard/churn-reasons": {
-    period: { from: "2025-08-01", months: 12 },
-    reasons: [
-      { code: "price", label: "Price", customers: 4, mrr: 380, mrrShare: 54.3, cumulativePct: 54.3 },
-      { code: "unclassified", label: "Unclassified", customers: 3, mrr: 320, mrrShare: 45.7, cumulativePct: 100 },
-    ],
-    totals: { customers: 7, mrr: 700 },
-    unclassifiedShare: 42.9,
-  },
   "/admin/dashboard/mrr-bridge": {
     months: [
       {
@@ -214,25 +196,6 @@ const FIXTURES = {
     period: { from: "2026-07-01", to: "2026-07-01", label: "This month", elapsedDays: 1, daysInMonth: 31 },
     uncostedRevenue: 0,
   },
-  "/admin/dashboard/office-cost-per-stop": {
-    months: [
-      { month: "2026-05-01", officeCost: 800, paidStops: 80, officeCostPerStop: 10 },
-      { month: "2026-06-01", officeCost: 900, paidStops: 90, officeCostPerStop: 10 },
-    ],
-    trailing: { months: ["2026-05-01", "2026-06-01"], officeCost: 1700, paidStops: 170, officeCostPerStop: 10 },
-    ownerOfficeTime: { status: "none", monthsWithAllowance: 0, months: 2 },
-    pnlIncompleteMonths: [],
-    officeCategories: ["Office Expenses"],
-  },
-  "/admin/dashboard/cross-sell": {
-    series: [
-      { month: "2026-09-01", recurringCustomers: 250, multiServiceCustomers: 30, share: 0.12 },
-      { month: "2026-10-01", recurringCustomers: 260, multiServiceCustomers: 31, share: 0.1192 },
-    ],
-    now: { asOf: "2026-11-26", recurringCustomers: 275, multiServiceCustomers: 33, share: 0.12 },
-    sources: { app: 2, office: 31 },
-    pestOnly: [{ id: "c1", firstName: "Sample", lastName: "Customer", city: "Parrish", pestServiceKey: "pest_general_quarterly" }],
-  },
   "/admin/dashboard/ops-buyer-metrics": {
     errors: {},
     ownerReliance: null,
@@ -252,9 +215,7 @@ const FIXTURES = {
     prepaidOwed: { value: 15500, month: "2026-05-01" },
     pnlIncompleteMonths: [],
   },
-  "/admin/dashboard/service-mix": { mix: [], total_services: 3 },
   "/admin/dashboard/revenue-by-city": { cities: [], total: 331 },
-  "/admin/dashboard/review-trend": { trend: [], total: 180, avgRating: 5 },
   "/admin/dashboard/retention-cohort": { cohorts: [], maxOffset: 0 },
   "/admin/ads/capital-allocation": null,
   "/admin/dashboard/calls-by-source": { sources: [], period: { label: "Month to Date" } },
@@ -346,6 +307,10 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
     await screen.findByRole("heading", { name: "Dashboard", level: 1 });
 
+    // The Business cards come first.
+    expect(await screen.findByText("Each stop takes $11 of office costs, down from $15")).toBeInTheDocument();
+    expect(screen.getByText("88% of stops are done without you")).toBeInTheDocument();
+    expect(screen.getByText("Routes fit 1.8 stops an hour, up from 1.5")).toBeInTheDocument();
     // TODAY — the completion tile + collapsible extra reports.
     // The completion gauge card repeated the tile and is gone (owner 2026-12-21).
     expect(document.getElementById("today")).toContainElement(
@@ -386,9 +351,10 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("profit")).toContainElement(
       screen.getByText("Stops / Hour"),
     );
-    expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("Service mix"),
-    );
+    // These moved to Services, Customers, Reviews, Invoices and Banking.
+    for (const gone of ["Service mix", "Job margin by service line", "Why customers leave", "Accounts receivable aging", "Cash forecast & runway", "Recurring plans trend"]) {
+      expect(screen.queryByText(gone)).not.toBeInTheDocument();
+    }
     expect(document.getElementById("profit")).toContainElement(
       screen.getByText("Adjusted EBITDA bridge"),
     );
@@ -404,21 +370,7 @@ describe("DashboardPageV2 sections", () => {
     expect(within(screen.getByLabelText("Buyer view")).queryByText("61.2%")).not.toBeInTheDocument();
     expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem")).toHaveLength(8);
     expect(screen.getByText("94.1%")).toBeInTheDocument();
-    // Office cost per stop: the stored-snapshot card, with the owner-time note while it is not counted.
-    expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("per stop, last 2 months"),
-    );
-    expect(document.getElementById("profit")).toContainElement(
-      screen.getByText(/Your own office time is not counted yet/),
-    );
-    // RETENTION — defaults to All recurring plans and toggles cleanly to Monthly dues
-    expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("Recurring plans trend"),
-    );
-    expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("Recurring plans movement"),
-    );
-    fireEvent.click(screen.getByRole("tab", { name: "Monthly dues" }));
+    // RETENTION
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("14d Re-Service (30d)"),
     );
@@ -428,13 +380,6 @@ describe("DashboardPageV2 sections", () => {
     // Monthly dues movement: month strip + waterfall rows + in-progress flag
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("Monthly dues movement"),
-    );
-    // Churn Pareto card + always-visible unclassified share
-    expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("Why customers leave"),
-    );
-    expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("42.9% unclassified"),
     );
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("Churned (1)"),
@@ -454,12 +399,6 @@ describe("DashboardPageV2 sections", () => {
     );
     // Unsent drafts are their own number, in red while any wait.
     expect(screen.getByText("Unsent Drafts").closest(".ui-card, [class*=rounded]")).toHaveTextContent("1 invoice, 3+ days old");
-    expect(document.getElementById("cash")).toContainElement(
-      screen.getByText("Cash forecast & runway"),
-    );
-    expect(document.getElementById("cash")).toContainElement(
-      screen.getByText("Accounts receivable aging"),
-    );
     expect(document.getElementById("cash")).toContainElement(
       screen.getByText("Billing health"),
     );
@@ -582,23 +521,19 @@ describe("DashboardPageV2 sections", () => {
     await waitFor(() => expect(within(document.getElementById("today")).getByText("Service Completion").parentElement.querySelector("polyline")).toBeNull());
   });
 
-  it("hides the owner-only cash forecast card on 403 without locking non-owner admins out of the dashboard", async () => {
+  it("hides the owner-only months of cash on 403 without locking other admins out of the dashboard", async () => {
+    renderPage();
+    expect((await screen.findByText("Months of Cash")).parentElement).toHaveTextContent("3.2");
+    cleanup();
+    clearAdminReadCache();
     const fetchFixture = adminFetch.getMockImplementation();
     const forbidden = Object.assign(new Error("Forbidden"), { status: 403 });
-    adminFetch.mockImplementation((path, options) => {
-      const key = path.split("?")[0];
-      if (key === "/admin/dashboard/cash-runway") return Promise.reject(forbidden);
-      if (key === "/admin/ads/capital-allocation") return Promise.resolve({ channels: [] });
-      return fetchFixture(path, options);
-    });
-
+    adminFetch.mockImplementation((path, options) => (path.split("?")[0] === "/admin/dashboard/cash-runway" ? Promise.reject(forbidden) : fetchFixture(path, options)));
     renderPage();
-
-    await screen.findByRole("heading", { name: "Dashboard", level: 1 });
-    await waitFor(() => expect(screen.queryByText("Cash forecast & runway")).not.toBeInTheDocument());
+    await screen.findByText("Unsent Drafts");
+    await act(async () => {});
+    expect(screen.queryByText("Months of Cash")).not.toBeInTheDocument();
     expect(screen.queryByText("Dashboard access requires an admin account.")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Some dashboard data could not be refreshed/)).not.toBeInTheDocument();
-    expect(document.getElementById("cash")).toContainElement(screen.getByText("Billing health"));
   });
 
   it("says unavailable, never zero, for every number the server could not read", async () => {
@@ -622,16 +557,12 @@ describe("DashboardPageV2 sections", () => {
         ...FIXTURES["/admin/dashboard"],
         kpis: { ...FIXTURES["/admin/dashboard"].kpis, googleReviewRating: null, googleReviewCount: null },
       },
-      "/admin/dashboard/cash-runway": {
-        ...FIXTURES["/admin/dashboard/cash-runway"],
-        opening: { bank_usd: 15200, partial: true, card_owed_usd: null },
-      },
       "/admin/dashboard/ops-scoreboard": {
         ...FIXTURES["/admin/dashboard/ops-scoreboard"],
         customerPickerConversion: { error: "unavailable" },
       },
     };
-    const down = ["/admin/dashboard/service-mix", "/admin/dashboard/revenue-by-city"];
+    const down = ["/admin/dashboard/revenue-by-city"];
     adminFetch.mockImplementation((path, options) => {
       const key = path.split("?")[0];
       if (down.includes(key)) return Promise.reject(new Error("down"));
@@ -639,19 +570,17 @@ describe("DashboardPageV2 sections", () => {
     });
     renderPage();
 
-    // Both failed cards stay on the page and say so.
-    expect(await screen.findByText("Could not load service mix.", {}, { timeout: 20000 })).toBeInTheDocument();
-    expect(screen.getByText("Could not load revenue by city.")).toBeInTheDocument();
+    // The failed card stays on the page and says so.
+    expect(await screen.findByText("Could not load revenue by city.", {}, { timeout: 20000 })).toBeInTheDocument();
     expect(screen.getByText("Could not load tech leaderboard.")).toBeInTheDocument();
     for (const label of [
       "Google Reviews", "Call → Booking", "Net Plan Revenue", "Net Customers", "Retention",
-      "Collection Rate", "AR Days", "Autopay Coverage", "Card Balance Owed",
+      "Collection Rate", "AR Days", "Autopay Coverage",
     ]) {
       const tile = screen.getAllByText(label).filter((node) => node.tagName !== "H2").map((node) => node.parentElement.textContent)
         .find((text) => text.startsWith(label) && text.includes("—"));
       expect(tile, label).toMatch(/unavailable$/);
     }
-    expect(screen.getAllByText(/ · card balance not counted$/)).toHaveLength(2);
     expect(screen.getByText(/Online time-picker conversion/)).toHaveTextContent("unavailable");
   }, 30000);
 });

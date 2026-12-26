@@ -18,3 +18,10 @@ export function timeOf(bucket, { unit, unfinished, buckets }) {
   const month = formatETDateOnly(bucket.start, { month: "short" });
   return { key: bucket.start, name: unfinished && bucket === buckets.at(-1) ? `${month} so far` : month, label: formatETDateOnly(bucket.start, { month: "narrow" }) };
 }
+export const longMonth = (date) => formatETDateOnly(date, { month: "long" });
+
+/** ", up from $180" after a headline's number, or nothing when the two read the same. */
+export function change(before, now, show) {
+  if (show(before) === show(now)) return "";
+  return `, ${now > before ? "up" : "down"} from ${show(before)}`;
+}

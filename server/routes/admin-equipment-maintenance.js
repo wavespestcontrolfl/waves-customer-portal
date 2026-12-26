@@ -14,11 +14,12 @@ const equipmentService = require('../services/equipment-maintenance');
 const { etDateString, etParts, addETDays } = require('../utils/datetime-et');
 const { runBoundedPool, effectivePoolConcurrency } = require('../utils/bounded-pool');
 const techProjection = require('../services/equipment-tech-projection');
+const { sendCharts } = require('../services/chart-window');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 // These reports feed the owner-only Costs workspace. The shared fleet
 // overview, equipment details, and operational record writers remain staff tools.
-router.use(['/analytics/costs', '/analytics/reliability', '/mileage/summary'], requireAdmin);
+router.use(['/charts', '/analytics/costs', '/analytics/reliability', '/mileage/summary'], requireAdmin);
 // One truck's mileage log: personal miles, fuel cost and the IRS deduction
 // (owner ruling D5 A, 2026-11-04). The guard sits here, ahead of the table
 // bootstrap below, so a refused request does no work; the handler repeats it.
@@ -705,6 +706,9 @@ router.get('/analytics/costs', async (req, res, next) => {
     next(err);
   }
 });
+
+// GET /charts: the Dashboard tab
+router.get('/charts', requireAdmin, sendCharts('6m', (period) => require('../services/equipment-charts').equipmentCharts(period)));
 
 // GET /analytics/reliability — downtime ranking
 router.get('/analytics/reliability', async (req, res, next) => {

@@ -33,6 +33,9 @@ function chartWindow(period, now = new Date()) {
   };
 }
 
+/** Keeps the rows whose `day` ('YYYY-MM-DD') falls in the bucket. */
+const inBucket = (rows, { start, end }) => rows.filter(({ day }) => day >= start && day <= end);
+
 /** Answers GET ...?period= with `read(period)`; `usual` is the time when none is asked for. */
 function sendCharts(usual, read) {
   return async (req, res, next) => {
@@ -44,4 +47,4 @@ function sendCharts(usual, read) {
   };
 }
 
-module.exports = { PERIODS, chartWindow, sendCharts };
+module.exports = { PERIODS, chartWindow, inBucket, sendCharts };

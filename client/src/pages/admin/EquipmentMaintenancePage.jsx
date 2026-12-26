@@ -6,6 +6,8 @@ import { CompactStatDisclosure } from "../../components/admin/CompactStatSummary
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
 import EquipmentListFilters, { matchesEquipmentSearch } from "./EquipmentListFilters";
 // admin-ui-standard: v1
+import ChartsTab from "../../components/dashboard/ChartsTab";
+import { equipmentSlides } from "./equipment-slides";
 const API = import.meta.env.VITE_API_URL || "/api";
 // Alert severity → shared Badge tone. Critical and high are genuine alerts
 // (alert tone); medium stays prominent (strong); low is informational (neutral).
@@ -186,10 +188,8 @@ export default function EquipmentMaintenancePage({
 
   // Analytics state
   const [costs, setCosts] = useState([]);
-  const [reliability, setReliability] = useState([]);
   const [mileageSummary, setMileageSummary] = useState(null);
   const [dueSchedules, setDueSchedules] = useState([]);
-  const [monthlyCosts, setMonthlyCosts] = useState([]);
   const [fleetError, setFleetError] = useState("");
   const [analyticsError, setAnalyticsError] = useState("");
   const [analyticsLoading, setAnalyticsLoading] = useState(true);
@@ -214,27 +214,10 @@ export default function EquipmentMaintenancePage({
     setAnalyticsLoading(true);
     setAnalyticsError("");
     try {
-      const [cRes, rRes, mRes, dRes, recRes] = await Promise.all([af("/admin/equipment-maintenance/analytics/costs"), af("/admin/equipment-maintenance/analytics/reliability"), af("/admin/equipment-maintenance/mileage/summary"), af("/admin/equipment-maintenance/schedules/due"), af("/admin/equipment-maintenance/records/recent?limit=100")]);
+      const [cRes, mRes, dRes] = await Promise.all([af("/admin/equipment-maintenance/analytics/costs"), af("/admin/equipment-maintenance/mileage/summary"), af("/admin/equipment-maintenance/schedules/due")]);
       setCosts(cRes.costs || []);
-      setReliability(rRes.reliability || []);
       setMileageSummary(mRes);
       setDueSchedules(dRes.schedules || []);
-
-      // Build monthly cost trend from recent records
-      const byMonth = {};
-      (recRes.records || []).forEach(r => {
-        // The ET month the service happened in, like the record dates below:
-        // the first 7 characters of the UTC timestamp put an evening service
-        // on a month's last day into the next month.
-        const at = r.performed_at ? new Date(r.performed_at) : null;
-        const m = at && !Number.isNaN(at.getTime()) ? etDateString(at).slice(0, 7) : "";
-        if (m) byMonth[m] = (byMonth[m] || 0) + parseFloat(r.total_cost || 0);
-      });
-      const months = Object.keys(byMonth).sort().slice(-6);
-      setMonthlyCosts(months.map(m => ({
-        month: m,
-        cost: byMonth[m]
-      })));
     } catch (e) {
       setAnalyticsError(e.message);
     }
@@ -301,9 +284,12 @@ export default function EquipmentMaintenancePage({
           {toast}
         </Card>}
       {tab === "fleet" && fleetError && <FleetLoadError loaded={fleetLoaded} error={fleetError} onRetry={loadFleet} />}
-      {analyticsError && tab === "analytics" && <ActionFeedback error onRetry={loadAnalytics} className="mb-4">
-          Could not load analytics: {analyticsError}
+      {tab === "analytics" && <>
+        <div className="mb-4"><ChartsTab path="/admin/equipment-maintenance/charts" usual="6m" slides={equipmentSlides} /></div>
+        {analyticsError && <ActionFeedback error onRetry={loadAnalytics} className="mb-4">
+          Could not load costs and mileage: {analyticsError}
         </ActionFeedback>}
+        </>}
       {tab === "fleet" && (!fleetError || fleetLoaded) && <FleetTab {...{
       loading,
       overview,
@@ -328,15 +314,12 @@ export default function EquipmentMaintenancePage({
       loadFleet
     }} />}
       {tab === "analytics" && analyticsLoading && <div className="min-h-60 py-6 text-zinc-500">
-          Loading equipment analytics…
+          Loading costs and mileage…
         </div>}
       {tab === "analytics" && !analyticsLoading && !analyticsError && <AnalyticsTab {...{
       costs,
-      reliability,
       mileageSummary,
-      dueSchedules,
-      monthlyCosts,
-      overview
+      dueSchedules
     }} />}
     </div>;
 }
@@ -1678,11 +1661,8 @@ export function MileageForm({
 // ═══════════════════════════════════════════════════════════════════
 function AnalyticsTab({
   costs,
-  reliability,
   mileageSummary,
-  dueSchedules,
-  monthlyCosts,
-  overview
+  dueSchedules
 }) {
   return <>
       {/* Cost of Ownership Table */}
@@ -1834,121 +1814,6 @@ function AnalyticsTab({
           </Table>
         </div>{" "}
       </Card>
-      {/* Monthly Cost Trend - SVG Bar Chart */}
-      {monthlyCosts.length > 0 && <Card style={{
-      marginBottom: 16
-    }} className="p-4 mb-3">
-          {" "}
-          <div style={{
-        fontSize: 16,
-        fontWeight: 500,
-        color: "var(--text-primary)",
-        marginBottom: 12
-      }}>
-            Maintenance Cost Trend (Last 6 Months)
-          </div>{" "}
-          <CostBarChart data={monthlyCosts} />{" "}
-        </Card>}
-
-      {/* Reliability Ranking */}
-      {reliability.length > 0 && <Card style={{
-      marginBottom: 16
-    }} className="p-4 mb-3">
-          {" "}
-          <div style={{
-        fontSize: 16,
-        fontWeight: 500,
-        color: "var(--text-primary)",
-        marginBottom: 12
-      }}>
-            Reliability Ranking (Downtime Hours)
-          </div>{" "}
-          <div style={{
-        overflowX: "auto"
-      }}>
-            {" "}
-            <Table className="min-w-[640px]">
-              <THead>
-                <TR style={{
-              borderBottom: "1px solid var(--border-default)"
-            }}>
-                  <TH style={{
-                textAlign: "left",
-                color: "var(--text-tertiary)"
-              }}>
-                    Equipment
-                  </TH>
-                  <TH style={{
-                textAlign: "right",
-                color: "var(--text-tertiary)"
-              }}>
-                    Incidents
-                  </TH>
-                  <TH style={{
-                textAlign: "right",
-                color: "var(--text-tertiary)"
-              }}>
-                    Downtime (hrs)
-                  </TH>
-                  <TH style={{
-                textAlign: "right",
-                color: "var(--text-tertiary)"
-              }}>
-                    Jobs Affected
-                  </TH>
-                  <TH style={{
-                textAlign: "right",
-                color: "var(--text-tertiary)"
-              }}>
-                    Revenue Impact
-                  </TH>
-                </TR>
-              </THead>
-              <TBody>
-                {reliability.map(r => <TR key={r.id} style={{
-              borderBottom: "1px solid var(--border-default)"
-            }}>
-                    <TD style={{
-                color: "var(--text-primary)"
-              }}>
-                      <EquipmentCategoryIcon category={r.category} /> {r.name}{" "}
-                      <span style={{
-                  color: "var(--text-tertiary)",
-                  fontSize: 14
-                }}>
-                        {r.asset_tag}
-                      </span>
-                    </TD>
-                    <TD style={{
-                color: "var(--text-primary)",
-                textAlign: "right"
-              }}>
-                      {r.incident_count}
-                    </TD>
-                    <TD style={{
-                color: "var(--waves-ring-alert)",
-                textAlign: "right"
-              }}>
-                      {parseFloat(r.total_downtime_hours).toFixed(1)}
-                    </TD>
-                    <TD style={{
-                color: "var(--text-primary)",
-                textAlign: "right"
-              }}>
-                      {r.total_jobs_affected}
-                    </TD>
-                    <TD style={{
-                color: "var(--text-secondary)",
-                textAlign: "right"
-              }}>
-                      {fmt(r.total_revenue_impact)}
-                    </TD>
-                  </TR>)}
-              </TBody>
-            </Table>{" "}
-          </div>{" "}
-        </Card>}
-
       {/* Fleet Mileage Summary */}
       {mileageSummary && mileageSummary.vehicles && mileageSummary.vehicles.length > 0 && <Card style={{
       marginBottom: 16
@@ -2198,61 +2063,4 @@ function AnalyticsTab({
           </div>{" "}
         </Card>}
     </>;
-}
-
-// ═══════════════════════════════════════════════════════════════════
-// SVG BAR CHART
-// ═══════════════════════════════════════════════════════════════════
-// ═══════════════════════════════════════════════════════════════════
-// SVG BAR CHART
-// ═══════════════════════════════════════════════════════════════════
-function CostBarChart({
-  data
-}) {
-  if (!data || data.length === 0) return null;
-  const maxCost = Math.max(...data.map(d => d.cost), 1);
-  const labelWidth = Math.max(80, fmt(maxCost).length * 8 + 16);
-  const w = Math.max(600, labelWidth * (data.length + 1));
-  const h = 200;
-  const xStep = (w - labelWidth) / data.length;
-  const barW = Math.min(60, xStep - 16);
-  return <div role="region" aria-label="Monthly maintenance costs chart" tabIndex={0} className="overflow-x-auto u-focus-ring">
-      <ul className="sr-only">
-        {data.map(d => <li key={d.month}>{d.month}: {fmt(d.cost)}</li>)}
-      </ul>
-      <svg viewBox={`0 0 ${w} ${h + 30}`} aria-hidden="true" style={{
-      display: "block",
-      width: w,
-      maxWidth: "none",
-      height: h + 30
-    }}>
-        {/* Grid lines */}
-        {[0, 0.25, 0.5, 0.75, 1].map(pct => {
-        const y = h - pct * (h - 20);
-        return <g key={pct}>
-              {" "}
-              <line x1={labelWidth} y1={y} x2={w} y2={y} stroke="var(--border-default)" strokeWidth={0.5} />{" "}
-              <text x={labelWidth - 12} y={y + 4} fill="var(--text-tertiary)" fontSize={14} textAnchor="end">
-                {fmt(maxCost * pct)}
-              </text>{" "}
-            </g>;
-      })}
-        {/* Bars */}
-        {data.map((d, i) => {
-        const barH = d.cost / maxCost * (h - 20);
-        const x = labelWidth + i * xStep + (xStep - barW) / 2;
-        const y = h - barH;
-        return <g key={d.month}>
-              {" "}
-              <rect x={x} y={y} width={barW} height={barH} rx={4} fill="var(--text-primary)" opacity={0.8} />{" "}
-              <text x={x + barW / 2} y={h + 22} fill="var(--text-tertiary)" fontSize={14} textAnchor="middle">
-                {d.month.slice(5)}
-              </text>{" "}
-              <text x={x + barW / 2} y={y - 4} fill="var(--text-primary)" fontSize={14} textAnchor="middle">
-                {fmt(d.cost)}
-              </text>{" "}
-            </g>;
-      })}
-      </svg>
-    </div>;
 }

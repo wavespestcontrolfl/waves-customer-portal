@@ -5,7 +5,6 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { CHART_ALERT, CHART_SUCCESS, CHART_WARN } from "../../../components/dashboard/chartPrimitives";
 import { KpiGrid, KpiTile } from "./KpiTile";
-import MarginByLineBars from "./MarginByLineBars";
 
 afterEach(cleanup);
 
@@ -47,7 +46,7 @@ describe("KpiTile target-store integration", () => {
     expect(container.innerHTML).not.toContain(CHART_ALERT);
   });
 
-  it("matches MarginByLineBars at 45%, 48%, and 55% with default gross_margin thresholds", () => {
+  it("tones 45%, 48% and 55% by the default gross_margin thresholds", () => {
     for (const [pct, color] of [[45, CHART_WARN], [48, CHART_WARN], [55, CHART_SUCCESS], [44.9, CHART_ALERT]]) {
       const tile = render(
         <KpiTile
@@ -60,22 +59,7 @@ describe("KpiTile target-store integration", () => {
       );
       expect(tile.container.innerHTML).toContain(color);
       tile.unmount();
-
-      const bars = render(
-        <MarginByLineBars
-          byServiceLine={[{ serviceLine: "Pest Control", margin: pct, revenue: 5000, services: 10 }]}
-          targetPct={55}
-        />,
-      );
-      expect(bars.container.innerHTML).toContain(color);
-      bars.unmount();
     }
-  });
-
-  it("writes a service line's loss in red: its bar is empty, so the number carries the warning", () => {
-    render(<MarginByLineBars byServiceLine={[{ serviceLine: "Pest", margin: -10, revenue: 1000, services: 10 }, { serviceLine: "Lawn", margin: 60, revenue: 1000, services: 10 }]} targetPct={55} />);
-    expect(screen.getByText("-10%")).toHaveClass("text-alert-fg");
-    expect(screen.getByText("60%")).not.toHaveClass("text-alert-fg");
   });
 
   it("renders a sparkline from the metric's history series", () => {
