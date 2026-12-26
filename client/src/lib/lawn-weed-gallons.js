@@ -9,7 +9,7 @@ import { surfactantSpotPlan } from './lawn-tank-warnings';
 
 export const GALLON_CHOICES = [[0.25, '¼'], [0.5, '½'], [0.75, '¾'], [1, '1'], [1.5, '1½'], [2, '2'], [3, '3'], [4, '4']];
 // The server keeps nothing above this (lawn-weed-mix.js MAX_SPRAYED_GALLONS).
-const MAX_GALLONS = 40;
+export const MAX_GALLONS = 40;
 
 const UNIT_SCALE = {
   liquid: { tsp: 1 / 6, fl_oz: 1, gal: 128 },
@@ -24,9 +24,9 @@ export function convertAmount(amount, from, to, dimension) {
 }
 
 /** A row's gallons as a number the record takes, else null. */
-export function gallonsOf(row) {
+export function gallonsOf(row, most = MAX_GALLONS) {
   const gallons = Number(row?.sprayedGallons);
-  return gallons > 0 && gallons <= MAX_GALLONS ? gallons : null;
+  return gallons > 0 && gallons <= most ? gallons : null;
 }
 
 /** What Complete waits for on a weed spot with no amount: the gallons, else (no program rate on file) the product's own amount. */

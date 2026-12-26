@@ -1,41 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, Input } from '../ui';
+import { Input } from '../ui';
+import { gallonsOf } from '../../lib/lawn-weed-gallons';
+import { gallonsText } from '../../lib/pest-tanks';
+import AmountTile, { useAmountTap } from './AmountTile';
 import { Chip } from './FastCompleteParts';
+import GallonsPicker from './GallonsPicker';
+import SlideRow from './SlideRow';
 
 export const BORA_CARE_DILUTION_OPTIONS = Object.freeze([
-  { value: '1:1 mix', label: '1:1 (termite std)', waterParts: 1, totalParts: 2, ratePerGalWater: 1 },
-  { value: '2:1 mix', label: '2:1 mix', waterParts: 2, totalParts: 3, ratePerGalWater: 0.5 },
-  { value: '3:1 mix', label: '3:1 mix', waterParts: 3, totalParts: 4, ratePerGalWater: 0.33 },
-  { value: '5:1 mix', label: '5:1 mix', waterParts: 5, totalParts: 6, ratePerGalWater: 0.2 },
-]);
-
-export const BORA_CARE_METHOD_OPTIONS = Object.freeze([
-  { value: 'wood_spray', label: 'Wood spray' },
-  { value: 'brush_roller', label: 'Brush / roller' },
-  { value: 'wood_injection', label: 'Wood injection' },
-  { value: 'foam', label: 'Foam' },
-]);
-
-export const BORA_CARE_TARGET_OPTIONS = Object.freeze([
-  'Drywood termites',
-  'Subterranean termites',
-  'Wood-boring beetles',
-  'Wood-decay fungi',
-]);
-
-export const BORA_CARE_TREATED_AREA_OPTIONS = Object.freeze([
-  'Attic trusses & rafters',
-  'Top plates & decking',
-  'Exposed wall framing',
-  'Garage framing',
-  'Subfloor / crawlspace',
-]);
-
-export const BORA_CARE_EXCLUSION_OPTIONS = Object.freeze([
-  'Painted or sealed wood',
-  'Insulation-covered framing',
-  'Inaccessible low eaves',
-  'Drywall-enclosed framing',
+  { value: '1:1 mix', label: '1:1', waterParts: 1, totalParts: 2, ratePerGalWater: 1 },
+  { value: '2:1 mix', label: '2:1', waterParts: 2, totalParts: 3, ratePerGalWater: 0.5 },
+  { value: '3:1 mix', label: '3:1', waterParts: 3, totalParts: 4, ratePerGalWater: 0.33 },
+  { value: '5:1 mix', label: '5:1', waterParts: 5, totalParts: 6, ratePerGalWater: 0.2 },
 ]);
 
 export const BORA_CARE_NOTICE_PRESETS = Object.freeze([
@@ -43,6 +19,13 @@ export const BORA_CARE_NOTICE_PRESETS = Object.freeze([
   'Garage scuttle',
   'Electrical panel',
 ]);
+
+// Tankfuls of the FlowZone; the gallons this home needs are always one of the buttons too.
+const MIX_GALLON_CHOICES = [[4, '4'], [8, '8'], [12, '12'], [16, '16'], [20, '20']];
+const MOST_MIX_GALLONS = 80;
+
+// The one way it goes on. The pest, the places and what was left out are in the technician's own words (owner 2026-12-26).
+const METHOD = 'wood_spray';
 
 const BORA_CARE_NAME_RE = /\bbora[\s_-]*care\b/i;
 
@@ -91,18 +74,26 @@ export function rowQuantityInGallons(row) {
   return Number((amount * factor).toFixed(4));
 }
 
-export function formatMixedSolutionReadout(concentrateText, dilutionLabel) {
-  const conc = Number(concentrateText);
-  if (!Number.isFinite(conc) || conc <= 0) return '';
-  const opt = findDilutionOption(dilutionLabel);
-  const water = conc * opt.waterParts;
-  const total = conc * opt.totalParts;
-  const ratioShort = opt.value.replace(/\s+mix$/i, '');
-  return `${fmtGal(conc)} gal concentrate + ${fmtGal(water)} gal water = ${fmtGal(total)} gal mixed (${ratioShort})`;
-}
-
 function numStr(val) {
   return val != null ? String(val) : '';
+}
+
+const twoDecimals = (value) => Math.round(value * 100) / 100;
+const mixOf = (concentrate, dilutionLabel) => (Number(concentrate) > 0 ? twoDecimals(Number(concentrate) * findDilutionOption(dilutionLabel).totalParts) : '');
+const savedMixGallons = (saved) => Number(saved.finishedSolutionGal) || mixOf(saved.concentrateAppliedGal, saved.dilutionLabel);
+const mixGallonsOf = (state) => gallonsOf(state, MOST_MIX_GALLONS);
+
+// The Bora-Care in the gallons of mix, as the amount it is recorded in; '' with no gallons.
+function concentrateIn(state) {
+  const gallons = mixGallonsOf(state);
+  return gallons ? String(Math.round((gallons / findDilutionOption(state.dilutionLabel).totalParts) * 1000) / 1000) : '';
+}
+
+/** The gallons of mix this home needs: its attic floor at the estimate's own rate, else the estimate's gallons. Null when neither is known. */
+export function plannedMixGallons(state, hints) {
+  const worked = Number(state.atticFloorSqFt) * Number(hints?.mixGalPerAtticSqFt);
+  const gallons = worked > 0 ? worked : Number(hints?.estimatedFinishedGal);
+  return gallons > 0 ? Math.max(0.1, Math.round(gallons * 10) / 10) : null;
 }
 
 export function createInitialBoraCareState(restoredBody = null) {
@@ -111,12 +102,12 @@ export function createInitialBoraCareState(restoredBody = null) {
     atticFloorSqFt: numStr(saved.atticFloorSqFt),
     atticTouched: saved.atticFloorSqFt != null,
     concentrateGal: numStr(saved.concentrateAppliedGal),
+    sprayedGallons: savedMixGallons(saved),
+    gallonsOther: false,
     dilutionLabel: saved.dilutionLabel || '1:1 mix',
     dilutionTouched: Boolean(saved.dilutionLabel),
-    applicationMethod: saved.applicationMethod || 'wood_spray',
-    targetOrganism: saved.targetOrganism || '',
-    treatedAreas: Array.isArray(saved.treatedAreas) ? saved.treatedAreas : [],
-    exclusions: Array.isArray(saved.exclusions) ? saved.exclusions : [],
+    // A closed visit being sent again keeps the gallons it was closed with.
+    mixTouched: Boolean(restoredBody),
     noticeLocation: saved.noticeLocation || '',
   };
 }
@@ -124,7 +115,7 @@ export function createInitialBoraCareState(restoredBody = null) {
 export function applyBoraCareHintsAutofill(state, boraCareHints) {
   if (!state || !boraCareHints) return state;
   let next = state;
-  const attic = Number(boraCareHints.atticFloorSqFt);
+  const attic = Number(boraCareHints.atticFloorSqFt || boraCareHints.unacceptedEstimateAtticSqFt);
   if (!next.atticTouched && !next.atticFloorSqFt && Number.isFinite(attic) && attic > 0) {
     next = { ...next, atticFloorSqFt: String(Math.round(attic)) };
   }
@@ -154,13 +145,11 @@ export function buildBoraCareSubmissionPayload(state, rows) {
   const notice = String(state.noticeLocation || '').trim();
   const payload = {
     dilutionLabel: state.dilutionLabel || '1:1 mix',
-    applicationMethod: state.applicationMethod || 'wood_spray',
+    applicationMethod: METHOD,
   };
   if (Number.isFinite(attic) && attic > 0) payload.atticFloorSqFt = Math.round(attic);
   if (conc != null) payload.concentrateAppliedGal = Number(conc.toFixed(2));
-  if (state.targetOrganism) payload.targetOrganism = state.targetOrganism;
-  if (state.treatedAreas.length > 0) payload.treatedAreas = state.treatedAreas;
-  if (state.exclusions.length > 0) payload.exclusions = state.exclusions;
+  if (conc != null && mixGallonsOf(state)) payload.finishedSolutionGal = mixGallonsOf(state);
   if (notice) payload.noticeLocation = notice;
   return payload;
 }
@@ -168,109 +157,16 @@ export function buildBoraCareSubmissionPayload(state, rows) {
 export function applyBoraCareToRows(rows, state) {
   if (!Array.isArray(rows) || !state) return rows;
   const opt = findDilutionOption(state.dilutionLabel);
-  const method = state.applicationMethod || 'wood_spray';
   return rows.map((row) => {
     if (!row || !row.active || !isBoraCareProductRow(row)) return row;
     return {
       ...row,
-      methodInput: method,
+      methodInput: METHOD,
       rateInput: String(opt.ratePerGalWater),
-      rateMethod: method,
+      rateMethod: METHOD,
       rateUnitOverride: 'gal/gal',
     };
   });
-}
-
-export function mergeBoraCareHeard(heard, state) {
-  if (!state) return heard;
-  const base = heard && typeof heard === 'object' ? heard : {};
-  const areas = state.treatedAreas.length > 0 ? state.treatedAreas : (base.areas || []);
-  const pests = state.targetOrganism ? [state.targetOrganism] : (base.pests || []);
-  return { ...base, areas, pests };
-}
-
-function toggleItem(list, item) {
-  return list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
-}
-
-function atticHintCaption(hints) {
-  if (!hints) return null;
-  if (hints.atticSource === 'accepted_estimate') return 'Auto-filled from accepted estimate — confirm on site.';
-  if (hints.atticSource === 'property_lookup') return 'Estimated from property record — confirm on site.';
-  if (hints.unacceptedEstimateAtticSqFt) {
-    return `Unaccepted estimate lists ${Number(hints.unacceptedEstimateAtticSqFt).toLocaleString('en-US')} sq ft — confirm before using.`;
-  }
-  return null;
-}
-
-function ConcentrateField({ state, hints, locked, onConcentrateChange }) {
-  const estConc = Number(hints?.estimatedConcentrateGal);
-  const showChip = Number.isFinite(estConc) && estConc > 0;
-  const mixedReadout = formatMixedSolutionReadout(state.concentrateGal, state.dilutionLabel);
-  const chipLabel = showChip ? `Use ${fmtGal(estConc)} gal estimate` : '';
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <label htmlFor="boracare-concentrate-gal" className="tech-visit-section-title" style={{ margin: 0 }}>
-          Concentrate used (gal)
-        </label>
-        {showChip && (
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={locked}
-            onClick={() => onConcentrateChange(fmtGal(estConc))}
-            aria-label={chipLabel}
-          >
-            {chipLabel}
-          </Button>
-        )}
-      </div>
-      <Input
-        id="boracare-concentrate-gal"
-        type="number"
-        inputMode="decimal"
-        min="0"
-        max="15"
-        step="0.01"
-        disabled={locked}
-        placeholder="Enter concentrate gallons (not mixed)"
-        value={state.concentrateGal}
-        onChange={(e) => onConcentrateChange(e.target.value)}
-        className="tech-visit-control"
-      />
-      {mixedReadout && (
-        <div className="tech-visit-hint" data-testid="boracare-mixed-readout" style={{ fontSize: 13 }}>
-          {mixedReadout}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ChipGroup({ title, options, selected, multi = false, locked, onSelect }) {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div className="tech-visit-section-title" style={{ margin: 0 }}>{title}</div>
-      <div className="tech-visit-chip-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-        {options.map((opt) => {
-          const value = typeof opt === 'string' ? opt : opt.value;
-          const label = typeof opt === 'string' ? opt : opt.label;
-          const pressed = multi ? selected.includes(value) : selected === value;
-          return (
-            <Chip
-              key={value}
-              label={label}
-              pressed={pressed}
-              disabled={locked}
-              onClick={() => onSelect(value)}
-            />
-          );
-        })}
-      </div>
-    </div>
-  );
 }
 
 export function normalizeBoraCareRows(rows) {
@@ -359,20 +255,34 @@ export function useBoraCareSheetState(service, ctx, products, makeRow = null) {
       setState((prev) => syncConcentrateDisplayFromRow(prev, bcRow));
     } else if (hadBcRowRef.current) {
       hadBcRowRef.current = false;
-      setState((prev) => (prev.concentrateGal === '' ? prev : { ...prev, concentrateGal: '' }));
+      setState((prev) => ({ ...prev, concentrateGal: '', sprayedGallons: '', gallonsOther: false }));
     }
   }, [enabled, products?.rows, bcRow]);
 
-  const onConcentrateChange = useCallback((rawVal) => {
-    setState((prev) => ({ ...prev, concentrateGal: rawVal }));
-    applyConcentrateToProducts(rawVal, products, ctx?.products, makeRow);
-  }, [products, ctx?.products, makeRow]);
+  const record = (rawVal) => applyConcentrateToProducts(rawVal, products, ctx?.products, makeRow);
+  // The gallons of mix or its strength changed: the Bora-Care in it follows.
+  const setMix = (patch) => {
+    const next = { ...state, ...patch };
+    setState((prev) => ({ ...prev, ...patch }));
+    record(concentrateIn(next));
+  };
+  // Another strength is not another number of gallons: those still follow the attic size.
+  const onMix = (patch) => setMix({ ...patch, ...('dilutionLabel' in patch ? {} : { mixTouched: true }) });
+
+  // Bora-Care is on from the start with the gallons this attic needs, and they follow its size until the technician changes them.
+  const planned = enabled ? plannedMixGallons(state, hints) : null;
+  const ready = enabled && !state.mixTouched && (ctx?.products || []).length > 0;
+  const { dilutionLabel } = state;
+  useEffect(() => {
+    if (ready) setMix({ sprayedGallons: planned || '' });
+  }, [ready, planned, dilutionLabel]);
+  const onTile = () => {
+    if (!bcRow) return record(concentrateIn(state));
+    setState((prev) => ({ ...prev, mixTouched: true }));
+    return products.updateRow(bcRow.productId, { active: !bcRow.active });
+  };
 
   const effectiveRows = useCallback((rows) => (enabled ? applyBoraCareToRows(rows, state) : rows), [enabled, state]);
-  const mergeHeard = useCallback((heard) => (enabled ? mergeBoraCareHeard(heard, state) : heard), [enabled, state]);
-  const mergeRecordFields = useCallback((rf) => (
-    enabled && rf ? { ...rf, heard: mergeBoraCareHeard(rf.heard, state) } : rf
-  ), [enabled, state]);
   const signaturePart = useCallback((basePart, rows) => (
     enabled ? { ...(basePart || {}), boraCare: buildBoraCareSubmissionPayload(state, rows) } : basePart
   ), [enabled, state]);
@@ -382,8 +292,7 @@ export function useBoraCareSheetState(service, ctx, products, makeRow = null) {
   const completionField = useCallback((rows) => {
     if (!enabled) return {};
     const boraCare = buildBoraCareSubmissionPayload(state, rows);
-    const areas = state.treatedAreas.length > 0 ? { areasServiced: state.treatedAreas } : {};
-    return { ...(boraCare ? { boraCare } : {}), ...areas };
+    return boraCare ? { boraCare } : {};
   }, [enabled, state]);
 
   const effectiveVoiceFill = (voiceFillEnabled) => voiceFillEnabled === true && !enabled;
@@ -393,127 +302,86 @@ export function useBoraCareSheetState(service, ctx, products, makeRow = null) {
       state={state}
       hints={hints}
       locked={locked}
+      row={bcRow}
       onChange={setState}
-      onConcentrateChange={onConcentrateChange}
+      onMix={onMix}
+      onTile={onTile}
     />
   ) : null);
 
+  // Bora-Care has its own line above, so the list below holds only what else was used.
+  const otherProducts = enabled ? { ...products, rows: products.rows.filter((row) => !isBoraCareProductRow(row)) } : products;
+  const otherPicks = (dosageCtx) => (enabled ? { ...dosageCtx, pickerProducts: (dosageCtx.pickerProducts || []).filter((item) => !isBoraCareProductRow(item)) } : dosageCtx);
+
   return {
+    otherProducts, otherPicks,
     enabled, state, hints,
-    effectiveRows, mergeHeard, mergeRecordFields, signaturePart, writerExtras,
+    effectiveRows, signaturePart, writerExtras,
     completionField, effectiveVoiceFill, renderSection,
   };
 }
 
-function AtticFloorField({ value, hints, locked, onChange }) {
-  const caption = atticHintCaption(hints);
+function AtticFloorField({ state, locked, onChange }) {
+  const filledIn = !state.atticTouched && !!state.atticFloorSqFt;
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <label htmlFor="boracare-attic-sqft" className="tech-visit-section-title" style={{ margin: 0 }}>
-        Attic floor area (sq ft)
-      </label>
+    <div className="tech-home-feet">
+      <label htmlFor="boracare-attic-sqft" className="tech-product-editor-label">{filledIn ? 'Attic floor, sq ft (estimate)' : 'Attic floor, sq ft'}</label>
       <Input
-        id="boracare-attic-sqft"
-        type="number"
-        inputMode="numeric"
-        min="0"
-        step="1"
-        disabled={locked}
-        placeholder="Confirm attic floor sq ft"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="tech-visit-control"
-      />
-      {caption && <div className="tech-visit-hint" style={{ fontSize: 13 }}>{caption}</div>}
-    </div>
-  );
-}
-
-function NoticeLocationField({ value, locked, onChange }) {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <label htmlFor="boracare-notice-location" className="tech-visit-section-title" style={{ margin: 0 }}>
-        Posted notice location (FL F.S. §482.226(5))
-      </label>
-      <div className="tech-visit-chip-row" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-        {BORA_CARE_NOTICE_PRESETS.map((preset) => (
-          <Chip
-            key={preset}
-            label={preset}
-            pressed={value === preset}
-            disabled={locked}
-            onClick={() => onChange(value === preset ? '' : preset)}
-          />
-        ))}
-      </div>
-      <Input
-        id="boracare-notice-location"
-        type="text"
-        maxLength={120}
-        disabled={locked}
-        placeholder="e.g., Attic access hatch"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="tech-visit-control"
+        id="boracare-attic-sqft" className="tech-visit-control" type="number" inputMode="numeric" min="0" step="1"
+        disabled={locked} value={state.atticFloorSqFt} onChange={(e) => onChange({ atticFloorSqFt: e.target.value, atticTouched: true })}
       />
     </div>
   );
 }
 
-export default function BoraCareFastCompleteSection({ state, hints, locked = false, onChange, onConcentrateChange }) {
+function mixDetail(state, row) {
+  if (row && !row.active) return 'Not used';
+  return state.concentrateGal && mixGallonsOf(state) ? `${gallonsText(mixGallonsOf(state))} mixed` : 'How much?';
+}
+
+// Bora-Care's own line: how strong, how many gallons of mix, and the concentrate and water in them.
+function BoraCareLine({ state, row, planned, locked, onMix, onTile }) {
+  const { groupRef, tap } = useAmountTap();
+  const on = row?.active === true;
+  const mix = findDilutionOption(state.dilutionLabel);
+  return (
+    <div ref={groupRef} role="group" aria-label="Bora-Care" className="tech-product-line">
+      <AmountTile
+        row={row || { name: 'Bora-Care' }} detail={mixDetail(state, row)} off={!!row && !on} added={on} disabled={locked}
+        ariaProps={{ 'aria-pressed': on }} onClick={onTile} onAmount={on ? () => { onMix({ gallonsOther: true }); tap(); } : undefined}
+      />
+      {(on || !row) && (
+        <div className="tech-product-line-editor">
+          <p className="tech-visit-muted">Water to Bora-Care · 1 gal covers 400 sq ft</p>
+          <SlideRow role="group" aria-label="Water to Bora-Care">
+            {BORA_CARE_DILUTION_OPTIONS.map((opt) => (
+              <Chip key={opt.value} label={opt.label} pressed={opt.value === mix.value} disabled={locked} onClick={() => onMix({ dilutionLabel: opt.value, dilutionTouched: true })} />
+            ))}
+          </SlideRow>
+          <GallonsPicker quiet row={state} ask="Gallons of mix sprayed" options={MIX_GALLON_CHOICES} most={MOST_MIX_GALLONS} planned={planned} locked={locked} onChange={onMix} />
+          {on && Number(state.concentrateGal) > 0 && <p className="tech-weed-result">{`${fmtGal(state.concentrateGal)} gal Bora-Care + ${fmtGal(state.concentrateGal * mix.waterParts)} gal water`}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function BoraCareFastCompleteSection({ state, hints, row = null, locked = false, onChange, onMix, onTile }) {
   const patch = (next) => onChange((prev) => ({ ...prev, ...next }));
   return (
-    <section className="tech-visit-card" aria-label="Bora-Care treatment details" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div style={{ fontWeight: 700, fontSize: 15 }}>Bora-Care wood treatment</div>
-      <AtticFloorField
-        value={state.atticFloorSqFt}
-        hints={hints}
-        locked={locked}
-        onChange={(val) => patch({ atticFloorSqFt: val, atticTouched: true })}
-      />
-      <ConcentrateField state={state} hints={hints} locked={locked} onConcentrateChange={onConcentrateChange} />
-      <ChipGroup
-        title="Dilution"
-        options={BORA_CARE_DILUTION_OPTIONS}
-        selected={state.dilutionLabel}
-        locked={locked}
-        onSelect={(val) => patch({ dilutionLabel: val, dilutionTouched: true })}
-      />
-      <ChipGroup
-        title="Application method"
-        options={BORA_CARE_METHOD_OPTIONS}
-        selected={state.applicationMethod}
-        locked={locked}
-        onSelect={(val) => patch({ applicationMethod: val })}
-      />
-      <ChipGroup
-        title="Target organism"
-        options={BORA_CARE_TARGET_OPTIONS}
-        selected={state.targetOrganism}
-        locked={locked}
-        onSelect={(val) => patch({ targetOrganism: state.targetOrganism === val ? '' : val })}
-      />
-      <ChipGroup
-        title="Treated wood areas"
-        options={BORA_CARE_TREATED_AREA_OPTIONS}
-        selected={state.treatedAreas}
-        multi
-        locked={locked}
-        onSelect={(val) => patch({ treatedAreas: toggleItem(state.treatedAreas, val) })}
-      />
-      <ChipGroup
-        title="Access / exclusions"
-        options={BORA_CARE_EXCLUSION_OPTIONS}
-        selected={state.exclusions}
-        multi
-        locked={locked}
-        onSelect={(val) => patch({ exclusions: toggleItem(state.exclusions, val) })}
-      />
-      <NoticeLocationField
-        value={state.noticeLocation}
-        locked={locked}
-        onChange={(val) => patch({ noticeLocation: val })}
-      />
+    <section aria-label="Bora-Care treatment details">
+      <AtticFloorField state={state} locked={locked} onChange={patch} />
+      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-pest-lines">
+        <BoraCareLine state={state} row={row} planned={plannedMixGallons(state, hints)} locked={locked} onMix={onMix} onTile={onTile} />
+      </div>
+      <div role="group" aria-labelledby="boracare-notice" className="tech-notice-row">
+        <p id="boracare-notice" className="tech-product-editor-label">Notice posted</p>
+        <SlideRow>
+          {BORA_CARE_NOTICE_PRESETS.map((place) => (
+            <Chip key={place} label={place} pressed={state.noticeLocation === place} disabled={locked} onClick={() => patch({ noticeLocation: state.noticeLocation === place ? '' : place })} />
+          ))}
+        </SlideRow>
+      </div>
     </section>
   );
 }
