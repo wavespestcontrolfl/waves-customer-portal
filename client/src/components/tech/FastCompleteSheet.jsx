@@ -580,18 +580,22 @@ const isMechanicalTrappingVisit = (typedType) => typedType === 'rodent_trapping'
 const isDiagnosticInspectionVisit = (typedType) => typedType === 'rodent_inspection';
 const isNoChemicalTypedVisit = (typedType) => isMechanicalTrappingVisit(typedType) || isDiagnosticInspectionVisit(typedType);
 
+// The house mix of a general pest visit, for this home; a re-service's waits for its gallons.
+function houseMixRows({ blankStart, products, taurusYearly, serviceType, home }) {
+  const baseRows = applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
+    .map(({ product, totalAmount }) => inOneUnit(productRow(product, { serviceType, totalAmount })));
+  const inside = insideSprayRows(products, (product) => productRow(product, { serviceType }));
+  if (blankStart) return [...inside, ...blankRows(baseRows, home.dosageHints?.pestBand)];
+  return [...applyPropertySizedPestRows(baseRows, home), ...inside];
+}
+
 function initialSheetRows({
   houseMix, blankStart, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType,
   propertySizedAutofill, dosageHints, topchoiceYearly, serviceId,
 }) {
   if (isNoChemicalTypedVisit(typedType)) return [];
-  if (houseMix && !isReservicePestCard(cardDefaults)) {
-    const baseRows = applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
-      .map(({ product, totalAmount }) => inOneUnit(productRow(product, { serviceType, totalAmount })));
-    const inside = insideSprayRows(products, (product) => productRow(product, { serviceType }));
-    if (blankStart) return [...inside, ...blankRows(baseRows, dosageHints?.pestBand)];
-    return [...applyPropertySizedPestRows(baseRows, { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints }), ...inside];
-  }
+  const home = { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints };
+  if (houseMix && !isReservicePestCard(cardDefaults)) return houseMixRows({ blankStart, products, taurusYearly, serviceType, home });
   const seeds = shouldApplyProtocolCompletionDefaults(cardDefaults);
   // A cockroach follow-up's card plans no product, but the sheet still offers what it may use.
   if (!seeds && !isRoachCard(cardDefaults)) return [];
@@ -613,7 +617,7 @@ function initialSheetRows({
   }));
   if (isRoachCard(cardDefaults)) {
     return roachRows({
-      rows: seededRows, card: cardDefaults, products, blankStart, home: { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints },
+      rows: seededRows, card: cardDefaults, products, blankStart, home,
       makeRow: (product) => productRow(product, { serviceType, totalAmount: '', visitMethod: DEFAULT_METHOD, added: false, lane: rowLane }),
     });
   }

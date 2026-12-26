@@ -23,14 +23,14 @@ const CROSSCHECK = 'LESCO Crosscheck Plus';
 
 // Each visit has its own id: the feet around a home are kept by visit.
 let visits = 0;
-async function openVisit(key, { feet = 215 } = {}) {
+async function openVisit(key, { feet = 215, pestBand = null } = {}) {
   const { serviceType, serviceKey, typedType, defaults, schema } = ROACH_VISITS[key];
   visits += 1;
   const id = `svc-roach-${visits}`;
   const visit = { id, customerName: 'Pat Jones', customerId: 'cust-1', propertyId: 'prop-1', serviceType, serviceKey, scheduledDate: '2026-12-28', address: { line1: '123 Main St' }, status: 'confirmed' };
   const bodies = [];
   const answers = [
-    ['/pest-recap/context', { ok: true, eligible: false, lane: null, typedType, service: visit, products: ROACH_CATALOG, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: feet } }],
+    ['/pest-recap/context', { ok: true, eligible: false, lane: null, typedType, service: visit, products: ROACH_CATALOG, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: feet, pestBand } }],
     ['/default-products', defaults],
     ['/tech-rating-allowed', { allowed: false }],
     ['/tech-tips', { available: false }],
@@ -138,6 +138,11 @@ describe('the other cockroach visits', () => {
     const sent = await sentProducts(sheet);
     expect(Object.keys(sent).sort()).toEqual(['crosscheck', 'granule']);
     expect(sent.granule).toMatchObject({ totalAmount: 2.3, amountUnit: 'lb' });
+  });
+
+  test('palmetto bugs: a tested sprayer that puts out more mixes Crosscheck weaker', async () => {
+    await openVisit('palmetto', { pestBand: { status: 'tested', galPer1000: 4, crosscheckPerGal: 0.25, lowered: true, note: 'Crosscheck is mixed weaker.' } });
+    shows(CROSSCHECK, '0.25 fl oz per gallon');
   });
 
   test('palmetto bugs at a home with no size on file: the feet are asked', async () => {

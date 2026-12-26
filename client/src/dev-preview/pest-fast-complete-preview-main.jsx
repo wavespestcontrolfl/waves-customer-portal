@@ -131,12 +131,16 @@ async function socialClip({ method, body }) {
   if (method === 'DELETE') clip = null;
   return { clip };
 }
+if (ROACH_VISIT) {
+  Object.assign(EXACT_PREVIEW_ROUTES, {
+    [`/admin/dispatch/${PEST_ID}/default-products`]: ROACH_VISIT.defaults,
+    [`/admin/dispatch/${PEST_ID}/pest-recap/context`]: { ok: true, eligible: false, reportFlow: true, typedType: ROACH_VISIT.typedType, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: ROACH_CATALOG, contact: {} },
+  });
+}
 async function request(path, options = {}) {
   const bare = path.split('?')[0];
   if (EXACT_PREVIEW_ROUTES[bare]) return EXACT_PREVIEW_ROUTES[bare];
   if (bare.endsWith('/lawn-fast/context')) return lawnContext();
-  if (ROACH_VISIT && bare.endsWith('/default-products')) return ROACH_VISIT.defaults;
-  if (ROACH_VISIT && bare.endsWith('/pest-recap/context')) return { ok: true, eligible: false, reportFlow: true, typedType: ROACH_VISIT.typedType, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: ROACH_CATALOG, contact: {} };
   if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, reportFlow: true, taurusYearly: TAURUS_YEARLY, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: CATALOG, contact: { phone: '+19415550100', email: 'jordan.sample@example.com' }, oneTap: true, stockAdvisory: true, wrapUp: true, followupBooking: true };
   if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
   if (bare.endsWith('/tech-tips')) return { available: true, groups: [{ tips: [{ id: 'light_warm_bulbs', label: 'Warm porch bulbs', copy: 'A warm 2700K bulb draws far fewer insects to the door.' }, { id: 'mulch_back', label: 'Pull mulch back', copy: 'Keep mulch a few inches off the slab.' }] }], more: [] };
