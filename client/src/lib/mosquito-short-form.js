@@ -18,6 +18,8 @@ export const isMosquitoShortFormProfile = (profile) => shortForm.serviceKeys.inc
 
 // ── the products ────────────────────────────────────────────────────────────
 const round1 = (value) => Math.round(value * 10) / 10;
+// Ounces keep hundredths: 0.75 fl oz a gallon must never read 0.8.
+const round2 = (value) => Math.round(value * 100) / 100;
 const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
 /**
@@ -40,7 +42,7 @@ export const tankGallons = (yardSqft, mix) => (Number(yardSqft) > 0 && mosquitoM
 
 /** What the record gets for one row, or null while its amount is missing. */
 export function rowAmount(row, { gallons, dunks }) {
-  if (row.kind === 'tank') return Number(gallons) > 0 ? { totalAmount: Math.max(0.1, round1(Number(gallons) * row.ozPerGal)), amountUnit: 'fl_oz' } : null;
+  if (row.kind === 'tank') return Number(gallons) > 0 ? { totalAmount: Math.max(0.01, round2(Number(gallons) * row.ozPerGal)), amountUnit: 'fl_oz' } : null;
   if (row.kind === 'dunk') return Number(dunks) > 0 ? { totalAmount: Number(dunks), amountUnit: 'each' } : null;
   return hasAmount(row) ? submittedAmount(row.totalAmount, row.amountUnit) : null;
 }
