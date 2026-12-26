@@ -3,6 +3,7 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import LawnAssessmentCompletionBlock from "./LawnAssessmentCompletionBlock";
+import { AUTO_COMPARE_DELAY_MS } from "./useAutoLawnComparison";
 
 vi.mock("../../lib/photo-exif", () => ({ extractPhotoExif: vi.fn(async () => null) }));
 vi.mock("../../utils/admin-fetch", () => ({ adminFetch: vi.fn(async () => ({ ok: true })) }));
@@ -11,6 +12,7 @@ const ORIGINAL_FILE_READER = globalThis.FileReader;
 const ORIGINAL_IMAGE = globalThis.Image;
 
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   localStorage.clear();
   globalThis.FileReader = class {
     readAsDataURL() {
@@ -38,9 +40,11 @@ afterEach(() => {
 });
 
 const SERVICE = { id: "svc-auto-1", customerId: "cust-1" };
+// Past the settle window the background read waits for.
+const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(AUTO_COMPARE_DELAY_MS + 50); });
 
 describe("LawnAssessmentCompletionBlock automatic comparison", () => {
-  it("runs background preSpray comparison on Compare now, renders light-matched comparison tag, and avoids duplicate /assess on Confirm", async () => {
+  it("reads the photos in the background once they settle, says nothing about it, and Confirm reuses that read", async () => {
     let resolveAssess;
     const assessCalls = [];
     const confirmCalls = [];
@@ -78,9 +82,10 @@ describe("LawnAssessmentCompletionBlock automatic comparison", () => {
     });
     await screen.findByLabelText("Slot for photo 2");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Compare now" }));
+    await settle();
     expect(assessCalls).toHaveLength(1);
     expect(assessCalls[0].preSpray).toBe(true);
+    expect(document.body.textContent).not.toMatch(/Comparing|Compare now|comparison/i);
 
     // Tech taps Confirm while background AI comparison is still in flight — reuses in-flight promise (no 2nd /assess).
     act(() => ref.current.confirm());
@@ -115,10 +120,10 @@ describe("LawnAssessmentCompletionBlock automatic comparison", () => {
     expect(confirmCalls).toHaveLength(1);
     expect(confirmCalls[0].assessmentId).toBe("la-ai-1");
     expect(confirmCalls[0]).not.toHaveProperty("adjustedScores");
-    expect(screen.getByTestId("lawn-prespray-comparison-tag").textContent).toBe("Compared vs Nov 12 · light-matched");
+    expect(document.body.textContent).not.toMatch(/Compared|AI brief|gemini/);
   });
 
-  it("transitions to failed with Retry AI when /assess returns success: false and serializes superseded comparisons", async () => {
+  it("a newer photo set waits for the read before it, and a read that fails says nothing (Confirm reads the photos itself)", async () => {
     let resolveFirst;
     const assessCalls = [];
     const request = vi.fn((path, opts) => {
@@ -143,22 +148,20 @@ describe("LawnAssessmentCompletionBlock automatic comparison", () => {
       },
     });
     await screen.findByLabelText("Slot for photo 2");
-    fireEvent.click(await screen.findByRole("button", { name: "Compare now" }));
+    await settle();
     expect(assessCalls).toHaveLength(1);
 
-    // Add a 3rd photo while the 1st comparison is in flight and trigger Compare now:
+    // Add a 3rd photo while the 1st comparison is in flight and let the photos settle:
     // the 2nd /assess MUST wait until the 1st finishes (serialized, never racing).
     fireEvent.change(input, { target: { files: [new File(["t"], "trouble.jpg", { type: "image/jpeg" })] } });
     await screen.findByLabelText("Slot for photo 3");
-    fireEvent.click(await screen.findByRole("button", { name: "Compare now" }));
+    await settle();
     expect(assessCalls).toHaveLength(1);
 
     resolveFirst({ success: true, assessment: { id: "la-old" } });
     await waitFor(() => expect(assessCalls).toHaveLength(2));
     expect(assessCalls[1].photos).toHaveLength(3);
 
-    // 2nd /assess returned success: false -> status transitions to failed with Retry AI button.
-    await screen.findByRole("button", { name: "Retry AI" });
-    expect(screen.getByTestId("lawn-auto-compare-status").textContent).toContain("unavailable");
+    expect(document.body.textContent).not.toMatch(/Retry AI|unavailable/);
   });
 });

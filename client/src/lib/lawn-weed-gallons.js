@@ -1,6 +1,6 @@
 // client/src/lib/lawn-weed-gallons.js
 //
-// Weed spots are measured in gallons sprayed (owner 2026-12-21): the technician picks the gallons and the sheet works out what each
+// Weed spots (owner 2026-12-21) and every other spot spray (owner 2026-12-26) are measured in gallons sprayed: the technician picks the gallons and the sheet works out what each
 // product of the mix came to. ounces = gallons / carrier x rate per 1,000 sq ft, both from the month's staged program rows (sent on the
 // plan item); the surfactant is a share of the tank. No area is ever worked out from the gallons. Shared by the lawn Complete sheet and
 // the lawn re-service sheet.
@@ -35,12 +35,11 @@ export const weedSpotAsk = (row, amountAsk) => (gallonsOf(row) ? amountAsk : 'Pi
 /** The mix a set of products makes: the rows added together carry it (`weedGroup`) and share one card. */
 export const mixKeyOf = (items) => items.map((item) => String(item.productId).toLowerCase()).sort().join('|');
 
-/** The rows with one more product of a mix: it takes the gallons of the mix already on its card, and the card takes the new place. */
+/** The rows with one more product of a mix: it takes the gallons of the mix already on its card. */
 export function joinMix(rows, added) {
   const mate = added.weedGroup && rows.find((row) => row.weedGroup === added.weedGroup);
   if (!mate) return [...rows, added];
-  const pickedPlaces = [...new Set([...(mate.pickedPlaces || []), ...(added.pickedPlaces || [])])];
-  const shared = { sprayedGallons: mate.sprayedGallons, gallonsOther: mate.gallonsOther, ...(pickedPlaces.length ? { pickedPlaces } : {}) };
+  const shared = { sprayedGallons: mate.sprayedGallons, gallonsOther: mate.gallonsOther };
   return [...rows, added].map((row) => (row.weedGroup === added.weedGroup ? { ...row, ...shared } : row));
 }
 
@@ -58,23 +57,29 @@ function lawnGallons(mix, lawnSqft) {
   return gallons > 0 && gallons <= MAX_GALLONS ? gallons : null;
 }
 
-/** Each mix nobody has set gallons for, at the gallons the whole lawn takes (owner 2026-12-26). What the technician picks or types stands. */
+/** Each mix, and each other spot spray the technician added, nobody has set gallons for, at the gallons the whole lawn takes (owner 2026-12-26). What the technician picks or types stands. */
 export function withLawnGallons(rows, lawnSqft) {
-  const unset = (row) => row.weedGroup && !row.gallonsOther && !gallonsOf(row);
+  const byGallons = (row) => row.weedGroup || (row.added && !row.amountEntered && isGallonSpot(row));
+  const unset = (row) => byGallons(row) && !row.gallonsOther && !gallonsOf(row);
   return rows.map((row) => {
-    const gallons = unset(row) ? lawnGallons(rows.filter((other) => other.weedGroup === row.weedGroup), lawnSqft) : null;
+    const gallons = unset(row) ? lawnGallons(row.weedGroup ? rows.filter((other) => other.weedGroup === row.weedGroup) : [row], lawnSqft) : null;
     return gallons ? { ...row, sprayedGallons: gallons } : row;
   });
 }
 
-function perGallon(row) {
+/** What goes in each gallon, `{ amount, unit, rate }`, or null when it is not known. `gallonRate` is a product's own outside the weed mix. */
+export function perGallonOf(row) {
   const surfactant = surfactantSpotPlan(row);
   if (surfactant) return { amount: surfactant.flOzPerGal, unit: 'fl_oz', rate: { rate: surfactant.flOzPerGal, unit: 'fl_oz/gal' } };
+  if (row.gallonRate !== undefined) return row.gallonRate;
   const unit = measureUnit(row.plannedRateUnit, row.dimension);
   const known = unit && row.plannedRatePer1000 > 0 && row.plannedCarrierGalPer1000 > 0;
   // No rate per 1,000 sq ft goes on the record: with no area measured, it would be a guess.
   return known ? { amount: row.plannedRatePer1000 / row.plannedCarrierGalPer1000, unit, rate: null } : null;
 }
+
+/** A spot spray outside the weed mix that is entered in gallons. */
+export const isGallonSpot = (row) => !!row.spotRule && !row.weedGroup && !!perGallonOf(row);
 
 /**
  * What the gallons come to for one product: `{ amount, unit, rate }`, or null (no gallons, or no program rate on file: the technician
@@ -82,7 +87,7 @@ function perGallon(row) {
  */
 export function gallonsDose(row) {
   const gallons = gallonsOf(row);
-  const each = gallons && perGallon(row);
+  const each = gallons && perGallonOf(row);
   if (!each) return null;
   const shown = row.unitPicked ? row.amountUnit : { weight: 'g', liquid: 'fl_oz' }[row.dimension];
   const amount = Math.round(convertAmount(each.amount * gallons, each.unit, shown, row.dimension) * 1000) / 1000;

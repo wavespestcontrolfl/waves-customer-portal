@@ -246,8 +246,9 @@ async function decideMix({ base, lead, members, replacement, all, capped, svc, r
 // The mixes a sheet that records what was already sprayed offers for one decision: the decision's own, and the lead's whenever the
 // decision does not offer it (at a limit, or the limits unread), with the reason as its note.
 function reserviceMixes(mix) {
+  // What the sheet left out of the first mix (a surfactant in the heat) is not said: the program settles it (owner 2026-12-26).
+  if (mix.mode === 'lead') return [{ ids: mix.productIds, note: null }];
   const own = mix.productIds.length ? [{ ids: mix.productIds, note: mix.note }] : [];
-  if (mix.mode === 'lead') return own;
   const ids = mix.groupProductIds.filter((id) => id !== mix.replacementProductId);
   const note = mix.mode === 'unavailable' ? 'The weed-spray limits could not be checked.' : mix.limitMessages?.[ids[0]] || mix.note;
   return [...own, { ids, note }];
@@ -255,7 +256,7 @@ function reserviceMixes(mix) {
 
 /**
  * The month's weed mix for the lawn re-service sheet, which has no plan: the visit month's staged v13 rows for the lawn's grass, through
- * the same decision as the Complete sheet. `{ mixes: [{ items, note }] }` (`items` shaped like the plan's add-ons: rate, unit, carrier): the
+ * the same decision as the Complete sheet. `{ mixes: [{ items, note }], sprays }` (`items` shaped like the plan's add-ons: rate, unit, carrier): the
  * mix to use, and the first mix too when its replacement is due (it can still go on a side that is not at the limit). A limit is the mix's
  * note, never a missing mix (this records what was sprayed). Null: a gate off, a grass not on file or with no program, no staged rows, or a failed read (the sheet then keeps its product boxes).
  */
@@ -275,11 +276,14 @@ async function reserviceWeedMix(svc, knex) {
     const addOns = (structured?.products || []).filter((row) => row.productId && row.applicationMode === 'spot')
       .map((row) => ({ product: { id: row.productId, name: row.productName }, gates: row.gates }));
     const mix = await buildWeedMix({ addOns, svc, structured, knex });
-    if (!mix) return null;
+    // The month's other spot sprays, each with its rate and water: the sheet enters them in gallons (owner 2026-12-26).
+    const inMix = new Set(mix ? mix.groupProductIds : []);
     const { programRateFor } = require('./lawn-fast-complete');
     const itemsOf = (ids) => ids.map((id) => addOns.find((item) => idOf(item) === id))
       .map((item) => ({ productId: item.product.id, name: item.product.name, ...programRateFor(item, rows) }));
-    return { mixes: reserviceMixes(mix).map(({ ids, note }) => ({ items: itemsOf(ids), note })) };
+    const sprays = itemsOf([...new Set(addOns.map(idOf))].filter((id) => !inMix.has(id))).filter((item) => item.ratePer1000 && item.carrierGalPer1000);
+    if (!mix && !sprays.length) return null;
+    return { mixes: mix ? reserviceMixes(mix).map(({ ids, note }) => ({ items: itemsOf(ids), note })) : [], sprays };
   } catch (err) {
     logger.warn(`[lawn-weed-mix] re-service weed mix unavailable for ${svc.id}: ${err?.code || err?.name || 'Error'}`);
     return null;

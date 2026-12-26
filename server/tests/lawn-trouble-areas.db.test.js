@@ -198,13 +198,13 @@ describeDb('places and trouble areas through PostgreSQL', () => {
       expect(await auditAt(svc, catalog[CELSIUS].id, 'left_side')).toEqual([]);
     });
 
-    test('preflightPlaces accepts areaPlaces, and still the single areaPlace; a bad id or an empty list is refused', async () => {
+    test('preflightPlaces accepts areaPlaces, and still the single areaPlace; a bad id is refused, an empty list is fine', async () => {
       const svc = await svcOf();
       const row = (extra) => ({ productId: catalog[CELSIUS].id, name: CELSIUS, applicationMethod: 'spot_treatment', ...extra });
       expect(await areas.preflightPlaces({ knex, svc, products: [row({ areaPlaces: ['front', 'back'] })] })).toBeNull();
       expect(await areas.preflightPlaces({ knex, svc, products: [row({ areaPlace: 'back' })] })).toBeNull();
       expect(await areas.preflightPlaces({ knex, svc, products: [row({ areaPlaces: ['front', 'roof'] })] })).toMatchObject({ status: 400, payload: { code: 'lawn_place_invalid' } });
-      expect(await areas.preflightPlaces({ knex, svc, products: [row({ areaPlaces: [] })] })).toMatchObject({ status: 400, payload: { code: 'lawn_place_required' } });
+      expect(await areas.preflightPlaces({ knex, svc, products: [row({ areaPlaces: [] })] })).toBeNull();
     });
 
     test('recordFromCompletion keeps one area per picked place, once, however many times the rows repeat', async () => {
@@ -309,26 +309,19 @@ describeDb('places and trouble areas through PostgreSQL', () => {
     };
     const auditAt = (svc, productId, place) => limits.auditHardCountLimits(svc.customer_id, productId, svc.scheduled_date, knex, { propertyId: svc.property_id, place, excludeScheduledServiceId: svc.id });
 
-    test('cappedByPlace (the sheet) shows the front closed and the back open, the same as checkLimits', async () => {
+    test('limitWarnings (the sheet) reads the whole lawn once: two applications at one side warn, none on file says nothing', async () => {
+      const svc = await svcOf();
+      const read = () => areas.limitWarnings({ knex, svc, products: [{ id: catalog[CELSIUS].id, name: CELSIUS }], rows: new Map() });
+      expect(await read()).toEqual({});
       await applied(CELSIUS, { place: 'front' });
       await applied(CELSIUS, { place: 'front', daysAgo: 20 });
-      const svc = await svcOf();
-      const result = await areas.cappedByPlace({ knex, svc, products: [{ id: catalog[CELSIUS].id, name: CELSIUS }], rows: new Map() });
-      const blocked = areas.blockedMap(result);
-      expect(Object.keys(blocked[catalog[CELSIUS].id])).toEqual(['front']);
-      expect(blocked[catalog[CELSIUS].id].front).toMatch(/LIMIT REACHED/);
-    });
-
-    test('with nothing capped lawn-wide, every place reads the lawn-wide answer and no place read is repeated', async () => {
-      const svc = await svcOf();
       const spy = jest.spyOn(limits, 'checkLimits');
-      const result = await areas.cappedByPlace({ knex, svc, products: [{ id: catalog[CELSIUS].id, name: CELSIUS }], rows: new Map() });
+      expect((await read())[catalog[CELSIUS].id]).toMatch(/LIMIT REACHED/);
       expect(spy).toHaveBeenCalledTimes(1);
-      expect(areas.blockedMap(result)).toEqual({});
       spy.mockRestore();
     });
 
-    test('preflightPlaces never refuses a spot row for a yearly limit (the closeout audit flags the closed place instead), and still asks for a place', async () => {
+    test('preflightPlaces never refuses a spot row for a yearly limit (the closeout audit flags the closed place instead), and asks for no place', async () => {
       await applied(CELSIUS, { place: 'front' });
       await applied(CELSIUS, { place: 'front', daysAgo: 20 });
       const svc = await svcOf();
@@ -340,7 +333,7 @@ describeDb('places and trouble areas through PostgreSQL', () => {
       expect(await proposalBlock(svc, row({ areaPlace: 'back' }))).toBeNull();
       expect((await auditAt(svc, catalog[CELSIUS].id, 'front')).map((v) => v.type)).toContain('annual_max_apps');
       expect(await auditAt(svc, catalog[CELSIUS].id, 'back')).toEqual([]);
-      expect(await areas.preflightPlaces({ knex, svc, products: [row({})] })).toMatchObject({ status: 400, payload: { code: 'lawn_place_required' } });
+      expect(await areas.preflightPlaces({ knex, svc, products: [row({})] })).toBeNull();
       expect(await areas.preflightPlaces({ knex, svc, products: [row({ areaPlace: 'roof' })] })).toMatchObject({ status: 400, payload: { code: 'lawn_place_invalid' } });
       // A whole-lawn row is not judged by place.
       expect(await areas.preflightPlaces({ knex, svc, products: [row({ applicationMethod: 'broadcast_spray' })] })).toBeNull();
@@ -447,15 +440,9 @@ describeDb('places and trouble areas through PostgreSQL', () => {
       const checked = await check('Shared AI fixture', { place: 'front' });
       expect(checked.blocks.some((b) => b.matchType === 'active_ingredient')).toBe(true);
       const svc = await svcOf();
-      // The lawn-wide block stays what checkLimits says, but it closes NO place on the sheet: the context map, the typed map, the plan reader's
-      // per-place read and the guide's per-place answer all keep only what /complete would refuse.
-      const sheet = await areas.cappedByPlace({ knex, svc, products: [{ id: ai.id, name: 'Shared AI fixture' }], rows: new Map() });
-      expect(sheet.wide.get(ai.id).some((b) => b.matchType === 'active_ingredient')).toBe(true);
-      expect(areas.blockedMap(sheet)).toEqual({});
-      expect(areas.blockedTypeMap(sheet)).toEqual({});
-      for (const place of areas.PLACE_IDS) expect(sheet.byPlace[place].has(ai.id)).toBe(false);
+      // The block stays what checkLimits says, but the sheet's words keep only the product's own limits.
       const block = await areas.buildContextBlock({ knex, svc, seed: { products: [{ id: ai.id, name: 'Shared AI fixture' }], rows: new Map() }, readFailures: new Set() });
-      expect(block.troubleAreas.blocked).toEqual({});
+      expect(block.troubleAreas.limitWarned).toEqual({});
       expect(await areas.preflightPlaces({ knex, svc, products: [{ productId: ai.id, name: 'Shared AI fixture', applicationMethod: 'spot_treatment', areaPlace: 'front', rate: 0.5, rateUnit: 'oz' }] })).toBeNull();
     });
 
@@ -507,13 +494,12 @@ describeDb('places and trouble areas through PostgreSQL', () => {
       const svcRow = async () => svcOf();
       const row = (extra) => ({ productId: catalog[CELSIUS].id, name: CELSIUS, ...extra });
 
-      test('no method on a herbicide (the lawn default is spot), and the `method` alias: a place is required; an explicit non-spot method on it, or a non-herbicide, is not a spot row', async () => {
+      test('no method on a herbicide (the lawn default is spot), and the `method` alias: a place it names is checked; an explicit non-spot method on it, or a non-herbicide, is not a spot row', async () => {
         const svc = await svcRow();
         const go = (rows) => areas.preflightPlaces({ knex, svc, products: rows });
-        expect(await go([row({})])).toMatchObject({ status: 400, payload: { code: 'lawn_place_required' } });
-        expect(await go([row({ method: 'Spot treatment' })])).toMatchObject({ status: 400, payload: { code: 'lawn_place_required' } });
+        expect(await go([row({ method: 'Spot treatment', areaPlace: 'roof' })])).toMatchObject({ status: 400, payload: { code: 'lawn_place_invalid' } });
         expect(await go([row({ areaPlace: 'roof' })])).toMatchObject({ status: 400, payload: { code: 'lawn_place_invalid' } });
-        expect(await go([row({ applicationMethod: 'broadcast_spray' }), row({ method: 'Granular broadcast' })])).toBeNull();
+        expect(await go([row({ applicationMethod: 'broadcast_spray', areaPlace: 'roof' }), row({ method: 'Granular broadcast', areaPlace: 'roof' })])).toBeNull();
         // A fungicide with no method defaults to a broadcast on the lawn line: no place asked.
         expect(await go([{ productId: catalog['Plain Spot Fungicide'].id, name: 'Plain Spot Fungicide' }])).toBeNull();
       });
@@ -693,9 +679,9 @@ describeDb('places and trouble areas through PostgreSQL', () => {
       const svc = await world.visit(0);
       const failures = new Set();
       const { troubleAreas } = await areas.buildContextBlock({ knex, svc, products: [{ id: catalog[CELSIUS].id, name: CELSIUS }], rows: new Map(), readFailures: failures });
-      expect(troubleAreas.places.map((p) => p.label)).toEqual(['Front', 'Back', 'Left side', 'Right side']);
+      expect(troubleAreas.places).toEqual([]);
       expect(troubleAreas.known).toEqual([expect.objectContaining({ place: 'back', placeLabel: 'Back', type: 'fungus', typeLabel: 'Fungus', lastTreatedOn: dayAgo(6) })]);
-      expect(Object.keys(troubleAreas.blocked[catalog[CELSIUS].id])).toEqual(['front']);
+      expect(troubleAreas.limitWarned[catalog[CELSIUS].id]).toMatch(/LIMIT REACHED/);
       expect([...failures]).toEqual([]);
       gates(false);
       expect(await areas.buildContextBlock({ knex, svc, products: [], rows: new Map(), readFailures: failures })).toEqual({});

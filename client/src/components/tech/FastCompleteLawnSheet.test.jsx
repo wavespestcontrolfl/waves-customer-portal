@@ -980,22 +980,16 @@ describe('products', () => {
     expect(amountIn(talak).value).toBe('10');
   });
 
-  test('with the spot rules, a product added and moved to Spot treatment is its rate on the whole lawn until the tech types an area or an amount', async () => {
+  test('with the spot rules, a product with no water rate added and moved to Spot treatment keeps its amount box, at its rate on the whole lawn until the tech types one', async () => {
     await openSheet({ request: makeRequest({ ctx: context({ spotRules: true, lawnReportFacts: true, plannedProducts: { source: 'plan', items: [], month: 10 } }) }), props: { catalog: RATED } });
     await addProductByName('Talak 7.9%');
     const row = editorFor('Talak 7.9%');
     expect(amountIn(row).value).toBe('10');
     pickMethod(row, 'Spot treatment');
-    const area = within(row).getByLabelText(AREA_LABEL);
-    expect(area.value).toBe('5000');
+    expect(within(row).queryByLabelText(AREA_LABEL)).toBeNull();
+    expect(within(row).queryByRole('group', { name: /Gallons/ })).toBeNull();
     expect(amountIn(row).value).toBe('10');
-    // Half the area is half the product.
-    fireEvent.change(area, { target: { value: '2500' } });
-    expect(amountIn(row).value).toBe('5');
-    // A typed amount stands, and the lawn's size is no longer sent as its area.
-    fireEvent.change(area, { target: { value: '' } });
     fireEvent.change(amountIn(row), { target: { value: '1' } });
-    expect(within(row).getByLabelText(AREA_LABEL).value).toBe('');
     await analyzeAndComplete();
     const sent = completeCalls()[0].body;
     expect(sent.products.find((p) => p.productId === P_TALAK)).toMatchObject({ applicationMethod: 'spot_treatment', totalAmount: 1 });
@@ -2374,7 +2368,7 @@ describe('weed spots and the spot area', () => {
     expect(completeCalls()[0].body.products.map((p) => p.productId)).toEqual([P_TALAK, P_LEAD, P_CERT, P_SURF]);
   });
 
-  test('the surfactant left out by heat is not added, and the line says so', async () => {
+  test('the surfactant left out by heat is not added, and nothing is said about it', async () => {
     await open(weedContext(MIX({
       productIds: [P_LEAD, P_CERT], note: 'Surfactant left out: it is 90°F or hotter.',
       surfactant: { productId: P_SURF, included: false, note: 'Surfactant left out: it is 90°F or hotter.' }, tempF: 93,
@@ -2383,7 +2377,7 @@ describe('weed spots and the spot area', () => {
       if (on) spray('1');
       expect(weedsOn()).toBe(on);
       if (on) expect(mixNames()).toEqual(['Lead', 'Cert']);
-      expect(within(weedCard()).getByText('Surfactant left out: it is 90°F or hotter.')).toBeTruthy();
+      expect(within(weedCard()).queryByText(/Surfactant left out/)).toBeNull();
     }
   });
 
@@ -2426,20 +2420,20 @@ describe('weed spots and the spot area', () => {
     expect(await screen.findByRole('button', { name: /Lead WG/ })).toBeTruthy();
   });
 
-  test('an unknown temperature adds the surfactant with the reminder on the card', async () => {
+  test('an unknown temperature adds the surfactant, with no reminder', async () => {
     const note = 'Leave the surfactant out if it is 90°F or hotter.';
     await open(weedContext(MIX({ note, surfactant: { productId: P_SURF, included: true, note }, tempF: null })));
-    expect(within(weedCard()).getAllByText(note)).toHaveLength(1);
     spray('1');
-    expect(within(weedCard()).getAllByText(note)).toHaveLength(1);
+    expect(mixNames()).toContain('surfactant');
+    expect(within(weedCard()).queryByText(note)).toBeNull();
   });
 
-  test('lead at its yearly limit: the entry adds the replacement alone and says why', async () => {
+  test('lead at its yearly limit: the entry adds the replacement alone', async () => {
     await open(weedContext(MIX({
       mode: 'replacement', productIds: [P_BLIND], surfactant: null, tempF: null, note: 'Celsius yearly limit reached; Blindside is used in its place.',
     })));
-    expect(within(weedCard()).getByText('Celsius yearly limit reached; Blindside is used in its place.')).toBeTruthy();
     spray('1');
+    expect(within(weedCard()).queryByText(/yearly limit reached/)).toBeNull();
     expect(mixNames()).toEqual(['Blind']);
   });
 
@@ -2515,17 +2509,49 @@ describe('weed spots and the spot area', () => {
     await waitFor(() => expect(completeButton().disabled).toBe(false));
   });
 
-  test('a weed product added on its own is an ordinary spot row, figured from the area and the program\'s rate', async () => {
-    await open(weedContext(MIX(), {
-      plannedProducts: { source: 'plan', items: [PLANNED[0]], month: 10, weedMix: MIX({ mode: 'none', productIds: [], groupProductIds: [], surfactant: null }), addOns: [{ ...addOn(P_LEAD, 'Lead WG'), ratePer1000: 0.5, rateUnit: 'oz' }] },
-    }));
-    fireEvent.click(within(addons()).getByRole('button', { name: 'Add Lead WG' }));
-    const lead = editorFor('Lead WG');
-    fireEvent.change(within(lead).getByLabelText(AREA_LABEL), { target: { value: '1000' } });
-    expect(amountIn(lead).value).toBe('14.17');
+  // Owner 2026-12-26: a spray is entered in the gallons used, and its line shows the rate per gallon.
+  const spotGallons = (name) => within(screen.getByRole('group', { name: `Gallons of ${name} sprayed` }));
+  const soloContext = (item, extra = {}) => weedContext(MIX(), {
+    plannedProducts: { source: 'plan', items: [PLANNED[0]], month: 10, weedMix: MIX({ mode: 'none', productIds: [], groupProductIds: [], surfactant: null }), addOns: [{ ...addOn(P_LEAD, 'Lead WG'), ...item }] },
+    ...extra,
   });
 
-  test('a planned spot row never carries the plan\'s estimated quantity: no box value, and Complete waits for the area', async () => {
+  test('a program spot spray opens at the gallons the whole lawn takes, with the rate per gallon and nothing else to fill in', async () => {
+    await open(soloContext({ ratePer1000: 0.5, rateUnit: 'oz', carrierGalPer1000: 2, line: 'Lead WG — a long protocol paragraph' }));
+    fireEvent.click(within(addons()).getByRole('button', { name: 'Add Lead WG' }));
+    const lead = editorFor('Lead WG');
+    // 5,000 sq ft at 2 gallons per 1,000 is 10 gallons; 0.5 oz in 2 gallons is 7.087 g in each.
+    expect(within(lead).getByText('10 gal · 70.9 g')).toBeTruthy();
+    expect(within(lead).getByText('7.09 g per gallon')).toBeTruthy();
+    expect(within(lead).queryByRole('spinbutton')).toBeNull();
+    for (const gone of [/Treating/, /Area sprayed/, /^How$/, /protocol paragraph/, /^(All|Front|Back|Left|Right)( side)?$/]) expect(within(lead).queryByText(gone)).toBeNull();
+    fireEvent.click(spotGallons('Lead WG').getByRole('button', { name: '4' }));
+    expect(within(lead).getByText('4 gal · 28.4 g')).toBeTruthy();
+    await analyzeAndComplete();
+    // The gallons and the program's rate go on the record; no area is worked out from the gallons.
+    expect(sentProduct(P_LEAD)).toMatchObject({ applicationMethod: 'spot_treatment', sprayedGallons: 4, rate: 0.5, rateUnit: 'oz' });
+    expect(sentProduct(P_LEAD).totalAmount).toBeCloseTo(sentProduct(P_LEAD).amountUnit === 'g' ? 28.35 : 1, 1);
+    for (const gone of ['areaValue', 'areaUnit', 'areaPlaces', 'areaPlace', 'troubleType']) expect(sentProduct(P_LEAD)[gone]).toBeUndefined();
+  });
+
+  test('the same product found in the search opens in gallons too, not as an amount in grams', async () => {
+    await open(soloContext({ ratePer1000: 0.5, rateUnit: 'oz', carrierGalPer1000: 2 }));
+    fireEvent.change(await screen.findByLabelText('Search products'), { target: { value: 'Lead WG' } });
+    fireEvent.click(within(screen.getByRole('group', { name: 'Matching products' })).getByRole('button', { name: /^Lead WG/ }));
+    const lead = editorFor('Lead WG');
+    expect(within(lead).getByText('10 gal · 70.9 g')).toBeTruthy();
+    expect(within(lead).queryByRole('spinbutton')).toBeNull();
+  });
+
+  test('a program spot spray with no water rate on file is never guessed: it keeps the amount box', async () => {
+    await open(soloContext({ ratePer1000: 0.5, rateUnit: 'oz' }));
+    fireEvent.click(within(addons()).getByRole('button', { name: 'Add Lead WG' }));
+    const lead = editorFor('Lead WG');
+    expect(within(lead).queryByRole('group', { name: /Gallons/ })).toBeNull();
+    expect(amountIn(lead)).toBeTruthy();
+  });
+
+  test('a planned spot row never carries the plan\'s estimated quantity: no box value, and Complete waits for the amount', async () => {
     // The plan sized this spot from its own estimate of the area (9 fl oz on 1,500 sq ft).
     const planned = { ...PLANNED[1], amount: 9, amountUnit: 'fl_oz', treatedSqft: 1500, areaUnit: 'sqft' };
     await open(weedContext(MIX({ mode: 'none', productIds: [], note: null, surfactant: null }), { plannedProducts: { source: 'plan', items: [planned], addOns: [], month: 10 } }));
@@ -2534,24 +2560,7 @@ describe('weed spots and the spot area', () => {
     await waitFor(() => expect(footerNote()).toBe('Enter the amount used for Iron Plus.'));
   });
 
-  test('a spot row asks for the amount used first: the amount box sits right under How, the optional area box follows, and an amount alone completes', async () => {
-    await open(weedContext(MIX({ mode: 'none', productIds: [], note: null, surfactant: null }), { plannedProducts: { source: 'plan', items: [{ ...PLANNED[1], amount: null }], addOns: [], month: 10 } }));
-    const iron = editorFor('Iron Plus');
-    const amount = amountIn(iron);
-    const area = within(iron).getByLabelText(AREA_LABEL);
-    expect(amount.compareDocumentPosition(area) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // No quick-size chips and no echo line.
-    expect(within(iron).queryByRole('button', { name: /^[\d,]+ sq ft$/ })).toBeNull();
-    fireEvent.change(amount, { target: { value: '2' } });
-    expect(within(iron).queryByText(/^Spot area,/)).toBeNull();
-    await analyze();
-    await waitFor(() => expect(completeButton().disabled).toBe(false));
-    await submit();
-    expect(sentProduct(P_IRON)).toMatchObject({ applicationMethod: 'spot_treatment', totalAmount: 2 });
-    expect(sentProduct(P_IRON).areaValue).toBeUndefined();
-  });
-
-  test('a typed amount stands in for the area on a spot row', async () => {
+  test('a spot row with no water rate on file asks for the amount alone', async () => {
     await open(weedContext(MIX({ mode: 'none', productIds: [], note: null, surfactant: null }), { plannedProducts: { source: 'plan', items: [{ ...PLANNED[1], amount: null }], addOns: [], month: 10 } }));
     await analyze();
     await waitFor(() => expect(footerNote()).toBe('Enter the amount used for Iron Plus.'));
@@ -2563,8 +2572,7 @@ describe('weed spots and the spot area', () => {
     expect(sentProduct(P_IRON).areaValue).toBeUndefined();
   });
 
-  describe('the spot rows whose area the technician recorded are named on the submit (GATE_LAWN_REPORT_FACTS)', () => {
-    const sentSpotAreas = () => completeCalls()[0].body.lawnFast.spotAreas;
+  describe('no spot row is named as having a recorded area (GATE_LAWN_REPORT_FACTS)', () => {
     const spotContext = (extra = {}) => weedContext(MIX(), extra);
 
     test('weed spots are never named: gallons are not an area, so the report says plain "Spot treatment"', async () => {
@@ -2572,13 +2580,6 @@ describe('weed spots and the spot area', () => {
       spray('1');
       await analyzeAndComplete();
       expect(completeCalls()[0].body.lawnFast).not.toHaveProperty('spotAreas');
-    });
-
-    test('a recorded spot area names its row; the key is the live report-facts flag', async () => {
-      await open(weedContext(MIX({ mode: 'none', productIds: [], note: null, surfactant: null }), { lawnReportFacts: true, plannedProducts: { source: 'plan', items: [{ ...PLANNED[1], amount: null }], addOns: [], month: 10 } }));
-      fireEvent.change(within(editorFor('Iron Plus')).getByLabelText(AREA_LABEL), { target: { value: '250' } });
-      await analyzeAndComplete();
-      expect(sentSpotAreas()).toMatchObject({ v: 1, productIds: [P_IRON] });
     });
 
     test('a spot row sized by a typed amount is not named (its card says plain "Spot treatment"); nothing is sent when no row has an area', async () => {
@@ -2590,17 +2591,6 @@ describe('weed spots and the spot area', () => {
       expect(sentProduct(P_IRON)).toMatchObject({ applicationMethod: 'spot_treatment', totalAmount: 3 });
       expect(completeCalls()[0].body.lawnFast).not.toHaveProperty('spotAreas');
     });
-  });
-
-  test('a spot row that is not in the weed entry has its own area control, which figures only that row', async () => {
-    await open(weedContext(MIX({ mode: 'none', productIds: [], note: null, surfactant: null }), { plannedProducts: { source: 'plan', items: [{ ...PLANNED[1], amount: null }], addOns: [], month: 10 } }));
-    const iron = editorFor('Iron Plus');
-    fireEvent.change(within(iron).getByLabelText(AREA_LABEL), { target: { value: '100' } });
-    expect(within(iron).getByLabelText(AREA_LABEL).value).toBe('100');
-    expect(within(iron).queryByText(/^Spot area,/)).toBeNull();
-    await analyze();
-    await submit();
-    expect(sentProduct(P_IRON)).toMatchObject({ areaValue: 100, areaUnit: 'sqft' });
   });
 
   test('a whole-lawn row has no area box and is unchanged', async () => {
@@ -2699,6 +2689,11 @@ describe('suggested from this lawn', () => {
   const open = (ctx = guideContext()) => openSheet({ request: makeRequest({ ctx }), props: { catalog: GUIDE_CATALOG } });
   const guideCalls = () => requests.filter((r) => r.path.includes('/lawn-fast/treatment-guide'));
   const suggested = () => screen.findByRole('group', { name: 'Suggested from this lawn' });
+  // The guide has answered, with cards or with none (then there is no box).
+  const answered = async () => {
+    await waitFor(() => expect(guideCalls().length).toBeGreaterThan(0));
+    await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 0); }); });
+  };
   const addons = () => screen.getByRole('group', { name: 'Spot treatments' });
   const present = (name) => screen.queryAllByRole('group', { name }).length > 0;
   const cardGroup = (title) => screen.getByRole('group', { name: `${title} suggestion` });
@@ -2741,7 +2736,7 @@ describe('suggested from this lawn', () => {
     answer([CARDS.fungus()]);
     await open();
     await analyze();
-    await suggested();
+    await answered();
     answer([CARDS.weeds(), CARDS.fungus()]);
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Gate code 4411. Dollarweed by the driveway, no bugs' } });
     expect(screen.getByText('Photos show minor fungus activity.')).toBeTruthy();
@@ -2762,24 +2757,13 @@ describe('suggested from this lawn', () => {
     expect(screen.getByText('Photos show minor fungus activity.')).toBeTruthy();
   });
 
-  test('a confirmed lawn with no findings says so in one line', async () => {
+  test('a confirmed lawn with no findings shows no box', async () => {
     answer([]);
     await open();
     await analyze();
-    const group = await suggested();
-    expect(within(group).getByText('Nothing extra suggested from the photos or your note.')).toBeTruthy();
-    expect(within(group).queryByRole('button')).toBeNull();
-  });
-
-  test('a weed added to the note whose read fails: the empty line speaks for the photos only', async () => {
-    answer([]);
-    await open();
-    await analyze();
-    await screen.findByText('Nothing extra suggested from the photos or your note.');
-    guideAnswer = refusal(500, 'boom', 'Internal error');
-    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Dollarweed by the driveway' } });
-    await waitFor(() => expect(guideCalls()).toHaveLength(2));
-    expect(screen.getByText('Nothing extra suggested from the photos.')).toBeTruthy();
+    await answered();
+    expect(screen.queryByRole('group', { name: 'Suggested from this lawn' })).toBeNull();
+    expect(screen.queryByText(/Nothing extra suggested/)).toBeNull();
   });
 
   test('a guide that cannot be read leaves the sheet as it was', async () => {
@@ -2878,7 +2862,7 @@ describe('suggested from this lawn', () => {
     expect(present('Arena 50 WDG')).toBe(true);
     expect(within(addons()).queryByRole('button', { name: 'Add chinch bug treatment' })).toBeNull();
     await analyze();
-    await suggested();
+    await answered();
     expect(present('Arena 50 WDG')).toBe(true);
   });
 
@@ -2887,9 +2871,9 @@ describe('suggested from this lawn', () => {
       answer([]);
       await open(guideContext({ lawnReportTies: true }));
       await analyze();
-      await suggested();
+      await answered();
       fireEvent.click(within(addons()).getByRole('button', { name: 'Add chinch bug treatment' }));
-      fireEvent.change(within(editorFor('Arena 50 WDG')).getByLabelText(AREA_LABEL), { target: { value: '100' } });
+      fireEvent.change(amountIn(editorFor('Arena 50 WDG')), { target: { value: '2' } });
       await waitFor(() => expect(completeButton().disabled).toBe(false));
       await submit();
       expect(sentGuide().cards).toEqual([{ kind: 'chinch', shown: true, checked: 'found', taken: true, productIds: [P_ARENA] }]);
@@ -2899,9 +2883,9 @@ describe('suggested from this lawn', () => {
       answer([]);
       await open();
       await analyze();
-      await suggested();
+      await answered();
       fireEvent.click(within(addons()).getByRole('button', { name: 'Add chinch bug treatment' }));
-      fireEvent.change(within(editorFor('Arena 50 WDG')).getByLabelText(AREA_LABEL), { target: { value: '100' } });
+      fireEvent.change(amountIn(editorFor('Arena 50 WDG')), { target: { value: '2' } });
       await waitFor(() => expect(completeButton().disabled).toBe(false));
       await submit();
       expect(sentGuide()).toEqual({ v: 1, cards: [] });
@@ -2913,7 +2897,7 @@ describe('suggested from this lawn', () => {
       await analyze();
       await waitFor(() => expect(guideCalls()).toHaveLength(1));
       fireEvent.click(within(addons()).getByRole('button', { name: 'Add chinch bug treatment' }));
-      fireEvent.change(within(editorFor('Arena 50 WDG')).getByLabelText(AREA_LABEL), { target: { value: '100' } });
+      fireEvent.change(amountIn(editorFor('Arena 50 WDG')), { target: { value: '2' } });
       await waitFor(() => expect(completeButton().disabled).toBe(false));
       await submit();
       expect(completeCalls()[0].body.lawnFast).toEqual({ visitType: 'recurring' });
@@ -2925,7 +2909,7 @@ describe('suggested from this lawn', () => {
       await analyze();
       await waitFor(() => expect(guideCalls()).toHaveLength(1));
       fireEvent.click(within(addons()).getByRole('button', { name: 'Add chinch bug treatment' }));
-      fireEvent.change(within(editorFor('Arena 50 WDG')).getByLabelText(AREA_LABEL), { target: { value: '100' } });
+      fireEvent.change(amountIn(editorFor('Arena 50 WDG')), { target: { value: '2' } });
       await waitFor(() => expect(completeButton().disabled).toBe(false));
       await submit();
       expect(completeCalls()[0].body.lawnFast.treatmentGuide).toEqual({ v: 1, cards: [{ kind: 'chinch', shown: true, checked: 'found', taken: true, productIds: [P_ARENA] }] });
@@ -2941,7 +2925,7 @@ describe('suggested from this lawn', () => {
         await open(ctx);
         await analyze();
         fireEvent.click(within(await suggested()).getByRole('button', { name: 'Found them. Add it' }));
-        fireEvent.change(within(editorFor('Arena 50 WDG')).getByLabelText(AREA_LABEL), { target: { value: '100' } });
+        fireEvent.change(amountIn(editorFor('Arena 50 WDG')), { target: { value: '2' } });
       };
       const chinchEntry = () => sentGuide().cards.filter((c) => c.kind === 'chinch');
 
@@ -2958,14 +2942,11 @@ describe('suggested from this lawn', () => {
         expect(completeCalls()[0].body.products.filter((p) => p.productId === P_ARENA)).toHaveLength(1);
       });
 
-      test('with GATE_LAWN_SPOT_TARGET lists in the context, the standing Found tap carries the chinch find into the row (no new row, so no guided marker); before the tap it sends none', async () => {
+      test('with GATE_LAWN_SPOT_TARGET lists in the context, the standing Found tap carries the chinch find into the row (no new row, so no guided marker)', async () => {
         const SPOT_TARGETS = { v: 1, fungicide: ['Dollar spot'], insecticide: ['Southern chinch bugs', 'Fall armyworms'], chinch: 'Southern chinch bugs', takeAll: 'Take-all root rot' };
         await putArenaOnSheet(guideContext({ lawnReportTies: true, spotTargets: SPOT_TARGETS }));
         const mark = within(addons()).getByRole('button', { name: 'Chinch bugs found: mark the treatment on the sheet' });
-        const row = () => within(editorFor('Arena 50 WDG'));
-        expect(row().queryByText('Recorded for: Southern chinch bugs.')).toBeNull();
         fireEvent.click(mark);
-        expect(row().getByText('Recorded for: Southern chinch bugs.')).toBeTruthy();
         await waitFor(() => expect(completeButton().disabled).toBe(false));
         await submit();
         const sentArena = completeCalls()[0].body.products.find((p) => p.productId === P_ARENA);
@@ -3018,10 +2999,10 @@ describe('suggested from this lawn', () => {
       answer([CARDS.caterpillars(), CARDS.chinch()]);
       await open(guideContext({ lawnReportTies: true }));
       await analyze();
-      await suggested();
+      await answered();
       fireEvent.click(within(cardGroup('Insects: check for chinch bugs')).getByRole('button', { name: 'Nothing found' }));
       fireEvent.click(within(addons()).getByRole('button', { name: 'Add chinch bug treatment' }));
-      fireEvent.change(within(editorFor('Arena 50 WDG')).getByLabelText(AREA_LABEL), { target: { value: '100' } });
+      fireEvent.change(amountIn(editorFor('Arena 50 WDG')), { target: { value: '2' } });
       await waitFor(() => expect(completeButton().disabled).toBe(false));
       await submit();
       const cards = sentGuide().cards;
@@ -3043,7 +3024,7 @@ describe('suggested from this lawn', () => {
       await open();
       expect(standing().queryByText('Arena 50 WDG, spot treatment')).toBeNull();
       await analyze();
-      await suggested();
+      await answered();
       expect(standing().getByText(BIF_NOTE)).toBeTruthy();
       expect(standing().queryByText('Arena 50 WDG, spot treatment')).toBeNull();
       fireEvent.click(standing().getByRole('button', { name: 'Add chinch bug treatment' }));
@@ -3055,7 +3036,7 @@ describe('suggested from this lawn', () => {
       answer([], WEED_MIX, { chinch: { item: null, note: BOTH_NOTE } });
       await open();
       await analyze();
-      await suggested();
+      await answered();
       expect(standing().getByText(BOTH_NOTE)).toBeTruthy();
       expect(standing().queryByRole('button', { name: /chinch bug treatment/i })).toBeNull();
       expect(standing().queryByText(/Arena 50 WDG/)).toBeNull();
@@ -3065,7 +3046,7 @@ describe('suggested from this lawn', () => {
       answer([], WEED_MIX, { chinch: { item: null, note: UNREAD_NOTE } });
       await open();
       await analyze();
-      await suggested();
+      await answered();
       expect(standing().getByText(UNREAD_NOTE)).toBeTruthy();
       expect(standing().queryByRole('button', { name: /chinch bug treatment/i })).toBeNull();
     });
@@ -3074,7 +3055,7 @@ describe('suggested from this lawn', () => {
       answer([CARDS.chinch(BIF_ITEM, BIF_NOTE)], WEED_MIX, { chinch: { item: BIF_ITEM, note: BIF_NOTE } });
       await open();
       await analyze();
-      await suggested();
+      await answered();
       expect(standing().queryByText('Chinch bugs')).toBeNull();
       fireEvent.click(within(cardGroup('Insects: check for chinch bugs')).getByRole('button', { name: 'Nothing found' }));
       expect(standing().getByText(BIF_NOTE)).toBeTruthy();
@@ -3086,7 +3067,7 @@ describe('suggested from this lawn', () => {
       await open();
       expect(standing().getByText('Chinch bugs')).toBeTruthy();
       await analyze();
-      await suggested();
+      await answered();
       expect(standing().queryByText('Chinch bugs')).toBeNull();
     });
 
@@ -3094,7 +3075,7 @@ describe('suggested from this lawn', () => {
       guideAnswer = { enabled: true, v: 1, cards: [] };
       await open();
       await analyze();
-      await suggested();
+      await answered();
       expect(standing().getByRole('button', { name: 'Add chinch bug treatment' })).toBeTruthy();
     });
 
@@ -3121,7 +3102,7 @@ describe('suggested from this lawn', () => {
       });
       await openSheet({ request: req, props: { catalog: [...GUIDE_CATALOG, { id: P_SUPRADO, name: 'Suprado Insecticide', category: 'insecticide', rate_unit: 'fl oz' }] } });
       await analyze();
-      await suggested();
+      await answered();
       expect(standing().getByText(BOTH_NOTE)).toBeTruthy();
       expect(requests.some((r) => r.path.includes('confirmedChinchNymphs=1'))).toBe(false);
 
@@ -3163,23 +3144,11 @@ describe('suggested from this lawn', () => {
       });
       await openSheet({ request: req, props: { catalog: [...GUIDE_CATALOG, { id: P_SUPRADO, name: 'Suprado Insecticide', category: 'insecticide', rate_unit: 'fl oz' }] } });
       await analyze();
-      await suggested();
+      await answered();
       expect(standing().getByText(BOTH_NOTE)).toBeTruthy();
 
       fireEvent.click(standing().getByLabelText('Live chinch bug nymphs confirmed'));
       await waitFor(() => expect(screen.getByRole('button', { name: 'Add Suprado' })).toBeTruthy());
-
-      // Trigger a place-limit refusal so refreshKey > 0 before withdrawing nymph confirmation.
-      const guidesBeforeRefusal = requests.filter((r) => r.path.includes('/lawn-fast/treatment-guide')).length;
-      completeErrors.push(Object.assign(new Error('Limit reached'), {
-        status: 400,
-        code: 'lawn_place_limit',
-        details: { productId: P_SUPRADO, place: 'front_lawn', error: 'Limit reached' },
-      }));
-      await waitFor(() => expect(completeButton().disabled).toBe(false));
-      await submit();
-      await waitFor(() => expect(requests.filter((r) => r.path.includes('/lawn-fast/treatment-guide')).length).toBeGreaterThan(guidesBeforeRefusal));
-      expect(screen.getByRole('button', { name: 'Add Suprado' })).toBeTruthy();
 
       // Uncheck while both refresh requests stay pending: Suprado must disappear immediately.
       unchecking = true;
@@ -3187,7 +3156,7 @@ describe('suggested from this lawn', () => {
       expect(screen.queryByRole('button', { name: 'Add Suprado' })).toBeNull();
       expect(standing().queryByRole('button', { name: 'Add chinch bug treatment' })).toBeNull();
 
-      // Even after a place-limit refresh (refreshKey > 0), failing both unconfirmed refresh requests must not retain Suprado.
+      // Failing both unconfirmed refresh requests must not retain Suprado.
       rejectUnconfirmedGuide(new Error('network down'));
       rejectUnconfirmedCtx(new Error('network down'));
       await waitFor(() => expect(standing().getByText(BOTH_NOTE)).toBeTruthy());
@@ -3202,7 +3171,7 @@ describe('suggested from this lawn', () => {
       answer([], WEED_MIX, { chinch: { item: ARENA_ITEM, note: null, rungIds: RUNGS } });
       await open(janCtx);
       await analyze();
-      await suggested();
+      await answered();
       expect(screen.queryByLabelText('Live chinch bug nymphs confirmed')).toBeNull();
     });
   });
@@ -3212,7 +3181,7 @@ describe('suggested from this lawn', () => {
     await open(guideContext({}, null));
     expect(screen.queryByText('Chinch bugs')).toBeNull();
     await analyze();
-    await suggested();
+    await answered();
     expect(screen.queryByText('Chinch bugs')).toBeNull();
     expect(screen.queryByRole('button', { name: /chinch bug treatment/i })).toBeNull();
   });
@@ -3222,7 +3191,7 @@ describe('suggested from this lawn', () => {
     answer([]);
     await open(guideContext({}, { item: null, note }));
     await analyze();
-    await suggested();
+    await answered();
     expect(within(addons()).getByText(note)).toBeTruthy();
     expect(within(addons()).queryByRole('button', { name: /chinch bug treatment/i })).toBeNull();
   });
@@ -3252,7 +3221,7 @@ describe('suggested from this lawn', () => {
     fireEvent.click(within(cardGroup('Insects: check for chinch bugs')).getByRole('button', { name: 'Nothing found' }));
     spray('1');
     // A spot row takes the area from the tech, as every spot row does under the spot rules.
-    fireEvent.change(within(editorFor('Art Fungicide')).getByLabelText(AREA_LABEL), { target: { value: '100' } });
+    fireEvent.change(amountIn(editorFor('Art Fungicide')), { target: { value: '2' } });
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     await submit();
     expect(completeCalls()[0].body.lawnFast).toEqual({
@@ -3319,21 +3288,21 @@ describe('suggested from this lawn', () => {
       answer([freshCard()], FRESH);
       await open();
       await analyze();
-      await suggested();
+      await answered();
       for (const name of ['Cert Herbicide', 'Lead WG']) {
         fireEvent.change(screen.getByLabelText('Search products'), { target: { value: name } });
         expect(await screen.findByRole('button', { name: new RegExp(`^${name}`) })).toBeTruthy();
       }
     });
 
-    test('the surfactant note follows the fresh facts', async () => {
+    test('the surfactant is added with no note about the heat', async () => {
       const note = 'Leave the surfactant out if it is 90°F or hotter.';
       const fresh = { ...WEED_MIX, productIds: [P_LEAD, P_CERT], surfactant: { productId: P_CERT, included: true, note }, noAreaProductIds: [P_CERT] };
       answer([CARDS.weeds()], fresh);
       await open();
       await analyze();
       fireEvent.click(within(await suggested()).getByRole('button', { name: 'Add weed spots' }));
-      expect(within(weedCard()).getByText(note)).toBeTruthy();
+      expect(within(weedCard()).queryByText(note)).toBeNull();
       spray('1');
       await waitFor(() => expect(completeButton().disabled).toBe(false));
     });
@@ -3344,7 +3313,7 @@ describe('suggested from this lawn', () => {
       await open();
       expect(within(addons()).getByRole('button', { name: 'Add weed spots' })).toBeTruthy();
       await analyze();
-      await suggested();
+      await answered();
       expect(within(addons()).getByText(capped.note)).toBeTruthy();
       expect(within(addons()).queryByRole('button', { name: 'Add weed spots' })).toBeNull();
     });
@@ -3353,7 +3322,7 @@ describe('suggested from this lawn', () => {
       guideAnswer = { enabled: true, v: 1, cards: [] };
       await open();
       await analyze();
-      await suggested();
+      await answered();
       expect(weedsOn()).toBe(false);
     });
   });
@@ -3371,7 +3340,7 @@ describe('suggested from this lawn', () => {
       fireEvent.click(screen.getByRole('button', { name: /^Arena 50 WDG/ }));
       fireEvent.click(within(addons()).getByRole('button', { name: 'Add weed spots' }));
       await analyze();
-      await suggested();
+      await answered();
       expect(present('Arena 50 WDG')).toBe(true);
       expect(weedsOn()).toBe(true);
     });
@@ -3390,7 +3359,7 @@ describe('suggested from this lawn', () => {
       fireEvent.click(within(addons()).getByRole('button', { name: 'Add chinch bug treatment' }));
       expect(screen.getByRole('group', { name: 'Arena 50 WDG' })).toBeTruthy();
       // And nothing is sent as a guide record.
-      fireEvent.change(within(editorFor('Arena 50 WDG')).getByLabelText(AREA_LABEL), { target: { value: '100' } });
+      fireEvent.change(amountIn(editorFor('Arena 50 WDG')), { target: { value: '2' } });
       await waitFor(() => expect(completeButton().disabled).toBe(false));
       await submit();
       expect(completeCalls()[0].body.lawnFast).toEqual({ visitType: 'recurring' });
@@ -3414,7 +3383,7 @@ describe('suggested from this lawn', () => {
       await screen.findByTestId('lawn-shot-list');
       await analyze();
       await waitFor(() => expect(guideCalls()).toHaveLength(2));
-      await suggested();
+      await answered();
       // Owner 2026-11-26: only warned, never blocked. The rows the tech chose stay, each says it is no longer suggested.
       for (const name of ['Weed spots', 'Arena 50 WDG']) {
         expect(within(editorFor(name)).getByText(new RegExp(HELD_ROW_NOTE.slice(0, 40)))).toBeTruthy();
@@ -3435,7 +3404,7 @@ describe('suggested from this lawn', () => {
       await screen.findByTestId('lawn-shot-list');
       await analyze();
       await waitFor(() => expect(guideCalls()).toHaveLength(2));
-      await suggested();
+      await answered();
       expect(screen.getByRole('group', { name: 'Art Fungicide' })).toBeTruthy();
       expect(screen.queryByText(/The limits changed/)).toBeNull();
     });
@@ -3453,7 +3422,7 @@ describe('suggested from this lawn', () => {
       answer([makeCard()]);
       await open();
       await analyze();
-      await suggested();
+      await answered();
       expect(GENERIC(name)).toBeNull();
       searchFor(name.split(' ')[0]);
       expect(await screen.findByRole('button', { name: new RegExp(`^${name}`) })).toBeTruthy();
@@ -3465,7 +3434,7 @@ describe('suggested from this lawn', () => {
       answer([CARDS.chinch()]);
       await open();
       await analyze();
-      await suggested();
+      await answered();
       searchFor('Arena');
       expect(await screen.findByRole('button', { name: /^Arena 50 WDG/ })).toBeTruthy();
     });
@@ -3474,7 +3443,7 @@ describe('suggested from this lawn', () => {
       answer([CARDS.fungus(), CARDS.chinch()]);
       await open();
       await analyze();
-      await suggested();
+      await answered();
       fireEvent.click(within(cardGroup('Fungus')).getByRole('button', { name: 'Nothing found' }));
       expect(GENERIC('Art Fungicide')).toBeTruthy();
       searchFor('Art Fungicide');
@@ -3508,7 +3477,7 @@ describe('suggested from this lawn', () => {
       await open();
       await analyze();
       fireEvent.click(within(await suggested()).getByRole('button', { name: 'Found them. Add it' }));
-      fireEvent.change(within(editorFor('Ace Insecticide')).getByLabelText(AREA_LABEL), { target: { value: '100' } });
+      fireEvent.change(amountIn(editorFor('Ace Insecticide')), { target: { value: '2' } });
       await waitFor(() => expect(completeButton().disabled).toBe(false));
       await submit();
       expect(sentGuide().cards).toEqual([{ kind: 'caterpillars', shown: true, checked: 'found', taken: true, productIds: [P_ACE] }]);
@@ -3534,7 +3503,7 @@ describe('suggested from this lawn', () => {
       answer([], WEED_MIX, { chinch: { item: TALAK, note: NOTE } });
       await open();
       await analyze();
-      await suggested();
+      await answered();
       expect(within(addons()).getByText(HOLD)).toBeTruthy();
       expect(within(addons()).getByText(NOTE)).toBeTruthy();
       fireEvent.click(within(addons()).getByRole('button', { name: 'Add chinch bug treatment' }));
@@ -3546,7 +3515,7 @@ describe('suggested from this lawn', () => {
       answer([])
       await open(guideContext({ plannedProducts: { source: 'plan', items: [PLANNED[0]], addOns: [ADD_ONS[2], heldAddOn], month: 7, weedMix: null } }, null));
       await analyze();
-      await suggested();
+      await answered();
       fireEvent.click(within(addons()).getByRole('button', { name: 'Add Ace Insecticide' }));
       expect(within(editorFor('Ace Insecticide')).getByText(/Delay watering \(irrigation\)/)).toBeTruthy();
     });
@@ -3629,19 +3598,19 @@ describe('suggested from this lawn', () => {
         { art: 'addable', artSearch: 'addable', leadSearch: 'addable', arenaSearch: 'addable', talak: 'hidden', vel: 'addable', weedEntry: 'addable', chinchEntry: 'addable', ...NO_CARDS }],
       ['answered, everything offered', async () => {
         guideAnswer = answerOf([CARDS.weeds(), CARDS.fungus(), CARDS.chinch(), CARDS.caterpillars(), CARDS.dry_spots()], MX_WEED, CLEAN_CHINCH);
-        await mxOpen(); await analyze(); await suggested();
+        await mxOpen(); await analyze(); await answered();
       }, { art: 'hidden', artSearch: 'addable', leadSearch: 'addable', arenaSearch: 'addable', talak: 'hidden', vel: 'addable', weedEntry: 'hidden', chinchEntry: 'hidden', weedCard: 'addable', chinchCard: 'addable', fungusCard: 'addable', catCard: 'addable', dryCard: 'addable' }],
       ['answered, everything blocked', async () => {
         const note = 'The yearly weed-spray limit is reached for this lawn.';
         guideAnswer = answerOf([], { ...MX_WEED, mode: 'none', productIds: [], note, blockedIds: [P_LEAD, P_CERT, P_BLIND] }, { item: null, note: 'The chinch bug product limits could not be checked.', rungIds: RUNGS, blockedIds: RUNGS }, [P_ART, P_ACE, P_DISP, P_ARENA, P_BIF, P_LEAD, P_CERT, P_BLIND]);
-        await mxOpen(); await analyze(); await suggested();
+        await mxOpen(); await analyze(); await answered();
         // The picks stay held here (the answer's blockedProductIds: a hold): never suggested, off the list, but the search still lists
         // them (owner 2026-11-26: only warned, never blocked). The weed group and the chinch rungs are only at a limit (a warning):
         // the entries are lines, and the search keeps the products.
       }, { art: 'hidden', artSearch: 'addable', leadSearch: 'addable', arenaSearch: 'addable', talak: 'hidden', vel: 'addable', weedEntry: 'line', chinchEntry: 'line', ...NO_CARDS }],
       ['answered, no finding and nothing blocked', async () => {
         guideAnswer = answerOf([], MX_WEED, CLEAN_CHINCH);
-        await mxOpen(); await analyze(); await suggested();
+        await mxOpen(); await analyze(); await answered();
       }, { art: 'addable', artSearch: 'addable', leadSearch: 'addable', arenaSearch: 'addable', talak: 'hidden', vel: 'addable', weedEntry: 'addable', chinchEntry: 'addable', ...NO_CARDS }],
       ['guide request fails after a clean context (failed on the first read)', async () => { guideAnswer = refusal(500, 'boom', 'Internal error'); await mxOpen(); await analyze(); await waitFor(() => expect(guideCalls()).toHaveLength(1)); },
         { art: 'addable', artSearch: 'addable', leadSearch: 'addable', arenaSearch: 'addable', talak: 'hidden', vel: 'addable', weedEntry: 'addable', chinchEntry: 'addable', ...NO_CARDS }],
@@ -3649,7 +3618,7 @@ describe('suggested from this lawn', () => {
       // the search, a pick to the list, so a real application can still be recorded.
       ['answered, limits unreadable', async () => {
         guideAnswer = UNREADABLE_ANSWER();
-        await mxOpen(); await analyze(); await suggested();
+        await mxOpen(); await analyze(); await answered();
       }, { art: 'addable', artSearch: 'addable', leadSearch: 'addable', arenaSearch: 'addable', talak: 'addable', vel: 'addable', weedEntry: 'line', chinchEntry: 'line', ...NO_CARDS }],
       // Per rung: Arena's limit was READ (a warning: it stays in the search), Talak's own read failed (released to the
       // search and the list, with the note); nothing is offered.
@@ -3658,7 +3627,7 @@ describe('suggested from this lawn', () => {
           ...answerOf([], MX_WEED, { item: null, note: UNREADABLE, rungIds: RUNGS, blockedIds: [P_ARENA], unreadableIds: [P_BIF] }, [P_ARENA]),
           unreadableProductIds: [P_BIF], unreadableNote: UNREADABLE,
         };
-        await mxOpen(); await analyze(); await suggested();
+        await mxOpen(); await analyze(); await answered();
       }, { art: 'addable', artSearch: 'addable', leadSearch: 'addable', arenaSearch: 'addable', talak: 'addable', vel: 'addable', weedEntry: 'addable', chinchEntry: 'line', ...NO_CARDS }],
       ['failed on the first read, context weed mix unavailable', async () => {
         guideAnswer = refusal(500, 'boom', 'Internal error');
@@ -3723,7 +3692,7 @@ describe('suggested from this lawn', () => {
     test('weed members are judged one by one: the member read as capped is listed (a warning), its sibling is released', async () => {
       const weedMix = { ...MX_WEED, mode: 'unavailable', productIds: [], note: UNREADABLE, blockedIds: [P_LEAD] };
       guideAnswer = { ...answerOf([], weedMix, CLEAN_CHINCH, [P_LEAD]), unreadableProductIds: [P_CERT, P_BLIND], unreadableNote: UNREADABLE };
-      await mxOpen(); await analyze(); await suggested();
+      await mxOpen(); await analyze(); await answered();
       expect(await searchState('Lead WG', /^Lead WG/)).toBe('addable');
       expect(await searchState('Cert Herbicide', /^Cert Herbicide/)).toBe('addable');
     });
@@ -3752,7 +3721,7 @@ describe('suggested from this lawn', () => {
       fireEvent.click(within(matches).getByRole('button', { name: /^Arena 50 WDG/ }));
       expect(present('Arena 50 WDG')).toBe(true);
       release(answerOf([], MX_WEED, CLEAN_CHINCH));
-      await suggested();
+      await answered();
       expect(present('Arena 50 WDG')).toBe(true);
     });
 
@@ -3785,7 +3754,7 @@ describe('suggested from this lawn', () => {
     const ALL_ROWS = ['Weed spots', 'Atticus Talak 7.9 F', 'Art Fungicide', 'Vel Fungicide'];
     test.each([
       ['a retake (no decision yet): every row stays, with no warning', async () => { await retake(); }, []],
-      ['answered, then the same answer again: every row is still offered', async () => { await retake(); await analyze(); await waitFor(() => expect(guideCalls()).toHaveLength(2)); await suggested(); }, []],
+      ['answered, then the same answer again: every row is still offered', async () => { await retake(); await analyze(); await waitFor(() => expect(guideCalls()).toHaveLength(2)); await answered(); }, []],
       ['answered, then a refresh that failed: the context decides, the rows it does not offer stay with the warning', async () => {
         await retake(); guideAnswer = refusal(500, 'boom', 'Internal error'); await analyze();
         await waitFor(() => expect(guideCalls()).toHaveLength(2));
@@ -3794,7 +3763,7 @@ describe('suggested from this lawn', () => {
       ['answered, then a changed answer: blocked and unoffered rows stay with the warning, a generic row has none', async () => {
         await retake();
         guideAnswer = answerOf([], { ...MX_WEED, mode: 'none', productIds: [] }, CLEAN_CHINCH, [P_ART, P_ACE, P_DISP]);
-        await analyze(); await waitFor(() => expect(guideCalls()).toHaveLength(2)); await suggested();
+        await analyze(); await waitFor(() => expect(guideCalls()).toHaveLength(2)); await answered();
       }, ['Weed spots', 'Atticus Talak 7.9 F', 'Art Fungicide']],
     ])('rows after: %s', async (_name, move, warned) => {
       await takeFirstAnswer();
@@ -3813,7 +3782,7 @@ describe('suggested from this lawn', () => {
       await retake();
       guideAnswer = UNREADABLE_ANSWER();
       await analyze();
-      await suggested();
+      await answered();
       for (const name of ['Weed spots', 'Atticus Talak 7.9 F', 'Art Fungicide', 'Vel Fungicide']) expect(present(name)).toBe(true);
       expect(screen.queryByText(/^Removed:/)).toBeNull();
       expect(footerNote()).not.toMatch(/not offered for this lawn|Wait for the lawn guide/);
@@ -3821,7 +3790,7 @@ describe('suggested from this lawn', () => {
 
     test('answered unreadable, then held and limited: the held pick stays with the held warning (no "Removed" line); a row at a limit stays with its limit warning; a generic row stays', async () => {
       guideAnswer = UNREADABLE_ANSWER();
-      await mxOpen(); await analyze(); await suggested();
+      await mxOpen(); await analyze(); await answered();
       // The tech records what he applied: a pick from the list, a weed product from the search.
       fireEvent.click(within(addons()).getByRole('button', { name: 'Add Art Fungicide' }));
       fireEvent.click(within(addons()).getByRole('button', { name: 'Add Disp Wetting Agent' }));
@@ -3837,7 +3806,7 @@ describe('suggested from this lawn', () => {
       };
       await analyze();
       await waitFor(() => expect(guideCalls()).toHaveLength(2));
-      await suggested();
+      await answered();
       // Owner 2026-11-26: the city hold only warns. The row stays, says so, and the visit record keeps it.
       expect(screen.queryByText(/^Removed:/)).toBeNull();
       expect(present('Art Fungicide')).toBe(true);
@@ -3853,7 +3822,7 @@ describe('suggested from this lawn', () => {
 
     test('an unreadable product is never silent: the weed entry, the chinch entry and an unreadable pick all carry the one wording', async () => {
       guideAnswer = UNREADABLE_ANSWER();
-      await mxOpen(); await analyze(); await suggested();
+      await mxOpen(); await analyze(); await answered();
       for (const name of ['Weed spots', 'Chinch bugs', 'Art Fungicide', 'Atticus Talak 7.9 F']) {
         expect(lineOf(name).textContent).toContain(UNREADABLE);
       }
@@ -3879,7 +3848,7 @@ describe('suggested from this lawn', () => {
       guideAnswer = answerOf([], { ...MX_WEED, mode: 'none', productIds: [] }, { item: null, note: 'The yearly limit is reached for the chinch bug products on this lawn.', rungIds: RUNGS }, [P_ART, P_ARENA, P_BIF, P_LEAD, P_CERT]);
       await analyze();
       await waitFor(() => expect(guideCalls()).toHaveLength(2));
-      await suggested();
+      await answered();
       // Nothing is dropped (owner 2026-11-26): each row the new decision no longer offers keeps its place and says so.
       expect(screen.queryByText(/^Removed:/)).toBeNull();
       for (const name of ['Weed spots', 'Arena 50 WDG', 'Art Fungicide']) {
@@ -3897,7 +3866,7 @@ describe('suggested from this lawn', () => {
       guideAnswer = answerOf([], MX_WEED, CLEAN_CHINCH, [P_ART]);
       await mxOpen(mxContext({ plannedProducts: { source: 'plan', items: planned, addOns: ADD_ONS, month: 7, weedMix: MX_WEED, guidedProductIds: [P_ART, P_ACE, P_DISP], chinch: CLEAN_CHINCH } }));
       await analyze();
-      await suggested();
+      await answered();
       await waitFor(() => expect(within(editorFor('Art Fungicide')).getByText(new RegExp(HELD_ROW_NOTE.slice(0, 40)))).toBeTruthy());
       expect(footerNote()).not.toMatch(/not offered for this lawn/);
       await waitFor(() => expect(completeButton().disabled).toBe(false));
@@ -3910,7 +3879,7 @@ describe('suggested from this lawn', () => {
       guideAnswer = answerOf([], MX_WEED, CLEAN_CHINCH, []);
       await mxOpen(mxContext({ plannedProducts: { source: 'plan', items: planned, addOns: ADD_ONS, month: 7, weedMix: MX_WEED, guidedProductIds: [P_ART, P_ACE, P_DISP], chinch: CLEAN_CHINCH } }));
       await analyze();
-      await suggested();
+      await answered();
       await waitFor(() => expect(completeButton().disabled).toBe(false));
     });
   });
@@ -4049,7 +4018,7 @@ describe('suggested from this lawn', () => {
       answer([takeAllHeld()]);
       await openTa(4, MONTHS[1][1], true);
       await analyze();
-      await suggested();
+      await answered();
       await addProductByName('Head Fungicide');
       // The take-all note and the held note both show (the card holds the product).
       expect(within(editorFor('Head Fungicide')).getByText(`${HEAD_NOTE} ${HELD_ROW_NOTE}`)).toBeTruthy();

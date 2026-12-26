@@ -393,7 +393,7 @@ describe('LawnAssessmentCompletionBlock', () => {
     vi.unstubAllGlobals();
   });
 
-  it('reuses a saved arrival pre-spray photo AI brief on closeout without re-calling /assess', async () => {
+  it('reuses the arrival photo check on closeout without re-calling /assess, and shows no AI brief', async () => {
     const request = vi.fn(async (path) => {
       if (path.endsWith('/confirm')) {
         return {
@@ -420,38 +420,13 @@ describe('LawnAssessmentCompletionBlock', () => {
     });
     const ref = React.createRef();
     mount({ ref, compact: true, request });
-    const recap = await screen.findByTestId('lawn-prespray-brief-recap');
-    expect(recap.textContent).toContain('Arrival photo AI brief');
-    expect(recap.textContent).toContain('gemini-4-neon');
-    expect(recap.textContent).toContain('Fungal activity (moderate)');
-    expect(recap.textContent).toContain('Check new leaf blades before mixing fungicide');
-    expect(document.body.innerHTML).not.toMatch(/green|emerald|#16A34A|#10B981/i);
+    await waitFor(() => expect(screen.queryByTestId('lawn-photo-mode-pending')).toBeNull());
+    await act(async () => {});
+    expect(document.body.textContent).not.toMatch(/AI brief|gemini|Fungal activity|Pre-spray check|before mixing fungicide/);
     act(() => ref.current.confirm());
     await screen.findByText('Photos confirmed');
     expect(request.mock.calls.some(([p]) => p.endsWith('/assess'))).toBe(false);
     expect(request.mock.calls.some(([p, o]) => p.endsWith('/confirm') && JSON.parse(o.body).assessmentId === 'la-pre-9')).toBe(true);
-  });
-
-  it('derives the closeout arrival recap from persisted visitAssessment when preSprayPhotoBrief is absent', async () => {
-    const request = vi.fn(async () => ({
-      shotListEnabled: true,
-      assessment: { id: 'la-va-9', confirmed_by_tech: false, score_scale: 2, turf_density: 80, weed_suppression: 76, color_health: 82, stress_damage: 74 },
-      visitAssessment: {
-        status: 'complete',
-        model: 'gemini-3.8-flash',
-        fallbackUsed: true,
-        observations: 'Blades show shredded whitish-tan tips.',
-        photoQuality: [{ photo: 1, quality: 'good', issue: '' }],
-        findings: [{ name: 'Dull mower blade fraying', confidence: 'moderate', confirmation_step: 'Verify mower blade edge with homeowner' }],
-        severities: { mechanical_damage: { level: 'moderate', evidence: 'Frayed whitish-tan leaf tips' } },
-      },
-    }));
-    mount({ compact: true, request });
-    const recap = await screen.findByTestId('lawn-prespray-brief-recap');
-    expect(recap.textContent).toContain('gemini-3.8-flash fallback');
-    expect(recap.textContent).toContain('Mower / mechanical stress (moderate)');
-    expect(recap.textContent).toContain('Verify mower blade edge with homeowner');
-    expect(document.body.innerHTML).not.toMatch(/green|emerald|#16A34A|#10B981/i);
   });
 });
 

@@ -1001,3 +1001,40 @@ describe('one-tap product helpers', () => {
     expect(within(palmJetGroup).queryByRole('button', { name: /Use 7 lb/ })).toBeNull();
   });
 });
+
+// Owner 2026-12-26: a spray kept by the gallon is entered in the gallons used; any other keeps its amount box.
+describe('a spray entered in gallons', () => {
+  const TANK = { id: 'tank', name: 'Tank Spray', category: 'insecticide', formulation: 'SC', default_rate_per_1000: 0.5, rate_unit: 'fl oz/gal', default_unit: 'fl oz/gal', tsFlags: {} };
+  const open = async (lastAmount = null) => {
+    const request = makeRequest({ context: { ...CONTEXT, products: [...CATALOG, TANK], monthProducts: [...CONTEXT.monthProducts, { productId: 'tank', method: 'foliar_spray', lastAmount }] } });
+    await readyVisit(request);
+    fireEvent.click(tile('Tank Spray'));
+    return request;
+  };
+  const pick = (label) => fireEvent.click(within(screen.getByRole('group', { name: 'Gallons of Tank Spray sprayed' })).getByRole('button', { name: label }));
+
+  test('the rate reads per gallon, the gallons work out the amount, and both go on the record', async () => {
+    const request = await open();
+    const editor = editorFor('Tank Spray');
+    expect(within(editor).getByText(/per gallon$/)).toBeTruthy();
+    expect(within(editor).queryByLabelText('How much?')).toBeNull();
+    expect(screen.getByText('Pick how many gallons of Tank Spray you sprayed.')).toBeTruthy();
+    pick('4');
+    const [sent] = (await completeBody(request)).products;
+    expect(sent).toMatchObject({ productId: 'tank', applicationMethod: 'foliar_spray', sprayedGallons: 4, totalAmount: 2, amountUnit: 'fl_oz' });
+  });
+
+  test('last time\'s amount stands until gallons are picked', async () => {
+    const request = await open({ totalAmount: 3, amountUnit: 'fl_oz', serviceDate: '2026-09-01' });
+    pick('2');
+    expect((await completeBody(request)).products[0]).toMatchObject({ sprayedGallons: 2, totalAmount: 1 });
+  });
+
+  test('a product with no rate per gallon keeps its amount box and sends no gallons', async () => {
+    const request = makeRequest();
+    await readyVisit(request);
+    fireEvent.click(tile('Merit 2F'));
+    expect(within(editorFor('Merit 2F')).getByLabelText('How much?')).toBeTruthy();
+    expect((await completeBody(request)).products[0]).not.toHaveProperty('sprayedGallons');
+  });
+});

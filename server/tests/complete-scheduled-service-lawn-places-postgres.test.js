@@ -344,7 +344,7 @@ postgres('closeout: the place of a spot treatment', () => {
         expect(await areas.propertyOf(mockPg, svc)).toBe(f.propertyId);
         // The context block exists, and the closed place is judged on the resolved property (the front is at its count, the back is not).
         const block = await areas.buildContextBlock({ knex: mockPg, svc, seed: { products: [{ id: f.celsius.id, name: 'Celsius WG' }], rows: new Map() }, readFailures: new Set() });
-        expect(Object.keys(block.troubleAreas.blocked[f.celsius.id])).toEqual(['front']);
+        expect(block.troubleAreas.limitWarned[f.celsius.id]).toMatch(/LIMIT REACHED/);
         // A limit never refuses (owner 2026-10-30); the closed place is still read as closed for the sheet's warning (blocked above).
         expect(await areas.preflightPlaces({ knex: mockPg, svc, products: [spot(f, { areaPlace: 'front' })] })).toBeNull();
         expect(await areas.preflightPlaces({ knex: mockPg, svc, products: [spot(f, { areaPlace: 'back' })] })).toBeNull();

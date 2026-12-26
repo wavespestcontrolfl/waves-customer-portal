@@ -4,7 +4,7 @@
 // fluid ounces or grams from the strength this visit mixes the product at (mixRateFor), else the low end of its catalog rate. A product with no rate per gallon (a granule, a bait, a dust) is measured as before.
 import { measureUnit } from './fast-complete-products';
 import { houseMixKey } from './fast-complete-dosage';
-import { convertAmount, gallonsOf } from './lawn-weed-gallons';
+import { convertAmount, gallonsDose, gallonsOf } from './lawn-weed-gallons';
 import { PER_GALLON } from './pest-tanks';
 import { visitGallonRate } from './visit-rates';
 import { testedBandRate } from './protocol-completion-defaults';
@@ -66,6 +66,29 @@ export function perGallonOf(row, method) {
   const unit = perGallon || (row.mixRate && houseMixKey(row.name) ? 'fl_oz' : null);
   return unit && amount > 0 ? { amount, unit } : null;
 }
+
+/**
+ * What goes in each gallon of a product kept by the gallon, `{ amount, unit, rate: null }`: the strength this visit mixed it at, else its
+ * catalog rate; null for one kept by the area. No rate per 1,000 sq ft is known for it, so none is recorded.
+ */
+export function tankRateOf(product, { visitId, serviceLine, method, dimension }) {
+  const catalog = resolveRatePrefill(product, { serviceLine, applicationMethod: method });
+  const each = visitGallonRate(visitId, product.id) || { amount: Number(catalog.rate), unit: isPerGallonUnit(catalog.rateUnit) ? catalog.rateUnit : '' };
+  const unit = measureUnit(each.unit, dimension);
+  return unit && unit !== 'lb' && each.amount > 0 ? { amount: each.amount, unit, rate: null } : null;
+}
+
+/**
+ * A row entered in gallons at its own strength (`gallonRate`): its amount follows the gallons picked. An amount said aloud, or kept
+ * from last time, stands until then.
+ */
+export function atSprayedGallons(row) {
+  const dose = row.gallonRate && row.totalAmount === '' ? gallonsDose(row) : null;
+  return dose ? { ...row, totalAmount: dose.amount, amountUnit: dose.unit } : row;
+}
+
+/** What Complete waits for on such a row with no amount. */
+export const sprayAsk = (row) => (row.gallonRate ? `Pick how many gallons of ${row.name} you sprayed.` : `Enter the amount for ${row.name}.`);
 
 /** A spray around the home with no rule and no rate typed: the technician reads its label. */
 export const needsLabel = (row, method) => !(Number(row.rateInput ?? row.mixRate) > 0) && !!aroundHome(row, method)?.checkLabel;

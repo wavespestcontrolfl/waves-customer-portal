@@ -65,8 +65,18 @@ export function lawnRateText(row, rate) {
   return `${said} per ${/gal/i.test(per || '') ? 'gallon' : '1,000 sq ft'}`;
 }
 
+/** A rate per 1,000 sq ft as what goes in each gallon of the water it is sprayed in; as it was with no water rate, or for a granule. */
+export function perGallonRate(rate, carrier) {
+  const unit = String(rate?.unit || '').split('/')[0];
+  if (!(carrier > 0) || !unit || unit === 'lb' || /\/gal/i.test(rate.unit)) return rate;
+  return { rate: Number((rate.rate / carrier).toFixed(4)), unit: `${unit}/gal` };
+}
+
 /** A line's right side: "17.9 lb", or "How much?". */
 export const lawnAmountText = (row) => (hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?');
 
 /** The weed spots line's right side: "4 gal", or "How much?". */
 export const weedAmountText = (row) => (gallonsOf(row) ? gallonsText(gallonsOf(row)) : 'How much?');
+
+/** A spot spray's right side: "7¾ gal · 54.6 g", or "How much?". Grams to three figures; the record keeps the whole number. */
+export const spotAmountText = (row) => [gallonsOf(row) && gallonsText(gallonsOf(row)), (hasAmount(row) || !gallonsOf(row)) && lawnAmountText(row.amountUnit === 'g' && hasAmount(row) ? { ...row, totalAmount: Number(Number(row.totalAmount).toPrecision(3)) } : row)].filter(Boolean).join(' · ');
