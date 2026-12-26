@@ -106,8 +106,8 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
     fireEvent.change(select, { target: { value: "inv-open-1" } });
     expect(recordBtn).not.toBeDisabled();
     fireEvent.click(recordBtn);
-    await waitFor(() => expect(screen.getByText(/Record paper check/i)).toBeInTheDocument());
-    await waitFor(() => expect(screen.getByText(/Selected total: \$175\.00/i)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Record check" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/Selected \$175\.00/i)).toBeInTheDocument());
     expect(screen.queryByText("WPC-TEST-2002")).not.toBeInTheDocument();
     expect(screen.queryByText("WPC-TEST-2003")).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Check amount/i)).not.toBeInTheDocument();
@@ -193,7 +193,7 @@ describe("CheckDepositsSection & RecordCheckDepositModal", () => {
 
     fireEvent.click(screen.getByText("WPC-TEST-1001"));
     fireEvent.click(screen.getByText("WPC-TEST-1002"));
-    expect(screen.getByText(/Selected total: \$260\.30/i)).toBeInTheDocument();
+    expect(screen.getByText(/Selected \$260\.30/i)).toBeInTheDocument();
 
     // Ordinary check MUST require an independently entered face amount matching selected invoices.
     expect(screen.getByRole("button", { name: /Record check \(\$260\.30\)/i })).toBeDisabled();

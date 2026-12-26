@@ -1577,7 +1577,7 @@ function estimateMenuItems(estimate, on, toggles, navigate) {
       },
     canMarkEstimateWon(estimate) && {
       key: "mark-won",
-      label: "Mark won (verbal yes)",
+      label: "Mark won",
       icon: <Check size={16} strokeWidth={1.75} />,
       onClick: () => on.won(estimate),
     },
@@ -1795,15 +1795,10 @@ function useEstimateRows(filter, selectedId) {
   return { estimates, setEstimates, held, blank, loading, truncated, error, saves, refreshEstimates, retry };
 }
 
+// What Mark won does. A commercial proposal win creates the customer when none is linked. It makes no invoice.
 const wonQuestion = (e) => {
-  // A commercial proposal win auto-creates the customer when none is linked.
-  // It makes no invoice: each visit bills when it is completed.
-  const proposalInvoiceMode = !!e.isCommercialProposal && !!e.billByInvoice;
-  return proposalInvoiceMode
-    ? `Mark ${e.customerName || "this proposal"} as won?\n\nThis stamps the proposal as won and creates the customer if none is linked. No invoice is created now: each visit is billed once when it is completed, including any one-time work booked on it. The customer is NOT texted and NOT auto-scheduled.`
-    : e.isCommercialProposal
-      ? `Mark ${e.customerName || "this proposal"} as won?\n\nThis stamps the proposal as won and creates the customer if none is linked. The customer is NOT texted, NOT auto-scheduled, and NO invoice is created — bill it from the proposal when ready.`
-      : `Mark ${e.customerName || "this customer"} as accepted from a verbal yes?\n\nThis stamps the estimate as won for the funnel and activates the customer. The customer is NOT texted, NOT auto-scheduled, and NO setup or annual prepay invoice is created — use the customer link for annual prepay, or schedule the visit on the calendar and draft any invoice manually.`;
+  const billed = e.isCommercialProposal && e.billByInvoice ? " Each visit is billed when it is done." : "";
+  return `Mark ${e.customerName || "this quote"} won?\n\nTurns on the customer. No text, visit or invoice is made.${billed}`;
 };
 const prepayQuestion = (e) => {
   const annualAmount = e.annualTotal > 0 ? e.annualTotal : (e.monthlyTotal || 0) * 12;

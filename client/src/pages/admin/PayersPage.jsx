@@ -106,7 +106,7 @@ function PayerList({ payers, loading, loadError, load, search, openStatements, o
         </div>
       ) : payers.length === 0 ? (
         <div className="money-card-section-pad text-center text-ink-secondary py-6">
-          {search.trim() ? "No payers match your search." : "No payers yet. Create one to bill a third party."}
+          {search.trim() ? "No payers match your search." : "No payers yet"}
         </div>
       ) : (
         payers.map((p) => (

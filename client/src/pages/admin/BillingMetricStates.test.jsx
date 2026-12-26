@@ -38,7 +38,7 @@ it("keeps pending and failed recovery totals unknown while preserving successful
   fireEvent.click(screen.getByRole("button", { name: "Show older visits" }));
   await screen.findByText("No uninvoiced visits in the last 365 days.");
   expect(tab("Visits")).toHaveTextContent("Visits 0");
-  expect(screen.getByText("0 visits · 0 customers · $0.00")).toBeInTheDocument();
+  expect(screen.queryByText(/0 visits/)).not.toBeInTheDocument();
   expect(fetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
 });
 

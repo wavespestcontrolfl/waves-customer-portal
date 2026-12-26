@@ -31,18 +31,14 @@ export default function IntegrationCard({ item, onOpen }) {
             {item.categoryLabel}
           </div>
         </div>
-        <Badge tone={item.badgeTone} dot className="shrink-0">
+        <Badge tone={item.badgeTone} className="ui-tags-plain shrink-0">
           {item.badgeLabel}
         </Badge>
       </div>
 
-      {hasProblem && item.problemMessage ? (
+      {hasProblem && item.problemMessage && (
         <p className="rounded-md bg-alert-bg px-2.5 py-1.5 text-ui-body text-alert-fg">
           {item.problemMessage}
-        </p>
-      ) : (
-        <p className="truncate text-ui-body text-ink-secondary md:whitespace-normal md:overflow-visible md:text-clip">
-          {item.description}
         </p>
       )}
 
@@ -59,7 +55,7 @@ export default function IntegrationCard({ item, onOpen }) {
       )}
 
       <div className="mt-auto flex w-full items-center justify-between gap-2 border-t border-hairline border-zinc-200 pt-2.5 text-ui-caption">
-        <span className="truncate text-ink-tertiary u-nums">{item.footerText}</span>
+        <span className="truncate text-ink-tertiary u-nums">{/^(Never checked|No sync yet)$/.test(item.footerText) ? "" : item.footerText}</span>
         <span className="shrink-0 font-medium text-[var(--waves-ocean)]">
           {actionCue} ›
         </span>
