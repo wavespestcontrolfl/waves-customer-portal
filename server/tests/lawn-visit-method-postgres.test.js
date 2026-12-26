@@ -72,6 +72,12 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await sized(visit('Quarterly Pest Control Service'))).toMatchObject({ perimeterFt: 260 });
   });
 
+  test('a condo keeps the flat time: its building is not one the technician walks around', async () => {
+    const { visit } = await home({ property: { property_type: 'condo_ground', linear_ft_perimeter: 600 }, lookup: LOOKUP });
+    const sizing = await sized(visit('Quarterly Pest Control Service'));
+    expect([sizing?.perimeterFt, sizing?.groundSqFt]).toEqual([undefined, undefined]);
+  });
+
   test('a bait visit counts the home\'s active rodent stations and sees a pest visit on the same stop', async () => {
     const { customerId, visit } = await home();
     const station = (n, extra = {}) => ({ customer_id: customerId, station_number: n, program: 'rodent', geometry_image: JSON.stringify({ x: 1, y: 1 }), ...extra });

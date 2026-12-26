@@ -53,6 +53,7 @@ describe('which size a pest visit uses', () => {
 
   test('a measured distance around the home beats the estimate from its ground floor', () => {
     expect(pest({ groundSqFt: 2000, perimeterFt: 240 })).toBe(pest({ groundSqFt: 2500 }));
+    expect(pest({ groundSqFt: 2000, visitPerimeterFt: 240 })).toBe(pest({ groundSqFt: 2500 }));
   });
 
   test('no floor count and no ground size: the flat 30, not a guess from the living area', () => {
@@ -223,13 +224,17 @@ test('a quote costs the measured distance around the home before its ground floo
 });
 
 test('a visit booked from a quote keeps its measured distance, not one worked out from the footprint', () => {
-  const feet = (estimate) => extractEstimateSizing(estimate).perimeterFt;
+  const feet = (estimate) => {
+    const sizing = extractEstimateSizing(estimate);
+    expect(sizing.perimeterFt).toBeUndefined(); // the closeout dosage hints would spray by it
+    return sizing.visitPerimeterFt;
+  };
   const quote = (extra) => ({ result: generateEstimate({ homeSqFt: 2000, stories: 1, lotSqFt: 9000, ...extra, services: { pest: { frequency: 'quarterly' } } }) });
   expect(feet(quote({ perimeterLF: 600 }))).toBe(600);
   expect(feet({ engineInputs: { homeSqFt: 2000, perimeterLF: 310 } })).toBe(310);
   expect(feet(quote({}))).toBeUndefined();
   expect(feet(quote({ perimeterLF: 600, propertyType: 'condo_ground' }))).toBeUndefined();
-  expect(sizingFromPropertyRow({ address_line1: '100 Sample Pine Way', city: 'Bradenton', zip: '34205' })?.perimeterFt).toBeUndefined();
+  expect(sizingFromPropertyRow({ address_line1: '100 Sample Pine Way', city: 'Bradenton', zip: '34205' })?.visitPerimeterFt).toBeUndefined();
 });
 
 test('a condo keeps the flat pest time: its living area is not a building the technician walks around', () => {

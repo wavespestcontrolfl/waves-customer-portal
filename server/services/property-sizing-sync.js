@@ -31,7 +31,7 @@ const BOUNDS = Object.freeze({
   palmTreatmentCount: [1, 500],
   treeCount: [1, 500],
   baitStations: [1, 80],
-  perimeterFt: [40, 20000],
+  visitPerimeterFt: [40, 20000],
 });
 
 const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -149,7 +149,8 @@ function extractEstimateSizing(estimateData) {
   ]);
   const [quoteInputs, quoteProfiles] = [[inp, eng, engSingle, draftEng, reqProf], [prop, resProp, engProp]];
   setBoundedField(out, 'groundSqFt', groundFloorSizes(quoteInputs, quoteProfiles));
-  setBoundedField(out, 'perimeterFt', measuredPerimeters(quoteInputs, quoteProfiles));
+  // For visit minutes only: the closeout dosage hints read `perimeterFt`, and a quote's number never sets a spray amount.
+  setBoundedField(out, 'visitPerimeterFt', measuredPerimeters(quoteInputs, quoteProfiles));
   setBoundedField(out, 'baitStations', [quotedBaitStations(data)]);
   setBoundedField(out, 'turfSqFt', [
     confirmedLawn, reqProf.measuredTurfSf, reqProf.lawnSqFt,
@@ -216,7 +217,7 @@ function sizingFromPropertyRow(propertyRow, turfProfileSqft = null) {
 
   setBoundedField(out, 'groundSqFt', [est.groundSqFt]);
   setBoundedField(out, 'baitStations', [est.baitStations]);
-  setBoundedField(out, 'perimeterFt', [est.perimeterFt]);
+  setBoundedField(out, 'visitPerimeterFt', [est.visitPerimeterFt]);
 
   const atticSqFt = boundedInt(est.atticSqFt, BOUNDS.atticSqFt);
   if (atticSqFt !== null) out.atticSqFt = atticSqFt;
@@ -443,7 +444,7 @@ async function readSizingTables(conn, customerIds) {
       .where({ active: true })
       .select(
         'id', 'customer_id', 'is_primary', 'address_line1', 'address_line2', 'city', 'state', 'zip',
-        'property_sqft', 'bed_sqft', 'palm_count', 'linear_ft_perimeter', 'service_area_measurements',
+        'property_sqft', 'bed_sqft', 'palm_count', 'linear_ft_perimeter', 'property_type', 'service_area_measurements',
       );
     const turfs = await c('customer_turf_profiles')
       .whereIn('customer_id', customerIds)
@@ -596,10 +597,12 @@ const isPest = (name) => /pest/i.test(name) && !/rodent|re-?service/i.test(name)
 const isBooked = (id) => /^[0-9a-f-]{36}$/i.test(id || '');
 const addFacts = (row, facts) => { row.property_sizing = { ...row.property_sizing, ...facts }; };
 
-// The distance around a home for its pest minutes: measured, else from the ground floor the property lookup has.
+// The distance around a home for its pest minutes: measured, else from the ground floor the property lookup has. A condo keeps the
+// flat minutes its quote was costed with, whatever its building measures.
 async function attachGroundSizes(conn, rows, rowMeta) {
   const { addressKey: lookupKey, getStoredGroundSizes } = require('./property-lookup/lookup-cache');
-  const homes = rows.filter((row) => isPest(row.service_type || '') && rowMeta.get(row)?.prop.address_line1).map((row) => {
+  const whole = ({ address_line1: street, property_type: type }) => street && !/condo/i.test(type || '');
+  const homes = rows.filter((row) => isPest(row.service_type || '') && whole(rowMeta.get(row)?.prop || {})).map((row) => {
     const { address_line1: street, address_line2: unit, city, state, zip } = rowMeta.get(row).prop;
     return { row, hash: lookupKey([[street, unit].filter(Boolean).join(' '), city, state || 'FL', zip].filter(Boolean).join(', ')).hash };
   });
@@ -607,7 +610,7 @@ async function attachGroundSizes(conn, rows, rowMeta) {
   const sizes = await savepointRead(conn, (c) => getStoredGroundSizes(c, [...new Set(homes.map(({ hash }) => hash))]));
   for (const { row, hash } of homes) {
     const found = sizes.get(hash) || {};
-    const perimeterFt = positiveFeet(rowMeta.get(row).prop.linear_ft_perimeter) ?? row.property_sizing?.perimeterFt ?? found.perimeterFt;
+    const perimeterFt = positiveFeet(rowMeta.get(row).prop.linear_ft_perimeter) ?? row.property_sizing?.visitPerimeterFt ?? found.perimeterFt;
     const groundSqFt = row.property_sizing?.groundSqFt ?? boundedInt(found.groundSqFt, BOUNDS.groundSqFt);
     if (perimeterFt || groundSqFt) addFacts(row, { ...(groundSqFt ? { groundSqFt } : {}), ...(perimeterFt ? { perimeterFt } : {}) });
   }

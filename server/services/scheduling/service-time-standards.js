@@ -146,9 +146,9 @@ const PEST_FIELD_MINUTES = Object.freeze({ quarterlyPest: 20, biMonthlyPest: 17,
 const FIRST_OR_ONE_TIME_PEST = new Set(['oneTimePest', 'semiannualPest']);
 
 /** Feet around the home: measured, else four sides of a square its GROUND floor's size, a fifth more for corners and offsets. */
-function pestFeetAround({ perimeterFt, groundSqFt } = {}) {
+function pestFeetAround({ perimeterFt, visitPerimeterFt, groundSqFt } = {}) {
   const ground = positiveMeasure(groundSqFt);
-  return positiveMeasure(perimeterFt) ?? (ground && 4 * Math.sqrt(ground) * 1.2);
+  return positiveMeasure(perimeterFt) ?? positiveMeasure(visitPerimeterFt) ?? (ground && 4 * Math.sqrt(ground) * 1.2);
 }
 
 function recurringPestMinutes(kind, measurements) {
