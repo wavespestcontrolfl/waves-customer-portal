@@ -134,12 +134,16 @@ export function sizingUiFor(ctx, rows) {
   };
 }
 
+// The feet the outside sprays are sized for: the home's, or the ones the shown amounts stand for.
+const homeFeetInUse = (rows, hints) => pestFeetInUse(rows, pestHomeSize(hints).feet, hints?.pestBand) || pestHomeSize(hints).feet;
+
 export function ProductSizingControls({ rows, dosageCtx, locked, onScale }) {
   const { badge, topchoiceNote } = sizingUiFor(dosageCtx, rows);
   const askFeet = (dosageCtx?.houseMix || takesFeet(rows)) && !pestHomeSize(dosageCtx.dosageHints).known;
   return (
     <>
       {askFeet && <HomeFeetChoice rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={onScale} />}
+      {!askFeet && dosageCtx?.talkFirst && rows.some((row) => row.active && tankOf(rows, row)) && <p className="tech-visit-muted">{`${homeFeetInUse(rows, dosageCtx.dosageHints)} linear ft`}</p>}
       {!askFeet && !dosageCtx?.houseMix && <ProductSizingBadge badge={badge} />}
       <TopchoiceLimitNotice note={topchoiceNote} />
     </>
@@ -162,6 +166,7 @@ export function dosageCtxFor(ctx, stationServicedCount = 0) {
     pickerProducts: ctx.pickerProducts,
     stationServicedCount,
     houseMix: ctx.houseMix === true,
+    talkFirst: ctx.talkFirst === true,
     propertySizedAutofill: ctx.propertySizedAutofill === true,
     topchoiceYearly: ctx.topchoiceYearly,
     saveHomeFeet: ctx.saveHomeFeet || null,

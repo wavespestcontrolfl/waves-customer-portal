@@ -96,18 +96,33 @@ const EXACT_PREVIEW_ROUTES = {
   },
 };
 
+// A stand-in for the server's note reader: a listed name in the note, with the grams or ounces said just before it.
+const HEARD = [['taurus', /taurus/i], ['crosscheck', /cross-?\s?check/i], ['surfactant', /surfactant/i], ['advion', /advion/i]];
+function readNote(note) {
+  const products = HEARD.filter(([, name]) => name.test(note)).map(([productId, name]) => {
+    const amount = note.slice(0, note.search(name)).match(/(\d+(?:\.\d+)?)\s*(grams?|fl oz|ounces)\s+(?:of\s+)?(?:the\s+)?$/i);
+    return { productId, heard: note.match(name)[0], amount: amount ? Number(amount[1]) : null, unit: amount ? (/gram/i.test(amount[2]) ? 'g' : 'fl_oz') : null, method: productId === 'advion' ? 'bait_placement' : '', sameAsLast: false };
+  });
+  return { enabled: true, available: true, status: 'read', products, unclear: /pink stuff/i.test(note) ? [{ heard: 'the pink stuff', reason: 'unknown_product' }] : [] };
+}
+// ?feet=215 gives the home its linear feet; without it the sheet says they are missing. ?taurus=limit: at its yearly limit.
+const previewQuery = new URLSearchParams(window.location.search);
+const previewFeet = Number(previewQuery.get('feet')) || null;
+const TAURUS_YEARLY = previewQuery.get('taurus') === 'limit' ? { count: 4, high: 4, low: 0, eligible: false, year: 2026 } : { count: 1, high: 1, low: 0, eligible: true, year: 2026 };
+
 // The sheets' fake admin API.
 async function request(path, options = {}) {
   const bare = path.split('?')[0];
   if (EXACT_PREVIEW_ROUTES[bare]) return EXACT_PREVIEW_ROUTES[bare];
   if (bare.endsWith('/lawn-fast/context')) return lawnContext();
-  if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, reportFlow: true, service: PEST_VISIT, products: CATALOG, contact: { phone: '+19415550100', email: 'jordan.sample@example.com' }, oneTap: true, stockAdvisory: true, wrapUp: true, followupBooking: true };
+  if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, reportFlow: true, taurusYearly: TAURUS_YEARLY, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: CATALOG, contact: { phone: '+19415550100', email: 'jordan.sample@example.com' }, oneTap: true, stockAdvisory: true, wrapUp: true, followupBooking: true };
   if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
   if (bare.endsWith('/tech-tips')) return { available: true, groups: [{ tips: [{ id: 'light_warm_bulbs', label: 'Warm porch bulbs', copy: 'A warm 2700K bulb draws far fewer insects to the door.' }, { id: 'mulch_back', label: 'Pull mulch back', copy: 'Keep mulch a few inches off the slab.' }] }], more: [] };
   if (bare.includes('/blog-posts')) return { available: true, posts: [{ id: 'b1', title: 'Why ghost ants come inside after rain', url: 'https://www.wavespestcontrol.com/blog/ghost-ants-after-rain/' }] };
   if (bare.endsWith('/photos')) return { photos: [] };
   if (bare.endsWith('/treatment-zone')) return { enabled: true, treatmentZone: null };
   if (bare === '/admin/schedule/generate-report') { await wait(600); return { report: REPORT }; }
+  if (bare.endsWith('/voice-fill/products')) { await wait(400); return readNote(JSON.parse(options.body).note); }
   if (bare.endsWith('/voice-facts')) return { available: true, status: 'read', areas: ['Inside', 'Outside'], pests: ['ghost ants'] };
   if (bare.includes('/lawn-assessment/service/')) return { shotListEnabled: true, assessment: null };
   if (bare.endsWith('/lawn-assessment/assess')) { await wait(700); return { success: true, assessment: ASSESSMENT, visitAssessment: REVIEW, observations: ASSESSMENT.observations }; }

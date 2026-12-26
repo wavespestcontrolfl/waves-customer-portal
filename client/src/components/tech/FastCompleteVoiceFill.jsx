@@ -268,7 +268,9 @@ export const PRODUCT_READ_FAILED = "I couldn't read the products from your note.
 // `sprayFromNote` (a plain pest visit): a spray's way is the note's own read, so a
 // product's spoken spray way is not a tap. A specialty visit has no such read: its
 // rows take the way said for each.
-export function useProductVoiceFill({ enabled, request, serviceId, products, ctx, ops, sprayFromNote = true }) {
+// `talk` (the talk-first pest sheet, useTalkProducts.js): the words also bring the usual mix and Crosscheck's surfactant,
+// and the list itself is what the technician checks, so no row waits on a ✓ (owner 2026-12-26).
+export function useProductVoiceFill({ enabled, request, serviceId, products, ctx, ops, sprayFromNote = true, talk = null }) {
   const [checks, setChecks] = useState([]);
   const [confirms, setConfirms] = useState([]);
   const [heard, setHeard] = useState({ products: {}, visit: '' });
@@ -281,8 +283,8 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
   // read of the same note does not bring it back.
   const addedByFill = useRef(new Map());
   const declined = useRef(new Map());
-  const latest = useRef({ products, ctx, ops, sprayFromNote });
-  latest.current = { products, ctx, ops, sprayFromNote };
+  const latest = useRef({ products, ctx, ops, sprayFromNote, talk });
+  latest.current = { products, ctx, ops, sprayFromNote, talk };
   const rowsRef = useRef(products.rows);
   rowsRef.current = products.rows;
   const on = enabled && !unavailable;
@@ -314,22 +316,23 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
     // A read that worked: an earlier failure is answered, and a later one is told again.
     answered.current.delete(PRODUCT_READ_FAILED);
     setChecks((prev) => (prev.some((check) => check.text === PRODUCT_READ_FAILED) ? prev.filter((check) => check.text !== PRODUCT_READ_FAILED) : prev));
-    const { products: sheetProducts, ctx: sheetCtx, ops: sheetOps, sprayFromNote: stripSprays } = latest.current;
+    const { products: sheetProducts, ctx: sheetCtx, ops: sheetOps, sprayFromNote: stripSprays, talk: talkRules } = latest.current;
+    const said = talkRules ? talkRules.rules(fill, note, rows) : fill;
     const plan = planVoiceFill({
       fill: {
-        products: (fill.products || []).filter(notDeclined(declined.current, note)).map((product) => (stripSprays ? withoutSprayWay(product, sheetOps) : product)),
-        unclear: fill.unclear,
+        products: (said.products || []).filter(notDeclined(declined.current, note)).map((product) => (stripSprays ? withoutSprayWay(product, sheetOps) : product)),
+        unclear: said.unclear,
       },
       rows,
       form: { method: sprayMethod },
-      ctx: sheetCtx,
+      ctx: talkRules ? { ...sheetCtx, rows: talkRules.mix() } : sheetCtx,
       ops: sheetOps,
     });
     sheetProducts.applyFill(plan.added, plan.patches);
     const filled = withFill(rows, plan.added, plan.patches);
     rowsRef.current = filled;
     for (const row of plan.added) addedByFill.current.set(String(row.productId), noteKey(note));
-    setConfirms((prev) => [
+    if (!talkRules) setConfirms((prev) => [
       ...prev.filter((old) => !plan.confirms.some((next) => next.watch === old.watch)),
       ...plan.confirms.map((confirm) => ({ ...confirm, id: ++nextId.current })),
     ]);

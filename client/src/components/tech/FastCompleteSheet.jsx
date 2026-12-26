@@ -77,6 +77,8 @@ import { mixFor, mixRateFor, pestBandNote, sprayersFor } from '../../lib/spray-g
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { methodsForProduct } from '@application-method';
+import { listChanged } from '../../lib/talk-products';
+import { useTalkRead, useTalkSheet } from './useTalkProducts';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
   cardRateRow, protocolCompletionDefaultSelections, shouldApplyProtocolCompletionDefaults, withLabelUseRates,
@@ -915,7 +917,7 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
       <StagedSheetBody submission={submission} driveway={service.driveway} ctx={ctx}>
         <DrivewayProgressStrip driveway={service?.driveway} />
         <PreviewGuardNotice ctx={ctx} />
-        <ReportFlowForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photos} onOverlay={onOverlay} dictationPending={dictationPending} onDictationPending={onDictationPending} onPhotoBusy={onPhotoBusy} onCompleted={onCompleted} onFullForm={onFullForm} onFullFormNeeded={onFullFormNeeded} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onWrapChecking={onWrapChecking} onTracing={onTracing} onPaymentOpen={onPaymentOpen} />
+        <ReportFlowSheet service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photos} onOverlay={onOverlay} dictationPending={dictationPending} onDictationPending={onDictationPending} onPhotoBusy={onPhotoBusy} onCompleted={onCompleted} onFullForm={onFullForm} onFullFormNeeded={onFullFormNeeded} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onWrapChecking={onWrapChecking} onTracing={onTracing} onPaymentOpen={onPaymentOpen} />
       </StagedSheetBody>
     );
   }
@@ -2302,8 +2304,19 @@ function diagnosticInspectionUi(service, form, tips) {
   };
 }
 
+// The report flow's form, opened talk-first on a general pest visit where voice fill is on (useTalkProducts.js).
+function ReportFlowSheet({ ctx, ...props }) {
+  const { serviceType } = props.service;
+  const makeRow = useCallback((product, totalAmount) => productRow(product, { serviceType, totalAmount }), [serviceType]);
+  // Recurring visits on the one-tap report, and one-time visits (which that report leaves out); a re-service opens as it did.
+  const oneTime = ctx.visit?.serviceKey === 'one_time_pest_control' || /\bone[-\s]?time\b/i.test(ctx.visit?.serviceType || '');
+  const plain = oneTapOf({ ctx: { ...ctx, oneTap: ctx.oneTap || oneTime }, mode: null }) && !isReserviceVisit(ctx.visit);
+  const sheet = useTalkSheet({ ctx, service: props.service, enabled: plain && props.voiceFillEnabled === true, makeRow });
+  return <ReportFlowForm {...props} ctx={sheet.ctx} talk={sheet.talk} />;
+}
+
 function ReportFlowForm({
-  service, request, ctx, submission, locked, photos, onOverlay, dictationPending, onDictationPending,
+  service, request, ctx, talk = null, submission, locked, photos, onOverlay, dictationPending, onDictationPending,
   onPhotoBusy, onCompleted, onFullForm, onFullFormNeeded, isMobile, voiceFillEnabled, onWrapChecking, onTracing, onPaymentOpen,
 }) {
   // Only opened for a visit in the report flow (service.reportFlow), so the
@@ -2365,10 +2378,10 @@ function ReportFlowForm({
   const voiceOps = useMemo(() => ({
     ...VOICE_SHEET_OPS,
     ...(mode ? { followsVisitMethod: () => false } : {}),
-    makeRow: (product, extras) => ({ ...productRow(product, { serviceType: service.serviceType, added: true, lane: productLane, ...extras }), mixRate: mixRateFor(product, ctx) }),
-  }), [service.serviceType, mode, productLane, ctx]);
-  // One-tap: no AI read of the note for products (the tech picks them); the note's mic and its facts read stay.
-  const productVoice = useProductVoiceFill({ enabled: diagUi.productVoiceEnabled(voiceFill, oneTap), request, serviceId: service.id, products, ctx, ops: voiceOps, sprayFromNote: !mode });
+    makeRow: (product, extras) => talk?.rowFor(product) || ({ ...productRow(product, { serviceType: service.serviceType, added: true, lane: productLane, ...extras }), mixRate: mixRateFor(product, ctx) }),
+  }), [service.serviceType, mode, productLane, ctx, talk]);
+  // One-tap that opens on the house mix: no AI read of the note for products (the tech picks them). Talk-first reads it.
+  const productVoice = useProductVoiceFill({ enabled: diagUi.productVoiceEnabled(voiceFill, oneTap && !talk), request, serviceId: service.id, products, ctx, ops: voiceOps, sprayFromNote: !mode, talk });
   const oneBreath = useOneBreathCloseout({ gate: ctx.oneBreathCloseout, oneTap, mode, serviceId: service.id, note: form.note, setForm, noteOutcome, productVoice, activeRows: active, needsProduct: !!noProductHold(mode, false, lane), hasAmountFn: hasAmount, onUpdateRow: products.updateRow, wrapUp, dictationPending, defaultMethod: DEFAULT_METHOD, restoredFromUndo: service?.restoredFromUndo });
   // A sheet with no product on it yet (a lane visit, a first cleanout), or a row
   // still missing its amount, reads the note for products BEFORE the report.
@@ -2440,6 +2453,19 @@ function ReportFlowForm({
     <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
   ) : null;
 
+  // Reads the note for products now, and answers the rows as they then stand.
+  const readProducts = async () => {
+    setPreReading(true);
+    const filled = sheetRowsOf(ctx, productVoice.settle(await productVoice.read(form.note), DEFAULT_METHOD, form.note));
+    setPreReading(false);
+    setReadNote(noteText);
+    // A product said with no amount opens on its amounts: one tap answers it.
+    const amountless = filled.find((row) => row.active && !hasAmount(row));
+    if (talk && amountless) products.setEditingId(amountless.productId);
+    return filled;
+  };
+  const onNoteBlur = useTalkRead({ enabled: !!talk && !!productVoice.read && !oneBreath.enabled && !preReading && !writing, note: form.note, dictationPending, read: readProducts });
+
   const write = async (fresh) => {
     if (writing || preReading || generateMissing.reason) return;
     // What Generate would hold on, were this note not about to be read: no
@@ -2453,12 +2479,10 @@ function ReportFlowForm({
       return (!on.length && !!noProductHold(mode, false, lane)) || on.some((row) => !hasAmount(row));
     };
     let preFilled = null;
-    if (oneBreath.needsProductRead(readNote, noteText, form.note) && ((mode === 'lane' && !active.length) || unsettled(rows))) {
-      setPreReading(true);
-      preFilled = sheetRowsOf(ctx, productVoice.settle(await productVoice.read(form.note), DEFAULT_METHOD, form.note));
-      setPreReading(false);
-      setReadNote(noteText);
-      if (unsettled(preFilled)) return;
+    if (oneBreath.needsProductRead(readNote, noteText, form.note) && (talk || (mode === 'lane' && !active.length) || unsettled(rows))) {
+      preFilled = await readProducts();
+      // Talk-first: the technician sees a list the words changed before it is written up.
+      if (unsettled(preFilled) || (talk && listChanged(rows, preFilled))) return;
     }
     setStep('report');
     // The rows the report is written from: with voice fill, the rows as the
@@ -2466,7 +2490,7 @@ function ReportFlowForm({
     let filledRows = preFilled;
     const rowsFor = (facts, productFill) => {
       if (filledRows) return filledRows;
-      if (oneBreath.skipSettle(form.note)) return rows;
+      if (oneBreath.skipSettle(form.note) || (talk && readNote === noteText)) return rows;
       filledRows = sheetRowsOf(ctx, productVoice.settle(productFill, reportSprayMethod(facts), form.note));
       setReadNote(noteText);
       return filledRows;
@@ -2486,7 +2510,7 @@ function ReportFlowForm({
       // A station visit's read also names the stations the sheet shows.
       stationRead: recordState.stationRead,
       signature: (facts, productFill) => writerSignature(formWithAddons, rowsFor(facts, productFill), visitPhotos.photos, boraCare.signaturePart(recordState.signaturePart(recordState.recordFor(facts)), rowsFor(facts, productFill))),
-      extraRead: oneBreath.extraProductRead(preFilled, form.note),
+      extraRead: talk && readNote === noteText ? null : oneBreath.extraProductRead(preFilled, form.note),
       fresh,
     });
   };
@@ -2637,8 +2661,8 @@ function ReportFlowForm({
       onDictationPending={onDictationPending}
       onFullForm={onFullForm}
       isMobile={isMobile}
-      onAddProduct={addProduct}
-      productVoice={productVoice} noteClipEnabled={voiceFill} noteOutcome={noteOutcome}
+      onAddProduct={(product, method) => { const picked = talk?.pick(product); if (picked) products.applyFill(picked, {}); else addProduct(product, method); }}
+      productVoice={productVoice} talk={talk} onNoteBlur={talk ? onNoteBlur : undefined} noteClipEnabled={voiceFill} noteOutcome={noteOutcome}
       trace={stepTrace}
       tracer={tracer}
       onTrace={() => openTracer()} outlineReuse={outlineReuse}
@@ -2741,21 +2765,22 @@ function ReportStep({
 }
 
 function VisitStepProducts({
-  hidden, productVoice, products, active, sprayMethod, ctx, productsOpen, setProductsOpen,
+  hidden, talk = null, productVoice, products, active, sprayMethod, ctx, productsOpen, setProductsOpen,
   editAmounts, setEditAmounts, locked, picker, phase1, stationServicedCount, classic, areaAddOnOwn,
 }) {
   if (hidden) return null;
   return (
     <>
       <VoiceFillReview voice={productVoice} locked={locked} />
+      {talk && !products.rows.length && <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={() => products.applyFill(talk.usual(), {})}>Usual mix</Button>}
       {productsOpen || !classic ? (
         <ProductsSection
           products={products}
-          heardLines={<ProductHeardLines voice={productVoice} rows={products.rows} />}
+          heardLines={talk ? null : <ProductHeardLines voice={productVoice} rows={products.rows} />}
           method={sprayMethod} stickyPicks editAmounts={editAmounts} locked={locked}
           onToggleEdit={() => setEditAmounts((on) => !on)}
           other={picker.button} popover={picker.popover} search={classic ? null : picker.inlineSearch} classic={classic} onCollapse={() => setProductsOpen(false)}
-          taurusNote={productNoteFor(ctx, active, sprayMethod)} quickAmounts={phase1}
+          taurusNote={productNoteFor(ctx, active, sprayMethod)} quickAmounts={phase1 || !!talk}
           dosageCtx={dosageCtxFor(ctx, stationServicedCount)}
         />
       ) : (
@@ -2801,7 +2826,7 @@ function VisitStep({
   asks, addonCheck, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, tipBlog, photos, onPhotos, locked, dictationPending,
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
-  productVoice, noteClipEnabled = false, noteOutcome, trace, tracer, onTrace,
+  productVoice, talk = null, onNoteBlur, noteClipEnabled = false, noteOutcome, trace, tracer, onTrace,
   stationServicedCount = 0, baitAutoAdded, outlineReuse,
   diagUi, stationPlanCard, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
@@ -2863,7 +2888,7 @@ function VisitStep({
           {/* Photos in the note's box (GATE_NOTE_BOX_PHOTOS): the note's mic
               waits while a photo's description is open or a change is
               saving, so one microphone records at a time. */}
-          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={noteClip.onDictated} onDictationPending={dictating.note} serviceId={service?.id} locked={locked || !!photoHold} onClip={noteClip.onClip} noteClip={noteClip} micInside addPhoto={noteBoxPhotos ? { onAdd: onPhotos, disabled: busy } : null} placeholder={diagUi.notePlaceholder}>
+          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={noteClip.onDictated} onDictationPending={dictating.note} serviceId={service?.id} locked={locked || !!photoHold} onClip={noteClip.onClip} noteClip={noteClip} micInside addPhoto={noteBoxPhotos ? { onAdd: onPhotos, disabled: busy } : null} placeholder={diagUi.notePlaceholder} onBlur={onNoteBlur}>
             {noteBoxPhotos ? (
               <TechNoteBoxPhotos
                 serviceId={service.id}
@@ -2881,7 +2906,7 @@ function VisitStep({
           </VisitNote>
           {inspectionFindingsCard}
           <VisitStepProducts
-            hidden={diagUi.active} productVoice={productVoice} products={products} active={active}
+            hidden={diagUi.active} talk={talk} productVoice={productVoice} products={products} active={active}
             sprayMethod={sprayMethod} ctx={ctx} productsOpen={productsOpen} setProductsOpen={setProductsOpen}
             editAmounts={editAmounts} setEditAmounts={setEditAmounts} locked={locked} picker={picker}
             phase1={phase1} stationServicedCount={stationServicedCount} classic={keepsClassicCompleteSheet(service)} areaAddOnOwn={service.areaAddOnOwn}

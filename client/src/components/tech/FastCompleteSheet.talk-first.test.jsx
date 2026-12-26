@@ -1,0 +1,168 @@
+// @vitest-environment jsdom
+// The talk-first pest sheet (owner 2026-12-26): it opens with no products, reads the note when the technician leaves the box,
+// and lists what was said, sized for the home's linear feet. docs/design/decisions/2026-12-26-talk-first-pest-products.md
+import React from 'react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
+vi.mock('./TechServicePhotosModal', () => ({ default: () => null }));
+const mic = { props: null };
+vi.mock('./DictationButton', () => ({ default: (props) => { mic.props = props; return <button type="button">Talk about the visit</button>; } }));
+
+import FastCompleteSheet from './FastCompleteSheet';
+
+beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); mic.props = null; });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+const CATALOG = [
+  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'cross', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
+  { id: 'surf', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
+  { id: 'gel', name: 'Advion Ant Bait Gel', category: 'Bait', formulation: 'gel bait', default_unit: 'g', inventory_unit: 'g' },
+];
+const VISIT = {
+  id: 'svc-1', customerName: 'Pat Jones', customerId: 'cust-1', propertyId: 'prop-1', catalogServiceId: 'cat-1',
+  serviceType: 'Quarterly Pest Control', scheduledDate: '2026-10-01', address: { line1: '123 Main St' },
+  serviceKey: 'pest_general_quarterly', status: 'confirmed', isCallback: false, isRecurring: true,
+};
+const said = (productId, heard, more = {}) => ({ productId, heard, amount: null, unit: null, method: '', sameAsLast: false, ...more });
+const SPRAYS = [said('taurus', 'Taurus'), said('cross', 'Crosscheck')];
+const GEL_FIVE = said('gel', '5 grams of the Advion gel', { amount: 5, unit: 'g', method: 'bait_placement' });
+
+function makeRequest({ products = [], unclear = [], context = {}, visit = VISIT, fail = false } = {}) {
+  const calls = [];
+  const request = vi.fn(async (path, options) => {
+    calls.push({ path, body: typeof options?.body === 'string' ? JSON.parse(options.body) : null });
+    const bare = path.split('?')[0];
+    if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, oneTap: true, service: visit, products: CATALOG, ...context };
+    if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
+    if (bare.endsWith('/tech-tips')) return { available: false };
+    if (bare.endsWith('/blog-posts')) return { available: false, posts: [] };
+    if (bare.endsWith('/photos')) return { photos: [] };
+    if (bare.endsWith('/treatment-zone')) return { enabled: true, treatmentZone: null };
+    if (bare === '/admin/schedule/generate-report') return { report: "WHAT WE FOUND\nAnts.\n\nWHAT WE DID AND WHY\nWe treated.\n\nWHAT TO EXPECT\nFewer.\n\nWHAT'S NEXT\nWipe." };
+    if (bare.endsWith('/voice-facts')) return { available: true, status: 'read', areas: ['Outside'], pests: ['ants'] };
+    if (bare.endsWith('/voice-fill/products')) {
+      if (fail) throw new Error('down');
+      return { enabled: true, available: true, status: 'read', products, unclear };
+    }
+    if (bare.endsWith('/complete')) return { success: true };
+    return {};
+  });
+  request.reads = () => calls.filter((c) => c.path.endsWith('/voice-fill/products'));
+  request.calls = calls;
+  return request;
+}
+const SERVICE = { id: 'svc-1', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', address: '123 Main St', timeLabel: '9:00 AM', reportFlow: true, traceEligible: true, technicianName: 'Adam' };
+async function open(request, props = {}) {
+  render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled {...props} />);
+  return screen.findByLabelText('Tell me about the visit');
+}
+function say(box, text) {
+  fireEvent.change(box, { target: { value: text } });
+  fireEvent.blur(box);
+}
+const line = (name) => screen.queryByRole('group', { name });
+
+test('opens with no products, and the words bring them sized for the home, with no tap to confirm each', async () => {
+  const request = makeRequest({ products: [...SPRAYS, GEL_FIVE] });
+  const box = await open(request);
+  expect(line('Taurus SC')).toBeNull();
+  say(box, 'Sprayed the Taurus and Crosscheck by linear feet, 5 grams of the Advion gel for a spot treatment.');
+  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+  expect(line('Taurus SC').textContent).toContain('¾ gal · 1¾ tsp');
+  expect(line('LESCO Crosscheck Plus')).toBeTruthy();
+  expect(line('LESCO 90/10 Nonionic Surfactant')).toBeTruthy();
+  expect(line('Advion Ant Bait Gel').textContent).toContain('5 g');
+  expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
+  expect(request.reads()).toHaveLength(1);
+});
+
+test('a one-time visit, which is not on the one-tap report, opens talk-first too', async () => {
+  const visit = { ...VISIT, serviceType: 'One-Time Pest Control Service', serviceKey: 'one_time_pest_control', isRecurring: false };
+  const box = await open(makeRequest({ products: SPRAYS, visit, context: { oneTap: false } }), { service: { ...SERVICE, serviceType: visit.serviceType } });
+  expect(line('Taurus SC')).toBeNull();
+  say(box, 'Sprayed Taurus and Crosscheck.');
+  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+  expect(line('LESCO 90/10 Nonionic Surfactant')).toBeTruthy();
+  expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
+});
+
+test('the same words are read once, and new words again', async () => {
+  const request = makeRequest({ products: SPRAYS });
+  const box = await open(request);
+  say(box, 'Sprayed Taurus and Crosscheck.');
+  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+  fireEvent.blur(box);
+  expect(request.reads()).toHaveLength(1);
+  say(box, 'Sprayed Taurus and Crosscheck. Ants by the door.');
+  await waitFor(() => expect(request.reads()).toHaveLength(2));
+});
+
+test('"the usual" and the Usual mix button bring the whole mix; Taurus at its limit is left out and said', async () => {
+  const limit = { taurusYearly: { count: 4, high: 4, low: 0, eligible: false, year: 2026 } };
+  const box = await open(makeRequest({ context: limit }));
+  say(box, 'Did the usual outside.');
+  await waitFor(() => expect(line('LESCO Crosscheck Plus')).toBeTruthy());
+  expect(line('Taurus SC')).toBeNull();
+  expect(screen.getByText("Skip Taurus: yearly label limit reached (4 this year).")).toBeTruthy();
+  cleanup();
+  await open(makeRequest());
+  fireEvent.click(screen.getByRole('button', { name: 'Usual mix' }));
+  expect(line('Taurus SC')).toBeTruthy();
+  expect(line('LESCO 90/10 Nonionic Surfactant')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Usual mix' })).toBeNull();
+});
+
+test('a spot product with no amount holds the send until one is entered', async () => {
+  const box = await open(makeRequest({ products: [said('gel', 'the Advion gel')] }));
+  say(box, 'Used the Advion gel by the door.');
+  await waitFor(() => expect(line('Advion Ant Bait Gel')).toBeTruthy());
+  expect(screen.getByText(/Enter the amount for Advion Ant Bait Gel/)).toBeTruthy();
+});
+
+test('a product it could not tell is asked about, never guessed', async () => {
+  const box = await open(makeRequest({ unclear: [{ heard: 'the pink stuff', reason: 'unknown_product' }] }));
+  say(box, 'Sprayed the pink stuff.');
+  expect(await screen.findByText(/the pink stuff.*—/)).toBeTruthy();
+  expect(line('Taurus SC')).toBeNull();
+});
+
+test('a failed read adds nothing, and the mix is still one tap away', async () => {
+  const request = makeRequest({ fail: true });
+  const box = await open(request);
+  say(box, 'Sprayed Taurus.');
+  await waitFor(() => expect(request.reads()).toHaveLength(1));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Usual mix' })).toBeTruthy());
+  expect(line('Taurus SC')).toBeNull();
+});
+
+test('what was said is what is saved', async () => {
+  const request = makeRequest({ products: [...SPRAYS, GEL_FIVE] });
+  const box = await open(request);
+  say(box, 'Sprayed the Taurus and Crosscheck, 5 grams of the Advion gel.');
+  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+  const tap = async (name) => {
+    await waitFor(() => expect(screen.getByRole('button', { name }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name }));
+  };
+  await tap('Generate AI report');
+  await screen.findByText('Report the customer will see');
+  await tap('Send and finish');
+  await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true), { timeout: 4000 });
+  const sent = request.calls.find((c) => c.path.endsWith('/complete')).body.products;
+  expect(sent.map((p) => [p.productId, Number(p.totalAmount), p.amountUnit])).toEqual([
+    ['taurus', 0.292, 'fl_oz'], ['cross', 1.25, 'fl_oz'], ['surf', 0.125, 'fl_oz'], ['gel', 5, 'g'],
+  ]);
+});
+
+test.each([
+  ['voice fill off', {}, { voiceFillEnabled: false }, VISIT],
+  ['one-tap off on a recurring visit', { oneTap: false }, {}, VISIT],
+  ['a re-service', {}, {}, { ...VISIT, serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', isCallback: true, isRecurring: false }],
+])('%s: the sheet opens on the house mix as before', async (_label, context, props, visit) => {
+  await open(makeRequest({ context, visit }), { ...props, service: { ...SERVICE, serviceType: visit.serviceType } });
+  expect(await screen.findByRole('group', { name: 'Taurus SC' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Usual mix' })).toBeNull();
+});
