@@ -195,19 +195,29 @@ function v13AmountShare(row, limit) {
   return { share: Number(limit.fallback_rate) / Number(limit.limit_value), estimated: true };
 }
 
+// The rate being planned, in the unit of a yearly amount per 1,000 sq ft, for a row that only warns or a read that only shows words
+// (opts.onlyWords). A row that blocks a visit judges what is recorded, so it adds nothing there.
+function plannedRate(limit, ctx) {
+  const counts = ctx.proposed && limit.match_type === 'product' && (limit.severity === 'warning' || ctx.onlyWords) && String(limit.limit_unit).includes('/1000');
+  return counts ? rateInUnit(ctx.proposed.ratePer1000, ctx.proposed.unit, capUnitOf(limit.limit_unit)) || 0 : 0;
+}
+
 // The year's total against an annual_max_rate row, and the note its message carries.
 // An ordinary row judges recorded history only, each row's rate as recorded. The bermuda removal
 // row counts each row in the cap's own unit (bermudaRowRate) and warns on the PROJECTED year, as
 // the active-ingredient cap does: earlier sprays plus the one being planned (the staged rate) or
 // recorded (the submitted rate).
 function yearRateTotal(limit, history, ctx) {
+  const max = Number(limit.limit_value);
   if (!isBermudaProgramRow(limit)) {
-    return { totalApplied: history.reduce((sum, h) => sum + (parseFloat(h.application_rate) || 0), 0), note: '' };
+    const totalApplied = history.reduce((sum, h) => sum + (parseFloat(h.application_rate) || 0), 0);
+    const adds = plannedRate(limit, ctx);
+    return { totalApplied, note: adds ? ` plus ${adds.toFixed(3)} for this application` : '', reached: totalApplied >= max * 0.95 || totalApplied + adds > max * (1 + 1e-9) };
   }
   const applied = history.reduce((sum, h) => sum + bermudaRowRate(h, limit), 0);
   const proposed = ctx.proposed ? rateInUnit(ctx.proposed.ratePer1000, ctx.proposed.unit, capUnitOf(limit.limit_unit)) : null;
   const adds = Number.isFinite(proposed) && proposed > 0 ? proposed : 0;
-  return { totalApplied: applied + adds, note: adds ? ` (${applied.toFixed(3)} recorded plus ${adds.toFixed(3)} for this application)` : '' };
+  return { totalApplied: applied + adds, reached: applied + adds >= max * 0.95, note: adds ? ` (${applied.toFixed(3)} recorded plus ${adds.toFixed(3)} for this application)` : '' };
 }
 
 // The refusal for a spray inside the minimum interval. The usual anchor is the LAST application,
@@ -871,9 +881,9 @@ class ApplicationLimitChecker {
       case 'annual_max_rate': {
         if (limit.match_type === AI_CAP) return this.evaluateActiveIngredientCap(limit, product, { ...ctx, proposedDate }, database);
         if (limit.match_type === V13_AMOUNT) return this.evaluateV13AmountCap(limit, product, { ...ctx, proposedDate }, database);
-        const { totalApplied, note } = yearRateTotal(limit, history, ctx);
+        const { totalApplied, note, reached } = yearRateTotal(limit, history, ctx);
         const maxRate = limitValue;
-        if (totalApplied >= maxRate * 0.95) {
+        if (reached) {
           return { violated: true, message: `${product.name}: cumulative ${totalApplied.toFixed(3)} ${limit.limit_unit}${note} approaching/exceeding max ${maxRate}.`, current: totalApplied, max: maxRate };
         }
         return { violated: false, current: totalApplied, max: maxRate };

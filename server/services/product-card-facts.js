@@ -103,7 +103,7 @@ const asAmount = (warning) => ({ type: AMOUNT, limit: warning.max, current: warn
 async function yearUseForProduct(dbh, visit, productId, proposed = null) {
   const visitDay = etCalendarDayOf(visit.scheduled_date);
   const { uses = [], warnings = [] } = await require('./application-limits').checkLimits(visit.customer_id, productId, visitDay, dbh, {
-    proposal: true, ...(proposed ? { proposed } : {}), propertyId: visit.property_id || null, service: visit, excludeScheduledServiceId: visit.id,
+    proposal: true, onlyWords: true, ...(proposed ? { proposed } : {}), propertyId: visit.property_id || null, service: visit, excludeScheduledServiceId: visit.id,
     serviceType: visit.service_type, // bifenthrin's yearly amount is for lawns, not a home's walls
   });
   const sums = warnings.filter((warning) => warning.type === 'yearly_chemical_sum').map(asAmount);

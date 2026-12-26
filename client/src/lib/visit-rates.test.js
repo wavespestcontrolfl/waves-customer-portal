@@ -47,7 +47,8 @@ it("puts a lawn plan item at the slider's rate, its amount and water too", () =>
   expect(atVisitRate(arena, "v1", "a")).toBe(arena);
   keepVisitRates("v1", { a: { label: "High", amount: 0.2938, unit: "oz", per: "1000", carrier: 4 } }, true);
   expect(atVisitRate(arena, "v1", "a")).toMatchObject({ ratePer1000: 0.2938, carrierGalPer1000: 4, amount: 0.588 });
-  expect(atVisitRate({ ...arena, rateUnit: "g" }, "v1", "a").ratePer1000).toBe(0.2203);
+  expect(atVisitRate({ ...arena, rateUnit: "g" }, "v1", "a").ratePer1000).toBe(8.3291);
+  expect(atVisitRate({ ...arena, rateUnit: "fl_oz" }, "v1", "a").ratePer1000).toBe(0.2203);
 });
 
 it("answers in a finish row's own unit: per gallon, or per 1,000 sq ft with grams and ounces read alike", () => {
@@ -60,4 +61,13 @@ it("answers in a finish row's own unit: per gallon, or per 1,000 sq ft with gram
   expect(visitRateIn("v1", "g", "fl oz/gal")).toBe(5.2);
   expect(visitRateIn("v1", "g", "fl_oz")).toBeNull();
   expect(visitRateIn("v1", "z", "oz")).toBeNull();
+});
+
+it("reads a liquid kept in mL or teaspoons in fl oz", () => {
+  keepVisitRates("v1", { x: { amount: 6.8, unit: "mL", per: "1000", carrier: 2 }, b: { amount: 3, unit: "tsp", per: "gallon" } }, true);
+  expect(visitRateIn("v1", "x", "fl_oz")).toBe(0.2299);
+  expect(visitRateIn("v1", "x", "oz")).toBeNull();
+  expect(visitGallonRate("v1", "x")).toEqual({ amount: 0.115, unit: "fl_oz" });
+  expect(visitGallonRate("v1", "b")).toEqual({ amount: 0.5, unit: "fl_oz" });
+  expect(atVisitRate({ ratePer1000: 0.46, rateUnit: "fl_oz", amount: 0.92 }, "v1", "x")).toMatchObject({ ratePer1000: 0.2299, amount: 0.46 });
 });

@@ -51,22 +51,26 @@ function LawnGrassForm({ lawnGrass, officeSize, busy, problem, onSave, onError, 
   const [variety, setVariety] = useState(varietyOnFile);
   const grass = picked || lawnGrass.grassType;
   const isStAugustine = grass === "st_augustine";
-  // A variety belongs to its grass: a new grass clears the old one.
-  const nextVariety = isStAugustine || grass === lawnGrass.grassType ? variety : "";
-  const varied = nextVariety !== varietyOnFile;
+  // A variety belongs to its grass: a new grass starts with none, and the grass on file has its own back.
+  const pickGrass = (key) => {
+    if (key === grass) return;
+    setPicked(key);
+    setVariety(key === lawnGrass.grassType ? varietyOnFile : "");
+  };
+  const varied = variety !== varietyOnFile;
   const resized = size.trim() !== onFile;
   const blocked = busy || !(picked || resized || varied);
   const submit = (event) => {
     event.preventDefault();
     const sqft = Number(size.replace(/[,\s]/g, ""));
     if (resized && !(Number.isInteger(sqft) && sqft > 0 && sqft <= MAX_SQFT)) onError("Enter the lawn size as a whole number, like 4200.");
-    else onSave({ grass: varied ? grass : picked, sqft: resized ? sqft : null, ...(varied && { variety: nextVariety || null }) });
+    else onSave({ grass: varied ? grass : picked, sqft: resized ? sqft : null, ...(varied && { variety: variety || null }) });
   };
   return (
     <form onSubmit={submit} style={{ display: "grid", gap: 12, width: "100%" }}>
       <div style={fieldLabel}>
         <span>Grass type</span>
-        <GrassChoices value={grass} onPick={setPicked} D={D} />
+        <GrassChoices value={grass} onPick={pickGrass} D={D} />
       </div>
       {isStAugustine && <VarietyChoice value={variety} onPick={setVariety} D={D} />}
       {!officeSize && (

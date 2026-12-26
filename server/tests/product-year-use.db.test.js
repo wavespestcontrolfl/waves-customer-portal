@@ -53,6 +53,27 @@ describeDb('yearUseForProduct', () => {
     expect(await at('Quarterly Pest Control Service', 0.5)).toBeNull();
   });
 
+  test('a yearly amount warns before the application that goes over it, and only what is recorded reads as used', async () => {
+    const limits = require('../services/application-limits');
+    const cap = { limit_type: 'annual_max_rate', limit_value: 3.3, limit_unit: 'oz/1000sf/year' };
+    const armada = await product('Sample fungicide', [{ ...cap, severity: 'warning' }]);
+    const strict = await product('Sample blocked product', [cap]);
+    for (const row of [armada, strict]) {
+      const at = (ratePer1000, unit = 'oz') => yearUseForProduct(knex, visit, row.id, { ratePer1000, unit });
+      expect(await at(1.35)).toBeNull();
+      await spray(row, '2026-02-01', { application_rate: 1.35, rate_unit: 'oz' });
+      expect(await at(1.35)).toMatchObject({ text: '41% of the yearly amount used', alert: null });
+      await spray(row, '2026-10-01', { application_rate: 1.35, rate_unit: 'oz' });
+      expect(await at(1.35)).toMatchObject({ text: '82% of the yearly amount used', alert: 'One more goes over the yearly limit.' });
+      expect(await at(38.3, 'g')).toMatchObject({ alert: 'One more goes over the yearly limit.' });
+      expect(await at(0.6)).toMatchObject({ alert: null });
+    }
+    // A plan or a completion: a limit that only warns says so, and one that blocks still judges the record alone.
+    const planned = { proposed: { ratePer1000: 1.35, unit: 'oz' }, proposal: true };
+    expect(await limits.checkLimits(home.customerId, armada.id, '2026-12-26', knex, planned)).toMatchObject({ allowed: true, warnings: [{ type: 'annual_max_rate' }] });
+    expect(await limits.checkLimits(home.customerId, strict.id, '2026-12-26', knex, planned)).toMatchObject({ allowed: true, warnings: [] });
+  });
+
   test('a product with no yearly limit on file says nothing', async () => {
     expect(await yearUseForProduct(knex, visit, (await product('Sample bait', [])).id)).toBeNull();
   });

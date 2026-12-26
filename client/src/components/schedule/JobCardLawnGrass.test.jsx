@@ -170,6 +170,16 @@ describe("job card grass type and lawn size", () => {
     expect(second.sent()).toMatchObject({ grass_type: "bermuda", cultivar: null });
   });
 
+  it("another grass's variety never carries over to St. Augustine", async () => {
+    const { sent } = setup({ ...LAWN, grassType: "bermuda", grassLabel: "Bermuda", cultivar: "Common" });
+    tap("Change");
+    tap("St. Augustine");
+    expect(screen.getByLabelText("Variety")).toHaveValue("");
+    tap("Save");
+    await screen.findByText("Saved. Updating the job card…");
+    expect(sent()).toMatchObject({ grass_type: "st_augustine", cultivar: null });
+  });
+
   it("a variety the office typed stays, and a new size leaves it alone", async () => {
     const { sent } = setup({ ...LAWN, cultivar: "Sapphire" });
     tap("Change");
