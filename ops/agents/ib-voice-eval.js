@@ -21,7 +21,6 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '../..');
 const VoiceFast = require(path.join(ROOT, 'server/services/intelligence-bar/voice-fast'));
-const Question = require(path.join(ROOT, 'server/services/intelligence-bar/voice-question'));
 const World = require(path.join(ROOT, 'server/tests/fixtures/ib-voice/world'));
 const { score } = require(path.join(ROOT, 'server/tests/fixtures/ib-voice/score'));
 
@@ -41,16 +40,7 @@ function askModel(model, input, cwd) {
   });
 }
 
-// want = a tool and its values, ['answer', 'words it must say'], or a kind. "first >> answer" = he answers the question the first
-// command ran into; the two are read as one, as the server does (voice-question.js).
 const wantOf = ([, , want, input]) => (want === 'answer' ? { kind: want, says: input } : input ? { tool: want, input } : { kind: want });
-async function asOne(line, ask) {
-  const [first, answer] = line.split(' >> ');
-  if (!answer) return { words: line };
-  const { fields, result } = await ask({ words: first });
-  const command = result.kind === 'ask' && Question.together({ words: first, ...result }, answer);
-  return command ? { ...command, exact: first, action: fields.action } : null;
-}
 
 // The Claude CLI searches the folder it starts in, so it starts in an empty one, never the Mac's whole temp folder.
 async function main(argv) {
@@ -70,14 +60,9 @@ async function run(argv, cwd) {
       next += 1;
       const [words, open] = cases[i];
       const screen = World.screenOf(open);
-      const ask = async ({ words: said, exact, customerId, action }) => {
-        const fields = await askModel(model, VoiceFast.modelInput(said, { screen: screenText(screen), now: World.NOW }), cwd);
-        if (!fields || (action && fields.action !== action)) return { fields, result: { kind: 'full_bar', reason: fields ? 'another_action' : 'no_answer' } };
-        return { fields, result: await VoiceFast.ground(fields, { words: said, exact, customerId, screen, now: World.NOW, find: World.find, technicianId: World.TECHNICIAN }) };
-      };
-      const one = await asOne(words, ask);
-      const { fields, result } = one ? await ask(one) : { fields: {}, result: { kind: 'full_bar', reason: 'answer_not_joined' } };
-      rows[i] = { case: cases[i], fields, said: one?.words, result, verdict: score(result, wantOf(cases[i])) };
+      const fields = await askModel(model, VoiceFast.modelInput(words, { screen: screenText(screen), now: World.NOW }), cwd);
+      const result = fields ? await VoiceFast.ground(fields, { words, screen, now: World.NOW, find: World.find }) : { kind: 'full_bar', reason: 'no_answer' };
+      rows[i] = { case: cases[i], fields, result, verdict: score(result, wantOf(cases[i])) };
     }
   }));
   for (const row of rows.filter((r) => r.verdict !== 'right')) {
