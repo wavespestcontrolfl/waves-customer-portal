@@ -11,7 +11,7 @@
  * back to the pre-glass page no longer exists.
  */
 import { useSyncExternalStore } from 'react';
-import { copyAllowedInScope } from '@estimate-copy-claims';
+import { PLAN_TERMS_COPY, copyAllowedInScope } from '@estimate-copy-claims';
 import { classifyTermiteScope, TERMITE_SCOPE } from '@estimate-termite-scope';
 
 // Estimate glass COPY release — category-scoped server-side. NOTE: only the
