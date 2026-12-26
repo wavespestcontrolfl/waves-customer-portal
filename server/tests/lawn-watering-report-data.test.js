@@ -6,6 +6,12 @@ const { buildReportV1Data } = require('../services/service-report/report-data');
 const { buildReportIdentitySnapshot } = require('../services/service-report/report-identity-snapshot');
 const { findBannedCustomerCopy } = require('../services/service-report/activity-indicators');
 
+// No live weather here. The builder asks Open-Meteo for the visit's week with a 3.5 s limit made from setTimeout, and a fake
+// clock never fires it: one slow answer from the real service hung these tests until Jest's own limit.
+const realFetch = global.fetch;
+beforeAll(() => { global.fetch = jest.fn(async () => { throw new Error('no network in this test'); }); });
+afterAll(() => { global.fetch = realFetch; });
+
 const FAIL = Symbol('table read fails');
 function makeKnex(fixtures) {
   const knex = (table) => {
