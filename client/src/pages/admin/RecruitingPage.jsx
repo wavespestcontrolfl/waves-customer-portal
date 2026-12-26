@@ -601,14 +601,8 @@ function StageChangeDialog({
       </DialogBody>
       {!sendResult && (
         <DialogFooter>
-          <Button size="sm" variant="ghost" onClick={onClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            onClick={onConfirm}
-            disabled={busy || previewLoading || !preview || stale}
-          >
+          <Button size="sm" variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button size="sm" onClick={onConfirm} disabled={busy || previewLoading || !preview || stale}>
             {busy ? "Sending…" : "Confirm"}
           </Button>
         </DialogFooter>
