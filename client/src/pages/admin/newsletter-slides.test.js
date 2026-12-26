@@ -16,11 +16,11 @@ describe("newsletterSlides", () => {
     expect(slides({ buckets: [FEED.buckets[1]] })[0]).toEqual({ name: "Opens", say: "No newsletter to judge yet" });
   });
 
-  it("counts who gets it, and names people in no known state as other", () => {
-    expect(slides()[1].say).toBe("1,284 people get the newsletter");
+  it("counts the active ones, and names people in no known state as other", () => {
+    expect(slides()[1].say).toBe("1,284 active subscribers");
     expect(slides()[1].rows.map((r) => r.label)).toEqual(["Active", "Pending", "Unsubscribed"]);
     expect(slides({ subscribers: { active: 1, waitlist: 3, bounced: 2 } })[1].rows.at(-1)).toMatchObject({ label: "Other", amount: 5 });
-    expect(slides({ subscribers: {} })[1].say).toBe("Nobody gets the newsletter yet");
+    expect(slides({ subscribers: {} })[1].say).toBe("No active subscribers yet");
   });
 
   it("says so when it cannot be read", () => {

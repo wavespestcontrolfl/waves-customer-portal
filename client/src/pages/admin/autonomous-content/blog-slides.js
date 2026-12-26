@@ -19,7 +19,7 @@ function clicks(feed) {
 
 // The stored verdict weighs position and clicks together, so no word here says a post moved up on Google.
 function after({ after: { posts, ...counts } }) {
-  if (!posts) return { say: "No posts published yet" };
+  if (!posts) return { say: "No posts measured yet" };
   const known = Object.keys(VERDICTS).map((key) => row(key, VERDICTS[key].text, counts[key], key === "improved" ? CHART_BAR : CHART_BAR_SOFT));
   return {
     say: `${counts.improved} of ${posts} post${posts === 1 ? "" : "s"} improved`,

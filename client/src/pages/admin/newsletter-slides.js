@@ -21,12 +21,13 @@ function opens(feed) {
 }
 
 const NAMED = [["active", "Active"], ["pending", "Pending"], ["unsubscribed", "Unsubscribed"]];
+// By the state each address was saved with. A send also leaves out people who opted out elsewhere, so this is not who gets it.
 function subscribers({ subscribers: people }) {
   const active = people.active || 0;
   const other = sum(Object.entries(people), ([status, n]) => (NAMED.some(([key]) => key === status) ? 0 : n));
   const rows = [...NAMED.map(([key, label]) => [key, label, people[key] || 0]), ...(other ? [["other", "Other", other]] : [])];
   return {
-    say: active ? `${count(active)} ${active === 1 ? "person gets" : "people get"} the newsletter` : "Nobody gets the newsletter yet",
+    say: active ? `${count(active)} active subscriber${active === 1 ? "" : "s"}` : "No active subscribers yet",
     rows: rows.map(([key, label, n]) => row(key, label, n, key === "active" ? CHART_BAR : CHART_BAR_SOFT, count(n))),
   };
 }

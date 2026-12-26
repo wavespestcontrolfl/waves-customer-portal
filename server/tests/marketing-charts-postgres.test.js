@@ -75,19 +75,22 @@ postgres('marketing charts against migrated PostgreSQL', () => {
     expect(feed.promoters).toEqual([{ id: b, name: 'Bea Sample', customers: 2 }, { id: a, name: 'Ann Sample', customers: 1 }]);
   });
 
-  test('blog: only clicks on our posts, whatever the address looks like, and the last day still coming in', async () => {
-    await trx('blog_posts').insert([['A', 'https://www.wavespestcontrol.com/fx-mkt-a/'], ['B', 'https://fx-mkt.test/b']].map(([title, astro_live_url]) => ({ title, astro_live_url })));
+  test('blog: only our posts count, whatever the address looks like, each by its latest change, and the last day is still coming in', async () => {
+    await trx('blog_posts').insert([['A', 'https://www.wavespestcontrol.com/fx-mkt-a/'], ['B', 'https://fx-mkt.test/b'], ['C', 'https://fx-mkt.test/c'], ['D', 'https://fx-mkt.test/d']].map(([title, astro_live_url]) => ({ title, astro_live_url })));
     const page = (page_url, date, clicks) => ({ page_url, date, clicks, domain: 'fx-mkt' });
     await trx('gsc_pages').insert([
       page('https://wavespestcontrol.com/fx-mkt-a', '2031-06-30', 4), page('https://www.wavespestcontrol.com/fx-mkt-a/?utm_source=x', '2031-07-01', 3),
       page('https://fx-mkt.test/b/', '2031-07-02', 5), page('https://www.wavespestcontrol.com/fx-mkt-service/', '2031-07-02', 90), page('https://fx-mkt.test/b/', '2031-01-31', 50),
     ]);
-    const post = (verdict, fields) => ({ page_url: `https://fx-mkt.test/${next()}`, deployed_at: IN, checked_14d_at: IN, verdict, ...fields });
-    await trx('content_optimization_impact').insert([post('improved'), post('regressed'), post('insufficient_data'), post(null, { checked_14d_at: null }), post('improved', { deployed_at: OUT })]);
+    const change = (slug, verdict, fields) => ({ page_url: `https://fx-mkt.test/${slug}`, deployed_at: IN, checked_14d_at: IN, verdict, ...fields });
+    await trx('content_optimization_impact').insert([
+      change('b/', 'improved'), change('b', 'regressed', { deployed_at: '2031-06-30T15:00:00Z' }), change('c', 'regressed'), change('d', null, { checked_14d_at: null }),
+      change('service', 'improved'), change('c', 'improved', { deployed_at: OUT }),
+    ]);
     const feed = await blogCharts('6m', NOW);
     expect(months(feed, 'clicks')).toEqual([['2031-06-01', 4], ['2031-07-01', 8]]);
     expect(feed.posts.map((p) => [p.title, p.clicks])).toEqual([['A', 7], ['B', 5]]);
-    expect(feed.after).toEqual({ posts: 4, improved: 1, neutral: 0, regressed: 1 });
+    expect(feed.after).toEqual({ posts: 3, improved: 1, neutral: 0, regressed: 1 });
     expect((await blogCharts('30d', NOW)).unfinished).toBe(true);
     await trx('gsc_pages').insert(page('https://fx-mkt.test/b/', '2031-07-21', 0));
     expect((await blogCharts('30d', NOW)).unfinished).toBe(false);

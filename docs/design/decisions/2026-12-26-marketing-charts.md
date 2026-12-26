@@ -5,7 +5,7 @@
 - Decision: each chart is a card with its headline over rounded blue bars or one smooth line, and one time dropdown for the page. Each section reads its own `/charts`: Reviews, Referrals, Blog, Newsletter and Assessments. Routes draws what it already reads and has no time to pick, because it is always the next 14 days and this month.
   - Newsletter has a Dashboard tab, last, with the open rate and the subscribers. A newsletter counts once it has had two days to be opened.
   - A blog post counts by its live address, so clicks on our other pages are left out. Google's clicks come two or three days late, so the last point is dashed until they are in.
-  - After publishing says a post improved, never that it moved up on Google: the stored verdict weighs position and clicks together.
+  - After publishing counts blog posts only, each by its latest change in the period. It says a post improved, never that it moved up on Google: the stored verdict weighs position and clicks together.
   - The best review text is named only from 10 asks or more.
   - The numbers in words on Routes (what stops the ads, what allows the normal budget, Sunday openings) are rows of the status card.
 - Left out: how many each office was asked and still has to ask, the split between text and email, the monthly value and yearly estimate of referrals, and a promoter's earnings, which are on the Promoters tab.

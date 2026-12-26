@@ -18,7 +18,7 @@ describe("blogSlides", () => {
   it("puts every post in one of the four rows, and never says one moved up on Google", () => {
     expect(slides()[1].say).toBe("18 of 41 posts improved");
     expect(slides()[1].rows.map((r) => [r.label, r.amount])).toEqual([["Improved", 18], ["No change", 12], ["Worse", 4], ["Not enough data", 7]]);
-    expect(slides({ after: { posts: 0 } })[1]).toEqual({ name: "After publishing", say: "No posts published yet" });
+    expect(slides({ after: { posts: 0 } })[1]).toEqual({ name: "After publishing", say: "No posts measured yet" });
   });
 
   it("gives the top post as a share of all the clicks", () => {
