@@ -41,9 +41,8 @@ describe('lsa simulation: the lines of the morning email', () => {
   test('after that: the real ad next to what the same number of days may give', () => {
     const data = { ...base, today: '2026-12-30', doneDays: 2, expected: { enough: band(1, 2), few: band(0, 0) }, ad: real() };
     expect(formatLsaSimulationLines(data)).toEqual([
-      'Real ad yesterday: no paid call',
       'Real ad, Dec 28 to Dec 29: 1 paid call, $60, 0 missed, 1 new customer, $250 first-visit sales',
-      'Expected by now: 1 to 2 calls if $60 is enough, 0 if it is too low',
+      'The practice run expected by now: 1 to 2 calls if $60 is enough, 0 if it is too low',
       MATT_LINE,
     ]);
   });
@@ -51,14 +50,9 @@ describe('lsa simulation: the lines of the morning email', () => {
   test('a cost that Google has not sent yet is never shown as $0', () => {
     const days = [{ date: '2026-12-28', spend: null }, { date: '2026-12-29', spend: null }];
     const first = { ...base, today: '2026-12-29', doneDays: 1, ad: real({ costUntil: null, days, totals: { calls: 1, spend: 0, missed: 0, customers: 1 } }) };
-    expect(formatLsaSimulationLines(first).slice(0, 2)).toEqual(['Real ad yesterday: 10:05 AM answered, became a customer', 'Real ad, Dec 28: 1 paid call, cost not in yet, 0 missed, 1 new customer']);
+    expect(formatLsaSimulationLines(first).slice(0, 1)).toEqual(['Real ad, Dec 28: 1 paid call, cost not in yet, 0 missed, 1 new customer']);
     const later = { ...base, today: '2026-12-30', doneDays: 2, ad: real({ costUntil: '2026-12-28', days: [{ date: '2026-12-28', spend: 60 }, { date: '2026-12-29', spend: null }, { date: '2026-12-30', spend: null }] }) };
-    expect(formatLsaSimulationLines(later)[1]).toContain('$60 until Dec 28');
-  });
-
-  test('a call without a phone match is not called missed', () => {
-    const data = { ...base, today: '2026-12-29', doneDays: 1, ad: real({ calls: [call('2026-12-28', 10, { answered: null })] }) };
-    expect(formatLsaSimulationLines(data)[0]).toContain('10:05 AM not matched yet');
+    expect(formatLsaSimulationLines(later)[0]).toContain('$60 until Dec 28');
   });
 
   test('says when the ad no longer runs as planned', () => {
@@ -160,7 +154,7 @@ describe('lsa simulation: rows from the database', () => {
     expect([before.weekBudget, before.otherBudget, before.text.warnings, before.expected.enough.calls.high]).toEqual([null, null, [], 6]);
     const after = await read('2027-01-12T17:00:00Z');
     expect([after.text.limit, after.expected]).toEqual([null, null]);
-    expect(formatLsaSimulationLines(after).join()).not.toMatch(/Expected by now|LSA limit/);
+    expect(formatLsaSimulationLines(after).join()).not.toMatch(/expected by now|LSA limit/);
   });
 
   test('the comparison ends on Jan 17 and is gone after the last email: a new limit would not fit those days', async () => {
