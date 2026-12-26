@@ -34,7 +34,7 @@ const { createScheduledService } = require('../services/booking/create-scheduled
 const { placeMovedVisit } = require('../services/scheduling/arrival-route');
 const logger = require('../services/logger');
 const {
-  ensurePackageFollowUpVisit, packageFollowUpDate, isPackageFollowUpServiceKey,
+  ensurePackageFollowUpVisit, bookFollowUpAfterEstimateLink, packageFollowUpDate, isPackageFollowUpServiceKey,
   PACKAGE_FOLLOWUP_SOURCE_ACTION, PACKAGE_FOLLOWUP_SERVICE_KEYS,
 } = require('../services/package-followup-booking');
 
@@ -256,6 +256,24 @@ describe('ensurePackageFollowUpVisit', () => {
       expect(await ensurePackageFollowUpVisit({ trx: quoted(2), primary: { ...german, source_estimate_id: null }, cols: COLS })).toBeNull();
       expect(createScheduledService).not.toHaveBeenCalled();
       expect(raiseAdminAlert).not.toHaveBeenCalled();
+    });
+
+    test('a staff booking linked to its estimate only after it saved is asked again once linked', async () => {
+      const trx = quoted(2);
+      expect(await ensurePackageFollowUpVisit({ trx, primary: { ...german, source_estimate_id: null }, cols: COLS })).toBeNull();
+      const linked = (table) => {
+        const chain = trx(table);
+        if (table !== 'scheduled_services') return chain;
+        return { ...chain, where: (arg) => (arg.id === german.id ? { first: async () => german } : chain.where(arg)) };
+      };
+      linked.transaction = async (fn) => fn(linked);
+      await bookFollowUpAfterEstimateLink(linked, german.id);
+      expect(createScheduledService).toHaveBeenCalledTimes(1);
+      expect(await bookFollowUpAfterEstimateLink({ transaction: async () => { throw new Error('db down'); } }, german.id)).toBeNull();
+      // Every late link in the staff booking route runs this helper, which asks again.
+      const src = require('fs').readFileSync(require.resolve('../routes/admin-schedule'), 'utf8');
+      const helper = src.slice(src.indexOf('const stampCreatedRowsFromEstimateProperty'), src.indexOf('// Record the win for a phone-accepted quote'));
+      expect(helper).toContain('bookFollowUpAfterEstimateLink(db, svc.id)');
     });
 
     test('a visit 2 that fails to book tells the office; the other packages keep their closeout reminder', async () => {

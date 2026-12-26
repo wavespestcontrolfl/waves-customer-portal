@@ -44,11 +44,18 @@ function germanRequestOptions({ options, selectedServices } = {}) {
   return picked && normalizeRoachType(o.roachType).roachType === 'german' ? o : null;
 }
 
-// What an estimate that kept only its inputs asked for: null (no cleanout, or it has a stored result), else { severity } with the
-// retired level, or null for none.
+// Whether a stored result says what was sold. An empty one says nothing, except a server reprice's: there, nothing is left.
+function resultDecides(data) {
+  if (data.result && String(data.pricingAuthorityAtLock || '').toUpperCase() === 'SERVER') return true;
+  const { hasPricedLines } = require('./estimate-pricing-audit');
+  return storedRows(data, Boolean).length > 0 || [data.result, data.engineResult].filter(Boolean).some((one) => hasPricedLines(one));
+}
+
+// What an estimate that kept only its inputs asked for: null (no cleanout, or a stored result decides), else { severity } with
+// the retired level, or null for none.
 function cleanoutRequest(estData) {
   const data = parsed(estData) || {};
-  if (data.result || data.engineResult) return null;
+  if (resultDecides(data)) return null;
   const o = germanRequestOptions(data.engineRequest || {});
   if (o) return { severity: legacyLevelOf(o.germanRoachSeverity || o.roachSeverity) };
   const service = (data.engineInputs || data.inputs)?.services?.germanRoach;
@@ -96,9 +103,11 @@ async function atCommercialProperty(conn, visit) {
 async function soldAsTwoVisitCleanout(conn, visit) {
   if (!visit.source_estimate_id) return false;
   const estimate = await conn('estimates').where({ id: visit.source_estimate_id }).first('estimate_data');
-  const rows = storedRows(estimate?.estimate_data, isCleanoutRow);
-  if (rows.some(isCommercialRow) || quotedVisits(estimate?.estimate_data, rows) !== 2) return false;
-  return rows.length > 0 || !(await atCommercialProperty(conn, visit));
+  const data = parsed(estimate?.estimate_data);
+  const rows = storedRows(data, isCleanoutRow);
+  if (rows.some(isCommercialRow) || quotedVisits(data, rows) !== 2) return false;
+  if (rows.length) return true;
+  return !require('./estimate-delivery-options').isCommercialEstimateData(data) && !(await atCommercialProperty(conn, visit));
 }
 
 module.exports = { germanRoachSoldTerms, germanRoachReplayOverrides, soldAsTwoVisitCleanout };

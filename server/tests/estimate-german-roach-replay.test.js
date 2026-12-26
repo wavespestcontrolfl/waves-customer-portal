@@ -114,6 +114,14 @@ describe('a saved German roach quote keeps what it was sold with', () => {
   test('inputs with no stored price keep the level they name; a parked or missing row takes the home price', () => {
     expect(germanRoachSoldTerms({ engineInputs: inputs('moderate') })).toEqual({ price: 450, visits: 3, severity: 'moderate' });
     expect(germanRoachSoldTerms({ engineInputs: inputs() })).toBeNull();
+    for (const empty of [{ result: {} }, { engineResult: { lineItems: [] } }, { result: { oneTime: { items: [] } }, engineResult: {} }]) {
+      const stored = { engineInputs: inputs('heavy'), ...empty };
+      expect(cleanout(generateEstimate(extractEngineInputs(stored)))).toMatchObject({ price: 550, visits: 4 });
+    }
+    // A result that sold other services, or that the server repriced to nothing, says the cleanout was taken off.
+    const pestOnly = { recurring: { services: [{ service: 'pest_control', name: 'Pest Control', mo: 40, annual: 480 }] } };
+    expect(germanRoachSoldTerms({ engineInputs: inputs('heavy'), result: pestOnly })).toBeNull();
+    expect(germanRoachSoldTerms({ engineInputs: inputs('heavy'), result: {}, pricingAuthorityAtLock: 'SERVER' })).toBeNull();
     const parked = { engineInputs: inputs(), result: { oneTime: { specItems: [{ service: 'german_roach', price: null, quoteRequired: true }] } } };
     expect(germanRoachSoldTerms(parked)).toBeNull();
     expect(cleanout(generateEstimate(extractEngineInputs(parked)))).toMatchObject({ price: 350, visits: 2 });
@@ -168,6 +176,12 @@ describe('which booked cleanout owes one free visit 2', () => {
     expect(await soldAsTwoVisitCleanout(conn(estimate({ service: 'german_roach', price: null, quoteRequired: true })), unpriced)).toBe(false);
     expect(await soldAsTwoVisitCleanout(conn({ estimates: { estimate_data: { result: { oneTime: { items: [] } } } } }), visit)).toBe(false);
     expect(await soldAsTwoVisitCleanout(conn({}), visit)).toBe(false);
+  });
+  test('an inputs-only commercial quote owes none, whatever the customer record says', async () => {
+    const rows = (extra) => ({ estimates: { estimate_data: { engineInputs: { ...inputs(), ...extra } } }, customers: { property_type: null } });
+    expect(await soldAsTwoVisitCleanout(conn(rows({})), visit)).toBe(true);
+    expect(await soldAsTwoVisitCleanout(conn(rows({ isCommercial: true })), visit)).toBe(false);
+    expect(await soldAsTwoVisitCleanout(conn(rows({ propertyType: 'commercial' })), visit)).toBe(false);
   });
   test('a restaurant quote owes none, and neither does a cleanout with no quote, whatever its price', async () => {
     for (const row of [{ isCommercial: true }, { name: 'Commercial German Roach Cleanout — 2 Visit Program' }]) {

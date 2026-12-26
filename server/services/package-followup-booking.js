@@ -349,6 +349,20 @@ async function ensurePackageFollowUpVisit({ trx, primary, cols = null } = {}) {
   }
 }
 
+// The same, for a committed visit 1 whose estimate was linked after it was booked (a German roach cleanout owes visit 2 only by
+// its estimate). Safe to repeat: a visit 1 that ever had a visit 2 gets no other. Never throws.
+async function bookFollowUpAfterEstimateLink(conn, visitId) {
+  try {
+    return await conn.transaction(async (trx) => {
+      const primary = await trx('scheduled_services').where({ id: visitId }).first();
+      return ensurePackageFollowUpVisit({ trx, primary });
+    });
+  } catch (err) {
+    logger.error(`[package-followup] visit 2 check after the estimate link failed for ${visitId}: ${errTag(err)}`);
+    return null;
+  }
+}
+
 async function bookInSavepoint(sp, outerTrx, primary, cols) {
   const catalogRow = await resolvePackageCatalogRow(sp, primary);
   if (!catalogRow) return null;
@@ -492,6 +506,7 @@ async function assertNoLivePackageChildLocked(trx, parentIds = [], message) {
 
 module.exports = {
   ensurePackageFollowUpVisit,
+  bookFollowUpAfterEstimateLink,
   hasLivePackageChild,
   assertNoLivePackageChildLocked,
   mirrorPrimaryAddressOntoPackageChildren,
