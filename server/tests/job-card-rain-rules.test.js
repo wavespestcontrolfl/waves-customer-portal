@@ -461,6 +461,7 @@ describe('the Dispatch weather chip', () => {
     const names = new Map(products.map((p) => [p.id, p.name]));
     const at = (windMph) => weatherIssue(buildSprayCheck({ products, hourly: hours(Array(26).fill(0), { windMph }), now: NOW, rainRules: rulesOn(products, 'Every 6 Weeks Lawn Care Service') }), true, names);
     expect(at(12).label).toBe('Wind caution · Celsius WG, Blindside Herbicide');
+    expect(at(12)).toMatchObject({ heading: 'Wind caution', names: ['Celsius WG', 'Blindside Herbicide'] });
     expect(at(16).label).toBe('Wind caution · Artavia 2 SC, Celsius WG, Blindside Herbicide');
     expect(at(10)).toBeNull();
   });

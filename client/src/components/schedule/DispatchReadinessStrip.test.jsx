@@ -50,6 +50,19 @@ describe('dispatch readiness', () => {
     expect(button.querySelector('svg').getAttribute('class')).toContain('cloud-rain');
   });
 
+  it('scrolls the names when several products share a caution, and keeps one name still', () => {
+    const several = { kind: 'weather', status: 'caution', label: 'Wind caution · Celsius WG, Blindside Herbicide', heading: 'Wind caution', names: ['Celsius WG', 'Blindside Herbicide'] };
+    const { rerender } = render(<DispatchReadinessStrip readiness={{ issues: [several, { status: 'hold', label: 'No lawn size on file' }] }} onOpen={() => {}} />);
+    const button = screen.getByRole('button', { name: `No lawn size on file · ${several.label}. Open Job Card` });
+    const names = screen.getByTestId('caution-names');
+    expect(names.textContent).toBe('Celsius WGBlindside Herbicide'.repeat(2));
+    expect(button.textContent).toBe(`No lawn size on fileWind caution ·${names.textContent}`);
+    rerender(<DispatchReadinessStrip readiness={{ issues: [several] }} onOpen={() => {}} compact />);
+    expect(screen.getByRole('button').textContent).toBe(several.label);
+    rerender(<DispatchReadinessStrip readiness={{ issues: [{ kind: 'weather', status: 'caution', label: 'Wind caution · Blindside Herbicide' }] }} onOpen={() => {}} />);
+    expect(screen.queryByTestId('caution-names')).toBeNull();
+  });
+
   // Low is a reminder to order (owner 2026-12-21), not something to check before the visit.
   it('renders low stock neutral, with a package icon, and red as soon as another issue is a hold', () => {
     const low = { kind: 'stock', status: 'low', label: 'Low stock: LESCO Crosscheck Plus, 128 fl oz left' };

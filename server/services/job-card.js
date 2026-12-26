@@ -2385,8 +2385,9 @@ function weatherIssue(sprayCheck, isToday, names = new Map()) {
   if (caution) {
     // Every product with the same caution is named (owner 2026-12-26), so one name never reads as "the others are fine".
     const same = sprayCheck.verdicts.filter((v) => v.verdict === 'caution' && cautionChipLabel(v) === cautionChipLabel(caution));
-    const who = [...new Set(same.map((v) => names.get(v.productId)).filter(Boolean))].join(', ');
-    return { kind: 'weather', status: 'caution', label: cautionChipLabel(caution, who) };
+    const who = [...new Set(same.map((v) => names.get(v.productId)).filter(Boolean))];
+    // Two or more names scroll beside the heading on the phone card.
+    return { kind: 'weather', status: 'caution', label: cautionChipLabel(caution, who.join(', ')), ...(who.length > 1 ? { heading: cautionChipLabel(caution), names: who } : {}) };
   }
   if (!isToday) return null;
   if (sprayCheck.verdicts.some((v) => v.verdict === 'unknown')) return { kind: 'weather', status: 'unknown', label: 'Weather unknown' };
