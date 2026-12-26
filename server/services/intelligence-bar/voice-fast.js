@@ -411,7 +411,7 @@ function alreadyBooked(fields, words, visits) {
 const A_QUESTION = /^(?:(?:uh|um|hey|so|ok|okay|and|waves) )*(?:is|are|has|have|did|was|were|do|does)\b|\b(?:is|are|was|were|has|did|does) (?:her|his|their|the|this|that|it|she|he|they|we|you)\b/;
 const ONE_VISIT = /\b(?:visit|appointment|stop)\b/;
 // It removes something, so he must say so: a cancellation needs one of these, not only the absence of another request.
-const CANCELS = /\b(?:cancel|(?:needs?|wants?|get|have|like|please)\b.*\bcancell?ed|call (?:\w+ ){0,4}off|(?:take|pull|cross|knock|get|come|comes|scratch|strike)\b.*\b(?:off|(?:from|out of) the (?:schedule|calendar|books?))|get rid of|remove|drop|scratch|kill|nix|dump|ditch|axe|scrap|wipe|cut|clear|delete)\b/;
+const CANCELS = /\b(?:cancel|(?:needs?|wants?|get|have|like|please)\b.*\bcancell?ed|call (?:\w+ ){0,4}off|(?:take|pull|cross|knock|get|come|comes|scratch|strike)\b.*\b(?:off|(?:from|out of) the (?:schedule|calendar|books?))|get rid of|remove|drop|scratch|kill|nix|dump|ditch|axe|scrap|wipe|cut|clear|delete|strike)\b/;
 const MAY_CANCEL = /\b(?:might|may|undo|uncancel|reminder|discount|can (?!you|we|i)\w+)\b/;
 const OFF_A_ROUTE = /\b(?:routes?|my)\b|\b(?:his|her|their) (?:schedule|calendar|list)\b/; // "take her off my route": somebody else can still go
 function cancelsOneVisit(words, { said, pointed, screen }) {
@@ -462,6 +462,7 @@ const BUILD = {
     return cancelsOneVisit(ctx.words, ctx) ? call('cancel_appointment', { appointment_id: ctx.visit.id }) : bar('cancel_what');
   },
   async next_visit(fields, { customer, visits, words, now, technicianId, pointed, screen }) {
+    if (/\bpull\b(?! up)/.test(norm(words))) return bar('another_question'); // "pull his next visit": look it up, or take it off?
     if (pointed || (screen.visitId && !/\b(?:next|again|upcoming|due)\b/.test(norm(words)))) return bar('another_question'); // "what time is that appointment": the open one
     const day = Words.daysIn(Words.fold(words), now); // "is she booked Tuesday", "her next visit at 1 PM": not simply the next one
     const time = Words.timesIn(day.rest);
@@ -660,7 +661,7 @@ const USES = {
   visit_price: ['person', 'street', 'service', 'amount', 'day'],
   cancel_visit: ['person', 'street', 'service', ...DAY_AND_TIME],
   text_customer: HIS_WORDS, house_note: HIS_WORDS,
-  next_visit: ['person', 'street', 'service'], next_stop: [], my_schedule: ['day'],
+  next_visit: ['person', 'street', 'service'], next_stop: ['day'], my_schedule: ['day'],
   stock_add: STOCK_FIELDS, stock_lost: STOCK_FIELDS, stock_count: STOCK_FIELDS, restock_request: STOCK_FIELDS,
 };
 const OWN_DAY = new Set(['next_stop', 'my_schedule']);

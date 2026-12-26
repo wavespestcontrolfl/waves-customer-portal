@@ -109,4 +109,12 @@ describe('a fresh set, 2026-12-26', () => {
     expect((await text('text Tom Nguyen the lawn needs about thirty minutes to dry', 'the lawn needs about thirty minutes to dry')).reason).toBe('label_facts_first');
     expect((await text('text Tom Nguyen keep the dogs off the grass for thirty minutes', 'keep the dogs off the grass for thirty minutes')).reason).toBe('label_facts_first');
   });
+  test('"pull his next visit" may take it off: no answer, and no card', async () => {
+    expect((await check("Hey, can you pull Robert Fielding's next visit?", { action: 'next_visit', person: 'Robert Fielding' })).kind).toBe('full_bar');
+    expect((await check("pull up Robert Fielding's next visit", { action: 'next_visit', person: 'Robert Fielding' })).kind).toBe('answer');
+  });
+  test('"next stop today" is his next stop, "next stop tomorrow" is another question', async () => {
+    expect((await check('gimme the next stop I got today', { action: 'next_stop', day: '2026-12-21' })).reply).toMatch(/Sam Porter at 2 PM/);
+    expect((await check('gimme the next stop I got tomorrow', { action: 'next_stop', day: '2026-12-22' })).kind).toBe('full_bar');
+  });
 });
