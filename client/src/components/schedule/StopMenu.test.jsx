@@ -192,6 +192,16 @@ it.each([
   expect(Boolean(screen.queryByRole('button', { name: 'Book' }))).toBe(shows);
 });
 
+it.each([
+  ['a technician on a plan visit', { isRecurring: true }, { canChangePlan: true }, true],
+  ['nobody on a one-time visit', {}, { canChangePlan: true }, false],
+  ['nobody while the switch is off', { isRecurring: true }, {}, false],
+  ['the office, which has its own form', { isRecurring: true }, { canChangePlan: true, office: true }, false],
+])('offers Plan to the right person: %s', (_, visit, props, shows) => {
+  render(menu({ ...VISIT, ...visit }, props));
+  expect(Boolean(screen.queryByRole('button', { name: 'Plan' }))).toBe(shows);
+});
+
 it('tells the office about a no-show only when the button is tapped, and says when it did not arrive', async () => {
   adminFetch.mockReset();
   adminFetch.mockRejectedValueOnce(new Error('No signal')).mockResolvedValueOnce({ success: true });

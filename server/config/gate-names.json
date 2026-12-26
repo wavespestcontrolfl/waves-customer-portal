@@ -814,6 +814,7 @@
   "GATE_TECH_BOOK_SERIES": ["Technician books plans and sets prices", "Lets a technician book a repeating visit, or type the price, for a customer on their route."],
   "GATE_TECH_BOOK_VISIT": ["Technician booking from a stop", "Lets a technician book a visit for a customer on their route, who then gets the usual reminder texts."],
   "GATE_TECH_CANCEL_VISITS": ["Technician cancels visits", "Lets a technician cancel or skip a visit on their route, or end its plan, and decide on the late-cancel fee."],
+  "GATE_TECH_CHANGE_PLAN": ["Technician changes a plan", "Lets a technician change the price of a plan on their route, and how often a pest plan is visited."],
   "GATE_TECH_MOVE_SERIES": ["Technician moves a whole plan", "Lets a technician move a recurring visit on their route together with its later visits."],
   "GATE_TECH_CARD_ON_FILE": ["Technician charges saved card at visit", "Lets a technician charge a customer's saved card for their own completed visit today."],
   "GATE_TECH_CART_ORDERS": ["Technician supply cart requests", "Lets technicians request supplies from a weekly-limited cart, which the office then buys."],
