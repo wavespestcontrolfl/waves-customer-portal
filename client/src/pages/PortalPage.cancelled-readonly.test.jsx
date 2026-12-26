@@ -117,7 +117,7 @@ describe('BillingTab — add-a-service and refer cards', () => {
     expect(onSwitchTab).toHaveBeenCalledWith('refer');
     // The request says which tab the customer tapped on, so the office
     // request names Billing and not Home.
-    screen.getByRole('button', { name: 'Get estimate' }).click();
+    screen.getByRole('button', { name: 'Get a price' }).click();
     await waitFor(() => expect(api.requestPropertyRecommendation).toHaveBeenCalledWith(
       expect.objectContaining({ cardId: 'plan_offer', serviceKey: 'lawn_care', surface: 'billing' }),
     ));

@@ -280,7 +280,7 @@ describe('Item 2: iPhone taps, Face ID privacy, pull-to-refresh, Camera Roll, an
     api.oneTapRelease.mockResolvedValue({ released: true });
 
     const view = render(<DashboardTab customer={baseCustomer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
-    fireEvent.click(await screen.findByText('Add now — $84.00 per application'));
+    fireEvent.click(await screen.findByText('Add now, $84.00 per application'));
     expect(await screen.findByRole('dialog', { name: /Add Lawn Care/ })).toBeInTheDocument();
 
     biometricState.locked = true;
@@ -456,7 +456,7 @@ describe('Item 3: One-Tap Add-Service post-purchase refreshes and MyPlanTab lift
     const refreshCustomer = vi.fn().mockResolvedValue(baseCustomer);
 
     render(<DashboardTab customer={baseCustomer} refreshCustomer={refreshCustomer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
-    fireEvent.click(await screen.findByText('Add now — $84.00 per application'));
+    fireEvent.click(await screen.findByText('Add now, $84.00 per application'));
     fireEvent.click(await screen.findByText('Agree and choose a time'));
     fireEvent.click(await screen.findByText(/Arrival 8:00 AM–10:00 AM/));
     await screen.findByText(/held for 15 minutes/);
@@ -477,11 +477,11 @@ describe('Item 3: One-Tap Add-Service post-purchase refreshes and MyPlanTab lift
     const refreshCustomer = vi.fn().mockResolvedValue(baseCustomer);
 
     render(<MyPlanTab customer={baseCustomer} refreshCustomer={refreshCustomer} />);
-    const addHeading = await screen.findByText('Add to your plan');
+    const addHeading = await screen.findByText('You could add');
     const includedHeading = await screen.findByText('Included Services');
     expect(addHeading.compareDocumentPosition(includedHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    fireEvent.click(screen.getByText('Add now — $84.00 per application'));
+    fireEvent.click(screen.getByText('Add now, $84.00 per application'));
     fireEvent.click(await screen.findByText('Agree and choose a time'));
     fireEvent.click(await screen.findByText(/Arrival 8:00 AM–10:00 AM/));
     await screen.findByText(/held for 15 minutes/);
@@ -512,7 +512,7 @@ describe('Item 3: One-Tap Add-Service post-purchase refreshes and MyPlanTab lift
     try {
       const view = render(<DashboardTab customer={baseCustomer} onSwitchTab={() => {}} onOpenPlanService={() => {}} />);
       await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-      fireEvent.click(screen.getByText('Add now — $84.00 per application'));
+      fireEvent.click(screen.getByText('Add now, $84.00 per application'));
       await act(async () => { await Promise.resolve(); await Promise.resolve(); });
       fireEvent.click(screen.getByText('Agree and choose a time'));
       fireEvent.click(screen.getByText(/Arrival 8:00 AM–10:00 AM/));
