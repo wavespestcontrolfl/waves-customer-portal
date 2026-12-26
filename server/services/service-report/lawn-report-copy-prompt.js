@@ -160,6 +160,9 @@ const DEDICATED_SERVICE_PROFILES = new Map(Object.entries({
   lawn_care_6week: ['lawn', null], lawn_care_quarterly: ['lawn', null],
   lawn_re_service: ['lawn', 'one_time_lawn_treatment'],
   lawn_care_one_time: ['lawn', 'one_time_lawn_treatment'],
+  lawn_weed_one_time: ['lawn', 'one_time_lawn_treatment'],
+  lawn_fertilization_one_time: ['lawn', 'one_time_lawn_treatment'],
+  lawn_fungus_one_time: ['lawn', 'one_time_lawn_treatment'],
   lawn_pest_knockdown: ['lawn', 'one_time_lawn_treatment'],
   lawn_tree_shrub_combo: ['lawn', null],
   // Area add-ons (20261008200000), generic lane: the lawn writer, never a typed

@@ -1188,6 +1188,7 @@ enforce advance lead times (`48h` German Roach / Flea; `72h` Bed Bug). Safe `<=2
 short services (`cockroach_control`, `german_roach`, `vehicle_german_roach`, `flea_tick`,
 `tick_control`, `wdo_inspection`, `mud_dauber_removal`, `rodent_dead_animal_removal`,
 `area_addon_web_sweep`, `area_addon_fire_ant_yard`, `lawn_pest_knockdown`,
+`lawn_weed_one_time`, `lawn_fertilization_one_time`, `lawn_fungus_one_time` (2026-12-26),
 `rodent_inspection`, `mosquito_misting_service`, `mosquito_misting_refill`) are accepted
 by `/api/booking/*` with server-pinned durations and catalog `service_id` linking so
 two-treatment packages (`cockroach_control`, `flea_tick`, `vehicle_german_roach`)

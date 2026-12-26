@@ -63,7 +63,7 @@ describe('estimator rejects failed monetary calculations', () => {
     'one-time lawn accepts the intent schema treatment %s', treatmentType => {
       expect(estimate({ oneTimeLawn: { treatmentType } }).lineItems[0]).toMatchObject({
         // One price for fertilizer and weed work under the one lawn price lane (2026-11-26).
-        service: 'one_time_lawn', price: { fertilizer: 139, weed: 139 }[treatmentType],
+        service: 'one_time_lawn', price: { fertilizer: 139, weed: 139, fungicide: 167 }[treatmentType],
       });
     },
   );

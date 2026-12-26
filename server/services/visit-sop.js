@@ -5,6 +5,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const protocols = require('../config/protocols.json');
+const { GENERAL_LAWN_KEYS } = require('../config/one-time-lawn-names');
 const { etDateString } = require('../utils/datetime-et');
 // Loaded at call time: this file is reached from every completion (track-transitions.js), and a resolver that fails to load
 // must cost the saved revision, never the finished visit.
@@ -70,7 +71,7 @@ async function currentSop(visitId, conn, labelCheck = false) {
   if (!service) return none(NO_CATALOG);
   const ownMonth = Number(String(facts.scheduledDate).slice(5, 7));
   const { isLawn } = library().resolveServiceProtocol(service, protocols, {});
-  if (service.service_key === 'lawn_care_one_time') return none(ONE_TIME_LAWN);
+  if (GENERAL_LAWN_KEYS.includes(service.service_key)) return none(ONE_TIME_LAWN);
   const selection = isLawn ? await lawnSelection(conn, visit, facts, ownMonth) : otherSelection(service, facts, ownMonth);
   if (selection.reason) return none(selection.reason);
   const detail = await library().loadFieldServiceDetail(conn, protocols, service.id, { ...selection, labelCheck });
