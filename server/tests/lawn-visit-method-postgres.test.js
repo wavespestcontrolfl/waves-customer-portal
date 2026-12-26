@@ -94,6 +94,8 @@ const SKIP = !process.env.DATABASE_URL;
     await trx('scheduled_services').insert([bait, pest]);
     expect(await sized({ ...bait })).toMatchObject({ baitWithPest: false });
     await trx('scheduled_services').where({ id: pest.id }).update({ technician_id: first });
+    // A technician being tried for the bait visit is the one that counts.
+    expect(await sized({ ...bait, technician_id: second })).toMatchObject({ baitWithPest: false });
     // The stored visit says who has it, even when the row at hand does not.
     const { technician_id: _technician, ...unnamed } = bait;
     expect(await sized(unnamed)).toMatchObject({ baitWithPest: true });

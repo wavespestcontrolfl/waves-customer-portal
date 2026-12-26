@@ -1054,8 +1054,8 @@ function resolvePestFootprint(property = {}, options = {}) {
     if (parsed !== null) {
       return {
         footprint: parsed,
-        // A condo's living area is not a building the technician walks around.
-        groundSqFt: /condo/i.test(property.propertyType) ? null : parsed,
+        // A condo's living area is not a building the technician walks around, nor is a home's over an assumed single floor.
+        groundSqFt: /condo/i.test(property.propertyType) || (property.storiesSource === 'default' && parsed === Number(property.homeSqFt)) ? null : parsed,
         source,
         wasDefaulted: false,
         requiresManualReview: false,

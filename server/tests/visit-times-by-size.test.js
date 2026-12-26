@@ -66,6 +66,13 @@ describe('which size a pest visit uses', () => {
     const assumed = generateEstimate({ homeSqFt: 6000, lotSqFt: 9000, services: { pest: { frequency: 'quarterly' } } }).property;
     expect(ground({ inputs: { homeSqFt: 6000 }, result: { property: assumed } })).toBeUndefined();
     expect(ground({ inputs: { homeSqFt: 6000, stories: 1, storiesSource: 'default' }, result: { property: assumed } })).toBeUndefined();
+    // The estimator form keeps the guess as a footprint too.
+    expect(ground({ inputs: { homeSqFt: 6000, footprint: 6000, storiesSource: 'default' }, result: { property: assumed } })).toBeUndefined();
+    expect(ground({ inputs: { homeSqFt: 6000, footprint: 3100 }, result: { property: assumed } })).toBe(3100);
+    const labor = (extra) => generateEstimate({ homeSqFt: 6000, lotSqFt: 9000, ...extra, services: { pest: { frequency: 'quarterly' } } })
+      .lineItems.find((line) => line.service === 'pest_control').costs.onSiteLaborCost;
+    expect(labor({ stories: 1, storiesSource: 'default' })).toBe(17.5); // the flat 30 minutes at $35/hr
+    expect(labor({ stories: 1, storiesSource: 'verified' })).toBeGreaterThan(17.5);
     const stated = generateEstimate({ homeSqFt: 6000, stories: 2, lotSqFt: 9000, services: { pest: { frequency: 'quarterly' } } }).property;
     expect(ground({ inputs: { homeSqFt: 6000, stories: 2 }, result: { property: stated } })).toBe(3000);
   });
@@ -135,6 +142,16 @@ describe('rodent bait', () => {
     expect([plannedWorkMinutes(visit), standardLaborMinutesFor(visit)]).toEqual([18, 18]);
     const first = { ...visit, is_new_visit: true };
     expect([plannedWorkMinutes(first), standardLaborMinutesFor(first)]).toEqual([42, 42]);
+  });
+
+  test('a quote\'s station count is read as the engine writes it and as the estimator saves it', () => {
+    const engine = generateEstimate({ homeSqFt: 4200, stories: 1, lotSqFt: 12000, services: { rodentBait: true } });
+    const { stations } = engine.lineItems.find((line) => line.service === 'rodent_bait');
+    expect(stations).toBeGreaterThan(0);
+    expect(extractEstimateSizing({ result: engine }).baitStations).toBe(stations);
+    const mapped = require('../services/pricing-engine/v1-legacy-mapper').mapV1ToLegacyShape(engine);
+    expect(mapped.lineItems).toBeUndefined();
+    expect(extractEstimateSizing({ result: mapped }).baitStations).toBe(stations);
   });
 
   test('commercial bait and termite bait keep their own time', () => {

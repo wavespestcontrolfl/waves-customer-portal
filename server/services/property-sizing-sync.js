@@ -83,23 +83,25 @@ function quotedPalmTreatmentCount(data, inp, eng, draftEng = {}) {
   ], BOUNDS.palmTreatmentCount);
 }
 
-// The ground floor: its own size, else the living area over its floors. Living area with no floor count says nothing about it, and
-// neither does a condo's. `profiles` are the pricing engine's: with no floor count to go on it writes one floor and a footprint
-// from it, so those two count only when some source states the floors or the footprint ('default' is the lookup's own guess).
+// The ground floor: its own size, else the living area over its floors. A condo's living area says nothing about it, and neither does
+// a home's with no floor count: `profiles` are the pricing engine's, which then write one floor (the lookup marks its own guess
+// 'default') and a footprint that is just the living area again.
 function groundFloorSizes(inputs, profiles) {
   const all = [...inputs, ...profiles];
   if (all.some((source) => /condo/i.test(source.propertyType || ''))) return [];
+  const living = (source) => Number(source.homeSqFt ?? source.livingAreaSqFt);
   const floors = (source) => (source.storiesSource === 'default' ? 0 : Number(source.stories));
-  const stated = inputs.some((source) => floors(source) > 0 || Number(source.footprintSqFt ?? source.footprint) > 0)
-    || profiles.some((source) => source.storiesSource && floors(source) > 0);
-  const sources = stated ? all : [...inputs, ...profiles.map(({ footprintSqFt }) => ({ footprintSqFt }))];
-  const over = (source) => (floors(source) > 0 ? Number(source.homeSqFt ?? source.livingAreaSqFt) / floors(source) : null);
-  return [...sources.flatMap((source) => [source.footprintSqFt, source.footprint]), ...sources.map(over)];
+  const footprints = all.flatMap((source) => [source.footprintSqFt, source.footprint]);
+  if ([...inputs, ...profiles.filter((source) => source.storiesSource)].some((source) => floors(source) > 0)) {
+    return [...footprints, ...all.map((source) => (floors(source) > 0 ? living(source) / floors(source) : null))];
+  }
+  return footprints.filter((footprint) => !all.some((source) => living(source) === Number(footprint)));
 }
 
 function quotedBaitStations(data) {
-  const lines = [parseJsonObject(data.result).lineItems, parseJsonObject(data.engineResult).lineItems].filter(Array.isArray).flat();
-  return lines.find((line) => line?.service === 'rodent_bait')?.stations;
+  const [result, engineResult] = [data.result, data.engineResult].map(parseJsonObject);
+  const lines = [result.lineItems, engineResult.lineItems, result.recurring?.services].filter(Array.isArray).flat();
+  return lines.find((line) => Number(line?.stations) > 0 && (line.service === 'rodent_bait' || isRodentBait(line.name || '')))?.stations;
 }
 
 function setBoundedField(out, key, candidates) {
@@ -625,7 +627,9 @@ async function attachBaitFacts(conn, rows) {
   for (const row of bait) {
     const own = stations.filter((station) => String(station.customer_id) === String(row.customer_id));
     const baitStations = boundedInt(stationRowsOnVisitDay(own, dateOnlyString(row.scheduled_date)).length, BOUNDS.baitStations);
-    const visit = visits.find(({ id }) => String(id) === String(row.id)) || row;
+    // The stored visit fills in what this row lacks; a technician being tried for the visit is the row's own.
+    const stored = visits.find(({ id }) => String(id) === String(row.id));
+    const visit = stored ? { ...stored, technician_id: row.technician_id ?? stored.technician_id } : row;
     addFacts(row, { ...(baitStations ? { baitStations } : {}), baitWithPest: pestStops.has(stopKey(visit)) });
   }
 }
