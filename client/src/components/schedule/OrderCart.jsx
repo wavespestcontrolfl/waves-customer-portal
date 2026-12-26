@@ -7,7 +7,7 @@ import { useSearchParams } from 'react-router-dom';
 import { ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, buttonStyles } from '../ui';
 import { useUiDensity } from '../ui/UiSurface';
 import { adminFetch } from '../../utils/admin-fetch';
-import { BranchPick, CartBar, CartLine, ProductRow, StoreQuote, branchFor, buyAt, ReadFailed, StoreHead, byStore, titled, totalText, useCart } from './CartParts';
+import { BranchPick, CartBar, CartLine, ProductRow, StoreQuote, branchFor, buyAt, ReadFailed, StoreHead, byStore, totalText, useCart } from './CartParts';
 import ProductPhoto from '../ProductPhoto';
 import TechApprovals from './TechApprovals';
 import SentOrders from './SentOrders';
@@ -147,7 +147,7 @@ function CartDialog({ cart, stockOrders, onClose }) {
   return (
     <Dialog open onClose={onClose}>
       <DialogHeader className="flex items-center justify-between gap-3">
-        <DialogTitle>{titled('Cart', totalText(lines))}</DialogTitle>
+        <DialogTitle>{['Cart', totalText(lines)].filter(Boolean).join(' ')}</DialogTitle>
         <Button variant="ghost" onClick={onClose}>Close</Button>
       </DialogHeader>
       <DialogBody>

@@ -64,6 +64,7 @@ describe('the order cart', () => {
     lines = [line('a', 'Synthetic spray'), line('b', 'Synthetic dust', { store: null, costCents: null, url: null }), line('c', 'Synthetic gel')];
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'Cart 3, from $188.00' }));
+    expect(screen.getByRole('heading', { name: 'Cart from $188.00' })).toBeTruthy();
     const store = within(screen.getByRole('region', { name: 'North Supply' }));
     expect(store.getByText('$188.00')).toBeTruthy();
     expect(store.getByRole('link', { name: 'Open North Supply' }).getAttribute('href')).toBe('https://north.example.com');
