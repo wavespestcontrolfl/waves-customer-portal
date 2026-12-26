@@ -1079,6 +1079,10 @@ category `customer` with `bell: true`, area Customers, headline "Customers — c
 changed the phone on the record.", `detail` the old and the new value, link and subject the customer, done-when `admin_reviewed`, who
 `person`, dedupeKey `tech-contact:<customer id>:<time>`: two changes are two rows. A save that changes nothing rings nothing.
 
+**A technician added a customer** (owner 2026-12-26; `server/services/tech-add-customer.js`). One row per customer: category `customer` with
+`bell: true`, area Customers, headline "Customers — check <name>, a new customer", why "<Tech> added this customer.", `detail` the phone and
+address, link and subject the customer, done-when `admin_reviewed`, who `person`, dedupeKey `tech-add-customer:<customer id>`.
+
 **A technician changed a visit's price** (owner 2026-12-23; `server/services/tech-price-changes.js`, `GATE_TECH_PRICE_CHANGES`). One row per
 change, never folded into an earlier one: category `billing` with `bell: true`, area Billing, headline "Billing — check <name>'s new visit
 price", why "<Tech> changed the Dec 23 visit from $135.00 to $110.00: <reason>" (the reason is left out of the why when it does not fit or
