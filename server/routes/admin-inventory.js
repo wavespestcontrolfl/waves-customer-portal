@@ -1033,7 +1033,8 @@ function buildInventoryListQuery(params, isAdminRequest) {
   // best_price remains (metrics audit 2026-11-01).
   if (needsPricing === 'false') query = query.where('needs_pricing', false);
   if (STOCK_RULES.has(stock)) query = query.whereRaw(STOCK_RULES.get(stock));
-  return query;
+  // A duplicate merged into another product is that product now, so it is not listed on its own.
+  return query.whereNull('merged_into_id');
 }
 
 // =========================================================================
@@ -2981,7 +2982,7 @@ router.post('/aliases', async (req, res, next) => {
 router.get('/stats', async (req, res, next) => {
   try {
     const [productStats] = await db('products_catalog')
-      .where(req.techRole === 'admin' ? {} : { tech_selectable: true }).select(
+      .where(req.techRole === 'admin' ? {} : { tech_selectable: true }).whereNull('merged_into_id').select(
       db.raw('COUNT(*) as total_products'),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = false) as priced"),
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = true) as needs_price"),
