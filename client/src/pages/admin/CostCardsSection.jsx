@@ -143,6 +143,7 @@ function TechnicianCardForm({ tech, vehicles, today, onSaved }) {
   });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
+  const [added, setAdded] = useState(0); // an added card is no longer unsaved work, so its boxes start over
   const set = (key) => (ev) => setForm((f) => ({ ...f, [key]: ev.target.value }));
 
   const save = async () => {
@@ -169,6 +170,7 @@ function TechnicianCardForm({ tech, vehicles, today, onSaved }) {
     try {
       await adminFetch(`/admin/cost-cards/technicians/${tech.id}`, { method: "POST", body: JSON.stringify(body) });
       setMessage({ text: "Card added.", error: false });
+      setAdded((n) => n + 1);
       await onSaved();
     } catch (err) {
       setMessage({ text: err.message || "Could not add the card.", error: true });
@@ -181,7 +183,7 @@ function TechnicianCardForm({ tech, vehicles, today, onSaved }) {
   return (
     <div className="space-y-3 border-t border-zinc-200 pt-4">
       <p className="text-ui-body font-medium text-ink-primary">Add card for {tech.name}</p>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div key={added} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Effective date" id={`${id}-date`}>
           <Input type="date" value={form.effectiveDate} onChange={set("effectiveDate")} />
         </Field>
@@ -227,6 +229,7 @@ function VehicleCardForm({ vehicle, today, onSaved }) {
   const [form, setForm] = useState({ effectiveDate: today, note: "" });
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
+  const [added, setAdded] = useState(0); // an added card is no longer unsaved work, so its boxes start over
   const set = (key) => (ev) => setForm((f) => ({ ...f, [key]: ev.target.value }));
 
   const save = async () => {
@@ -243,6 +246,7 @@ function VehicleCardForm({ vehicle, today, onSaved }) {
     try {
       await adminFetch(`/admin/cost-cards/vehicles/${vehicle.id}`, { method: "POST", body: JSON.stringify(body) });
       setMessage({ text: "Card added.", error: false });
+      setAdded((n) => n + 1);
       await onSaved();
     } catch (err) {
       setMessage({ text: err.message || "Could not add the card.", error: true });
@@ -255,7 +259,7 @@ function VehicleCardForm({ vehicle, today, onSaved }) {
   return (
     <div className="space-y-3 border-t border-zinc-200 pt-4">
       <p className="text-ui-body font-medium text-ink-primary">Add card for {vehicle.name}</p>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div key={added} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Field label="Effective date" id={`${id}-date`}>
           <Input type="date" value={form.effectiveDate} onChange={set("effectiveDate")} />
         </Field>

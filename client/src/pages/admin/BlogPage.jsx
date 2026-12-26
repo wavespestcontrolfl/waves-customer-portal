@@ -599,10 +599,11 @@ function BlogPage() {
   }[tab];
 
   return (
-    <>
+    <div>
       <AdminCommandHeader
         title="Blog"
         icon={Newspaper}
+        swipe
         sections={TABS}
         activeKey={tab}
         onSectionChange={setTab}
@@ -623,6 +624,6 @@ function BlogPage() {
           onPlace={(next) => setListPlace((all) => ({ ...all, [postStatus]: next }))}
         />
       )}
-    </>
+    </div>
   );
 }

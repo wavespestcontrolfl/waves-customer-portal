@@ -371,3 +371,14 @@ it("asks before it deletes sample data", async () => {
   await act(async () => { fireEvent.click(question().getByRole("button", { name: "Delete sample" })); });
   expect(requests.filter((r) => r.startsWith("DELETE"))).toEqual(["DELETE /fixtures/f-2"]);
 });
+
+it("holds the page against a swipe while a new template is open, and lets go on Cancel", async () => {
+  render(<EmailTemplatesPanelV2 />);
+  await screen.findByDisplayValue("Subject A");
+  const held = () => document.querySelector("[data-swipe-hold]");
+  expect(held()).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "New Template" }));
+  expect(held()).toContainElement(screen.getByText("New email template"));
+  fireEvent.click(within(held()).getByRole("button", { name: "Cancel" }));
+  expect(held()).toBeNull();
+});

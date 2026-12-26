@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef, Suspense } from "react";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Share2 } from "lucide-react";
@@ -236,6 +237,7 @@ export default function SocialMediaPage() {
     <UiSurface density="comfortable" className="max-w-[1300px] mx-auto text-ui-body text-ink-primary">
       <AdminCommandHeader
         title="Social media"
+        swipe
         icon={Share2}
         sections={SOCIAL_TAB_GROUPS.map((g) => ({
           key: g.key,
@@ -1059,6 +1061,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
   });
   const [preview, setPreview] = useState(null);
   const [drafts, setDrafts] = useState({});
+  const [unsaved, setUnsaved] = useState(false); // choices or captions no saved draft holds: a swipe would drop them
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const previewGen = useRef(0);
@@ -1069,6 +1072,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
     setLoading(false);
     setPreview(null);
     setDrafts({});
+    setUnsaved(true);
     setForm((prev) => ({
       ...prev,
       [key]: value,
@@ -1089,6 +1093,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
       if (gen !== previewGen.current) return;
       setPreview(data);
       setDrafts(data.drafts || {});
+      setUnsaved(true);
     } catch (e) {
       if (gen === previewGen.current) showToast(`Campaign preview failed: ${e.message}`);
     } finally {
@@ -1099,6 +1104,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
     if (!preview) return;
     const gen = previewGen.current;
     setSaving(true);
+    setUnsaved(false); // a caption changed while it saves sets it again
     try {
       const result = await adminFetch("/admin/social-media/campaign-builder/save", {
         method: "POST",
@@ -1114,6 +1120,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
       showToast("Campaign saved as social draft");
       onSaved();
     } catch (e) {
+      setUnsaved(true);
       showToast(`Save failed: ${e.message}`);
     } finally {
       setSaving(false);
@@ -1123,6 +1130,8 @@ function CampaignBuilderTab({ showToast, onSaved }) {
     <>
       <AutonomousStudioPanel showToast={showToast} onRan={onSaved} />
       <div
+        data-swipe-free
+        {...swipeHold(unsaved || loading || saving)}
         style={{
           gridTemplateColumns: isMobile || !preview ? "1fr" : "360px 1fr",
         }}
@@ -1262,12 +1271,13 @@ function CampaignBuilderTab({ showToast, onSaved }) {
                     </div>
                     <Textarea
                       value={text}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setUnsaved(true);
                         setDrafts((prev) => ({
                           ...prev,
                           [platform]: e.target.value,
-                        }))
-                      }
+                        }));
+                      }}
                       rows={platform === "instagram" ? 7 : 5}
                       className="resize-y leading-normal"
                     />
@@ -1860,6 +1870,7 @@ function ComposeTab({ showToast, onPublished }) {
   const [generating, setGenerating] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [customContent, setCustomContent] = useState({});
+  const [unsaved, setUnsaved] = useState(false); // words not published yet: a swipe would drop them
   const previewGen = useRef(0);
   // The preview is generated from title, description and link, so editing any
   // of them drops the preview (and a request still in flight); Publish All
@@ -1869,6 +1880,7 @@ function ComposeTab({ showToast, onPublished }) {
     setGenerating(false);
     setPreview(null);
     setCustomContent({});
+    setUnsaved(true);
     setter(e.target.value);
   };
   const handlePreview = async () => {
@@ -1886,6 +1898,7 @@ function ComposeTab({ showToast, onPublished }) {
       if (gen !== previewGen.current) return;
       setPreview(data);
       setCustomContent(data);
+      setUnsaved(true);
     } catch (e) {
       if (gen === previewGen.current) showToast(`Preview failed: ${e.message}`);
     } finally {
@@ -1894,6 +1907,7 @@ function ComposeTab({ showToast, onPublished }) {
   };
   const handlePublish = async () => {
     setPublishing(true);
+    setUnsaved(false); // words changed while it publishes set it again
     try {
       const result = await adminFetch("/admin/social-media/publish", {
         method: "POST",
@@ -1905,8 +1919,10 @@ function ComposeTab({ showToast, onPublished }) {
       showToast(
         `Published: ${successes} success, ${skipped} skipped, ${failed} failed`,
       );
+      if (!successes) setUnsaved(true);
       onPublished();
     } catch (e) {
+      setUnsaved(true);
       showToast(`Publish failed: ${e.message}`);
     } finally {
       setPublishing(false);
@@ -1914,6 +1930,8 @@ function ComposeTab({ showToast, onPublished }) {
   };
   return (
     <div
+      data-swipe-free
+      {...swipeHold(unsaved || generating || publishing)}
       style={{
         gridTemplateColumns: isMobile || !preview ? "1fr" : "1fr 1fr",
       }}
@@ -1999,12 +2017,13 @@ function ComposeTab({ showToast, onPublished }) {
                 </div>{" "}
                 <Textarea
                   value={customContent[platform] || ""}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    setUnsaved(true);
                     setCustomContent((prev) => ({
                       ...prev,
                       [platform]: e.target.value,
-                    }))
-                  }
+                    }));
+                  }}
                   rows={3}
                   className="resize-y text-ui-body"
                 />{" "}

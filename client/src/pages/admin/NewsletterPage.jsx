@@ -506,6 +506,7 @@ export default function NewsletterPage() {
         <AdminMobileActionSlot slotRef={setMobileActionSlot} />
         <AdminCommandHeader
           title="Newsletter"
+          swipe
           icon={MailPlus}
           sections={TABS}
           activeKey={tab}

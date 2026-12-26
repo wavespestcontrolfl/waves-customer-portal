@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import { matchesAllCatalogTokens, tokenizeCatalogText } from "../../lib/catalog-search";
 import { adminFetch } from "../../utils/admin-fetch";
 import RateReviewSendPanel from "../../components/admin/RateReviewSendPanel";
@@ -941,7 +942,7 @@ export default function RateReviewPage({ embedded = false } = {}) {
   const retryBatch = () => { if (selectedKey) loadBatch(selectedKey); };
 
   return (
-    <UiSurface density="comfortable" className="min-h-full max-w-[1300px] mx-auto space-y-4">
+    <UiSurface data-swipe-free {...swipeHold(sending || (config && JSON.stringify(settingsDraft) !== JSON.stringify(settingsDraftFrom(config))))} density="comfortable" className="min-h-full max-w-[1300px] mx-auto space-y-4">
       {!embedded && <h1 className="text-22 font-medium text-zinc-900">Rate review</h1>}
 
       <BatchStage loadError={loadError} batches={batches} onRetry={loadBatches} />

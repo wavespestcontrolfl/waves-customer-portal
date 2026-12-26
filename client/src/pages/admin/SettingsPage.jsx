@@ -374,6 +374,7 @@ export default function SettingsPage() {
         variant="workspace"
         title="Settings"
         icon={SettingsIcon}
+        swipe
         sections={visibleGroups}
         activeKey={activeGroup.key}
         onSectionChange={(key) => {
@@ -929,7 +930,7 @@ function VisitTimelineSettingsCard() {
   }
 
   return (
-    <Card>
+    <Card data-swipe-free>
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <CardTitle>Visit timeline</CardTitle>
         <div className="grid grid-cols-2 gap-2 sm:flex">
@@ -1117,7 +1118,7 @@ function OperatingCostsSettingsTab() {
   const enteredAt = row.overhead_entered_at ? formatETDate(row.overhead_entered_at) : null;
 
   return (
-    <div className="space-y-5">
+    <div data-swipe-free className="space-y-5">
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">
@@ -1324,7 +1325,7 @@ function KpiTargetsSettingsTab() {
   }
 
   return (
-    <div className="space-y-5">
+    <div data-swipe-free className="space-y-5">
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">
@@ -1880,7 +1881,7 @@ function DayStartBody({ loaded, value, inUse, saving, saved, error, onValueChang
     <>
       <div className="grid items-end gap-3 md:grid-cols-[minmax(180px,240px)_auto] md:justify-start">
         <Field label="Van leaves at">
-          <Select value={value} onChange={(e) => onValueChange(e.target.value)} disabled={saving || loaded === null}>
+          <Select data-swipe-free value={value} onChange={(e) => onValueChange(e.target.value)} disabled={saving || loaded === null}>
             {DEPARTURE_TIME_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </Select>
         </Field>
@@ -2087,7 +2088,7 @@ function ServiceCoverageSettingsTab() {
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(320px,0.8fr)]">
         {/* The save sends the whole config: no edit while it runs, or the
             reply would overwrite it unsaved. */}
-        <fieldset disabled={saving} className="m-0 min-w-0 space-y-5 border-0 p-0">
+        <fieldset data-swipe-free disabled={saving} className="m-0 min-w-0 space-y-5 border-0 p-0">
           <Card>
             <CardHeader><CardTitle>Visibility</CardTitle></CardHeader>
             <CardBody>

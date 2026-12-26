@@ -98,7 +98,7 @@ function ReadyVideo({ video, platforms, load }) {
         <BoxWithTools value={caption} tools={(
           <DictationButton title="Dictate caption" size={38} onAppend={(words) => setCaption((prev) => (prev.trim() ? `${prev.trimEnd()} ${words}` : words))} />
         )}>
-          <Textarea data-own-mic="true" aria-label="Caption" rows={7} value={caption} onChange={(e) => setCaption(e.target.value)} />
+          <Textarea data-swipe-free data-own-mic="true" aria-label="Caption" rows={7} value={caption} onChange={(e) => setCaption(e.target.value)} />
         </BoxWithTools>
         {platforms.length
           ? <PickSites platforms={platforms} picked={picked} onChange={(next) => setLeft(platforms.filter((site) => !next.includes(site)))} />

@@ -95,6 +95,7 @@ export default function AdminPriceChangePage() {
   const [confirming, setConfirming] = useState(false);
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState(null);
+  const [sent, setSent] = useState(0); // sent amounts are no longer unsaved work, so the boxes start over
   const previewSeq = useRef(0);
 
   // Any parameter change invalidates the preview — the confirm only arms
@@ -153,6 +154,7 @@ export default function AdminPriceChangePage() {
         }),
       });
       setResult({ ok: data.ok !== false, text: data.message || "Notices sent." });
+      if (data.ok !== false) setSent((n) => n + 1);
     } catch (e) {
       setResult({ ok: false, text: e.message });
     } finally {
@@ -168,7 +170,7 @@ export default function AdminPriceChangePage() {
     <div className="space-y-5">
       <Card>
         <CardBody className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div key={sent} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Field label="Location">
               <Select value={locationId} onChange={(e) => setLocationId(e.target.value)}>
                 {LOCATION_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}

@@ -556,7 +556,7 @@ function SourceTable({ rows, sort, setSort, onDrillSource }) {
   return (
     <>
       <Field label="Sort by" className="mb-3 min-[1101px]:hidden">
-        <Select value={sort.key} onChange={(e) => setSort({ key: e.target.value, dir: firstDir(e.target.value) })}>
+        <Select data-swipe-free value={sort.key} onChange={(e) => setSort({ key: e.target.value, dir: firstDir(e.target.value) })}>
           {columns.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
         </Select>
       </Field>

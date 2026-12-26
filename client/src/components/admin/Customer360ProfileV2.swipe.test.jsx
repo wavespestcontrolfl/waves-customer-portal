@@ -88,18 +88,17 @@ function swipe(dx) {
   fireEvent.touchMove(page, finger(200 + dx));
   fireEvent.touchEnd(page, { touches: [] });
 }
-const open = (name) => screen.findByRole('tab', { name, selected: true });
 const settle = () => new Promise((done) => { setTimeout(done, 220); });
+// The tab shows before the page listens for a finger, and before a slide ends.
+const open = async (name) => { await screen.findByRole('tab', { name, selected: true }); await settle(); };
 
 it.each([['as its own page', true], ['over another page', false]])('goes to the section beside the open one, %s', async (_where, embedded) => {
   mount('admin', { embedded });
   await open('Summary');
   swipe(-150);
   await open('Activity');
-  await settle();
   swipe(-150);
   await open('Billing');
-  await settle();
   swipe(150);
   await open('Activity');
 });
