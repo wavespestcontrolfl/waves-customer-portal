@@ -128,7 +128,7 @@ const ALSO = {
   'evo-express': ['evo express rodent bait station'],
   'jt-eaton-double-jeopardy': ['jt eaton double jeopardy glue board 72 pack'],
   'lesco-20-0-0-crn-plus-micros': ['lesco 20 0 0 60 crn plus micros turfgrass liquid fertilizer'],
-  'lesco-green-flo-6-0-0': ['lesco 6 0 0 liquid', 'lesco green flo 6 0 0 10 ca'],
+  'lesco-green-flo-6-0-0': ['lesco green flo 6 0 0 10 ca'],
   'lesco-8-0-10-opti45-palm-tropical': ['lesco 8 0 10 50 polyplus opti45 spar tech 1 fe 1 mg 1 mn 0 1 b kmag palm tropical ornamental granular fertilizer'],
   'lesco-nutra-tech-0-0-20': ['lesco nutra tech 0 0 20 k acetate turfgrass liquid fertilizer'],
   'lesco-nutra-tech-micronutrient-package': ['lesco nutra tech t o micronutrient package'],

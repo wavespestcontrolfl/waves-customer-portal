@@ -165,7 +165,6 @@ test.each([
   ['LESCO 17-0-10 50% CRN Mini Granular', 'lesco-professional-fertilizer-bag'],
   ['LESCO 20-0-0 60% CRN Plus Micros Turfgrass Liquid Fertilizer', 'lesco-20-0-0-crn-plus-micros'],
   ['LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag', 'lesco-professional-fertilizer-bag'],
-  ['LESCO 6-0-0 Liquid', 'lesco-green-flo-6-0-0'],
   ['LESCO 8-0-10 100% PolyPlus Landscape', 'lesco-professional-fertilizer-bag'],
   ['LESCO 8-0-10 50% PolyPlus OPTI45 Spar-TECH 1% Fe 1% Mg 1% Mn 0.1% B KMAG Palm & Tropical Ornamental Granular Fertilizer', 'lesco-8-0-10-opti45-palm-tropical'],
   ['LESCO 9-0-24 56% PolyPlus', 'lesco-professional-fertilizer-bag'],
@@ -222,7 +221,7 @@ test.each(['Udor KAPPA-55/GR8', 'Arborjet QUIK-jet', 'Ford Transit 350', 'FlowZo
 
 // Sister products: another formulation, analysis or brand that must stay blank until it has its own picture.
 test.each([
-  'Aloft LC SC', 'Aloft GC G', 'Artavia Xcel', 'Atticus Talak G', 'Talak 25.1 XTS', 'Bifen L/P', 'Cyper WSP', 'Conserve Naturalyte',
+  'LESCO 6-0-0 Liquid', 'Aloft LC SC', 'Aloft GC G', 'Artavia Xcel', 'Atticus Talak G', 'Talak 25.1 XTS', 'Bifen L/P', 'Cyper WSP', 'Conserve Naturalyte',
   'Dylox', 'Endurant Premium', 'Endurant Fairway', 'Provoke Mouse Attractant', 'Imidacloprid 2F Select', 'Roundup QuikPro',
   'Snapshot DG', 'Talstar EZ', 'Thuricide', 'Tomcat All-Weather Bait Chunx', 'Crossfire Aerosol', 'Mini T-Rex Mouse Trap', 'Trapper T-Rex iQ',
   'The Andersons 17-0-3 Fertilizer', 'LESCO 24-0-11',
