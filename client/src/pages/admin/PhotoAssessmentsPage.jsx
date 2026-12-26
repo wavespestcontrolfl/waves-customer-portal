@@ -281,7 +281,7 @@ function PhotosField({ files, max, onFiles }) {
   );
 }
 
-function NewAssessmentDialog({ open, onClose, onCreated, photoCards }) {
+function NewAssessmentDialog({ open, onClose, onCreated, gates }) {
   const [type, setType] = useState("lawn");
   const [files, setFiles] = useState([]);
   const [customer, setCustomer] = useState(null);
@@ -307,7 +307,8 @@ function NewAssessmentDialog({ open, onClose, onCreated, photoCards }) {
   }, [open]);
 
   const isLawn = type === "lawn";
-  const asksFacts = isLawn && photoCards;
+  // GATE_LAWN_ASSESSMENT_CARDS: a lawn assessment then asks what staff know and takes a sixth photo.
+  const asksFacts = isLawn && gates?.photo_cards === true;
   const maxPhotos = asksFacts ? 6 : 5;
   // The sod date belongs to one lawn: leaving a picked customer starts it over.
   const pickCustomer = (next) => { if (customer) setSodLaidOn(null); setCustomer(next); };
@@ -372,15 +373,13 @@ function NewAssessmentDialog({ open, onClose, onCreated, photoCards }) {
 // header also owns the Add Assessment button (same spot + look as Schedule's
 // Add Appointment); standalone keeps the inline button.
 export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav }) {
-  const [assessments, setAssessments] = useState([]);
+  const [{ assessments, gates }, setList] = useState({ assessments: [] });
   const [funnel, setFunnel] = useState(null);
   const [loading, setLoading] = useState(true);
   const [typeTab, setTypeTab] = useState("all");
   const [status, setStatus] = useState("all");
   const [selected, setSelected] = useState(null); // { type, id }
   const [showNew, setShowNew] = useState(false);
-  // GATE_LAWN_ASSESSMENT_CARDS, read with the list: a lawn assessment then asks what staff know and takes a sixth photo.
-  const [photoCards, setPhotoCards] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -420,8 +419,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
       const nextFunnel = funnelRes.ok ? await funnelRes.json() : null;
       if (seq !== loadSeq.current || (background && overlayOpen.current)) return;
       setLoadError("");
-      setAssessments(list.assessments || []);
-      setPhotoCards(list.gates?.photo_cards === true);
+      setList({ assessments: list.assessments || [], gates: list.gates });
       if (nextFunnel) setFunnel(nextFunnel);
     } catch (err) {
       if (seq === loadSeq.current) setLoadError(err.message);
@@ -535,7 +533,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
       />
 
       <NewAssessmentDialog
-        open={showNew} photoCards={photoCards}
+        open={showNew} gates={gates}
         onClose={() => setShowNew(false)}
         onCreated={(id, type) => {
           setShowNew(false);
