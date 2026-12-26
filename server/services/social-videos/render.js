@@ -24,6 +24,35 @@ function joinParts(clip, keep, out) {
   return runFfmpeg([...QUIET, '-i', clip, '-filter_complex', graph, '-map', '[v]', '-map', '[a]', '-map_metadata', '-1', ...encode(18), '-c:a', 'aac', '-b:a', '160k', out]);
 }
 
+// Areas of a cut smeared past reading: twice the size of what was seen, and from before to after it.
+const BEFORE_AND_AFTER = 0.75;
+function blurAreas(cut, blurs, out) {
+  const steps = blurs.map(({ at, until, box }, i) => {
+    const left = Math.max(0, box.x - box.w / 2);
+    const top = Math.max(0, box.y - box.h / 2);
+    const even = (share, whole) => Math.max(2, Math.round((share * whole) / 2) * 2);
+    const w = even(Math.min(1, box.x + box.w * 1.5) - left, 1080);
+    const h = even(Math.min(1, box.y + box.h * 1.5) - top, 1920);
+    const x = Math.min(Math.round(left * 1080), 1080 - w);
+    const y = Math.min(Math.round(top * 1920), 1920 - h);
+    const when = `between(t,${Math.max(0, at - BEFORE_AND_AFTER).toFixed(2)},${(until + BEFORE_AND_AFTER).toFixed(2)})`;
+    return `[v${i}]split[a${i}][b${i}];[b${i}]crop=${w}:${h}:${x}:${y},scale=4:4:flags=area,scale=${w}:${h}[s${i}];[a${i}][s${i}]overlay=${x}:${y}:enable='${when}'[v${i + 1}]`;
+  });
+  const graph = `[0:v]null[v0];${steps.join(';')}`;
+  return runFfmpeg([...QUIET, '-i', cut, '-filter_complex', graph, '-map', `[v${blurs.length}]`, '-map', '0:a', ...encode(18), '-c:a', 'copy', out]);
+}
+
+// Two pictures a second of a cut, for the check: [{ number, at, data }], `data` a base64 JPEG.
+const FRAMES_A_SECOND = 2;
+async function framesOf(cut) {
+  const dir = await fs.promises.mkdtemp(path.join(path.dirname(cut), 'frames-'));
+  await runFfmpeg([...QUIET, '-i', cut, '-vf', `fps=${FRAMES_A_SECOND}:round=up,scale=720:-2`, '-q:v', '4', path.join(dir, '%05d.jpg')]);
+  const names = (await fs.promises.readdir(dir)).sort();
+  return Promise.all(names.map(async (name, i) => ({
+    number: i + 1, at: i / FRAMES_A_SECOND, data: await fs.promises.readFile(path.join(dir, name), 'base64'),
+  })));
+}
+
 // The headline, the captions and the logo on a joined cut.
 async function dress(cut, { words, headline }, out) {
   const script = path.join(path.dirname(out), 'captions.ass');
@@ -35,4 +64,4 @@ async function dress(cut, { words, headline }, out) {
 // The picture shown before the video plays: its first, with the headline already up.
 const coverOf = (video, out) => runFfmpeg([...QUIET, '-i', video, '-frames:v', '1', '-vf', 'scale=540:-1', '-q:v', '3', out]);
 
-module.exports = { extractSound, joinParts, dress, coverOf };
+module.exports = { extractSound, joinParts, blurAreas, framesOf, dress, coverOf };
