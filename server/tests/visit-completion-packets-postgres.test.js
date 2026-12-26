@@ -5405,7 +5405,7 @@ postgres('visit completion packet records on PostgreSQL', () => {
       expect(costs.filter((row) => Number(row.drive_cost) > 0)).toHaveLength(1);
       expect(costs.reduce((sum, row) => sum + Number(row.drive_cost), 0)).toBeCloseTo(cents((driveMinutes / 60) * rate), 2);
       expect(costs.reduce((sum, row) => sum + Number(row.labor_cost), 0))
-        .toBeCloseTo(cents((20 / 60) * rate) + cents((25 / 60) * rate), 2);
+        .toBeCloseTo(cents((25 / 60) * rate) + cents((30 / 60) * rate), 2);
       expect(effects).toEqual(expect.arrayContaining([
         expect.objectContaining({ effect_type: 'completion_sms', status: 'sent' }),
         // The test's provider stub exercises the handoff but deliberately
