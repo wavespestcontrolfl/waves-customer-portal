@@ -288,6 +288,15 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
     expect(setupLines(await invoicesOf(f))).toHaveLength(1);
   });
 
+  test('an acceptance invoice without the setup line gets no claim, so the visit still bills it', async () => {
+    const f = await make();
+    const plain = await require('../services/invoice').create({ customerId: f.customerId, title: 'Pest', lineItems: [{ description: 'Pest Control', quantity: 1, unit_price: 50 }] });
+    await recordSetupOnAcceptInvoice(mockPg, plain, { estimateId: f.estimateId, customerId: f.customerId, amount: SETUP });
+    expect(await mockPg('setup_fee_claims').where({ invoice_id: plain.id })).toHaveLength(0);
+    await complete(f, f.rootId);
+    expect(setupLines(await invoicesOf(f))).toHaveLength(1);
+  });
+
   test('a hand-made setup bill linked only through the visit\'s service record is seen when an old one is restored', async () => {
     const f = await make();
     const InvoiceService = require('../services/invoice');

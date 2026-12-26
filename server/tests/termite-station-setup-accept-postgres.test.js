@@ -272,6 +272,16 @@ suite('public accept — the yearly termite plan bills its station setup with th
     expect(booked.pricing.bookedFirstService).toBe('pest_control');
   });
 
+  test('an invoice-mode draft adds the setup to its lines and its amount, and stays as is without one', () => {
+    const { addSetupToDraft } = require('../services/termite-station-setup');
+    const draft = { amount: 299, title: 'Termite Bait — first year', lineItems: [{ description: 'Termite Bait', amount: 299 }] };
+    const withSetup = addSetupToDraft(draft, 100.1);
+    expect(withSetup.amount).toBe(399.1);
+    expect(withSetup.lineItems).toHaveLength(2);
+    expect(withSetup.title).toBe('Termite Bait — first year + station setup');
+    expect(addSetupToDraft(draft, 0)).toBe(draft);
+  });
+
   test('beside a rodent bait setup the first bill leaves the termite one to its own visit', () => {
     const { setupForAcceptInvoice } = require('../services/termite-station-setup');
     const estimateData = quote({ ...YEARLY, ...PEST });
