@@ -4,6 +4,7 @@ const rateLimit = require('express-rate-limit');
 const crypto = require('crypto');
 const router = express.Router();
 const { startCustomerRainRank, withDisplayTier, rainTierDiff } = require('../services/scheduling/customer-rain-rank');
+const { ROUTE_FACTS, DRIVE_KNOWN, driveKnown, routeFacts } = require('../services/scheduling/customer-drive-limit');
 const db = require('../models/db');
 const { isAssignable, assertAssignableTechnician, loadTechShifts, shiftBounds, shiftExcluding } = require('../services/technician-eligibility');
 const { promoteCustomerOnBooking } = require('../services/customer-stages');
@@ -2172,6 +2173,7 @@ function buildMakeRoomCandidate({ hour, duration, serviceKey, offerLocationKey }
     score: detour,
     idle_minutes: 0,
     stops_that_day: 1,
+    [DRIVE_KNOWN]: Number.isFinite(hour.detourMin),
     startTime24: startTime,
     endTime24: endTime,
     start: minToTime12(startMin),
@@ -2349,6 +2351,7 @@ function toDayBucketSlot(slot) {
     technician_id: slot.technician_id,
     slot_sig: slot.slot_sig,
     rank: slot.rank,
+    [ROUTE_FACTS]: routeFacts(slot),
     ...(slot.make_room ? { make_room: true } : {}),
     // Legacy aliases (existing BookingPage reads these)
     startTime24: slot.start_time,
@@ -2787,7 +2790,7 @@ async function buildBookingAvailability({ lat, lng, duration, rangeFrom, rangeTo
       }),
       start_label: minToTime12(startMin),
       end_label: minToTime12(endMin),
-      detour_minutes: slot.detour_minutes,
+      detour_minutes: slot.detour_minutes, [DRIVE_KNOWN]: driveKnown(slot, occupiedByDate),
       reason: proximityReason(slot.detour_minutes),
       technician_id: slot.technician.id,
       rank: slot.rank,

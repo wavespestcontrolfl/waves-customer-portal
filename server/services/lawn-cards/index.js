@@ -91,7 +91,7 @@ async function buildCards({ photos, note, sod, staff: givenStaff, customerId, vi
   const written = await writeCards(MODELS.ROUTES.lawnCardsWriter, { findings, good: decided.good, grass: facts.grass, sod, note, allowed });
   if (!written.ok) return failed('write', `${written.reason} ${JSON.stringify(written.problems)}`);
   return {
-    cards: { version: CARDS_VERSION, assessed_on: today, grass: facts.grass, allowed_action_ids: allowed.actionIds, allowed_tip_ids: allowed.tipIds, healthy: !decided.findings.length && Boolean(decided.good), ...written.cards },
+    cards: { version: CARDS_VERSION, assessed_on: today, grass: facts.grass, allowed_action_ids: allowed.actionIds, allowed_fix_ids: allowed.fixIds, allowed_tip_ids: allowed.tipIds, healthy: !decided.findings.length && Boolean(decided.good), ...written.cards },
     trail: {
       observations, dropped: decided.dropped, missed: decided.missed, findings: decided.findings, allowed, staff, retried: written.retried,
       models: { look: look.model, findings: decided.model, writer: written.model },

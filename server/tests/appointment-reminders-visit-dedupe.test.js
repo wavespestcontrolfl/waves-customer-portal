@@ -485,7 +485,7 @@ describe('grouped-visit reminder dedupe (24h tier wiring)', () => {
       'reminder_24h',
       // The label lists the unregistered sibling too (pre-push codex r8 P1:
       // the grouped label is sourced from visit membership, not reminder rows).
-      expect.objectContaining({ time: '8:00 AM', card_hold_policy_line: 'Unregistered sibling hold clause.', service_type: 'Quarterly Pest Control & Mosquito Treatment' }),
+      expect.objectContaining({ time: '8:00 AM', card_hold_policy_line: 'Unregistered sibling hold clause.', service_type: 'Quarterly Pest Control and Mosquito Treatment services' }),
       expect.anything(),
     );
     cardHoldReminderLine.mockImplementation(async () => '');

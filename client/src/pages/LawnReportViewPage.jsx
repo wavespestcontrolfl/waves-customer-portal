@@ -64,7 +64,7 @@ function Page({ children, template = false }) {
 }
 
 // `disabled` (staff preview) shows the form as the customer gets it and sends nothing.
-function QuoteRequestForm({ token, firstName, disabled }) {
+function QuoteRequestForm({ token, firstName, disabled, submitLabel }) {
   const [form, setForm] = useState({ name: firstName || '', phone: '', email: '', best_time: '' });
   const [status, setStatus] = useState('idle'); // idle | loading | success | error
   const [error, setError] = useState('');
@@ -126,7 +126,7 @@ function QuoteRequestForm({ token, firstName, disabled }) {
       <input value={form.email} onChange={update('email')} disabled={busy} placeholder="Email" aria-label="Email" type="email" autoComplete="email" className="waves-focus-ring" style={inputStyle} />
       <input value={form.best_time} onChange={update('best_time')} disabled={busy} placeholder="Best time to reach you (optional)" aria-label="Best time to reach you (optional)" className="waves-focus-ring" style={inputStyle} />
       <button data-glass-accent="" data-glass-size="primary" type="submit" disabled={busy} style={{ minHeight: 48, border: 'none', borderRadius: 10, background: COLORS.yellow, color: TEXT, fontFamily: FONTS.heading, fontSize: 16, fontWeight: 700, cursor: busy ? 'not-allowed' : 'pointer', opacity: status === 'loading' ? 0.7 : 1 }}>
-        {status === 'loading' ? 'Sending…' : 'Get my free lawn plan'}
+        {status === 'loading' ? 'Sending…' : submitLabel}
       </button>
       {error ? (
         <div role="alert" style={{ background: '#FEF2F2', border: `1px solid ${COLORS.red}`, color: COLORS.red, borderRadius: 10, padding: '10px 12px', fontSize: 14, lineHeight: 1.45 }}>{error}</div>
@@ -167,7 +167,7 @@ function AskForQuote({ report, token, placeLabel, preview }) {
       <p style={{ margin: '0 0 14px', color: BODY, fontSize: 16, lineHeight: 1.55 }}>
         Tell us how to reach you and we&apos;ll put together a free, no-pressure plan to get {placeLabel} where you want it.
       </p>
-      <QuoteRequestForm token={token} firstName={report.first_name} disabled={preview} />
+      <QuoteRequestForm token={token} firstName={report.first_name} disabled={preview} submitLabel={report.cards ? 'Get my price' : 'Get my free lawn plan'} />
     </SectionCard>
   );
 }

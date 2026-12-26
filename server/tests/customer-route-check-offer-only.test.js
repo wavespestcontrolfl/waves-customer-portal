@@ -111,7 +111,7 @@ function callsOf(source, callee) {
 describe('every call site of a page builder is classified (offer lists opt in, confirmations omit)', () => {
   // [file, builder, handlers that are OFFER lists]. Every other call must omit the flag.
   const SITES = [
-    ['../routes/reschedule-public.js', 'buildAvailabilityForService', ['GET /:token', 'POST /:token/find-slots']],
+    ['../routes/reschedule-public.js', 'buildAvailabilityForService', ['GET /:token', 'POST /:token/find-slots', 'fn driveLimitRange']],
     ['../routes/reservice-public.js', 'buildAvailabilityForCustomer', ['GET /:token', 'POST /:token/find-slots']],
     ['../routes/inspection-public.js', 'buildAvailabilityForLead', ['GET /:token', 'POST /:token/availability', 'POST /:token/find-slots']],
     ['../routes/estimate-assessment-public.js', 'buildAvailabilityForLead', ['GET /:token', 'POST /:token/find-slots']],

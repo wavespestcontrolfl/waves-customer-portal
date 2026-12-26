@@ -1423,6 +1423,18 @@ Confirm also answers `409 SCOPE_CHANGED` when the
 locked visit's plan cadence (`recurring_pattern`, `recurring_interval_days`) is
 not the one the request loaded: the allowance comes from it.
 
+Reschedule drive limit (owner 2026-12-26; no gate; `services/scheduling/customer-drive-limit.js`). For a recurring
+customer's plan visit (boosters included), `GET /api/public/reschedule/:token`, its `find-slots` and the commit route's
+`SLOT_TAKEN` refresh leave out of `availability.days` and `availability.slots` each time that adds more than 30 drive
+minutes to a day that already has visits, while at least 3 closer days stay open. A closer day has visits and a time at 30
+minutes or less that is not forecast wet. Days with no visits yet stay, and so do times whose drive cannot be measured (a neighbour has no map pin). The limit is decided on the whole booking range
+after the late-move limit, so the two never empty the list, and `moveLimit.noTimeSoon` reads the times left. A search whose
+times are all hidden answers with the page's own whole-range list in `availability` (its far times left out, days outside the search's
+`window`) and says so in `summary`. The limit has no floor for the next 7 days: when it hides the last one, `moveLimit.noTimeSoon` is true. A search that built the whole range for this limit sends `noTimeSoon` too. No payload key
+is added. The commit does not apply it: a hidden time already on the customer's screen still books. Free callbacks, included follow-ups, missed visits, visits
+waiting for the customer's pick and one-time visits keep every time, as do the texting AI, voice and re-service callers of
+`buildAvailabilityForService`.
+
 Reschedule link caps (security audit run 3, owner 2026-11-05; `GATE_RESCHEDULE_CAP_ALL`, dark, read at call time via
 `rescheduleCapAllLive()`; rules in `docs/gates-and-env.md`). Needs no `GATE_RESCHEDULE_MOVE_LIMITS`. While set,
 `POST /api/public/reschedule/:token` commits at most 3 customer moves of one visit per ET day for every customer:
@@ -5278,6 +5290,8 @@ Technician booking from a stop (staff-only, not public; `GATE_TECH_BOOK_VISIT`, 
 
 Technician books a plan or sets a price (staff-only, not public; `GATE_TECH_BOOK_SERIES`, owner 2026-12-26): the `next-visit` pair above also takes `repeat` (`weekly`, `biweekly`, `monthly`, `every_6_weeks`, `bimonthly`, `quarterly`, `triannual`, `semiannual`, `annual`, `seasonal_feb_oct`) on both, and `ownPrice` (dollars, a number) on the `POST`. The `GET` adds `plans: true` and `covered` (a monthly membership pays for that plan, so `price` is null). Gate off, neither key is in the answer and either field in a request is a 403. An unknown repeat or a bad price is a 400; a plan the customer already has is the office's own 409. No public or token route changes.
 
+Technician changes a plan (staff-only, not public; `GATE_TECH_CHANGE_PLAN`, owner 2026-12-26): `GET /api/admin/schedule/:id/plan` answers `{ repeat, repeats, price, from }` for the plan of a visit on the technician's own route; `PUT` takes `{ repeat, price, was, version }`. A new `repeat` without `version` answers `{ preview }` and changes nothing; with it, it saves that outcome alone. The customer app's frequency routes and their payloads are unchanged.
+
 Technician moves a whole plan (staff-only, not public; `GATE_TECH_MOVE_SERIES`, owner 2026-12-26): `POST /api/admin/dispatch/:serviceId/reschedule`, `GET /api/admin/dispatch/:serviceId/rain-out-options` and `POST /api/admin/dispatch/:serviceId/rain-out` accept a date change on a recurring visit from the technician it is assigned to, when **Can move visits** is on for them; gate off is a 403 as before. Same body, same replies and same customer text as the office's. The admins get a bell. No public or token route changes.
 
 Technician cancels a visit (staff-only, not public; `GATE_TECH_CANCEL_VISITS`, owner 2026-12-26): `PUT /api/admin/dispatch/:serviceId/status` with `cancelled` or `skipped`, and `GET /api/admin/dispatch/:serviceId/card-hold`, accept the technician the visit is assigned to; gate off, or another technician's visit, is a 403 as before. Same body, same replies and same customer effects as the office's. The admins get a bell. No public or token route changes.
@@ -6216,10 +6230,10 @@ a cause (its `confidence` is still `null`). Optional `cards` (owner 2026-12-24
 "ok go"): present only on a staff-created report whose stored contract holds
 photo cards (written while `GATE_LAWN_ASSESSMENT_CARDS` is on; a stored card
 report keeps rendering with the gate off). `{ headline, intro, dated, findings:
-[{ id, title, see, could_be, visit, photos }], healthy,
-sod, tips, photo_urls }` (`healthy` is true only when the read saw a healthy lawn and had no finding): `visit`,
-`sod` and `tips` are fixed copy in `server/services/lawn-cards/` picked by stored
-ids; the written lines are screened again at egress and one that fails is left
+[{ id, title, see, could_be, short, visit, fixes: [{ when, text }], first, photos }],
+healthy, plan: { based_on, steps: [{ when, what }] } | null, tips, photo_urls }` (`healthy` is true only when the read saw a healthy lawn and had no finding): `visit`,
+`fixes`, `first`, `plan` and `tips` are fixed copy in `server/services/lawn-cards/`
+picked by stored ids and the causes `could_be` names; the written lines are screened again at egress and one that fails is left
 off; `photo_urls` are signed links to this diagnostic's own customer-visible
 photos only. On those reports `seasonal_context` is `null`. Every other report is unchanged, key for
 key),
@@ -8809,10 +8823,19 @@ start + 2h only, and the range is derived server-side with
 `arrivalWindowRange()` so the page cannot drift from the reminders.
 `rescheduleToken` (the "See open times" CTA's destination, `/reschedule/
 :token`) is null — suppressing the card — for a dispatch-owned unreviewed
-booking or an inactive/cancelled account (grouped-stop creation was retired
-2026-10-22; owner ruling 2026-12-03 removed the upfront grouped-visit block from
-self-serve rescheduling while `SmartRebooker` retains its locked commit checks
-for any legacy `visit_id` row).
+booking, an inactive/cancelled account, or a stop with more than one service
+visit (owner 2026-12-26: the office moves those together; `buildRescheduleLink`
+sends no link for them either).
+**Several services at one time (owner 2026-12-26).** Live visits of the same
+customer, date, start, technician and home (`same-slot-visits.js`) read as one
+appointment from any of their links: `service.visit` (`serviceCount`,
+`membershipKey`, `services`, state flags; the shape legacy `visit_id` groups
+already had) is present for them, and `POST /:token/confirm` confirms all of
+them under the stop lock when the posted `membershipKey` is the live set, else
+409 `CHANGED`. A failed membership read answers `not_available`. Additive
+`service.names`: string[] of service names only, add-ons included, sent only
+when there is more than one. `dayVisits` is left out when the day holds only this
+stop's services.
 `canMoveOnline` (dead-link guard, C3/C6, 2026-09-28) is an additional
 boolean, false when the visit itself already starts inside the self-serve
 MOVE notice window (`SELF_SERVE_MOVE_NOTICE_HOURS`, `visitInsideMoveNoticeWindow`,
