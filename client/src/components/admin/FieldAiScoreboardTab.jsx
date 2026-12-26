@@ -49,12 +49,12 @@ function FlagPhotoCard({ photo, onClose }) {
   );
 }
 
-function techStopItem(board) {
+function techStopItems(board) {
   const tech = board.targetTechnician;
-  if (!tech) return { label: 'Technician paid stops (this week)', value: 'Unavailable', sub: 'No active field technician configured' };
+  if (!tech) return [];
   const paid = board.mattPaidStopsThisWeek ?? 0;
   const target = board.mattTargetStopsPerWeek ?? 48;
-  return { label: `${tech.name} paid stops (this week)`, value: `${paid} / ${target}` };
+  return [{ label: `${tech.name} paid stops (this week)`, value: `${paid} / ${target}` }];
 }
 
 function ScoreboardGrid({ board }) {
@@ -69,7 +69,7 @@ function ScoreboardGrid({ board }) {
       { label: 'Usable close-ups (30 days)', value: `${rate}%`, sub: `${cu.usableVisits ?? 0} of ${total} stops${unmeasured}. Target ${target}%`, alert: total > 0 && rate < target },
       { label: 'Free lawn callbacks (90 days)', value: callbacks, alert: callbacks >= 6 },
       { label: 'Tree & Shrub logged (90 days)', value: `${board.treeShrubLogged90d ?? 0} / ${board.treeShrubTotal90d ?? 0}` },
-      techStopItem(board),
+      ...techStopItems(board),
     ]} />
   );
 }
@@ -93,17 +93,17 @@ function EveningSpotCheckCard({ check, asOfDate }) {
         {check.stops.length === 0 ? (
           <p className="text-ui-body text-ink-secondary">No curative sprays or skipped lawn photos on non-admin routes for {formatETDateOnly(asOfDate)}.</p>
         ) : (
-          <div className="divide-y divide-zinc-200">
-            {check.stops.map((s) => (
-              <div key={s.serviceId} className="flex flex-col py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-                <div className="min-w-0">
-                  <p className="break-words text-ui-body font-medium text-ink-primary">{s.customerName} · {s.serviceType}</p>
-                  <p className="text-ui-body text-ink-secondary">{s.techName} · {s.reasons.join(' · ')}</p>
-                </div>
-                <a className={`${TEXT_LINK} shrink-0`} href={scheduleVisitHref(s.serviceId, asOfDate)}>Review stop</a>
+        <div className="divide-y divide-zinc-200">
+          {check.stops.map((s) => (
+            <div key={s.serviceId} className="flex flex-col py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+              <div className="min-w-0">
+                <p className="break-words text-ui-body font-medium text-ink-primary">{s.customerName} · {s.serviceType}</p>
+                <p className="text-ui-body text-ink-secondary">{s.techName} · {s.reasons.join(' · ')}</p>
               </div>
-            ))}
-          </div>
+              <a className={`${TEXT_LINK} shrink-0`} href={scheduleVisitHref(s.serviceId, asOfDate)}>Review stop</a>
+            </div>
+          ))}
+        </div>
         )}
       </CardBody>
     </Card>
@@ -118,9 +118,6 @@ function GrassLockCard({ grass, savingId, onConfirm, onRefresh }) {
         <Button type="button" onClick={onRefresh}>Refresh</Button>
       </CardHeader>
       <CardBody>
-        {grass.lawns.length === 0 ? (
-          <p className="text-ui-body text-ink-secondary">All active recurring lawns have owner-confirmed grass types.</p>
-        ) : (
           <div className="divide-y divide-zinc-200">
             {grass.lawns.map((lawn) => (
               <div key={lawn.customerId} className="flex flex-col gap-2.5 py-3 xl:flex-row xl:items-center xl:justify-between">
@@ -142,7 +139,6 @@ function GrassLockCard({ grass, savingId, onConfirm, onRefresh }) {
               </div>
             ))}
           </div>
-        )}
       </CardBody>
     </Card>
   );
@@ -207,7 +203,7 @@ export default function FieldAiScoreboardTab({ token }) {
       <FlagPhotoCard photo={flagPhoto} onClose={() => setFlagPhoto(null)} />
       {board && <ScoreboardGrid board={board} />}
       {board && <EveningSpotCheckCard check={board.mattEveningSpotCheck} asOfDate={board.asOfDate} />}
-      {grass && <GrassLockCard grass={grass} savingId={savingId} onConfirm={confirmGrass} onRefresh={load} />}
+      {grass?.lawns.length > 0 && <GrassLockCard grass={grass} savingId={savingId} onConfirm={confirmGrass} onRefresh={load} />}
     </div>
   );
 }

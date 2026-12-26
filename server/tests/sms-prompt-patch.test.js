@@ -162,7 +162,7 @@ describe('the drafter prompt and its identity', () => {
     setEnv('GATE_SMS_OFFERS_SCHEDULER', 'true');
     setEnv('GATE_SMS_VOICE_PROFILE_PIN', '4');
     const base = drafter.currentPromptVersionBase();
-    expect(base).toBe('house_voice_v12_real_answers122o+ev');
+    expect(base).toBe('house_voice_v12_real_answers126o+ev');
     expect(base).toHaveLength(35);
     patch.setActivePatchSnapshot(snapshot('C'));
     const live = drafter.currentPromptVersion();

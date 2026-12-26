@@ -132,6 +132,18 @@ function lostReasons(losses, people) {
   return [...counts].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count);
 }
 
+// The people who first asked in the window, each request with whether one of us answered it.
+function peopleAnswered(leads, answers, window) {
+  const answered = new Set(answers.filter((a) => a.at != null).flatMap((a) => a.leads.map((lead) => lead.id)));
+  return peopleWhoAsked(leads.map((lead) => ({ ...lead, answered: answered.has(lead.id) })), window);
+}
+
+/** The steps alone: how many people who first asked between two instants got to each one. */
+async function quoteSteps(window) {
+  const leads = await requests(window);
+  return peopleSteps(peopleAnswered(leads, await judge(leads.filter(since(window.from))), window));
+}
+
 async function quoteCharts(period, now = new Date()) {
   const window = chartWindow(period, now);
   const [leads, decided, { losses, byServiceLine }, waiting] = await Promise.all([
@@ -142,8 +154,7 @@ async function quoteCharts(period, now = new Date()) {
   const asked = leads.filter(since(window.from));
   const [everyone, counted] = await Promise.all([judge(asked), judge(sinceStart(asked))]);
   const speed = waitByBucket(counted, window);
-  const answered = new Set(everyone.filter((a) => a.at != null).flatMap((a) => a.leads.map((lead) => lead.id)));
-  const people = peopleWhoAsked(leads.map((lead) => ({ ...lead, answered: answered.has(lead.id) })), window);
+  const people = peopleAnswered(leads, everyone, window);
   return {
     period, unit: window.unit, unfinished: window.unfinished,
     buckets: window.buckets.map((bucket, i) => ({ ...bucket, ...wonAndLost(inBucket(decided, bucket)), speed: speed[i] })),
@@ -155,4 +166,4 @@ async function quoteCharts(period, now = new Date()) {
   };
 }
 
-module.exports = { quoteCharts, decidedEstimates, wonAndLost };
+module.exports = { quoteCharts, quoteSteps, decidedEstimates, wonAndLost };

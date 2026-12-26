@@ -122,7 +122,7 @@ it("lists the documents and links an estimate to its proposal", async () => {
   expect(screen.getByText("2 KB")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Download bid-form.pdf" })).toBeInTheDocument();
 
-  fireEvent.change(screen.getByLabelText("Find the estimate"), { target: { value: "EST-1001" } });
+  fireEvent.change(screen.getByLabelText("Estimate number or customer"), { target: { value: "EST-1001" } });
   fireEvent.click(screen.getByRole("button", { name: "Search estimates" }));
   fireEvent.click(await screen.findByRole("button", { name: "Link" }));
   await waitFor(() => expect(link).toHaveBeenCalled());

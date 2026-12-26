@@ -1232,21 +1232,46 @@ export function oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode) {
   // P1) — PPB previews it via extraInvoiceRows, so it is not an "after
   // completion" extra either.
   const setup = (Array.isArray(breakdown?.items) ? breakdown.items : [])
-    .filter((row) => isWaveGuardSetupBreakdownRow(row) || isRodentBaitSetupBreakdownRow(row) || isMistingInstallBreakdownRow(row) || isPalmLabTestBreakdownRow(row))
+    .filter((row) => isWaveGuardSetupBreakdownRow(row) || isRodentBaitSetupBreakdownRow(row) || isMistingInstallBreakdownRow(row) || isPalmLabTestBreakdownRow(row)
+      || (pricing?.termiteStationSetupFee && row?.service === pricing.termiteStationSetupFee.service))
     .reduce((sum, row) => sum + (Number(row.amount ?? row.price ?? row.total) || 0), 0);
   return Math.max(0, Math.round((total - setup) * 100) / 100);
+}
+
+// The yearly termite plan's station setup bills with the termite first year. When another service's visit is
+// booked first (the time picker starts on pest), that bill leaves it to the termite visit, so it is not in the first bill.
+export function pricingForFirstBill(pricing, firstVisitService) {
+  if (!pricing?.termiteStationSetupFee || !firstVisitService || firstVisitService === 'termite_bait') return pricing;
+  return { ...pricing, termiteStationSetupFee: null };
 }
 
 // Up-front rows beside the first application, beyond the WaveGuard setup: every accept path invoices them.
 function upFrontInvoiceRows(pricing) {
   return [
     [pricing?.rodentBaitSetupFee, 'Bait Station Setup'],
+    [pricing?.termiteStationSetupFee, 'Termite Station Setup'],
     // The mosquito misting installation (misting PR 2a) is invoiced up front beside the first application on the standard,
     // invoice-mode and annual-prepay invoices, never prepay-waived: PPB previews it as its own row, labeled by the tier.
     [pricing?.mistingInstallFee, 'Mosquito Misting System Installation'],
     // Lethal Bronzing UF lab test pass-through (GATE_PALM_PRICING_V2) is invoiced up front on standard, invoice-mode, and annual-prepay invoices.
     [pricing?.palmLabTestFee, 'UF Lethal Bronzing Lab Test'],
   ].filter(([fee]) => Number(fee?.amount) > 0).map(([fee, label]) => ({ label: fee.label || label, amount: Number(fee.amount) }));
+}
+
+// On a quote with the yearly termite plan the first bill holds only the service booked first, setup fee or not.
+export function frequencyForFirstBill(frequency, firstVisitService) {
+  const rows = Array.isArray(frequency?.perServiceTreatments) ? frequency.perServiceTreatments : [];
+  const yearlyTermite = rows.some((row) => row.service === 'termite_bait' && Number(row.visitsPerYear) === 1);
+  if (!firstVisitService || !yearlyTermite) return frequency;
+  const own = rows.filter((row) => row.service === firstVisitService);
+  return own.length ? { ...frequency, perServiceTreatments: own } : frequency;
+}
+
+// What the quote's first bill holds: the service booked already, else the one picked (or offered) first.
+function firstBillParts(pricing, frequency, picked, offered) {
+  const service = pricing.bookedFirstService || picked || offered;
+  const firstBillPricing = pricingForFirstBill(pricing, service);
+  return { firstBillPricing, firstBillFrequency: frequencyForFirstBill(frequency, service), rodentSetupInvoiceRows: upFrontInvoiceRows(firstBillPricing) };
 }
 
 // The misting installation rides the one-time breakdown but is invoiced up front with the accept (PPB previews it via
@@ -6276,6 +6301,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const [selectedAddOns, setSelectedAddOns] = useState({});
   const [selectedSlotId, setSelectedSlotId] = useState(null);
   const [firstVisitService, setFirstVisitService] = useState(null);
+  const [firstServiceBooked, setFirstServiceBooked] = useState(null);
   const [slotMultiHourOverride, setSlotMultiHourOverride] = useState(null);
   // GATE_ESTIMATE_APPROVE_PREFERRED_TIME: the first-visit request this tab just sent ({ days, window }). Nothing is stored, so a
   // reopened link shows the normal picker and the request link again.
@@ -9608,7 +9634,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // Up-front rows beyond the WaveGuard setup (codex #3591 r33 P1): the
   // frozen rodent bait-station setup is invoiced beside the first
   // application by BOTH accept paths, so the payment choice previews it.
-  const rodentSetupInvoiceRows = upFrontInvoiceRows(pricing);
+  const { firstBillPricing, firstBillFrequency, rodentSetupInvoiceRows } = firstBillParts(pricing, combinedFrequency, firstVisitService, firstServiceBooked);
   // The after-visit card promise the capture surfaces render (GitHub Codex #5481
   // r3): the server's best-case promise (/data afterVisitConsent + version) AND
   // an invoice shape that is actually deferred to the first visit — a setup-only
@@ -9747,8 +9773,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     siteConfirmationHold: !!estimate.siteConfirmationHold,
     setupFee: setupFeeEffective,
     extraInvoiceRows: rodentSetupInvoiceRows,
-    selectedFrequency: combinedFrequency,
-    oneTimeExtrasTotal: oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode),
+    selectedFrequency: firstBillFrequency,
+    oneTimeExtrasTotal: oneTimeExtrasForPaymentNote(firstBillPricing, estimate, serviceMode),
     firstVisitFees: pricing.firstVisitFees,
     creditApplies: firstBillCreditApplies,
     cardPerApplicationTotal: averageModel && !averageModel.credit && averageModel.services.length === 1
@@ -10525,13 +10551,13 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 // choice the UI no longer shows.
                 disabled={readOnlyPreview || consumerNoticeBlocked || !!staleQuoteNote || ctaPhase === 'submitting' || inlineConfirmBusy || recoveryInFlight || recoveryStuck}
                 serviceMode={serviceMode}
-                oneTimeExtrasTotal={oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode)}
+                oneTimeExtrasTotal={oneTimeExtrasForPaymentNote(firstBillPricing, estimate, serviceMode)}
                 extraInvoiceRows={rodentSetupInvoiceRows}
                 setupFee={setupFeeEffective}
                 annualPrepayEligible={annualPrepayEligibleEffective}
                 invoiceMode={!!estimate.billByInvoice}
                 siteConfirmationHold={!!estimate.siteConfirmationHold}
-                selectedFrequency={combinedFrequency}
+                selectedFrequency={firstBillFrequency}
                 cardHold={data?.cardHoldPolicy || null}
                 prepayInLane={!!effectiveRecurringCardPolicy?.prepayInLane}
                 prepayAfterFirstVisit={prepayAfterVisit}
@@ -10667,9 +10693,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           <ReviewPhase
             website={websiteMode}
             paymentTiming={paymentTiming}
-            firstVisitAmount={confirmStepFirstVisitAmount({
-              serviceMode, paymentPreference, siteConfirmationHold: !!estimate.siteConfirmationHold, selectedFrequency: combinedFrequency,
-            })}
+            firstVisitAmount={confirmStepFirstVisitAmount({ serviceMode, paymentPreference, siteConfirmationHold: !!estimate.siteConfirmationHold, selectedFrequency: firstBillFrequency })}
             slotId={selectedSlotId}
             slotMeta={selectedSlotMeta}
             existingAppointment={existingAppointment}
@@ -10903,6 +10927,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                     setSelectedSlotId(null);
                     setSelectedSlotMeta(null);
                   }}
+                  onFirstServiceBooked={setFirstServiceBooked}
                   onMultiHourStatus={setSlotMultiHourOverride}
                   onContactReview={(body) => enterContactReviewRef.current(body).catch(() => {})}
                   // A refused plan quote from a slot read (codex pre-push P1): the same banner.
@@ -10931,14 +10956,14 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 // "expired" card and destroy the preview's purpose.
                 disabled={readOnlyPreview || consumerNoticeBlocked || !!staleQuoteNote || ctaPhase === 'submitting' || recoveryInFlight || recoveryStuck}
                 serviceMode={serviceMode}
-                oneTimeExtrasTotal={oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode)}
+                oneTimeExtrasTotal={oneTimeExtrasForPaymentNote(firstBillPricing, estimate, serviceMode)}
                 extraInvoiceRows={rodentSetupInvoiceRows}
                 setupFee={setupFeeEffective}
                 annualPrepayEligible={annualPrepayEligibleEffective}
                 invoiceMode={!!estimate.billByInvoice}
                 invoiceOnly={invoiceOnlyAccept}
                 siteConfirmationHold={!!estimate.siteConfirmationHold}
-                selectedFrequency={combinedFrequency}
+                selectedFrequency={firstBillFrequency}
                 cardHold={data?.cardHoldPolicy || null}
                 prepayInLane={!!effectiveRecurringCardPolicy?.prepayInLane}
                 prepayAfterFirstVisit={prepayAfterVisit}

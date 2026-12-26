@@ -14,7 +14,7 @@ jest.mock('../services/customer-pricing-ai', () => ({
 jest.mock('../models/db', () => {
   const db = jest.fn((table) => {
     const filters = []; let insert; let patch;
-    const col = key => key.replace(/^scheduled_services\./, '');
+    const col = key => key.replace(/^(scheduled_services|customers)\./, '');
     const rows = () => (db.rows[table] || []).filter(row => filters.every(f => f(row)));
     const query = {
       where(key, op, value) {
@@ -27,6 +27,7 @@ jest.mock('../models/db', () => {
         return this;
       },
       whereNotIn(key, values) { filters.push(row => !values.includes(row[col(key)])); return this; },
+      whereNull(key) { filters.push(row => row[col(key)] == null); return this; }, select() { return this; },
       orderBy() { return this; }, orderByRaw() { return this; }, limit() { return this; },
       first() { return Promise.resolve(rows()[0] && { ...rows()[0] }); },
       insert(value) { insert = value; return this; }, onConflict() { return this; },
@@ -97,12 +98,15 @@ describe.each(['GET', 'PUT'])('%s turf profile', method => {
     expect((await call(null)).status).toBe(401);
     expect(db).not.toHaveBeenCalled();
   });
-  test.each(['unassigned', 'other-tech', 'cancelled', 'rescheduled', 'skipped', 'stale-pending', 'stale-completed'])('hides %s customers without touching their data', async kind => {
+  test.each(['unassigned', 'added by another tech', 'added long ago', 'other-tech', 'cancelled', 'rescheduled', 'skipped', 'stale-pending', 'stale-completed'])('hides %s customers without touching their data', async kind => {
     if (kind === 'other-tech') assign('pending', 1, 'another-tech');
     else if (kind.startsWith('stale-')) assign(kind.slice(6), -8);
-    else if (kind !== 'unassigned') assign(kind);
+    else if (kind.startsWith('added')) {
+      const old = kind === 'added long ago';
+      Object.assign(db.rows.customers[0], { assigned_to: old ? 'technician' : 'another-tech', created_at: addETDays(new Date(), old ? -8 : 0) });
+    } else if (kind !== 'unassigned') assign(kind);
     expect(await call('technician')).toEqual({ status: 404, body: { error: 'Customer not found' } });
-    expect(db.mock.calls.map(([table]) => table)).toEqual(['technicians', 'scheduled_services']);
+    expect(db.mock.calls.map(([table]) => table)).toEqual(['technicians', 'scheduled_services', 'customers']); // whose customer it is, nothing more
     expect(db.rows.customer_turf_profiles[0].grass_type).toBe('bahia');
     expect(withTurfProfileFence).not.toHaveBeenCalled();
     expect(confirmIrrigationFields).not.toHaveBeenCalled();
@@ -113,6 +117,10 @@ describe.each(['GET', 'PUT'])('%s turf profile', method => {
     expect(result.status).toBe(200);
     expect(result.body.profile.grass_type).toBe(method === 'PUT' ? 'bermuda' : 'bahia');
     if (method === 'PUT') expect(withTurfProfileFence).toHaveBeenCalledTimes(1);
+  });
+  test('opens a customer this technician just added', async () => {
+    Object.assign(db.rows.customers[0], { assigned_to: 'technician', created_at: new Date() });
+    expect((await call('technician')).status).toBe(200);
   });
   test('preserves admin access without an assignment', async () => {
     expect((await call('admin')).status).toBe(200);

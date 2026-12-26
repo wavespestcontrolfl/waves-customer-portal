@@ -13,6 +13,8 @@ const { pendingPrepayIds } = require('../mrr-snapshot');
 const logger = require('../logger');
 const { whereLiveCustomer, CUSTOMER_STAGES, CONVERSION_DATE_SQL } = require('../customer-stages');
 const { etDateString, etMonthStart, etMonthEnd, etQuarterStart, etYearStart, etWeekStart, addETDays, parseETDateTime, validCalendarDate, dateOnlyString } = require('../../utils/datetime-et');
+const { diffDateOnlyDays } = require('../../utils/date-only');
+const { comparedDays, firstDays } = require('./compared-days');
 
 // Internal/test customers excluded from sales-funnel analytics. Names are
 // matched lowercase against both estimates.customer_name (denormalized
@@ -55,16 +57,9 @@ function excludeInternalCustomers(qb) {
   );
 }
 
-// Same exclusion for `payments` queries — joins to customers as `c` and
-// drops payments tied to a known internal/test customer so revenue
-// totals reflect real cash from real prospects.
-function excludeInternalPayments(qb) {
-  if (INTERNAL_TEST_CUSTOMERS.length === 0) return qb;
-  return qb.whereNotIn(
-    db.raw("LOWER(COALESCE(c.first_name, '') || ' ' || COALESCE(c.last_name, ''))"),
-    INTERNAL_TEST_CUSTOMERS,
-  );
-}
+// The Dashboard's own revenue for the days from..to: payments received plus paid Stripe invoices with no payment row.
+// Required on call: the route loads this module.
+const dashboardRevenue = (from, to) => require('../../routes/admin-dashboard').paidRevenueTotal(from, to);
 
 // ─── Date helpers ───────────────────────────────────────────────
 
@@ -119,10 +114,14 @@ function inWindowRaw(instantSql, { fromTs, toTs }) {
   return [`${instantSql} >= ? AND ${instantSql} < ?`, [fromTs, toTs]];
 }
 
+// The Schedule's day: a cancelled visit, and one parked for a new date, are off it.
+const OFF_THE_SCHEDULE = ['cancelled', 'rescheduled'];
+const liveCustomerIds = () => db('customers').select('id').modify(whereLiveCustomer);
+
 const DASHBOARD_TOOLS = [
   {
     name: 'get_kpi_snapshot',
-    description: `Get current business KPIs: Revenue MTD, MRR, active customers, new customers, pending estimates, services this week, avg estimate response time, Google review stats, outstanding balances. Use for "how are we doing?" or "give me the numbers."`,
+    description: `Get current business KPIs: Revenue MTD against the same days of last month, MRR, active customers, new customers, pending estimates, services this week, outstanding balances, customer health. Use for "how are we doing?" or "give me the numbers."`,
     input_schema: {
       type: 'object',
       properties: {},
@@ -132,6 +131,7 @@ const DASHBOARD_TOOLS = [
     name: 'compare_periods',
     description: `Compare two time periods across any metric: revenue, services completed, new customers, estimates sent/accepted, churn. 
 Use for "how did we do this week vs last week?", "compare March to February revenue", "is this month better than last month?"
+A period still running is compared with the same number of days of the other: \`changes\` covers only the days in \`compared_days\`, while each period's own metrics are its full totals.
 period can be: "this_week", "last_week", "this_month", "last_month", "this_quarter", "ytd", or custom dates.`,
     input_schema: {
       type: 'object',
@@ -172,7 +172,7 @@ period can be: "this_week", "last_week", "this_month", "last_month", "this_quart
   },
   {
     name: 'get_estimate_funnel',
-    description: `Get estimate/sales funnel metrics: sent → viewed → accepted → converted to customer. Shows conversion rates at each stage. Use for "what's our close rate?" or "how's the pipeline?"`,
+    description: `Get estimate/sales funnel metrics: sent → viewed → accepted → converted to customer. Shows conversion rates at each stage. accepted_first_month_value is one month of each accepted plan plus its one-time work, not a year's value. Use for "what's our close rate?" or "how's the pipeline?"`,
     input_schema: {
       type: 'object',
       properties: {
@@ -237,7 +237,7 @@ period can be: "this_week", "last_week", "this_month", "last_month", "this_quart
   },
   {
     name: 'get_payer_ar_aging',
-    description: `Get third-party PAYER accounts-receivable aging ("AR by terms"): the outstanding NET-terms statement balance bucketed by days past due (current / 1-15 / 16-30 / 31-45 / 45+), split by terms (net15 / net30), plus the top past-due payers (the collections worklist). This is the BILL-TO/payer AR layer (builders, property managers, HOAs), separate from per-customer self-pay invoices. Use for "payer AR", "AR by terms", "which payers owe us?". Returns zeros until NET-terms statements exist.`,
+    description: `Get third-party PAYER accounts-receivable aging ("AR by terms"): the outstanding NET-terms statement balance bucketed by days past due (current / 1-30 / 31-60 / 61-90 / over 90), split by terms (net15 / net30), plus the top past-due payers (the collections worklist). This is the BILL-TO/payer AR layer (builders, property managers, HOAs), separate from per-customer self-pay invoices. Use for "payer AR", "AR by terms", "which payers owe us?". Returns zeros until NET-terms statements exist.`,
     input_schema: {
       type: 'object',
       properties: {},
@@ -284,23 +284,24 @@ async function executeDashboardTool(toolName, input) {
 
 async function getKpiSnapshot() {
   const r = dateRange();
+  const lastMonth = firstDays({ from: r.last_month_start, to: r.last_month_end }, diffDateOnlyDays(r.month_start, r.today) + 1);
 
   const [revMTD, revLastMonth, activeCount, newCount, pendingEst, servicesWeek, mrr, balances, healthDist] = await Promise.all([
-    db('payments').where({ status: 'paid' }).whereBetween('payment_date', [r.month_start, r.month_end]).sum('amount as total').first(),
-    db('payments').where({ status: 'paid' }).whereBetween('payment_date', [r.last_month_start, r.last_month_end]).sum('amount as total').first(),
+    dashboardRevenue(r.month_start, r.today),
+    dashboardRevenue(lastMonth.from, lastMonth.to),
     // Real customers only — active=true defaults true for leads, so match the
     // dashboard tile's pipeline_stage filter (whereLiveCustomer) instead of
     // counting prospects. Keeps the IB answer consistent with the tile.
     db('customers').modify(whereLiveCustomer).count('* as c').first(),
     // New customers this month = conversion date (member_since, an ET DATE) in
     // the window — matches the dashboard tile.
-    db('customers').modify(whereLiveCustomer)
-      .whereRaw(`${CONVERSION_DATE_SQL} >= ?`, [r.month_start])
+    db('customers').modify(whereLiveCustomer).modify(whereNotInternalTestCustomer, 'customers.id')
+      .whereRaw(`${CONVERSION_DATE_SQL} BETWEEN ? AND ?`, [r.month_start, r.today])
       .count('* as c').first(),
     // archived_at: the conversion-guard sweep archives converted customers'
     // estimates WITHOUT changing status, so status alone over-counts.
     db('estimates').whereIn('status', ['sent', 'viewed']).whereNull('archived_at').count('* as c').first(),
-    db('scheduled_services').whereBetween('scheduled_date', [r.week_start, r.week_end]).select(
+    db('scheduled_services').whereBetween('scheduled_date', [r.week_start, r.week_end]).whereNotIn('status', OFF_THE_SCHEDULE).select(
       db.raw("COUNT(*) as total"),
       db.raw("COUNT(*) FILTER (WHERE status = 'completed') as completed"),
     ).first(),
@@ -314,22 +315,20 @@ async function getKpiSnapshot() {
     // place, so created_at never moves); created_at is the tie/null fallback.
     db('customer_health_scores as h')
       .join(db.raw("(SELECT customer_id, MAX(COALESCE(scored_at, created_at)) as max_scored FROM customer_health_scores GROUP BY customer_id) latest ON h.customer_id = latest.customer_id AND COALESCE(h.scored_at, h.created_at) = latest.max_scored"))
-      // Archived customers keep their score rows — scope like the MRR/active counts above.
-      .whereNotExists(function () { this.select(1).from('customers as ac').whereRaw('ac.id = h.customer_id').whereNotNull('ac.deleted_at'); })
+      // Leads and former customers keep their score rows.
+      .whereIn('h.customer_id', liveCustomerIds())
       .select('h.churn_risk', db.raw('COUNT(*) as count')).groupBy('h.churn_risk'),
   ]);
 
-  const revMTDVal = parseFloat(revMTD?.total || 0);
-  const revLMVal = parseFloat(revLastMonth?.total || 0);
   const mrrVal = parseFloat(mrr?.total || 0);
 
   const healthMap = {};
   healthDist.forEach(h => { healthMap[h.churn_risk] = parseInt(h.count); });
 
   return {
-    revenue_mtd: revMTDVal,
-    revenue_last_month: revLMVal,
-    revenue_change_pct: revLMVal > 0 ? Math.round((revMTDVal - revLMVal) / revLMVal * 100) : null,
+    revenue_mtd: revMTD,
+    revenue_last_month_same_days: revLastMonth,
+    revenue_change_pct: revLastMonth > 0 ? Math.round((revMTD - revLastMonth) / revLastMonth * 100) : null,
     mrr: mrrVal,
     arr_estimate: mrrVal * 12,
     active_customers: parseInt(activeCount?.c || 0),
@@ -345,7 +344,7 @@ async function getKpiSnapshot() {
       invoice_count: balances.invoice_count,
     },
     customer_health: healthMap,
-    period: { month_start: r.month_start, today: r.today },
+    period: { month_start: r.month_start, today: r.today, last_month: lastMonth },
   };
 }
 
@@ -398,18 +397,12 @@ async function comparePeriods(input) {
     const bounds = etDayWindow(from, to);
     const m = {};
     if (wantAll || metrics.includes('revenue')) {
-      const rev = await excludeInternalPayments(
-        db({ p: 'payments' })
-          .leftJoin({ c: 'customers' }, 'p.customer_id', 'c.id')
-          .where('p.status', 'paid')
-          .whereBetween('p.payment_date', [from, to])
-      ).sum('p.amount as total').first();
-      m.revenue = parseFloat(rev?.total || 0);
+      m.revenue = await dashboardRevenue(from, to);
     }
     if (wantAll || metrics.includes('services')) {
       const svc = await db('scheduled_services')
         .whereBetween('scheduled_date', [from, to])
-        .whereNotIn('status', ['cancelled'])
+        .whereNotIn('status', OFF_THE_SCHEDULE)
         .select(
           db.raw("COUNT(*) as total"),
           db.raw("COUNT(*) FILTER (WHERE status = 'completed') as completed"),
@@ -458,29 +451,22 @@ async function comparePeriods(input) {
       m.estimates_accepted = parseInt(ea?.count || 0);
     }
     if (wantAll || metrics.includes('churn')) {
-      // churned_at is a DATE: calendar days, both ends included. A row
-      // without one falls back to updated_at, a timestamptz: the Eastern
-      // bounds, so the database session's zone never moves it a day (codex
-      // pre-push P1).
-      const [updatedInWindow, updatedBounds] = inWindowRaw('c.updated_at', bounds);
-      const ch = await excludeInternalCustomers(
-        db({ c: 'customers' })
-          .where('c.active', false)
-          .whereNull('c.deleted_at')
-          .whereRaw(`(c.churned_at BETWEEN ? AND ? OR (c.churned_at IS NULL AND ${updatedInWindow}))`, [from, to, ...updatedBounds])
-      ).count('* as count').first();
-      m.churned = parseInt(ch?.count || 0);
+      m.churned = (await churnedBetween(from, to)).length;
     }
     return m;
   }
 
   const [metricsA, metricsB] = await Promise.all([getMetrics(a.from, a.to), getMetrics(b.from, b.to)]);
 
+  const [daysA, daysB] = comparedDays(a, b, r.today);
+  const metricsFor = (whole, period, days) => (days.to === period.to ? whole : getMetrics(days.from, days.to));
+  const [comparedA, comparedB] = await Promise.all([metricsFor(metricsA, a, daysA), metricsFor(metricsB, b, daysB)]);
+
   // Calculate changes
   const changes = {};
-  for (const key of Object.keys(metricsA)) {
-    const va = metricsA[key];
-    const vb = metricsB[key];
+  for (const key of Object.keys(comparedA)) {
+    const va = comparedA[key];
+    const vb = comparedB[key];
     changes[key] = {
       period_a: va,
       period_b: vb,
@@ -492,6 +478,7 @@ async function comparePeriods(input) {
   return {
     period_a: { ...a, metrics: metricsA },
     period_b: { ...b, metrics: metricsB },
+    compared_days: { period_a: daysA, period_b: daysB },
     changes,
   };
 }
@@ -874,21 +861,18 @@ async function getEstimateFunnel(input) {
       declined: cohortDeclined,
     },
     rates: {
-      view_rate: totalSent > 0 ? Math.round((cohortViewed / totalSent) * 100) : 0,
-      close_rate: totalSent > 0 ? Math.round((cohortAccepted / totalSent) * 100) : 0,
-      decline_rate: totalSent > 0 ? Math.round((cohortDeclined / totalSent) * 100) : 0,
+      view_rate: totalSent > 0 ? Math.round((cohortViewed / totalSent) * 100) : null,
+      close_rate: totalSent > 0 ? Math.round((cohortAccepted / totalSent) * 100) : null,
+      decline_rate: totalSent > 0 ? Math.round((cohortDeclined / totalSent) * 100) : null,
     },
-    avg_response_hours: parseFloat(avgResponse?.avg_hrs || 0).toFixed(1),
-    total_accepted_value: parseFloat(totalValue?.total || 0),
+    avg_response_hours: avgResponse?.avg_hrs == null ? null : parseFloat(avgResponse.avg_hrs).toFixed(1),
+    accepted_first_month_value: parseFloat(totalValue?.total || 0),
     excluded_internal_customers: INTERNAL_TEST_CUSTOMERS,
   };
 }
 
 
-async function getChurnAnalysis(input) {
-  const r = dateRange();
-  const from = input.date_from || r.month_start;
-  const to = input.date_to || r.today;
+async function churnedBetween(from, to) {
   // A cancel is a customer whose stage is churned now, dated and priced as the recurring plans card does it.
   // The cancel flow clears monthly_rate, so the value lost is the price saved at cancel (churn_mrr). A cancel
   // with no saved price is listed with a null price and left out of the totals, never counted as $0.
@@ -899,10 +883,17 @@ async function getChurnAnalysis(input) {
       'c.member_since', 'c.active', 'c.pipeline_stage', 'c.churned_at', 'c.deleted_at',
       db.raw("(c.pipeline_stage_changed_at AT TIME ZONE 'America/New_York')::date as stage_changed_et"),
       db.raw("(c.deleted_at AT TIME ZONE 'America/New_York')::date as deleted_et"));
-  const churned = rows
+  return rows
     .map((c) => ({ ...c, left_on: exitDateOf(c), price: planRateOf(c) || null }))
     .filter((c) => c.left_on && c.left_on >= from && c.left_on <= to)
     .sort((a, b) => (b.price || 0) - (a.price || 0));
+}
+
+async function getChurnAnalysis(input) {
+  const r = dateRange();
+  const from = input.date_from || r.month_start;
+  const to = input.date_to || r.today;
+  const churned = await churnedBetween(from, to);
 
   const byTier = {};
   let totalLostMRR = 0;
@@ -1333,13 +1324,13 @@ async function getCustomerAcquisition(input) {
   // Real customers only (not leads), acquired by CONVERSION date (member_since,
   // an ET DATE) — consistent with the dashboard new-customer source of truth.
   const bySource = await db('customers')
-    .modify(whereLiveCustomer)
+    .modify(whereLiveCustomer).modify(whereNotInternalTestCustomer, 'customers.id')
     .whereRaw(`${CONVERSION_DATE_SQL} >= ?`, [from]).whereRaw(`${CONVERSION_DATE_SQL} <= ?`, [to])
     .select('lead_source', db.raw('COUNT(*) as count'), db.raw('SUM(monthly_rate) as total_mrr'))
     .groupBy('lead_source').orderByRaw('COUNT(*) DESC');
 
   const byMonth = await db('customers')
-    .modify(whereLiveCustomer)
+    .modify(whereLiveCustomer).modify(whereNotInternalTestCustomer, 'customers.id')
     .whereRaw(`${CONVERSION_DATE_SQL} >= ?`, [from]).whereRaw(`${CONVERSION_DATE_SQL} <= ?`, [to])
     .select(db.raw(`TO_CHAR(${CONVERSION_DATE_SQL}, 'YYYY-MM') as month`), db.raw('COUNT(*) as count'))
     .groupByRaw(`TO_CHAR(${CONVERSION_DATE_SQL}, 'YYYY-MM')`).orderByRaw(`TO_CHAR(${CONVERSION_DATE_SQL}, 'YYYY-MM')`);
@@ -1432,11 +1423,10 @@ async function getOutstandingBalances(input) {
 
 async function getTodayBriefing() {
   const today = etDateString();
-  const r = dateRange();
 
-  const [schedule, unread, pendingEst, overdueCustomers, atRisk, recentActivity] = await Promise.all([
+  const [schedule, unread, pendingEst, overduePest, atRisk, recentActivity] = await Promise.all([
     // Today's schedule
-    db('scheduled_services').where({ scheduled_date: today }).whereNotIn('status', ['cancelled'])
+    db('scheduled_services').where({ scheduled_date: today }).whereNotIn('status', OFF_THE_SCHEDULE)
       .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
       .leftJoin('technicians', 'scheduled_services.technician_id', 'technicians.id')
       .select('scheduled_services.id', 'scheduled_services.service_type', 'scheduled_services.status',
@@ -1454,23 +1444,16 @@ async function getTodayBriefing() {
     // estimates WITHOUT changing status, so status alone over-counts.
     db('estimates').whereIn('status', ['sent', 'viewed']).whereNull('archived_at').count('* as c').first(),
 
-    // Overdue customers (no service in 90+ days for active pest customers).
-    // Uses ET-anchored "today" so the 90-day boundary doesn't drift at
-    // midnight UTC.
-    db('customers').where({ active: true }).whereNull('deleted_at')
-      .whereExists(function () {
-        this.select('*').from('service_records').whereRaw('service_records.customer_id = customers.id').whereILike('service_type', '%pest%');
-      })
-      .whereRaw("(SELECT MAX(service_date) FROM service_records WHERE service_records.customer_id = customers.id) < ((NOW() AT TIME ZONE 'America/New_York')::date - INTERVAL '90 days')")
-      .count('* as c').first(),
+    require('./tools').executeTool('find_overdue_customers', { service_category: 'pest', limit: 1 }),
 
-    // At-risk customers — same ET anchoring on the 7-day threshold.
+    // At-risk customers, scored in the last 7 Eastern days.
     // Freshness comes from scored_at: current rows are updated in place by
     // the nightly scorers, so created_at stays at first-insert time and
     // would wrongly age rows out of this window. 'high' is included because
     // the v3 scorer writes low/moderate/high/critical onto the same row the
     // CI scorer stamps at_risk/critical.
     db('customer_health_scores')
+      .whereIn('customer_id', liveCustomerIds())
       .whereIn('churn_risk', ['at_risk', 'critical', 'high'])
       .whereRaw("COALESCE(scored_at, created_at) >= ((NOW() AT TIME ZONE 'America/New_York')::date - INTERVAL '7 days')")
       .count('* as c').first(),
@@ -1501,7 +1484,7 @@ async function getTodayBriefing() {
     },
     unread_messages: parseInt(unread?.c || 0),
     pending_estimates: parseInt(pendingEst?.c || 0),
-    overdue_pest_customers: parseInt(overdueCustomers?.c || 0),
+    overdue_pest_customers: overduePest.total_found ?? null,
     at_risk_customers: parseInt(atRisk?.c || 0),
     recent_activity: recentActivity.map(a => ({ action: a.action, description: a.description, time: a.created_at })),
   };

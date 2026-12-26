@@ -7,7 +7,7 @@ const { executeTaxTool } = require('../services/intelligence-bar/tax-tools');
 
 const rows = (list) => {
   const qb = { then: (ok, fail) => Promise.resolve(list).then(ok, fail) };
-  for (const m of ['whereIn', 'whereRaw', 'leftJoin', 'select', 'orderByRaw']) qb[m] = () => qb;
+  for (const m of ['whereNull', 'whereNotIn', 'whereRaw', 'leftJoin', 'select', 'orderByRaw']) qb[m] = () => qb;
   return qb;
 };
 const bill = (amount, due_date) => ({ amount_due: String(amount), due_date, status: 'sent', first_name: 'Synthetic', last_name: 'Payer' });
