@@ -166,12 +166,13 @@ function firstPestVisitMinutes(measurements, { talk = true } = {}) {
 function sizedPestMinutes(kind, measurements, { plan = true, newVisit = false } = {}) {
   if (!newVisit && !FIRST_OR_ONE_TIME_PEST.has(kind)) return recurringPestMinutes(PEST_FIELD_MINUTES[kind] ? kind : 'quarterlyPest', measurements);
   const minutes = firstPestVisitMinutes(measurements, { talk: plan || newVisit });
-  return newVisit && minutes ? Math.max(minutes, recurringPestMinutes('quarterlyPest', measurements) ?? 0) : minutes;
+  const quarterly = newVisit ? recurringPestMinutes('quarterlyPest', measurements) : null;
+  return quarterly ? Math.max(minutes ?? PLANNING_MINUTES.oneTimePest, quarterly) : minutes;
 }
 
 function sizedLawnMinutes(measurements, { newVisit = false, lawnMethod = 'spray' } = {}) {
   const turfSqFt = positiveMeasure(measurements.turfSqFt);
-  return turfSqFt ? lawnVisitMinutes(turfSqFt, lawnMethod) + (newVisit ? 5 : 0) : null;
+  return turfSqFt ? lawnVisitMinutes(turfSqFt, measurements.lawnMethod || lawnMethod) + (newVisit ? 5 : 0) : null;
 }
 
 const BAIT_STATIONS_DEFAULT = 5;
@@ -228,7 +229,8 @@ const ATTIC_KINDS = new Set(['assessment', 'rodentTermite', 'rodentTrapping', 'w
  * Property-sized route planning minutes for routine services when property
  * measurements exist. Returns null when no applicable measurement is present
  * so callers fall back to SERVICE_TIME_STANDARDS / PLANNING_MINUTES.
- * `lawnMethod`: what this lawn visit puts down, 'granular' or 'spray' (lawn-visit-method.js lawnVisitMethod).
+ * `lawnMethod`: what this lawn visit puts down, 'granular' or 'spray' (lawn-visit-method.js lawnVisitMethod). A method on the
+ * measurements (property-sizing-sync.js, from the stored visit) wins: a route simulation may carry neither the date nor the pattern.
  */
 function sizedServiceMinutes(kind, measurements, { plan = true, newVisit = false, lawnMethod } = {}) {
   if (!measurements || typeof measurements !== 'object') return null;

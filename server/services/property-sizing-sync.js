@@ -17,6 +17,7 @@ const { confirmedLawnSqftFromEstimate } = require('./lawn-size-sync');
 const { reviewedAreas, sameCustomerAddress } = require('./property-service-areas');
 const { dateOnlyString } = require('../utils/date-only');
 const { savepointRead } = require('../utils/savepoint-read');
+const { lawnVisitMethod } = require('./scheduling/lawn-visit-method');
 
 const BOUNDS = Object.freeze({
   homeSqFt: [200, 200000],
@@ -82,10 +83,16 @@ function quotedPalmTreatmentCount(data, inp, eng, draftEng = {}) {
 }
 
 // The ground floor: its own size, else the living area over its floors. Living area with no floor count says nothing about it, and
-// neither does a condo's.
-function groundFloorSizes(sources) {
-  if (sources.some((source) => /condo/i.test(source.propertyType || ''))) return [];
-  const over = (source) => (Number(source.stories) > 0 ? Number(source.homeSqFt ?? source.livingAreaSqFt) / Number(source.stories) : null);
+// neither does a condo's. `profiles` are the pricing engine's: with no floor count to go on it writes one floor and a footprint
+// from it, so those two count only when some source states the floors or the footprint ('default' is the lookup's own guess).
+function groundFloorSizes(inputs, profiles) {
+  const all = [...inputs, ...profiles];
+  if (all.some((source) => /condo/i.test(source.propertyType || ''))) return [];
+  const floors = (source) => (source.storiesSource === 'default' ? 0 : Number(source.stories));
+  const stated = inputs.some((source) => floors(source) > 0 || Number(source.footprintSqFt ?? source.footprint) > 0)
+    || profiles.some((source) => source.storiesSource && floors(source) > 0);
+  const sources = stated ? all : [...inputs, ...profiles.map(({ footprintSqFt }) => ({ footprintSqFt }))];
+  const over = (source) => (floors(source) > 0 ? Number(source.homeSqFt ?? source.livingAreaSqFt) / floors(source) : null);
   return [...sources.flatMap((source) => [source.footprintSqFt, source.footprint]), ...sources.map(over)];
 }
 
@@ -125,7 +132,7 @@ function extractEstimateSizing(estimateData) {
     resProp.homeSqFt, resProp.livingAreaSqFt, resProp.footprint,
     engProp.homeSqFt, engProp.livingAreaSqFt, engProp.footprint,
   ]);
-  setBoundedField(out, 'groundSqFt', groundFloorSizes([inp, eng, engSingle, draftEng, reqProf, prop, resProp, engProp]));
+  setBoundedField(out, 'groundSqFt', groundFloorSizes([inp, eng, engSingle, draftEng, reqProf], [prop, resProp, engProp]));
   setBoundedField(out, 'baitStations', [quotedBaitStations(data)]);
   setBoundedField(out, 'turfSqFt', [
     confirmedLawn, reqProf.measuredTurfSf, reqProf.lawnSqFt,
@@ -565,6 +572,7 @@ async function attachHoldEstimateSizing(conn, fallbackRows, customerById, rowMet
 }
 
 const isRodentBait = (name) => /rodent.*bait/i.test(name) && !/commercial/i.test(name);
+const isLawn = (name) => /lawn|turf/i.test(name);
 const isPest = (name) => /pest/i.test(name) && !/rodent|re-?service/i.test(name);
 const addFacts = (row, facts) => { row.property_sizing = { ...row.property_sizing, ...facts }; };
 
@@ -585,21 +593,39 @@ async function attachGroundSizes(conn, rows, rowMeta) {
   }
 }
 
-// A bait visit's minutes: the stations on the home's map (else its quote's), and whether a pest visit stops there the same day.
+// Spreader or sprayer, from the visit's stored pattern and its date: few schedule reads carry the pattern.
+async function attachLawnMethods(conn, rows) {
+  const lawns = rows.filter((row) => isLawn(row.service_type || '') && row.property_sizing?.turfSqFt);
+  if (!lawns.length) return;
+  const ids = lawns.map((row) => row.id).filter(Boolean);
+  const stored = ids.length
+    ? await savepointRead(conn, (c) => c('scheduled_services').whereIn('id', ids).select('id', 'recurring_pattern', 'scheduled_date')) : [];
+  const byId = new Map(stored.map((visit) => [String(visit.id), visit]));
+  for (const row of lawns) {
+    const visit = byId.get(String(row.id));
+    addFacts(row, { lawnMethod: lawnVisitMethod({ recurring_pattern: visit?.recurring_pattern, scheduled_date: row.scheduled_date || visit?.scheduled_date }) });
+  }
+}
+
+// A bait visit's minutes: the stations on the home's map on the visit's day (else its quote's), and whether the same technician has
+// a pest visit there that day.
 async function attachBaitFacts(conn, rows) {
   const bait = rows.filter((row) => row.customer_id && isRodentBait(row.service_type || ''));
   if (!bait.length) return;
+  const { stationRowsOnVisitDay } = require('./termite-stations');
   const customerIds = [...new Set(bait.map((row) => row.customer_id))];
-  const [stations, pestVisits] = await savepointRead(conn, async (c) => [
-    await c('termite_stations').whereIn('customer_id', customerIds).where({ program: 'rodent', is_active: true }).groupBy('customer_id').select('customer_id').count('* as n'),
+  const [stations, visits] = await savepointRead(conn, async (c) => [
+    await c('termite_stations').whereIn('customer_id', customerIds).where({ program: 'rodent' }).select('customer_id', 'is_active', 'created_at', 'retired_at'),
     await c('scheduled_services').whereIn('customer_id', customerIds).whereIn('scheduled_date', [...new Set(bait.map((row) => dateOnlyString(row.scheduled_date)).filter(Boolean))])
-      .whereNotIn('status', ['cancelled', 'skipped', 'rescheduled', 'no_show']).select('customer_id', 'property_id', 'service_address_line1', 'scheduled_date', 'service_type'),
+      .whereNotIn('status', ['cancelled', 'skipped', 'rescheduled', 'no_show']).select('id', 'customer_id', 'property_id', 'technician_id', 'service_address_line1', 'scheduled_date', 'service_type'),
   ]);
-  const stopKey = (row) => [row.customer_id, row.property_id, normStreet(row.service_address_line1), dateOnlyString(row.scheduled_date)].join('|');
-  const pestStops = new Set(pestVisits.filter((row) => isPest(row.service_type || '')).map(stopKey));
+  const stopKey = (row) => [row.customer_id, row.property_id, row.technician_id, normStreet(row.service_address_line1), dateOnlyString(row.scheduled_date)].join('|');
+  const pestStops = new Set(visits.filter((row) => isPest(row.service_type || '')).map(stopKey));
   for (const row of bait) {
-    const baitStations = boundedInt(stations.find((s) => String(s.customer_id) === String(row.customer_id))?.n, BOUNDS.baitStations);
-    addFacts(row, { ...(baitStations ? { baitStations } : {}), baitWithPest: pestStops.has(stopKey(row)) });
+    const own = stations.filter((station) => String(station.customer_id) === String(row.customer_id));
+    const baitStations = boundedInt(stationRowsOnVisitDay(own, dateOnlyString(row.scheduled_date)).length, BOUNDS.baitStations);
+    const visit = visits.find(({ id }) => String(id) === String(row.id)) || row;
+    addFacts(row, { ...(baitStations ? { baitStations } : {}), baitWithPest: pestStops.has(stopKey(visit)) });
   }
 }
 
@@ -631,6 +657,7 @@ async function attachPropertySizing(conn, rows) {
     }
     await attachGroundSizes(conn, customerPending, rowMeta);
     await attachBaitFacts(conn, customerPending);
+    await attachLawnMethods(conn, [...initialUnsized].filter((r) => r));
   } catch (err) {
     logger.warn(`[property-sizing-sync] batch load failed code=${errCode(err)}`);
   }

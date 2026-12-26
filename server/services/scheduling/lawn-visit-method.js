@@ -7,17 +7,16 @@
  */
 const { lawnV13Live } = require('../../config/feature-gates');
 const { dateOnlyString } = require('../../utils/date-only');
-const { LAWN_ROUNDS_9, roundStepForVisit } = require('../lawn-rounds');
+const { roundStepForVisit } = require('../lawn-rounds');
 
 const SPREADER_MONTHS = Object.freeze([2, 4, 5, 10]);
-const NINE_A_YEAR = /every (?:6|six) weeks/i;
 
 function lawnVisitMethod(visit) {
   const date = dateOnlyString(visit?.scheduled_date);
   if (!date || !lawnV13Live?.()) return 'spray';
-  // A 9-visit plan takes the step of its round, not of its calendar month (lawn-rounds.js ROUND_STEPS).
-  const step = NINE_A_YEAR.test(visit.service_type || '')
-    ? roundStepForVisit({ recurring_pattern: LAWN_ROUNDS_9, scheduled_date: date }) : null;
+  // Like the program itself: a visit whose stored pattern is the nine rounds takes its round's step (lawn-rounds.js ROUND_STEPS),
+  // any other visit its calendar month.
+  const step = roundStepForVisit({ recurring_pattern: visit.recurring_pattern, scheduled_date: date });
   return SPREADER_MONTHS.includes(step?.month ?? Number(date.slice(5, 7))) ? 'granular' : 'spray';
 }
 

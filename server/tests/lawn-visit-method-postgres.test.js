@@ -80,4 +80,41 @@ const SKIP = !process.env.DATABASE_URL;
     await trx('scheduled_services').where({ id: pest.id }).update({ status: 'cancelled' });
     expect(await sized({ ...bait })).toMatchObject({ baitWithPest: false });
   });
+
+  test('a pest visit by another technician that day is not the same stop', async () => {
+    const { visit } = await home();
+    const [first, second] = [randomUUID(), randomUUID()];
+    await trx('technicians').insert([{ id: first, name: 'Synthetic One' }, { id: second, name: 'Synthetic Two' }]);
+    const bait = { ...visit('Quarterly Rodent Bait Station Service'), technician_id: first };
+    const pest = { ...visit('Quarterly Pest Control Service'), technician_id: second };
+    await trx('scheduled_services').insert([bait, pest]);
+    expect(await sized({ ...bait })).toMatchObject({ baitWithPest: false });
+    await trx('scheduled_services').where({ id: pest.id }).update({ technician_id: first });
+    // The stored visit says who has it, even when the row at hand does not.
+    const { technician_id: _technician, ...unnamed } = bait;
+    expect(await sized(unnamed)).toMatchObject({ baitWithPest: true });
+  });
+
+  test('a past bait visit counts the stations that were there that day', async () => {
+    const { customerId, visit } = await home();
+    const station = (n, extra) => ({ customer_id: customerId, station_number: n, program: 'rodent', geometry_image: JSON.stringify({ x: 1, y: 1 }), ...extra });
+    await trx('termite_stations').insert([
+      station(1, { created_at: '2020-01-05T15:00:00Z' }),
+      station(2, { created_at: '2020-01-05T15:00:00Z', is_active: false, retired_at: '2022-01-05T15:00:00Z' }),
+      station(3, { created_at: '2023-01-05T15:00:00Z' }),
+      station(4, { created_at: '2023-01-05T15:00:00Z' }),
+    ]);
+    const bait = visit('Quarterly Rodent Bait Station Service');
+    expect(await sized({ ...bait, scheduled_date: '2021-06-10' })).toMatchObject({ baitStations: 2 });
+    expect(await sized({ ...bait })).toMatchObject({ baitStations: 3 });
+  });
+
+  test('a lawn visit takes spreader or sprayer from its stored pattern, whatever its name says', async () => {
+    const { visit } = await home({ property: { property_sqft: 5000 } });
+    const lawn = { ...visit('Lawn Care Service'), scheduled_date: '2040-03-20' };
+    await trx('scheduled_services').insert({ ...lawn, recurring_pattern: 'lawn_rounds_9' });
+    expect(await sized({ ...lawn })).toMatchObject({ lawnMethod: 'granular' });
+    await trx('scheduled_services').where({ id: lawn.id }).update({ recurring_pattern: 'monthly' });
+    expect(await sized({ ...lawn })).toMatchObject({ lawnMethod: 'spray' });
+  });
 });

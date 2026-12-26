@@ -61,10 +61,22 @@ describe('which size a pest visit uses', () => {
     expect(pest(sizing)).toBe(30);
   });
 
+  test('the one floor the pricing engine assumes is not a floor count', () => {
+    const ground = (data) => extractEstimateSizing(data)?.groundSqFt;
+    const assumed = generateEstimate({ homeSqFt: 6000, lotSqFt: 9000, services: { pest: { frequency: 'quarterly' } } }).property;
+    expect(ground({ inputs: { homeSqFt: 6000 }, result: { property: assumed } })).toBeUndefined();
+    expect(ground({ inputs: { homeSqFt: 6000, stories: 1, storiesSource: 'default' }, result: { property: assumed } })).toBeUndefined();
+    const stated = generateEstimate({ homeSqFt: 6000, stories: 2, lotSqFt: 9000, services: { pest: { frequency: 'quarterly' } } }).property;
+    expect(ground({ inputs: { homeSqFt: 6000, stories: 2 }, result: { property: stated } })).toBe(3000);
+  });
+
   test('a first visit is never shorter than the home\'s quarterly visit', () => {
     const wide = { homeSqFt: 2000, perimeterFt: 600 };
     expect(sizedServiceMinutes('quarterlyPest', wide, { newVisit: true })).toBe(recurringPestMinutes('quarterlyPest', wide));
     expect(sizedServiceMinutes('quarterlyPest', { homeSqFt: 2000, groundSqFt: 2000 }, { newVisit: true })).toBe(35);
+    // With no living area on file the first visit's flat 40 is held to the same minimum.
+    const first = (perimeterFt) => plannedWorkMinutes({ service_type: 'Quarterly Pest Control Service', is_new_visit: true, property_sizing: { perimeterFt } });
+    expect([first(200), first(600)]).toEqual([40, 60]);
   });
 });
 
@@ -74,6 +86,18 @@ describe('spreader or sprayer', () => {
   test('a monthly plan takes its calendar month', () => {
     expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].filter((month) => (
       lawnVisitMethod(lawn('Monthly Lawn Care Service', `2027-${String(month).padStart(2, '0')}-10`)) === 'granular'))).toEqual([2, 4, 5, 10]);
+  });
+
+  test('only a stored nine-rounds pattern takes the step of its round; the name decides nothing', () => {
+    const method = (service_type, recurring_pattern) => lawnVisitMethod({ service_type, recurring_pattern, scheduled_date: '2027-03-20' });
+    expect(method('Lawn Care Service', 'lawn_rounds_9')).toBe('granular'); // round 3 takes February's step
+    expect(method('Lawn Care Every 6 Weeks', 'custom')).toBe('spray'); // March
+  });
+
+  test('a method found from the stored visit survives a route simulation that carries no date', () => {
+    const { scheduled_date: _date, ...simulated } = lawn('Monthly Lawn Care Service', '2027-04-10');
+    expect(plannedWorkMinutes(simulated)).toBe(29);
+    expect(plannedWorkMinutes({ ...simulated, property_sizing: { turfSqFt: 5000, lawnMethod: 'granular' } })).toBe(25);
   });
 
   test('planning and job costing give the same visit the same minutes', () => {
