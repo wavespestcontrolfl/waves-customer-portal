@@ -34,7 +34,6 @@ import NotificationBell from '../components/NotificationBell';
 import InstallPrompt from '../components/InstallPrompt';
 import { PortalReadProvider } from '../hooks/usePortalRead';
 import { PortalRefreshArea } from '../components/portal/PortalRefresh';
-import { SAVED_READ_KEYS } from '../lib/homeSnapshot';
 
 const customer = {
   id: 'cust-1', firstName: 'Pat', lastName: 'Customer',
@@ -109,7 +108,7 @@ describe('open service reports', () => {
     } else {
       fireEvent.click(screen.getByRole('button', { name: 'Refresh', exact: true }));
     }
-    expect(screen.getByRole('heading', { name: 'Saved completed visits' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: transition === 'offline' ? 'Completed visits' : 'Saved completed visits' })).toBeInTheDocument();
     expect(screen.getByRole('dialog').querySelector('iframe')).toBe(frame);
     if (transition === 'offline') {
       Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
@@ -123,7 +122,7 @@ describe('open service reports', () => {
 });
 
 describe('Home with no signal', () => {
-  const home = <PortalReadProvider enabled><PortalRefreshArea savedKeys={SAVED_READ_KEYS}><DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} /></PortalRefreshArea></PortalReadProvider>;
+  const home = <PortalReadProvider enabled><PortalRefreshArea><DashboardTab customer={customer} onSwitchTab={() => {}} onOpenPlanService={() => {}} /></PortalRefreshArea></PortalReadProvider>;
   const signal = (on) => {
     Object.defineProperty(navigator, 'onLine', { configurable: true, value: on });
     fireEvent(window, new Event(on ? 'online' : 'offline'));
@@ -155,6 +154,21 @@ describe('Home with no signal', () => {
     signal(true);
     expect(await screen.findByText('Rebooked fixture treatment')).toBeInTheDocument();
     expect(screen.queryByText(/^No signal\./)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['Upcoming visits', () => <ScheduleTab customer={customer} onRequestVisit={() => {}} />, () => api.getSchedule.mockResolvedValue({ upcoming: [{ id: 'v1', date: futureDate, serviceType: 'Fixture treatment' }] })],
+    ['Completed visits', () => <ServicesTab />, () => api.getServices.mockResolvedValue({ services: [{ id: 'v1', date: futureDate, type: 'Fixture treatment' }] })],
+  ])('%s: the notice gives the saved time and the card repeats nothing', async (title, tab, load) => {
+    load();
+    render(<PortalReadProvider enabled><PortalRefreshArea>{tab()}</PortalRefreshArea></PortalReadProvider>);
+    await screen.findAllByText(/Fixture treatment/);
+    signal(false);
+    expect(screen.getByText(/^No signal\. Showing what we saved .+ You can change things once you’re back online\.$/)).toBeVisible();
+    expect(screen.getByRole('heading', { name: title })).toBeInTheDocument();
+    expect(screen.getByText('Fixture treatment')).toBeInTheDocument();
+    expect(screen.queryByText(/may have changed|Reconnect to update/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   });
 
   it('claims no saved time when nothing was saved', async () => {

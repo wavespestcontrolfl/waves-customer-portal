@@ -7,6 +7,8 @@ const path = require('path');
 
 const mockStorage = new Map();
 const mockHear = jest.fn();
+const mockCheck = jest.fn();
+jest.mock('../services/social-videos/check', () => ({ checkVideo: mockCheck }));
 const mockRefuse = jest.fn();
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/llm/gemini-transcribe', () => ({ transcribeGeminiClip: mockHear }));
@@ -27,9 +29,10 @@ const hasFfmpeg = !spawnSync('ffmpeg', ['-version']).error;
 
 postgres('the edit of a social clip', () => {
   const db = require('../models/db');
-  const { runEdits } = require('../services/social-videos/edit');
+  const { runEdits, blurProblems } = require('../services/social-videos/edit');
   const heard = (words) => ({ status: 'completed', text: words.map((w) => w.text).join(' '), timedWords: words });
   const TALK = heard([{ text: 'A', start: 0.5, end: 0.8 }, { text: 'nest.', start: 0.9, end: 1.2 }, { text: 'Gone.', start: 2.6, end: 3 }]);
+  const CLEAN = { headline: 'Wasps by the door', caption: 'A nest came down today.', said: [], seen: [] };
   const minutesAgo = (n) => new Date(Date.now() - n * 60000);
   let id;
   const clip = async (over = {}) => {
@@ -44,6 +47,7 @@ postgres('the edit of a social clip', () => {
     mockStorage.clear();
     mockRefuse.mockReset();
     mockHear.mockReset().mockResolvedValue(TALK);
+    mockCheck.mockReset().mockResolvedValue(CLEAN);
     await db('social_videos').del();
   });
   afterAll(async () => {
@@ -86,6 +90,14 @@ postgres('the edit of a social clip', () => {
     expect((await row()).status).toBe('failed');
   });
 
+  it('has nothing to blur when the problem was said, or the video is not held', async () => {
+    await clip({ status: 'held', problems: JSON.stringify([{ text: 'Name said', at: 1, until: 2 }]) });
+    expect(await blurProblems(id)).toBe(false);
+    await clip({ status: 'ready', problems: JSON.stringify([{ text: 'Face', at: 1, until: 2, box: { x: 0, y: 0, w: 1, h: 1 } }]) });
+    expect(await blurProblems(id)).toBe(false);
+    expect((await row()).status).toBe('ready');
+  });
+
   (hasFfmpeg ? describe : describe.skip)('with a real render', () => {
     let film;
     beforeAll(() => {
@@ -98,11 +110,21 @@ postgres('the edit of a social clip', () => {
     });
     const filmed = async () => { await clip(); mockStorage.set(`clips/${id}.mov`, film); };
 
-    it('holds a tall video without the pause or the place it was filmed', async () => {
+    const shot = (key, at) => {
+      const file = path.join(os.tmpdir(), `${randomUUID()}.mp4`);
+      fs.writeFileSync(file, mockStorage.get(key));
+      const { stdout } = spawnSync('ffmpeg', ['-v', 'error', '-ss', String(at), '-i', file, '-frames:v', '1', '-vf', 'crop=324:576:378:672', '-f', 'rawvideo', '-pix_fmt', 'gray', '-']);
+      fs.rmSync(file);
+      return stdout;
+    };
+    // Dots much brighter or darker than their neighbor, as at the edge of a letter: none once an area is smeared.
+    const edges = (dots) => dots.filter((dot, i) => i % 324 && Math.abs(dot - dots[i - 1]) > 40).length;
+
+    it('makes a tall video without the pause or the place it was filmed, ready once the check finds nothing', async () => {
       await filmed();
       await runEdits();
       const done = await row();
-      expect(done).toMatchObject({ status: 'held', seconds: '1.58', problems: [{ text: 'Not checked for private details' }] });
+      expect(done).toMatchObject({ status: 'ready', seconds: '1.58', headline: CLEAN.headline, caption: CLEAN.caption, problems: [] });
       expect(done.words.map((word) => word.text)).toEqual(['A', 'nest.', 'Gone.']);
       const video = path.join(os.tmpdir(), `${id}.mp4`);
       fs.writeFileSync(video, mockStorage.get(done.video_key));
@@ -113,6 +135,54 @@ postgres('the edit of a social clip', () => {
       expect(Number(format.duration)).toBeCloseTo(1.58, 0);
       expect(JSON.stringify(format.tags)).not.toContain('27.4');
       expect([done.cut_key, done.poster_key].every((key) => mockStorage.has(key))).toBe(true);
+    });
+
+    it('checks pictures of the cut, two a second, with nothing drawn on them', async () => {
+      await filmed();
+      await runEdits();
+      const [{ frames, words, customer }] = mockCheck.mock.calls[0];
+      expect(frames.map(({ number, at }) => [number, at])).toEqual([[1, 0], [2, 0.5], [3, 1], [4, 1.5]]);
+      expect(Buffer.from(frames[0].data, 'base64').subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+      expect(words).toHaveLength(3);
+      expect(customer).toBeUndefined();
+    });
+
+    it('holds what the check found, and on Blur smears it, keeps the word check and looks again', async () => {
+      const plate = { text: 'License plate', at: 0, until: 1.5, box: { x: 0.4, y: 0.4, w: 0.2, h: 0.2 } };
+      await filmed();
+      mockCheck.mockResolvedValueOnce({ ...CLEAN, seen: [plate] });
+      await runEdits();
+      const held = await row();
+      expect(held).toMatchObject({ status: 'held', problems: [plate] });
+      expect(edges(shot(held.cut_key, 0.5))).toBeGreaterThan(500);
+
+      expect(await blurProblems(id)).toBe(true);
+      await runEdits();
+      const done = await row();
+      expect(done).toMatchObject({ status: 'ready', headline: CLEAN.headline, caption: CLEAN.caption, problems: [], cut_key: held.cut_key });
+      expect(edges(shot(done.video_key, 0.5))).toBe(0);
+      expect(mockHear).toHaveBeenCalledTimes(1);
+      expect(mockCheck.mock.calls.map(([{ copy }]) => copy)).toEqual([null, { headline: CLEAN.headline, caption: CLEAN.caption, said: [] }]);
+      expect([...mockStorage.keys()].sort()).toEqual([done.clip_key, done.cut_key, done.poster_key, done.video_key].sort());
+      expect(mockCheck.mock.calls[1][0].frames[0].data).not.toBe(mockCheck.mock.calls[0][0].frames[0].data);
+    });
+
+    it('still holds what was said after a blur cleared the picture', async () => {
+      const name = { text: 'Name said', at: 0, until: 0.3 };
+      await filmed();
+      mockCheck.mockImplementation(async ({ copy }) => (copy ? { ...copy, seen: [] }
+        : { ...CLEAN, said: [name], seen: [{ text: 'Face', at: 0, until: 1, box: { x: 0.4, y: 0.4, w: 0.2, h: 0.2 } }] }));
+      await runEdits();
+      await blurProblems(id);
+      await runEdits();
+      expect(await row()).toMatchObject({ status: 'held', problems: [name] });
+    });
+
+    it('is not made, ready or held, when the check did not run', async () => {
+      await filmed();
+      mockCheck.mockResolvedValue(null);
+      await runEdits();
+      expect(await row()).toMatchObject({ status: 'failed', video_key: null, problems: [{ text: 'The privacy check did not run' }] });
     });
 
     it('takes back what it stored when the storage refuses the next file', async () => {
@@ -127,7 +197,7 @@ postgres('the edit of a social clip', () => {
       await filmed();
       mockHear.mockResolvedValue(heard([{ text: 'Gone.', start: 1, end: 1.1 }]));
       await runEdits();
-      expect((await row()).status).toBe('held');
+      expect((await row()).status).toBe('ready');
     });
 
     it('says when nobody talks', async () => {

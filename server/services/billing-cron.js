@@ -1047,7 +1047,7 @@ const BillingCron = {
         if (failedPayment && hasPaymentIssueEmailLeg && !emailDescriptor) {
           await BillingRetryEmail.dispatchLegacyFailureEmail({
             customerId: customer.id, paymentId: failedPayment.id, attemptPaymentId,
-            retryDate: retryAt, parkedNoRetry, source: 'autopay_failure',
+            retryDate: retryAt, parkedNoRetry,
           });
         }
         if (emailDescriptor) {
@@ -1911,7 +1911,7 @@ const BillingCron = {
           if (hasPaymentIssueEmailLeg && !emailDescriptor) {
             await BillingRetryEmail.dispatchLegacyFailureEmail({
               customerId: customer.id, paymentId: payment.id, attemptPaymentId,
-              retryDate: nextRetry, parkedNoRetry, source: 'autopay_retry_failure',
+              retryDate: nextRetry, parkedNoRetry,
             });
           }
           if (emailDescriptor) {

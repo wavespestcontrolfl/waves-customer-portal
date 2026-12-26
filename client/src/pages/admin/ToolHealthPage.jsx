@@ -191,7 +191,7 @@ function PdfRendererCard({ pdfRenderer }) {
             alert={pdfRenderer.terminalFailed > 0}
           />
           <Metric
-            label="P95 latency"
+            label="Slowest PDFs"
             value={pdfRenderer.p95LatencyMs ? `${pdfRenderer.p95LatencyMs}ms` : "—"}
           />
         </dl>
@@ -226,7 +226,7 @@ function ToolHealthContent({ data, stale, staleWindow, expanded, setExpanded }) 
             <Metric label="Success rate" value={pct(1 - summary.errorRate, summary.total)} />
             <Metric label="Failures" value={summary.failed.toLocaleString()} alert={summary.failed > 0} />
             <Metric
-              label={liveCircuitOpen ? "Circuit trips (open now)" : "Circuit trips"}
+              label={liveCircuitOpen ? "Shut-offs (one is off now)" : "Shut-offs"}
               value={summary.circuitOpenCount}
               alert={summary.circuitOpenCount > 0 || liveCircuitOpen}
             />

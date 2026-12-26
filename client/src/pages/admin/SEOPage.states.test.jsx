@@ -111,7 +111,7 @@ describe("SEO read views", () => {
       })],
     ]);
     renderPage("?workspace=command&view=advisor");
-    fireEvent.click(await screen.findByRole("button", { name: "Regenerate" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Get advice" }));
     expect(
       await screen.findByText(
         "GSC sync failed: quota exceeded. The report uses data stored before this sync.",
@@ -124,7 +124,7 @@ describe("SEO read views", () => {
   it("Advisor with no report shows its button and no line saying there is none", async () => {
     route([["/admin/seo/advisor", () => respond({ report: null })]]);
     renderPage("?workspace=command&view=advisor");
-    expect(await screen.findByRole("button", { name: "Regenerate" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Get advice" })).toBeEnabled();
     expect(screen.queryByText(/No SEO reports yet|Last run/)).not.toBeInTheDocument();
   });
 
@@ -134,7 +134,7 @@ describe("SEO read views", () => {
     })]]);
     renderPage("?workspace=command&view=advisor");
     expect(await screen.findByText("Last run December 21, 2026")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Regenerate" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Get advice" })).toBeEnabled();
     expect(screen.getByText("Saved assessment")).toBeInTheDocument();
   });
 });
