@@ -125,6 +125,13 @@ describe('words that limit what he asks are never lost', () => {
     ['how many stops are left after this one', { action: 'my_schedule' }],
     ["cancel Jane Doe's visit at 123 oak", cancel],
     ["cancel jane doe's visit in sarasota", cancel],
+    ["cancel Jane Doe's visit and book her for March 22", { ...cancel, current_day: '2027-03-22' }],
+    ["what do I need to do to cancel Jane Doe's visit", cancel],
+    ["what do I need to do to move Jane Doe's visit to Thursday", { action: 'move_visit', person: 'Jane Doe', day: '2026-12-24' }],
+    ["cancel Jane Doe's appointment on my screen", cancel],
+    ["set Jane Doe's pest price to $95 per week", { action: 'visit_price', person: 'Jane Doe', service: 'pest', amount: 95 }],
+    ["set Jane Doe's pest visits to $95 and credit the last one", { action: 'visit_price', person: 'Jane Doe', service: 'pest', amount: 95 }],
+    ["move Jane Doe's visit to Thursday and waive the fee", { action: 'move_visit', person: 'Jane Doe', day: '2026-12-24' }],
     ["please do not delete Jane Doe's visit", cancel],
     ["cancel Jane Doe's appointment, not the March visit", cancel],
     ["set Jane Doe's monthly price to $95", { action: 'visit_price', person: 'Jane Doe', amount: 95 }],
@@ -194,5 +201,10 @@ describe('words that limit what he asks are never lost', () => {
     const comingVisits = async (id) => (await World.find.openVisits(id)).slice(1);
     const got = await check("move Jane Doe's next visit to December 29", { action: 'move_visit', person: 'Jane Doe', day: '2026-12-29' }, { find: { ...World.find, comingVisits } });
     expect(got.toolUse.input.appointment_id).toBe((await comingVisits('jane'))[0].id);
+  });
+
+  test('"a quarterly pest control service" is the one she has already', async () => {
+    expect(await check('schedule Jane Doe for a quarterly pest control service Wednesday at 2 PM', { action: 'book_visit', person: 'Jane Doe', service: 'a quarterly pest control service', day: '2026-12-23', time: '14:00' }))
+      .toMatchObject({ kind: 'ask', reason: 'already_booked' });
   });
 });

@@ -17,7 +17,7 @@ const { classifyAppointmentType } = require('../appointment-tagger');
 const TaskContext = require('./task-context');
 const Spend = require('./voice-spend');
 const Words = require('./voice-words');
-const { unknownWords, saysWhere, streetType } = require('./voice-known-words');
+const { TO_CHANGE, unknownWords, saysWhere, streetType } = require('./voice-known-words');
 const { isReService } = require('../re-service');
 const { placedOrLegacySql } = require('../stops-ahead');
 const { ACTIONS, SCHEMA, SYSTEM, UNITS, modelInput, longDay } = require('./voice-fields');
@@ -296,7 +296,7 @@ function readDayAndTime(fields, words, now) {
   return { month, day: days.wanted, currentDay: days.current, time: times.wanted && clockText(times.wanted), currentTime: times.current };
 }
 
-const PRICE_FOR_A_PERIOD = /\b(?:weekly|monthly|quarterly|annual|yearly) (?:price|pricing|rate|fee|charge|cost|bill|payment|total|amount|plan)\b/;
+const PRICE_FOR_A_PERIOD = /\b(?:per|a|each|every) (?:week|quarter)\b|\b(?:weekly|monthly|quarterly|annual|yearly) (?:price|pricing|rate|fee|charge|cost|bill|payment|total|amount|plan)\b/;
 const A_PERIOD = /\b(?:months?|monthly|years?|yearly|annual|annually)\b/; // the card changes a price per visit
 const oneAmount = (reason, amounts, format) => ask(reason, 'Which amount?', amounts.map(format));
 
@@ -410,9 +410,11 @@ const OFF_THE_ROUTE = /^(?=.*\b(?:off|from)\b).*\b(?:route|schedule|calendar|boo
 
 const pricedByPeriod = (fields, words) => PRICE_FOR_A_PERIOD.test(norm(words)) || A_PERIOD.test(norm(words).replace(norm(fields.service), ''));
 
+const withoutMonthVisit = (words) => (monthOfVisit(words) ? words.replace(MONTH_VISIT, '') : words);
+
 const BUILD = {
   async cancel_visit(fields, ctx) {
-    if (unknownWords({ ...ctx, fields, words: monthOfVisit(ctx.words) ? ctx.words.replace(MONTH_VISIT, '') : ctx.words }).length) return bar('word_not_known');
+    if (unknownWords('cancel_visit', { ...ctx, fields, words: withoutMonthVisit(ctx.words) }).length) return bar('word_not_known');
     return cancelsOneVisit(ctx.words, ctx) ? call('cancel_appointment', { appointment_id: ctx.visit.id }) : bar('cancel_what');
   },
   async move_visit(fields, { said, visit, words }) {
@@ -483,6 +485,8 @@ function atAnotherHome({ customer, visits, exact, words }) {
 
 // "Jane Doe, cancel this": the visit that is open, or none.
 const THIS_ALONE = /\bthis(?! (?:week|weekend|month|year|morning|afternoon|evening|coming|customer|client|house|home|place|yard|[a-z]+day)\b)/;
+const ON_SCREEN = /\bscreen\b|\b(?:is|i have|i ve got|got|pulled) (?:it |her |him )?(?:open|up)\b/i;
+const notTheOpenOne = ({ visit, words, screen }) => ((THIS_ALONE.test(norm(words)) || ON_SCREEN.test(words)) && String(visit.id) !== String(screen.visitId) ? bar('visit_not_followed') : null);
 /** Why the visit found is not the one he means, or null. */
 function notTheVisit({ visit, words, technicianId }) {
   return /\b(?:my|with me)\b/.test(norm(words)) && String(visit.technician_id) !== String(technicianId) ? bar('not_his_visit') : null; // "cancel my next visit with Jane"
@@ -502,8 +506,8 @@ async function addVisits(fields, ctx, find) {
   if (!ON_A_VISIT.has(fields.action)) return null;
   const picked = pickVisit(ctx.visits, fields, { ...ctx.said, pointed, next: NEXT_VISIT.test(norm(ctx.words)) }, ctx.screen);
   ctx.visit = picked.visit;
-  if (picked.visit && THIS_ALONE.test(norm(ctx.words)) && String(picked.visit.id) !== String(ctx.screen.visitId)) return bar('visit_not_followed');
-  return picked.visit ? notTheVisit(ctx) : picked;
+  if (!picked.visit) return picked;
+  return notTheOpenOne(ctx) || notTheVisit(ctx);
 }
 
 // "Visit" and "March visit" name no kind of service.
@@ -512,7 +516,7 @@ const GENERIC_SERVICE = new RegExp(`\\b(?:${MONTHS.join('|')}|visits?|appointmen
 function cleaned(answer) {
   const fields = Object.fromEntries(Object.entries(answer || {}).map(([k, v]) => [k, typeof v === 'string' ? (/[a-z0-9]/i.test(v) ? v.replace(/^["'`\s]+|["'`\s]+$/g, '') : '') : v]));
   if (POINTS_AT_SCREEN.test(norm(fields.person))) Object.assign(fields, { person: '', open_record: true }); // "her" names nobody
-  return { ...fields, service: String(fields.service || '').replace(GENERIC_SERVICE, ' ').replace(/\s+/g, ' ').trim() };
+  return { ...fields, service: String(fields.service || '').replace(GENERIC_SERVICE, ' ').replace(/^\s*(?:an?|the|her|his|their)\b/i, ' ').replace(/\s+/g, ' ').trim() };
 }
 
 // "At 123 Oak Street" is not 12 Oak Street, also when the model heard only "Oak Street".
@@ -594,7 +598,7 @@ function leftOver(fields, words) {
 }
 
 // "The Venice one on Elm Street": words left over that only say which customer, and are right about the one found.
-const onlyWhere = (left, customer) => left.split(' ').every((word) => !word || saysWhere(word, customer));
+const onlyWhere = (left, customer) => left.split(' ').every((word) => !word || /^(?:visit|appointment|stop)$/.test(word) || saysWhere(word, customer)); // "the Bradenton visit"
 
 // The fields each action puts on its card or checks. Anything else the model heard ("with Adam" on a move or a booking)
 // would be lost without a word: today's path. An action that is not here (a text, a house note, a question) is today's path too.
@@ -641,6 +645,20 @@ function withHowOften(fields, words) {
   return said && !norm(fields.service).includes(norm(said)) ? { ...fields, service: `${said} ${fields.service}`.trim() } : fields;
 }
 
+/** The day, the time and the visits on ctx; returns a question, today's path, or null. */
+async function addWhen(fields, ctx) {
+  if (WITH_A_DAY.has(fields.action)) ctx.said = readSaid(fields, ctx.words, ctx.now);
+  if (ctx.said.kind) return ctx.said;
+  return NEEDS_VISITS.has(fields.action) ? addVisits(fields, ctx, ctx.find) : null;
+}
+
+/** The card, when every word of a command about a visit is one the code knows; a question he answers either way. */
+async function build(fields, ctx) {
+  const built = await BUILD[fields.action](fields, ctx);
+  if (built.kind !== 'action' || !TO_CHANGE[fields.action]) return built;
+  return unknownWords(fields.action, { ...ctx, fields, words: withoutMonthVisit(ctx.words) }).length ? bar('word_not_known') : built;
+}
+
 /** The model's fields checked against the words: { kind: 'action', toolUse } | { kind: 'ask', question, choices } | { kind: 'full_bar', reason }. */
 async function ground(heard, { words, screen, now, find: lookups = LOOKUPS, technicianId }) {
   let everyone;
@@ -656,15 +674,7 @@ async function ground(heard, { words, screen, now, find: lookups = LOOKUPS, tech
   if (!onlyWhere(left, person.customer)) return bar('words_left_over');
   if (anotherPlace(fields, words, person.customer, await find.allCustomers())) return bar('street_not_matched');
   const ctx = { ...person, exact: words, words: withoutStreet(fields, words, person.customer), screen, now, find, technicianId, said: {} };
-  if (WITH_A_DAY.has(fields.action)) {
-    ctx.said = readSaid(fields, ctx.words, now);
-    if (ctx.said.kind) return ctx.said;
-  }
-  if (NEEDS_VISITS.has(fields.action)) {
-    const stop = await addVisits(fields, ctx, find);
-    if (stop) return stop;
-  }
-  return BUILD[fields.action](fields, ctx);
+  return await addWhen(fields, ctx) || build(fields, { ...ctx, smallTalk: left ? '' : fields.left_over });
 }
 
 /** The customer and visit open on the operator's screen, read by id: { customerId, visitId, name } or {}. */
