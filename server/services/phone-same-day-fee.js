@@ -72,7 +72,7 @@ const withoutTimes = (said, before = '') => {
 };
 
 // Whole phrases that are never about the price, though a word in them could be ("that is too much"). Any other "if" is a condition.
-const COURTESY_RE = /\b(?:(?:thank you|thanks) (?:so|very) much|(?:thank you|thanks) for (?:your|the|all your) help|have a (?:good|great|nice) one|you too|(?:i'll|i will|i can) pay(?= \$?\d)|(?:is there )?anything else(?: (?:i|we) can (?:help you with|do for you))?(?: today)?(?=\?)|if you (?:want|need) us (?:to (?:come|get)(?: out)?(?: there)? )?(?:today|out today|there today)|in (?:an|one|two|\d) hours?)\b/gi;
+const COURTESY_RE = /\b(?:(?:thank you|thanks) (?:so|very) much|(?:thank you|thanks) for (?:your|the|all your) help|have a (?:good|great|nice) one|you too|(?:i'll|i will|i can) pay(?= \$?\d)|(?:is there )?anything else(?: (?:i|we) can (?:help you with|do for you))?(?: today)?(?=\?)|if you (?:want|need) us (?:to (?:come|get)(?: out)?(?: there)? )?(?:today|out today|there today)|in (?:about |around )?(?:an|one|two|\d) hours?|in (?:about |around )?(?:\d\d|ten|fifteen|twenty|thirty|forty|sixty) minutes)\b/gi;
 
 const HOUSE_75_RE = /(?<!\$)\b75(?=(?: [A-Z][a-z]+){1,3} (?:Street|St|Lane|Ln|Drive|Dr|Road|Rd|Court|Ct|Avenue|Ave|Way|Circle|Cir|Place|Pl|Boulevard|Blvd|Terrace|Trail)\b)/g;
 
@@ -123,10 +123,12 @@ const answers = (text, asked) => (isVisitQuestion(asked) ? inSmallWords(ANSWER_W
   : /^(?:any questions)?\?$/i.test(asked) && madeOf(NO_WORDS, text, []));
 
 // Waived, or a price that would have been charged: no mark, whoever said it and whenever.
-const NOT_CHARGED_RE = /\bwaiv|\b(?:would(?:'ve| (?:[a-z]+ ){0,3}have)|normal(?:ly)?|usual(?:ly)?|original(?:ly)?|otherwise|regular(?:ly)?)\b/i;
+const NOT_CHARGED_RE = /\bwaiv|\bwould(?:'ve| (?:[a-z]+ ){0,3}have)\b|\bwould\b.*\bif\b|\bif\b.*\bwould\b/i;
+const NORMALLY_RE = /\b(?:normal(?:ly)?|usual(?:ly)?|original(?:ly)?|otherwise|regular(?:ly)?)\b/i;
+const notCharged = (text) => NOT_CHARGED_RE.test(text) || (NORMALLY_RE.test(text) && (asks(text) || talksPrice(text)));
 // Bringing the fee up, by name or not, and a customer only asking whether there is one or what it is.
 const ASKS_PRICE_RE = /^(?:[a-z]+,? ){0,2}(?:how much|what) (?:do|would|will) you (?:guys )?charge(?: for (?:that|this|it))?\?$/i;
-const raisesFee = (text) => namesFee(text) || (/\b\w*charg/i.test(text) && !ASKS_PRICE_RE.test(text)) || (/\b(?:same[- ]day|emergency)\b/i.test(text) && /\$|\b(?:cost|pay|price)/i.test(text)) || amountsIn(text).includes(cents(SAME_DAY_FEE)) || /\b(?:rush|surcharge|upcharge|extra|additional)\b/i.test(text);
+const raisesFee = (text) => namesFee(text) || (/\b\w*charg/i.test(text) && !ASKS_PRICE_RE.test(text)) || (/\b(?:same[- ]day|emergency)\b/i.test(text) && /\$|\b(?:cost|pay|price|free)/i.test(text)) || amountsIn(text).includes(cents(SAME_DAY_FEE)) || /\b(?:rush|surcharge|upcharge|extra|additional)\b/i.test(text);
 const FEE_QUESTION_RE = /^(?:(?:and|so|okay|ok),? )?(?:is there|do you (?:have|charge)|what is|what's|how much is) (?:an?|the|any|your) (?:(?:extra|additional|rush|same[- ]day|emergency|service) )*(?:fee|charge)(?: for (?:the )?same[- ]day(?: service)?)?(?: today)?\?$/i;
 
 // Staff saying again that the total holds the fee.
@@ -149,7 +151,7 @@ function leavesItIn({ text, staff }, before, amounts) {
 function feeInPrice(price, serviceKey, sentences) {
   const list = listPriceUnderFee(price, serviceKey);
   const staff = sentences.filter((one) => one.staff);
-  if (list === null || sentences.some((one) => NOT_CHARGED_RE.test(one.text))) return false;
+  if (list === null || sentences.some((one) => notCharged(one.text))) return false;
   const amounts = [list, cents(SAME_DAY_FEE), price];
   const plain = (one) => madeOf(PLAIN_WORDS, one.text, amounts);
   const states = (one) => plain(one) && !asks(one.text);
