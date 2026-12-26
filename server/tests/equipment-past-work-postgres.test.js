@@ -46,7 +46,19 @@ postgres('logging maintenance on PostgreSQL', () => {
     expect(etDateString(task.last_performed_at)).toBe(done);
     expect(day(task.next_due_at)).toBe(addMonthsSameDay(done, 6));
     expect(task.next_due_miles).toBe(27500);
+    // 33,000 miles is past 27,500: still overdue, tonight's check does not have to say so again.
+    expect(task.is_overdue).toBe(true);
     expect(await milesOf(one)).toBe(33000);
+  });
+
+  test('an open alert closes when the work clears it, and stays when the task is still overdue', async () => {
+    const one = await setup();
+    await db('maintenance_alerts').insert({ equipment_id: one.truck.id, schedule_id: one.schedule.id, alert_type: 'maintenance_overdue', severity: 'high', title: 'Synthetic', status: 'new' });
+    const status = async () => (await db('maintenance_alerts').where({ schedule_id: one.schedule.id }).first('status')).status;
+    await log(one, { performedAt: daysAgo(60), milesAtService: 20000 });
+    expect(await status()).toBe('new');
+    await log(one, {});
+    expect(await status()).toBe('resolved');
   });
 
   test('work done today with no miles typed uses the truck reading, so it is not overdue again tomorrow', async () => {

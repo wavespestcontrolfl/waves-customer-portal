@@ -10,6 +10,18 @@ const { v4: uuidv4 } = require('uuid');
 const { etDateString, etYearStart, etCalendarDaysUntil, etCalendarDayOf, addETDays, parseETDateTime } = require('../utils/datetime-et');
 const { addDateOnlyDays, addMonthsSameDay, validDateOnly } = require('../utils/date-only');
 
+// Overdue or due soon, by date, miles or hours, whichever comes first. `current_miles` and
+// `current_hours` are the equipment's own readings.
+function dueStateOf({ next_due_at: at, next_due_miles: miles, next_due_hours: hours, notify_days_before: notice, current_miles: milesNow, current_hours: hoursNow }) {
+  const left = [
+    [at ? etCalendarDaysUntil(at) : Infinity, notice || 7],
+    [miles && milesNow ? miles - milesNow : Infinity, 500],
+    [hours && hoursNow ? parseFloat(hours) - parseFloat(hoursNow) : Infinity, 10],
+  ];
+  const isOverdue = left.some(([remaining]) => remaining <= 0);
+  return { isOverdue, isDueSoon: !isOverdue && left.some(([remaining, soon]) => remaining <= soon) };
+}
+
 // ─── Nightly Maintenance Check ───────────────────────────────────
 /**
  * Check all active maintenance schedules and flag overdue items.
@@ -38,33 +50,7 @@ async function checkMaintenanceDue() {
     let dueSoonCount = 0;
 
     for (const schedule of schedules) {
-      let isOverdue = false;
-      let isDueSoon = false;
-
-      // Check date-based due
-      if (schedule.next_due_at) {
-        const daysUntilDue = etCalendarDaysUntil(schedule.next_due_at);
-
-        if (daysUntilDue <= 0) {
-          isOverdue = true;
-        } else if (daysUntilDue <= (schedule.notify_days_before || 7)) {
-          isDueSoon = true;
-        }
-      }
-
-      // Check miles-based due
-      if (schedule.next_due_miles && schedule.current_miles) {
-        const milesRemaining = schedule.next_due_miles - schedule.current_miles;
-        if (milesRemaining <= 0) isOverdue = true;
-        else if (milesRemaining <= 500) isDueSoon = true;
-      }
-
-      // Check hours-based due
-      if (schedule.next_due_hours && schedule.current_hours) {
-        const hoursRemaining = parseFloat(schedule.next_due_hours) - parseFloat(schedule.current_hours);
-        if (hoursRemaining <= 0) isOverdue = true;
-        else if (hoursRemaining <= 10) isDueSoon = true;
-      }
+      const { isOverdue, isDueSoon } = dueStateOf(schedule);
 
       // Update overdue flag
       if (isOverdue !== schedule.is_overdue) {
@@ -214,17 +200,18 @@ async function recordMaintenance({
         const scheduleUpdates = {
           last_performed_at: at,
           last_performed_by: performedBy || null,
-          is_overdue: false,
           updated_at: db.fn.now(),
           ...nextDueAfter(schedule, day, equipment, { miles: milesAtService, hours: hoursAtService }),
         };
+        // Past work can already be due again.
+        scheduleUpdates.is_overdue = dueStateOf({ ...equipment, ...schedule, ...scheduleUpdates }).isOverdue;
 
         await db('maintenance_schedules').where('id', scheduleId).update(scheduleUpdates);
 
-        // Resolve any related alerts
+        // Resolve any related alerts, unless the task is still overdue
         await db('maintenance_alerts')
           .where('schedule_id', scheduleId)
-          .whereIn('status', ['new', 'acknowledged'])
+          .whereIn('status', scheduleUpdates.is_overdue ? [] : ['new', 'acknowledged'])
           .update({
             status: 'resolved',
             resolved_at: db.fn.now(),
