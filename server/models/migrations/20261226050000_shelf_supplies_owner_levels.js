@@ -1,6 +1,7 @@
 /**
  * How full the filmed jugs and bottles are, as the owner said (owner 2026-12-26): vinegar 2/3; one low-splash bleach 2/3 and the
- * other full; Biokleen Bac-Out 2/3; Swan 70% alcohol 1/8.
+ * other full; Biokleen Bac-Out 2/3; Swan 70% alcohol 1/8;
+ * one empty spray bottle.
  *
  * A level is part of one container, written in the row's own unit (Bac-Out is a 128 fl oz jug and may be stocked in fluid ounces).
  * Set only on the one active row of that name, in a unit named here, whose stock has not moved since the owner said it; anything
@@ -13,6 +14,7 @@ const LEVELS = [
   { name: 'Great Value Low-Splash Bleach', said: 'one jug full, one 2/3 full', amounts: { each: 1.67 }, noUnit: 'each' },
   { name: 'Great Value Distilled White Vinegar', said: '2/3 full', amounts: { each: 0.67 }, noUnit: 'each' },
   { name: 'Swan 70% Isopropyl Alcohol', said: 'about 1/8 full', amounts: { each: 0.125 }, noUnit: 'each' },
+  { name: 'Empty trigger spray bottle', said: 'one, empty', amounts: { each: 1 }, noUnit: 'each' },
   { name: 'Biokleen Bac-Out Carpet Stain + Odor Remover', said: 'about 2/3 full', amounts: { fl_oz: 85, gal: 0.67, each: 0.67 }, noUnit: 'fl_oz' },
 ];
 

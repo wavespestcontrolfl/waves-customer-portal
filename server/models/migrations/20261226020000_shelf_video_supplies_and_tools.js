@@ -17,8 +17,7 @@ const SUPPLIES = [
   { name: 'Great Value Low-Splash Bleach', manufacturer: 'Great Value', container_size: '121 fl oz', like: ['%splash%', '%bleach%'] },
   { name: 'Great Value Distilled White Vinegar', manufacturer: 'Great Value', container_size: '1 gal', like: ['%white%', '%vinegar%'] },
   { name: 'Swan 70% Isopropyl Alcohol', manufacturer: 'Swan', container_size: '1 bottle', like: ['%isopropyl%'] },
-  { name: 'Copper mesh (rodent exclusion)', container_size: '1 bag', like: ['%copper%mesh%'] },
-  { name: 'Empty trigger spray bottle', container_size: '1 bottle', like: ['%spray bottle%'] },
+  { name: 'Empty trigger spray bottle', container_size: '1 bottle', label_source_note: "Bought at Lowe's.", like: ['%spray bottle%'] },
 ];
 const TOOLS = [
   { name: 'Shoulder Vac Pro commercial backpack vacuum', model: 'Shoulder Vac Pro', like: ['%shoulder%vac%'] },
