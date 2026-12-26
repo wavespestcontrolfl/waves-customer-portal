@@ -1246,11 +1246,10 @@ export function pricingForFirstBill(pricing, firstVisitService) {
 }
 
 // Up-front rows beside the first application, beyond the WaveGuard setup: every accept path invoices them.
-function upFrontInvoiceRows(pricing, firstBillPricing) {
+function upFrontInvoiceRows(pricing) {
   return [
     [pricing?.rodentBaitSetupFee, 'Bait Station Setup'],
-    // The yearly termite plan's station setup bills with the first year.
-    [firstBillPricing?.termiteStationSetupFee, 'Termite Station Setup'],
+    [pricing?.termiteStationSetupFee, 'Termite Station Setup'],
     // The mosquito misting installation (misting PR 2a) is invoiced up front beside the first application on the standard,
     // invoice-mode and annual-prepay invoices, never prepay-waived: PPB previews it as its own row, labeled by the tier.
     [pricing?.mistingInstallFee, 'Mosquito Misting System Installation'],
@@ -1259,14 +1258,20 @@ function upFrontInvoiceRows(pricing, firstBillPricing) {
   ].filter(([fee]) => Number(fee?.amount) > 0).map(([fee, label]) => ({ label: fee.label || label, amount: Number(fee.amount) }));
 }
 
-// The first bill's treatment rows on a quote with the yearly termite plan: only the service booked first, as acceptance
-// bills it. Whether the plan has a setup fee does not matter (a takeover home has none).
+// On a quote with the yearly termite plan the first bill holds only the service booked first, setup fee or not.
 export function frequencyForFirstBill(frequency, firstVisitService) {
   const rows = Array.isArray(frequency?.perServiceTreatments) ? frequency.perServiceTreatments : [];
   const yearlyTermite = rows.some((row) => row.service === 'termite_bait' && Number(row.visitsPerYear) === 1);
   if (!firstVisitService || !yearlyTermite) return frequency;
   const own = rows.filter((row) => row.service === firstVisitService);
   return own.length ? { ...frequency, perServiceTreatments: own } : frequency;
+}
+
+// What the quote's first bill holds: the service booked already, else the one picked (or offered) first.
+function firstBillParts(pricing, frequency, pickedService) {
+  const service = pricing.bookedFirstService || pickedService;
+  const firstBillPricing = pricingForFirstBill(pricing, service);
+  return { firstBillPricing, firstBillFrequency: frequencyForFirstBill(frequency, service), rodentSetupInvoiceRows: upFrontInvoiceRows(firstBillPricing) };
 }
 
 // The misting installation rides the one-time breakdown but is invoiced up front with the accept (PPB previews it via
@@ -9629,10 +9634,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // Up-front rows beyond the WaveGuard setup (codex #3591 r33 P1): the
   // frozen rodent bait-station setup is invoiced beside the first
   // application by BOTH accept paths, so the payment choice previews it.
-  const firstBilledService = pricing.bookedFirstService || firstVisitService || firstServiceBooked;
-  const firstBillPricing = pricingForFirstBill(pricing, firstBilledService);
-  const firstBillFrequency = frequencyForFirstBill(combinedFrequency, firstBilledService);
-  const rodentSetupInvoiceRows = upFrontInvoiceRows(pricing, firstBillPricing);
+  const { firstBillPricing, firstBillFrequency, rodentSetupInvoiceRows } = firstBillParts(pricing, combinedFrequency, firstVisitService || firstServiceBooked);
   // The after-visit card promise the capture surfaces render (GitHub Codex #5481
   // r3): the server's best-case promise (/data afterVisitConsent + version) AND
   // an invoice shape that is actually deferred to the first visit — a setup-only
@@ -10691,9 +10693,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           <ReviewPhase
             website={websiteMode}
             paymentTiming={paymentTiming}
-            firstVisitAmount={confirmStepFirstVisitAmount({
-              serviceMode, paymentPreference, siteConfirmationHold: !!estimate.siteConfirmationHold, selectedFrequency: firstBillFrequency,
-            })}
+            firstVisitAmount={confirmStepFirstVisitAmount({ serviceMode, paymentPreference, siteConfirmationHold: !!estimate.siteConfirmationHold, selectedFrequency: firstBillFrequency })}
             slotId={selectedSlotId}
             slotMeta={selectedSlotMeta}
             existingAppointment={existingAppointment}

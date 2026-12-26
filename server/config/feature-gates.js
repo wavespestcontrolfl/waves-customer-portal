@@ -10649,7 +10649,6 @@ function estimateAskVoiceLive() {
 // GATE_ESTIMATE_ASK_VOICE reader, on its own line so gate PRs never conflict.
 module.exports.estimateAskVoiceLive = estimateAskVoiceLive;
 
-// GATE_TERMITE_SETUP_WITH_FIRST_YEAR read at call time (owner 2026-12-26): strict 'true', off by default.
 function termiteSetupWithFirstYearLive() {
   return process.env.GATE_TERMITE_SETUP_WITH_FIRST_YEAR === 'true';
 }

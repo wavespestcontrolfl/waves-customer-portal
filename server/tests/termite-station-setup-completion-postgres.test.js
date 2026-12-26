@@ -292,7 +292,7 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
     const f = await make();
     const InvoiceService = require('../services/invoice');
     const old = await InvoiceService.create({ customerId: f.customerId, title: 'Termite Bait', lineItems: setupInvoiceLine(SETUP) });
-    await recordSetupOnAcceptInvoice(mockPg, { invoiceId: old.id, estimateId: f.estimateId, customerId: f.customerId, amount: SETUP });
+    await recordSetupOnAcceptInvoice(mockPg, old, { estimateId: f.estimateId, customerId: f.customerId, amount: SETUP });
     await complete(f, f.rootId);
     const record = await mockPg('service_records').where({ scheduled_service_id: f.rootId }).first('id');
     const byHand = await InvoiceService.create({ customerId: f.customerId, title: 'Setup', lineItems: setupInvoiceLine(SETUP) });
@@ -551,7 +551,7 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
   test('voided while the gate is off: no visit bills it, the office gets it', async () => {
     const f = await make();
     const invoice = await require('../services/invoice').create({ customerId: f.customerId, title: 'Termite Bait', lineItems: setupInvoiceLine(SETUP) });
-    await recordSetupOnAcceptInvoice(mockPg, { invoiceId: invoice.id, estimateId: f.estimateId, customerId: f.customerId, amount: SETUP });
+    await recordSetupOnAcceptInvoice(mockPg, invoice, { estimateId: f.estimateId, customerId: f.customerId, amount: SETUP });
     await mockPg('invoices').where({ id: invoice.id }).update({ status: 'void' });
     process.env.GATE_TERMITE_SETUP_WITH_FIRST_YEAR = 'false';
     try {
@@ -575,7 +575,7 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
       const invoice = await InvoiceService.create({
         customerId: f.customerId, title: 'Termite Bait', lineItems: [{ description: 'Termite Bait', quantity: 1, unit_price: YEAR }, ...setupInvoiceLine(SETUP)],
       });
-      await recordSetupOnAcceptInvoice(mockPg, { invoiceId: invoice.id, estimateId: f.estimateId, customerId: f.customerId, amount: SETUP });
+      await recordSetupOnAcceptInvoice(mockPg, invoice, { estimateId: f.estimateId, customerId: f.customerId, amount: SETUP });
       await mockPg('scheduled_services').where({ id: f.rootId }).update({ source_estimate_id: f.estimateId });
       const root = await visitRow(f.rootId);
       const rodentId = randomUUID();

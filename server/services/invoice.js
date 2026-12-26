@@ -6511,10 +6511,15 @@ async function acquireInvoiceCreateLocks(database, { linkedScheduledServiceId, s
   }
 }
 
-// The setup claim an invoice carries, marked when it is the termite station setup.
+// The one setup claim an invoice can carry (invoice_id is unique), marked when it is the termite station setup.
 async function setupClaimOfInvoice(conn, invoiceId) {
-  const claim = await conn("setup_fee_claims").where({ invoice_id: invoiceId }).first("id", "amount", "scheduled_service_id", "estimate_id");
+  const claim = await conn("setup_fee_claims").where({ invoice_id: invoiceId }).first("id", "amount", "scheduled_service_id", "estimate_id", "created_at");
   return require("./termite-station-setup").termiteSetupClaim(conn, claim);
+}
+
+async function isRodentRoot(conn, root) {
+  const { authoritativeServiceKey, isRodentBaitProgramKey } = require("./secure-appointment-plans");
+  return isRodentBaitProgramKey(await authoritativeServiceKey(conn, root));
 }
 
 // Whether the termite station setup of a voided invoice is now billed or booked elsewhere, so the invoice cannot come
@@ -6535,7 +6540,7 @@ async function onlyRodentRootId(conn, invoiceRow, claimRecord) {
   if (claimRecord?.termite) return null;
   // Shared liveness predicate, not a status filter (codex #3591 r73 P1): a cancelled root with a live child can still
   // consume, the same rule as the revival lookup.
-  const { seriesCanStillConsume, isRodentBaitProgramKey, authoritativeServiceKey } = require("./secure-appointment-plans");
+  const { seriesCanStillConsume } = require("./secure-appointment-plans");
   const roots = await conn("scheduled_services")
     .where({ customer_id: invoiceRow.customer_id })
     .whereNull("recurring_parent_id")
@@ -6543,7 +6548,7 @@ async function onlyRodentRootId(conn, invoiceRow, claimRecord) {
   const baitRoots = [];
   for (const root of roots || []) {
     if (!(await seriesCanStillConsume(conn, root))) continue;
-    if (isRodentBaitProgramKey(await authoritativeServiceKey(conn, root))) baitRoots.push(root.id);
+    if (await isRodentRoot(conn, root)) baitRoots.push(root.id);
   }
   return baitRoots.length === 1 ? baitRoots[0] : null;
 }
@@ -13459,9 +13464,8 @@ const InvoiceService = {
     const lockSeries = new Set();
     // The series this invoice's own claim billed the fee from, and when.
     const claimSeries = new Map();
-    for (const row of (await conn("setup_fee_claims").where({ invoice_id: invoiceId }).select("scheduled_service_id", "created_at", "amount", "estimate_id")) || []) {
-      const claim = await require("./termite-station-setup").termiteSetupClaim(conn, row);
-      if (!claim.scheduled_service_id) continue;
+    for (const claim of [await setupClaimOfInvoice(conn, invoiceId)]) {
+      if (!claim?.scheduled_service_id) continue;
       lockSeries.add(String(claim.scheduled_service_id));
       claimSeries.set(String(claim.scheduled_service_id), claim.created_at || null);
     }
@@ -13561,7 +13565,6 @@ const InvoiceService = {
       const termBacked = await conn("annual_prepay_terms").where({ prepay_invoice_id: invoiceRow.id }).first("id");
       if (termBacked) return null;
     }
-    const { authoritativeServiceKey } = require("./secure-appointment-plans");
     // The claim's own anchor is provenance too — the series the mint
     // consumed the stamp from — so it outranks the invoice's (editable)
     // visit link and the customer-wide root scan.
@@ -13573,7 +13576,7 @@ const InvoiceService = {
       const root = own && own.recurring_parent_id
         ? await conn("scheduled_services").where({ id: own.recurring_parent_id }).first("id", "service_type", "service_id")
         : own;
-      if (root && require("./secure-appointment-plans").isRodentBaitProgramKey(await authoritativeServiceKey(conn, root))) anchorId = root.id;
+      if (root && (await isRodentRoot(conn, root))) anchorId = root.id;
     }
     if (!anchorId) anchorId = await onlyRodentRootId(conn, invoiceRow, claimRecord);
     // Checked before the sibling cleanup below: that voids an unpaid replacement whole, and the install's bill also

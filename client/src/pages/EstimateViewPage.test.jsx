@@ -2627,7 +2627,7 @@ describe('oneTimeExtrasForPaymentNote', () => {
     const { readFileSync } = await import('node:fs');
     const { join } = await import('node:path');
     const src = readFileSync(join(process.cwd(), 'src/pages/EstimateViewPage.jsx'), 'utf8');
-    expect(src).toContain('const rodentSetupInvoiceRows = upFrontInvoiceRows(pricing, firstBillPricing);');
+    expect(src).toContain('rodentSetupInvoiceRows: upFrontInvoiceRows(firstBillPricing)');
     expect(src).toContain("[pricing?.mistingInstallFee, 'Mosquito Misting System Installation'],");
     expect(src).toContain(".filter(([fee]) => Number(fee?.amount) > 0).map(([fee, label]) => ({ label: fee.label || label, amount: Number(fee.amount) }));");
     // the same rows feed the payment choices, the after-visit shape checks (rows beyond the WaveGuard setup)

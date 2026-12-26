@@ -201,7 +201,7 @@ const firstVisitRequestService = require('../services/estimate-first-visit-reque
 const { buildEstimateConsultationOffer } = require('../services/estimate-consultation-offer');
 const { getCachedLookup } = require('../services/property-lookup/lookup-cache');
 const estimateMapImage = require('../services/estimate-map-image');
-const { pricingBesideAppointment } = require('../services/termite-station-setup');
+const TermiteStationSetup = require('../services/termite-station-setup');
 const { ipFallbackKey } = require('../middleware/rate-limit-key');
 const {
   parcelOverlayEnabled,
@@ -2634,7 +2634,7 @@ function standardAcceptInvoiceWording({ estimateId, firstApplication, waveguard,
     // In the order the notes list them; `rank` picks the one the title names when several ride together.
     { amount: waveguard, rank: 1, title: 'WaveGuard Membership Setup', note: 'setup fee' },
     { amount: rodent, rank: 2, title: 'Bait Station Setup', note: 'bait-station setup' },
-    { amount: termite, rank: 5, title: 'Termite Station Setup', note: 'termite station setup' },
+    { amount: firstApplication ? termite : 0, rank: 5, title: 'Termite Station Setup', note: 'termite station setup' },
     { amount: misting, rank: 3, title: 'Mosquito Misting System Installation', note: 'system installation' },
     { amount: labTest, rank: 4, title: labTestLabel || 'UF Lethal Bronzing Lab Test', note: 'UF lab test' },
   ].filter((row) => row.amount > 0 || (row.rank === 1 && row.amount === 0));
@@ -2678,9 +2678,7 @@ function buildEstimateInvoiceModeDraft({
   mistingInstall = null,
   // Frozen UF Lethal Bronzing lab test pass-through ({ amount, description } from
   // EstimateConverter.frozenPalmLabTestFee, null when none): billed beside the first application on recurring invoice-mode drafts.
-  palmLabTest = null,
-  // The yearly termite plan's station setup, billed with the first year (services/termite-station-setup.js).
-  termiteSetupAmount = 0,
+  palmLabTest = null, termiteSetupAmount,
 } = {}) {
   if (treatAsOneTime) {
     const amount = roundInvoiceAmount(effectiveOneTimeTotal);
@@ -2785,8 +2783,6 @@ function buildEstimateInvoiceModeDraft({
     });
   }
 
-  recurringLineItems.push(...require('../services/termite-station-setup').setupInvoiceLine(termiteSetupAmount));
-
   const installAmount = mistingInstall && Number(mistingInstall.amount) > 0 ? roundInvoiceAmount(mistingInstall.amount) : 0;
   if (installAmount > 0) {
     recurringLineItems.push(...require('../utils/mosquito-misting-system').mistingInstallInvoiceLines(mistingInstall));
@@ -2797,20 +2793,20 @@ function buildEstimateInvoiceModeDraft({
     recurringLineItems.push(...require('../services/estimate-converter').palmLabTestInvoiceLines(palmLabTest));
   }
 
-  return {
+  return TermiteStationSetup.addSetupToDraft({
     invoiceKind: 'recurring_first_visit',
     serviceLabel: svcType,
-    amount: Math.round((amount + setupAmount + termiteSetupAmount + installAmount + labTestAmount) * 100) / 100,
+    amount: Math.round((amount + setupAmount + installAmount + labTestAmount) * 100) / 100,
     title: installAmount > 0
       ? `${svcType} — first ${visitNoun} + misting system installation`
       : setupAmount > 0
         ? `${svcType} — first ${visitNoun} + bait station setup`
         : labTestAmount > 0
           ? `${svcType} — first ${visitNoun} + UF lab test`
-          : `${svcType} — first ${visitNoun}${termiteSetupAmount > 0 ? ' + station setup' : ''}`,
+          : `${svcType} — first ${visitNoun}`,
     lineItems: recurringLineItems,
     notes: `Auto-generated from accepted estimate #${estimate.id || 'unknown'} (invoice-mode recurring). Monthly equivalent: $${monthly.toFixed(2)}/mo.`,
-  };
+  }, termiteSetupAmount);
 }
 
 function pestTreatmentRowForFrequency(frequency = {}) {
@@ -12319,13 +12315,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
           ? Math.round((sameDayVisitTotal - acceptPlanCreditSlice.firstVisitSlice) * 100) / 100
           : (sameDayVisitTotal || recurringFirstVisitAmount || null)))
       : null;
-    // The yearly termite plan's station setup rides whichever bill carries its first year (owner 2026-12-26): this
-    // accept's invoice when it does, else the termite visit's own completion.
-    const TermiteStationSetup = require('../services/termite-station-setup');
-    const acceptTermiteSetupAmount = TermiteStationSetup.setupForAcceptInvoice({
-      estimateData: acceptedEstDataForPricing, rowAmounts: firstApplicationRowAmounts, recurringServices: recurringSvcList,
-      heldVisit: singleFirstVisitBilling, treatAsOneTime,
-    });
+    // The termite station setup, when this accept's invoice bills the termite first year (else its visit does).
+    const acceptTermiteSetupAmount = TermiteStationSetup.setupForAcceptInvoice({ estimateData: acceptedEstDataForPricing, rowAmounts: firstApplicationRowAmounts, recurringServices: recurringSvcList, heldVisit: singleFirstVisitBilling, treatAsOneTime });
     // Manual-discount itemization for the accept-generated invoice (owner
     // 2026-07-11: the labeled credit the estimate promised follows onto the
     // invoice; totals unchanged — the parent line grosses UP by exactly the
@@ -14026,7 +14017,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
             estimateId: estimate.id,
           });
         }
-        await TermiteStationSetup.recordSetupOnAcceptInvoice(trx, { invoiceId: inv.id, estimateId: estimate.id, customerId, amount: acceptTermiteSetupAmount });
+        await TermiteStationSetup.recordSetupOnAcceptInvoice(trx, inv, { estimateId: estimate.id, customerId, amount: acceptTermiteSetupAmount });
         // The customer-facing amount is the invoice's actual after-tax,
         // after-credit total — the same figure the /pay page collects.
         invoiceAmountResult = Number(inv.total) || 0;
@@ -14731,14 +14722,10 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
                 scheduledServiceId: standardConversionResult.firstScheduledServiceId,
                 lines: applicationLines,
               }, trx));
+              lineItems.push(...TermiteStationSetup.setupInvoiceLine(acceptTermiteSetupAmount));
             }
-            const termiteSetupHere = includesFirstApplicationLine ? acceptTermiteSetupAmount : 0;
-            lineItems.push(...TermiteStationSetup.setupInvoiceLine(termiteSetupHere));
-            const wording = standardAcceptInvoiceWording({
-              estimateId: estimate.id, firstApplication: includesFirstApplicationLine, waveguard: setupFeeApplies ? acceptSetupFeeAmount : null,
-              rodent: acceptedRodentSetupAmount, termite: termiteSetupHere, misting: acceptedMistingInstallAmount,
-              labTest: acceptedPalmLabTestAmount, labTestLabel: acceptedPalmLabTest?.description,
-            });
+            const wording = standardAcceptInvoiceWording({ estimateId: estimate.id, firstApplication: includesFirstApplicationLine, waveguard: setupFeeApplies ? acceptSetupFeeAmount : null,
+              rodent: acceptedRodentSetupAmount, termite: acceptTermiteSetupAmount, misting: acceptedMistingInstallAmount, labTest: acceptedPalmLabTestAmount, labTestLabel: acceptedPalmLabTest?.description });
             const attachScheduledServiceId = EstimateConverter.shouldAttachScheduledServiceToStandardDraftInvoice({
               firstApplicationAmount: standardFirstApplicationAmount,
               firstScheduledServiceId: standardConversionResult.firstScheduledServiceId,
@@ -14768,9 +14755,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
               database: trx,
               customerId,
               ...(attachScheduledServiceId ? { scheduledServiceId: attachScheduledServiceId } : {}),
-              title: wording.title,
-              lineItems,
-              notes: wording.notes,
+              title: wording.title, lineItems, notes: wording.notes,
               dueDate: (await acceptInvoiceVisitDueDate(trx, attachScheduledServiceId)) || etDateString(),
               ...(requestedStandardDepositCredit > 0
                 ? { depositCredit: { amount: requestedStandardDepositCredit, estimateId: estimate.id } }
@@ -14857,7 +14842,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
                 estimateId: estimate.id,
               });
             }
-            await TermiteStationSetup.recordSetupOnAcceptInvoice(trx, { invoiceId: inv.id, estimateId: estimate.id, customerId, amount: termiteSetupHere });
+            await TermiteStationSetup.recordSetupOnAcceptInvoice(trx, inv, { estimateId: estimate.id, customerId, amount: acceptTermiteSetupAmount });
             // The customer-facing amount is the invoice's actual after-tax,
             // after-credit total — the same figure the /pay page collects.
             invoiceAmountResult = Number(inv.total) || 0;
@@ -31224,7 +31209,7 @@ function publicInitialServiceModeField(estimate, defaultServiceMode, estData, pr
 async function buildPricingBundle(estimate, { monthlyBilled = null, now } = {}) {
   let bundle = await buildPricingBundleInner(estimate, now);
   if (!bundle || typeof bundle !== 'object') return bundle;
-  bundle = require('../services/termite-station-setup').withSetupPreview(bundle, estimate.estimate_data);
+  bundle = TermiteStationSetup.withSetupPreview(bundle, estimate.estimate_data);
   // A bedroom-band offer freezes the engine's own verdict beside its rows, so a link served from the snapshot alone (no inputs, no
   // lines) keeps the band's one-time path at display and acceptance instead of the new footprint rule (isBedroomBandEstimate).
   // The per-service one-time pest rule freezes the same way: on a legacy estimate a revision may have added a pest service under the
@@ -32706,7 +32691,7 @@ async function composeEstimateDataPayload(estimate, {
     // slot-required prepay guard (Codex r1 P2).
     const closePrepayForMultiHour = recurringMultiHourOfficeSchedule
       && !require('../services/estimate-converter').isTermiteAnnualSignBeforePayAccept(estimate, estimateDataForIntelligence, 'prepay_annual');
-    const pricingBundle = pricingBesideAppointment(closePrepayForMultiHour ? closeAnnualPrepayOnBundle(rawPricingBundle) : rawPricingBundle, bookedFirstService);
+    const pricingBundle = TermiteStationSetup.pricingBesideAppointment(closePrepayForMultiHour ? closeAnnualPrepayOnBundle(rawPricingBundle) : rawPricingBundle, bookedFirstService);
     const trenchingReviewBeforeBooking = !quoteRequirement.quoteRequired
       && estimateTrenchingReviewRequired(estimateDataForIntelligence);
     const recurringServicesForIntelligence = recurringServicesWithSupplements(

@@ -3,14 +3,9 @@
 // The one-time station setup of the yearly termite bait plan (plan 'annual_monitoring'), owner 2026-12-26: it bills
 // together with the first year's fee, once per accepted estimate, at the price the estimate stored. A takeover home's
 // setup is waived and bills nothing.
-//
-// Where it bills:
-//  - an acceptance invoice that already bills the first year carries it as its own line (setupForAcceptInvoice);
-//  - otherwise the first performed termite visit does. Visits reach an estimate through many writers, so the fee is
-//    queued when that visit is completed (queueSetupForVisit): it lands on scheduled_services.pending_setup_fee, the
-//    claim the completion mint already bills, or hands to the office when the visit bills nothing;
-//  - a combined bill for visits closed out together carries it the same way (setupForCombinedInvoice);
-//  - a Station Setup line the office booked with the visit already bills it, so nothing is queued beside it.
+// It rides an acceptance invoice that already bills the first year, else the bill of the first performed termite visit
+// (queued on scheduled_services.pending_setup_fee, the claim the completion mint already bills; the office gets it when
+// the visit bills nothing). A Station Setup line the office booked itself already bills it.
 // GATE_TERMITE_SETUP_WITH_FIRST_YEAR (default off) stops all new setup charges at once; setups already billed keep their records.
 
 const { recurringServiceKey } = require('./estimates/recurring-service-key');
@@ -77,8 +72,7 @@ function withSetupPreview(bundle, estimateData) {
 const isTermiteRow = (row) => recurringServiceKey({ service: row?.service, name: row?.name }) === TERMITE_KEY;
 
 // The setup an acceptance invoice must bill: its first application covers the termite first year. One held slot bills
-// only its own program, so a pest slot leaves the setup to the termite visit. setup_fee_claims holds one fee per
-// invoice, so beside a rodent bait setup the termite one also waits for its visit.
+// only its own program, so a pest slot leaves the setup to the termite visit.
 function setupForAcceptInvoice({ estimateData, rowAmounts, recurringServices, heldVisit = null, treatAsOneTime = false }) {
   if (treatAsOneTime) return 0;
   const billed = list(rowAmounts).filter((row) => Number(row?.amount) > 0);
@@ -90,6 +84,12 @@ function setupForAcceptInvoice({ estimateData, rowAmounts, recurringServices, he
 }
 
 const setupInvoiceLine = (amount) => (amount > 0 ? [{ description: TERMITE_SETUP_LINE, quantity: 1, unit_price: amount }] : []);
+
+// An invoice-mode acceptance draft with the setup on it.
+const addSetupToDraft = (draft, amount) => (amount > 0 ? {
+  ...draft, amount: Math.round((draft.amount + amount) * 100) / 100, title: `${draft.title} + station setup`,
+  lineItems: [...draft.lineItems, ...setupInvoiceLine(amount)],
+} : draft);
 
 const isTermiteSetupLine = (line) => /^termite station setup\b/i.test(String(line?.description || '').trim());
 const carriesTermiteSetupLine = (invoice) => list(parseJson(invoice?.line_items, [])).some(isTermiteSetupLine);
@@ -106,11 +106,12 @@ async function termiteRootIds(conn, { estimateId, customerId }) {
   return [...ids];
 }
 
-async function recordSetupOnAcceptInvoice(trx, { invoiceId, estimateId, customerId, amount }) {
-  if (!(amount > 0)) return;
+// Only an invoice that carries the setup line gets its claim.
+async function recordSetupOnAcceptInvoice(trx, invoice, { estimateId, customerId, amount }) {
+  if (!(amount > 0) || !carriesTermiteSetupLine(invoice)) return;
   const [rootId] = await termiteRootIds(trx, { estimateId, customerId });
   await require('./secure-appointment-plans').recordSetupFeeClaimForInvoice(trx, {
-    invoiceId, anchorId: rootId || null, amount, estimateId,
+    invoiceId: invoice.id, anchorId: rootId || null, amount, estimateId,
   });
 }
 
@@ -203,9 +204,8 @@ async function setupSettledOnSeries(conn, visits, visitId) {
   return Boolean(await officeParkedSetupFeeSeries(conn, visits.termite.map((row) => row.id)));
 }
 
-// { rootId, estimateId, amount, forOffice } when completing this visit owes the setup, else null. forOffice: an invoice already
-// carries part of it, so the office bills the rest. Read-only. Reads throw: the caller releases
-// the closeout for a retry and never bills the first year without it.
+// { rootId, estimateId, amount, forOffice } when completing this visit owes the setup, else null. forOffice: an invoice
+// already carries part of it. Reads throw: the caller retries the closeout and never bills the first year without it.
 async function setupOwedAtVisit(conn, visit) {
   const { authoritativeServiceKey } = require('./secure-appointment-plans');
   if (!visit?.is_recurring || visit.is_callback || (await authoritativeServiceKey(conn, visit)) !== TERMITE_KEY) return null;
@@ -255,8 +255,8 @@ async function claimedFeeIdentity(conn, visit) {
     : { description: 'One-time setup fee', estimateId: visit.source_estimate_id };
 }
 
-// Takes back a setup an earlier closeout queued, or claimed and died with (idle past the lease, its bill not made). It
-// loses nothing, since the setup is worked out again at the visit, from the bills as they are now. Any other fee stays.
+// Takes back a setup an earlier closeout queued, or claimed and died with (idle past the lease, its bill not made): it is
+// worked out again at the visit, from the bills as they are now. Any other fee stays.
 async function withdrawQueuedSetup(trx, visit) {
   const root = await rootWithQueuedSetup(trx, visit);
   if (!root) return;
@@ -302,8 +302,7 @@ async function setupForCombinedInvoice(trx, members) {
   return null;
 }
 
-// The quote page's pricing when the first visit is already booked: it names that visit's service, the only one its bill
-// carries. Another service's bill leaves the setup to the termite visit.
+// The quote page's pricing when the first visit is already booked: another service's bill leaves the setup to termite's.
 function pricingBesideAppointment(bundle, serviceKey) {
   if (!serviceKey || !bundle) return bundle;
   const { termiteStationSetupFee: setup, ...rest } = bundle;
@@ -325,9 +324,8 @@ async function setupAlreadyTaken(conn, estimate) {
   return (await setupBookedAsLine(conn, visits, null)) || (await setupCentsInvoiced(conn, visits)) > 0;
 }
 
-// Refuses a booking that would bill the estimate's setup again: a form opened before the customer accepted still offers
-// it. The caller holds the estimate row, which acceptance writes; the series roots are locked here, so a closeout queueing
-// the setup waits. `pricing` is the booking's own priced lines.
+// Refuses a booking that would bill the estimate's setup again (a form opened before the customer accepted still offers
+// it). The caller holds the estimate row; the series roots are locked here, so a closeout queueing the setup waits.
 async function assertSetupNotTaken(trx, estimate, pricing, { isRecurring }) {
   if (!(disclosedSetup(estimate?.estimate_data) > 0) || !estimate.customer_id) return;
   const primary = pricing.primaryServiceKey;
@@ -347,8 +345,8 @@ async function withoutBilledSetupLine(conn, estimate, lines) {
   return lines.filter((line) => !(line.source === 'one_time' && line.serviceKey === TERMITE_KEY));
 }
 
-// Whether the office must bill a voided setup. Not when the next termite visit bills it by itself, or a line the office
-// booked already does. Everything else is the office's: the install is done, no visit is left, or the gate is off.
+// Whether the office must bill a voided setup: the install is done, no visit is left, or the gate is off. Not when the
+// next termite visit, or a line the office booked, bills it.
 async function voidedSetupNeedsOffice(conn, claim) {
   const rootIds = [claim.scheduled_service_id];
   if (await setupBookedAsLine(conn, await termiteVisits(conn, { estimateId: claim.estimate_id, rootIds }), null)) return false;
@@ -358,8 +356,7 @@ async function voidedSetupNeedsOffice(conn, claim) {
   return !next || !(await setupOwedAtVisit(conn, next));
 }
 
-// Whether something other than this invoice now bills the setup of its claim: a line the office booked after the
-// invoice was voided, or another live invoice.
+// Whether something other than this invoice now bills the setup of its claim: an office line or another live invoice.
 async function setupBilledElsewhere(conn, claim, invoiceId) {
   const { estimate_id: estimateId, amount } = claim;
   const rootIds = [claim.scheduled_service_id].filter(Boolean);
@@ -369,7 +366,7 @@ async function setupBilledElsewhere(conn, claim, invoiceId) {
 }
 
 module.exports = {
-  frozenTermiteStationSetup, setupForAcceptInvoice, setupInvoiceLine,
+  frozenTermiteStationSetup, setupForAcceptInvoice, setupInvoiceLine, addSetupToDraft,
   recordSetupOnAcceptInvoice, setupOwedAtVisit, queueSetupForVisit, withoutBilledSetupLine,
   termiteSetupClaim, voidedSetupNeedsOffice, setupBilledElsewhere, withSetupPreview,
   assertSetupNotTaken, setupFeeToClaim, setupForCombinedInvoice, pricingBesideAppointment,
