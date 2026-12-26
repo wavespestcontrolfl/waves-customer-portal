@@ -1060,10 +1060,10 @@ function CampaignBuilderTab({ showToast, onSaved }) {
   });
   const [preview, setPreview] = useState(null);
   const [drafts, setDrafts] = useState({});
-  const work = JSON.stringify([{ ...form, channels: [...form.channels].sort() }, drafts]);
-  const [kept, setKept] = useState([work]); // untouched or saved: a swipe would drop anything else
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const work = JSON.stringify([{ ...form, channels: [...form.channels].sort() }, drafts, loading, saving]);
+  const [kept, setKept] = useState([work]); // untouched or saved: a swipe would drop anything else
   const previewGen = useRef(0);
   // Every form field feeds the preview request, so any edit invalidates the
   // preview and its edited captions (including one still being generated).
@@ -1123,7 +1123,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
   return (
     <>
       <AutonomousStudioPanel showToast={showToast} onRan={onSaved} />
-      <div data-swipe-free {...swipeHold(!kept.includes(work) || saving)}
+      <div data-swipe-free {...swipeHold(!kept.includes(work))}
         style={{
           gridTemplateColumns: isMobile || !preview ? "1fr" : "360px 1fr",
         }}

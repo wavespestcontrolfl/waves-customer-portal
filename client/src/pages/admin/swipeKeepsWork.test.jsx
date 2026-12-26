@@ -91,6 +91,30 @@ it("Social keeps a written post until it is published, and again when publishing
   expect(screen.queryByDisplayValue("Written for you")).toBeNull();
 });
 
+it("a campaign holds Social while its drafts are written, and until they are saved", async () => {
+  answers["POST /social-media/campaign-builder/preview"] = [200, { drafts: { facebook: "Draft words" }, validation: {} }];
+  answers["POST /social-media/campaign-builder/save"] = [200, {}];
+  let finish;
+  const answer = fetch.getMockImplementation();
+  fetch.mockImplementation(async (url, options = {}) => {
+    if (String(url).endsWith("/campaign-builder/preview")) await new Promise((done) => { finish = done; });
+    return answer(url, options);
+  });
+  render(<MemoryRouter initialEntries={["/admin/social-media?tab=campaigns"]}><SocialMediaPage /></MemoryRouter>);
+  const topic = await screen.findByPlaceholderText("termite swarm season");
+  fireEvent.click(screen.getByRole("button", { name: "Generate Drafts" }));
+  await swipe();
+  expect(topic).toBeInTheDocument();
+  finish();
+  await screen.findByDisplayValue("Draft words");
+  await swipe();
+  expect(topic).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
+  await screen.findByText("Campaign saved as social draft");
+  await swipe();
+  expect(topic).not.toBeInTheDocument();
+});
+
 it("Social lets go of a title typed and then deleted", async () => {
   render(<MemoryRouter initialEntries={["/admin/social-media?tab=compose"]}><SocialMediaPage /></MemoryRouter>);
   const title = await screen.findByPlaceholderText("Blog post title or topic...");
