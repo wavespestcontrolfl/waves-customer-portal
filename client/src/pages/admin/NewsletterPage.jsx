@@ -2,16 +2,17 @@
 // client/src/pages/admin/NewsletterPage.jsx
 //
 // Top-level newsletter dashboard — first-class admin page under the
-// Marketing sidebar group. Four tabs:
+// Marketing sidebar group. Five tabs:
 //   - History       every send and its results
 //   - Subscribers   list + manage
 //   - Events        the events list and its queues
 //   - Automations   drip + trigger flows
+//   - Dashboard     its charts
 //
-// There is no manual composer or editorial calendar. Retired ?tab=dashboard,
-// compose and calendar links open History (RETIRED_TABS).
+// There is no manual composer or editorial calendar. Retired ?tab=compose
+// and calendar links open History (RETIRED_TABS).
 //
-// Per-tab URL state via ?tab=history|subscribers|events|automations
+// Per-tab URL state via ?tab=history|subscribers|events|automations|dashboard
 // so a refresh or a shared link lands on the right view. Default = history.
 //
 // History / Subscribers render named exports from ./NewsletterTabs.
@@ -33,6 +34,8 @@ import {
 } from "../../components/ui";
 import { MailPlus } from "lucide-react";
 import { HistoryView, SubscribersView } from "./NewsletterTabs";
+import ChartsTab from "../../components/dashboard/ChartsTab";
+import { newsletterSlides } from "./newsletter-slides";
 import { formatETDate } from "../../lib/timezone";
 import EmailAutomationsPanelV2 from "./EmailAutomationsPanelV2";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -57,6 +60,7 @@ const TABS = [
   { key: "subscribers", label: "Subscribers" },
   { key: "events", label: "Events" },
   { key: "automations", label: "Automations" },
+  { key: "dashboard", label: "Dashboard" },
 ];
 // The queues of the Events list: the second row of sections while Events is open.
 const EVENT_QUEUES = [
@@ -69,7 +73,7 @@ const EVENT_QUEUES = [
 
 // Tabs that no longer exist. Old bookmarks, notification links and emailed
 // links to them open History, where the weekly issue and its results are.
-const RETIRED_TABS = { dashboard: "history", compose: "history", calendar: "history" };
+const RETIRED_TABS = { compose: "history", calendar: "history" };
 // Allowlist URL protocols on the render side too — events_raw rows
 // pre-dating the ingestion-side validation could still contain a
 // `javascript:` URL, and rendering that into <a href>would execute
@@ -414,7 +418,7 @@ export default function NewsletterPage() {
   // query-less landing resolves to 'history' here, which the layout's
   // raw ?tab= beacon can't see — without this, explicit ?tab= leaves
   // outrank the actual default in the Portal Usage report (Codex #2961
-  // r16). A retired ?tab=dashboard, compose or calendar link
+  // r16). A retired ?tab=compose or calendar link
   // beacons as 'history', the tab it opens. There is deliberately NO active-re-click
   // guard on setTab below: the lib's dedupe absorbs repeated beacon
   // assertions instead.
@@ -526,6 +530,7 @@ export default function NewsletterPage() {
         {tab === "subscribers" && <SubscribersView mobileActionTarget={mobileActionSlot} />}
         {tab === "events" && <EventInboxView queue={eventQueue} />}
         {tab === "automations" && <EmailAutomationsPanelV2 />}
+        {tab === "dashboard" && <ChartsTab path="/admin/newsletter/charts" usual="6m" slides={newsletterSlides} />}
       </div>
     </UiSurface>
   );
