@@ -73,7 +73,7 @@ const cardFor = (url) => {
         ...(governedOn ? { governed: { sold: "Fixture bed treatment", rate: "0.5 oz per 1,000 sq ft", area: "500 sq ft", limit: "2 per year" } } : {}) },
       ...STEP_IDS.map((id) => optionCard(id, `Fixture ${id}`, { bermudaStep: true })),
       // A product with its own dose turns the cards into one-line rows.
-      ...(dosed ? [optionCard("cert", "Certainty Turf Herbicide", { precautions: "Wear gloves.", labelUrl: "https://example.com/label", onHand: 0,
+      ...(dosed ? [optionCard("cert", "Certainty Turf Herbicide", { precautions: "Wear gloves.", labelUrl: "https://example.com/label", onHand: 0, order: { quantity: 1, unit: "oz", packSize: "1.25 oz" },
         labelFacts: ["Wind up to 10 mph", "EPA 1-2"], yearUse: { text: "1 of 2 used this year", alert: null, details: ["At least 28 days between treatments"] },
         lawnDose: { dry: false, sqft: null, waterGal: null, rate: { ratePer1000: 0.028, unit: "oz", galPer1000: 2 }, reason: "Weeds", required: [], notes: [], skip: null } })] : []),
     ],
@@ -164,7 +164,9 @@ describe("a lawn stop's one screen", () => {
     dosed = true;
     await mount();
     const name = await screen.findByRole("button", { name: "Certainty" });
-    expect(name.closest("[data-line]")).toHaveTextContent("Out");
+    // Out or low, the row itself has Order (owner 2026-12-26).
+    expect(name.closest("[data-line]")).toHaveTextContent("Out of stock");
+    expect(within(name.closest("[data-line]")).getByRole("button", { name: "Order" })).toBeInTheDocument();
     expect(screen.queryByText("Wear gloves.")).toBeNull();
     fireEvent.click(name);
     const sheet = within(screen.getByRole("dialog", { name: "Certainty Turf Herbicide" }));

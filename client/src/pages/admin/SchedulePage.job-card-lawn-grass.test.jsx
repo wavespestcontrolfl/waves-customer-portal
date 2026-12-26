@@ -97,30 +97,36 @@ describe("company stock on a product row", () => {
     product("uncounted", "Fixture uncounted", { onHand: null }),
   ];
 
-  it("says the stock once, beside the name: red when out, short or low, no tag", async () => {
+  // The whole card: the stock and Order sit beside the row's own button.
+  const whole = (id) => row(id).parentElement.parentElement;
+
+  it("says the stock once in words, no amount: red when out, short or low, with Order beside it before it is opened", async () => {
     openDrawer(card({ products: rows }), undefined, { service: { serviceType: "Quarterly Pest Control" } });
     await waitFor(() => expect(row("out")).toBeInTheDocument());
     const red = { color: "var(--waves-ring-alert, #c8312f)" };
-    expect(within(row("out")).getByText("Out of stock").getAttribute("style")).toContain(red.color);
-    expect(within(row("short")).getByText("1 fl oz in stock").getAttribute("style")).toContain(red.color);
-    expect(within(row("planned")).getByText("20 fl oz in stock").getAttribute("style")).toContain(red.color);
-    expect(within(row("low")).getByText("Low stock, 128 fl oz").getAttribute("style")).toContain(red.color);
-    expect(within(row("fine")).getByText("128 fl oz in stock").getAttribute("style")).not.toContain(red.color);
-    expect(row("uncounted").textContent).not.toContain("stock");
+    expect(within(whole("out")).getByText("Out of stock").getAttribute("style")).toContain(red.color);
+    expect(within(whole("short")).getByText("Low stock").getAttribute("style")).toContain(red.color);
+    expect(within(whole("planned")).getByText("Low stock").getAttribute("style")).toContain(red.color);
+    expect(within(whole("low")).getByText("Low stock").getAttribute("style")).toContain(red.color);
+    expect(within(whole("fine")).getByText("In stock").getAttribute("style")).not.toContain(red.color);
+    for (const id of ["out", "short", "planned", "low"]) expect(within(whole(id)).getByRole("button", { name: "Order" })).toBeInTheDocument();
+    for (const id of ["fine", "uncounted"]) expect(within(whole(id)).queryByRole("button", { name: "Order" })).toBeNull();
+    expect(whole("low").textContent).not.toContain("128");
+    expect(whole("uncounted").textContent).not.toContain("stock");
   });
 
   it("opened, a short row says what is needed and never repeats the stock", async () => {
     openDrawer(card({ products: rows }), undefined, { service: { serviceType: "Quarterly Pest Control" } });
     await waitFor(() => expect(row("out")).toBeInTheDocument());
     fireEvent.click(row("short"));
-    expect(screen.getByText("One 4-gallon tank needs 2.5 fl oz.")).toBeInTheDocument();
+    expect(screen.getByText("1 fl oz left. One 4-gallon tank needs 2.5 fl oz.")).toBeInTheDocument();
     fireEvent.click(row("planned"));
-    expect(screen.getByText("This visit needs 48 fl oz.")).toBeInTheDocument();
+    expect(screen.getByText("20 fl oz left. This visit needs 48 fl oz.")).toBeInTheDocument();
     fireEvent.click(row("fine"));
     expect(screen.queryByText(/On hand/)).toBeNull();
-    // Open, the order button joins the stock in the top right corner.
-    expect(screen.getAllByRole("button", { name: "Order" })).toHaveLength(3);
+    // Open, a product that is in stock, or not counted, has Order too.
+    expect(within(whole("fine")).getByRole("button", { name: "Order" })).toBeInTheDocument();
     fireEvent.click(row("uncounted"));
-    expect(screen.getAllByRole("button", { name: "Order" })).toHaveLength(4);
+    expect(within(whole("uncounted")).getByRole("button", { name: "Order" })).toBeInTheDocument();
   });
 });

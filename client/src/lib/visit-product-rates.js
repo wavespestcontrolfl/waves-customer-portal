@@ -54,7 +54,7 @@ export function visitProductRates(protocol, product, gallons = null) {
       tank: tanks.length > 0,
       dose: row.dose || null,
       amounts,
-      detail: [row.dose, row.sprayVolume, row.note, row.limit].filter((text) => text && !amounts.includes(text)).join(" "),
+      detail: [row.dose, row.sprayVolume, row.note, row.limit].filter((text) => text && !amounts.includes(text)).map((text) => (/[.!?]$/.test(text) ? text : `${text}.`)).join(" "),
       warning: [row.labelRateMissing ? "Label rate not on file" : row.labelWarning, ...(row.calibrationWarnings || [])].filter(Boolean).join(" · ") || null,
     };
   });

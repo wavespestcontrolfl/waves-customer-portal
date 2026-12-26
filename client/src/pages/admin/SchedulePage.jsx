@@ -113,7 +113,7 @@ import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
 import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
-import { OpenProductContext } from "../../components/admin/ProductName";
+import { OpenProductContext, OrderProductContext, stockProblem } from "../../components/admin/ProductName";
 import { LawnNitrogen, LawnPlanWarnings } from "../../components/schedule/LawnPlanChecks";
 import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
@@ -7015,10 +7015,10 @@ function CardCorner({ right, children }) {
   return <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 10, flexShrink: 0, maxWidth: "60%", boxSizing: "border-box", padding: "8px 14px 8px 0", fontSize: 16, textAlign: "right" }}>{right}{children}</div>;
 }
 
-// `corner`: a control for the open card's top right corner, beside `right`.
-function JobCardCollapsible({ title, right = null, corner = null, aside = null, summary = null, defaultOpen = false, children, D, domId = undefined }) {
+// `corner`: a control for the open card's top right corner, beside `right`; `cornerShut` keeps it there on a closed card too.
+function JobCardCollapsible({ title, right = null, corner = null, cornerShut = false, aside = null, summary = null, defaultOpen = false, children, D, domId = undefined }) {
   const [open, setOpen] = useState(defaultOpen);
-  const cornered = open && corner;
+  const cornered = (open || cornerShut) && corner;
   const header = (
       <button
         type="button"
@@ -7146,15 +7146,6 @@ function JobCardSprayCheck({ sprayCheck, products, D }) {
 // Amounts a tech can measure: teaspoons under 1 fl oz, fl oz above, never mL
 // (owner rule 2026-09-27); dry weights stay oz, or g under 1 oz.
 const fmtAmount = formatMeasuredAmount;
-
-// The stock beside a product's name: "24 oz in stock", "Low stock, 3 oz", "Out of stock"; nothing when it is not counted.
-function stockLine(p) {
-  if (p.onHand == null) return p.lowStock ? { text: "Low stock", alert: true } : null;
-  if (Number(p.onHand) <= 0) return { text: "Out of stock", alert: true };
-  const left = fmtAmount(p.onHand, p.onHandUnit);
-  if (p.lowStock && !p.short) return { text: `Low stock, ${left}`, alert: true };
-  return { text: `${left} in stock`, alert: Boolean(p.short) };
-}
 
 // serviceId: the visit this job card is for. The server accepts a technician's
 // restock request only from one of their own current visits.
@@ -7315,7 +7306,7 @@ function JobCardSpreader({ spreader, pending, D }) {
 function JobCardRates({ rates, pending, D }) {
   if (pending || rates.length === 0) return null;
   return (
-    <div style={{ display: "grid", gap: 6, padding: "0 14px 12px", fontSize: 14, color: D.text }}>
+    <div style={{ display: "grid", gap: 6, padding: "0 14px 12px", fontSize: 16, color: D.text }}>
       {rates.map((rate, i) => (
         <div key={i}>
           {rates.length > 1 && <div style={{ color: D.muted }}>{rate.where}</div>}
@@ -7337,7 +7328,8 @@ function ProductSheetBody({ right, corner, aside, summary, children }) {
   return (
     <>
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: 8, fontSize: 16 }}>{aside}{right}{corner}</div>
-      {summary}
+      {/* The rates' own side padding is for a card; a sheet has its own. */}
+      <div style={{ margin: "8px -14px 0" }}>{summary}</div>
       {children}
     </>
   );
@@ -7349,12 +7341,13 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, F
   const amount = pending ? null : fmtAmount(p.planned?.amount, p.planned?.unit);
   // What a short row needs: the plan's amount, even when no dose is stated, or one full backpack when none is planned.
   const need = p.tankNeed ? `One 4-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : `This visit needs ${fmtAmount(p.demand?.amount, p.demand?.unit)}.`;
-  // The stock is said once, beside the name (owner 2026-12-26), in red when it is out, short or low.
-  const stock = pending ? null : stockLine(p);
+  // The stock is said once, beside the name, in words (owner 2026-12-26); a problem is red and brings Order with it.
+  const lacking = pending ? null : stockProblem(p);
+  const stock = lacking || (!pending && p.onHand != null && "In stock");
   const right = (
     <>
       {p.conditional && <span style={{ color: D.muted }}>If needed</span>}
-      {stock && <span style={{ color: stock.alert ? D.red : D.muted }}>{stock.text}</span>}
+      {stock && <span style={{ color: lacking ? D.red : D.muted }}>{stock}</span>}
       {amount && <span style={{ color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
       {/* The warning rides beside the amount wherever the amount shows, collapsed card included (owner 2026-11-26). */}
       {p.amountNote && !pending && <span role="alert" style={{ color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span>}
@@ -7365,7 +7358,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, F
   // open confirmation gone) with the new quantity.
   const order = !pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} corner D={D} />;
   return (
-    <Frame corner={order} title={<span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}><ProductPhotoById productId={p.id} size={40} />{jobCardProductTitle(p)}</span>} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
+    <Frame corner={order} cornerShut={Boolean(lacking)} title={<span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}><ProductPhotoById productId={p.id} size={40} />{jobCardProductTitle(p)}</span>} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
       <div style={{ fontSize: 16, color: D.text, marginTop: 10, display: "grid", gap: 8 }}>
         {p.line && <div style={{ color: D.muted }}>{p.line}</div>}
         <JobCardSpreader spreader={p.spreader} pending={pending} D={D} />
@@ -7374,7 +7367,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, F
         <ProductFacts product={p} D={D} />
         {p.precautions && <div>{p.precautions}</div>}
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
-        {!pending && p.short && <div style={{ color: D.red }}>{need}</div>}
+        {!pending && p.short && <div style={{ color: D.red }}>{Number(p.onHand) > 0 && `${fmtAmount(p.onHand, p.onHandUnit)} left. `}{need}</div>}
         {p.stockNote && <div style={{ color: D.muted }}>{p.stockNote}</div>}
         {p.rotation && <div style={{ color: D.muted }}>{p.rotation}</div>}
         <StopDocuments product={p} D={D} />
@@ -7751,6 +7744,7 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, p
   const planBlocks = (card.planBlocks || []).filter((b) => !card.lawnGrass?.covers.includes(b.code));
   const closeSheet = () => setOpenSheet(null);
   const openProduct = (product) => setOpenSheet(jobCardRowId(product));
+  const orderButton = (p) => <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={card.serviceId} corner D={D} />;
   const opened = products.find((p) => jobCardRowId(p) === openSheet);
   const tankButton = !card.hideTank && <button type="button" onClick={() => setOpenSheet("tank")} style={{ ...D.action, flex: 1 }}>Tank</button>;
   const productCard = (p, Frame = JobCardCollapsible) => (
@@ -7771,6 +7765,7 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, p
       <JobCardWeatherSection card={card} products={products} D={D} />
       {!pending && <LawnPlanWarnings blocks={planBlocks} products={products} plan={lawn && lawn.plan} D={D} />}
       <OpenProductContext.Provider value={openProduct}>
+      <OrderProductContext.Provider value={orderButton}>
       <PestMixSheet card={card} colors={D} {...pestSize}>
       <LawnMixSheet card={card} colors={D} lawn={lawn}>
       <TreeShrubMixSheet card={card} colors={D} request={adminFetch} onSaved={onInfoChanged}>
@@ -7789,6 +7784,7 @@ export function JobCardTab({ card, customerId, loading, error, D, lawn = null, p
       </TreeShrubMixSheet>
       </LawnMixSheet>
       </PestMixSheet>
+      </OrderProductContext.Provider>
       </OpenProductContext.Provider>
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
       {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={tankButton} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : tankButton && <div style={{ display: "flex", marginBottom: 20 }}>{tankButton}</div>}
