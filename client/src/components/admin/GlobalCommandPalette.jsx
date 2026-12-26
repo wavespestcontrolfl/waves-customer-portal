@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { AskedChart } from "../../pages/admin/MockCharts";
 import { useIntelligenceBarPageData, useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
 /**
  * Ask Waves: the Intelligence Bar at the top of every admin page
@@ -1135,7 +1136,7 @@ function AskBarLinks({ loading, hasAnswer, attached, panelShown, showThreads, ca
 
 function IntelligenceResponse({ response, activity, task, onNavigate, canCall }) {
   const hasActions = task && (task.pendingActions?.length || task.receipts?.length);
-  const prose = <div style={{ fontSize: 14, lineHeight: 1.65, color: '#27272A' }}>{renderMarkdown(response, onNavigate, canCall)}</div>;
+  const prose = <div style={{ fontSize: 14, lineHeight: 1.65, color: '#27272A' }}>{response === '[chart]' ? <AskedChart /> : renderMarkdown(response, onNavigate, canCall)}</div>;
   // A failure is never folded away under an earlier request's card.
   const plain = !hasActions || /^(Error|Status unavailable): /.test(response || "");
   return <>

@@ -15,6 +15,7 @@ import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/Schedul
  */
 import { Fragment, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
+import MockCharts from "../pages/admin/MockCharts";
 import { Outlet, useNavigate, useLocation, useNavigationType, Link } from "react-router-dom";
 import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
 import { prepareInAppReader } from "../lib/tapToPay";
@@ -269,7 +270,7 @@ function WorkspaceOutlet({ pageBoundary: PageBoundary = Fragment, user, unreadCo
   return (
     <AdminMobileTitleContext.Provider value={phoneTitle}>
       <FieldCommandsSlot user={user} pathname={location.pathname} />
-      <PageBoundary><Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists && user.role === "admin" ? needsReplyConversations : null, phoneLists, returnTab }} /></PageBoundary>
+      <PageBoundary>{new URLSearchParams(window.location.search).get("mock") ? <MockCharts name={new URLSearchParams(window.location.search).get("mock")} /> : <Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists && user.role === "admin" ? needsReplyConversations : null, phoneLists, returnTab }} />}</PageBoundary>
       <ScheduleSaveNotice />
     </AdminMobileTitleContext.Provider>
   );
