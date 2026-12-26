@@ -3,7 +3,8 @@
 const { surfactantRule } = require('../../shared/surfactant-rules.cjs');
 const migration = require('../models/migrations/20261226000000_surfactant_rules');
 
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 
 test('the catalog facts and the shared rules say the same thing', () => {
   for (const [name, facts] of migration.FACTS) {
