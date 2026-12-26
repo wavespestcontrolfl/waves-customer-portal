@@ -1,8 +1,12 @@
 /**
  * A technician books a visit for the customer of a stop on their own route (owner 2026-12-26). It goes through the office's
  * own create handler with a short list of fields: the service, the day, the hour and a note. The visit is one-time, theirs,
- * at that stop's home and at the price the server gives, never a typed one. No confirmation goes out; the usual reminders
+ * at that stop's home and at the price the server gives. No confirmation goes out; the usual reminders
  * and the prep for a first roach, bed bug or flea visit do. Dark until GATE_TECH_BOOK_VISIT, because of those messages.
+ *
+ * GATE_TECH_BOOK_SERIES (owner 2026-12-26: "He should be able to move a whole recurring series or booking one", "he should
+ * be able to do at his prices"): the visit may also repeat, and the technician may type the price. The admins get a bell
+ * for either. A repeating plan is the office's own: same dates, billing and first-plan welcome text.
  */
 const db = require('../models/db');
 const logger = require('./logger');
@@ -14,6 +18,12 @@ const { resolveVisitPropertyScope, sameResolvedProperty } = require('./service-r
 const { normalizedStampedStreet } = require('./estimate-property-linkage');
 
 const NOTE_LIMIT = 2000;
+const MAX_PRICE = 99999999.99; // scheduled_services.estimated_price is numeric(10,2)
+// What a technician can choose, as the create handler takes it. Every 6 weeks is the office's own 42 days.
+const REPEATS = {
+  weekly: 'every week', biweekly: 'every 2 weeks', monthly: 'every month', every_6_weeks: 'every 6 weeks', bimonthly: 'every 2 months',
+  quarterly: 'every 3 months', triannual: 'every 4 months', semiannual: 'every 6 months', annual: 'every year', seasonal_feb_oct: 'every month, February to October',
+};
 const CLOSED = ['cancelled', 'canceled', 'rescheduled', 'skipped', 'no_show'];
 const refuse = (status, message) => { throw Object.assign(new Error(message), { status, statusCode: status, isOperational: true }); };
 const cents = (value) => (value == null ? null : Math.round(Number(value) * 100));
@@ -42,21 +52,36 @@ async function homeOf(stop) {
   return at[0];
 }
 
-async function chosenVisit(req, serviceId, priceOf) {
+const plansLive = () => require('../config/feature-gates').techBookSeriesLive();
+// The request's own repeat and price, both only while the switch is on: { repeat, own } with undefined for "not chosen".
+function planOf({ repeat, ownPrice }) {
+  const typed = ownPrice !== undefined && ownPrice !== null;
+  if (!repeat && !typed) return {};
+  if (!plansLive()) refuse(403, 'Ask the office to book a plan or change a price.');
+  if (repeat && !Object.hasOwn(REPEATS, repeat)) refuse(400, 'Choose how often.');
+  if (typed && !(typeof ownPrice === 'number' && ownPrice >= 0 && ownPrice <= MAX_PRICE && Math.abs(ownPrice * 100 - cents(ownPrice)) < 1e-6)) refuse(400, 'Type a price, like 120 or 120.50.');
+  return { repeat: repeat || undefined, own: typed ? ownPrice : undefined };
+}
+
+async function chosenVisit(req, { serviceId, repeat, day }, priceOf) {
   const stop = await ownStop(req);
   const home = await homeOf(stop);
   const service = /^[0-9a-f-]{36}$/i.test(String(serviceId || '')) && await db('services').where({ id: serviceId, is_active: true }).first();
   if (!service) refuse(400, 'Choose a service.');
   if (require('./pricing-engine/retired-sale-catalog').retiredSaleServiceKeys().has(service.service_key)) refuse(400, 'That service is no longer sold.');
   const customer = await db('customers').where({ id: stop.customer_id }).first();
-  return { stop, service, home, ...await priceOf({ customer, service, propertyId: home?.id }) };
+  // A monthly member's dues pay for a repeating plan: it has no price of its own.
+  const covered = Boolean(repeat) && require('./billing-lane').duesCoverNewSeries(customer);
+  const priced = await priceOf({ customer, service, propertyId: home?.id, isRecurring: Boolean(repeat), scheduledDate: day });
+  return { stop, customer, service, home, covered, ...priced, ...(covered ? { price: null } : {}) };
 }
 
-/** GET /admin/schedule/:id/next-visit?serviceId= */
+/** GET /admin/schedule/:id/next-visit?serviceId=&repeat= */
 async function quoteNextVisit(req, { priceOf }) {
-  const { price, home } = await chosenVisit(req, req.query.serviceId, priceOf);
+  const { repeat } = planOf(req.query);
+  const { price, home, covered } = await chosenVisit(req, { serviceId: req.query.serviceId, repeat, day: etDateString() }, priceOf);
   // Where the open times are worked out from: the home the visit will be booked at. {} = the customer's own address.
-  return { price, place: home ? { propertyId: home.id, lat: home.latitude, lng: home.longitude } : {} };
+  return { price, ...(plansLive() ? { plans: true, covered } : {}), place: home ? { propertyId: home.id, lat: home.latitude, lng: home.longitude } : {} };
 }
 
 function whenOf({ date, start }) {
@@ -87,11 +112,55 @@ async function assertStillTheirs(trx, req, stop) {
   if (JSON.stringify(now) !== JSON.stringify(stop)) refuse(409, 'This stop changed. Close this and try again.');
 }
 
-/** POST /admin/schedule/:id/next-visit { serviceId, date, start, note, price } */
+// The create handler's fields for the choices above. `listed` is the figure it checks against expected_price.
+function planFields({ repeat, own, listed }) {
+  const price = own === undefined ? { expected_price: listed ?? undefined } : { expected_price: own, primaryLinePrice: own, estimatedPrice: own };
+  if (!repeat) return price;
+  const pattern = repeat === 'every_6_weeks' ? { recurringPattern: 'custom', recurringIntervalDays: 42 } : { recurringPattern: repeat };
+  return { ...price, ...pattern, isRecurring: true, recurringOngoing: true };
+}
+
+const money = (amount) => (amount == null ? 'no set price' : `$${Number(amount).toFixed(2)}`);
+async function ringAdmins(req, { stop, service, day, price, covered, bookedId }, { repeat, own }) {
+  const { fitAction, lookupCustomerName, shortDateET } = require('./admin-alert-names');
+  const first = shortDateET(`${day}T12:00:00Z`);
+  const priceLine = own === undefined ? `Price: ${money(price)}.` : `Price: ${money(own)}, set by the technician. The usual price: ${money(price)}.`;
+  await require('./admin-alert-compose').raiseAdminAlert('schedule', {
+    area: 'Schedule',
+    action: fitAction('Schedule', await lookupCustomerName(db, stop.customer_id), [(who) => `check ${who}'s new ${repeat ? 'plan' : 'visit'}`]),
+    why: `${req.technician?.name || 'A technician'} booked ${repeat ? `a plan from ${first}, ${REPEATS[repeat]}` : `a visit on ${first} at a price they set`}.`,
+    severity: 'needs-you',
+    link: `/admin/customers?customerId=${stop.customer_id}`,
+    subject: { type: 'visit', id: String(stop.id) },
+    doneWhen: 'admin_reviewed',
+    who: 'person',
+  }, {
+    bell: true,
+    detail: `${service.name}, ${first}.\n${covered ? 'The monthly membership covers it.' : priceLine}`,
+    dedupeKey: `tech-book:${bookedId}`, // a visit booked again after a cancel is a new one
+    metadata: { technicianId: req.technicianId, customerId: stop.customer_id },
+  });
+}
+
+// Runs after the visit is saved, so a failure here is logged and never undoes it.
+function reportBooking(req, chosen, plan) {
+  const { stop, service, day } = chosen;
+  const steps = [recordAuditEvent({
+    actor_type: 'technician', actor_id: req.technicianId, action: 'visit.booked_by_technician',
+    resource_type: 'scheduled_service', resource_id: stop.id, metadata: { serviceId: service.id, date: day, start: chosen.start, ...plan },
+  })];
+  if (plan.repeat || plan.own !== undefined) steps.push(ringAdmins(req, chosen, plan));
+  for (const step of steps) step.catch((err) => logger.error(`[tech-book-visit] report failed for stop ${stop.id}: ${err.message}`));
+}
+
+/** POST /admin/schedule/:id/next-visit { serviceId, date, start, note, price, repeat, ownPrice }. `price` is the one shown. */
 async function bookNextVisit(req, res, next, { priceOf, create }) {
   const { serviceId, date, start, note, price: shown } = req.body || {};
   const { day } = whenOf({ date, start });
-  const { stop, service, home, price, listed } = await chosenVisit(req, serviceId, priceOf);
+  const plan = planOf(req.body);
+  const chosen = await chosenVisit(req, { serviceId, repeat: plan.repeat, day }, priceOf);
+  const { stop, service, home, price, listed, covered } = chosen;
+  if (covered) delete plan.own;
   if (cents(shown) !== cents(price)) refuse(409, 'The price changed. Check it and book again.');
   // Both checks run inside the create transaction (assertNoDuplicateAttempt).
   req.assertNotBooked = async (trx) => {
@@ -103,14 +172,14 @@ async function bookNextVisit(req, res, next, { priceOf, create }) {
     customerId: stop.customer_id, technicianId: req.technicianId, propertyId: home?.id,
     serviceId: service.id, serviceType: service.name, scheduledDate: day, windowStart: start,
     internalNotes: String(note || '').trim().slice(0, NOTE_LIMIT) || undefined,
-    expected_price: listed ?? undefined, sendConfirmation: false, sendConfirmationSms: false, sendTechNotification: false,
+    ...planFields({ ...plan, listed }), sendConfirmation: false, sendConfirmationSms: false, sendTechNotification: false,
+    createInvoice: plansLive() || undefined, // as the office's form sends it: the finished visit is billed
   };
+  let bookedId;
+  const answer = res.json.bind(res);
+  res.json = (body) => { bookedId = body?.id; return answer(body); };
   res.on('finish', () => {
-    if (res.statusCode >= 300) return;
-    recordAuditEvent({
-      actor_type: 'technician', actor_id: req.technicianId, action: 'visit.booked_by_technician',
-      resource_type: 'scheduled_service', resource_id: stop.id, metadata: { serviceId: service.id, date: day, start },
-    }).catch((err) => logger.error(`[tech-book-visit] audit failed for stop ${stop.id}: ${err.message}`));
+    if (res.statusCode < 300) reportBooking(req, { ...chosen, day, start, bookedId }, plan);
   });
   await create(req, res, next);
 }

@@ -60,6 +60,7 @@ postgres('a technician books a visit against migrated PostgreSQL', () => {
   });
   afterEach(async () => {
     delete process.env.GATE_TECH_BOOK_VISIT;
+    delete process.env.GATE_TECH_BOOK_SERIES;
     await new Promise((resolve) => { setTimeout(resolve, 400); }); // the handler's after-reply work
     await trx.rollback();
   });
@@ -159,7 +160,7 @@ postgres('a technician books a visit against migrated PostgreSQL', () => {
       await trx('scheduled_services').where({ id: stop.id }).update({ technician_id: other.id });
       await req.assertNotBooked(trx);
     };
-    await expect(bookNextVisit(req, { on: () => {} }, null, { priceOf: async () => ({ price: 125, listed: 125 }), create })).rejects.toMatchObject({ status: 404 });
+    await expect(bookNextVisit(req, { on: () => {}, json: () => {} }, null, { priceOf: async () => ({ price: 125, listed: 125 }), create })).rejects.toMatchObject({ status: 404 });
   });
 
   test.each([
@@ -230,5 +231,100 @@ postgres('a technician books a visit against migrated PostgreSQL', () => {
     delete process.env.GATE_TECH_BOOK_VISIT;
     expect((await call('POST', ask())).status).toBe(404);
     expect((await made()).filter(({ id }) => id !== foreign.id)).toEqual([]);
+  });
+
+  describe('with plans and own prices on (GATE_TECH_BOOK_SERIES)', () => {
+    let bell;
+    beforeEach(() => {
+      process.env.GATE_TECH_BOOK_SERIES = 'true';
+      bell = jest.spyOn(require('../services/admin-alert-compose'), 'raiseAdminAlert').mockResolvedValue({});
+    });
+    afterEach(() => { bell.mockRestore(); });
+    const settle = () => new Promise((resolve) => { setTimeout(resolve, 400); });
+
+    test('a plan repeats at the typed price, is billed like the office\'s, and rings the admins once', async () => {
+      const { body } = await call('GET', null, { query: `?serviceId=${service.id}&repeat=quarterly` });
+      expect(body).toEqual({ price: 125, place: {}, plans: true, covered: false });
+      expect(await call('POST', { ...ask(), repeat: 'quarterly', ownPrice: 99.5 })).toMatchObject({ status: 201 });
+      const rows = await made();
+      expect(rows.length).toBeGreaterThan(1);
+      const first = rows.find((row) => !row.recurring_parent_id);
+      expect(first).toMatchObject({ technician_id: mockStaff.id, is_recurring: true, recurring_pattern: 'quarterly', recurring_ongoing: true, create_invoice_on_complete: true });
+      expect(rows.map((row) => Number(row.estimated_price))).toEqual(rows.map(() => 99.5));
+      await settle();
+      expect(bell).toHaveBeenCalledTimes(1);
+      const [, alert, extra] = bell.mock.calls[0];
+      expect(alert.why).toMatch(/^Synthetic Tech booked a plan from .*, every 3 months\.$/);
+      expect(extra.detail).toContain('Price: $99.50, set by the technician. The usual price: $125.00.');
+    });
+
+    test('every 6 weeks is stored as the office stores it', async () => {
+      expect((await call('POST', { ...ask(), repeat: 'every_6_weeks' })).status).toBe(201);
+      expect((await made()).find((row) => !row.recurring_parent_id)).toMatchObject({ recurring_pattern: 'custom', recurring_interval_days: 42 });
+    });
+
+    test('one visit at a typed price rings the admins, and at the usual price does not', async () => {
+      expect((await call('POST', { ...ask(), ownPrice: 80 })).status).toBe(201);
+      await settle();
+      expect(bell).toHaveBeenCalledTimes(1);
+      const [row] = await made();
+      expect(row).toMatchObject({ is_recurring: false, create_invoice_on_complete: true });
+      expect(Number(row.estimated_price)).toBe(80);
+      expect((await call('POST', { ...ask(), date: etDateString(addETDays(new Date(), 12)) })).status).toBe(201);
+      await settle();
+      expect(bell).toHaveBeenCalledTimes(1);
+    });
+
+    test('a visit booked again after a cancel rings again, at its own price', async () => {
+      expect((await call('POST', { ...ask(), ownPrice: 80 })).status).toBe(201);
+      await settle();
+      const [first] = await made();
+      await trx('scheduled_services').where({ id: first.id }).update({ status: 'cancelled' });
+      expect((await call('POST', { ...ask(), ownPrice: 90 })).status).toBe(201);
+      await settle();
+      const second = (await made()).find((row) => row.id !== first.id);
+      expect(bell.mock.calls.map(([, , extra]) => extra.dedupeKey)).toEqual([`tech-book:${first.id}`, `tech-book:${second.id}`]);
+    });
+
+    test("a monthly member's plan has no price of its own, whatever was typed", async () => {
+      await trx('customers').where({ id: customerId }).update({ billing_mode: 'monthly_membership', waveguard_tier: 'Bronze', monthly_rate: 55 });
+      const { body } = await call('GET', null, { query: `?serviceId=${service.id}&repeat=quarterly` });
+      expect(body).toMatchObject({ price: null, covered: true });
+      expect(await call('POST', { ...ask(), price: null, repeat: 'quarterly', ownPrice: 400 })).toMatchObject({ status: 201 });
+      const rows = await made();
+      expect(rows.length).toBeGreaterThan(1);
+      expect(rows.filter((row) => Number(row.estimated_price) > 0 || row.create_invoice_on_complete)).toEqual([]);
+    });
+
+    test("a new customer's first plan queues the office's welcome text, and one visit does not", async () => {
+      const queued = () => trx('sms_sequences').where({ customer_id: customerId, sequence_type: 'new_customer_welcome' });
+      await trx('scheduled_services').where({ id: stop.id }).update({ status: 'confirmed' });
+      expect((await call('POST', ask())).status).toBe(201);
+      await settle();
+      expect(await queued()).toEqual([]);
+      expect((await call('POST', { ...ask(), date: etDateString(addETDays(new Date(), 12)), repeat: 'quarterly' })).status).toBe(201);
+      await settle();
+      expect(await queued()).toHaveLength(1);
+    });
+
+    test('a second plan for the same service is refused', async () => {
+      expect((await call('POST', { ...ask(), repeat: 'quarterly' })).status).toBe(201);
+      expect((await call('POST', { ...ask(), date: etDateString(addETDays(new Date(), 12)), repeat: 'quarterly' })).status).toBe(409);
+    });
+
+    test.each([
+      ['a repeat it does not know', { repeat: 'daily' }, 400], ['an inherited name as a repeat', { repeat: 'constructor' }, 400], ['a negative price', { ownPrice: -1 }, 400],
+      ['a price that is not a number', { ownPrice: '80' }, 400], ['a part of a cent', { ownPrice: 80.005 }, 400], ['a price too large to store', { ownPrice: 1e9 }, 400],
+    ])('refuses %s', async (_name, fields, status) => {
+      expect((await call('POST', { ...ask(), ...fields })).status).toBe(status);
+      expect(await made()).toEqual([]);
+    });
+
+    test('with the switch off, neither a plan nor a typed price is accepted', async () => {
+      delete process.env.GATE_TECH_BOOK_SERIES;
+      expect((await call('POST', { ...ask(), repeat: 'quarterly' })).status).toBe(403);
+      expect((await call('POST', { ...ask(), ownPrice: 1 })).status).toBe(403);
+      expect(await made()).toEqual([]);
+    });
   });
 });
