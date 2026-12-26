@@ -26,7 +26,7 @@ export function byProblem(mixes) {
   return [...groups].map(([problem, list]) => ({ problem, mixes: list })).sort((a, b) => place(a.problem) - place(b.problem));
 }
 
-const FOR_CUSTOMER = /\b(irrigation|watering|watered in|water in|mow|mowing)\b/i;
+const FOR_CUSTOMER = /\b(irrigation|watering|watered in|water (?:it )?in|mow|mowing)\b/i;
 const NOTHING_TO_DO = /^no water-in needed$/i;
 const WETTING_AGENT = /wetting agent$/i;
 

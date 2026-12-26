@@ -4,7 +4,7 @@
  * out again here: every number is the plan engine's.
  */
 // Notes that only repeat the rate.
-const { rateSteps, STEP_CONDITIONS } = require('../config/label-rate-steps');
+const { rateSteps, STEP_WORDS } = require('../config/label-rate-steps');
 const RATE_NOTES = new Set(['concentration', 'rateRange', 'paleTurfRate']);
 
 // "Arena 50 WDG — chinch bugs found at the edge (count first), 0.147 oz per 1,000 sq ft in 4 gal into the thatch, recheck at
@@ -42,8 +42,8 @@ function lawnDoseForCard(facts, line, isTankMixable) {
   if (!facts.isLawn || line.source) return {};
   const dry = !isTankMixable({ ...line.product, rate_unit: line.planMix?.rateUnit || line.product.rate_unit });
   const rate = rateOf(line);
-  const { reason, conditions } = clausesOf(line.raw);
   const slides = line.planSpot && !dry && rate?.ratePer1000 > 0;
+  const { reason, conditions } = (slides && STEP_WORDS[line.product?.name]) || clausesOf(line.raw);
   const notes = (line.gateNotes || []).filter((note) => !RATE_NOTES.has(note.key));
   return {
     lawnDose: {
@@ -53,7 +53,7 @@ function lawnDoseForCard(facts, line, isTankMixable) {
       rate: rate && { ...rate, ...(dry ? { galPer1000: null } : {}) },
       ...(slides ? { rateSteps: rateSteps(line.product?.name, line.raw) } : {}),
       reason,
-      conditions: (slides && STEP_CONDITIONS[line.product?.name]) || conditions,
+      conditions,
       required: notes.filter((note) => note.severity === 'required').map((note) => note.text),
       notes: notes.filter((note) => note.severity !== 'required').map((note) => note.text),
       skip: line.unavailable?.reason || null,

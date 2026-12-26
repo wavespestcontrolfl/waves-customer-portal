@@ -33,12 +33,26 @@ const LABEL_RATE_STEPS = {
   'Blindside Herbicide': between(0.149, 0.23),
 };
 // Not here on purpose: Gravex on a home lawn is 1.2 fl oz only, and Headway for take-all is 3.0 fl oz only.
-// What the technician is told in place of the program's line, where the slider's rates are not the line's own.
-const STEP_CONDITIONS = {
-  'Arena 50 WDG': [
-    'Count the bugs first, at the edge of the damaged patch', 'Spray it into the thatch and keep the tank stirring', 'Water it in through the thatch', 'Recheck at 5 and 12 days',
-    'Florida split instead, St. Augustine only and with the 2(ee) sheet: 4.2 g per 1,000 sq ft now, the same again in 8 weeks',
-  ],
+// What the technician is told in place of the program's long line (owner 2026-12-26: "too much information").
+const STEP_WORDS = {
+  'Tetrino Insecticide': {
+    reason: 'Chinch bugs in sunny turf',
+    conditions: [
+      'Count the bugs first, at the edge of the damaged patch', 'Low for a few new bugs, medium for a confirmed problem, high for heavy bugs with damage',
+      'Also for grubs, at egg hatch', 'By itself in the tank', 'Stay 25 ft from water', 'Keep it off anything in bloom', 'Wait 4 weeks before spraying it again, 6 weeks for grubs',
+    ],
+  },
+  'Arena 50 WDG': {
+    reason: 'Chinch bugs outside the sunny turf',
+    conditions: [
+      'Count the bugs first, at the edge of the damaged patch', 'Spray it into the thatch and keep the tank stirring', 'Recheck at 5 and 12 days',
+      'Florida split instead, St. Augustine only and with the 2(ee) sheet: 4.2 g per 1,000 sq ft now, the same again in 8 weeks', 'Water it in through the thatch',
+    ],
+  },
+  'Suprado Insecticide': {
+    reason: 'Young chinch bugs that other products did not stop',
+    conditions: ['Backpack spots only, into the thatch', 'Wait 30 days before spraying it again', 'Water it in within 4 hours, 1/4 to 1/2 inch', 'No mowing until it is watered in'],
+  },
 };
 const RANGE = /([\d.]+) to ([\d.]+) (?:fl oz|oz) per 1,000 sq ft/;
 
@@ -50,4 +64,4 @@ function rateSteps(name, raw) {
   return between(Number(range[1]), Number(range[2]));
 }
 
-module.exports = { rateSteps, STEP_CONDITIONS };
+module.exports = { rateSteps, STEP_WORDS };
