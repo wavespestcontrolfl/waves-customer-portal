@@ -2594,7 +2594,7 @@ const LINKED_ESTIMATE_COLUMNS = Object.freeze([
 // a gated add-on whose gate is off, a recurring accept that would drop a sold add-on, and the add-ons' yearly limits under the
 // customer lock (the preflight read ran before it, so two bookings of one customer could each pass it). Nothing is left out of
 // the count: an accepted estimate booked a second time counts its first booking. Thrown as the same 409 the preflight returns.
-async function assertLockedEstimateAddOns(trx, estimate, { billingTerm, customerId, property, appliedOn, pricing, isRecurring, postedServiceKeys = null }) {
+async function assertLockedEstimateAddOns(trx, estimate, { billingTerm, customerId, property, appliedOn, pricing, isRecurring, serviceId, serviceType, postedServiceKeys = null }) {
   const refusal = require('../services/estimate-manual-acceptance').persistedAddOnRefusal(estimate, {
     action: 'booking from it', billingTerm, checkRecurring: estimate.status !== 'accepted',
   });
@@ -2605,7 +2605,7 @@ async function assertLockedEstimateAddOns(trx, estimate, { billingTerm, customer
     estimate, customerId, property, appliedOn, staff: true, onlyServiceKeys: postedServiceKeys,
   });
   // Nor the yearly termite plan's one-time station setup, which acceptance may have billed since the form was opened.
-  await require('../services/termite-station-setup').assertSetupNotTaken(trx, estimate, pricing, { isRecurring });
+  await require('../services/termite-station-setup').assertSetupNotTaken(trx, estimate, pricing, { isRecurring, customerId, serviceId, serviceType });
 }
 
 // The catalog keys a booking REQUEST names before it is priced: its own service and its add-on lines. A line is posted by
@@ -10605,7 +10605,7 @@ async function scheduleCreateHandler(req, res, next) {
           // Update Details takes them in), so the two paths never wait on each other in a cycle.
           await require('../services/area-addon-visit-rows').lockEstimateAddOns(trx, freshLinkedEstimate.id);
           await assertLockedEstimateAddOns(trx, freshLinkedEstimate, {
-            billingTerm: bookingBillingTerm, customerId, property: bookingProperty, appliedOn: scheduledDate, pricing, isRecurring,
+            billingTerm: bookingBillingTerm, customerId, property: bookingProperty, appliedOn: scheduledDate, pricing, isRecurring, serviceId, serviceType,
             postedServiceKeys: postedAreaAddOnLines(pricing).map((line) => line.key).filter(Boolean),
           });
         }

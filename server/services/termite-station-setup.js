@@ -370,43 +370,47 @@ async function setupAlreadyTaken(conn, estimate, { exceptInvoiceId = null, excep
   return (await setupBookedAsLine(conn, visits, firstVisitIds)) || (await setupCentsInvoiced(conn, visits, exceptInvoiceId)) > 0;
 }
 
-const setupLinesPosted = (lines) => list(lines).filter((line) => (line.price == null || Number(line.price) > 0)
-  && isSetupAddOn(line.serviceKey || line.service_key_snapshot, line.recurringPattern)).length;
-const refuseSetup = (message) => Object.assign(new Error(message), { status: 409, statusCode: 409, code: 'TERMITE_SETUP_ALREADY_BILLED', isOperational: true });
-const assertOneSetup = (count) => { if (count > 1) throw refuseSetup('The termite station setup is on this visit more than once. Keep one and save again.'); };
+// The paid setups among the lines a save posts, told by the same key-or-name rule as the stored ones (setupAddOns).
+const setupLinesPosted = (lines) => list(lines).filter((line) => Number(line.price) > 0
+  && isSetupAddOn(recurringServiceKey({ service: line.serviceKey, name: line.serviceName }), line.recurringPattern)).length;
 
-// Refuses a booking that would bill the estimate's setup again (a form opened before the customer accepted still offers
-// it). The caller holds the estimate row; the series roots are locked here, so a closeout queueing the setup waits.
-async function assertSetupNotTaken(trx, estimate, pricing, { isRecurring }) {
-  if (!(disclosedSetup(estimate?.estimate_data) > 0) || !estimate.customer_id) return;
-  const primary = pricing.primaryServiceKey;
-  const posted = Number(primary === SETUP_SERVICE_KEY || (primary === TERMITE_KEY && !isRecurring)) + setupLinesPosted(pricing.addonLines);
-  if (!posted) return;
-  assertOneSetup(posted);
+const refuseSetup = (message) => Object.assign(new Error(message), { status: 409, statusCode: 409, code: 'TERMITE_SETUP_ALREADY_BILLED', isOperational: true });
+
+// Refuses a save that puts `count` paid setups of this estimate on a visit when that is more than one, or when the setup is
+// already billed or booked. The series roots are locked here, so a closeout queueing the setup waits.
+async function assertSetupsAllowed(trx, estimate, count) {
+  if (!count) return;
+  if (count > 1) throw refuseSetup('The termite station setup is on this visit more than once. Keep one and save again.');
+  if (!estimate.customer_id) return;
   const roots = await termiteRoots(trx, { estimateId: estimate.id, customerId: estimate.customer_id });
   await trx('scheduled_services').whereIn('id', roots.all).orderBy('id').forUpdate().select('id');
-  if (!(await setupAlreadyTaken(trx, estimate))) return;
-  throw refuseSetup('The termite station setup from this estimate is already billed or booked. Remove that line and save again.');
+  if (await setupAlreadyTaken(trx, estimate)) throw refuseSetup('The termite station setup from this estimate is already billed or booked. Remove that line and save again.');
 }
 
-// The same refusal for an edit that adds the setup to a visit, as a line or as the visit's own service. What the visit
-// already has stays. `lines` = the add-ons the edit posts, null when it leaves them alone.
+const isPaidSetupVisit = async (conn, row) => Number(row.estimated_price) > 0
+  && isSetupVisit({ ...row, key: await require('./secure-appointment-plans').authoritativeServiceKey(conn, row) });
+
+// A staff booking from an estimate (a form opened before the customer accepted still offers the setup). The caller holds the
+// estimate row. A lead's estimate has no customer yet: the booking's own is used.
+async function assertSetupNotTaken(trx, estimate, pricing, { isRecurring, customerId, serviceId, serviceType }) {
+  if (!(disclosedSetup(estimate?.estimate_data) > 0)) return;
+  const primary = await isPaidSetupVisit(trx, { service_id: serviceId, service_type: serviceType, is_recurring: isRecurring, estimated_price: pricing.finalPrice });
+  await assertSetupsAllowed(trx, { ...estimate, customer_id: estimate.customer_id || customerId }, Number(primary) + setupLinesPosted(pricing.addonLines));
+}
+
+// An edit that adds a paid setup to a visit, as a line or as the visit's own service, or puts a price on a free one. What the
+// visit already has stays. `lines` = the add-ons the edit posts, null when it leaves them alone.
 async function assertEditAddsNoTakenSetup(trx, visitId, { updates, lines }) {
-  const { authoritativeServiceKey } = require('./secure-appointment-plans');
   const visit = await trx('scheduled_services as s').leftJoin('scheduled_services as root', 'root.id', 's.recurring_parent_id')
-    .where('s.id', visitId).first('s.service_id', 's.service_type', 's.is_recurring', 's.recurring_parent_id', 's.source_estimate_id', 'root.source_estimate_id as root_estimate_id');
+    .where('s.id', visitId).first('s.service_id', 's.service_type', 's.is_recurring', 's.recurring_parent_id', 's.estimated_price', 's.source_estimate_id', 'root.source_estimate_id as root_estimate_id');
   const estimateId = visit?.source_estimate_id || visit?.root_estimate_id;
   if (!estimateId) return;
-  const next = { ...visit, ...updates };
-  const isSetup = async (row) => isSetupVisit({ ...row, key: await authoritativeServiceKey(trx, row) });
   const had = (await setupAddOns(trx, [visitId])).length;
-  const before = had + Number(await isSetup(visit));
-  const after = (lines ? setupLinesPosted(lines) : had) + Number(await isSetup(next));
+  const before = had + Number(await isPaidSetupVisit(trx, visit));
+  const after = (lines ? setupLinesPosted(lines) : had) + Number(await isPaidSetupVisit(trx, { ...visit, ...updates }));
   if (after <= before) return;
   const estimate = await trx('estimates').where({ id: estimateId }).first('id', 'customer_id', 'estimate_data');
-  if (!(disclosedSetup(estimate?.estimate_data) > 0)) return;
-  assertOneSetup(after);
-  await assertSetupNotTaken(trx, estimate, { primaryServiceKey: SETUP_SERVICE_KEY }, {});
+  if (disclosedSetup(estimate?.estimate_data) > 0) await assertSetupsAllowed(trx, estimate, after);
 }
 
 // The booking window's lines, without a Station Setup already billed or booked.
