@@ -34,6 +34,9 @@ test('the review thank-you is one short email that names the town', () => {
     expect(await activeId('autopay.enrollment_confirmation')).not.toBe(combined);
     await migration.up(trx);
     expect([await statuses(RETIRED_EMAILS), await enabled(TOWN_SEQUENCES)]).toEqual([['archived'], [false]]);
+    for (const [key, { subject, preview_text }] of Object.entries(LAYOUTS)) {
+      expect(await trx('email_template_versions').where({ id: await activeId(key) }).first()).toMatchObject({ subject, preview_text });
+    }
   });
 
   test('review thank-yous the office turned off stay off', async () => {

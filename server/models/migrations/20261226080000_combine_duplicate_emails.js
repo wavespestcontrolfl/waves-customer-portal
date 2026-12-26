@@ -13,7 +13,7 @@
  * A layout replaces a template only while its live version is still the wording this repo published; an email the office
  * edited keeps its text and is logged. Retired rows are archived or switched off, never deleted. A town sequence with a
  * send still waiting stays on.
- * Every subject and preview line stays.
+ * So does a subject or preview line the office edited.
  * down() puts back each version this replaced, unless someone has published over it since, and the rows this retired.
  */
 const { fingerprint } = require('./20261226030000_customer_email_plain_layouts')._copy;
@@ -44,6 +44,9 @@ const ON_SAMPLE = { autopay_enabled_date: 'July 22, 2026', authorization_heading
 const LAYOUTS = {
   'autopay.setup_invitation': {
     replaces: '4b82abe0cf7e',
+    published: { subject: 'Set up Auto Pay for your Waves visits — nothing charged today', preview_text: 'Add your card securely — nothing is charged today.' },
+    subject: 'Set up Auto Pay for your Waves service',
+    preview_text: 'Your secure link. Nothing is charged today.',
     blocks: [
       p('Hi {{first_name}}, here is your secure link to set up Auto Pay. Nothing is charged today.'),
       table(['Service', '{{service_type}}'], ['Visit', '{{visit_date}}'], ['Link expires', '{{expires_on}}']),
@@ -59,6 +62,9 @@ const LAYOUTS = {
   },
   'autopay.enrollment_confirmation': {
     replaces: 'bcdf4e2a993e',
+    published: { subject: 'Auto Pay is set up on your Waves account', preview_text: 'Your card on file, and a copy of the authorization you approved.' },
+    subject: 'Auto Pay is on for your Waves account',
+    preview_text: 'Your payment method and how you are charged.',
     blocks: autopayOn('card', p('{{charge_timing_line}}')),
     required: ['first_name', 'charge_timing_line'],
     optional: ['card_line', ...ON_OPTIONAL],
@@ -66,6 +72,9 @@ const LAYOUTS = {
   },
   'autopay.enrollment_confirmation_ach': {
     replaces: '9a15ebcccaac',
+    published: { subject: 'Auto Pay is set up on your Waves account', preview_text: 'Your bank account on file, and a copy of the authorization you approved.' },
+    subject: 'Auto Pay is on for your Waves account',
+    preview_text: 'Your bank account and how it is debited.',
     blocks: autopayOn('bank account', p('{{debit_timing_line}}'), p('Bank payments have no card surcharge. A bank debit can take a few business days to clear after it starts.')),
     required: ['first_name', 'debit_timing_line'],
     optional: ['bank_line', ...ON_OPTIONAL],
@@ -134,8 +143,8 @@ async function layOut(knex, key, layout) {
     template_id: template.id,
     version_number: Number(max) + 1,
     status: 'active',
-    subject: prior.subject,
-    preview_text: prior.preview_text,
+    subject: prior.subject === layout.published.subject ? layout.subject : prior.subject,
+    preview_text: prior.preview_text === layout.published.preview_text ? layout.preview_text : prior.preview_text,
     blocks: JSON.stringify(layout.blocks),
     text_body: null,
     validation_snapshot: JSON.stringify({
