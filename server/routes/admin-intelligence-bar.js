@@ -4888,7 +4888,6 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       // none, and dropped when this turn made a card or committed a direct
       // edit: a button must never sit beside a Confirm control or a receipt.
       ...(offeredChoices && !pendingProposals.length && !directActionIds.length ? { choices: offeredChoices } : {}),
-      ...ChartTools.answerField(charts, finalResponse),
       // Return the structured data from the last tool call for UI rendering
       structuredData: toolResults.length > 0 ? toolResults[toolResults.length - 1].result : null,
       // Pending write proposals for the client confirmation card. This is the
@@ -4942,9 +4941,9 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
         state: payload.taskState, response: payload, messages: currentMessages,
       });
       const savedTask = await IbTasks.get(activeTask.id, getAdminActorId(req), activeTask.session_id);
-      return res.json(await IbTasks.snapshot(savedTask, getAdminActorId(req)));
+      return res.json({ ...await IbTasks.snapshot(savedTask, getAdminActorId(req)), ...ChartTools.answerField(charts, finalResponse) });
     }
-    res.json(payload);
+    res.json({ ...payload, ...ChartTools.answerField(charts, finalResponse) });
 
   } catch (err) {
     // A failed MODEL call (the tag is set only around messages.create) is

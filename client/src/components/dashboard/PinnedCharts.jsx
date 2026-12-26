@@ -37,8 +37,7 @@ export default function PinnedCharts() {
     if (!(await confirm(`Unpin "${title}"?`, { confirmLabel: "Unpin" }))) return;
     setUnpinning({ id });
     try {
-      await unpinChart(id);
-      latest.current += 1; // a read sent before the delete would bring it back
+      await unpinChart(id); // and the list is read again, so a read sent before the delete cannot bring it back
       setCharts((shown) => shown.filter((chart) => chart.id !== id));
       setUnpinning({ id: null });
     } catch (err) {

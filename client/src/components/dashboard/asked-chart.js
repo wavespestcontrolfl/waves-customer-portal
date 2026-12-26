@@ -72,11 +72,14 @@ export function dayOf(value) {
 }
 const DAY = 86_400_000;
 const at = (date) => Date.parse(`${date}T12:00:00Z`);
-const UNITS = [["day", 3], ["week", 10], ["month", 45], ["quarter", 120], ["year", Infinity]];
-function unitOf(days) {
-  const gaps = days.slice(1).map((d, i) => (at(d) - at(days[i])) / DAY);
-  const shortest = Math.min(...gaps);
-  return UNITS.find(([, most]) => shortest <= most)[0];
+// How long one point is, from what the query says it grouped by, else from the title. Never from the gaps: a month with no
+// rows is missing from them. When neither says, or the days do not fit it, each point is just its day.
+const STARTS = { day: /./, week: /./, month: /-01$/, quarter: /-(?:01|04|07|10)-01$/, year: /-01-01$/ };
+const BY_TIME = /\b(?:by|per|each|every)\s+(day|week|month|quarter|year)\b/i;
+function unitOf(days, { sql = "", title = "" }, x) {
+  const grouped = [...sql.matchAll(/date_trunc\(\s*'(\w+)'(?:(?!\bas\b|date_trunc)[\s\S])*?\bas\s+"?(\w+)"?/gi)].find(([, , alias]) => alias === x);
+  const unit = (grouped || BY_TIME.exec(title))?.[1].toLowerCase();
+  return STARTS[unit] && days.every((d) => STARTS[unit].test(d)) ? unit : "day";
 }
 const year = (d) => d.slice(0, 4);
 const TIME_NAMES = {
@@ -183,12 +186,12 @@ function tableSlide(rows, fields, y, { name, format, more }) {
   };
 }
 
-function seriesSlides(rows, x, y, nameOf, { format, more, today }) {
+function seriesSlides(rows, x, y, nameOf, { spec, format, more, today }) {
   const single = y.length === 1;
   const options = (key, name) => ({ name, format: formatOf(key, format), more, today });
   const dated = overTime(rows, x);
   if (!dated) return y.map((key) => rowsSlide(rows, x, key, options(key, single ? nameOf(key) : columnName(key))));
-  const unit = unitOf(dated.map(({ date }) => date));
+  const unit = unitOf(dated.map(({ date }) => date), spec, x);
   // Two of the same kind share a chart; anything else gets a tab each.
   const pair = y.length === 2 && formatOf(y[0], format) === formatOf(y[1], format) && dated.every(({ r }) => known(num(r[y[0]])));
   if (pair) return [lineSlide(dated, unit, y[0], { ...options(y[0], columnName(y[0])), soft: y[1] })];
@@ -219,7 +222,7 @@ export function chartSlides({ spec, rows, fields, more = false }, today = etDate
   if (chartType === "table") return [tableSlide(rows, cols, y, { name, format, more })];
   if (!rows.some((r) => y.some((key) => known(num(r[key]))))) return [{ name, say: NOTHING }];
   if (chartType === "kpi" || cols.length === 1) return [{ name, say: `${name}: ${amountText(rows[0][y[0]], format)}` }];
-  return seriesSlides(rows, x, y, (key, bare) => (bare ? subject : chartName)(title, key), { format, more, today });
+  return seriesSlides(rows, x, y, (key, bare) => (bare ? subject : chartName)(title, key), { spec: spec || {}, format, more, today });
 }
 
 // Whether a chart's headline already says what is measured, so its name need not stand over it.

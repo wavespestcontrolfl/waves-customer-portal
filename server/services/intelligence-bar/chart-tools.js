@@ -63,7 +63,8 @@ function closingWords(limits, charts, calls, ended) {
   return words;
 }
 
-/** The answer's `chart` field: { spec, rows, fields, more, prompt, alone }. `alone` = the chart is the whole answer. */
+/** The answer's `chart` field: { spec, rows, fields, more, prompt, alone }. `alone` = the chart is the whole answer.
+ *  Sent with the answer and never saved with its task, so a task opened later has the words and not old numbers. */
 function answerField(charts, reply) {
   return charts?.chart ? { chart: { ...charts.chart, alone: reply === `Chart: ${charts.chart.spec.title}` } } : {};
 }

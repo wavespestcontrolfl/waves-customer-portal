@@ -5,9 +5,12 @@ import { adminFetch } from "../../utils/admin-fetch";
 const URL = "/admin/dashboard/widgets";
 const CHANGED = "waves:pinned-charts"; // the Waves AI bar pins while the Dashboard is open under it
 
-// A folded answer that is opened again still knows its chart was pinned.
-const kept = new WeakSet();
-export const isPinned = (chart) => kept.has(chart);
+const changed = () => window.dispatchEvent(new Event(CHANGED));
+
+// An answer knows its chart is pinned, folded and opened again too, until that pin is taken off.
+const pins = new WeakMap(); // the answer's chart, and its pin's id
+const removed = new Set();
+export const isPinned = (chart) => pins.has(chart) && !removed.has(pins.get(chart));
 
 export async function loadPinned() {
   const data = await adminFetch(URL);
@@ -17,12 +20,16 @@ export async function loadPinned() {
 
 export async function pinChart(chart) {
   const { spec, prompt } = chart;
-  await adminFetch(URL, { method: "POST", body: JSON.stringify({ title: spec.title, prompt, sql: spec.sql, chartSpec: spec }) });
-  kept.add(chart);
-  window.dispatchEvent(new Event(CHANGED));
+  const { widget } = await adminFetch(URL, { method: "POST", body: JSON.stringify({ title: spec.title, prompt, sql: spec.sql, chartSpec: spec }) });
+  pins.set(chart, widget.id);
+  changed();
 }
 
-export const unpinChart = (id) => adminFetch(`${URL}/${id}`, { method: "DELETE" });
+export async function unpinChart(id) {
+  await adminFetch(`${URL}/${id}`, { method: "DELETE" });
+  removed.add(id);
+  changed();
+}
 
 export function onPinned(listener) {
   window.addEventListener(CHANGED, listener);

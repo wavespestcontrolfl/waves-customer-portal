@@ -15,6 +15,18 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/intelligence-bar/tool-events', () => ({ recordToolEvent: jest.fn() }));
 jest.mock('../config/models', () => ({ FLAGSHIP: 'test-model', WORKHORSE: 'test-model' }));
 jest.mock('../services/ai-chart-run', () => ({ runChart: (...a) => mockRunChart(...a), aiChartsEnabled: (...a) => mockEnabled(...a) }));
+// The saved task: what checkpoint was given is what a later snapshot shows, as in the real store.
+jest.mock('../services/intelligence-bar/tasks', () => {
+  const task = { id: 'task-1', session_id: 'session-1', runner_token: 'runner-1', state: 'running', response: null };
+  return {
+    _task: task, requestStartedAt: () => Date.now(), begin: jest.fn(async () => ({ task, created: true })), get: jest.fn(async () => task),
+    checkpoint: jest.fn(async (_id, _actor, update) => { Object.assign(task, update.response && { response: update.response }); }),
+    snapshot: jest.fn(async (saved) => ({ ...saved.response, taskId: saved.id })),
+  };
+});
+jest.mock('../services/intelligence-bar/task-context', () => ({
+  ...jest.requireActual('../services/intelligence-bar/task-context'), resolve: jest.fn(async () => ({ target: null, targets: [], ambiguous: false })),
+}));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => {
     req.techRole = req.headers.authorization === 'Bearer admin' ? 'admin' : 'technician';
@@ -131,6 +143,18 @@ test('a direct /execute call makes no chart for an admin either', async () => {
 });
 
 describe('the platform path', () => {
+  test('the chart comes with the answer, and the task saved for later has the words without the numbers', async () => {
+    process.env.GATE_IB_PLATFORM = 'true';
+    try {
+      turns([call()]);
+      const { body } = await ask({ sessionId: '7e1c2f7a-1111-2222-3333-deadbeef0001' });
+      expect(body).toMatchObject({ taskId: 'task-1', response: 'Chart: Mosquito revenue by month', chart: { rows: CHART.rows, alone: true } });
+      const saved = require('../services/intelligence-bar/tasks')._task.response;
+      expect(saved.response).toBe('Chart: Mosquito revenue by month');
+      expect(JSON.stringify(saved)).not.toMatch(/6100|SELECT/);
+    } finally { delete process.env.GATE_IB_PLATFORM; }
+  });
+
   const scope = (over = {}) => ({ role: 'admin', context: 'dashboard', charts: true, ...over });
   const lists = (s) => registry.initialTools(s.context, s).some((t) => t.name === 'make_chart');
 

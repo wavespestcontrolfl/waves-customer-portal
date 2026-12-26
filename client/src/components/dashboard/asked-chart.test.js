@@ -42,6 +42,16 @@ describe("a line over time", () => {
     expect(tabs.map((s) => s.say)).toEqual(["Revenue peaked in August at $300", "Visits reached a high of 3 in September"]);
   });
 
+  it("names a point by what the query grouped by, not by the gaps between points", () => {
+    const sparse = [{ month: "2026-01-01", revenue: 40 }, { month: "2026-04-01", revenue: 100 }];
+    const say = (spec) => one(chart(sparse, spec)).say;
+    expect(say()).toBe("Mosquito revenue reached a high of $100 in April");
+    const grouped = (unit) => ({ title: "Mosquito revenue", sql: `SELECT date_trunc('${unit}', service_date) AS month, SUM(revenue) AS revenue FROM t WHERE d >= date_trunc('year', CURRENT_DATE) GROUP BY 1` });
+    expect(say(grouped("month"))).toBe("Mosquito revenue reached a high of $100 in April");
+    expect(say(grouped("quarter"))).toBe("Mosquito revenue reached a high of $100 in Q2 2026");
+    expect(say({ title: "Mosquito revenue" })).toBe("Mosquito revenue reached a high of $100 on Apr 1");
+  });
+
   it("reads days and weeks", () => {
     const weeks = ["2026-12-06", "2026-12-13", "2026-12-20"].map((week, i) => ({ week, n: [5, 9, 2][i] }));
     const slide = one(chart(weeks, { x: "week", y: ["n"], yFormat: "count", title: "New customers per week" }));

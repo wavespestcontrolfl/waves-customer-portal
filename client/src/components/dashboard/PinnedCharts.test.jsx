@@ -62,9 +62,10 @@ describe("pinned charts", () => {
     expect(await screen.findByText(/Could not unpin: Try again\./)).toBeInTheDocument();
     expect(screen.getByText("Google leads with 41")).toBeInTheDocument();
     adminFetch.mockResolvedValueOnce({ ok: true });
+    listed([]);
     await unpin();
     await waitFor(() => expect(screen.queryByText("Google leads with 41")).not.toBeInTheDocument());
-    expect(adminFetch).toHaveBeenLastCalledWith("/admin/dashboard/widgets/w1", { method: "DELETE" });
+    expect(adminFetch).toHaveBeenCalledWith("/admin/dashboard/widgets/w1", { method: "DELETE" });
   });
 });
 
@@ -75,8 +76,8 @@ describe("Pin in the answer", () => {
     listed([]);
     render(<><AskedChart chart={chart} /><PinnedCharts /></>);
     await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(1));
-    adminFetch.mockResolvedValueOnce({ widget: {} });
-    listed([widget()]);
+    adminFetch.mockResolvedValueOnce({ widget: { id: "w5" } });
+    listed([widget({ id: "w5" })]);
     fireEvent.click(screen.getByRole("button", { name: "Pin" }));
     expect(await screen.findByRole("button", { name: "Pinned" })).toBeDisabled();
     expect(await screen.findByRole("button", { name: "Unpin Leads by source" })).toBeInTheDocument();
@@ -87,6 +88,20 @@ describe("Pin in the answer", () => {
     listed([]);
     render(<AskedChart chart={chart} />);
     expect(screen.getByRole("button", { name: "Pinned" })).toBeDisabled();
+  });
+
+  it("can be pinned again after its chart was unpinned on the Dashboard", async () => {
+    listed([]);
+    render(<><AskedChart chart={{ ...chart }} /><PinnedCharts /></>);
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(1));
+    adminFetch.mockResolvedValueOnce({ widget: { id: "w9" } });
+    listed([widget({ id: "w9" })]);
+    fireEvent.click(screen.getByRole("button", { name: "Pin" }));
+    await screen.findByRole("button", { name: "Unpin Leads by source" });
+    adminFetch.mockResolvedValueOnce({ ok: true });
+    listed([]);
+    await unpin();
+    expect(await screen.findByRole("button", { name: "Pin" })).toBeEnabled();
   });
 
   it("says why a pin failed and leaves Pin to try again; nothing found has no Pin", async () => {
