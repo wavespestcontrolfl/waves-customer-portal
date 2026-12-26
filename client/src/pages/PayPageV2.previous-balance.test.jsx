@@ -110,15 +110,23 @@ describe('pay page — previous balance rows (GATE_PAY_INCLUDE_BALANCE)', () => 
     expect(screen.getByText(/Past due since August 15, 2026/)).toBeInTheDocument();
     expect(screen.getAllByText(/Past due since/)).toHaveLength(1);
     expect(screen.getByText('Total due today')).toBeInTheDocument();
+    expect(screen.getByTestId('amount-to-pay')).toHaveTextContent('$347.00Includes your previous balance');
     const portal = screen.getByRole('link', { name: 'customer portal' });
     expect(portal).toHaveAttribute('href', '/login');
     expect(portal.parentElement).toHaveTextContent('See every invoice in detail in your customer portal or the Waves app.');
   });
 
+  it('shows no amount at the top while account credit is still being applied', async () => {
+    stubFetch(payload({ manualPayOptions: { creditPending: true } }));
+    renderPage();
+    await screen.findByText('Pay your invoice');
+    expect(screen.queryByTestId('amount-to-pay')).toBeNull();
+  });
+
   it('renders no previous-balance section without the server field', async () => {
     stubFetch(payload());
     renderPage();
-    await screen.findByText('Review and pay');
+    await screen.findByText('Pay your invoice');
     expect(screen.queryByText('Also due on your account')).not.toBeInTheDocument();
     expect(screen.queryByText(/Past due since/)).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'customer portal' })).not.toBeInTheDocument();

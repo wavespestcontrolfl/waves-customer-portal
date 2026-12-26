@@ -377,7 +377,7 @@ module.exports = [
   },
   {
     id: 'receipt', family: 'document-billing', surface: 'customer', role: 'public token', route: '/receipt/:token',
-    url: `/receipt/${RECEIPT_TOKEN}`, ready: 'Payment received', handle: receiptHandle, extraWidths: true, settle: 800,
+    url: `/receipt/${RECEIPT_TOKEN}`, ready: 'What you paid for', handle: receiptHandle, extraWidths: true, settle: 800,
     notes: 'Endpoint mocked: GET /api/receipt/:token. The PDF link (/api/receipt/:token/pdf) is only an href and is never requested by the page.',
     states: [
       { name: 'default' },
@@ -396,7 +396,7 @@ module.exports = [
       { name: 'unsigned' },
       { name: 'signed', setup: signContract, interactions: [], widths: [390, 1440] },
       { name: 'autopay', handle: contractHandle(autopayContract()), ready: 'Sign authorization', widths: [390, 1440] },
-      { name: 'error', handle: ({ method, path }) => (method === 'GET' && path === `/api/contracts/${CONTRACT_TOKEN}` ? json({ error: 'Could not load contract' }, 500) : null), ready: 'could not open that contract', interactions: [], widths: [390, 1440] },
+      { name: 'error', handle: ({ method, path }) => (method === 'GET' && path === `/api/contracts/${CONTRACT_TOKEN}` ? json({ error: 'Could not load contract' }, 500) : null), ready: 'load your agreement', interactions: [], widths: [390, 1440] },
     ],
   },
   {

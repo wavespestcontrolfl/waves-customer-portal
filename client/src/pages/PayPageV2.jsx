@@ -775,9 +775,29 @@ function PayFaqItem({ question, children }) {
     </details>
   );
 }
+// What the customer pays now, before any card surcharge (owner 2026-12-26: the
+// amount sits in the heading). The same figures as "Total due" and "Total due
+// today" below: /setup's verdict once it answers, else the page's own preview.
+// While account credit is still being applied there is no true figure to show.
+function AmountToPay({ invoice, data, stripeSetup, serviceLabel }) {
+  if (!stripeSetup && data.manualPayOptions?.creditPending) return null;
+  const preview = data.previousBalance?.invoices?.length ? data.previousBalance : null;
+  const amount = stripeSetup
+    ? stripeSetup.baseAmount
+    : preview?.combinedTotal ?? invoice.amountDue ?? invoice.total;
+  const combined = stripeSetup ? stripeSetup.combined : preview;
+  return (
+    <div data-testid="amount-to-pay" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', gap: '0 10px', marginTop: SP.sm, color: DOC.ink }}>
+      <span style={{ fontSize: FS.h1, fontWeight: FW.bold, lineHeight: LH.heading }}>{fmtCurrency(amount)}</span>
+      <span style={{ fontSize: FS.bodyLg }}>{combined ? 'Includes your previous balance' : serviceLabel}</span>
+    </div>
+  );
+}
+
+const SEE_ALL = { ...FAQ_SUMMARY, display: 'block', fontSize: FS.bodyLg, textDecoration: 'underline', textUnderlineOffset: 3 };
+// The four questions most customers ask; the rest open from the link (owner 2026-12-26).
+// The rate is derived like PaymentForm's tile: the /setup rate, else the client mirror.
 function PayFaq({ cardSurchargeRate, zelle, saveRequired, thirdPartyBilled, bankFormReady = false }) {
-  // Same derivation as PaymentForm's tile: the /setup rate when it has
-  // answered, else the client mirror of the configured rate.
   const rate = Number(cardSurchargeRate);
   const pct = Number(((Number.isFinite(rate) && rate > 0 ? rate : DEFAULT_CARD_SURCHARGE_RATE) * 100).toFixed(2)).toString();
   return (
@@ -796,71 +816,71 @@ function PayFaq({ cardSurchargeRate, zelle, saveRequired, thirdPartyBilled, bank
           verified first, your statement will show a small deposit (or two) from Stripe in the next
           1–2 business days; use it to confirm your account and complete the payment.
         </PayFaqItem>
-        {zelle && (
-          <PayFaqItem question="Can I pay by Zelle?">
-            Yes — open “Other ways to pay” below for our Zelle details, put the invoice number in
-            the memo, and send it from your own banking app. We mark the invoice paid once the money
-            reaches our account; until then it stays open here.
-          </PayFaqItem>
-        )}
-        {!thirdPartyBilled && (
-          <PayFaqItem question="Is my card saved?">
-            {saveRequired
-              ? 'A payment method on file is required for recurring service, so this one is saved after you pay. '
-              : 'Only if you check the box to save it before you pay. '}
-            You can remove a saved method anytime in the Waves app or your customer portal, or by
-            emailing billing@wavespestcontrol.com or calling us.
-          </PayFaqItem>
-        )}
-        {/* Manual-entry steps only while the payment form (with its Bank
-            account tile) is on the page; a setup failure hides the form. */}
-        {bankFormReady && (
-        <PayFaqItem question="My bank won’t let me sign in. How do I pay by bank?">
-          You don’t need to sign in. Choose Bank account, then pick “Enter bank details manually”
-          in the bank window, type your routing and account number, and press Pay. Stripe sends{' '}
-          {microdepositSavedPhrases(null).deposits} to your account in 1–2 business days; follow the
-          email you get to verify your account. The payment then starts processing, and we email
-          your receipt once it clears. Bank payments have no added fee.
-        </PayFaqItem>
-        )}
         <PayFaqItem question="The page or my bank link isn’t working. What do I do?">
           Reload this page and try once more. If your bank still won’t connect,{' '}
-          {bankFormReady ? 'enter your bank details manually (see above), or ' : 'you can '}pay with
+          {bankFormReady ? 'choose Bank account, then “Enter bank details manually”, or ' : 'you can '}pay with
           a card or a different account instead. Still stuck? Give us a call and we’ll sort it out
           — <HelpPhoneLink tone="dark" inline />.
         </PayFaqItem>
-        <PayFaqItem question="Will I get a receipt, and where is my invoice copy?">
-          Yes — we email your receipt once the payment goes through (a bank transfer, once it
-          settles). For a copy of this invoice, use Download PDF or Print at the top of this
-          page.
-        </PayFaqItem>
-        <PayFaqItem question="Why is this the amount? Where is my WaveGuard discount?">
-          Each service is listed above with its price. A WaveGuard membership discount shows on its
-          own line under the subtotal, and “Total due” is what you pay after it.
-        </PayFaqItem>
-        <PayFaqItem question="Can I pay by check or cash?">
-          Yes. Your technician can take a card, check or cash at the visit, and the office takes
-          checks and cash too. Mail checks to Waves Pest Control, {WAVES_ADDRESS_LINE}, with the
-          invoice number in the memo.
-        </PayFaqItem>
-        <PayFaqItem question="How do I pay from my bank automatically?">
-          Future visits can be billed to a bank account kept on file. Call or email
-          billing@wavespestcontrol.com and we’ll set it up with you.
-        </PayFaqItem>
-        <PayFaqItem question="Can I prepay for the year?">
-          Yes — a year of pest or lawn service can be paid up front. Call us to set it up. If you
-          cancel within 90 days, you’re refunded for the visits not yet done.
-        </PayFaqItem>
-        {!thirdPartyBilled && (
-          <PayFaqItem question="Someone else is paying (a closing or a property manager). How does that work?">
-            Call or email billing@wavespestcontrol.com before you pay and tell us who to bill.
-            We’ll send the invoice to them instead.
-          </PayFaqItem>
-        )}
         <PayFaqItem question="I think this bill is wrong. Who do I contact?">
           Don’t pay it yet. Email billing@wavespestcontrol.com or call us with the invoice number
           and we’ll review it with you — <HelpPhoneLink tone="dark" inline />.
         </PayFaqItem>
+        <details style={{ borderTop: '1px solid rgba(4,57,94,0.12)' }}>
+          <summary style={SEE_ALL}>See all questions</summary>
+          {zelle && (
+            <PayFaqItem question="Can I pay by Zelle?">
+              Yes — open “Other ways to pay” below for our Zelle details, put the invoice number in
+              the memo, and send it from your own banking app. We mark the invoice paid once the money
+              reaches our account; until then it stays open here.
+            </PayFaqItem>
+          )}
+          {!thirdPartyBilled && (
+            <PayFaqItem question="Is my card saved?">
+              {saveRequired
+                ? 'A payment method on file is required for recurring service, so this one is saved after you pay. '
+                : 'Only if you check the box to save it before you pay. '}
+              You can remove a saved method anytime in the Waves app or your customer portal, or by emailing billing@wavespestcontrol.com or calling us.
+            </PayFaqItem>
+          )}
+          {bankFormReady && (
+          <PayFaqItem question="My bank won’t let me sign in. How do I pay by bank?">
+            You don’t need to sign in. Choose Bank account, then pick “Enter bank details manually”
+            in the bank window, type your routing and account number, and press Pay. Stripe sends{' '}
+            {microdepositSavedPhrases(null).deposits} to your account in 1–2 business days; follow the
+            email you get to verify your account. The payment then starts processing, and we email
+            your receipt once it clears. Bank payments have no added fee.
+          </PayFaqItem>
+          )}
+          <PayFaqItem question="Will I get a receipt, and where is my invoice copy?">
+            Yes — we email your receipt once the payment goes through (a bank transfer, once it
+            settles). For a copy of this invoice, use PDF or Print at the top of this
+            page.
+          </PayFaqItem>
+          <PayFaqItem question="Why is this the amount? Where is my WaveGuard discount?">
+            Each service is listed above with its price. A WaveGuard membership discount shows on its
+            own line under the subtotal, and “Total due” is what you pay after it.
+          </PayFaqItem>
+          <PayFaqItem question="Can I pay by check or cash?">
+            Yes. Your technician can take a card, check or cash at the visit, and the office takes
+            checks and cash too. Mail checks to Waves Pest Control, {WAVES_ADDRESS_LINE}, with the
+            invoice number in the memo.
+          </PayFaqItem>
+          <PayFaqItem question="How do I pay from my bank automatically?">
+            Future visits can be billed to a bank account kept on file. Call or email
+            billing@wavespestcontrol.com and we’ll set it up with you.
+          </PayFaqItem>
+          <PayFaqItem question="Can I prepay for the year?">
+            Yes — a year of pest or lawn service can be paid up front. Call us to set it up. If you
+            cancel within 90 days, you’re refunded for the visits not yet done.
+          </PayFaqItem>
+          {!thirdPartyBilled && (
+            <PayFaqItem question="Someone else is paying (a closing or a property manager). How does that work?">
+              Call or email billing@wavespestcontrol.com before you pay and tell us who to bill.
+              We’ll send the invoice to them instead.
+            </PayFaqItem>
+          )}
+        </details>
       </div>
     </div>
   );
@@ -1002,14 +1022,12 @@ function PaymentForm({ publishableKey, clientSecret, amount, paymentIntentId, to
       displayedBaseRef.current = data.base;
       setDisplayedSurcharge(data.surcharge);
       setDisplayedTotal(data.total);
-      // Server-authoritative combined verdict (codex r8 P1): when the
-      // update dropped the allocation (kill switch flipped, sibling paid or
-      // stopped elsewhere), `combined: null` clears the parent's breakdown
-      // so the summary and "Pay securely" header stop showing a total
-      // Stripe no longer charges. Absent key = older server, leave as-is.
-      if (Object.prototype.hasOwnProperty.call(data, 'combined')) {
-        onCombinedUpdate?.(data.combined || null);
-      }
+      // Server-authoritative base and combined verdict (codex r8 P1): when the
+      // update lowers the base or drops the allocation (kill switch flipped,
+      // sibling paid or stopped elsewhere), the heading and the summary stop
+      // showing a total Stripe no longer charges. An absent `combined` key
+      // means an older server: leave the breakdown as it is.
+      onCombinedUpdate?.({ baseAmount: data.base, ...('combined' in data ? { combined: data.combined || null } : {}) });
       return { ok: true, replaced: false, superseded: false };
     } catch (err) {
       setAmountSyncError(true);
@@ -2534,8 +2552,8 @@ function PayPageV2Inner({ token }) {
   // /update-amount's authoritative combined verdict (codex r8 P1): null
   // clears the itemized breakdown so the invoice summary and header total
   // match what Stripe now charges (e.g. the kill switch flipped mid-session).
-  const handleCombinedUpdate = useCallback((combined) => {
-    setStripeSetup((prev) => (prev ? { ...prev, combined: combined || null } : prev));
+  const handleCombinedUpdate = useCallback((update) => {
+    setStripeSetup((prev) => (prev ? { ...prev, ...update, baseAmount: update.baseAmount ?? prev.baseAmount } : prev));
   }, []);
 
   const handlePaymentSuccess = async (paymentIntent, methodCategory = null) => {
@@ -2897,22 +2915,16 @@ function PayPageV2Inner({ token }) {
           {/* No status chip (owner 2026-09-04) — the due panel below carries
               the due / overdue state. */}
           <div style={{ marginBottom: SP.lg }}>
-            <div style={{ ...eyebrow, marginBottom: SP.xs }}>
-              Invoice · {invoice.invoiceNumber}
+            <SerifHeading style={{ marginBottom: SP.xs }}>Pay your invoice</SerifHeading>
+            <div style={{ fontSize: FS.bodyLg, color: DOC.muted, lineHeight: LH.body }}>
+              Invoice {invoice.invoiceNumber},{' '}
+              <span style={isOverdue ? { color: DOC.danger, fontWeight: FW.bold } : undefined}>
+                {/* No due date = payable now (the retired chip's fallback). */}
+                {invoice.dueDate ? `${isOverdue ? 'was due' : 'due'} ${formatInvoiceDate(invoice.dueDate)}` : 'due now'}
+              </span>
             </div>
-            <SerifHeading style={{ marginBottom: SP.xs }}>Review and pay</SerifHeading>
-            {invoice.dueDate ? (
-              <div style={{ fontSize: FS.body, color: isOverdue ? DOC.danger : DOC.muted, fontWeight: isOverdue ? FW.bold : FW.regular }}>
-                {isOverdue ? 'Was due ' : 'Due '}{formatInvoiceDate(invoice.dueDate)}
-              </div>
-            ) : (
-              /* No due date = payable now (the retired chip's fallback). */
-              <div style={{ fontSize: FS.body, color: DOC.muted }}>Due now</div>
-            )}
+            <AmountToPay invoice={invoice} data={data} stripeSetup={stripeSetup} serviceLabel={serviceLabel} />
           </div>
-
-          {/* Amount-due hero removed (owner 2026-08-31: the figure already
-              shows in the line items and on the Pay button). */}
 
             {/* Card form sits above the invoice details so it is near the top on a
                 phone (owner 2026-11-06); the DocumentActionBar stays first. The FAQ

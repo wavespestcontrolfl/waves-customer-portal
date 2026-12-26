@@ -184,8 +184,8 @@ function ReceiptPageInner({ token }) {
   const [error, setError] = useState(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
 
-  // ── ?fresh=1 animation — fires ONCE on first mount, then strips the param
-  // from the URL so cmd-R refresh doesn't re-trigger the badge animation.
+  // ── ?fresh=1 words — shown ONCE on first mount, then strips the param
+  // from the URL so cmd-R refresh doesn't re-trigger the words.
   // ?consent_failed=1 surfaces a banner when the save-payment-method
   // authorization couldn't be recorded on the server (the payment itself
   // still succeeded). Stripped the same way so reloads don't re-show it.
@@ -311,7 +311,7 @@ function ReceiptPageInner({ token }) {
   const heading = processing
     ? 'Bank payment submitted'
     : paid
-      ? 'Payment received'
+      ? (showFreshBadge ? 'Payment received' : 'Receipt')
       : unpaid
         ? 'Payment not completed'
         : 'Receipt';
@@ -323,22 +323,13 @@ function ReceiptPageInner({ token }) {
         ? `${fmtCurrency(payment.refundAmount)} has been refunded. Net paid: ${fmtCurrency(payment.remainingPaid)}.`
         : unpaid
           ? 'This payment didn’t go through, so the invoice is still open. Please use your payment link to try again, or call us at (941) 297-5749.'
-          : 'Keep this receipt for your records.';
+          : null;
 
   return (
     <WavesShell variant="customer" topBar="solid">
       {/* @media print — strip the shell chrome and render bookkeeping-grade
           output when a customer hits cmd-P. */}
       <style>{`
-        @keyframes waves-badge-in {
-          0%   { opacity: 0; transform: scale(0.6); }
-          60%  { opacity: 1; transform: scale(1.08); }
-          100% { opacity: 1; transform: scale(1); }
-        }
-        .waves-fresh-badge { animation: waves-badge-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-        @media (prefers-reduced-motion: reduce) {
-          .waves-fresh-badge { animation: none !important; }
-        }
         @media print {
           @page { margin: 0.5in; }
           body { background: #FFFFFF !important; }
@@ -351,43 +342,11 @@ function ReceiptPageInner({ token }) {
             padding: 24px !important;
             page-break-inside: avoid;
           }
-          .waves-fresh-badge { display: none !important; }
           a { color: #000000 !important; text-decoration: none !important; }
         }
       `}</style>
 
       <CustomerColumn className="waves-print-root">
-        {showFreshBadge && (
-          <div
-            className="waves-fresh-badge waves-no-print"
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: SP.sm,
-              marginBottom: SP.lg,
-              padding: '20px 16px',
-              textAlign: 'center',
-            }}
-          >
-            {/* Checkmark graphic removed (owner 2026-07-09 — no decorative icons on customer document pages). */}
-            <div className="waves-print-h2" style={{
-              fontFamily: DOC_FONT,
-              fontWeight: FW.bold,
-              fontSize: FS.h2,
-              color: DOC.ink,
-              lineHeight: LH.heading,
-            }}>
-              {heading}
-            </div>
-            <div style={{ fontSize: FS.body, color: DOC.muted }}>
-              {processing
-                ? `Thanks, ${customer.firstName || 'there'} - your bank payment is processing.`
-                : `Thanks, ${customer.firstName || 'there'} - a receipt is on its way to you.`}
-            </div>
-          </div>
-        )}
-
         {processing && invoice.heldReport && (
           <div
             role="note"
@@ -498,14 +457,16 @@ function ReceiptPageInner({ token }) {
             <div style={{ display: 'flex', gap: SP.md, alignItems: 'flex-start', minWidth: 0 }}>
               {/* Status icon tile removed (owner 2026-07-09 — no decorative icons). */}
               <div style={{ minWidth: 0 }}>
-                <div style={{ ...eyebrow, marginBottom: SP.xs }}>
-                  {processing ? 'Payment pending' : 'Receipt'} · Invoice {invoice.invoiceNumber}
-                </div>
                 <SerifHeading style={{ marginBottom: SP.xs }}>{heading}</SerifHeading>
                 <p style={{ margin: 0, fontSize: FS.bodyLg, color: DOC.muted, lineHeight: LH.body }}>
                   {serviceLabel}
                   {serviceDateLabel ? ` · ${serviceDateLabel}` : ''}
                 </p>
+                {showFreshBadge && paid && (
+                  <p className="waves-no-print" style={{ margin: `${SP.xxs}px 0 0`, fontSize: FS.bodyLg, color: DOC.muted, lineHeight: LH.body }}>
+                    A receipt is on its way to you.
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -520,13 +481,15 @@ function ReceiptPageInner({ token }) {
             alignItems: 'center',
           }}>
             <div>
-              <div style={eyebrow}>{processing ? 'Submitted amount' : unpaid ? 'Amount due' : 'Receipt total'}</div>
+              {(processing || unpaid) && <div style={eyebrow}>{processing ? 'Submitted amount' : 'Amount due'}</div>}
               <div className="waves-print-h1" style={{ marginTop: 6, fontSize: FS.h1, lineHeight: LH.solid, fontWeight: FW.bold, color: DOC.ink, fontFamily: DOC_FONT }}>
                 {fmtCurrency(chargedTotal)}
               </div>
-              <div style={{ marginTop: SP.xs, fontSize: FS.body, color: DOC.muted, lineHeight: LH.body }}>
-                {statusDetail}
-              </div>
+              {statusDetail && (
+                <div style={{ marginTop: SP.xs, fontSize: FS.body, color: DOC.muted, lineHeight: LH.body }}>
+                  {statusDetail}
+                </div>
+              )}
             </div>
             {/* Document icon tile removed (owner 2026-07-09 — no decorative icons). */}
           </div>
@@ -598,7 +561,7 @@ function ReceiptPageInner({ token }) {
 
           {visibleLineItems.length > 0 && (
             <div style={{ marginBottom: SP.lg }}>
-              <div style={{ ...eyebrow, marginBottom: SP.xs }}>Receipt items</div>
+              <div style={{ ...eyebrow, marginBottom: SP.xs }}>What you paid for</div>
               <div style={{ border: `1px solid ${DOC.border}`, borderRadius: RADIUS.input, overflow: 'hidden' }}>
                 <div data-glass-clear="" style={{
                   ...eyebrow,

@@ -375,10 +375,6 @@ export default function ContractSignPage() {
   const needsSignature = contract.requiresSignature !== false;
   const documentTitle = contract.title || (isAutopay ? 'AutoPay Authorization' : 'Document');
   const documentKind = isAutopay ? 'authorization' : 'document';
-  // Eyebrow: the human label for the template key — never the raw
-  // "service_agreement" value (owner 2026-09-03).
-  const rawKind = String(contract.documentTemplateKey || contract.contractType || '').replace(/[_-]+/g, ' ').trim();
-  const documentKindLabel = rawKind ? rawKind.charAt(0).toUpperCase() + rawKind.slice(1) : 'Document';
   const termsLabel = isAutopay ? 'Authorization terms' : needsSignature ? 'Document terms' : 'Document details';
 
   return (
@@ -386,7 +382,6 @@ export default function ContractSignPage() {
       <CustomerColumn>
         <div className="waves-flow-header">
           <div>
-            <div style={{ ...DOC_EYEBROW, marginBottom: SP.xs }}>{documentKindLabel}</div>
             <SerifHeading style={{ marginTop: 0, marginBottom: SP.xs }}>{documentTitle}</SerifHeading>
             <p style={{ margin: 0, color: DOC.muted, fontSize: FS.lead, lineHeight: LH.body, maxWidth: 660 }}>
               {isAutopay

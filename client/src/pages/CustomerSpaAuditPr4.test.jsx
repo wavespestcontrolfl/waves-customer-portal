@@ -158,7 +158,7 @@ describe('PR 4 customer SPA & native app polish regressions', () => {
     await waitFor(() => expect(document.title).toBe('Fall Ant Guide | Waves Pest Control'));
   });
 
-  it('ReceiptPage includes prefers-reduced-motion rule, encodes token, and applies noindex', async () => {
+  it('ReceiptPage has no animation to reduce, encodes token, and applies noindex', async () => {
     const fetchMock = vi.fn(async () => ({
       ok: true,
       status: 200,
@@ -178,7 +178,7 @@ describe('PR 4 customer SPA & native app polish regressions', () => {
     );
     await screen.findAllByText(/INV-42/);
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/receipt/rec%20tok'), expect.any(Object));
-    expect(container.innerHTML).toContain('prefers-reduced-motion: reduce');
+    expect(container.innerHTML).not.toContain('@keyframes');
     expect(document.head.querySelector('meta[name="robots"]')).not.toBeNull();
   });
 });
