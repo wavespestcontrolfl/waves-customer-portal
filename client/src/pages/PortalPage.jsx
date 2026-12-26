@@ -15052,10 +15052,10 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
   }, [open]);
 
   const requestCategories = [
-    { value: 'pest_issue', label: 'Pest issue', shortLabel: 'Pest', icon: 'bug', description: 'Activity inside, outside, or around entry points.' },
-    { value: 'lawn_concern', label: 'Lawn concern', shortLabel: 'Lawn', icon: 'leaf', description: 'Weeds, turf stress, irrigation, or lawn pests.' },
-    { value: 'billing', label: 'Billing help', shortLabel: 'Billing', icon: 'card', description: 'Invoices, payments, credits, or account questions.' },
-    { value: 'schedule_change', label: 'Schedule change', shortLabel: 'Schedule', icon: 'calendar', description: 'Move, add, or adjust an upcoming visit.' },
+    { value: 'pest_issue', label: 'Pest issue', shortLabel: 'Pest', icon: 'bug', description: 'Activity inside, outside, or around entry points.', ask: 'Tell us what you are seeing.' },
+    { value: 'lawn_concern', label: 'Lawn concern', shortLabel: 'Lawn', icon: 'leaf', description: 'Weeds, turf stress, irrigation, or lawn pests.', ask: 'Tell us what you are seeing.' },
+    { value: 'billing', label: 'Billing help', shortLabel: 'Billing', icon: 'card', description: 'Invoices, payments, credits, or account questions.', ask: 'Tell us what you need.' },
+    { value: 'schedule_change', label: 'Schedule change', shortLabel: 'Schedule', icon: 'calendar', description: 'Move, add, or adjust an upcoming visit.', ask: 'Tell us what you need.' },
   ];
 
   const problemCategoryValues = ['pest_issue', 'lawn_concern', 'schedule_change'];
@@ -15684,7 +15684,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                 <PortalHeading as="label" htmlFor="portal-request-description">Details</PortalHeading>
                 <div style={helperText}>
                   {selectedCategory
-                    ? (['pest_issue', 'lawn_concern'].includes(category) ? 'Tell us what you are seeing.' : 'Tell us what you need.')
+                    ? selectedCategory.ask
                     : 'Tell us what you are seeing and what you need from Waves.'}
                 </div>
                 <textarea
