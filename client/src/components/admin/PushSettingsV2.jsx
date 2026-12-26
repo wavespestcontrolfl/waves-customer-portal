@@ -9,6 +9,7 @@ import { ensurePushSubscription } from "../../lib/push-subscribe.js";
 import { isWavesAdminApp } from "../../native/platform";
 import SpokenAlertsCard from "./SpokenAlertsCard";
 import GlassesCommandsCard from "./GlassesCommandsCard";
+import GlassesAlertsCard from "./GlassesAlertsCard";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const LEVEL_NAMES = { ring: "Ring", list: "List", off: "Off", all: "All", main: "Main" };
@@ -167,6 +168,7 @@ export default function PushSettingsV2() {
       {!lanes && !failed && <p role="status" className="text-14 text-ink-secondary">Loading</p>}
       {lanes && on && <SpokenAlertsCard />}
       <GlassesCommandsCard />
+      <GlassesAlertsCard />
       {lanes && on && <AlertLanes lanes={lanes} saving={saving} onPick={pick} />}
       {saved && (
         <div role="status" className="pointer-events-none fixed bottom-[var(--admin-float-bottom,140px)] right-4 z-[300] rounded-md bg-[var(--text-primary)] px-4 py-2.5 text-14 font-medium text-[color:var(--surface-primary)] shadow-lg">Saved</div>

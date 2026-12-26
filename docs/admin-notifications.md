@@ -323,7 +323,9 @@ customer's message by this rule.
    technician's list (`server/services/tech-text-card.js`), each with its own push. A visit with no departure or arrival
    marked ("Leave now") is never folded, capped or counted as folded (`TechNoticeFeed.jsx`).
    Tax deadlines, the Sunbiz report, the monthly close and the weekly tax report are the owner's alone
-   (`metadata.ownerOnly`).
+   (`metadata.ownerOnly`). So are the pay alerts (Mercury payments and key) and the production share refund alerts
+   (owner 2026-12-26). The other `payroll` alerts, about hours (timesheets to approve, truck clock-in and clock-out,
+   missed time), stay with the office too.
 2. **Clear yourself.** An emitter that re-raises a stable key closes it when its
    done-when holds (`server/services/admin-alert-episodes.js`). The relevance sweep
    (`server/services/admin-alert-relevance.js`) is the backstop for one-shot classes, and
@@ -1047,6 +1049,17 @@ Waves Pest Insider" (or "the Waves Newsletter"), why "Gmail readers opened 2 of 
 (50%).", link `/admin/newsletter?tab=history`, done-when `report_read`, who `person`. dedupeKey `newsletter-gmail-check:<send id>`
 with neither `dedupeOpenOnly` nor `refreshOnDedupe`: one bell per issue, and a person's Done stays done, so no `RERING` entry is
 owed. A failed read or an alert that could not be written throws, so `job_health` shows it. It holds no send and sends nothing to a customer.
+
+**A technician reported a no-show** (owner 2026-12-26; `server/services/tech-no-show.js`). One open row per visit and day, however
+many taps: category `schedule` with `bell: true`, area Schedule, headline "Schedule — decide <name>'s no-show", why "<Tech> went today
+and nobody was home.", link the visit on its day, subject the visit, done-when `admin_reviewed`, who `person`, dedupeKey
+`tech-no-show:<visit id>:<date>` with `dedupeOpenOnly` (a report after Done rings again). It changes nothing on the visit, charges
+nothing and sends the customer nothing. If the bell cannot be written, the technician is told to call the office.
+
+**A technician corrected a customer's phone or email** (owner 2026-12-26; `server/services/tech-customer-contact.js`). One row per change:
+category `customer` with `bell: true`, area Customers, headline "Customers — check <name>'s new phone" (or email, or both), why "<Tech>
+changed the phone on the record.", `detail` the old and the new value, link and subject the customer, done-when `admin_reviewed`, who
+`person`, dedupeKey `tech-contact:<customer id>:<time>`: two changes are two rows. A save that changes nothing rings nothing.
 
 **A technician changed a visit's price** (owner 2026-12-23; `server/services/tech-price-changes.js`, `GATE_TECH_PRICE_CHANGES`). One row per
 change, never folded into an earlier one: category `billing` with `bell: true`, area Billing, headline "Billing — check <name>'s new visit

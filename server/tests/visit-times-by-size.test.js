@@ -100,6 +100,13 @@ describe('spreader or sprayer', () => {
     expect(plannedWorkMinutes({ ...simulated, property_sizing: { turfSqFt: 5000, lawnMethod: 'granular' } })).toBe(25);
   });
 
+  test('a one-time lawn treatment takes the lawn\'s minutes in planning and job costing, whatever it treats', () => {
+    for (const name of ['One-Time Lawn Pest Control Service', 'One-Time Lawn Weed Control Service', 'One-Time Lawn Fungus Control Service']) {
+      const visit = { service_type: name, is_recurring: false, scheduled_date: '2027-07-10', property_sizing: { turfSqFt: 5000 } };
+      expect([name, plannedWorkMinutes(visit), standardLaborMinutesFor(visit)]).toEqual([name, 29, 29]);
+    }
+  });
+
   test('planning and job costing give the same visit the same minutes', () => {
     for (const [date, minutes] of [['2027-04-10', 25], ['2027-07-10', 29]]) {
       expect(plannedWorkMinutes(lawn('Monthly Lawn Care Service', date))).toBe(minutes);

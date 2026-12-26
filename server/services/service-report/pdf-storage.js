@@ -194,11 +194,10 @@ function reentryAdjustedPdfSignature(service) {
   }
 }
 
-// Same stale-render fence for a bait station section that joined this report after its first render
+// Same stale-render fence for the bait station sections that joined this report after its first render
 // (services/finished-together.js). Empty on every other record.
 function joinedReportPdfSignature(service) {
-  const { joinedReportRecordId } = parseJsonObject(service?.structured_notes);
-  return joinedReportRecordId ? `-jr${String(joinedReportRecordId).slice(0, 8)}` : '';
+  return require('../finished-together').joinedSections(service).map(({ recordId }) => `-jr${recordId.slice(0, 8)}`).join('');
 }
 
 // Applicator key component (Poison Control lane, codex r2+r3 on #5032).

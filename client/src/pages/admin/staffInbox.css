@@ -97,3 +97,12 @@ html.admin-app .admin-shell-v2 :is(.staff-inbox-sms .staff-inbox-new-text, .comm
 @media (max-width: 359px) {
   .admin-shell-v2 .phone-inbox-list .staff-inbox-row { padding: 7px 6px; gap: 6px; }
 }
+
+/* A row that slides left to its Call and Book buttons. */
+.staff-swipe-row { display: flex; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; scrollbar-width: none; border-bottom: 1px solid var(--border-default); }
+.staff-swipe-row::-webkit-scrollbar { display: none; }
+.staff-swipe-face { flex: 0 0 100%; min-width: 0; scroll-snap-align: start; }
+.staff-swipe-face > .staff-inbox-row { height: 100%; box-sizing: border-box; border-bottom: 0; }
+.staff-swipe-actions { display: flex; flex: none; align-items: center; gap: 8px; padding: 0 10px; scroll-snap-align: end; background: var(--surface-hover); }
+.staff-swipe-actions > .ui-control { min-width: 72px; min-height: 44px; }
+@media (min-width: 768px) { .staff-swipe-actions { display: none; } }

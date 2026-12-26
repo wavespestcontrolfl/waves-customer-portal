@@ -17,6 +17,7 @@ const { confirmedLawnSqftFromEstimate } = require('./lawn-size-sync');
 const { reviewedAreas, sameCustomerAddress } = require('./property-service-areas');
 const { dateOnlyString } = require('../utils/date-only');
 const { savepointRead } = require('../utils/savepoint-read');
+const { isOneTimeLawnName } = require('../config/one-time-lawn-names');
 const { lawnVisitMethod } = require('./scheduling/lawn-visit-method');
 
 const BOUNDS = Object.freeze({
@@ -573,7 +574,7 @@ async function attachHoldEstimateSizing(conn, fallbackRows, customerById, rowMet
 
 const isRodentBait = (name) => /rodent.*bait/i.test(name) && !/commercial/i.test(name);
 const isLawn = (name) => /lawn|turf/i.test(name);
-const isPest = (name) => /pest/i.test(name) && !/rodent|re-?service/i.test(name);
+const isPest = (name) => /pest/i.test(name) && !/rodent|re-?service/i.test(name) && !isOneTimeLawnName(name);
 const addFacts = (row, facts) => { row.property_sizing = { ...row.property_sizing, ...facts }; };
 
 // The distance around a home for its pest minutes: measured, else from the ground floor the property lookup has.

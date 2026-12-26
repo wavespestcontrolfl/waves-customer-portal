@@ -8116,6 +8116,7 @@ function PetTypePicker({ value, onChange, labelStyle, muted }) {
           onChange(v);
         }}
         options={PET_TYPE_OPTIONS}
+        oneLine
       />
       {otherType && (
         <div
@@ -8142,7 +8143,24 @@ function PetTypePicker({ value, onChange, labelStyle, muted }) {
   );
 }
 
-function PillSelector({ options, value, onChange, multiple = false }) {
+const hasAnswer = (value) => (typeof value === 'string' ? value.trim() !== '' : typeof value === 'number' ? value > 0 : value === true);
+
+// Shows a question My Property no longer asks, only to a customer who had answered it.
+const IfAnswered = ({ value, children }) => (hasAnswer(value) ? children : null);
+
+// The portal asks for a half day. Rows saved from the older four windows show as the half they fall in.
+const preferredHalfDay = (time) => ({ early_morning: 'morning', midday: 'afternoon' }[time] || time);
+
+// HOA questions the portal no longer asks: one box replaced them (owner 2026-12-26).
+const RETIRED_HOA_FIELDS = [
+  ['hoaName', 'HOA name'], ['hoaCompany', 'Management company'], ['hoaPhone', 'Contact phone', 'tel'],
+  ['hoaEmail', 'Contact email', 'email'], ['hoaLawnHeight', 'Lawn height requirement'],
+  ['hoaInspectionPeriod', 'Inspection period'], ['hoaSignageRules', 'Treatment signage'],
+  ['hoaTimingRestrictions', 'Application timing restrictions'],
+];
+
+// `oneLine`: equal buttons across one row, for a short set (days, yes/no kinds). Without it the buttons fill the row and wrap.
+function PillSelector({ options, value, onChange, multiple = false, oneLine = false }) {
   const selected = multiple ? (Array.isArray(value) ? value : (value ? [value] : [])) : value;
   const isActive = (v) => (multiple ? selected.includes(v) : selected === v);
   const handleClick = (v) => {
@@ -8151,7 +8169,9 @@ function PillSelector({ options, value, onChange, multiple = false }) {
     onChange(next);
   };
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+    <div style={oneLine
+      ? { display: 'grid', gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`, gap: options.length > 5 ? 4 : 6, maxWidth: 480 }
+      : { display: 'flex', flexWrap: 'wrap', gap: 8 }}>
       {options.map(o => {
         const active = isActive(o.value);
         return (
@@ -8160,7 +8180,8 @@ function PillSelector({ options, value, onChange, multiple = false }) {
           <button {...(active ? { 'data-glass-accent': '' } : { 'data-glass': 'chip' })} className="pill-chip" key={o.value} type="button" onClick={() => handleClick(o.value)} aria-pressed={active} style={{
             ...PORTAL_BUTTON_BASE,
             minHeight: 44,
-            padding: '8px 12px',
+            minWidth: 0,
+            padding: oneLine ? '8px 0' : '8px 12px',
             fontSize: 14,
             borderRadius: 8,
             letterSpacing: 0,
@@ -8519,6 +8540,10 @@ function PropertyTab({
   const [irrigationSuppressed, setIrrigationSuppressed] = useState(false);
   // GATE_AWAY_WATCH: the server says whether the Away Watch section shows (key present only while the gate is live).
   const [awayWatchEnabled, setAwayWatchEnabled] = useState(false);
+  // The answers as loaded. My Property asks a short list (owner 2026-12-26); a question it dropped still shows where the
+  // customer had answered it, so an old answer can be fixed or cleared. As loaded, so the field stays while it is edited.
+  const [loadedPrefs, setLoadedPrefs] = useState({});
+  const [inchesOpen, setInchesOpen] = useState(false);
   const irrigationEditRevision = useRef(0);
   // Bumped each time the member withdraws an Away Watch pair: a save that left before the withdrawal and then fails
   // never re-queues that pair.
@@ -8541,6 +8566,7 @@ function PropertyTab({
           return;
         }
         setPrefs(d.preferences);
+        setLoadedPrefs(d.preferences || {});
         lastSavedRef.current = d.preferences;
         screenStampRef.current = d.preferences?.irrigationHomeChangedAt ?? null;
         setInheritedFromPrimary(Boolean(d.inherited));
@@ -8935,8 +8961,18 @@ function PropertyTab({
     );
   };
 
-  const irrigationInchesInput = () => (
-    <div>
+  // Minutes, days and one head type give the weekly inches. The typed figure is asked for only where that cannot work
+  // (mixed heads), where one is on file, or where the customer says they know it: the Monday watering email and the lawn
+  // report still offer it.
+  const irrigationInchesInput = () => {
+    const ask = inchesOpen || hasAnswer(loadedPrefs.irrigationInchesPerWeek) || derivedIrrigation.reason === 'mixed_head_types';
+    if (!ask) return (
+      <button type="button" onClick={() => setInchesOpen(true)} className="waves-focus-ring" style={{
+        ...PORTAL_BUTTON_BASE, minHeight: 44, padding: 0, background: 'transparent', border: 'none', boxShadow: 'none',
+        color: B.glassNavy, fontSize: 14, textDecoration: 'underline', justifySelf: 'start',
+      }}>I know my weekly inches</button>
+    );
+    return (<div>
       <label style={labelStyle}>Weekly inches</label>
       <div style={{ position: 'relative' }}>
         <input
@@ -8964,8 +9000,11 @@ function PropertyTab({
           fontWeight: 700,
         }}>in</span>
       </div>
-    </div>
-  );
+      <div style={{ marginTop: 6, fontSize: 14, color: muted, lineHeight: 1.45 }}>
+        Enter the estimated total irrigation applied to the lawn each week. Most St. Augustine lawns are evaluated against about 1 inch per week, adjusted for rainfall and site conditions.
+      </div>
+    </div>);
+  };
 
   // Minutes each zone runs on a watering day. With watering days and a single
   // head type, @waves/irrigation-runtime turns this into the weekly-inches
@@ -9029,14 +9068,14 @@ function PropertyTab({
       const inches = derivedIrrigation.inchesPerWeek.toFixed(2).replace(/\.?0+$/, '');
       return explicitInchesEntered
         ? `Your ${describeRuntimeBasis(derivedIrrigation)} works out to about ${inches}" a week — your Weekly Inches entry above is what we'll use.`
-        : `About ${inches}" a week from ${describeRuntimeBasis(derivedIrrigation)} — typical head rates. If your controller runs more than one cycle a day, enter the total minutes; enter Weekly Inches if you know your system's actual output.`;
+        : `About ${inches}" a week from ${describeRuntimeBasis(derivedIrrigation)} — typical head rates. If your controller runs more than one cycle a day, enter the total minutes.`;
     }
     // An explicit Weekly Inches entry is already authoritative — a decline
     // prompt asking for what's filled in above would never be satisfiable.
     if (explicitInchesEntered) return null;
     switch (derivedIrrigation.reason) {
       case 'missing_days': return 'Pick your watering days below and we can work out your weekly inches.';
-      case 'missing_head_type': return 'Pick a system type below and we can work out your weekly inches.';
+      case 'missing_head_type': return 'Pick a sprinkler type below and we can work out your weekly inches.';
       // Head-type-neutral: the mix may be any combination (spray+drip,
       // rotor+drip…) — naming types the customer didn't pick reads as us
       // corrupting their profile.
@@ -9218,7 +9257,6 @@ function PropertyTab({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, padding: 14, borderRadius: 8, background: subtle, border: '1px solid #E7E2D7', marginBottom: 14 }}>
           <div>
             <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy }}>Pets at this property</div>
-            <div style={{ marginTop: 2, fontSize: 14, color: muted }}>Helps technicians plan safe entry and treatment timing.</div>
           </div>
           <NumberStepper value={prefs.petCount} onChange={v => {
             updateField('petCount', v);
@@ -9238,6 +9276,7 @@ function PropertyTab({
           <>
             {Array.from({ length: petCount }).map((_, idx) => {
               const pet = (Array.isArray(prefs.petsStructured) ? prefs.petsStructured : [])[idx] || {};
+              const loadedPet = loadedPrefs.petsStructured?.[idx] || {};
               const updatePet = (key, val) => {
                 const arr = Array.isArray(prefs.petsStructured) ? [...prefs.petsStructured] : [];
                 while (arr.length <= idx) arr.push({ name: '', type: '', breed: '', indoor: '', temperament: '' });
@@ -9273,7 +9312,7 @@ function PropertyTab({
                         onBlur={blurBorder}
                       />
                     </div>
-                    <div>
+                    <IfAnswered value={loadedPet.breed}><div>
                       <label style={labelStyle}>Breed</label>
                       <input
                         type="text"
@@ -9286,7 +9325,7 @@ function PropertyTab({
                         onFocus={focusBorder}
                         onBlur={blurBorder}
                       />
-                    </div>
+                    </div></IfAnswered>
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : 'repeat(2, minmax(0, 1fr))', gap: 16, marginTop: 16 }}>
                     <div style={{ gridColumn: '1 / -1' }}>
@@ -9294,20 +9333,20 @@ function PropertyTab({
                       <PetTypePicker value={pet.type} onChange={v => updatePet('type', v)} labelStyle={labelStyle} muted={muted} />
                     </div>
                     <div>
-                      <label style={labelStyle}><Icon name="map" size={14} strokeWidth={2} style={{ marginRight: 6 }} />Location</label>
-                      <PillSelector value={pet.indoor} onChange={v => updatePet('indoor', v)} options={['Indoor', 'Outdoor', 'Both'].map(t => ({ value: t, label: t }))} />
+                      <label style={labelStyle}>Where</label>
+                      <PillSelector value={pet.indoor} onChange={v => updatePet('indoor', v)} options={['Indoor', 'Outdoor', 'Both'].map(t => ({ value: t, label: t }))} oneLine />
                     </div>
-                    <div>
+                    <IfAnswered value={loadedPet.temperament}><div>
                       <label style={labelStyle}>Temperament</label>
-                      <PillSelector value={pet.temperament} onChange={v => updatePet('temperament', v)} options={['Friendly', 'Cautious', 'Aggressive'].map(t => ({ value: t, label: t }))} />
-                    </div>
+                      <PillSelector value={pet.temperament} onChange={v => updatePet('temperament', v)} options={['Friendly', 'Cautious', 'Aggressive'].map(t => ({ value: t, label: t }))} oneLine />
+                    </div></IfAnswered>
                   </div>
                 </div>
               );
             })}
             <div>
-              <label style={labelStyle}>Service day plan</label>
-              {textArea('petsSecuredPlan', 'e.g., Dogs will be inside. Please text 15 min before so I can secure them.', 2, 'Service day pet plan', petPlan)}
+              <label style={labelStyle}>Anything we should know?</label>
+              {textArea('petsSecuredPlan', 'e.g., He is nervous around strangers. Text 15 minutes before so I can put him inside.', 2, 'Anything we should know about your pets', petPlan)}
             </div>
           </>
         )}
@@ -9328,24 +9367,23 @@ function PropertyTab({
             <label style={labelStyle}>Preferred day</label>
             <PillSelector
               value={prefs.preferredDay}
-              onChange={v => updateField('preferredDay', v)}
+              // No "Any" button: nothing picked means any day. Tapping the picked day clears it.
+              onChange={v => updateField('preferredDay', v === prefs.preferredDay ? 'no_preference' : v)}
               options={[
                 { value: 'monday', label: 'Mon' }, { value: 'tuesday', label: 'Tue' },
                 { value: 'wednesday', label: 'Wed' }, { value: 'thursday', label: 'Thu' },
-                { value: 'friday', label: 'Fri' }, { value: 'no_preference', label: 'Any' },
+                { value: 'friday', label: 'Fri' },
               ]}
+              oneLine
             />
           </div>
           <div>
             <label style={labelStyle}>Preferred time</label>
             <PillSelector
-              value={prefs.preferredTime}
-              onChange={v => updateField('preferredTime', v)}
-              options={[
-                { value: 'early_morning', label: '7-9' }, { value: 'morning', label: '9-11' },
-                { value: 'midday', label: '11-1' }, { value: 'afternoon', label: '1-4' },
-                { value: 'no_preference', label: 'Any' },
-              ]}
+              value={preferredHalfDay(prefs.preferredTime)}
+              onChange={v => updateField('preferredTime', v === preferredHalfDay(prefs.preferredTime) ? 'no_preference' : v)}
+              options={[{ value: 'morning', label: 'Morning' }, { value: 'afternoon', label: 'Afternoon' }]}
+              oneLine
             />
           </div>
         </div>
@@ -9357,20 +9395,12 @@ function PropertyTab({
         {/* Irrigation is on by default (owner ruling 2026-08-27) — no toggle;
             the fields are always available. The server stamps
             irrigation_system=true on any irrigation write. */}
-        <div style={{ marginBottom: 16 }}>
-          <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy }}>Irrigation system</div>
-          <div style={{ fontSize: 14, color: muted, marginTop: 2 }}>
-            {hasLawnCare
-              ? 'Watering volume and timing let your lawn reports compare what the lawn gets to what it needs.'
-              : 'Watering volume and timing help us read lawn stress correctly.'}
-          </div>
-        </div>
         <div style={fieldGrid}>
-          {textInput('irrigationControllerLocation', 'e.g., Left side of garage, gray box', 'Controller location')}
-          <div>
+          <IfAnswered value={loadedPrefs.irrigationControllerLocation}>{textInput('irrigationControllerLocation', 'e.g., Left side of garage, gray box', 'Controller location')}</IfAnswered>
+          <IfAnswered value={loadedPrefs.irrigationZones}><div>
             <label style={labelStyle}>Number of zones</label>
             <NumberStepper value={prefs.irrigationZones} onChange={v => updateField('irrigationZones', v)} max={100} label="Irrigation zones" />
-          </div>
+          </div></IfAnswered>
           {irrigationMinutesInput()}
           {hasLawnCare && irrigationInchesInput()}
         </div>
@@ -9388,49 +9418,24 @@ function PropertyTab({
             {derivedIrrigationLine}
           </div>
         )}
-        {hasLawnCare && (
-          <div style={{ marginTop: 6, fontSize: 14, color: muted, lineHeight: 1.45 }}>
-            Enter the estimated total irrigation applied to the lawn each week. Most St. Augustine lawns are evaluated against about 1 inch per week, adjusted for rainfall and site conditions.
-          </div>
-        )}
         <div style={{ marginTop: 16 }}>
           <label style={labelStyle}>Watering days</label>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => {
-              // Legacy rows can hold full day names ("Monday") the server
-              // now rejects — every edit restates the field in canonical
-              // keys via the runtime's EXACT alias map (a prefix rule
-              // fabricated days from non-day text), unknowns dropped, so
-              // a stale value can never 400 the customer's correction.
-              const CANONICAL_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-              const days = (Array.isArray(prefs.wateringDays) ? prefs.wateringDays : [])
-                .map(d => DAY_ALIASES[String(d || '').trim().toLowerCase()])
-                .filter(Boolean);
-              const active = days.includes(day);
-              return (
-                // Same surfaces as PillSelector: gold accent when active, glass chip otherwise.
-                <button {...(active ? { 'data-glass-accent': '' } : { 'data-glass': 'chip' })} className="pill-chip" key={day} type="button" aria-pressed={active} onClick={() => {
-                  const next = active ? days.filter(d => d !== day) : [...days, day];
-                  updateField('wateringDays', CANONICAL_DAYS.filter(d => next.includes(d)));
-                }} style={{
-                  ...PORTAL_BUTTON_BASE,
-                  minWidth: 44,
-                  padding: '8px 10px',
-                  fontSize: 14,
-                  borderRadius: 8,
-                  letterSpacing: 0,
-                  boxShadow: 'none',
-                  background: active ? '#F8FCFE' : '#fff',
-                  color: active ? B.glassNavy : muted,
-                  border: `1px solid ${active ? B.yellow : '#D8D0C0'}`,
-                }}>{day}</button>
-              );
-            })}
-          </div>
+          <PillSelector
+            multiple
+            // Legacy rows can hold full day names ("Monday") the server now rejects: every edit restates the field in
+            // canonical keys via the runtime's EXACT alias map, unknowns dropped, so a stale value can never 400 the
+            // customer's correction.
+            value={(Array.isArray(prefs.wateringDays) ? prefs.wateringDays : [])
+              .map(d => DAY_ALIASES[String(d || '').trim().toLowerCase()])
+              .filter(Boolean)}
+            onChange={days => updateField('wateringDays', MOWING_DAY_ORDER.filter(d => days.includes(d)))}
+            options={MOWING_DAY_ORDER.map(d => ({ value: d, label: d }))}
+            oneLine
+          />
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '1fr 220px', gap: 16, marginTop: 16, alignItems: 'end' }}>
           <div>
-            <label style={labelStyle}>System type</label>
+            <label style={labelStyle}>Sprinkler type</label>
             <PillSelector
               multiple
               value={Array.isArray(prefs.irrigationSystemType)
@@ -9442,19 +9447,17 @@ function PropertyTab({
               // selection replaces the stale value instead of 400ing.
               onChange={v => updateField('irrigationSystemType', v.map(t => String(t).toLowerCase()).filter(t => ['spray', 'drip', 'rotor'].includes(t)))}
               options={[
-                { value: 'spray', label: 'In-ground spray' },
+                { value: 'spray', label: 'Spray' },
                 { value: 'drip', label: 'Drip' },
                 { value: 'rotor', label: 'Rotor' },
               ]}
+              oneLine
             />
-            <div style={{ marginTop: 6, fontSize: 14, color: muted, lineHeight: 1.45 }}>
-              Select all that apply — many properties mix spray, drip, and rotor zones.
-            </div>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '10px 12px', border: '1px solid #E7E2D7', borderRadius: 8, background: subtle }}>
+          <IfAnswered value={loadedPrefs.rainSensor}><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '10px 12px', border: '1px solid #E7E2D7', borderRadius: 8, background: subtle }}>
             <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy }}>Rain sensor</div>
             <ToggleSwitch checked={!!prefs.rainSensor} onChange={() => updateField('rainSensor', !prefs.rainSensor)} label="Rain sensor installed" />
-          </div>
+          </div></IfAnswered>
         </div>
         <div style={{ marginTop: 16 }}>
           <label style={labelStyle}>Water source</label>
@@ -9462,44 +9465,38 @@ function PropertyTab({
             value={prefs.irrigationWaterSource || null}
             onChange={v => updateField('irrigationWaterSource', prefs.irrigationWaterSource === v ? null : v)}
             options={[
-              { value: 'county', label: 'County water' },
+              { value: 'county', label: 'County' },
               { value: 'reclaimed', label: 'Reclaimed' },
-              { value: 'well', label: 'Private well' },
+              { value: 'well', label: 'Well' },
             ]}
+            oneLine
           />
-          <div style={{ marginTop: 6, fontSize: 14, color: muted, lineHeight: 1.45 }}>
-            Where your sprinklers' water comes from. On county water we can tell you what a skipped run is worth; your water bill says which one you have.
-          </div>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '1fr 1fr', gap: 16, marginTop: 16 }}>
+        <div style={{ ...fieldGrid, marginTop: 16 }}>
           <div>
-            <label style={labelStyle}>Schedule notes</label>
-            {textArea('irrigationScheduleNotes', 'e.g., Runs Mon/Wed/Fri at 4am. Zone 3 seems to run too long.', 3)}
+            <label style={labelStyle}>Notes</label>
+            {textArea('irrigationScheduleNotes', 'e.g., The timer is in the garage. Zone 4 misses the back corner.', 3, 'Sprinkler notes')}
           </div>
-          <div>
+          <IfAnswered value={loadedPrefs.irrigationIssues}><div>
             <label style={labelStyle}>Known issues</label>
-            {textArea('irrigationIssues', "e.g., Zone 4 doesn't reach the back corner", 3)}
-          </div>
+            {textArea('irrigationIssues', "e.g., Zone 4 doesn't reach the back corner", 3, 'Known sprinkler issues')}
+          </div></IfAnswered>
         </div>
       </PropertySection>
 
       <PropertySection id="mowing" title="Mowing" summary={mowingSummary(prefs)}>
-        <div style={{ marginBottom: 14, fontSize: 14, color: muted, lineHeight: 1.45 }}>
-          Mowing right before or right after a lawn treatment can undo it. Tell us when your
-          mower or lawn crew typically comes through — your service team sees it with your
-          visit details, so treatments can be planned around the cut.
-        </div>
         <div>
-          <label style={labelStyle}>Typical mowing days</label>
+          <label style={labelStyle}>Mowing days</label>
           <PillSelector
             multiple
             value={Array.isArray(prefs.mowingDays) ? prefs.mowingDays : []}
             onChange={v => updateField('mowingDays', v)}
             options={MOWING_DAY_ORDER.map(d => ({ value: d, label: d }))}
+            oneLine
           />
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '1fr 1fr', gap: 16, marginTop: 16 }}>
-          <div>
+          <IfAnswered value={loadedPrefs.mowingTimeOfDay}><div>
             <label style={labelStyle}>Typical time</label>
             <PillSelector
               value={prefs.mowingTimeOfDay}
@@ -9508,16 +9505,16 @@ function PropertyTab({
               // without picking a different wrong one.
               onChange={v => updateField('mowingTimeOfDay', v === prefs.mowingTimeOfDay ? '' : v)}
               options={[
-                { value: 'morning', label: 'Morning (7-11)' },
-                { value: 'midday', label: 'Midday (11-2)' },
-                { value: 'afternoon', label: 'Afternoon (2-6)' },
+                { value: 'morning', label: 'Morning' },
+                { value: 'midday', label: 'Midday' },
+                { value: 'afternoon', label: 'Afternoon' },
                 { value: 'varies', label: 'Varies' },
               ]}
             />
             <div style={{ marginTop: 6, fontSize: 14, color: muted, lineHeight: 1.45 }}>
               Tap the selected time again to clear it.
             </div>
-          </div>
+          </div></IfAnswered>
           <div>
             <label style={labelStyle}>Mowing notes</label>
             {textArea('mowingNotes', 'e.g., Lawn crew comes every other Thursday, usually before lunch.', 2)}
@@ -9526,27 +9523,12 @@ function PropertyTab({
       </PropertySection>
 
       <PropertySection id="hoa" title="HOA rules" summary={hoaSummary(prefs)}>
-        <div style={fieldGrid}>
-          {textInput('hoaName', 'e.g., Sandpiper Bay HOA', 'HOA name')}
-          {textInput('hoaCompany', 'e.g., FirstService Residential', 'Management company')}
-          {textInput('hoaPhone', 'e.g., (239) 555-0100', 'Contact phone', 'tel')}
-          {textInput('hoaEmail', 'e.g., manager@sandpiperhoa.com', 'Contact email', 'email')}
-          {textInput('hoaLawnHeight', 'e.g., Must be mowed below 4 inches', 'Lawn height requirement')}
-          {textInput('hoaInspectionPeriod', 'e.g., March and October', 'Inspection period')}
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '1fr 1fr', gap: 16, marginTop: 16 }}>
-          <div>
-            <label style={labelStyle}>HOA restrictions</label>
-            {textArea('hoaRestrictions', 'e.g., No signs in yard, must notify management 24hr before exterior treatment, no parking on street', 3)}
-          </div>
-          <div>
-            <label style={labelStyle}>Treatment signage</label>
-            {textArea('hoaSignageRules', 'e.g., No lawn signs allowed', 3)}
-          </div>
-        </div>
-        <div style={{ marginTop: 16 }}>
-          <label style={labelStyle}>Application timing restrictions</label>
-          {textArea('hoaTimingRestrictions', 'e.g., No spray before 9 AM near pool', 2)}
+        <label style={labelStyle}>Any HOA rules we should know?</label>
+        {textArea('hoaRestrictions', 'e.g., No lawn signs. No spraying before 9 AM.', 3, 'Any HOA rules we should know?')}
+        <div style={{ ...fieldGrid, marginTop: 16 }}>
+          {RETIRED_HOA_FIELDS.filter(([field]) => hasAnswer(loadedPrefs[field])).map(([field, label, type]) => (
+            <div key={field}>{textInput(field, '', label, type)}</div>
+          ))}
         </div>
       </PropertySection>
 
@@ -14972,7 +14954,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
   const [category, setCategory] = useState('');
   const [urgency, setUrgency] = useState('routine');
   const [description, setDescription] = useState('');
-  const [location, setLocation] = useState('');
+  const [location, setLocation] = useState(''); // from a Photo ID handoff only; the form does not ask
   const [photos, setPhotos] = useState([]); // array of { preview, data? } or { preview, photoId }
   const [photoIdSource, setPhotoIdSource] = useState(null);
   // FileReader is async — submitting while a selection is still being read
@@ -15068,16 +15050,6 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
     { value: 'lawn_concern', label: 'Lawn concern', shortLabel: 'Lawn', icon: 'leaf', description: 'Weeds, turf stress, irrigation, or lawn pests.' },
     { value: 'billing', label: 'Billing help', shortLabel: 'Billing', icon: 'card', description: 'Invoices, payments, credits, or account questions.' },
     { value: 'schedule_change', label: 'Schedule change', shortLabel: 'Schedule', icon: 'calendar', description: 'Move, add, or adjust an upcoming visit.' },
-  ];
-
-  const locationOptions = [
-    { value: 'front_yard', label: 'Front Yard' },
-    { value: 'back_yard', label: 'Back Yard' },
-    { value: 'side_yard', label: 'Side Yard' },
-    { value: 'inside_home', label: 'Inside Home' },
-    { value: 'garage_lanai', label: 'Garage / Lanai' },
-    { value: 'garden_beds', label: 'Garden Beds' },
-    { value: 'other', label: 'Other' },
   ];
 
   const problemCategoryValues = ['pest_issue', 'lawn_concern', 'schedule_change'];
@@ -15191,10 +15163,6 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
     gap: 6,
     textDecoration: 'none',
     cursor: 'pointer',
-  };
-
-  const toggleLocation = (val) => {
-    setLocation(prev => prev === val ? '' : val);
   };
 
   // Some browsers report an empty file.type for HEIC/HEIF, and FileReader
@@ -15763,47 +15731,10 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
               </section>
               )}
 
-              {isProblemCategory && !pickerHandoffUrl && (
-                <section data-glass="card" style={{ ...card, padding: 16 }}>
-                  <PortalHeading>Where is it?</PortalHeading>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, marginTop: 12 }}>
-                    {locationOptions.map(l => {
-                      const active = location === l.value;
-                      return (
-                        <button data-glass-accent={active ? '' : undefined}
-                          key={l.value}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => toggleLocation(l.value)}
-                          style={{
-                            minHeight: 44,
-                            padding: '8px 10px',
-                            borderRadius: 8,
-                            border: `1px solid ${active ? B.yellow : 'rgba(255,255,255,0.7)'}`,
-                            background: active ? 'rgba(255,214,102,0.22)' : GLASS_SUBTLE,
-                            color: active ? B.glassNavy : B.textBody,
-                            cursor: 'pointer',
-                            fontSize: 14,
-                            fontWeight: 700,
-                          }}
-                        >
-                          {l.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-
               {!pickerHandoffUrl && (
               <section data-glass="card" style={{ ...card, padding: 16 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10 }}>
-                  <div>
-                    <PortalHeading>Photos</PortalHeading>
-                    <div style={helperText}>Optional, up to {photoLimit}.</div>
-                  </div>
-                  <div style={{ fontSize: 14, color: muted, fontWeight: 700, whiteSpace: 'nowrap' }}>{photos.length}/{photoLimit}</div>
-                </div>
+                <PortalHeading>Photos</PortalHeading>
+                <div style={helperText}>Optional, up to {photoLimit}.</div>
                 <input
                   ref={fileRef}
                   id="portal-request-photos"
@@ -15814,7 +15745,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                   onChange={handlePhoto}
                   style={{ display: 'none' }}
                 />
-                <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '160px 1fr', gap: 10, marginTop: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: compact || !photos.length ? '1fr' : '160px 1fr', gap: 10, marginTop: 12 }}>
                   {photosRemaining > 0 && (
                     <button
                       type="button"
@@ -15838,23 +15769,13 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                     >
                       <Icon name="camera" size={22} strokeWidth={2} />
                       <span style={{ fontSize: 14 }}>{photoProcessing ? 'Adding…' : 'Add photos'}</span>
-                      <span style={{ fontSize: 14, color: muted, fontWeight: 700 }}>{photosRemaining} remaining</span>
                     </button>
                   )}
-                  <div style={{
-                    display: photos.length ? 'grid' : 'flex',
+                  {photos.length > 0 && <div style={{
+                    display: 'grid',
                     gridTemplateColumns: 'repeat(auto-fill, minmax(72px, 1fr))',
                     gap: 8,
-                    alignItems: photos.length ? 'stretch' : 'center',
-                    minHeight: photos.length ? 0 : 92,
-                    borderRadius: 8,
-                    border: photos.length ? 'none' : '1px solid rgba(255,255,255,0.65)',
-                    background: photos.length ? 'transparent' : GLASS_SUBTLE,
-                    padding: photos.length ? 0 : 12,
-                    color: muted,
-                    fontSize: 14,
                   }}>
-                    {!photos.length && <span>No photos added yet.</span>}
                     {photos.map((p, i) => (
                       <div key={`${p.name || 'photo'}-${i}`} style={{ position: 'relative', aspectRatio: '1 / 1', minWidth: 0 }}>
                         {p.preview ? <img src={p.preview} alt="" style={{
@@ -15902,7 +15823,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                         </button>
                       </div>
                     ))}
-                  </div>
+                  </div>}
                 </div>
               </section>
               )}

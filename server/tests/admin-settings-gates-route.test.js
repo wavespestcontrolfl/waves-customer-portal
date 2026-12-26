@@ -180,6 +180,32 @@ describe('mode and version-number gates', () => {
   });
 });
 
+describe('plain names', () => {
+  const names = Object.entries(require('../config/gate-names.json'));
+
+  test('each is short, unlike the others and free of code words', () => {
+    expect(names.length).toBeGreaterThan(0);
+    expect(new Set(names.map(([, [label]]) => label.toLowerCase())).size).toBe(names.length);
+    for (const [name, [label, text]] of names) {
+      expect([name, label.length > 0 && label.length <= 42]).toEqual([name, true]);
+      expect([name, text === '' || (text.length <= 130 && text.endsWith('.'))]).toEqual([name, true]);
+      expect(`${name}: ${/GATE_|_|\.js\b|\b(?:SMS|cron|backfill|payload|endpoint|LLM)\b/i.test(`${label} ${text}`)}`).toBe(`${name}: false`);
+    }
+  });
+
+  test('the list carries the plain name, and a gate without one still lists', () => {
+    const [name, [label, text]] = names.find(([, [, sentence]]) => sentence);
+    process.env.GATE_NOT_NAMED_YET = 'true';
+    try {
+      const gates = listGates();
+      expect(gates.find((g) => g.name === name)).toMatchObject({ label, summary: text });
+      expect(gates.find((g) => g.name === 'GATE_NOT_NAMED_YET')).toMatchObject({ label: null, summary: null });
+    } finally {
+      delete process.env.GATE_NOT_NAMED_YET;
+    }
+  });
+});
+
 describe('row summary', () => {
   const { summarizeGateDescription } = require('../services/gate-list');
 
@@ -279,7 +305,7 @@ describe('GET /api/admin/settings/gates', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
     const body = await res.json();
     expect(body.gates.length).toBe(listGates().length);
-    expect(Object.keys(body.gates[0]).sort()).toEqual(['description', 'flippable', 'inverted', 'name', 'notFlippableReason', 'readByCode', 'readsOn', 'set', 'summary', 'takesMode', 'value']);
+    expect(Object.keys(body.gates[0]).sort()).toEqual(['description', 'flippable', 'inverted', 'label', 'name', 'notFlippableReason', 'readByCode', 'readsOn', 'set', 'summary', 'takesMode', 'value']);
     expect(body.flipAvailable).toBe(false);
   });
 });

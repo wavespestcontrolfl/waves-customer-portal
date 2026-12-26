@@ -64,6 +64,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | PUT | `/api/admin/customers/:customerId/turf-profile` | admin-customer-turf-profile |
 | GET | `/api/admin/customers/:id` | admin-customers |
 | GET | `/api/admin/customers/:id/cards` | admin-customers |
+| PUT | `/api/admin/customers/:id/contact` | admin-customers |
 | GET | `/api/admin/customers/:id/contact-notification-prefs` | admin-customers |
 | GET | `/api/admin/customers/:id/estimates-summary` | admin-customers |
 | GET | `/api/admin/customers/:id/latest-scheduled-service` | admin-customers |
@@ -289,6 +290,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/schedule/:id/home-note/photos` | admin-schedule |
 | DELETE | `/api/admin/schedule/:id/home-note/photos/:photoId` | admin-schedule |
 | POST | `/api/admin/schedule/:id/invoice` | admin-schedule |
+| POST | `/api/admin/schedule/:id/no-show-report` | admin-schedule |
 | POST | `/api/admin/schedule/:id/onsite-treat-today` | admin-schedule |
 | POST | `/api/admin/schedule/:id/prepay-switch` | admin-schedule |
 | GET | `/api/admin/schedule/:id/prepay-switch/status` | admin-schedule |

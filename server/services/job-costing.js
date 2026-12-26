@@ -122,6 +122,8 @@ const JOB_COST_STANDARD = Object.freeze({
     Object.freeze({ pattern: /waves\s*assessment/i, minutes: SERVICE_TIME_STANDARDS.assessment.workMinutes }),
   ]),
   rules: Object.freeze([
+    // A one-time treatment covers the whole lawn: never a weed spot or a house pest visit. A combined stop is not one.
+    Object.freeze({ pattern: /^one[- ]?time lawn (?:weed control|fertilization|pest control|fungus control)(?: service)?$/i, kind: 'lawnRound', minutes: SERVICE_TIME_STANDARDS.lawnRound.workMinutes }),
     LAWN_RE_SERVICE,
     Object.freeze({ pattern: /lawn.*(?:spot|fire\s*ant)/i, minutes: SERVICE_TIME_STANDARDS.lawnSpot.workMinutes }),
     Object.freeze({ pattern: /^(?!.*fertiliz).*lawn.*weed/i, minutes: SERVICE_TIME_STANDARDS.lawnSpot.workMinutes }),

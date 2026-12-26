@@ -464,6 +464,13 @@ describe('ReportViewPage — Termite Report V2 (bait-station dashboard)', () => 
     expect(screen.queryByText('ACTIVE')).toBeNull();
   });
 
+  it('a second program’s stations get their own map', async () => {
+    const both = JSON.parse(JSON.stringify(termiteReportV2));
+    both.extraStationMaps = [{ ...both.stationMap, program: 'rodent' }];
+    renderReport(both);
+    expect(await screen.findByText('Rodent bait station map')).toBeInTheDocument();
+  });
+
   it('on-file pins (no status) read as not checked, never as "checked — no activity"', async () => {
     const onFile = JSON.parse(JSON.stringify(termiteReportV2));
     onFile.stationMap.stations = onFile.stationMap.stations.map((st) => ({ ...st, status: null }));

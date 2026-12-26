@@ -9549,7 +9549,8 @@ async function scheduleCreateHandler(req, res, next) {
       // (customer_properties.id). Absent → the sole-property anchor below.
       propertyId,
       // The WDO price the screen showed for a blank WDO line (wdoPriceCheck in the pricing below).
-      wdoExpectedPrice,
+      // sameTechnicianServices: the bait station services booked next for the same technician; Auto picks someone who may do them too.
+      wdoExpectedPrice, sameTechnicianServices,
     } = req.body;
     // Reassigned below when a residential lawn 9x series is written as rounds.
     let { recurringPattern, recurringIntervalDays } = req.body;
@@ -10170,20 +10171,19 @@ async function scheduleCreateHandler(req, res, next) {
     let autoAssign;
     // (read off the module at call time: a partial feature-gates mock reads as gate off)
     if (assignmentMode === 'auto' && require('../config/feature-gates').unassignedVisitGuardLive?.()) {
-      if (!resolvedTechId) {
-        const auto = await require('../services/scheduling/office-auto-technician').resolveOfficeAutoTechnician({
-          date: scheduledDate, windowStart, windowEnd, durationMinutes: duration,
-          serviceId: serviceId || null, serviceKey: serviceRecord?.service_key, serviceType, serviceAddons,
-          customerId, lat: bookingProperty?.lat ?? customer?.latitude ?? null, lng: bookingProperty?.lng ?? customer?.longitude ?? null,
-          // The selected property's ZIP leads the territory pick (GATE_TERRITORY_ROUTING): a
-          // secondary property with no pin must not read as the main one's coordinates.
-          zip: bookingProperty?.service_address_zip || null,
-        });
-        resolvedTechId = auto.technicianId;
-        autoAssign = auto.result === 'assigned'
-          ? { result: 'assigned', reason: auto.reason, technicianId: auto.technicianId }
-          : { result: 'unassigned', reason: auto.reason };
-      }
+      // The technician Auto gave the pest visit booked just before this station visit (New Appointment sends their id).
+      const auto = resolvedTechId ? { result: 'assigned', reason: 'same_technician', technicianId: resolvedTechId } : await require('../services/scheduling/office-auto-technician').resolveOfficeAutoTechnician({
+        date: scheduledDate, windowStart, windowEnd, durationMinutes: duration,
+        serviceId: serviceId || null, serviceKey: serviceRecord?.service_key, serviceType, serviceAddons: [serviceAddons, sameTechnicianServices].flat().filter(Boolean),
+        customerId, lat: bookingProperty?.lat ?? customer?.latitude ?? null, lng: bookingProperty?.lng ?? customer?.longitude ?? null,
+        // The selected property's ZIP leads the territory pick (GATE_TERRITORY_ROUTING): a
+        // secondary property with no pin must not read as the main one's coordinates.
+        zip: bookingProperty?.service_address_zip || null,
+      });
+      resolvedTechId = auto.technicianId;
+      autoAssign = auto.result === 'assigned'
+        ? { result: 'assigned', reason: auto.reason, technicianId: auto.technicianId }
+        : { result: 'unassigned', reason: auto.reason };
     } else if (assignmentMode === 'unassigned') {
       resolvedTechId = null;
     }
@@ -15425,6 +15425,12 @@ router.put('/:id/price', async (req, res, next) => {
   try {
     const { status, json } = await require('../services/tech-price-changes').changeVisitPrice(req, updateVisitDetails);
     res.status(status).json(json);
+  } catch (err) { next(err); }
+});
+// "Nobody home" from the stop menu: rings the office and changes nothing on the visit (services/tech-no-show.js).
+router.post('/:id/no-show-report', async (req, res, next) => {
+  try {
+    res.json(await require('../services/tech-no-show').reportNoShow(req));
   } catch (err) { next(err); }
 });
 router.get('/:id/checkout-services', async (req, res, next) => {
@@ -26340,6 +26346,9 @@ router.get('/card-request-availability', async (req, res, next) => {
     const payload = { enabled };
     if (gates.inPersonCardLive()) payload.inPerson = enabled;
     if (gates.onsiteContactAutoTextsLive()) payload.onsiteContactAutoTextsEnabled = true;
+    // The bait station visits New Appointment books beside a pest visit, for one sheet to finish.
+    const stations = [gates.finishPestAndTermiteLive() && 'termite', gates.finishPestAndBaitLive() && 'rodent'].filter(Boolean);
+    if (stations.length) payload.stationsWithPest = stations;
     res.json(payload);
   } catch (err) { next(err); }
 });

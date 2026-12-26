@@ -5,6 +5,7 @@ const mockReel = jest.fn();
 const mockFacebook = jest.fn();
 const REEL = { platform: 'instagram', postId: 'ig1', success: true, mediaType: 'reel' };
 const mockSign = jest.fn(async (_s3, command) => `https://storage.test/${command.input.Key}`);
+const mockYouTube = jest.fn();
 const mockJudge = jest.fn();
 const mockRunEdits = jest.fn();
 const mockFlags = { dryRun: false };
@@ -20,6 +21,7 @@ jest.mock('../services/social-media', () => ({
   postToFacebookVideo: mockFacebook,
 }));
 jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: mockSign }));
+jest.mock('../services/youtube-api', () => ({ isYouTubeConfigured: () => true, uploadSocialVideo: mockYouTube }));
 
 // CI's DB-gated step selects suites by this exact line (.github/workflows/tests.yml).
 const SKIP = !process.env.DATABASE_URL;
@@ -123,6 +125,46 @@ postgres('the office reviewing social videos', () => {
     await db('social_videos').where({ id }).update({ status: state });
     await expect(post(id, BOTH)).rejects.toMatchObject({ status: 409 });
     expect(mockReel).not.toHaveBeenCalled();
+  });
+
+  describe('to YouTube', () => {
+    const TUBE = { ...BOTH, platforms: ['youtube'] };
+    let inStorage;
+    beforeEach(() => {
+      process.env.GATE_YOUTUBE_AUTO_POST = 'true';
+      inStorage = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('film'));
+      mockYouTube.mockReset().mockResolvedValue('yt1');
+    });
+    afterEach(() => { delete process.env.GATE_YOUTUBE_AUTO_POST; inStorage.mockRestore(); });
+
+    it('sends the stored video with the headline as its title', async () => {
+      await send(TUBE);
+      expect(mockYouTube).toHaveBeenCalledWith({ title: 'Wasps', description: BOTH.caption, buffer: Buffer.from('film') });
+      expect(await status()).toBe('posted');
+    });
+
+    it('is not offered with its own gate off', async () => {
+      expect((await waiting()).platforms).toEqual(['instagram', 'facebook', 'youtube']);
+      delete process.env.GATE_YOUTUBE_AUTO_POST;
+      expect((await waiting()).platforms).toEqual(['instagram', 'facebook']);
+      await expect(post(id, TUBE)).rejects.toMatchObject({ status: 400 });
+    });
+
+    it.each([[false, 'failed'], [true, 'unsure']])('with the upload started %s, reads an error as %s', async (uploadStarted, expected) => {
+      mockYouTube.mockRejectedValue(Object.assign(new Error('timed out'), { uploadStarted }));
+      await send(TUBE);
+      expect(await sites()).toEqual({ youtube: expected });
+    });
+
+    it.each([
+      ['missing from storage', async () => new Response('', { status: 404 })],
+      ['cut off on its way from storage', async () => ({ ok: true, arrayBuffer: async () => { throw new Error('terminated'); } })],
+    ])('reads a video %s as not posted', async (_name, reply) => {
+      inStorage.mockImplementation(reply);
+      await send(TUBE);
+      expect(await sites()).toEqual({ youtube: 'failed' });
+      expect(mockYouTube).not.toHaveBeenCalled();
+    });
   });
 
   it('posts nothing in dry run, while paused, without a caption, or with a claim in it', async () => {

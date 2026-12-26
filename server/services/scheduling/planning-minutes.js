@@ -39,6 +39,7 @@
  */
 const { capacityEnabled } = require('./policy');
 const { schedulingPlanMinutesOnly } = require('../../config/feature-gates');
+const { isOneTimeLawnName } = require('../../config/one-time-lawn-names');
 const { SERVICE_TIME_STANDARDS, PLANNING_MINUTES, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes } = require('./service-time-standards');
 const { lawnVisitMethod } = require('./lawn-visit-method');
 
@@ -165,8 +166,14 @@ function callbackTableMinutes(stop, name, sizing) {
   return null;
 }
 
-function tableMinutes(stop, { propertySizing = null, newVisit = false } = {}) {
+// "Pest" and "weed" in a one-time lawn's name are the whole lawn's treatment, never a house visit or a spot spray.
+function planningName(stop) {
   const name = String(stop.service_type || '').toLowerCase();
+  return isOneTimeLawnName(name) ? 'one-time lawn care' : name;
+}
+
+function tableMinutes(stop, { propertySizing = null, newVisit = false } = {}) {
+  const name = planningName(stop);
   if (/\s\+\s/.test(name)) return null;
   const sizing = propertySizing || stop.property_sizing || null;
   const cb = callbackTableMinutes(stop, name, sizing);

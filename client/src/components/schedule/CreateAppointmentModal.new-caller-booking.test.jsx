@@ -315,13 +315,13 @@ describe('CreateAppointmentModal new-caller Book', () => {
     expect(await screen.findByText(/This service repeats\. Book saves the first visit only/)).toBeTruthy();
     expect(screen.getByText('First visit only')).toBeTruthy();
     expect(screen.queryByLabelText(/Repeats for/)).toBeNull();
-    expect(screen.queryByText('Booster months (optional)')).toBeNull();
+    expect(screen.queryByText('Booster months')).toBeNull();
     // Series controls Book ignores stay hidden too: the visit count, its dates preview and the weekend rule.
-    expect(screen.queryByText('Visits (leave blank for ongoing)')).toBeNull();
+    expect(screen.queryByText('Visits')).toBeNull();
     expect(screen.queryByText(/then auto-extends/)).toBeNull();
     expect(screen.queryByText(/Weekend rule/i)).toBeNull();
     // Book texts nobody: no confirmation choice in Book mode.
-    expect(screen.queryByText('Send confirmation SMS')).toBeNull();
+    expect(screen.queryByText('Text confirmation')).toBeNull();
     const book = await screen.findByRole('button', { name: 'Book' });
     await waitFor(() => expect(book.disabled).toBe(false));
     fireEvent.click(book);
@@ -339,8 +339,8 @@ describe('CreateAppointmentModal new-caller Book', () => {
     fireEvent.change(firstNameInput(), { target: { value: 'Pat' } });
     const repeats = await screen.findByLabelText(/Repeats for Quarterly Pest Control/);
     expect(repeats.value).not.toBe('one_time');
-    expect(screen.getByText('Visits (leave blank for ongoing)')).toBeTruthy();
-    expect(screen.getByText('Send confirmation SMS')).toBeTruthy();
+    expect(screen.getByText('Visits')).toBeTruthy();
+    expect(screen.getByText('Text confirmation')).toBeTruthy();
   });
 
   it('Book stays blocked while Save-with-new-customer is still adding the customer', async () => {
@@ -377,7 +377,7 @@ describe('CreateAppointmentModal new-caller Book', () => {
     installFetch();
     mount({ newCallerBooking: true });
     await addService('Quarterly', /Quarterly Pest Control/i);
-    fireEvent.change(screen.getByText('Visits (leave blank for ongoing)').parentElement.querySelector('input'), { target: { value: '4' } });
+    fireEvent.change(screen.getByText('Visits').parentElement.querySelector('input'), { target: { value: '4' } });
     expect(await screen.findByText('Collect prepayment')).toBeTruthy();
     fireEvent.click(screen.getByText('pick suggestion'));
     await screen.findByText('This call');
@@ -390,7 +390,7 @@ describe('CreateAppointmentModal new-caller Book', () => {
     fireEvent.click(screen.getByText('pick suggestion'));
     await screen.findByText('This call');
     await addService();
-    fireEvent.click(screen.getByRole('button', { name: /\+ Add service/i }));
+    fireEvent.click(screen.getByRole('button', { name: '+ Service' }));
     await addService('Quarterly', /Quarterly Pest Control/i);
     expect(await screen.findByText(/Book saves one service for a new caller/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Book' }).disabled).toBe(true);

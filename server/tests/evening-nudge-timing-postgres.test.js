@@ -176,4 +176,42 @@ describeDb('when the evening reminder may go out', () => {
     expect(await cards()).toEqual([expect.objectContaining({ type: 'tech_open_visit_nudge', dismissed_at: null })]);
     expect(pushes()).toBe(1);
   });
+
+  test("the owner's reminder opens a card that lists the visit with the truck's minutes", async () => {
+    const TwilioService = require('../services/twilio');
+    const triggers = require('../services/notification-triggers');
+    const owner = jest.spyOn(TwilioService, 'isKnownOwnerPhone').mockReturnValue(true);
+    const banner = jest.spyOn(triggers, 'triggerNotification').mockResolvedValue({ push: { sent: 1 } });
+    try {
+      const tech = await makeTech();
+      await db('technicians').where({ id: tech.id }).update({ phone: '+19415550101' });
+      const visit = await makeVisit(tech);
+      const trip = (id, from, to, start, end) => log(tech, 'trip-data', end, { transactionId: id, data: [
+        { timestamp: at(start).toISOString(), gps: gps(from) }, { timestamp: at(end).toISOString(), gps: gps(to) }] });
+      await trip('a', ELSEWHERE, STOP, '13:50', '14:10');
+      await trip('b', STOP, HOME, '14:35', '15:00');
+      await park(tech, 'b', '15:00', HOME);
+      await runTechOpenVisitNudge({ now: at('19:12') });
+      expect(banner.mock.calls.filter(([, , o]) => o.onlyUserIds[0] === tech.id)).toHaveLength(1);
+      // What the page the tap opens reads.
+      const feed = async () => {
+        const rows = await require('../services/tech-notice-scope').scopeRouteNotices(
+          db('tech_notifications').where({ technician_id: tech.id }).whereNull('dismissed_at'), db, DAY);
+        return require('../services/tech-notice-visits').attachCardVisits(rows, tech.id, db);
+      };
+      const [card] = await feed();
+      expect(card.visits.map((v) => v.id)).toEqual([visit]);
+      expect(card.payload.truck[visit]).toMatchObject({ minutes: 25 });
+      expect(card.payload.truck[visit].shared).toBeUndefined();
+      expect(card.payload.clock_out).toBeUndefined();
+
+      // Another visit of the same customer whose time is read from this day, though it is dated earlier: shared.
+      const { customer_id: customer } = await db('scheduled_services').where({ id: visit }).first('customer_id');
+      const other = await makeVisit(tech);
+      await db('scheduled_services').where({ id: other }).update({ customer_id: customer, status: 'completed', scheduled_date: '2026-11-01', arrived_at: at('14:12') });
+      await db('tech_notifications').where({ technician_id: tech.id }).del();
+      await runTechOpenVisitNudge({ now: at('19:14') });
+      expect((await feed())[0].payload.truck[visit]).toMatchObject({ minutes: 25, shared: true });
+    } finally { owner.mockRestore(); banner.mockRestore(); }
+  });
 });
