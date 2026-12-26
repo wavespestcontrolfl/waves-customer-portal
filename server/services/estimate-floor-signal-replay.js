@@ -693,10 +693,11 @@ function savedLegacyMosquitoWaterFlatSignal(rawEstData) {
 
 const storedMosquitoLine = (container) => [].concat(container.lineItems || []).find((item) => item?.service === 'mosquito') || container.results?.mqMeta;
 const storedHasMosquito = (rawEstData) => {
+  const { recurringServiceKey } = require('./estimates/recurring-service-key');
   const estData = normalizeStored(rawEstData);
   const { container } = readRuleStamp(estData, 'legacyMosquitoPlanPrices');
   // The oldest saved results hold only the plan's summary row or its price tiers.
-  const summary = [].concat(container.recurring?.services || []).some((row) => row?.service === 'mosquito' || /^mosquito(?!.*mist)/i.test(row?.name || ''));
+  const summary = [].concat(container.recurring?.services || []).some((row) => row && recurringServiceKey(row) === 'mosquito');
   return summary || Boolean(storedMosquitoLine(container) || container.results?.mq) || storedRequestsMosquito(estData);
 };
 

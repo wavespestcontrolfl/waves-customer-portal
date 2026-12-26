@@ -1131,6 +1131,13 @@ function applySavedMosquitoPlanPrices(v1Input, services, storedEstimateData) {
   v1Input[QUOTED_ON_OLD_PRICES] = savedLegacyMosquitoPlanPricesSignal(storedEstimateData).legacyMosquitoPlanPrices ?? true;
 }
 
+// A technician's walk-up preview names no estimate to revise; `estimateId` is the server's own link to the one it will save over.
+async function keepIntakeMosquitoPrices(v1Input, estimateId) {
+  if (!estimateId) return;
+  const row = await require('../models/db')('estimates').where({ id: estimateId }).first('status', 'sent_at', 'pricing_authority', 'estimate_data');
+  if (row && storedRowTrustedForRevisionReuse(row)) applySavedMosquitoPlanPrices(v1Input, v1Input.services || {}, row.estimate_data);
+}
+
 // Staff revisions reprice changed services on live config, but MUST preserve
 // unchanged Bora-Care, mosquito misting, termite trenching, and saved palm rules
 // from the trusted stored estimate on both revision preview and save.
@@ -1184,6 +1191,7 @@ module.exports = {
   termiticideReplayOverrides,
   pluggingReplayOverrides,
   applyUnchangedRevisionPricingKnobs,
+  keepIntakeMosquitoPrices,
   PRE_STAMP_TERMITE_STATION_COST,
   treeShrubKnobSignalForReplay,
   NEUTRAL_TREE_SHRUB_KNOBS,

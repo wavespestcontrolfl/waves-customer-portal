@@ -140,7 +140,8 @@ describe('a quote already made', () => {
     const [before, after] = [made(false), made(true)];
     const pest = { ...HOME, lotSqFt: 10000, services: { pest: { frequency: 'quarterly' } }, legacyMosquitoPlanPrices: true };
     const { recurring, results } = unstamped(before).result;
-    const oldest = [{ result: { recurring } }, { result: { results: { mq: results.mq } } }];
+    const named = (name) => ({ result: { recurring: { ...recurring, services: [{ name, mo: 69 }] } } });
+    const oldest = [{ result: { recurring } }, { result: { results: { mq: results.mq } } }, named('Monthly Mosquito Program (12 visits)'), named('Seasonal Mosquito Program (9 visits)')];
     for (const kept of [before, unstamped(before), ...oldest]) {
       expect(revised(kept, { legacyMosquitoPlanPrices: false })).toEqual(OLD_10000);
       expect(revised(kept, technician)).toEqual(OLD_10000);
@@ -150,6 +151,21 @@ describe('a quote already made', () => {
     process.env.GATE_MOSQUITO_PLAN_PRICES = 'false';
     expect(revised(after)).toEqual(NEW_10000);
     expect(revised(after, technician)).toEqual(NEW_10000);
+  });
+
+  test('a technician\'s walk-up preview shows the price its save will keep', async () => {
+    const db = require('../models/db');
+    const { keepIntakeMosquitoPrices } = require('../services/estimate-tree-shrub-knob-replay');
+    const preview = async (row, id = 'est-1') => {
+      db.mockImplementation(() => { const q = { where: () => q, first: async () => row }; return q; });
+      const posted = { ...input(10000), operatorAdjustmentsAllowed: false };
+      await keepIntakeMosquitoPrices(posted, id);
+      return visits(line(generateEstimate(posted)));
+    };
+    const saved = { status: 'draft', pricing_authority: 'SERVER', estimate_data: made(false) };
+    expect(await preview(saved)).toEqual(OLD_10000);
+    expect(await preview({ ...saved, pricing_authority: 'CLIENT_FALLBACK' })).toEqual(NEW_10000);
+    expect(await preview(saved, null)).toEqual(NEW_10000);
   });
 
   test('the line decides over the estimate stamp, and a quote that never had mosquito pins nothing', () => {
