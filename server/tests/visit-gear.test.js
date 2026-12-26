@@ -79,6 +79,14 @@ describe('visit gear', () => {
     expect(photos.flowzone_battery).not.toBe(photos.backpack_sprayer);
   });
 
+  test('gear we own shows its picture: every name given to a machine finds one, and the right one', () => {
+    const photos = gearPhotos();
+    expect(Object.keys(GEAR).filter((key) => GEAR[key].machine && !photos[key])).toEqual([]);
+    for (const key of ['soil_probe', 'flashlight', 'probe', 'vacuum', 'driver', 'exclusion', 'headlamp', 'gloves', 'bleach', 'respirator', 'ladder', 'drill']) expect(photos[key]).toMatch(/^data:image\/webp;base64,/);
+    expect(photos.driver).not.toBe(photos.drill);
+    expect(photos.bait_station_key).toBeUndefined();
+  });
+
   test('the bait gun leaves the pest checklist and nothing else does', () => {
     const bait = { item: 'Sample gel', required: true };
     const groups = [{ category: 'Baits', items: [bait, { item: 'Bait gun', required: true, kit_key: 'bait_gun' }] }, { category: 'Tools', items: [{ item: 'Flashlight', kit_key: 'flashlight' }] }];
