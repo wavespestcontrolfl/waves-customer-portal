@@ -1007,7 +1007,7 @@ describe('D3: GATE_PALM_PRICING_V2 rules, replay freeze, email suppression & san
       const renewalsSrc = require('fs').readFileSync(require('path').join(__dirname, '../services/annual-prepay-renewals.js'), 'utf8');
       expect(renewalsSrc).toContain('mistingInstallLinesTotal(lines) + palmLabTestLinesTotal(lines)');
       const viewSrc = require('fs').readFileSync(require('path').join(__dirname, '../../client/src/pages/EstimateViewPage.jsx'), 'utf8');
-      expect(viewSrc).toContain('Number(pricing?.palmLabTestFee?.amount) > 0');
+      expect(viewSrc).toContain("[pricing?.palmLabTestFee, 'UF Lethal Bronzing Lab Test'],");
 
       // Manual prepay acceptance exempts the invoiced UF lab test row instead of blocking it as uninvoiced.
       const manualAccept = require('../services/estimate-manual-acceptance');
