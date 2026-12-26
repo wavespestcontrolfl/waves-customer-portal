@@ -29,12 +29,12 @@ const HANDOFF_DELAY_MS = 1500;
 
 export function cancelledCopy(cancelledAt) {
   const when = cancelledAt ? fmtDate(cancelledAt) : null;
-  return when
-    ? `Your plan is cancelled as of ${when}. You can still see your reports and pay any open balance here.`
-    : 'Your plan is cancelled. You can still see your reports and pay any open balance here.';
+  return `Your plan is cancelled${when ? ` as of ${when}` : ''}. You can still see your reports and pay any open balance here.`;
 }
 
-export function CancelledBanner({ cancelledAt, onOpenBilling }) {
+// My Plan says the same thing in its own card, so the banner stays off there.
+export function CancelledBanner({ cancelledAt, onOpenBilling, tab }) {
+  if (tab === 'plan') return null;
   return (
     <div role="status" data-glass="card" style={{
       display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12,
@@ -44,7 +44,7 @@ export function CancelledBanner({ cancelledAt, onOpenBilling }) {
     }}>
       <span style={{ minWidth: 0, flex: '1 1 320px' }}>{cancelledCopy(cancelledAt)}</span>
       {onOpenBilling && (
-        <button data-glass-accent="" type="button" onClick={onOpenBilling} style={{
+        <button type="button" onClick={onOpenBilling} style={{
           border: '1px solid #D8D0C0', borderRadius: 10, background: '#fff', color: B.glassNavy,
           fontFamily: FONTS.body, fontSize: 14, fontWeight: 700, padding: '9px 14px', minHeight: 40, cursor: 'pointer',
         }}>
@@ -56,7 +56,7 @@ export function CancelledBanner({ cancelledAt, onOpenBilling }) {
 }
 
 export default function CancelledPlanPanel({ customer, compact, styles, navigate }) {
-  const { card, muted, subtle, sectionTitle, primaryButton, secondaryButton } = styles;
+  const { card, muted, subtle, primaryButton, secondaryButton } = styles;
   const goTo = resolvePlanNavigator(navigate, useOptionalNavigate());
   // idle → busy → ready | unavailable | error
   const [state, setState] = useState('idle');
@@ -93,37 +93,28 @@ export default function CancelledPlanPanel({ customer, compact, styles, navigate
     }
   };
 
-  const firstName = customer?.firstName || '';
   const cancelledAt = customer?.cancelledAt || null;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <section data-glass="card" style={{ ...card, padding: compact ? 20 : 28 }}>
-        <div style={{ ...sectionTitle }}>Plan cancelled</div>
         <h1 style={{
-          margin: '12px 0 8px', color: B.glassNavy, fontFamily: FONTS.heading,
+          margin: '0 0 8px', color: B.glassNavy, fontFamily: FONTS.heading,
           fontSize: compact ? 28 : 34, lineHeight: 1.1, letterSpacing: 0,
         }}>
-          {firstName ? `${firstName}'s plan` : 'Your plan'}
+          Your plan is cancelled
         </h1>
         <div style={{ fontSize: 16, color: B.grayDark, lineHeight: 1.55 }}>
-          {/* Qualified on purpose (codex GH r5 P2): a partially processed
-              cancellation can leave an in-progress visit for manual handling,
-              and a straggler completion can still bill — the Visits and
-              Billing tabs show those, so this copy must not swear both sets
-              are empty. */}
-          {cancelledAt
-            ? `Your WaveGuard plan ended on ${fmtDate(cancelledAt)}. Recurring visits and plan billing have stopped — anything still open shows on your Visits and Billing tabs.`
-            : 'Your WaveGuard plan is cancelled. Recurring visits and plan billing have stopped — anything still open shows on your Visits and Billing tabs.'}
-        </div>
-        <div style={{ marginTop: 14, fontSize: 16, color: B.grayDark, lineHeight: 1.55 }}>
-          Your service reports, visit history, and billing stay available in this portal.
+          {/* Qualified on purpose (codex GH r5 P2): a partly processed
+              cancellation can leave an in-progress visit, and a late
+              completion can still bill, so this never says both are empty. */}
+          {cancelledAt && `It ended on ${fmtDate(cancelledAt)}. `}
+          Recurring visits and plan billing have stopped. Your reports, past visits and anything still open stay here.
         </div>
       </section>
 
       <section data-glass="card" style={{ ...card, padding: compact ? 20 : 28 }}>
-        <div style={sectionTitle}>Restart my plan</div>
-        <h2 style={{ margin: '12px 0 6px', color: B.glassNavy, fontSize: 20, fontWeight: 700 }}>
+        <h2 style={{ margin: '0 0 6px', color: B.glassNavy, fontSize: 20, fontWeight: 700 }}>
           Ready to come back?
         </h2>
         <div style={{ fontSize: 16, color: B.grayDark, lineHeight: 1.55 }}>
@@ -143,7 +134,7 @@ export default function CancelledPlanPanel({ customer, compact, styles, navigate
           <div role="status" style={{ marginTop: 16, padding: 16, borderRadius: 10, background: subtle, border: '1px solid #E7E2D7' }}>
             <div style={{ fontSize: 16, fontWeight: 700, color: B.glassNavy }}>We will price this one by hand.</div>
             <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.5 }}>{message}</div>
-            <a data-glass-accent="" href={`tel:${WAVES_PHONE_TEL}`} style={{ ...secondaryButton, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none', marginTop: 12 }}>
+            <a href={`tel:${WAVES_PHONE_TEL}`} style={{ ...secondaryButton, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none', marginTop: 12 }}>
               Call or text {WAVES_PHONE_DISPLAY}
             </a>
           </div>

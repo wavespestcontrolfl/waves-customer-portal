@@ -76,10 +76,7 @@ describe('My Plan tree & shrub card does not invent the retired quarterly cadenc
     // paper over with a fabricated 4-visit cadence (any newly sold 6x
     // Standard or 9x Enhanced customer would see the same wrong 4/4).
     render(<MyPlanTab customer={{ ...customer, tier: 'Platinum' }} />);
-    // "Tree & Shrub" renders twice (the service row + the summary sentence)
-    // — wait on the summary line, then assert on the unambiguous applications count.
-    expect(await screen.findByText(/4 services bundled under WaveGuard Platinum/)).toBeInTheDocument();
-    expect(screen.getAllByText('Tree & Shrub').length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('Tree & Shrub')).length).toBeGreaterThan(0);
     expect(screen.getAllByText('0/0 applications')).toHaveLength(2);
     expect(screen.queryByText('4/4 applications')).not.toBeInTheDocument();
     // pest_control keeps its quarterly 4-month fallback; lawn_care and tree_shrub
@@ -98,7 +95,7 @@ describe('My Plan termite card is true for a yearly and a quarterly plan', () =>
     api.getSchedule.mockResolvedValue({ upcoming: [visit] });
     api.getNextService.mockResolvedValue({ next: visit });
     const { container } = render(<MyPlanTab customer={customer} />);
-    await screen.findByText('Included Services');
+    await screen.findByText('Services');
     expect(await screen.findByText('Station checks on your plan’s schedule')).toBeInTheDocument();
     expect(screen.getByText('0/1 applications')).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/Basic \(annual|Premier|quarterly monitoring/i);
@@ -137,7 +134,7 @@ describe('My Plan pest card names the plan\'s own cadence', () => {
     api.getSchedule.mockResolvedValue({ upcoming });
     api.getNextService.mockResolvedValue({ next: upcoming[0] });
     render(<MyPlanTab customer={customer} />);
-    await screen.findByText('Included Services');
+    await screen.findByText('Services');
   };
 
   it.each([
@@ -226,7 +223,7 @@ describe('dashboard billing honesty', () => {
 });
 
 describe('plan tab cancel flow', () => {
-  it('opens the C1 review screen from the Account Options card with server facts only', async () => {
+  it('opens the C1 review screen from the Cancel plan link with server facts only', async () => {
     api.getSchedule.mockResolvedValue({ upcoming: [], hasCancellableWork: true });
     api.getStationMap.mockResolvedValue({ available: false });
     api.cancelResolutionPreview.mockResolvedValue({
@@ -242,7 +239,7 @@ describe('plan tab cancel flow', () => {
 
     render(<MyPlanTab customer={{ ...customer, tier: 'Bronze' }} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel plan' }));
     expect(await screen.findByRole('heading', { name: 'Review cancelling my plan' })).toBeInTheDocument();
     expect(screen.getByText('$49.00 → $0.00')).toBeInTheDocument();
     expect(screen.queryByText(/pause/i)).not.toBeInTheDocument();

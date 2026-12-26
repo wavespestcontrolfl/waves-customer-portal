@@ -470,7 +470,7 @@ describe('Item 3: One-Tap Add-Service post-purchase refreshes and MyPlanTab lift
     await waitFor(() => expect(api.getAutopay).toHaveBeenCalledTimes(2));
   });
 
-  it('MyPlanTab lifts Add to your plan above Included Services and refreshes offers, schedule, and customer on purchase without closing confirmation', async () => {
+  it('MyPlanTab lifts Add to your plan above Services and refreshes offers, schedule, and customer on purchase without closing confirmation', async () => {
     api.oneTapOffers
       .mockResolvedValueOnce({ offers: [PLAN_OFFER_RAW] })
       .mockResolvedValueOnce({ offers: [] });
@@ -478,7 +478,7 @@ describe('Item 3: One-Tap Add-Service post-purchase refreshes and MyPlanTab lift
 
     render(<MyPlanTab customer={baseCustomer} refreshCustomer={refreshCustomer} />);
     const addHeading = await screen.findByText('Add to your plan');
-    const includedHeading = await screen.findByText('Included Services');
+    const includedHeading = await screen.findByText('Services');
     expect(addHeading.compareDocumentPosition(includedHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     fireEvent.click(screen.getByText('Add now — $84.00 per application'));

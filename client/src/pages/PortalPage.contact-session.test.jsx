@@ -444,7 +444,7 @@ describe('Full-access contact session (GATE_CONTACT_FULL_ACCESS)', () => {
     api.getPestFrequency.mockResolvedValue({ available: false });
 
     render(<MyPlanTab customer={fullAccessContactCustomer} onOpenRequest={vi.fn()} />);
-    expect(await screen.findByText('Termite Annual Plan')).toBeInTheDocument();
+    expect(await screen.findByText('Termite annual plan')).toBeInTheDocument();
     expect(screen.queryByText('Account Options')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Don’t renew my plan/i })).not.toBeInTheDocument();
     expect(api.getMovingStatus).not.toHaveBeenCalled();
