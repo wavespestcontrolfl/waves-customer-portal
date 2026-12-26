@@ -4,7 +4,7 @@
  * Property sizing sync & batch loader (`service_area_measurements.estimateSizing`).
  *
  * Copies saved estimate property measurements (homeSqFt, groundSqFt, turfSqFt, bedSqFt,
- * atticSqFt, mosquitoSqFt, palmCount, treeCount, baitStations) into the JSONB column
+ * atticSqFt, mosquitoSqFt, palmCount, treeCount, shrubAccessMinutes, baitStations) into the JSONB column
  * `customer_properties.service_area_measurements.estimateSizing` keyed by
  * `addressKey(property)`. Never overwrites `property_sqft`, `bed_sqft`,
  * reviewed `areas`, or `fertilizerMap`.
@@ -30,6 +30,7 @@ const BOUNDS = Object.freeze({
   palmCount: [1, 500],
   palmTreatmentCount: [1, 500],
   treeCount: [1, 500],
+  shrubAccessMinutes: [0, 60], // 0 = easy access, which clears an older quote's extra minutes
   baitStations: [1, 80],
   visitPerimeterFt: [40, 20000],
 });
@@ -52,7 +53,7 @@ function parseJsonObject(raw) {
 function boundedInt(val, [min, max]) {
   if (val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
   const n = Number(val);
-  if (!Number.isFinite(n) || n <= 0) return null;
+  if (!Number.isFinite(n) || n < 0) return null;
   const rounded = Math.round(n);
   return rounded >= min && rounded <= max ? rounded : null;
 }
@@ -108,6 +109,14 @@ function measuredPerimeters(inputs, profiles) {
   if ([...inputs, ...profiles].some((source) => /condo/i.test(source.propertyType || '') || source.unitScoped === true)) return [];
   return [...inputs.flatMap((source) => [source.perimeterLF, source.perimeterLf]),
     ...profiles.filter((source) => source.perimeterSource === 'property_perimeter').map((source) => source.perimeter)];
+}
+
+// The routine palms and the extra minutes for getting around the beds that a tree and shrub quote was priced with.
+function quotedShrubVisit(data, engineInputs) {
+  const line = [data.result?.lineItems, data.engineResult?.lineItems].flatMap((lines) => lines || []).find((row) => row?.service === 'tree_shrub');
+  const asked = engineInputs.map((input) => input.services?.treeShrub).find(isObj);
+  const access = line?.access || data.engineRequest?.options?.treeShrubAccess || (asked && (asked.access || 'easy'));
+  return { palmCounts: [line?.palmCount, asked?.palmCount], accessMinutes: require('./pricing-engine/constants').TREE_SHRUB.accessMinutes[access] };
 }
 
 function quotedBaitStations(data) {
@@ -174,13 +183,16 @@ function extractEstimateSizing(estimateData) {
     draftEng.mosquitoTreatableSqFt, draftEng.treatableSqFt, reqProf.mosquitoTreatableSqFt,
     prop.mosquitoTreatableSqFt, resProp.mosquitoTreatableSqFt, engProp.mosquitoTreatableSqFt,
   ]);
+  const shrubVisit = quotedShrubVisit(data, [eng, engSingle, draftEng, inp]);
   setBoundedField(out, 'palmCount', [
-    inp.palmCount, eng.palmCount, draftEng.palmCount, reqProf.palmCount, prop.palmCount, resProp.palmCount, engProp.palmCount,
+    ...shrubVisit.palmCounts, inp.palmCount, eng.palmCount, draftEng.palmCount, reqProf.palmCount, prop.palmCount, resProp.palmCount, engProp.palmCount,
   ]);
   setBoundedField(out, 'palmTreatmentCount', [quotedPalmTreatmentCount(data, inp, eng, draftEng)]);
   setBoundedField(out, 'treeCount', [
     inp.treeCount, eng.treeCount, draftEng.treeCount, reqProf.treeCount, prop.treeCount, resProp.treeCount, engProp.treeCount,
   ]);
+
+  setBoundedField(out, 'shrubAccessMinutes', [shrubVisit.accessMinutes]);
 
   return Object.keys(out).length ? out : null;
 }
@@ -230,6 +242,8 @@ function sizingFromPropertyRow(propertyRow, turfProfileSqft = null) {
 
   const treeCount = boundedInt(est.treeCount, BOUNDS.treeCount);
   if (treeCount !== null) out.treeCount = treeCount;
+
+  setBoundedField(out, 'shrubAccessMinutes', [est.shrubAccessMinutes]);
 
   return Object.keys(out).length ? out : null;
 }
