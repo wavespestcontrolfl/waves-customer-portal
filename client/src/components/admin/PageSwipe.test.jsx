@@ -3,6 +3,8 @@ import React, { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import PageSwipe, { SwipeScope, useSwipeRow } from './PageSwipe';
+import { MemoryRouter } from 'react-router-dom';
+import { StaffInboxPane } from './StaffChatInbox';
 import { registerLeaveGuard } from '../../lib/navigation-guard';
 
 const SECTIONS = ['board', 'schedule', 'truck'];
@@ -195,4 +197,24 @@ it('does nothing while a chat is open', () => {
   fireEvent.touchStart(screen.getByTestId('page'), finger(200));
   expect(fireEvent.touchMove(screen.getByTestId('page'), finger(50))).toBe(true);
   expect(slides()).toBe(false);
+});
+
+it('does nothing while a technician chat is open, and swipes again once it closes', () => {
+  vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+  const page = (openId) => (
+    <MemoryRouter>
+      <PageSwipe sections={['texts', 'calls']} active="texts" onSelect={opened} data-testid="page">
+        <StaffInboxPane chat={{ openId, active: true, close: vi.fn() }} dictation={{}}><Texts /></StaffInboxPane>
+      </PageSwipe>
+    </MemoryRouter>
+  );
+  const follows = () => {
+    fireEvent.touchStart(screen.getByTestId('page'), finger(200));
+    return !fireEvent.touchMove(screen.getByTestId('page'), finger(50));
+  };
+  const { rerender } = render(page('tech-1'));
+  expect(screen.queryByText('Texts all')).toBeNull();
+  expect(follows()).toBe(false);
+  rerender(page(''));
+  expect(follows()).toBe(true);
 });
