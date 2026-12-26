@@ -34,4 +34,19 @@ test('it is the owner\'s medium large patch rate', () => {
       expect((await trx('products_catalog').where({ id }).first('default_rate_per_1000')).default_rate_per_1000).toBe('1.2000');
     } finally { await trx.rollback(); }
   });
+
+  test('February loses its Armada row, kept whole in the audit log; the fall rows stay', async () => {
+    const february = require('../models/migrations/20261226190200_armada_off_february');
+    const trx = await knex.transaction();
+    try {
+      const windows = () => trx('lawn_protocol_products as p').join('lawn_protocol_windows as w', 'w.id', 'p.lawn_protocol_window_id').where('p.product_name', NAME).pluck('w.window_key');
+      expect(await windows()).toContain(february.WINDOW);
+      await february.up(trx);
+      await february.up(trx);
+      expect((await windows()).sort()).toEqual([...WINDOWS].sort());
+      const log = await trx('lawn_protocol_audit_log').where({ action: february.ACTION });
+      expect(log).toHaveLength(1);
+      expect(log[0].before_snapshot).toMatchObject({ product_name: NAME, id: log[0].entity_id });
+    } finally { await trx.rollback(); }
+  });
 });

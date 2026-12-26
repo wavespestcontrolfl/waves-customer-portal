@@ -252,7 +252,7 @@
           "visit": 2,
           "month": "Feb",
           "primary": "LESCO 24-0-11 PolyPlus fert ($8.68)\nChelated Iron Plus ($1.52)\nHigh Mn Combo ($1.33)",
-          "secondary": "★ Armada 50 WDG if SDS damage documented Jan ($12.41)\nEarly green-up monitoring\n★ IRRIGATION AUDIT #1: probe 3\" VWC >40% = reduce 20%",
+          "secondary": "Early green-up monitoring\n★ IRRIGATION AUDIT #1: probe 3\" VWC >40% = reduce 20%",
           "material_cost": "25.71",
           "labor_cost": "26.96",
           "tiers": {
@@ -261,7 +261,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "N app 1/4 @ 0.75 lb N/1K. Bermuda greens up later. ★ SDS curative Armada if Jan showed damage. ★ Irrigation VWC audit #1.",
+          "notes": "N app 1/4 @ 0.75 lb N/1K. Bermuda greens up later. ★ Irrigation VWC audit #1.",
           "conditional_cost": "3.10"
         },
         {
