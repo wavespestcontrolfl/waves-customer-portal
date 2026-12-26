@@ -88,7 +88,7 @@ describe('EstimateViewPage review-before-booking (termite trenching)', () => {
     expect(screen.getByText(/A Waves specialist confirms the treatment plan, access, exact footage, and product/i)).toBeInTheDocument();
     expect(screen.queryByText(/warranty|guarantee|callback|re-?treat/i)).not.toBeInTheDocument();
     // The null-terminal fallback must not fire.
-    expect(screen.queryByText('This estimate has expired')).not.toBeInTheDocument();
+    expect(screen.queryByText('This estimate has expired.')).not.toBeInTheDocument();
     // Self-booking is gated: the call CTA replaces slot pick / payment CTAs.
     expect(screen.getByRole('link', { name: /Call Waves to confirm/i })).toHaveAttribute('href', 'tel:+19412975749');
   });
@@ -112,7 +112,7 @@ describe('EstimateViewPage review-before-booking (termite trenching)', () => {
     render(<EstimateViewPage />);
 
     await waitFor(() => {
-      expect(screen.getByText('This estimate has expired')).toBeInTheDocument();
+      expect(screen.getByText('This estimate has expired.')).toBeInTheDocument();
     });
     expect(screen.queryByText('Waves will confirm & schedule your trenching')).not.toBeInTheDocument();
   });
@@ -138,7 +138,7 @@ describe('EstimateViewPage parked accept (B18: the estimate\'s phone belongs to 
     // day); every other footer sentence is exactly as before.
     expect(screen.queryByText(/You pay on service day/i)).not.toBeInTheDocument();
     expect(screen.getByText(/^Prefer we reach out\? We’ll follow up to confirm and schedule your visit\.\s*$/)).toBeInTheDocument();
-    expect(screen.queryByText('This estimate has expired')).not.toBeInTheDocument();
+    expect(screen.queryByText('This estimate has expired.')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Call Waves to confirm/i })).toHaveAttribute('href', 'tel:+19412975749');
     expect(screen.queryByRole('button', { name: /accept|confirm my|book/i })).not.toBeInTheDocument();
   });

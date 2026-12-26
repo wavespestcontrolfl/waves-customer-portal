@@ -442,7 +442,7 @@ module.exports = [
     states: [{ name: 'step-1' }],
     interactions: bookingInteractions,
   },
-  errorScenario({ id: 'estimate-404', route: '/estimate/:token', url: `/estimate/${hexToken(64, 61)}`, notFoundText: 'find that estimate', loadErrorText: 'load your estimate' }),
+  errorScenario({ id: 'estimate-404', route: '/estimate/:token', url: `/estimate/${hexToken(64, 61)}`, notFoundText: 'Estimate unavailable', loadErrorText: 'load your estimate' }),
   errorScenario({ id: 'report-404', route: '/report/:token', url: `/report/${hexToken(32, 62)}`, notFoundText: 'find that report', loadErrorText: 'load your report' }),
   errorScenario({ id: 'track-404', route: '/track/:token', url: `/track/${hexToken(64, 63)}`, notFoundText: 'find that visit', loadErrorText: 'load your visit' }),
   errorScenario({ id: 'reschedule-404', route: '/reschedule/:token', url: `/reschedule/${hexToken(64, 64)}`, notFoundText: 'find that appointment', loadErrorText: 'load your appointment' }),

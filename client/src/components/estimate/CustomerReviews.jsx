@@ -8,8 +8,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { estimateCard, estimateInnerBox } from './cardStyles';
-import { glassCopyActive } from '../../lib/estimate-glass-copy';
-import { fiveStarReviews, GlassReviewMarquee } from './glass/GlassEstimateExtras';
+import { glassCopyActive, GLASS_COPY } from '../../lib/estimate-glass-copy';
+import { fiveStarReviews, GlassReviewMarquee, GlassSectionCta } from './glass/GlassEstimateExtras';
 import { GbpProfilesRow } from './GoogleProfilesCard';
 import { W } from './tokens';
 
@@ -85,7 +85,7 @@ function ReviewCard({ review }) {
   );
 }
 
-export default function CustomerReviews({ commercial = false }) {
+export default function CustomerReviews({ onJoinNeighbors = null, commercial = false }) {
   const [reviews, setReviews] = useState(null);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(pageSizeForViewport);
@@ -155,12 +155,25 @@ export default function CustomerReviews({ commercial = false }) {
 
   return (
     <section {...(commercial ? { 'data-glass': 'card', 'data-testid': 'commercial-reviews' } : {})} style={estimateCard()}>
+      <div style={{
+        fontSize: 14, fontWeight: 700, color: W.textCaption,
+        textTransform: 'uppercase', letterSpacing: '0.12em', marginBottom: 8,
+      }}>
+        Reviews
+      </div>
       <h2 style={{
         fontSize: 24, fontWeight: 500, lineHeight: 1.2,
-        color: W.blueDeeper, margin: '0 0 16px',
+        color: W.blueDeeper, margin: '0 0 8px',
       }}>
-        {commercial ? 'What our customers say' : 'What neighbors say'}
+        {commercial ? 'What our customers say' : glassCopyActive() ? GLASS_COPY.reviewsTitle : 'Customer reviews'}
       </h2>
+      <p className="gc-lead" style={{ fontSize: 14, color: W.textCaption, margin: '0 0 16px', lineHeight: 1.5 }}>
+        {commercial
+          ? 'Real Google reviews from Waves customers across our service area.'
+          : glassCopyActive()
+            ? GLASS_COPY.reviewsExcerpt
+            : 'Real Google reviews from homeowners across our service area.'}
+      </p>
       {glassMarquee || (
         <div style={{
           display: 'grid', gap: 12,
@@ -171,12 +184,20 @@ export default function CustomerReviews({ commercial = false }) {
           ))}
         </div>
       )}
+      {/* CTA sits BELOW the reviews, centered (owner 2026-07-06) — read the
+          proof first, then the ask. */}
+      {glassCopyActive() && onJoinNeighbors ? (
+        <GlassSectionCta label="Join your neighbors →" onClick={onJoinNeighbors} style={{ margin: '16px 0 0', justifyContent: 'center' }} />
+      ) : null}
       {/* GBP profile tiles live INSIDE this section (owner 2026-08-08) — the
           standalone "Find us on Google" card stacked under this one read as a
           duplicate review section. Suppressed in fallback mode: the fallback
           review cards ARE the GBP profile links, so the row would repeat them. */}
       {reviews.some((r) => r.fallback) ? null : (
         <div style={{ marginTop: 20, paddingTop: 16, borderTop: `1px solid ${W.warmBorder}` }}>
+          <p style={{ fontSize: 14, color: W.textCaption, margin: '0 0 12px', lineHeight: 1.5 }}>
+            Read them yourself — four offices, every one of them 5 stars on Google:
+          </p>
           <GbpProfilesRow />
         </div>
       )}

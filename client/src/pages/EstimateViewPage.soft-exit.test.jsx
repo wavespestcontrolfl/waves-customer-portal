@@ -299,12 +299,14 @@ describe('estimate page: the "Not ready yet?" link', () => {
   const sheet = () => within(document.querySelector('[role="dialog"]'));
   const sheetTitle = () => document.querySelector('[role="dialog"]')?.getAttribute('aria-label');
 
-  it('shows once, at the end of the page, and opens the sheet', async () => {
+  it('shows twice, beside the approve area and at the page bottom, and opens the sheet', async () => {
     const { container } = await renderPage(payload({ softExit: true, softExitChange: true }));
     const links = await screen.findAllByText(LINK);
-    expect(links).toHaveLength(1);
+    expect(links).toHaveLength(2);
+    // The first one comes before the Ask Waves box; the second one after it.
     const ask = container.querySelector('#estimate-ask-section');
-    expect(links[0].compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(links[0].compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(links[1].compareDocumentPosition(ask) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     fireEvent.click(links[0]);
     expect(sheetTitle()).toBe('Not ready yet?');
   }, 20000);
@@ -326,7 +328,7 @@ describe('estimate page: the "Not ready yet?" link', () => {
 
   it('no link when the server did not offer the sheet', async () => {
     await renderPage(payload());
-    await screen.findByRole('heading', { name: 'Questions?' });
+    await screen.findByText('Questions about this estimate? Ask Waves');
     expect(screen.queryByText(LINK)).toBeNull();
   }, 20000);
 
@@ -356,14 +358,14 @@ describe('estimate page: the "Not ready yet?" link', () => {
     it('stays closed when softExit is false/absent', async () => {
       window.history.replaceState({}, '', '/estimate/not-ready-token?action=not-ready');
       await renderPage(payload());
-      await screen.findByRole('heading', { name: 'Questions?' });
+      await screen.findByText('Questions about this estimate? Ask Waves');
       expect(document.querySelector('[role="dialog"]')).toBeNull();
     }, 20000);
 
     it('stays closed on readOnlyPreview (verified staff preview)', async () => {
       window.history.replaceState({}, '', '/estimate/not-ready-token?action=not-ready');
       await renderPage(payload({ softExit: true, verifiedStaffPreview: true }));
-      await screen.findByRole('heading', { name: 'Questions?' });
+      await screen.findByText('Questions about this estimate? Ask Waves');
       expect(document.querySelector('[role="dialog"]')).toBeNull();
     }, 20000);
 

@@ -246,7 +246,7 @@ describe('estimate page: what you pay and when', () => {
     ['a payload priced for another selection', { ...PEST_PAYLOAD, selection: { frequency: 'monthly', serviceCadences: null } }],
   ])('%s: no box', async (_label, payload) => {
     const { container } = await renderPage(withPayload(pestOnly(), payload));
-    await waitFor(() => expect(container.querySelector('#estimate-ask-section')).not.toBeNull());
+    await waitFor(() => expect(container.querySelector('[data-price-follow-ups]')).not.toBeNull());
     expect(box(container)).toBeNull();
   });
 
@@ -254,7 +254,7 @@ describe('estimate page: what you pay and when', () => {
     const payload = withPayload(pestOnly(), PEST_PAYLOAD);
     payload.promoCode = { canEnter: false, applied: { code: 'NEIGHBOR', credited: false } };
     const { container } = await renderPage(payload);
-    await waitFor(() => expect(container.querySelector('#estimate-ask-section')).not.toBeNull());
+    await waitFor(() => expect(container.querySelector('[data-price-follow-ups]')).not.toBeNull());
     expect(box(container)).toBeNull();
   });
 });

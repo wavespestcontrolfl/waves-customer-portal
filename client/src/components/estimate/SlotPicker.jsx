@@ -19,6 +19,9 @@ import { estimateCard, ESTIMATE_INNER_SHADOW } from './cardStyles';
 import {
   glassCopyActive,
   glassRewriteSlotSummary,
+  glassSchedQualifier,
+  glassSchedTitle,
+  GLASS_COPY,
 } from '../../lib/estimate-glass-copy';
 import { glassScarcityInfo, glassSlotIsStale, glassSlotMeta } from '../../lib/estimate-glass-slots';
 import { GlassScarcityBadge, GlassTechChip } from './glass/GlassEstimateExtras';
@@ -351,6 +354,8 @@ export default function SlotPicker({
   // onFirstServiceBooked: which service these times book, also before the customer picks one (null = one visit does everything).
   onFirstVisitServiceChange, onFirstServiceBooked,
   onMultiHourStatus,
+  onFirstSlotDate = null,
+  cityLabel = null,
   // B18: the server parked this estimate for the office - its slot reads answer an empty review shape
   // (reviewBeforeBooking + reason 'contact_review'). The page owns the transition to its review state.
   onContactReview = null,
@@ -404,6 +409,20 @@ export default function SlotPicker({
   }, [glass]);
 
   const { activeData, activeSearchData, activePickedData, filterSearchBody, isSlotUnavailable } = excludeSlotsFromState({ data, searchData, pickedData, excludedSlotKeys, glass });
+
+  // Report the first open slot's date up to the page (hero {date} token).
+  // A loaded response with NO slots reports null so the page drops a stale
+  // date instead of keeping an earlier claim (codex P2, PR #2439); before
+  // load it stays silent so the page's neutral copy holds.
+  useEffect(() => {
+    if (!onFirstSlotDate || !activeData) return;
+    // Apply the same staleness filter the pills use — otherwise the hero
+    // promises a day whose slots render disabled. freshnessTick keeps the
+    // claim honest while the page sits open.
+    const slots = [...(activeData?.primary || []), ...(activeData?.expander || [])];
+    const firstOpen = glass ? slots.find((s) => !glassSlotIsStale(s)) : slots[0];
+    onFirstSlotDate(firstOpen?.date || null);
+  }, [activeData, onFirstSlotDate, glass, freshnessTick]);
 
   // Past-14-days look-ahead: reads the 90-day horizon once when the 14-day list
   // is a bookable answer with no slots (the dead end). See slotLookahead.js.
@@ -881,11 +900,45 @@ export default function SlotPicker({
   });
   if (stateCard !== undefined) return stateCard;
 
+  // The API lists are engine-ordered; the glass heading claims a soonest
+  // opening only from the REAL first slot (owner 2026-07-06: name the actual
+  // date + city). Stale slots are skipped or the heading promises a day the
+  // customer can't tap.
   const allSlots = listSlots(activeData);
+  const firstYmd = (glass ? allSlots.find((s) => !glassSlotIsStale(s)) : allSlots[0])?.date || null;
+  const firstDateLabel = firstYmd
+    ? new Date(`${firstYmd}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', timeZone: 'UTC' })
+    : null;
+  const glassHeading = glass
+    ? (firstDateLabel
+      ? `Lock in your spot — openings as soon as ${firstDateLabel}${cityLabel ? ` in ${cityLabel}` : ''}`
+      : glassSchedTitle(glassSchedQualifier(firstYmd)))
+    : null;
   const heading = (
-    <h2 style={{ fontSize: 24, fontWeight: 500, color: W.blueDeeper, lineHeight: 1.2, margin: '0 0 16px' }}>
-      Pick your first visit
-    </h2>
+    <>
+      <div style={{
+        fontSize: 14, fontWeight: 600, color: W.textCaption,
+        textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 8,
+      }}>
+        Schedule your visit
+      </div>
+      {/* Real h2 (semantics audit 2026-07-06) — was a styled div. */}
+      <h2 style={{
+        fontSize: 24,
+        fontWeight: 500,
+        color: W.blueDeeper,
+        letterSpacing: 0,
+        lineHeight: 1.2,
+        margin: '0 0 8px',
+      }}>
+        {glassHeading || 'Search by date or time \u2014 no calling, no hold music, no back-and-forth'}
+      </h2>
+      <div className="gc-lead" style={{ fontSize: 14, color: W.textCaption, lineHeight: 1.5, marginBottom: 16 }}>
+        {glass
+          ? GLASS_COPY.schedExcerpt
+          : 'These are the soonest open service windows we can offer. Nearby route days are marked when a tech is already close by.'}
+      </div>
+    </>
   );
 
   return (

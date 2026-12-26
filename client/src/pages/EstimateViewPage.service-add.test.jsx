@@ -18,7 +18,7 @@ describe('EstimateAddServiceRequestCard', () => {
     const onRequest = vi.fn();
     render(<EstimateAddServiceRequestCard offer={offer} requestState={{ status: 'idle' }} onRequest={onRequest} />);
     expect(screen.getByText(offer.body)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Get a price with mosquito' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Mosquito' }));
     expect(onRequest).toHaveBeenCalledTimes(1);
   });
 
@@ -32,7 +32,7 @@ describe('EstimateAddServiceRequestCard', () => {
       priced={{ phase: 'idle', quote: null, onPreview, onConfirm: vi.fn(), onCancel: vi.fn() }}
     />);
     expect(screen.queryByText(offer.body)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'See the price with mosquito' }));
+    fireEvent.click(screen.getByRole('button', { name: 'See my price with Mosquito' }));
     expect(onPreview).toHaveBeenCalledTimes(1);
     expect(onRequest).not.toHaveBeenCalled();
   });

@@ -74,7 +74,7 @@ describe('EstimateViewPage Text Us below Accept', () => {
     expect(fallbackHref).not.toContain(secretToken);
   });
 
-  it('mounts the real EstimateViewPage for an actionable estimate and texts from the Questions card with the estimate slug, never the token', async () => {
+  it('mounts the real EstimateViewPage for an actionable estimate without TDZ error and renders Text Us with the estimate slug', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url) => {
       if (String(url).includes('/slots')) {
         return { ok: true, status: 200, json: async () => ({ slots: [] }) };
@@ -83,7 +83,8 @@ describe('EstimateViewPage Text Us below Accept', () => {
     }));
 
     render(<EstimateViewPage />);
-    const link = await screen.findByRole('link', { name: 'text us' });
+    const link = await screen.findByTestId('estimate-text-us-link');
+    expect(link).toHaveTextContent('Text Us');
     expect(link).toHaveAttribute(
       'href',
       'sms:+19412972606?&body=Hi%20Waves%2C%20I%20have%20a%20question%20about%20estimate%20EST-2026-0042.',

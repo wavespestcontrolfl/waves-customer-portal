@@ -42,15 +42,14 @@ export default function AskForm({ token, askToken, askVoice, preview, asking, qu
       </div>
       <button
         type="submit"
-        data-glass="chip"
         disabled={preview || empty}
         style={{
           minHeight: 48,
-          border: `1px solid ${COLORS.glassNavy}`,
+          border: 0,
           borderRadius: 10,
           padding: '0 20px',
-          background: COLORS.white,
-          color: COLORS.glassNavy,
+          background: COLORS.glassNavy,
+          color: COLORS.white,
           fontSize: 16,
           fontWeight: 700,
           cursor: empty ? 'not-allowed' : 'pointer',

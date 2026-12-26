@@ -2,6 +2,7 @@
 
 **No clutter (owner 2026-12-26).** This covers the signed-in portal, the sign-in page, customer emails and every customer document (estimate, pay, receipt, contract, report, letters, booking).
 
+- The estimate page keeps its fuller look (owner 2026-12-26, `decisions/2026-12-26-estimate-old-look-back.md`). Do not trim it under this rule.
 - Say each thing once. A heading, a chip and a sentence that say the same thing become one heading.
 - Show no row of zeros and no count the customer does not act on. Keep a zero that answers their question, such as $0.00 owed.
 - Put no dot, tag or box around plain words. Say the status in words.

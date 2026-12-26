@@ -91,9 +91,13 @@ afterEach(() => {
 describe('estimate page: mosquito misting system plan', () => {
   it('leads with the misting hero and the plan name, never the barrier mosquito copy', async () => {
     await renderPage(payload());
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Dana, your misting system estimate is ready');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Hello Dana, your misting system estimate is ready!');
+    expect(text()).toContain('Your misting system plan');
+    expect(text()).toContain('We install your misting system, then service it every month.');
     expect(screen.getByRole('heading', { level: 2, name: 'Mosquito Misting Service Plan' })).toBeInTheDocument();
-    expect(text()).not.toContain('Mosquito control');
+    expect(text()).not.toContain('Mosquito Defense by Waves');
+    expect(text()).not.toContain('mosquito-free backyard');
+    expect(text()).not.toContain('Priced from your actual lot');
   });
 
   it('has exactly one monthly cadence at $59 per application: no ladder buttons, nothing recommended, no WaveGuard tier', async () => {
@@ -127,8 +131,10 @@ describe('estimate page: mosquito misting system plan', () => {
     expect(text()).not.toContain('fog-and-go');
   });
 
-  it('prices from the system layout: System, Nozzles and Risers', async () => {
+  it('shows the Waves AI card as the system layout: System, Nozzles and Risers tiles', async () => {
     await renderPage(payload());
+    expect(text()).toContain('Priced from your system layout');
+    expect(text()).toContain('Your price is set by your system size and your nozzle and riser count.');
     expect(text()).toContain('Standard, 55-gallon');
     expect(text()).toContain('Nozzles');
     expect(text()).toContain('Risers');
@@ -157,8 +163,8 @@ describe('estimate page: barrier mosquito program is unchanged', () => {
       },
     });
     await renderPage(barrier);
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Dana, your mosquito control plan is ready');
-    expect(screen.getByRole('heading', { level: 2, name: 'Mosquito control' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Hello Dana, your mosquito-free backyard plan is ready!');
+    expect(text()).toContain('Mosquito Defense by Waves — evenings outside, mosquito-free');
     expect(document.querySelector('[data-testid="misting-refill-line"]')).toBeNull();
     expect(text()).not.toContain('Mosquito Misting Service Plan');
   });
