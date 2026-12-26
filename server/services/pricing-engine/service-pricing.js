@@ -1055,6 +1055,8 @@ function resolvePestFootprint(property = {}, options = {}) {
     if (parsed !== null) {
       return {
         footprint: parsed,
+        // A condo's living area is not a building the technician walks around, nor is a home's over an assumed single floor.
+        groundSqFt: /condo/i.test(property.propertyType) || ((property.storiesAssumed || property.storiesSource === 'default') && parsed === Number(property.homeSqFt)) ? null : parsed,
         source,
         wasDefaulted: false,
         requiresManualReview: false,
@@ -1607,8 +1609,11 @@ function normalizeMosquitoAddOnCount(value, key) {
 // pricer — fully allocated (on-site + drive time + real house chemicals + callback reserve).
 // Adds 7.8% callback reserve
 // and indoor time/chemical cost when indoor service is selected (owner 2026-12-02 "all rec").
-function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0, indoor = false } = {}) {
-  const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
+// `perimeterFt`, else `groundSqFt` (the home's ground floor) sets the minutes outside; without either (a condo) they are the flat ones.
+const measuredHomeFeet = (property) => (property.perimeterSource === 'property_perimeter' && !property.unitScoped && !/condo/i.test(property.propertyType || '')
+  ? property.perimeter : undefined);
+function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0, indoor = false, groundSqFt, perimeterFt } = {}) {
+  const { SERVICE_TIME_STANDARDS, recurringPestMinutes } = require('../scheduling/service-time-standards');
   // Real house chemical costs, the two-tank amounts service_product_usage holds since 2026-12-24 for a home 240 ft around:
   // Taurus SC 0.292 fl oz on quarterly visits only (4x/yr label cap); every visit takes Crosscheck 1.25 fl oz, Surfactant
   // 0.125 fl oz, Antapex 1 g and the sign kit. $2.26 quarterly, $1.94 otherwise.
@@ -1620,9 +1625,8 @@ function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visit
       ? 10
       : roundMoney(chemCost.bifenthrin + taurusPerVisit + chemCost.surfactant + chemCost.antapex + chemCost.signKit);
   const materialPerVisit = roundMoney(baseMaterial + (indoor ? 4.00 : 0));
-  const onSiteMin = (frequency === 'monthly'
-    ? SERVICE_TIME_STANDARDS.monthlyPest.workMinutes
-    : SERVICE_TIME_STANDARDS.quarterlyPest.workMinutes) + (indoor ? 12 : 0);
+  const kind = { monthly: 'monthlyPest', bimonthly: 'biMonthlyPest' }[frequency] || 'quarterlyPest';
+  const onSiteMin = (recurringPestMinutes(kind, { groundSqFt, perimeterFt }) ?? SERVICE_TIME_STANDARDS[kind].workMinutes) + (indoor ? 12 : 0);
   const onSiteLaborCost = GLOBAL.LABOR_RATE * onSiteMin / 60;
   const driveLaborCost = GLOBAL.LABOR_RATE * reportingDriveMinutes() / 60;
   const directServiceCost = onSiteLaborCost + materialPerVisit; // no drive
@@ -1739,7 +1743,7 @@ function pricePestControl(property, options = {}) {
   const {
     materialPerVisit, onSiteLaborCost, driveLaborCost, directServiceCost,
     callbackReservePerVisit, fullyAllocatedCost, annualCost, margin,
-  } = pestVisitCostModel({ roachType, frequency, visitsPerYear, annual, indoor: Boolean(normalizedFeatures.indoor) });
+  } = pestVisitCostModel({ roachType, frequency, visitsPerYear, annual, indoor: Boolean(normalizedFeatures.indoor), groundSqFt: footprintResolution.groundSqFt, perimeterFt: measuredHomeFeet(property) });
 
   // ── Tier array: quarterly / bimonthly / monthly pre-priced ──
   // Consumed by property-lookup-v2 /calculate-estimate and future tier UIs.
@@ -2299,19 +2303,18 @@ function lawnCostFloorTuning(visits, property, options) {
   };
 }
 
-// The cost behind the REPORTED lawn margin: the owner's visit minutes and the default callback reserve, never a price input.
+// The cost behind the REPORTED lawn margin: the owner's visit minutes for this lawn and the default callback reserve, never a price input.
 // A saved cost-plus quote (options.costPlusBasis) keeps reporting the cost it was priced on.
-function lawnReportedCost(tune, floorCosts, { visits, materialCostPerVisit, costPlus }) {
+function lawnReportedCost(tune, floorCosts, { lawnSqFt, visits, materialCostPerVisit, costPlus }) {
   if (costPlus) return floorCosts;
-  const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
   const reported = computeLawnReportedCost({
+    lawnSqFt,
     visits,
     materialCostPerVisit,
     laborRate: tune.laborRate,
     callbackReservePerVisit: tune.callbackReserveDefault,
     equipmentReservePerVisit: tune.equipmentReserve,
     adminAnnual: tune.annualAdmin,
-    onSiteMinutes: SERVICE_TIME_STANDARDS.recurringLawn.workMinutes,
     driveMinutes: reportingDriveMinutes(),
   });
   return Object.fromEntries(Object.entries(reported).map(([key, value]) => [key, roundMoney(value)]));
@@ -2365,7 +2368,7 @@ function calcLawnAnnualCostFloorDetails(lawnSqFt, track, visits, property = {}, 
   };
   return {
     ...floorCosts,
-    reportedCost: lawnReportedCost(tune, floorCosts, { visits, materialCostPerVisit, costPlus: Boolean(options.costPlusBasis) }),
+    reportedCost: lawnReportedCost(tune, floorCosts, { lawnSqFt, visits, materialCostPerVisit, costPlus: Boolean(options.costPlusBasis) }),
     minimumCollectedAnnualPrice: floor.minimumCollectedAnnualPrice,
     laborMinutesPerVisit: roundMoney(floor.laborMinutesPerVisit),
     routeDriveMinutes: tune.routeDriveMinutes,
@@ -5213,6 +5216,24 @@ const MOSQUITO_LOT_ABOVE_2_ACRES_TEXT = 'Lot above 2 acres: set the mosquito pri
 const MOSQUITO_RECORD_LOT_CAP_SQFT = 200000;
 const MOSQUITO_LOT_AT_RECORD_CAP_TEXT = 'Lot is 4.59 acres or more (property records stop there): enter the real lot size to price mosquito, or set the price by hand';
 
+// Each program's price per visit is its base times the yard factor. Quotes made before the 2026-12-25 prices keep the treatable-area
+// curve; a caller that names no rule (public ranges) follows the live gate.
+const legacyMosquitoPlanRule = (options) => options.legacyMosquitoPlanPrices ?? !require('../../config/feature-gates').mosquitoPlanPricesLive();
+function mosquitoPlanBasis({ options, lotSqFtUsed, pricingSqFt, pressure, pressureBeforeCap, yardPressure }) {
+  if (legacyMosquitoPlanRule(options)) return { base: (idx) => mosquitoBoundedBasePrice(idx, pricingSqFt), factor: pressure, beforeCap: pressureBeforeCap, round: Math.round };
+  const { planTablePrice } = require('./mosquito-plan-prices');
+  // Lot size is already in the table, so the factor is trees, layout, pool and water alone. $190 x 1.15 is $218.50, so $219: the
+  // sum of the shares is a hair off 1.15 in binary, which must not decide the dollar.
+  const round = (price) => Math.round(Number(price.toFixed(6)));
+  return { base: (idx) => planTablePrice(MOSQUITO.programs[idx], lotSqFtUsed), factor: Math.min(yardPressure, MOSQUITO.pressureCap), beforeCap: yardPressure, round };
+}
+
+// At any lot size, a visit on the new plan prices never costs more than one one-time visit to the same home. List price against list
+// price: each then takes its own discounts (a plan the WaveGuard tier, a one-time visit the member's), as before these prices.
+function mosquitoVisitLimit(property, options) {
+  return legacyMosquitoPlanRule(options) ? Infinity : priceOneTimeMosquito(property).price;
+}
+
 function applyMosquitoWaterAndIrrigationPressure(basePressure, property, f, modifiers, isLegacy) {
   if (!isLegacy) {
     // Owner ruling 2026-12-01 ("mosquito flat 10"): flat +10% when water touches
@@ -5322,7 +5343,6 @@ function priceMosquito(property, options = {}) {
   if (tierIndex < 0) throw new Error(`Unknown mosquito program: ${tier}`);
   const tierWasForced = !!normalizedRequestedTier && selectedProgram !== recommendedProgram;
   if (tierWasForced) recommendationReasons.push('forced_by_request');
-  const basePrice = mosquitoBoundedBasePrice(tierIndex, pricingSqFt);
 
   // The lot the pricer used: the gross parcel or the treatable area, whichever is larger (an explicit treatable area can stand
   // without a parcel). An unmeasured lot (lotSizeMeasured:false) is not a size: the unverified-area hold below speaks for it.
@@ -5341,7 +5361,8 @@ function priceMosquito(property, options = {}) {
   // footprint, features and pressure inputs; options.twoAcreProperty carries the profile re-derived at 2 acres, else the lot is capped
   // here), then the seasonal visit plus $85 for each added acre, and the other program at its existing ratio to seasonal at 2 acres.
   const seasonalIndex = MOSQUITO.programs.indexOf('seasonal9');
-  let resolveTierPerVisit = (idx) => Math.round(mosquitoBoundedBasePrice(idx, pricingSqFt) * pressure);
+  const basis = mosquitoPlanBasis({ options, lotSqFtUsed, pricingSqFt, pressure, pressureBeforeCap, yardPressure: waterRes.pressure });
+  let listedPerVisit = (idx) => basis.round(basis.base(idx) * basis.factor);
   if (addedAcres > 0 && seasonalIndex >= 0) {
     const cappedProperty = options.twoAcreProperty && typeof options.twoAcreProperty === 'object'
       ? options.twoAcreProperty
@@ -5352,15 +5373,15 @@ function priceMosquito(property, options = {}) {
       };
     const atTwoAcres = priceMosquito(cappedProperty, { ...options, twoAcreProperty: undefined, legacySpecialty1126: true });
     const twoAcrePv = Object.fromEntries(atTwoAcres.tiers.map((t) => [t.tier, t.perVisit]));
-    const seasonalName = MOSQUITO.programs[seasonalIndex];
-    const seasonalAbove = twoAcrePv[seasonalName] + MOSQUITO_ADDED_ACRE_PER_VISIT * addedAcres;
-    resolveTierPerVisit = (programIndex) => {
+    const seasonalAbove = twoAcrePv.seasonal9 + MOSQUITO_ADDED_ACRE_PER_VISIT * addedAcres;
+    listedPerVisit = (programIndex) => {
       const name = MOSQUITO.programs[programIndex];
-      if (programIndex === seasonalIndex || !(twoAcrePv[seasonalName] > 0)) return Math.round(seasonalAbove);
-      return Math.round(seasonalAbove * (twoAcrePv[name] / twoAcrePv[seasonalName]));
+      if (programIndex === seasonalIndex || !(twoAcrePv.seasonal9 > 0)) return Math.round(seasonalAbove);
+      return Math.round(seasonalAbove * (twoAcrePv[name] / twoAcrePv.seasonal9));
     };
   }
 
+  const resolveTierPerVisit = (idx) => Math.min(listedPerVisit(idx), mosquitoVisitLimit(property, options));
   const perVisit = resolveTierPerVisit(tierIndex);
   const visits = MOSQUITO.tierVisits[selectedProgram];
   const stationMeta = normalizeMosquitoAddOnCount(stationCount, 'station');
@@ -5416,7 +5437,7 @@ function priceMosquito(property, options = {}) {
     // a parcel from a guess (same contract as priceCommercialMosquito and
     // priceOneTimeMosquito; owner ruling 2026-09-03).
     options.lotSizeMeasured === false ? 'mosquito_treatable_area_unverified' : null,
-    pressureBeforeCap > MOSQUITO.pressureCap ? 'pressure_cap_reached' : null,
+    basis.beforeCap > MOSQUITO.pressureCap ? 'pressure_cap_reached' : null,
     stationQty >= 6 ? 'high_station_count' : null,
     dunkQty >= 10 ? 'high_dunk_count' : null,
     lotCategory === 'ACRE' ? 'acre_or_larger_property' : null,
@@ -5457,8 +5478,8 @@ function priceMosquito(property, options = {}) {
     ...(addedAcres > 0 ? { mosquitoAddedAcres: Math.round(addedAcres * 1000) / 1000, mosquitoAddedAcreAdder: MOSQUITO_ADDED_ACRE_PER_VISIT } : {}),
     // The lot is the record cap, so the real lot may be larger: staff read MOSQUITO_LOT_AT_RECORD_CAP_TEXT beside the hold.
     ...(lotAtRecordCap ? { mosquitoLotAtRecordCap: true } : {}),
-    basePrice, pressureMultiplier: pressure,
-    pressureBeforeCap,
+    basePrice: basis.base(tierIndex), pressureMultiplier: basis.factor,
+    pressureBeforeCap: basis.beforeCap,
     perVisit, visits, annual, monthly,
     tiers,
     addOns: {
@@ -6426,10 +6447,10 @@ function priceRodentBait(property, options = {}) {
   const annual = Math.round(perVisit * visitsPerYear * 100) / 100;
   const monthly = Math.round(annual / 12 * 100) / 100;
 
-  // Cost estimate scales with the station allowance: ~5 min on-site + $1.50
-  // bait material per station per visit, $7.50/station/yr hardware
-  // amortization. Report-only — nothing moves the price.
-  const onSiteMin = stations * 5;
+  // Cost estimate scales with the station allowance: the owner's minutes for a
+  // check on its own stop + $1.50 bait material per station per visit,
+  // $7.50/station/yr hardware amortization. Report-only — nothing moves the price.
+  const onSiteMin = require('../scheduling/service-time-standards').rodentBaitMinutes({ baitStations: stations });
   const materialPerVisit = Math.round(stations * 1.5 * 100) / 100;
   const stationAmortAnnual = Math.round(stations * 7.5 * 100) / 100;
   const laborPerVisitCost = laborCost(onSiteMin);

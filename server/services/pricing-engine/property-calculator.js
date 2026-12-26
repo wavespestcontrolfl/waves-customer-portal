@@ -752,7 +752,8 @@ function calculatePropertyProfile(input) {
     complexityScore: calculateComplexityScore(features),
     homeSqFt: input.homeSqFt,
     lotSqFt: input.lotSqFt,
-    stories: input.stories || 1,
+    // storiesAssumed: no one counted the floors, so `footprint` is the whole living area, too big for the walk around the home.
+    stories: input.stories || 1, storiesAssumed: !(Number(input.stories) > 0),
     storiesSource: input.storiesSource || null,
     propertyType: input.propertyType || 'single_family',
     features,

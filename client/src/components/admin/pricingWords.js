@@ -8,7 +8,7 @@ const TITLES = {
   lawn_pricing_v2: "Lawn price rules",
   ts_material_rates: "Material cost, a year", ts_monthly_floors: "Lowest monthly price", ts_access_time: "Extra time for access", ts_frequencies: "Visits a year",
   palm_pricing: "Palm injections",
-  mosquito_base_prices: "Price per visit", mosquito_lot_sizes: "Lot sizes", mosquito_visits: "Visits a year", mosquito_pressure: "Harder yards, added", mosquito_misting_pricing: "Misting systems",
+  mosquito_base_prices: "Price per visit, old price list", mosquito_lot_sizes: "Lot sizes, old price list", mosquito_visits: "Visits a year", mosquito_pressure: "Harder yards, added", mosquito_misting_pricing: "Misting systems",
   termite_install: "Installation cost", termite_monitoring: "Station checks", termite_annual_plan: "Yearly plan", termite_perimeter: "Harder homes", termite_bond: "Bond, per quarter", termite_rental: "Station rental",
   rodent_bait_brackets: "Bait stations, per visit", rodent_setup_fee: "Bait setup fee", rodent_inspection: "Inspection", rodent_sanitation: "Cleanup", rodent_bundles: "Bundles",
   rodent_guarantee: "Yearly guarantee", rodent_waveguard: "WaveGuard rules", rodent_dead_animal_removal: "Dead rodent removal", rodent_trapping: "Trapping",

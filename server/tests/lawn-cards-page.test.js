@@ -31,8 +31,8 @@ const pageOf = (input) => buildPublicLawnReport(row(input)).cards;
 const plan = (body, input) => planDraft({ type: 'lawn', row: row(input), body, buildPreview: buildPublicLawnReport });
 
 test('first-visit lines are the code’s own words, and an unknown id prints nothing', () => {
-  expect(visitLine(['check_roots', 'check_moisture', 'check_insects'])).toBe('We check whether the sod has rooted, how damp the soil is, and whether insects are at the soil line.');
-  expect(visitLine(['check_blades', 'treat_disease'])).toBe('We check fresh blades up close. We treat for disease only if we find it.');
+  expect(visitLine(['check_roots', 'check_moisture', 'check_insects'])).toBe('We check whether the sod has rooted, how damp the soil is, and whether insects are feeding at the base of the grass.');
+  expect(visitLine(['check_blades', 'treat_disease'])).toBe('We check the blades up close for disease and torn tips. We treat for disease only if we find it.');
   expect(visitLine(['free_resod', 'toString'])).toBeNull();
 });
 
@@ -60,16 +60,17 @@ test('a stored action the sod holds stop is not printed, whatever the report say
   const findings = [{ ...FINDINGS[1], action_ids: ['check_roots', 'treat_weeds', 'feed'] }];
   const visit = (laidOn) => pageOf({ sod: { ...SOD, laid_on: laidOn }, cards: { findings } }).findings[0].visit;
   expect(visit('2026-12-14')).toBe('We check whether the sod has rooted.');
-  expect(pageOf({ sod: null, cards: { findings } }).findings[0].visit).toContain('We spot treat the weeds.');
+  expect(pageOf({ sod: null, cards: { findings } }).findings[0].visit).toContain('We spot treat the weeds once we know what they are.');
 });
 
 test('a grass our program does not treat gets no weed date, and only what this lawn was offered is promised', () => {
   const findings = [{ ...FINDINGS[1], action_ids: ['check_blades', 'treat_weeds', 'treat_disease', 'feed'] }];
   const page = pageOf({ cards: { grass: 'bahia', findings, allowed_action_ids: ['check_blades', 'check_roots'] } });
   expect(pageOf({ cards: { findings, allowed_action_ids: undefined } }).findings[0].visit).toBeNull();
-  expect(page.sod.steps.map(({ what }) => what)).toEqual(['First visit']);
-  expect(page.findings[0].visit).toBe('We check fresh blades up close.');
-  expect(pageOf({ cards: { grass: null } }).sod.steps).toHaveLength(1);
+  expect(page.sod).toBeNull();
+  expect(page.findings[0].visit).toBe('We check the blades up close for disease and torn tips.');
+  expect(pageOf({ cards: { grass: null } }).sod).toBeNull();
+  expect(pageOf({ cards: { grass: null }, sod: { ...SOD, laid_on: '2026-12-14' } }).sod.steps).toHaveLength(1);
 });
 
 test('stored cards of the wrong shape never read as a healthy lawn or break the page', () => {

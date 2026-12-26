@@ -120,10 +120,13 @@ describe('pricing audit — lawn care golden + boundary cases', () => {
     }
   });
 
-  test('Lawn V13 cost basis: reference lawn clears the 35% floor at list price, landscaping and route density leave the reported margin alone, and dearer Zoysia flags below-floor', () => {
+  test('Lawn V13 cost basis: at the 2026-12-25 visit times the 4,500 sq ft reference lawn reports under 35% on 9 visits and over it on 12, landscaping and route density leave it alone, and Zoysia costs more', () => {
     const ref = line(generateEstimate({ ...BASE, services: { lawn: { track: 'st_augustine', tier: 'enhanced' } } }), 'lawn_care');
-    expect(ref.marginFloorOk).toBe(true);
-    expect(ref.margin).toBeGreaterThanOrEqual(constants.GLOBAL.MARGIN_FLOOR);
+    expect(ref.margin).toBe(0.325);
+    expect(ref.marginFloorOk).toBe(false);
+    const twelve = line(generateEstimate({ ...BASE, services: { lawn: { track: 'st_augustine', tier: 'premium' } } }), 'lawn_care');
+    expect(twelve.margin).toBe(0.368);
+    expect(twelve.marginFloorOk).toBe(true);
 
     const complexSparse = line(generateEstimate({
       ...BASE,
@@ -134,7 +137,7 @@ describe('pricing audit — lawn care golden + boundary cases', () => {
 
     const zoysia = line(generateEstimate({ ...BASE, measuredTurfSf: 4500, services: { lawn: { track: 'zoysia', tier: 'enhanced' } } }), 'lawn_care');
     expect(zoysia.marginFloorOk).toBe(false);
-    expect(zoysia.margin).toBeLessThan(constants.GLOBAL.MARGIN_FLOOR);
+    expect(zoysia.margin).toBeLessThan(ref.margin);
   });
 });
 
@@ -356,13 +359,13 @@ describe('pricing audit — margin vs markup and unit economics', () => {
     expect(e.targetPriceAnnualAt35).toBe(Math.round((180 / 0.65) * 100) / 100);
   });
 
-  test('pest cost model: a 2,000 sf quarterly plan reports the engine margin at 25 on-site + 12 reporting drive minutes; a 44-minute RECORDED span (includes drive, MON-004) fed with no extra drive lands beside it, and re-adding drive is the double count', () => {
+  test('pest cost model: a 2,000 sf quarterly plan reports the engine margin at 28 on-site + 12 reporting drive minutes; a 44-minute RECORDED span (includes drive, MON-004) fed with no extra drive lands beside it, and re-adding drive is the double count', () => {
     const li = line(generateEstimate({ ...BASE, services: { pest: { frequency: 'quarterly' } } }), 'pest_control');
     // Engine pestVisitCostModel includes the 7.8% callback reserve on top of direct + drive.
     const modeled = audit.unitEconomics({
       revenuePerVisit: li.perApp,
       visits: 4,
-      onSiteMinutes: 25,
+      onSiteMinutes: 28,
       materialPerVisit: li.costs.materialPerVisit + (li.costs.callbackReservePerVisit || 0),
     });
     // Recorded spans are not on-site time (check-out often happens while
@@ -373,7 +376,7 @@ describe('pricing audit — margin vs markup and unit economics', () => {
     const recordedSpan = audit.unitEconomics({ revenuePerVisit: li.perApp, visits: 4, onSiteMinutes: span, driveMinutes: 0, materialPerVisit: li.costs.materialPerVisit });
     const doubleCounted = audit.unitEconomics({ revenuePerVisit: li.perApp, visits: 4, onSiteMinutes: span, materialPerVisit: li.costs.materialPerVisit });
     expect(Math.abs(modeled.grossMargin - li.margin)).toBeLessThan(0.01);
-    // 44 recorded minutes vs the engine's 25 + 12: within ~4 points.
+    // 44 recorded minutes vs the engine's 28 + 12: within ~4 points.
     expect(Math.abs(recordedSpan.grossMargin - modeled.grossMargin)).toBeLessThan(0.05);
     // Re-adding the 20-minute drive on top of a span that contains it
     // understates the margin by ~10 points — the trap the relabel closes.

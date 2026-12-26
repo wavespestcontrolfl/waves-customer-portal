@@ -168,7 +168,7 @@ postgres('ops buyer metrics (live Postgres)', () => {
       const { ownerReliance } = await svc.buildOpsBuyerMetrics({ db: trx, now: NOW });
       const hours = ownerReliance.ownerFieldHoursPerWeek;
       expect(hours.sources).toEqual({ last4Weeks: 'stops_standard', last12Weeks: 'time_clock' });
-      expect(hours.last4Weeks).toBe(0.2); // one pest stop: 25 + 20 = 45 minutes / 60 / 4 = 0.19
+      expect(hours.last4Weeks).toBe(0.2); // one pest stop: 30 + 20 = 50 minutes / 60 / 4 = 0.21
       expect(hours.last12Weeks).toBe(0.8); // 600 minutes / 60 / 12 = 0.83: the 12-week window has the shift
     });
 
@@ -178,10 +178,10 @@ postgres('ops buyer metrics (live Postgres)', () => {
       expect(errors).toEqual({});
       const hours = ownerReliance.ownerFieldHoursPerWeek;
       expect(hours.sources).toEqual({ last4Weeks: 'stops_standard', last12Weeks: 'stops_standard' });
-      // 4 owner stops: pest 25 + pest 25 + lawn 20 + pest 25 = 95, plus 4 x 20 drive = 175 minutes
-      expect(hours.stopsStandard.last4Weeks).toBe(0.7); // 175 / 60 / 4
-      expect(hours.stopsStandard.last12Weeks).toBe(0.2); // 175 / 60 / 12
-      expect(hours.last4Weeks).toBe(0.7);
+      // 4 owner stops: pest 30 + pest 30 + lawn 25 + pest 30 = 115, plus 4 x 20 drive = 195 minutes
+      expect(hours.stopsStandard.last4Weeks).toBe(0.8); // 195 / 60 / 4
+      expect(hours.stopsStandard.last12Weeks).toBe(0.3); // 195 / 60 / 12
+      expect(hours.last4Weeks).toBe(0.8);
     });
 
     it('the estimate sums every service of a grouped owner visit and adds the drive once per stop', async () => {
@@ -190,7 +190,7 @@ postgres('ops buyer metrics (live Postgres)', () => {
       await record('2037-11-10', { technician_id: owner, revenue: 40, service_type: 'Lawn Care Visit' }, { visit_id: visitId });
       await record('2037-11-11', { technician_id: owner, revenue: 90 });
       const { ownerReliance } = await svc.buildOpsBuyerMetrics({ db: trx, now: NOW });
-      // Grouped stop: pest 25 + lawn 20 + one drive 20 = 65. Plain stop: pest 25 + drive 20 = 45. Total 110 minutes.
+      // Grouped stop: pest 30 + lawn 25 + one drive 20 = 75. Plain stop: pest 30 + drive 20 = 50. Total 125 minutes.
       expect(ownerReliance.ownerFieldHoursPerWeek.stopsStandard).toEqual({ last4Weeks: 0.5, last12Weeks: 0.2 });
     });
 
@@ -200,8 +200,8 @@ postgres('ops buyer metrics (live Postgres)', () => {
       const { ownerReliance } = await svc.buildOpsBuyerMetrics({ db: trx, now: NOW });
       const hours = ownerReliance.ownerFieldHoursPerWeek;
       expect(hours.driveMinutesPerStop).toBe(30);
-      // 4 owner stops: 95 on-site + 4 x 30 drive = 215 minutes
-      expect(hours.stopsStandard).toEqual({ last4Weeks: 0.9, last12Weeks: 0.3 });
+      // 4 owner stops: 115 on-site + 4 x 30 drive = 235 minutes
+      expect(hours.stopsStandard).toEqual({ last4Weeks: 1, last12Weeks: 0.3 });
       expect(hours.basis).toContain('30 minutes now');
     });
 
