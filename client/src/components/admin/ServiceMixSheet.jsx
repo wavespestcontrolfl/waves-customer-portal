@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import useVisitRate from "./useVisitRate";
 import { UiSurface } from "../ui";
 import { visitProductRates } from "../../lib/visit-product-rates";
 import { Instructions, RateSlider } from "./MixParts";
@@ -27,7 +28,11 @@ function Mix({ mix, protocol, gallons }) {
   const rows = mix.map(({ product }) => ({ product, rate: visitProductRates(protocol, product, gallons)[0] }));
   const slides = rows.filter(({ rate }) => rate.steps);
   // A product with a house rate sets where the slider starts; a plain range starts low.
-  const [step, setStep] = useState(() => Math.max(0, ...slides.map(({ rate }) => rate.steps.findIndex(({ house }) => house))));
+  const [step, setStep] = useVisitRate({
+    leadId: slides[0]?.product.id, steps: slides[0]?.rate.steps, shown: true,
+    start: Math.max(0, ...slides.map(({ rate }) => rate.steps.findIndex(({ house }) => house))),
+    ratesAt: (at) => Object.fromEntries(slides.map(({ product, rate }) => [product.id, rate.steps[at].each])),
+  });
   const covers = coversLine(mix, gallons);
   return (
     <>

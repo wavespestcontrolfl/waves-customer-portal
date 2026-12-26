@@ -102,6 +102,7 @@
 // is handed to the parent once through `onFullForm`; the sheet shows a Full
 // form button only when the server refused a saved attempt's retry there
 // (HandoffHeldView).
+import { atVisitRate } from '../../lib/visit-rates';
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import AdminLink from '../admin/AdminLink';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -860,7 +861,9 @@ const guideRowFields = (planned, guided, added = false) => ({
   ...(added && planned ? { protocolNote: protocolNoteOf(planned) } : {}),
 });
 
-function productRow(product, { planned = null, added = false, weedGroup = false, guided, spotRules = false }) {
+function productRow(product, { planned: plan = null, added = false, weedGroup = false, guided, spotRules = false, visitId = null }) {
+  // At the rate this visit's mix sheet was slid to.
+  const planned = atVisitRate(plan, visitId, product.id);
   const rawMethod = startMethodFor(product, planned?.applicationMethod || defaultApplicationMethodForLine(product, 'lawn'));
   // Held the way the server reads it, so the requirements table finds it.
   const method = normalizeApplicationMethod(rawMethod) || rawMethod;
@@ -1143,7 +1146,7 @@ function rowsForPlanned(items, ctx, catalog) {
   return items.map((item) => ({
     ...productRow(
       byId.get(String(item.productId).toLowerCase()) || { id: item.productId, name: item.name || 'Planned product' },
-      { planned: item, spotRules: !!ctx.spotRules },
+      { planned: item, spotRules: !!ctx.spotRules, visitId: ctx.visit?.id },
     ),
     sodSwap: item.sodSwap || null,
   }));
@@ -1160,6 +1163,7 @@ function withVoiceAmountFlags(row, patch) {
 function useProductRows(ctx, catalog, initialDraft = null) {
   const initialProductEdits = initialDraft?.productEdits || null;
   const spotRules = !!ctx.spotRules;
+  const visitId = ctx.visit?.id;
   // The products the technician added, removed or changed himself this session (a later re-read of the holds leaves his choice alone).
   const touched = useRef(new Set());
   const baselineIds = useRef([]);
@@ -1169,7 +1173,7 @@ function useProductRows(ctx, catalog, initialDraft = null) {
     return applyLawnProductDraft(base, initialProductEdits, {
       catalog,
       // A weed mix row needs its plan item again: the program rate and the water it goes down in work out the ounces.
-      buildAddedRow: (product, saved) => ({ ...productRow(product, { added: true, planned: (saved.weedGroup && ctx.addOns?.find((item) => sameId(item.productId, product.id))) || null, weedGroup: saved.weedGroup, guided: saved.guided, spotRules }), troubleSource: saved.troubleSource || null }),
+      buildAddedRow: (product, saved) => ({ ...productRow(product, { added: true, planned: (saved.weedGroup && ctx.addOns?.find((item) => sameId(item.productId, product.id))) || null, weedGroup: saved.weedGroup, guided: saved.guided, spotRules, visitId }), troubleSource: saved.troubleSource || null }),
       touchedSet: touched.current,
     });
   });
@@ -1201,9 +1205,9 @@ function useProductRows(ctx, catalog, initialDraft = null) {
     touched.current.add(String(product.id).toLowerCase());
     // GATE_LAWN_TROUBLE_AREAS: how the row was opened (a guide card or a tech tap) and the place the opening tap named.
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : joinMix(prev, {
-      ...productRow(product, { added: true, planned, weedGroup, guided, spotRules }), troubleSource: source, ...(place ? { pickedPlaces: [place] } : {}),
+      ...productRow(product, { added: true, planned, weedGroup, guided, spotRules, visitId }), troubleSource: source, ...(place ? { pickedPlaces: [place] } : {}),
     })));
-  }, [spotRules]);
+  }, [spotRules, visitId]);
   const removeRow = useCallback((productId) => {
     touched.current.add(String(productId).toLowerCase());
     setRows((prev) => prev.filter((row) => row.productId !== productId));

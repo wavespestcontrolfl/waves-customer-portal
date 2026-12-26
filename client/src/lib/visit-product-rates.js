@@ -36,7 +36,7 @@ function rateSteps({ epa, perGallon: { amount, amountMax, unit }, smallSprayer }
   const tsp = smallSprayer && gallons <= 4;
   const [low, high] = tsp ? [smallSprayer.tsp, smallSprayer.tspMax] : [amount, amountMax];
   const each = LABEL_GALLON_STEPS[epa] || (amountMax > amount ? [low, (low + high) / 2, high] : null);
-  return each && each.map((perGal, i) => ({ label: STEPS[i], house: perGal === amount, text: tsp ? `${perGal * gallons} tsp` : formatFlOzRange(perGal * gallons, null, unit) }));
+  return each && each.map((perGal, i) => ({ label: STEPS[i], house: perGal === amount, each: { label: STEPS[i], amount: perGal, unit: tsp ? "tsp" : unit, per: "gallon" }, text: tsp ? `${perGal * gallons} tsp` : formatFlOzRange(perGal * gallons, null, unit) }));
 }
 
 // `smallSprayer`: the label's own tsp per gallon. A single rate is not cut to a truck measure: that could mix it too weak.

@@ -1,11 +1,13 @@
 // admin-ui-standard: v1
 // How much of a product goes in the sprayer, the spreader or the bucket, and what may go in with it (owner 2026-12-24). The rates are
 // the catalog's, by use. The sizes stay from one product to the next: they are for the same tank.
-import React, { useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
 import useSavedAnswer from "../../hooks/useSavedAnswer";
 import { adminFetch } from "../../lib/adminFetch";
 import { ProductPhotoById } from "../ProductPhoto";
 import { RateSlider } from "../admin/MixParts";
+import { VisitRatesContext } from "../admin/useVisitRate";
+import { keepVisitRates, visitRate } from "../../lib/visit-rates";
 import { ActionFeedback, Button, Input, Select, cn } from "../ui";
 import MixGuides, { NumberField, pickGuides } from "./MixGuides";
 import MixWith from "./MixWith";
@@ -79,14 +81,20 @@ function lawnWater(sqft, carrier) {
   return { gallons, text: `${gallons} gal${fills > 1 ? `, ${fills} times` : ""}` };
 }
 
+const PER_MIX = { per_gallon: "gallon", per_1000: "1000" };
 const PLAIN = { "--mix-text": "inherit", "--mix-muted": "inherit" };
 const nearestStep = (steps, rate) => steps.reduce((best, step, i) => (Math.abs(step.rate - rate) < Math.abs(steps[best].rate - rate) ? i : best), 0);
 
 // Its rate starts at the catalog's, and starts again when the catalog's own numbers have changed.
-function UseMix({ product, use, lines, sizes: picked, onSizes }) {
+function UseMix({ product, use, chosen, lines, sizes: picked, onSizes }) {
   // Some go in one sprayer only: nothing to pick.
   const sizes = use.sprayer ? { ...picked, gallons: use.sprayer } : picked;
-  const [rate, setRate] = useState(String(use.defaultRate ?? ""));
+  // On a visit, the rate picked here is the one its finish screen records.
+  const visitId = useContext(VisitRatesContext);
+  const kept = visitRate(visitId, product.id);
+  const [rate, setRate] = useState(String((kept?.site === use.site && kept.amount) || use.defaultRate || ""));
+  const keep = (amount, gal, moved = true) => PER_MIX[use.basis] && !use.perAcre && keepVisitRates(visitId, { [product.id]: { site: use.site, amount: Number(amount), unit: use.unit, per: PER_MIX[use.basis], carrier: Number(gal) || use.carrierGalPer1000 } }, moved);
+  useEffect(() => { keep(rate, null, chosen); }, [visitId]);
   const [typedWater, setCarrier] = useState(null);
   const size = sizeOf(use);
   const either = byWater(use) && use.serviceLines?.includes("lawn");
@@ -100,7 +108,7 @@ function UseMix({ product, use, lines, sizes: picked, onSizes }) {
   const mix = use.perAcre ? acreMix(use, sizes.gallons, covers) : mixOf({ product, use, rate, carrier, sizes: whole ? { ...sizes, gallons: water?.gallons } : sizes });
   const spreader = size === "sqft" && product.spreader;
   const step = use.steps ? nearestStep(use.steps, Number(rate)) : -1;
-  const slide = (to) => { setRate(String(use.steps[to].rate)); if (use.steps[to].gal) setCarrier(String(use.steps[to].gal)); };
+  const slide = (to) => { keep(use.steps[to].rate, use.steps[to].gal); setRate(String(use.steps[to].rate)); if (use.steps[to].gal) setCarrier(String(use.steps[to].gal)); };
   return <>
     {either && <WayPicker way={way} onPick={(way) => onSizes({ way })} />}
     {!use.sprayer && <Size size={whole ? "sqft" : size} sizes={sizes} onSizes={onSizes} />}
@@ -116,7 +124,7 @@ function UseMix({ product, use, lines, sizes: picked, onSizes }) {
       {spreader && <DialRows spreader={spreader} rate={Number(rate)} />}
       {mix.wholeBags > 0 && <OpenRow name={`${mix.bagWeightLb} lb bags`} note={mix.leftoverLb > 0 && `${mix.leftoverLb} lb left over`} value={mix.wholeBags} />}
       {use.rateText && <OpenRow name="Rate" value={mix.limit || use.rateText} />}
-      {!use.rateText && hasRate(use) && <RateRow use={{ ...use, carrierGalPer1000: use.carrierGalPer1000 && labelWater }} rate={rate} carrier={carrier} onRate={setRate} onCarrier={setCarrier} />}
+      {!use.rateText && hasRate(use) && <RateRow use={{ ...use, carrierGalPer1000: use.carrierGalPer1000 && labelWater }} rate={rate} carrier={carrier} onRate={(typed) => { setRate(typed); keep(typed, carrier); }} onCarrier={setCarrier} />}
       {!whole && mix.coverageSqft > 0 && <OpenRow name="Covers" note={`At ${carrier} gal per 1,000 sq ft`} value={`${mix.coverageSqft.toLocaleString()} sq ft`} />}
       <OpenRow name={<ProductLinks product={product} />} />
     </RowCard>
@@ -161,7 +169,8 @@ function forThisLawn(siteLabel, lawnGrass) {
 }
 
 function ProductMix({ product, lines, lawnGrass, ...sizes }) {
-  const [picked, setPicked] = useState("");
+  const visitId = useContext(VisitRatesContext);
+  const [picked, setPicked] = useState(() => visitRate(visitId, product.id)?.site || "");
   const uses = usesOf(product).filter(({ siteLabel }) => forThisLawn(siteLabel, lawnGrass));
   const use = uses.find(({ site }) => site === picked) || firstUse(uses, lines);
   const links = <ProductLinks key="links" product={product} />;
@@ -180,7 +189,7 @@ function ProductMix({ product, lines, lawnGrass, ...sizes }) {
     </Select>}
     {grassLines(product, lines, lawnGrass).map((text) => <div key={text} role="alert" className="text-14 text-alert-fg">{text}</div>)}
     {use?.warn && <div role="alert" className="text-14 text-alert-fg">{use.warn}</div>}
-    {use && !(use.defaultRate > 0) && use.warn ? <SheetRows title="Safety" lines={[...cautions(product), links]} /> : use ? <UseMix key={JSON.stringify(use)} product={product} use={use} lines={lines} {...sizes} />
+    {use && !(use.defaultRate > 0) && use.warn ? <SheetRows title="Safety" lines={[...cautions(product), links]} /> : use ? <UseMix key={JSON.stringify(use)} product={product} use={use} chosen={Boolean(picked)} lines={lines} {...sizes} />
       : <SheetRows title="Rate" lines={["No rate on file for this service. Check the label.", ...cautions(product), links]} />}
   </>;
 }
@@ -214,8 +223,9 @@ function useMix(asked, visit) {
   return { products: products.data?.filter(({ notUsed }) => !notUsed), rules: rules.data || [], guides: guides.data, failed, retry: () => answers.forEach((answer) => answer.retry()), lines: own ? [own] : asked };
 }
 
-/** `lawnSqft` and `lawnGrass`: the visit's own lawn. `lines` are the service lines it was opened for: the first one's rates open first, and another service's only once picked. */
-export default function MixSheet({ lines: asked = [], visit, layer, lawnSqft, lawnGrass, onClose }) {
+/** `lawnSqft` and `lawnGrass`: the visit's own lawn. `ownIds`: the products its own sheet mixes. `lines` are the service lines it was opened for: the first one's rates open first, and another service's only once picked. */
+export default function MixSheet({ lines: asked = [], visit, layer, lawnSqft, lawnGrass, ownIds = [], onClose }) {
+  const visitId = useContext(VisitRatesContext);
   const { products, rules, guides, failed, retry, lines } = useMix(asked, visit);
   const [productId, setProductId] = useState("");
   const [sizes, setSizes] = useState({ sprayer: "4", gallons: "4", way: "", sqft: lawnSqft ? String(lawnSqft) : "", bedSqft: "", dbhIn: "", shrubHeightFt: "" });
@@ -226,7 +236,10 @@ export default function MixSheet({ lines: asked = [], visit, layer, lawnSqft, la
       {!products && !failed && <ActionFeedback>Loading</ActionFeedback>}
       {products && <ProductSearch products={products} lines={lines} value={productId} onPick={setProductId} />}
       {product && <React.Fragment key={product.id}>
-        <ProductMix product={product} lines={lines} lawnGrass={lawnGrass} sizes={sizes} onSizes={(next) => setSizes((had) => ({ ...had, ...next }))} />
+        {/* A product on the visit's own sheet keeps the rate set there. */}
+        <VisitRatesContext.Provider value={ownIds.includes(product.id) ? null : visitId}>
+          <ProductMix product={product} lines={lines} lawnGrass={lawnGrass} sizes={sizes} onSizes={(next) => setSizes((had) => ({ ...had, ...next }))} />
+        </VisitRatesContext.Provider>
         <MixWith product={product} products={products} lines={lines} rules={rules} />
       </React.Fragment>}
       {guides && <MixGuides guides={guides} plants={!lines.length || lines.includes("tree_shrub")} />}

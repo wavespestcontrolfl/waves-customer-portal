@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Button, Input, UiSurface } from "../ui";
 import { Instructions, ProblemRow, RateSlider } from "./MixParts";
+import useVisitRate from "./useVisitRate";
 import ProductName from "./ProductName";
 import { fieldName } from "../../lib/field-names";
 import { visitProductRates } from "../../lib/visit-product-rates";
@@ -75,8 +76,8 @@ const doseLines = (text) => text.split(/(?<=\.)\s+(?=[A-Z])/).map((part) => {
 const neverLines = (text) => (text || "").split(/(?<=\.)\s+(?=[A-Z])/).filter((part) => /\b(never|not for)\b/i.test(part));
 
 // One place a product goes: its amount, on a slider where the label gives a range.
-function RateLines({ rate, name, lines, where }) {
-  const [step, setStep] = useState(0);
+function RateLines({ rate, name, productId, lines, where }) {
+  const [step, setStep] = useVisitRate({ leadId: productId, steps: rate.steps, start: 0, ratesAt: (at) => ({ [productId]: rate.steps[at].each }) });
   return (
     <div>
       {where && <div style={{ ...MUTED, marginTop: 6 }}>{where}</div>}
@@ -91,7 +92,6 @@ function RateLines({ rate, name, lines, where }) {
 export const sentences = (texts) => [...new Set(texts.flatMap((text) => text.split(/(?<=[.;])\s+(?=[A-Z])/)).map((text) => text.replace(/[.;]$/, "")))];
 
 function SeenProduct({ product, dose, protocol, gallons, condition }) {
-  const [step, setStep] = useState(0);
   const rates = visitProductRates(protocol, product, gallons);
   const warnings = [product.amountNote, ...rates.flatMap((rate) => [rate.warning, ...neverLines(rate.detail)])].filter(Boolean);
   const rules = sentences(rates.flatMap((rate) => rate.rules)).filter((text) => !warnings.some((warning) => warning.includes(text)));
@@ -99,6 +99,7 @@ function SeenProduct({ product, dose, protocol, gallons, condition }) {
   // One amount with no place of its own goes beside the name, like every other product's.
   const only = rates.length === 1 && !(dose?.lb > 0) ? rates[0] : null;
   const lines = only && linesOf(only);
+  const [step, setStep] = useVisitRate({ leadId: product.id, steps: only?.steps, start: 0, ratesAt: (at) => ({ [product.id]: only.steps[at].each }) });
   const beside = only?.steps ? only.steps[step].text : lines?.length === 1 && !lines[0].label ? lines[0].value.replace(gallons ? / in \d+ gal$/ : /$^/, "") : null;
   return (
     <div>
@@ -106,7 +107,7 @@ function SeenProduct({ product, dose, protocol, gallons, condition }) {
       <ProductName product={product} amount={beside && (only.tank ? `Add ${beside}` : beside)} />
       {!condition && product.line && <div style={MUTED}>{product.line}</div>}
       {dose?.lb > 0 && <Line label="All the beds" value={[amountText(dose), poundsBeside(dose)].filter(Boolean).join(" · ")} />}
-      {!beside && rates.map((rate, i) => <RateLines key={i} rate={rate} name={product.name} lines={linesOf(rate)} where={rates.length > 1 ? rate.where : null} />)}
+      {!beside && rates.map((rate, i) => <RateLines key={i} rate={rate} name={product.name} productId={product.id} lines={linesOf(rate)} where={rates.length > 1 ? rate.where : null} />)}
       {[...new Set(warnings)].map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
       <Instructions tech={rules} />
     </div>

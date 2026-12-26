@@ -38,7 +38,7 @@ export function insideSprayRows(products, makeRow) {
 /** What goes in each gallon, `{ amount, unit }`; null for a product not sprayed by the gallon. */
 export function eachGallon(row, method) {
   const key = houseMixKey(row.name);
-  if (row.plannedGallons && key || row.tapGallons) return { amount: Number(row.mixRate) || PER_GALLON[key], unit: 'fl_oz' };
+  if (row.plannedGallons && key || row.tapGallons) return { amount: row.mixedAt?.amount || Number(row.mixRate) || PER_GALLON[key], unit: 'fl_oz' };
   return perGallonOf(row, method);
 }
 

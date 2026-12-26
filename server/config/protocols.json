@@ -5155,6 +5155,7 @@
           "requiresGrass": "st_augustine",
           "rate": "6.2 g per 1,000 sq ft in 4 gal of water per 1,000 sq ft. St. Augustine only.",
           "ratePer1000": 0.2203,
+          "highestPer1000": 0.294,
           "rateUnit": "oz",
           "area": "Treated square feet: the damaged area plus the green edge.",
           "limit": "Once a year on each lawn. The label's yearly limit is 8.3 g per 1,000 sq ft (12.8 oz per acre).",

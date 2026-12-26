@@ -118,6 +118,8 @@ import MixSheet from "../../components/protocols/MixSheet";
 import VisitDiagnose, { OVER_VISIT } from "../../components/admin/VisitDiagnose";
 import ServiceMixSheet from "../../components/admin/ServiceMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
+import { VisitRatesContext } from "../../components/admin/useVisitRate";
+import { visitGallonRate } from "../../lib/visit-rates";
 import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
 import { OpenProductContext, OrderProductContext, stockProblem } from "../../components/admin/ProductName";
@@ -7794,6 +7796,7 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
       <JobCardCareful notes={notes} careful={careful} D={D} />
       <JobCardWeatherSection card={card} products={products} D={D} />
       {!pending && <LawnPlanWarnings blocks={planBlocks} products={products} plan={lawn && lawn.plan} D={D} />}
+      <VisitRatesContext.Provider value={card.serviceId}>
       <OpenProductContext.Provider value={openProduct}>
       <OrderProductContext.Provider value={orderButton}>
       <PestMixSheet card={card} colors={D} {...pestSize}>
@@ -7818,11 +7821,14 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
       </PestMixSheet>
       </OrderProductContext.Provider>
       </OpenProductContext.Provider>
+      </VisitRatesContext.Provider>
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
       {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={tankButton} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : tankButton && <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}>{tankButton}</div>}
       {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}
-      {openSheet === "mix" && <MixSheet layer={OVER_VISIT} lawnSqft={card.lawnGrass?.lawnSqft} lawnGrass={card.lawnGrass} lines={[mixLine]} onClose={closeSheet} />}
+      <VisitRatesContext.Provider value={card.serviceId}>
+      {openSheet === "mix" && <MixSheet layer={OVER_VISIT} lawnSqft={card.lawnGrass?.lawnSqft} lawnGrass={card.lawnGrass} ownIds={products.map((p) => p.id)} lines={[mixLine]} onClose={closeSheet} />}
       {openSheet === "photo" && <VisitDiagnose card={card} colors={D} onOther={() => setOpenSheet("mix")} onClose={closeSheet} />}
+      </VisitRatesContext.Provider>
       {openSheet === "tank" && (
         <StopSheet title="Tank" onClose={closeSheet} D={D}>
           <JobCardMixSection card={card} lawn={lawn} D={D} />
@@ -17216,7 +17222,9 @@ export function CompletionPanel({
     const { rate: catalogPrefillRate, rateUnit: prefillRateUnit, amountUnit: prefillAmountUnit, perBasisUnit, defaultUnit, labelMaxRate } = prefill;
     // The visit card's own tank rate (Antapex at 20 g per gallon on the bed bug card) starts a per-gallon row, never above
     // the label band's top. A rate two booked cards disagree on starts blank. Any other row starts from the catalog as before.
-    const prefillRate = startRate === undefined || !isPerGallonUnit(prefillRateUnit) ? catalogPrefillRate
+    // The strength this visit's mix sheet was slid to comes first.
+    const slid = visitGallonRate(service.id, product.id);
+    const prefillRate = slid && prefillRateUnit === `${slid.unit}/gal` ? slid.amount : startRate === undefined || !isPerGallonUnit(prefillRateUnit) ? catalogPrefillRate
       : startRate === "" ? ""
         : labelMaxRate == null || startRate <= labelMaxRate ? startRate : catalogPrefillRate;
     // Lawn broadcast/granular products treat the whole measured lawn: start

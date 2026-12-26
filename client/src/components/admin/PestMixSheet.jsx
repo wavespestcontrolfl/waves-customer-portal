@@ -6,6 +6,7 @@ import { gallonsText, pickedFeetByStop, pickerFeet, shownFeetByStop, tankFills }
 import useHomeFeetSave from "../../hooks/useHomeFeetSave";
 import { adminFetch } from "../../utils/admin-fetch";
 import { RateSlider } from "./MixParts";
+import useVisitRate from "./useVisitRate";
 import ProductName from "./ProductName";
 import { IfSeenRow, MUTED, RED, Row, Section, SeenList, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
 // A general pest stop as orders, like the tree & shrub one. A product's name opens its sheet; `children` are the cards of a stop with no tank plan.
@@ -63,7 +64,11 @@ export function usePickedHomeFeet(service, save = saveHomeFeet) {
 function TankStep({ title, tank, card, aside, above }) {
   // The house mix is where the slider starts.
   const house = tank.products.find((row) => row.product === tank.lead)?.perGallon.amount;
-  const [step, setStep] = useState(() => Math.max(0, (tank.steps || []).findIndex(({ perGal }) => perGal === house)));
+  const leadId = tank.products.find((row) => row.product === tank.lead)?.productId;
+  const [step, setStep] = useVisitRate({
+    leadId, steps: tank.steps, start: Math.max(0, (tank.steps || []).findIndex(({ perGal }) => perGal === house)),
+    ratesAt: (at) => ({ [leadId]: { label: tank.steps[at].label, amount: tank.steps[at].perGal, unit: "fl_oz", per: "gallon" } }),
+  });
   const picked = tank.steps?.[step];
   const dosed = (row) => (picked && row.product === tank.lead ? { ...row, perGallon: { ...row.perGallon, amount: picked.perGal } } : row);
   return (

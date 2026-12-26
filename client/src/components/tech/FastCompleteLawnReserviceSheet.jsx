@@ -35,6 +35,7 @@
 // /admin/dispatch/:id/lawn-reservice/fast-context (404 {enabled:false} when the
 // gate is off, 409 when the visit is no longer a lawn re-service: this visit
 // then needs the full form).
+import { atVisitRate } from '../../lib/visit-rates';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
 import { customerMessagesFromContext } from './CustomerMessages';
@@ -202,7 +203,8 @@ function productRow(product, { last = null, added = false, ctx }) {
 // A weed mix's row (the server's `weedMix`, the month's program): measured in gallons sprayed on its one card (WeedMixCard), starting
 // empty, never from the last visit. A typed amount (Different mix) stands. Moved off spot treatment, it is an ordinary row again.
 const isMixRow = (row) => !!row.weedGroup && row.method === 'spot_treatment';
-function mixRow(item, mix, ctx) {
+function mixRow(planned, mix, ctx) {
+  const item = atVisitRate(planned, ctx.visit?.id, planned.productId);
   const product = ctx.products.find((other) => String(other.id) === String(item.productId)) || { id: item.productId, name: item.name };
   return {
     ...productRow(product, { added: true, ctx }),

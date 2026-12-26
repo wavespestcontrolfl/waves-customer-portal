@@ -61,10 +61,11 @@ function isGoverned(serviceKey) {
   return governedVisit(serviceKey) !== null;
 }
 
-// The governed rate of one add-on: { ratePer1000, rateUnit, productName }, or null.
+// The governed rate of one add-on: { ratePer1000, highest, rateUnit, productName }, or null. It opens at `ratePer1000`; `highest` is the
+// most a technician may slide to (Arena: 6.2 to 8.3 g, owner 2026-12-26; the label's own year), so only more than that is a finding.
 function governedRateFor(serviceKey) {
   const found = governedVisit(serviceKey);
-  return found ? { ratePer1000: Number(found.facts.ratePer1000), rateUnit: found.facts.rateUnit, productName: found.productName } : null;
+  return found ? { ratePer1000: Number(found.facts.ratePer1000), highest: Number(found.facts.highestPer1000 || found.facts.ratePer1000), rateUnit: found.facts.rateUnit, productName: found.productName } : null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -291,7 +292,7 @@ function rateInGovernedUnit(rate, rateUnit, governedUnit) {
 }
 
 const unitWords = (unit) => String(unit || '').trim().replace(/_/g, ' ');
-const governedText = (governed) => `${governed.ratePer1000} ${unitWords(governed.rateUnit)}`;
+const governedText = (governed) => `${governed.highest} ${unitWords(governed.rateUnit)}`;
 
 // The sentence for a tagged row that could not be held to the governed rate (the completion advisory and the office alert).
 function uncheckedRateSentence(name, finding) {
@@ -362,7 +363,7 @@ function rateFindings(rows, expectedProductIds = new Map()) {
       findings.push(uncheckedRateFinding(row, governed, 'unit_not_comparable'));
       continue;
     }
-    if (!(comparable > governed.ratePer1000 + 1e-9)) continue;
+    if (!(comparable > governed.highest + 1e-9)) continue;
     const converted = !rateUnitsMatch(row.rate_unit, governed.rateUnit);
     const shown = Math.round(comparable * 10000) / 10000;
     findings.push({
@@ -371,8 +372,8 @@ function rateFindings(rows, expectedProductIds = new Map()) {
       productName: row.product_name,
       limitType: LIMIT_TYPE,
       current: shown,
-      max: governed.ratePer1000,
-      message: `Recorded. The office will review: ${row.product_name} was recorded at ${recordedRateText(rate, row.rate_unit)}${converted ? ` (${shown} ${unitWords(governed.rateUnit)} per 1,000 sq ft)` : ''}, above the governed add-on rate of ${governed.ratePer1000}.`,
+      max: governed.highest,
+      message: `Recorded. The office will review: ${row.product_name} was recorded at ${recordedRateText(rate, row.rate_unit)}${converted ? ` (${shown} ${unitWords(governed.rateUnit)} per 1,000 sq ft)` : ''}, above the governed add-on rate of ${governed.highest}.`,
     });
   }
   return findings;

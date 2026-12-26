@@ -5,6 +5,7 @@ import { byProblem, forFindings, instructionsOf, needsWettingAgent } from "../..
 import { ChevronDown } from "lucide-react";
 import { fieldName } from "../../lib/field-names";
 import { Instructions, ProblemRow, RateSlider } from "./MixParts";
+import useVisitRate from "./useVisitRate";
 import ProductName from "./ProductName";
 import YearUse from "./YearUse";
 import { IfSeenRow, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
@@ -106,6 +107,11 @@ const atStep = (product, step) => {
 // The slider starts at the program's own rate for the mix's first product: medium for the Celsius mix (owner 2026-12-26).
 const startStep = (lead) => Math.max(0, (lead?.lawnDose.rateSteps || []).findIndex(({ ratePer1000 }) => ratePer1000 === lead.lawnDose.rate?.ratePer1000));
 
+// Each product's own rate at a step, for the finish screen.
+const ratesOf = (products) => (step) => Object.fromEntries(products.filter(({ lawnDose }) => lawnDose.rateSteps?.[step]).map(({ id, lawnDose: { dry, rate, rateSteps } }) => [id, {
+  label: rateSteps[step].label, amount: rateSteps[step].ratePer1000, unit: rate?.unit, per: "1000", carrier: dry ? null : rateSteps[step].galPer1000 || rate?.galPer1000,
+}]));
+
 const SPREAD_AREAS = [500, 1000];
 const inPounds = ({ dry, rate }) => dry && /^lbs?$/i.test(rate?.unit || "") && rate.ratePer1000 > 0;
 
@@ -117,7 +123,7 @@ function SpreadMix({ product, lawnSqft, when }) {
   const areas = [...SPREAD_AREAS, !baitOnly && lawnSqft].filter(Boolean);
   const [area, setArea] = useState(areas[1]);
   const { required, rateSteps } = product.lawnDose;
-  const [step, setStep] = useState(() => startStep(product));
+  const [step, setStep] = useVisitRate({ leadId: product.id, steps: rateSteps, start: startStep(product), ratesAt: ratesOf([product]), shown: true });
   const { rate } = atStep(product, step).lawnDose;
   return (
     <div>
@@ -161,7 +167,7 @@ function AddOn({ product, amount, full, note }) {
 function TankMix({ mix, addOns = [], gallons: tank, when, lawnSqft }) {
   const lead = mix.find(({ lawnDose }) => lawnDose.rateSteps);
   const steps = lead?.lawnDose.rateSteps;
-  const [step, setStep] = useState(() => startStep(lead));
+  const [step, setStep] = useVisitRate({ leadId: lead?.id, steps, start: startStep(lead), ratesAt: ratesOf([...mix, ...addOns]), shown: true });
   const dosed = mix.map((product) => atStep(product, step));
   const backpackOnly = tank === RIG_GAL && mix.some(({ lawnDose }) => (lawnDose.conditions || []).some((text) => BACKPACK_ONLY.test(text)));
   const rig = tank === RIG_GAL && !backpackOnly ? rigFill(dosed, lawnSqft) : null;
