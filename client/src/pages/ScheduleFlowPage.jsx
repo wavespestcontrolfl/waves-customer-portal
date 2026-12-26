@@ -405,6 +405,31 @@ function TimeSearchBox({ ask, asking, off, error }) {
   );
 }
 
+// What the search found, above the times.
+// "Show all open times" may cancel a search, never a booking or its own
+// reset: a second tap would drop the first reset's answer, which may bring
+// the address on file (pre-push P1 on b4fc39b372). Off while a booking runs:
+// the reset drops that booking's answer, and a reset that then failed would
+// leave the refused time picked with no message (pre-push P1 on 6d7d98d317).
+function SearchFound({ summary, aiFiltered, onShowAll, showAllOff }) {
+  if (!summary && !aiFiltered) return null;
+  return (
+    <div role="status" data-glass="soft" style={{ ...SOFT_NOTE, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16 }}>
+      <span>{summary || 'Showing the times that match your search.'}</span>
+      {aiFiltered ? (
+        <button
+          type="button"
+          onClick={onShowAll}
+          disabled={showAllOff}
+          style={{ border: 0, background: 'transparent', color: COLORS.glassNavy, font: 'inherit', fontSize: 14, fontWeight: 700, textDecoration: 'underline', cursor: showAllOff ? 'not-allowed' : 'pointer', opacity: showAllOff ? 0.65 : 1, whiteSpace: 'nowrap', minHeight: 44, padding: 0 }}
+        >
+          Show all open times
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 // busy: the page books a time. resetting: "Show all open times" runs; it
 // brings the address on file, so no search may cancel it.
 // session: the page counts it up to start the search over (a reset, another
@@ -417,12 +442,6 @@ function TimeSearch({ session, onSearch, aiFiltered, onShowAll, closed, busy, re
   // No search starts while one runs, while the page books a time, or while
   // a reset runs.
   const off = asking || busy || resetting;
-  // "Show all open times" may cancel a search, never a booking or its own
-  // reset: a second tap would drop the first reset's answer, which may bring
-  // the address on file (pre-push P1 on b4fc39b372). Off while a booking runs:
-  // the reset drops that booking's answer, and a reset that then failed would
-  // leave the refused time picked with no message (pre-push P1 on 6d7d98d317).
-  const showAllOff = busy || resetting;
 
   const ask = async (text) => {
     const q = text.trim();
@@ -445,21 +464,7 @@ function TimeSearch({ session, onSearch, aiFiltered, onShowAll, closed, busy, re
   return (
     <>
       <div ref={topRef} />
-      {!closed && (summary || aiFiltered) ? (
-        <div role="status" data-glass="soft" style={{ ...SOFT_NOTE, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16 }}>
-          <span>{summary || 'Showing the times that match your search.'}</span>
-          {aiFiltered ? (
-            <button
-              type="button"
-              onClick={onShowAll}
-              disabled={showAllOff}
-              style={{ border: 0, background: 'transparent', color: COLORS.glassNavy, font: 'inherit', fontSize: 14, fontWeight: 700, textDecoration: 'underline', cursor: showAllOff ? 'not-allowed' : 'pointer', opacity: showAllOff ? 0.65 : 1, whiteSpace: 'nowrap', minHeight: 44, padding: 0 }}
-            >
-              Show all open times
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      {closed ? null : <SearchFound summary={summary} aiFiltered={aiFiltered} onShowAll={onShowAll} showAllOff={busy || resetting} />}
       {children}
       {closed ? null : <TimeSearchBox key={session} ask={ask} asking={asking} off={off} error={error} />}
     </>
@@ -2612,10 +2617,8 @@ function ScheduleFlowPage({ flow }) {
       {flow === 'reservice' && !selectedLane ? (
         <Card><p style={{ margin: 0, fontSize: 14, color: S.body }}>Choose a service above to see available times.</p></Card>
       ) : (<>
-        <TimeSearch
-          session={aiSession} onSearch={runAiSearch} aiFiltered={aiFiltered} onShowAll={showAllTimes}
-          closed={searchClosed || (flow === 'reservice' && data?.location_review_required)} busy={submitting} resetting={listing.reset}
-        >
+        <TimeSearch session={aiSession} onSearch={runAiSearch} aiFiltered={aiFiltered} onShowAll={showAllTimes}
+          closed={searchClosed || (flow === 'reservice' && data?.location_review_required)} busy={submitting} resetting={listing.reset}>
         <div ref={pickerRef} />
         <SchedulePicker
           availability={data?.availability}
