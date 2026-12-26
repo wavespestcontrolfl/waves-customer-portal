@@ -101,6 +101,7 @@ import { wrapUpSheetFields } from "../../lib/completion-billing-facts";
 import { accessSheetFields } from "../../lib/schedule-access";
 import RecurringAlertsBannerV2 from "../../components/schedule/RecurringAlertsBannerV2";
 import SavedCloseouts from "./SavedCloseouts";
+import fastCompleteOperatorOf from "../../lib/fastCompleteOperator";
 import useSpokenCloseStop from "../../components/schedule/useSpokenCloseStop";
 import useLiveRoute from "../../components/schedule/useLiveRoute";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
@@ -428,12 +429,6 @@ function lawnReserviceSheetService(row) {
   };
 }
 
-function fastCompleteOperatorOf(outlet) {
-  const verified = outlet?.user;
-  const user = verified?.id ? verified : getAdminUser();
-  return String(user?.id || "");
-}
-
 // The customer shape CreateAppointmentModal's defaultCustomer takes, from a
 // GET /admin/customers/:id record.
 function modalCustomerFrom(record) {
@@ -743,7 +738,7 @@ function useScheduleCalendar(params, calendarRef, place, isMobile) {
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(linkedDate || "");
   const [saved] = useState(() => {
     const prior = calendarRef?.current;
-    if (prior?.linkedDate !== linkedDate || params.has("appointment") || params.has("completeService") || parseBookingLinkQuery(params)) return null;
+    if (prior?.linkedDate !== linkedDate || params.has("appointment") || params.has("completeService") || params.has("savedCloseout") || parseBookingLinkQuery(params)) return null;
     return prior;
   });
   const [date, setDate] = useState(() => saved?.date ?? (validDate ? linkedDate : place?.options.date ?? formatDateISO(new Date())));
@@ -784,6 +779,16 @@ function useReportToday(data, onToday) {
   }, [data, onToday]);
 }
 
+// Tells the page a closeout form was put away, so its Follow-ups count is read again.
+function useCloseoutPutAway(forms, onPutAway) {
+  const open = forms.some(Boolean);
+  const was = useRef(open);
+  useEffect(() => {
+    if (was.current && !open) onPutAway?.();
+    was.current = open;
+  }, [open, onPutAway]);
+}
+
 // Who is signed in, and a ref to it for requests that settle after a render.
 function useDispatchStaff(outlet) {
   const staff = resolveDispatchStaff(outlet);
@@ -792,7 +797,7 @@ function useDispatchStaff(outlet) {
   return [staff, ref];
 }
 
-export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onToday } = {}) {
+export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onToday, onCloseoutPutAway } = {}) {
   const isMobile = useIsMobile();
   const [searchParams, setSearchParams] = useSearchParams();
   const outlet = useOutletContext();
@@ -1344,6 +1349,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     lawn: setLawnFastService, lawn_visit: setLawnFastService, pest: setPestFastService, report: setPestFastService });
   const openSavedCloseout = (service, kind) => fastSheetOpeners.current[kind]({ ...service, savedCompletionKind: kind, fastCompletionRecoveryReportFlow: kind === "report" });
   const fastSheetOpen = Boolean(pestFastService || treeShrubFastService || lawnReserviceFastService || shortFormService || lawnFastService || assessmentFastService);
+  useCloseoutPutAway([fastSheetOpen, completingService, closingVisit], onCloseoutPutAway);
   const detailsOf = (service) => (service?.fastCompletionRecoveryOnly ? undefined : () => setDetailService(service));
 
   // `fullForm` skips the Tree & Shrub sheet: the sheet's own "Full form" button
@@ -1657,7 +1663,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   const compactDay = phoneDay && shown;
   const scoped = stopScopeOf({ scope: stopScope, compactDay, isAdminRole, services, staffId: fastCompleteOperatorId });
   const messageLate = (svc, line) => openLateMessage(svc, line, () => fetchSchedule(displayedDateRef.current, { silent: true }));
-  const techSummary = safeData.techSummary || [];
   const technicians = safeData.technicians || [];
   const reminderCtx = buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, setShowBlockModal });
   const { inlineReminderIds } = reminderCtx;
@@ -1882,7 +1887,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       {onDayBoard && (
         <div className="flex flex-col">
           <ScheduleStatusBar hidden={isMobile} weather={dayWeather} />
-          <SavedCloseouts operatorId={fastCompleteOperatorId} services={services} sheetOpen={fastSheetOpen} onOpen={openSavedCloseout} />
+          <SavedCloseouts operatorId={fastCompleteOperatorId} services={services} sheetOpen={fastSheetOpen} onOpen={openSavedCloseout} listed={!isAdminRole} loading={loading} />
           <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} />
           {!offlineSnapshotAt && (
             <CalendarRemindersStrip
