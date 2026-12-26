@@ -1669,9 +1669,10 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
 // bleach spray before bagging, the P100 fit test, no glue boards, bats before sealing (D9). Palm injection: PPE, no food palms, disinfect the bit between palms (D8).
 const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'];
 // A visit's own note (mosquito-rotation.js: what went down here too recently) comes first.
-function mistingSafetyField(program, effectiveProgramKey, note) {
-  if (!SAFETY_ON_CARD_PROGRAMS.includes(effectiveProgramKey) || !program?.safety_rules?.length) return {};
-  return { safety: [note, ...program.safety_rules].filter(Boolean).map(String) };
+// `rules`: a visit's own safety lines, in place of the program's.
+function mistingSafetyField(program, effectiveProgramKey, note, rules = program?.safety_rules) {
+  if (!SAFETY_ON_CARD_PROGRAMS.includes(effectiveProgramKey) || !rules?.length) return {};
+  return { safety: [note, ...rules].filter(Boolean).map(String) };
 }
 
 function matchMixRateProduct(row, catalog) {
@@ -1794,7 +1795,7 @@ function plannedVisitUse(facts, { catalog, protocols = require('../config/protoc
   const entries = [own, ...addons].filter(Boolean);
   const lines = [...reconcileMixRowLines(entries.flatMap((entry) => entry.lines), entries), ...requiredMixRateLines(entries, catalog)]
     .map((line) => ({ ...line, tankNeed: fullTankNeed(line, entries) }));
-  const items = plannedProducts(mergeProductLines(lines).filter((line) => line.selected !== false));
+  const items = plannedProducts(mergeProductLines(settleChoices(lines, entries)).filter((line) => line.selected !== false));
   const unitOf = new Map(lines.map((line) => [String(line.product.id), line.product.inventory_unit]));
   // Products are named and none is sure to be used: which ones is settled on site.
   const undecided = !items.length && entries.some((entry) => entry.lines.length || entryMixRateRows(entry).length);
@@ -1837,8 +1838,9 @@ function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { 
     // The misting program has no field guide, so its weather-shutdown, nozzle-placement and exposure-response rules ride the generic
     // procedure as a Safety section (the SOP and its text download). Keyed to the misting program on purpose: other programs that
     // declare safety_rules without a field guide get it only when SAFETY_ON_CARD_PROGRAMS lists them.
-    ...(fieldGuide ? {} : mistingSafetyField(program, programKey || match?.programKey, cardNote)),
+    ...(fieldGuide ? {} : mistingSafetyField(program, programKey || match?.programKey, cardNote, visit.safety)),
     source: 'Service template',
+    forPest: visit.forPest,
     title: visit.visit_type || `Visit ${visit.visit}${visit.month && visit.month !== 'Any' ? ` · ${visit.month}` : ''}`,
     objective: procedureLines(visit.main_goal).join(' ') || null,
     visitNotes: procedureLines(visit.notes),
@@ -2150,7 +2152,7 @@ function fullTankNeed(line, entries) {
   const tank = NEED_TANKS.find((candidate) => rows.some((row) => rowMixesIn(row, candidate)));
   if (!tank) return null;
   const amounts = rows.filter((row) => rowMixesIn(row, tank))
-    .map((row) => convertInventoryQuantity(row.perGallon.amount * tank.gallons, row.perGallon.unit, unit))
+    .map((row) => convertInventoryQuantity(row.tankSteps?.[tank.gallons]?.[0] ?? row.perGallon.amount * tank.gallons, row.perGallon.unit, unit))
     .filter(Boolean);
   return amounts.length ? { amount: Math.min(...amounts), unit, gallons: tank.gallons } : null;
 }
@@ -2470,6 +2472,22 @@ function stockIssues(lines) {
   return stock.some((item) => item.inventory?.onHand == null) ? [issue('unknown', 'Stock unverified')] : [];
 }
 
+// Products that do the same job (mixRates `oneOf`) go on the truck as one: the first that is on hand, else the first that is not
+// known to be out, else the first; with what is mixed in its tank (`mixedWith`). Every other line stays as it is.
+function settleChoices(lines, entries) {
+  const rowOf = (line) => entryMixRateRows(entryForLine(line, entries)).find((row) => row.oneOf && String(row.productId) === String(line.product.id));
+  const tagged = lines.map((line) => ({ line, row: rowOf(line) }));
+  const chosen = new Map();
+  for (const { row } of tagged) {
+    if (!row || chosen.has(row.oneOf)) continue;
+    const options = tagged.filter((item) => item.row?.oneOf === row.oneOf && !item.row.mixedWith);
+    const left = ({ line }) => (line.product.inventory_on_hand == null ? null : Number(line.product.inventory_on_hand));
+    const pick = options.find((item) => left(item) > 0 && !stockForLine(item.line).short) || options.find((item) => left(item) > 0) || options.find((item) => left(item) === null) || options[0];
+    chosen.set(row.oneOf, pick?.row.product);
+  }
+  return tagged.filter(({ row }) => !row || [row.product, row.mixedWith].includes(chosen.get(row.oneOf))).map(({ line }) => line);
+}
+
 // One entry per product that is out, short or low, worst first: the phone's swipe row (owner 2026-12-22). The same reading
 // as the labels above, which the desktop strip keeps. An "if needed" product is never red.
 function stockTile(item, optional) {
@@ -2656,7 +2674,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
       .catch((err) => logger.warn(`[job-card] rain rule shadow not recorded: ${err.message}`));
   }
   if (readinessOnly) {
-    const readiness = dispatchReadiness({ facts, lines: cardLines, products, blocks, lawnGrass, sprayCheck, tank, isToday, now, labelSources, rainRules });
+    const readiness = dispatchReadiness({ facts, lines: settleChoices(cardLines, procedureEntries), products, blocks, lawnGrass, sprayCheck, tank, isToday, now, labelSources, rainRules });
     // Truck kit (docs/tool-inventory-tracker-scope.md PR 2): a required tool
     // the assigned truck lacks is a hold like stock or weather (add-ons and
     // the never-fatal read live in truck-kit.js).

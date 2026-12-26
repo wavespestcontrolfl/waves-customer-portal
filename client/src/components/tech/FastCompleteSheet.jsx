@@ -996,7 +996,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     if (!product) return;
     const rate = pickerItem?.cardStartRate != null ? String(pickerItem.cardStartRate) : null;
     const set = { method: pickerItem.completionApplicationMethod, ...(rate != null && { rateInput: rate, rateMethod: null }) };
-    setRows((prev) => (prev.some((row) => String(row.productId) === String(product.id)) ? prev : [...prev, addedRow(product, visitMethod, set)]));
+    setRows((prev) => (prev.some((row) => String(row.productId) === String(product.id)) ? prev : [...prev, ...atMixedRate([addedRow(product, visitMethod, set)], ctx.visit?.id)]));
     setEditingId(product.id);
   }, [ctx, addedRow]);
   const autoAddBaitRow = useCallback((stationBait, forStations = true) => {

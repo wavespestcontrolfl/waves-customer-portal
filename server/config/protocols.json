@@ -2158,23 +2158,25 @@
       {
         "visit": 7,
         "month": "Any",
-        "visit_type": "Spider Re-Service",
+        "visit_type": "Pest Control Re-Service: spiders",
+        "forPest": "spiders",
         "reserviceCard": true,
-        "primary": "Spider Re-Service\nFind where the spiders are: webs, eaves, corners, garage, lanai, window and door frames\nKnock down webs and egg sacs before applying\nTreat webbing sites, cracks and crevices with Onslaught FastCap",
+        "primary": "Find where the spiders are: webs, eaves, corners, garage, lanai, window and door frames\nKnock down webs and egg sacs before applying\nTreat webbing sites, cracks and crevices with one of the spider products",
         "secondary": "Point out what feeds them: outdoor lights and the insects they draw, clutter, gaps",
         "lineMeta": {
-          "Treat webbing sites, cracks and crevices with Onslaught FastCap": {
+          "Treat webbing sites, cracks and crevices with one of the spider products": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Onslaught Fastcap"
+              "Onslaught Fastcap",
+              "Demand CS",
+              "LESCO Crosscheck Plus",
+              "LESCO 90/10 Nonionic Surfactant"
             ],
             "completionApplicationMethod": "spot_treatment"
           }
         },
-        "completionDefaultProducts": [
-          "Onslaught Fastcap"
-        ],
+        "completionDefaultProducts": [],
         "material_cost": "inventory",
         "labor_cost": "standard",
         "tiers": {
@@ -2183,32 +2185,72 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "The customer reported spiders. Onslaught FastCap: 0.5 fl oz per gallon for light activity, 1 fl oz for heavy. Dampen the surface, never to runoff.",
+        "notes": "The customer reported spiders. Use Onslaught FastCap, Demand CS or Crosscheck, never two in one tank. Dampen the surface, never to runoff.",
+        "safety": [
+          "Never spray over or around Trelona termite bait stations.",
+          "Crosscheck at windows, doors and eaves: 1-inch pin stream only.",
+          "Stay 25 ft from ponds, lakes, streams, canals and marshes. Keep spray out of drains and gutters.",
+          "Inside: take pets and birds out, cover fish tanks, and keep spray off food and dishes.",
+          "Keep sprays off blooming plants while bees forage; keep people and pets clear of treated surfaces until dry."
+        ],
         "mixRates": [
           {
             "product": "Onslaught FastCap",
+            "oneOf": "spider_spray",
             "where": "Webbing sites, cracks and crevices, inside or outside",
-            "perGallon": {
-              "amount": 0.5,
-              "amountMax": 1,
-              "unit": "fl oz"
-            },
-            "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
-            ],
-            "sprayVolume": "1 gal per 1,000 sq ft",
+            "perGallon": { "amount": 0.5, "amountMax": 1, "unit": "fl oz" },
+            "tankSteps": { "1": [0.5, null, 1], "4": [1.34, 2, 2.66] },
+            "tankUse": { "1": "Spots, cracks and crevices.", "4": "Outside perimeter. Covers 2,667 sq ft." },
+            "startAt": "Low",
+            "highNote": "Heavy spiders only.",
+            "sprayers": ["bg_1_gal", "flowzone_4_gal"],
             "limit": "Label: dilute only with water",
             "epa": "1021-2574"
+          },
+          {
+            "product": "Demand CS",
+            "oneOf": "spider_spray",
+            "where": "Webbing sites, cracks and crevices, inside or outside",
+            "perGallon": { "amount": 0.2, "amountMax": 0.8, "unit": "fl oz" },
+            "tankSteps": { "1": [0.2, 0.4, 0.8], "4": [0.53, 1.07, 2.13] },
+            "tankUse": { "1": "Spots, cracks and crevices.", "4": "Outside perimeter. Covers 2,667 sq ft." },
+            "startAt": "Medium",
+            "highNote": "Cleanouts or severe infestations only.",
+            "sprayers": ["bg_1_gal", "flowzone_4_gal"],
+            "limit": "At most 1.2 fl oz per 1,000 sq ft a year",
+            "epa": "100-1066"
+          },
+          {
+            "product": "LESCO Crosscheck Plus",
+            "oneOf": "spider_spray",
+            "where": "Webbing sites, cracks and crevices, inside or outside",
+            "perGallon": { "amount": 0.33, "amountMax": 1, "unit": "fl oz" },
+            "tankSteps": { "1": [0.33, 0.5, 1], "4": [0.88, 1.33, 2.66] },
+            "tankUse": { "1": "Indoor spots, cracks and crevices.", "4": "Outside perimeter. Covers 2,667 sq ft." },
+            "startAt": "Medium",
+            "highNote": "Heavy spiders only.",
+            "sprayers": ["bg_1_gal", "flowzone_4_gal"],
+            "limit": "At most 1 fl oz per 1,000 sq ft; 7 days between applications",
+            "epa": "10404-120"
+          },
+          {
+            "product": "LESCO 90/10 Nonionic Surfactant",
+            "generic": "Surf-AC 910",
+            "oneOf": "spider_spray",
+            "mixedWith": "LESCO Crosscheck Plus",
+            "where": "In the Crosscheck tank",
+            "perGallon": { "amount": 0.0625, "unit": "fl oz" },
+            "sprayers": ["bg_1_gal", "flowzone_4_gal"]
           }
         ]
       },
       {
         "visit": 8,
         "month": "Any",
-        "visit_type": "Ant Re-Service",
+        "visit_type": "Pest Control Re-Service: ants",
+        "forPest": "ants",
         "reserviceCard": true,
-        "primary": "Ant Re-Service\nIdentify the ant and follow the trail before applying\nInside activity: treat trails, cracks and crevices with Atticus Antapex WSG\nOutside activity: treat the foundation band with Taurus SC",
+        "primary": "Identify the ant and follow the trail before applying\nInside activity: treat trails, cracks and crevices with Atticus Antapex WSG\nOutside activity: treat the foundation band with Taurus SC",
         "secondary": "Treat only the side with activity, inside, outside or both\nNever spray a repellent on an active trail",
         "lineMeta": {
           "Inside activity: treat trails, cracks and crevices with Atticus Antapex WSG": {
