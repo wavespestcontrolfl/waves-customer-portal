@@ -894,8 +894,11 @@ describe('a technician sends the report for their own visit', () => {
     expectNothingSent();
   });
 
-  test('a customer who leaves the route while the report is being built gets nothing from them', async () => {
-    require('../services/pdf/wdo-report-pdf').buildWdoReportPDFBuffer.mockImplementationOnce(async () => { visits = []; return Buffer.from('%PDF-1.4'); });
+  test.each([
+    ['the customer leaves the route', () => []],
+    ['the report\'s own visit moves to a colleague, though another visit there is still theirs', () => [visit({ technician_id: 'tech-2' }), visit({ id: 'visit-next', status: 'confirmed', scheduled_date: day(3) })]],
+  ])('nothing goes out when %s while the report is being built', async (_name, after) => {
+    require('../services/pdf/wdo-report-pdf').buildWdoReportPDFBuffer.mockImplementationOnce(async () => { visits = after(); return Buffer.from('%PDF-1.4'); });
     expect(await sendAs(mine())).toMatchObject({ status: 403, body: { code: 'not_on_route' } });
     expectNothingSent();
     // The link the send had published is taken back.

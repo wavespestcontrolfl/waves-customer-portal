@@ -428,18 +428,24 @@ async function requireProjectAccess(req, res, project) {
 // Reading and editing last; a technician sends only while the customer is on their route (a visit finished this week counts).
 async function assertCustomerOnRoute(req, project) {
   if (isAdmin(req) || await require('../services/technician-visit-scope').technicianServicesCustomer(req, project.customer_id)) return;
-  throw Object.assign(new Error('This customer is not on your route now. Ask the office to send the report.'), { isOperational: true, statusCode: 403, status: 403, code: 'not_on_route' });
+  throw notOnRoute();
 }
+const notOnRoute = () => Object.assign(new Error('This customer is not on your route now. Ask the office to send the report.'), { isOperational: true, statusCode: 403, status: 403, code: 'not_on_route' });
+
 // The same once the report is built, just before it goes out. The send has published the link by then: refused, it is taken
-// back to what it was, while this send still holds its claim.
+// back to what it was, while this send still holds its claim and the office has not closed the project meanwhile.
 const PUBLISHED_REPORT_FIELDS = ['report_token', 'portal_visible', 'portal_visibility', 'portal_attach_policy', 'completion_profile_snapshot'];
 async function assertStillOnRoute(req, project, claimToken) {
+  if (isAdmin(req)) return;
   try {
-    await assertCustomerOnRoute(req, project);
+    const live = await db('projects').where({ id: project.id }).first();
+    if (!(await hasProjectAccess(req, live))) throw notOnRoute();
+    await assertCustomerOnRoute(req, live);
   } catch (err) {
     const before = Object.fromEntries(PUBLISHED_REPORT_FIELDS.filter((key) => key in project)
       .map((key) => [key, project[key] && typeof project[key] === 'object' ? JSON.stringify(project[key]) : project[key]]));
-    await db('projects').where({ id: project.id, delivery_claim_token: claimToken }).update({ ...before, updated_at: db.fn.now() });
+    await db('projects').where({ id: project.id, delivery_claim_token: claimToken }).whereRaw('status IS NOT DISTINCT FROM ?', [project.status ?? null])
+      .update({ ...before, updated_at: db.fn.now() });
     throw err;
   }
 }
