@@ -18,11 +18,15 @@ const MAX_CHARS = 300;
 
 const clean = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
+const flag = (value) => value === undefined || typeof value === 'boolean';
+const readable = (saved) => /^\d{4}-\d{2}-\d{2}$/.test(saved?.day) && flag(saved.on) && flag(saved.fix)
+  && Array.isArray(saved.lines) && saved.lines.every((line) => typeof line === 'string');
+
 function sectionOf(row, today) {
   const name = row.key.slice(PREFIX.length).replace(/_/g, ' ');
   let saved;
   try { saved = JSON.parse(row.value); } catch { saved = null; }
-  if (!saved || typeof saved.day !== 'string' || !Array.isArray(saved.lines)) return { title: name.toUpperCase(), lines: ['Its last result could not be read.'], need: 'broken' };
+  if (!readable(saved)) return { title: name.toUpperCase(), lines: ['Its last result could not be read.'], need: 'broken' };
   const title = (clean(saved.title, 60) || name).toUpperCase();
   if (saved.day === today) {
     const lines = saved.lines.map((line) => clean(line, MAX_CHARS)).filter(Boolean).slice(0, MAX_LINES);
