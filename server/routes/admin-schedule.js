@@ -8155,8 +8155,8 @@ router.get('/', async (req, res, next) => {
       // GATE_NEW_CALLER_BOOKING: New Appointment's Book saves a new caller's visit by address, no customer yet.
       newCallerBooking: isEnabled('newCallerBooking'),
       // GATE_VISIT_HOLD: both apps show the hold action only when this is true.
-      // GATE_TECH_PRICE_CHANGES: a technician's Edit opens the visit's price only when this is true.
-      visitHold: visitHoldService.visitHoldLive(), techPriceChanges: require('../config/feature-gates').techPriceChangesLive(),
+      // GATE_TECH_PRICE_CHANGES and GATE_TECH_BOOK_VISIT: a technician's Edit opens the price, and their stop menu has Book, only when true.
+      visitHold: visitHoldService.visitHoldLive(), techPriceChanges: require('../config/feature-gates').techPriceChangesLive(), techBookVisit: require('../config/feature-gates').techBookVisitLive(),
       // GATE_RAINOUT_BATCH_MOVER: Dispatch shows 1-tap Post-Rain Route Mover to admins only when true.
       rainoutBatchMover: rainoutBatchMoverEnabledFor(req.techRole),
       techSummary: Object.values(byTech),
@@ -15431,6 +15431,28 @@ router.put('/:id/price', async (req, res, next) => {
 router.post('/:id/no-show-report', async (req, res, next) => {
   try {
     res.json(await require('../services/tech-no-show').reportNoShow(req));
+  } catch (err) { next(err); }
+});
+// What a visit costs this customer with nothing typed: the create handler's price, and its free re-service for a member.
+// `listed` is the figure the handler checks against expected_price.
+async function plainVisitPrice({ customer, service, propertyId }) {
+  const pricing = await buildAppointmentPricing({
+    serviceRecord: service, serviceType: service.name, serviceId: service.id, customer,
+    refillContext: { propertyId: propertyId || null, sourceEstimateId: null, isRecurring: false },
+  });
+  const free = isReService({ serviceKey: service.service_key, serviceName: service.name, serviceType: service.name })
+    && customerEligibleForFreeCallback(customer);
+  return { price: free ? 0 : pricing.finalPrice ?? null, listed: pricing.finalPrice };
+}
+// A technician books a visit from a stop on their own route (services/tech-book-visit.js).
+router.get('/:id/next-visit', async (req, res, next) => {
+  try {
+    res.json(await require('../services/tech-book-visit').quoteNextVisit(req, { priceOf: plainVisitPrice }));
+  } catch (err) { next(err); }
+});
+router.post('/:id/next-visit', async (req, res, next) => {
+  try {
+    await require('../services/tech-book-visit').bookNextVisit(req, res, next, { priceOf: plainVisitPrice, create: scheduleCreateHandler });
   } catch (err) { next(err); }
 });
 router.get('/:id/checkout-services', async (req, res, next) => {

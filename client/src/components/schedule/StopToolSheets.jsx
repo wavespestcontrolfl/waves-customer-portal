@@ -8,7 +8,7 @@ import VisualNotesPanel from '../tech/VisualNotesPanel';
 import '../tech/tech-field.css';
 
 // A save under way holds the screen open: closing would hide whether it worked.
-function ToolSheet({ label, service, busy = false, onClose, children }) {
+export function ToolSheet({ label, service, busy = false, onClose, children }) {
   const close = () => { if (!busy) onClose(); };
   return (
     <Sheet open swipeToClose={!busy} onClose={close} ariaLabel={label}>
