@@ -341,3 +341,28 @@ describe('migration 20261105020000_notice_channel_explicit_flags', () => {
     expect(source).toContain('.notNullable().defaultTo(false)');
   });
 });
+
+describe('settings payload: visit channels the customer set themselves (app alerts invite)', () => {
+  const rows = {
+    'house-2': { customer_id: 'house-2', en_route_channel_explicit: true, request_channel_explicit: true },
+    'primary-1': { customer_id: 'primary-1', service_reminder_72h_channel: 'sms', service_reminder_72h_channel_explicit: true, payment_receipt_channel_explicit: true, tech_arrived_channel_explicit: false },
+  };
+  const read = async () => {
+    db.mockImplementation((table) => {
+      let row = null;
+      const q = { where: (cond) => { row = table === 'notification_prefs' ? rows[cond.customer_id] : null; return q; }, whereIn: () => q, select: async () => [], first: async () => row };
+      return q;
+    });
+    return loadPreferencePayload({ customerId: 'house-2', query: { appPreferences: '1' } });
+  };
+  afterEach(() => { delete process.env.GATE_APP_ALERTS_INVITE; });
+
+  test('lists account channels from the primary profile and requests from this home, never billing', async () => {
+    process.env.GATE_APP_ALERTS_INVITE = 'true';
+    expect((await read()).visitChannelsChosen).toEqual(['serviceReminder72hChannel', 'requestChannel']);
+  });
+
+  test('is absent while the invite is off, so the app never asks', async () => {
+    expect(await read()).not.toHaveProperty('visitChannelsChosen');
+  });
+});

@@ -234,6 +234,19 @@ const APP_FIRST_CHOICE_COLUMNS = {
   paymentConfirmationChannel: ['payment_receipt_channel', 'payment_receipt_channel_explicit'],
 };
 
+// The visit updates whose channel the customer set themselves (GATE_APP_ALERTS_INVITE).
+// The app's invite moves only the others to the app; without this list it never asks.
+const VISIT_CHOICE_MARKERS = {
+  appointmentConfirmationChannel: 'appointment_confirmation_channel_explicit',
+  ...Object.fromEntries(Object.entries(APP_FIRST_CHOICE_COLUMNS)
+    .filter(([key]) => key !== 'paymentConfirmationChannel').map(([key, [, marker]]) => [key, marker])),
+};
+
+function visitChannelsChosen(prefs, channelPrefs) {
+  const keys = Object.keys(VISIT_CHOICE_MARKERS).filter((key) => channelPrefs[VISIT_CHOICE_MARKERS[key]] === true);
+  return prefs.request_channel_explicit === true ? [...keys, 'requestChannel'] : keys;
+}
+
 function channelValue(value, appPreferences = false) {
   return value === 'push' && appPreferences ? 'push' : CHANNEL_VALUES.includes(value) ? value : 'sms';
 }
@@ -641,6 +654,7 @@ async function loadPreferencePayload(req) {
     // Email/Both offer keys on the ACCOUNT having an address — not on the
     // currently-selected property row alone.
     channelEmailAvailable: accountHasEmail,
+    ...(appPreferencesAvailable(req) && gateEnvValue('GATE_APP_ALERTS_INVITE') ? { visitChannelsChosen: visitChannelsChosen(prefs, channelPrefs) } : {}),
     // Never changes emailEnabled; absent unless the holder's address carries a customer unsubscribe.
     ...(emailResubscribe ? { emailResubscribe } : {}),
     ...(emailBounce ? { emailBounce } : {}),
