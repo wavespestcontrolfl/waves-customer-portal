@@ -70,7 +70,7 @@ const TECHNICIAN_ALLOW_LIST = [
   // service pins every answer to the caller's own visits (tech-answers.js).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/answers(\/.*)?$/ },
   // Vision Snap-to-ID (GATE_TECH_SNAP_ID, dark by default; stateless photo ID + Waves protocol lookup).
-  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/snap-id$/ },
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/snap-id(\/lawn-products)?$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/snap-id\/(analyze|diagnose)$/ },
   // Morning route mix plan, SDS directory, and pure mix/spreader/T&S calculators:
   // read-only / stateless, pinned to the caller's own visits (tech-mix-plan.js).

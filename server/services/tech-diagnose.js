@@ -118,10 +118,10 @@ function findingsOf(json, line) {
 }
 
 // A label or a code is Identify's own answer, with its check of the label.
-function textResult(json, line) {
+function textResult(json, line, grassType) {
   const name = textOf(json.text_name, 120) || (json.shows === 'label' ? 'Product label' : 'Gate code');
   const result = normalizeSnapResult({ category: json.shows, name, confidence: 'medium', extractedText: json.text }, json.shows);
-  attachJugGuardIfNeeded(result, json.shows, line, '');
+  attachJugGuardIfNeeded(result, json.shows, line, grassType);
   return result;
 }
 
@@ -146,8 +146,8 @@ function checkRequest(images, line) {
   return bad ? { error: bad.error } : { photos: checked.map(({ image }, i) => ({ data: image.data, mimeType: image.mediaType, label: `Photo ${i + 1}` })) };
 }
 
-/** `line`: the service it was opened from, or '' when it can be anything. */
-async function diagnosePhotos({ images, line = '' } = {}) {
+/** `line`: the service it was opened from, or '' when it can be anything. `grassType`: the grass a lawn label is checked for. */
+async function diagnosePhotos({ images, line = '', grassType = '' } = {}) {
   const { error, photos } = checkRequest(images, line);
   if (error) return { ok: false, status: 400, error };
   const from = line ? ` They were taken on a ${LINES[line]} service, but say what they show even when it is something else.` : '';
@@ -171,7 +171,7 @@ async function diagnosePhotos({ images, line = '' } = {}) {
       shows: json.shows,
       grass: GRASSES.includes(json.grass) ? json.grass : 'unknown',
       findings: json.shows === 'problem' ? findingsOf(json, line) : [],
-      text: isText ? textResult(json, line) : null,
+      text: isText ? textResult(json, line, grassType) : null,
     },
     meta: { provider: answer.provider || null, model: answer.model || null, fallbackUsed: Boolean(answer.fallbackUsed) },
   };

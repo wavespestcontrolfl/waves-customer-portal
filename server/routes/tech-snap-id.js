@@ -17,6 +17,7 @@ const logger = require('../services/logger');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { SNAP_ID_MODE_LIST, analyzeSnapId } = require('../services/tech-snap-id');
 const { diagnosePhotos } = require('../services/tech-diagnose');
+const { lawnSeenProducts } = require('../services/lawn-seen-products');
 
 // Shared express-rate-limit + rateLimitKey identity bucket (matches
 // server/services/dictation-upload.js) so a stuck client cannot bill unbounded
@@ -57,6 +58,8 @@ router.get('/', (req, res) => {
     enabled,
     modes: SNAP_ID_MODE_LIST,
     canSaveExample: ibFullAccess(req),
+    // Diagnose in place of Identify: the owner's login only until its reads are proven on real photos (owner 2026-12-26).
+    diagnose: ibFullAccess(req),
   });
 });
 
@@ -90,13 +93,24 @@ router.post('/analyze', requireSnapIdGate, snapIdLimiter, async (req, res) => {
 // POST /api/tech/snap-id/diagnose: one to five photos of one problem, read together. It counts as one read.
 router.post('/diagnose', requireSnapIdGate, snapIdLimiter, async (req, res) => {
   try {
-    const { images, line } = req.body || {};
-    const outcome = await diagnosePhotos({ images, line: typeof line === 'string' ? line : '' });
+    const { images, line, grassType } = req.body || {};
+    const outcome = await diagnosePhotos({ images, line: typeof line === 'string' ? line : '', grassType: typeof grassType === 'string' ? grassType.slice(0, 60) : '' });
     if (!outcome.ok) return res.status(outcome.status).json({ error: outcome.error });
     return res.json({ ok: true, result: outcome.result, meta: outcome.meta });
   } catch (err) {
     logger.error(`[tech-snap-id] diagnose failed (${safeErrorCode(err)})`);
     return res.status(500).json({ error: 'Could not read the photos. Try again.' });
+  }
+});
+
+// GET /api/tech/snap-id/lawn-products?grass=: what this month's lawn program uses for what is seen, for Diagnose with no visit.
+router.get('/lawn-products', requireSnapIdGate, async (req, res) => {
+  try {
+    const answer = await lawnSeenProducts(typeof req.query.grass === 'string' ? req.query.grass : undefined);
+    return answer ? res.json(answer) : res.status(404).json({ error: 'No lawn program for that grass.' });
+  } catch (err) {
+    logger.error(`[tech-snap-id] lawn products failed (${safeErrorCode(err)})`);
+    return res.status(500).json({ error: 'Could not load the products. Try again.' });
   }
 });
 

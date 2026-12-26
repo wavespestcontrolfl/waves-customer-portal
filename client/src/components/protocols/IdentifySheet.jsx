@@ -9,19 +9,19 @@ import PestPhotoForm from "./PestPhotoForm";
 import SheetRows, { CopyText, InfoSheet, OpenRow, RowCard } from "./SheetRows";
 
 const SERVICES = { lawn: "Lawn care", tree_shrub: "Tree & shrub", pest: "Pest", termite: "Termite", rodent: "Rodent", mosquito: "Mosquito" };
-const GRASSES = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia" };
-const LEVELS = { high: "High", medium: "Medium", low: "Low" };
+export const GRASSES = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia" };
+export const LEVELS = { high: "High", medium: "Medium", low: "Low" };
 const OFFLINE = "Check your connection and try again.";
 
-/** What the server says about Identify for this login, or null while it is off, not known yet or out of reach. */
+/** What the server says about the photo tools for this login: undefined until it answers, null when they are off or out of reach. */
 export function useIdentify() {
-  const [identify, setIdentify] = useState(null);
+  const [identify, setIdentify] = useState();
   useEffect(() => {
     const controller = new AbortController();
     adminFetch("/tech/snap-id", { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
-      .then((answer) => { if (answer?.enabled && !controller.signal.aborted) setIdentify(answer); })
-      .catch(() => {});
+      .then((answer) => { if (!controller.signal.aborted) setIdentify(answer?.enabled ? answer : null); })
+      .catch(() => { if (!controller.signal.aborted) setIdentify(null); });
     return () => controller.abort();
   }, []);
   return identify;
@@ -61,7 +61,7 @@ function usePhotoReader() {
 const options = (list) => Object.entries(list).map(([value, name]) => <option key={value} value={value}>{name}</option>);
 
 // The job a product label is checked for, and on a lawn its grass.
-function LabelJob({ job, onJob, busy, onCheck }) {
+export function LabelJob({ job, onJob, busy, onCheck }) {
   const lawn = job.serviceType === "lawn";
   return (
     <div className="space-y-3">
@@ -103,7 +103,7 @@ function OurProtocol({ protocol }) {
 }
 
 // What a label warns about comes right under its name: that is the question a jug is photographed for.
-function Found({ result }) {
+export function Found({ result }) {
   const { protocol } = result;
   const label = result.category === "label";
   const rules = [...result.safetyNotes, ...(protocol?.safetyRules || []), protocol?.approvedProducts?.length > 0 && protocol.labelReminder];
@@ -120,7 +120,7 @@ function Found({ result }) {
 }
 
 // The owner may keep this photo as an example in the Pest ID list, for a pest or a lawn finding only.
-function SaveExample({ file, result }) {
+export function SaveExample({ file, result }) {
   const [step, setStep] = useState("");
   if (!["pest", "weed_lawn"].includes(result.category)) return null;
   if (step === "saved") return <ActionFeedback>Saved. Approve it in Pest ID photos.</ActionFeedback>;
