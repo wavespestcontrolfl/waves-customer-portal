@@ -77,6 +77,7 @@ import VisitPrepPhotoSheet from '../components/visit-prep/VisitPrepPhotoSheet';
 import VisitPrepGuidance from '../components/portal/VisitPrepGuidance';
 import AppliedProductsCard from '../components/portal/AppliedProductsCard';
 import ProgramGuideAction from '../components/portal/ProgramGuideAction';
+import { PortalHeading } from '../components/portal/PortalHeading';
 import useSheetViewport from '../hooks/useSheetViewport';
 import { celsiusCapTip } from '../lib/celsiusCapCopy';
 import { deriveIrrigationInchesPerWeek, describeRuntimeBasis, DAY_ALIASES, MAX_RUN_MINUTES, OWNER_HEAD_RATE_IN_PER_HR } from '@waves/irrigation-runtime';
@@ -15479,14 +15480,11 @@ function ReferTab({ customer, onSwitchTab }) {
 // available:false when dark. Informational only — renewal is a conversation,
 // not a portal action (owner 2026-08-11), and coverage terms stay generic,
 // the same stance the renewal email holds.
-function TermiteBondCard({ bonds, compact, card, sectionTitle, primaryButton, secondaryButton, muted, subtle }) {
+function TermiteBondCard({ bonds, compact, card, secondaryButton, muted, subtle }) {
   if (!Array.isArray(bonds) || bonds.length === 0) return null;
-  const termLabel = bonds.length === 1 ? `${bonds[0].termYears}-year bond` : `${bonds.length} bonds on file`;
   return (
     <section data-glass="card" style={{ ...card, padding: 20 }}>
-      <div data-glass="chip" style={sectionTitle}><Icon name="shield" size={14} strokeWidth={2} />Termite Bond</div>
-      <div style={{ marginTop: 8, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>{termLabel}</div>
-      <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>Your bond term and renewal date.</div>
+      <PortalHeading>Termite bond</PortalHeading>
       {bonds.map((bond, index) => {
         const renewalDiff = etDayDiff(bond.renewsAt);
         const renewalPast = renewalDiff != null && renewalDiff < 0;
@@ -15529,8 +15527,8 @@ function TermiteBondCard({ bonds, compact, card, sectionTitle, primaryButton, se
         </span>
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 12 }}>
-        <a href="tel:+19412975749" data-glass-accent="" style={{ ...secondaryButton, textDecoration: 'none', position: 'relative', minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>Call us</a>
-        <a href="sms:+19412975749?body=Hi Waves, I have a question about my termite bond." data-glass-accent="" data-glass-size="primary" style={{ ...primaryButton, textDecoration: 'none', position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>Text us</a>
+        <a href="tel:+19412975749" style={{ ...secondaryButton, textDecoration: 'none', position: 'relative', minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>Call us</a>
+        <a href="sms:+19412975749?body=Hi Waves, I have a question about my termite bond." style={{ ...secondaryButton, textDecoration: 'none', position: 'relative', minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>Text us</a>
       </div>
     </section>
   );
@@ -15550,7 +15548,6 @@ function DocumentsTab({ customer, onSwitchTab }) {
   const documentsRead = usePortalRead('documents', () => api.getDocuments());
   const { loading, error: loadError } = documentsRead;
   const docs = documentsRead.data?.documents || {};
-  const totalDocs = Number(documentsRead.data?.total || 0);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
   const [notice, setNotice] = useState(null);
@@ -15568,19 +15565,6 @@ function DocumentsTab({ customer, onSwitchTab }) {
   };
   const muted = '#475569';
   const subtle = portalGlass ? GLASS_SUBTLE : '#FAF8F3';
-  const sectionTitle = CUSTOMER_SECTION_LABEL;
-  const primaryButton = {
-    ...PORTAL_BUTTON_BASE,
-    background: B.glassNavy,
-    color: '#fff',
-    border: 'none',
-    borderRadius: 10,
-    boxShadow: 'none',
-    padding: '10px 16px', minHeight: 48,
-    fontSize: 14,
-    position: 'relative',
-    letterSpacing: 0,
-  };
   const secondaryButton = {
     ...PORTAL_BUTTON_BASE,
     background: '#fff',
@@ -15743,7 +15727,6 @@ function DocumentsTab({ customer, onSwitchTab }) {
     return (
       <PortalStatePanel
         icon="document"
-        eyebrow="Documents"
         titleAs="h1"
         title="Loading documents"
         message="Checking agreements, inspection reports, insurance certificates, and compliance paperwork."
@@ -15756,7 +15739,6 @@ function DocumentsTab({ customer, onSwitchTab }) {
       <PortalStatePanel
         icon="warning"
         tone="danger"
-        eyebrow="Documents"
         titleAs="h1"
         title="Could not load documents"
         message={loadError}
@@ -15767,12 +15749,12 @@ function DocumentsTab({ customer, onSwitchTab }) {
   }
 
   const categories = [
-    { id: 'service_reports', keys: ['service_report'], label: 'Service Reports', icon: 'clipboard', empty: 'Quarterly Pest Control and other completed visit reports will appear here after service.' },
-    { id: 'wdo', keys: ['wdo_inspection'], label: 'Real Estate', icon: 'clipboard', empty: 'No WDO or real estate reports on file.' },
+    { id: 'service_reports', keys: ['service_report'], label: 'Service reports', icon: 'clipboard', empty: 'Quarterly Pest Control and other completed visit reports will appear here after service.' },
+    { id: 'wdo', keys: ['wdo_inspection'], label: 'Real estate', icon: 'clipboard', empty: 'No WDO or real estate reports on file.' },
     { id: 'agreements', keys: ['service_agreement'], label: 'Agreements', icon: 'shield', empty: 'Your service agreement will appear here after enrollment.' },
     { id: 'insurance', keys: ['insurance_cert'], label: 'Insurance', icon: 'document', empty: 'Insurance certificates will be uploaded by Waves.' },
     { id: 'compliance', keys: ['pesticide_record', 'compliance_certificate'], label: 'Compliance', icon: 'flask', empty: 'Compliance records will appear here when available.' },
-    { id: 'other', keys: ['proposal', 'annual_summary', 'other'], label: 'Other Paperwork', icon: 'paperclip', empty: 'No other paperwork is currently on file.' },
+    { id: 'other', keys: ['proposal', 'annual_summary', 'other'], label: 'Other paperwork', icon: 'paperclip', empty: 'No other paperwork is currently on file.' },
   ];
 
   const typeFilters = [
@@ -15829,27 +15811,14 @@ function DocumentsTab({ customer, onSwitchTab }) {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
 
-  // Year-to-date mini summary — only counts docs from the categories this
-  // tab actually renders, so the number matches what the customer sees.
-  const thisYear = new Date().getFullYear();
-  const visibleDocs = categories.flatMap(c => docsForCategory(c));
-  const visibleDocsByDate = [...visibleDocs].sort((a, b) => documentDate(b) - documentDate(a));
-  const ytdDocs = visibleDocs.filter(d => documentDate(d).getFullYear() === thisYear);
-  const expiringDocs = visibleDocs.filter(d => {
-    const exp = parseDate(d.expirationDate);
-    if (Number.isNaN(exp.getTime())) return false;
-    const days = Math.ceil((exp - new Date()) / 86400000);
-    return days >= 0 && days <= 60;
-  });
-  const latestDoc = visibleDocsByDate[0];
-  const currentTotal = visibleDocs.length;
+  const currentTotal = categories.reduce((sum, c) => sum + docsForCategory(c).length, 0);
   const resultCount = filteredCategories.reduce((sum, c) => sum + c.items.length, 0);
   const hasActiveFilter = search.trim() || typeFilter !== 'all';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {notice && (
-        <div style={{
+        <div role={notice.type === 'error' ? 'alert' : 'status'} style={{
           padding: '12px 14px',
           borderRadius: 8,
           border: `1px solid ${notice.type === 'error' ? `${B.red}33` : '#E7E2D7'}`,
@@ -15863,86 +15832,10 @@ function DocumentsTab({ customer, onSwitchTab }) {
       )}
 
       <section data-glass="card" style={{ ...card, padding: compact ? 20 : 28 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 18, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-          <div style={{ minWidth: 0, flex: '1 1 300px' }}>
-            <div data-gt="eyebrow" style={{
-              display: 'inline-flex', alignItems: 'center', gap: 8,
-              color: PORTAL_SHELL.muted, fontSize: 14, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase',
-            }}>
-              <Icon name="document" size={14} strokeWidth={2} />
-              Document Center
-            </div>
-            <h1 style={{
-              margin: '12px 0 8px',
-              color: B.glassNavy,
-              fontSize: compact ? 28 : 34,
-              lineHeight: 1.1,
-              letterSpacing: 0,
-            }}>
-              Documents
-            </h1>
-            <div style={{ fontSize: 15, color: B.grayDark, lineHeight: 1.55 }}>
-              Service reports, agreements, real estate reports, insurance certificates, and compliance paperwork.
-            </div>
-          </div>
-          {currentTotal > 0 && <div style={{
-            minWidth: compact ? '100%' : 210,
-            padding: '14px 16px',
-            borderRadius: 8,
-            background: subtle,
-            border: '1px solid #E7E2D7',
-            boxSizing: 'border-box',
-          }}>
-            <div style={{ fontSize: 14, color: muted, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0 }}>
-              On file
-            </div>
-            <div style={{ marginTop: 3, fontSize: 24, fontWeight: 700, color: B.glassNavy, fontFamily: FONTS.ui }}>
-              {currentTotal}
-            </div>
-            <div style={{ marginTop: 2, fontSize: 14, color: muted }}>
-              {totalDocs > currentTotal ? `${totalDocs} total on file` : 'Customer documents'}
-            </div>
-          </div>}
-        </div>
+        <h1 style={{ margin: 0, color: B.glassNavy, fontSize: compact ? 28 : 34, lineHeight: 1.1, letterSpacing: 0 }}>Documents</h1>
 
-        {currentTotal > 0 ? <div style={{
-          display: 'grid',
-          gridTemplateColumns: compact ? '1fr 1fr' : 'repeat(4, 1fr)',
-          gap: 10,
-          marginTop: 22,
-        }}>
-          {[
-            { label: `${thisYear} added`, value: ytdDocs.length, sub: `${ytdDocs.length === 1 ? 'document' : 'documents'} this year` },
-            { label: 'Service reports', value: docsForCategory(categories[0]).length, sub: 'After completed visits' },
-            { label: 'Expiring soon', value: expiringDocs.length, sub: expiringDocs.length ? 'Within 60 days' : 'Nothing due soon' },
-            { label: 'Latest', value: latestDoc ? formatDate(latestDoc) : 'None', sub: latestDoc?.title || 'No paperwork yet' },
-          ].map((item) => (
-            <div key={item.label} style={{
-              minWidth: 0,
-              border: '1px solid #E7E2D7',
-              borderRadius: 8,
-              background: subtle,
-              padding: 14,
-              minHeight: compact ? 0 : 78,
-              boxSizing: 'border-box',
-            }}>
-              <div style={{ fontSize: 14, color: muted, fontWeight: 700 }}>{item.label}</div>
-              <div style={{
-                marginTop: 6,
-                color: B.glassNavy,
-                fontSize: typeof item.value === 'number' ? 18 : 14,
-                fontWeight: 700,
-                lineHeight: 1.2,
-                fontFamily: FONTS.ui,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}>{item.value}</div>
-              <div style={{ marginTop: 3, color: muted, fontSize: 14, lineHeight: 1.3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.sub}</div>
-            </div>
-          ))}
-        </div> : <PortalInlineState icon="document" title="No documents yet"
-          message="Your paperwork will appear here when it is available. You can still view completed visits or request paperwork below." />}
+        {currentTotal === 0 && <div style={{ marginTop: 14 }}><PortalInlineState icon="document" title="No documents yet"
+          message="Your paperwork will appear here when it is available. You can still view completed visits or request paperwork below." /></div>}
       </section>
 
       {currentTotal > 0 && <section data-glass="card" style={{ ...card, padding: 20 }}>
@@ -15950,7 +15843,7 @@ function DocumentsTab({ customer, onSwitchTab }) {
             Visits / Payment History filters (owner 08-28). */}
         <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '2fr 1fr', gap: 10 }}>
           <label style={{ display: 'block', minWidth: 0 }}>
-            <div style={{ fontSize: 14, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: 0, marginBottom: 6 }}>Search</div>
+            <div style={{ fontSize: 14, fontWeight: 700, color: muted, marginBottom: 6 }}>Search</div>
             <input
               id="portal-document-search"
               name="documentSearch"
@@ -15968,7 +15861,7 @@ function DocumentsTab({ customer, onSwitchTab }) {
             />
           </label>
           <label style={{ display: 'block', minWidth: 0 }}>
-            <div style={{ fontSize: 14, fontWeight: 700, color: muted, textTransform: 'uppercase', letterSpacing: 0, marginBottom: 6 }}>Type</div>
+            <div style={{ fontSize: 14, fontWeight: 700, color: muted, marginBottom: 6 }}>Type</div>
             <CustomerSelect fullWidth value={typeFilter} onChange={e => setTypeFilter(e.target.value)} aria-label="Document type" className="waves-focus-ring">
               {typeFilters.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
             </CustomerSelect>
@@ -15991,12 +15884,10 @@ function DocumentsTab({ customer, onSwitchTab }) {
         flexWrap: 'wrap',
       }}>
         <div style={{ minWidth: 0, flex: '1 1 100%' }}>
-          <div data-glass="chip" style={sectionTitle}><Icon name="clipboard" size={14} strokeWidth={2} />Service Reports</div>
-          <div style={{ marginTop: 8, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Recent service reports</div>
-          <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>Every completed visit’s report is here and under Visits → Completed.</div>
+          <PortalHeading>{currentTotal > 0 ? 'Past visits' : 'Service reports'}</PortalHeading>
         </div>
-        <button type="button" onClick={() => onSwitchTab?.('services')} data-glass-accent="" style={{ ...secondaryButton, position: 'relative', width: '100%', minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-          Open Completed Visits
+        <button type="button" onClick={() => onSwitchTab?.('services')} style={{ ...secondaryButton, position: 'relative', width: '100%', minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+          See past visits
         </button>
       </section>
 
@@ -16005,7 +15896,6 @@ function DocumentsTab({ customer, onSwitchTab }) {
         compact={compact}
         card={card}
         subtle={subtle}
-        sectionTitle={sectionTitle}
         secondaryButton={secondaryButton}
         muted={muted}
       />
@@ -16035,8 +15925,6 @@ function DocumentsTab({ customer, onSwitchTab }) {
         bonds={termiteBonds}
         compact={compact}
         card={card}
-        sectionTitle={sectionTitle}
-        primaryButton={primaryButton}
         secondaryButton={secondaryButton}
         muted={muted}
         subtle={subtle}
@@ -16053,12 +15941,10 @@ function DocumentsTab({ customer, onSwitchTab }) {
         flexWrap: 'wrap',
       }}>
         <div style={{ minWidth: 0, flex: '1 1 100%' }}>
-          <div data-glass="chip" style={sectionTitle}><Icon name="money" size={14} strokeWidth={2} />Invoices</div>
-          <div style={{ marginTop: 8, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>Invoices and receipts</div>
-          <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>Every invoice and receipt lives in Billing.</div>
+          <PortalHeading>Invoices and receipts</PortalHeading>
         </div>
-        <button type="button" onClick={() => onSwitchTab?.('billing')} data-glass-accent="" style={{ ...secondaryButton, position: 'relative', width: '100%', minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
-          Open Billing
+        <button type="button" onClick={() => onSwitchTab?.('billing')} style={{ ...secondaryButton, position: 'relative', width: '100%', minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+          See invoices
         </button>
       </section>}
 
@@ -16073,20 +15959,19 @@ function DocumentsTab({ customer, onSwitchTab }) {
         flexWrap: 'wrap',
       }}>
         <div style={{ minWidth: 0, flex: '1 1 100%' }}>
-          <div data-glass="chip" style={sectionTitle}><Icon name="document" size={14} strokeWidth={2} />Document Request</div>
-          <div style={{ marginTop: 6, fontSize: 20, color: B.glassNavy, fontWeight: 700 }}>Request paperwork from Waves</div>
+          <PortalHeading>Need something else?</PortalHeading>
           <div style={{ marginTop: 4, fontSize: 14, color: muted, lineHeight: 1.45 }}>
             Tell us what you need and we will upload it to your portal.
           </div>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, width: '100%' }}>
-          <a href="tel:+19412975749" data-glass-accent="" style={{ ...secondaryButton, textDecoration: 'none', position: 'relative', minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+          <a href="tel:+19412975749" style={{ ...secondaryButton, textDecoration: 'none', position: 'relative', minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
             Call
           </a>
-          <a href="sms:+19412975749" data-glass-accent="" data-glass-size="primary" style={{ ...primaryButton, textDecoration: 'none', position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+          <a href="sms:+19412975749" style={{ ...secondaryButton, textDecoration: 'none', position: 'relative', minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
             Text
           </a>
-          <a href="mailto:contact@wavespestcontrol.com?subject=Document%20request" data-glass-accent="" style={{ ...secondaryButton, textDecoration: 'none', position: 'relative', minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+          <a href="mailto:contact@wavespestcontrol.com?subject=Document%20request" style={{ ...secondaryButton, textDecoration: 'none', position: 'relative', minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
             Email
           </a>
         </div>
@@ -16152,7 +16037,7 @@ function DocumentPreviewOverlay({ preview, onClose, onError }) {
           {doc.title || 'Document'}
         </div>
         {canSave && (
-          <button data-glass-accent="" type="button" onClick={handleSave} style={headerButton} aria-label="Save or share this document">
+          <button type="button" onClick={handleSave} style={headerButton} aria-label="Save or share this document">
             <Icon name="download" size={15} strokeWidth={2} style={{ marginRight: 5 }} />
             Save
           </button>
@@ -16183,7 +16068,6 @@ function DocumentSection({ section, items, emptyMessage, onDownload, onShare, on
   const [open, setOpen] = useState(items.length > 0);
   const muted = '#475569';
   const subtle = portalGlass ? GLASS_SUBTLE : '#FAF8F3';
-  const sectionTitle = CUSTOMER_SECTION_LABEL;
   const actionButton = {
     ...PORTAL_BUTTON_BASE,
     background: '#fff',
@@ -16228,8 +16112,8 @@ function DocumentSection({ section, items, emptyMessage, onDownload, onShare, on
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span>
-            <span data-glass="chip" style={{ ...sectionTitle, marginLeft: 0 }}><Icon name={section.icon} size={14} strokeWidth={2} />{section.label}</span>
-            <span style={{ display: 'block', marginTop: 6, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>
+            <span style={{ display: 'block', fontSize: 20, fontWeight: 700, color: B.glassNavy }}>{section.label}</span>
+            <span style={{ display: 'block', marginTop: 2, fontSize: 14, color: muted }}>
               {items.length} document{items.length === 1 ? '' : 's'}
             </span>
           </span>
@@ -16402,7 +16286,7 @@ function DocumentSection({ section, items, emptyMessage, onDownload, onShare, on
                       </div>
                       {isWdo && (
                         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-                          <button data-glass-accent="" type="button" onClick={() => onShareWithRealtor(doc)} style={actionButton}>
+                          <button type="button" onClick={() => onShareWithRealtor(doc)} style={actionButton}>
                             <Icon name="mail" size={14} strokeWidth={2} style={{ marginRight: 5 }} />
                             Realtor email
                           </button>
@@ -16420,7 +16304,7 @@ function DocumentSection({ section, items, emptyMessage, onDownload, onShare, on
                         alignItems: 'stretch',
                       }}>
                         {canShare && (
-                          <button data-glass-accent=""
+                          <button
                             type="button"
                             onClick={() => onShare(doc)}
                             disabled={share === 'copying'}
@@ -16438,7 +16322,7 @@ function DocumentSection({ section, items, emptyMessage, onDownload, onShare, on
                           </button>
                         )}
                         {canDownload && (
-                          <button data-glass-accent=""
+                          <button
                             type="button"
                             onClick={() => onDownload(doc)}
                             style={actionButton}
@@ -18975,7 +18859,7 @@ export default function PortalPage() {
           claim — when the gate returns, the next refresh must re-read the
           list or reads would honor a house the UI no longer names. */}
       <PropertySelectionRevalidator active refresh={refreshProperties} />
-    <div className="portal-root" style={{
+    <div className="portal-root" style={{ '--gt-h2-size': '20px', // one heading size for every portal card
       minHeight: '100vh',
       // Under glass the fixed scene on <html> provides the backdrop; an
       // opaque page wash here would occlude it.
