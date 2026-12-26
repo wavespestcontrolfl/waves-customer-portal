@@ -217,7 +217,7 @@ describe('tech-scorecard-siteone-use', () => {
                 notes: null,
               },
               {
-                service_type: 'Mosquito Treatment - Monthly & Seasonal Plans',
+                service_type: 'Mosquito Treatment - Essential Barrier',
                 product_id: 'prod-2',
                 product_name: 'Talak 7.9 F',
                 inventory_unit: 'fl_oz',
@@ -229,7 +229,7 @@ describe('tech-scorecard-siteone-use', () => {
                 notes: null,
               },
               {
-                service_type: 'Mosquito Treatment - Monthly & Seasonal Plans',
+                service_type: 'Mosquito Treatment - IGR',
                 product_id: 'prod-igr',
                 product_name: 'Tekko Pro',
                 inventory_unit: 'fl_oz',
@@ -297,7 +297,7 @@ describe('tech-scorecard-siteone-use', () => {
       expect(res.products.find((p) => p.productId === 'prod-seasonal')).toBeUndefined();
       expect(res.products.find((p) => p.productId === 'prod-1').expectedQty).toBe(931.84);
       expect(res.products.find((p) => p.productId === 'prod-2').expectedQty).toBe(5);
-      // Every product on the plan's list counts
+      // Composite mosquito program includes both barrier and IGR components
       expect(res.products.find((p) => p.productId === 'prod-igr').expectedQty).toBe(2);
       // Only initial flea visit counts once-per-package Antapex (10 g, not 20 g)
       expect(res.products.find((p) => p.productId === 'prod-antapex').expectedQty).toBe(10);
@@ -396,18 +396,17 @@ describe('tech-scorecard-siteone-use', () => {
     });
   });
 
-  test('a one-time mosquito visit that shares its name with a plan visit is checked against the one-time list', () => {
+  test('visits that share the name Mosquito Control Service read the list of their saved catalog key', () => {
     const { resolveUsageRowsForVisit } = require('../services/tech-scorecard-siteone-use');
-    const list = (product_id) => [{ product_id }];
-    const usage = new Map([
-      ['mosquito treatment - monthly & seasonal plans', list('plan')],
-      ['mosquito treatment - essential barrier', list('barrier')],
-      ['mosquito treatment - igr', list('igr')],
-    ]);
-    const products = (service_key_snapshot) => resolveUsageRowsForVisit({ service_type: 'Mosquito Control Service', service_key_snapshot }, usage)
-      .map((row) => row.product_id);
-    expect(products('mosquito_one_time')).toEqual(['barrier', 'igr']);
-    expect(products('mosquito_monthly')).toEqual(['plan']);
-    expect(products('mosquito_seasonal')).toEqual(['plan']);
+    const usage = new Map(Object.entries({
+      'mosquito treatment - monthly plan': [{ product_id: 'monthly' }],
+      'mosquito treatment - seasonal plan': [{ product_id: 'seasonal' }],
+      'mosquito treatment - essential barrier': [{ product_id: 'barrier' }],
+      'mosquito treatment - igr': [{ product_id: 'igr' }],
+    }));
+    const products = (key) => resolveUsageRowsForVisit({ service_type: 'Mosquito Control Service', service_key_snapshot: key }, usage).map((row) => row.product_id);
+    expect(products('mosquito_monthly')).toEqual(['monthly']);
+    expect(products('mosquito_seasonal')).toEqual(['seasonal']);
+    for (const key of ['mosquito_one_time', 'mosquito_event', 'mosquito_misting_service', null]) expect(products(key)).toEqual(['barrier', 'igr']);
   });
 });
