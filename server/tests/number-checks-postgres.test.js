@@ -94,6 +94,7 @@ postgres('The numbers against migrated PostgreSQL', () => {
     expect((await check('number_money_in')).line).toMatch(/1 of 1 Stripe payout not found in the bank/);
     await ownFeed();
     await bank('2003-06-20', 500);
+    await bank('2003-06-29', 1, { account_label: 'other' });
     await expect(check('number_money_in')).rejects.toMatchObject({ code: 'bank feed ends 2003-06-20' });
   });
 
@@ -131,6 +132,10 @@ postgres('The numbers against migrated PostgreSQL', () => {
     await pay(pat, '2003-06-12', 70, { status: 'disputed' });
     await stripe('2003-06-12T15:00:00Z', 70);
     expect((await check('number_money_in')).off).toBe(false);
+    await pay(pat, '2003-06-11', 72, { status: 'processing' });
+    await pay(pat, '2003-06-12', 72);
+    await stripe('2003-06-11T15:00:00Z', 72);
+    expect((await check('number_money_in')).off).toBe(false);
     const payout = await add('stripe_payouts', { stripe_payout_id: `po_${randomUUID()}`, amount: 500, status: 'paid', arrival_date: '2003-06-20' });
     await bank('2003-06-20', 400, { matched_payout_id: payout, status: 'matched_payout' });
     await bank('2003-06-13', 65, { suggestion: JSON.stringify({ personal: true }) });
@@ -149,6 +154,9 @@ postgres('The numbers against migrated PostgreSQL', () => {
     const check_deposit_id = await add('check_deposits', { customer_id: pat, amount_cents: 15000, received_date: '2003-06-12', status: 'deposited', bank_transaction_id: deposit });
     for (const amount of [100, 50]) await pay(pat, '2003-06-12', amount, { processor: null, metadata: JSON.stringify({ check_deposit_id }) });
     expect((await check('number_money_in')).off).toBe(false);
+    const short = await add('check_deposits', { customer_id: lee, amount_cents: 3000, received_date: '2003-06-12', status: 'deposited', bank_transaction_id: await bank('2003-06-13', 30) });
+    await pay(lee, '2003-06-12', 20, { processor: null, metadata: JSON.stringify({ check_deposit_id: short }) });
+    expect((await check('number_money_in')).line).toMatch(/1 check not equal to the bills paid with it \(Lee Fixture\)\./);
     await pay(sam, '2003-06-12', 150, { processor: null });
     await bank('2003-06-14', 65, { suggestion: JSON.stringify({ plaidRemoved: { at: '2003-06-15' } }) });
     await pay(lee, '2003-06-12', 65, { processor: null });

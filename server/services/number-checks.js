@@ -8,6 +8,8 @@
  */
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { SPEED_TO_LEAD_FRESH_START } = require('../utils/speed-to-lead-fresh-start');
+const { scopeToProspects } = require('./lead-statuses');
+const { excludeInternalTestLeads } = require('./lead-waiting-queue');
 const { whereRecurringPlanCustomer } = require('./mrr-breakdown');
 const { coveredTermsAsOf } = require('./annual-prepay-renewals');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
@@ -50,11 +52,12 @@ function chargesOf(payments) {
 // By the link first, then by amount and date. A payment from a bank account is dated when it clears, up to 12 days after Stripe took it.
 function againstStripe(payments, listed) {
   const pool = [...listed];
-  const charges = chargesOf(payments);
-  let differ = 0;
+  // Settled ones first: one still on its way must not use up the line of one that arrived.
+  const charges = chargesOf(payments).sort((a, b) => (a.status === 'processing') - (b.status === 'processing'));
+  const differ = [];
   const unlinked = charges.filter((charge) => {
     const line = take(pool, (t) => charge.ids.includes(t.payment_id));
-    if (line && cents(line.amount) !== charge.cents) differ += 1;
+    if (line && cents(line.amount) !== charge.cents) differ.push(charge);
     return !line;
   });
   const missing = unlinked.filter((charge) => !take(pool, (t) => !t.payment_id && cents(t.amount) === charge.cents && within(t.day, charge.day, 12, 1)));
@@ -71,10 +74,11 @@ function againstBank(payouts, checks, typed, deposits) {
   return { noPayout, noDeposit: [...noCheck, ...typed.filter((row) => !alike(row, 5, 21))] };
 }
 
-// The last day each outside list is complete to. A list that stopped proves nothing, so an old one breaks the check.
+// The last day each outside list is complete to, for the bank that of the account furthest behind. A list that stopped proves nothing, so an old one breaks the check.
 async function lastDays(conn, now) {
-  const [row] = await rowsOf(conn, `SELECT (SELECT MAX(txn_date)::text FROM bank_transactions WHERE source = 'plaid' AND account_type = 'bank') AS bank,
-    (SELECT (${ET_DAY('last_sync_at')} - 1)::text FROM stripe_sync_state WHERE sync_type = 'balance_transactions') AS stripe`);
+  const [row] = await rowsOf(conn, `SELECT (SELECT MIN(last)::text FROM (SELECT MAX(txn_date) AS last FROM bank_transactions
+      WHERE source = 'plaid' AND account_type = 'bank' AND txn_date >= ? GROUP BY account_label) a) AS bank,
+    (SELECT (${ET_DAY('last_sync_at')} - 1)::text FROM stripe_sync_state WHERE sync_type = 'balance_transactions') AS stripe`, [daysBefore(now, 60)]);
   const old = (day, days) => !day || day < daysBefore(now, days);
   if (old(row.bank, FEED_MAX_DAYS)) throw Object.assign(new Error('bank feed is old'), { code: `bank feed ends ${row.bank || 'nowhere'}` });
   if (old(row.stripe, STRIPE_MAX_DAYS + 1)) throw Object.assign(new Error('Stripe list is old'), { code: `Stripe's list ends ${row.stripe || 'nowhere'}` });
@@ -85,7 +89,7 @@ async function lastDays(conn, now) {
 // against the deposits in the bank feed. Stripe's list is judged up to the last day it was read to the end. A check waits up to 10
 // days to be deposited, so younger ones are not judged.
 async function moneyIn(conn, now) {
-  const [from, to] = [daysBefore(now, 31), daysBefore(now, 1)];
+  const [from, to] = [daysBefore(now, 30), daysBefore(now, 1)];
   const feeds = await lastDays(conn, now);
   const [[{ total }], payments, listed, payouts, checks, typed, deposits] = await Promise.all([
     rowsOf(conn, "SELECT SUM(amount) AS total FROM payments WHERE status = 'paid' AND payment_date BETWEEN ? AND ?", [from, to]),
@@ -98,8 +102,9 @@ async function moneyIn(conn, now) {
     rowsOf(conn, `SELECT payment_id, amount, ${ET_DAY('created_at_stripe')}::text AS day FROM stripe_payout_transactions
       WHERE type IN ('charge', 'payment') AND ${ET_DAY('created_at_stripe')} BETWEEN ? AND ? ORDER BY created_at_stripe, id`, [daysBefore(now, 57), to]),
     rowsOf(conn, "SELECT id, amount, arrival_date::date::text AS day FROM stripe_payouts WHERE status = 'paid' AND arrival_date::date BETWEEN ?::date AND ?::date - 2 ORDER BY arrival_date, id", [from, feeds.bank]),
-    rowsOf(conn, `SELECT d.bank_transaction_id, d.amount_cents / 100.0 AS amount, d.received_date::text AS day, ${NAME} AS name FROM check_deposits d LEFT JOIN customers c ON c.id = d.customer_id
-      WHERE d.received_date BETWEEN ? AND ? AND EXISTS (SELECT 1 FROM payments p WHERE p.status = 'paid' AND p.metadata::jsonb ->> 'check_deposit_id' = d.id::text) ORDER BY d.received_date, d.id`, [from, daysBefore(now, 10)]),
+    rowsOf(conn, `SELECT d.bank_transaction_id, d.amount_cents / 100.0 AS amount, d.received_date::text AS day, ${NAME} AS name,
+        (SELECT SUM(p.amount) FROM payments p WHERE p.status IN ('paid', 'refunded', 'disputed') AND p.metadata::jsonb ->> 'check_deposit_id' = d.id::text) AS paid
+      FROM check_deposits d LEFT JOIN customers c ON c.id = d.customer_id WHERE d.status <> 'voided' AND d.received_date BETWEEN ? AND ? ORDER BY d.received_date, d.id`, [from, daysBefore(now, 10)]),
     rowsOf(conn, `SELECT p.amount, p.payment_date::text AS day, ${NAME} AS name FROM payments p LEFT JOIN customers c ON c.id = p.customer_id
       WHERE COALESCE(p.processor, '') <> 'stripe' AND p.status = 'paid' AND p.amount > 0 AND p.metadata::jsonb ->> 'check_deposit_id' IS NULL AND p.payment_date BETWEEN ? AND ? ORDER BY p.payment_date, p.id`, [from, daysBefore(now, 10)]),
     rowsOf(conn, `SELECT b.id, ABS(b.amount) AS amount, b.txn_date::text AS day, b.matched_payout_id AS payout_id, EXISTS (SELECT 1 FROM check_deposits d WHERE d.bank_transaction_id = b.id) AS of_check
@@ -108,12 +113,14 @@ async function moneyIn(conn, now) {
   ]);
   const judged = ({ day }) => day >= from && day <= to && day <= feeds.stripe;
   const stripe = againstStripe(payments, listed);
-  const [missing, extra] = [stripe.missing.filter(judged), stripe.extra.filter(judged)];
+  const [missing, extra, differ] = [stripe.missing, stripe.extra, stripe.differ].map((rows) => rows.filter(judged));
+  const split = checks.filter((row) => cents(row.paid) !== cents(row.amount));
   const { noPayout, noDeposit } = againstBank(payouts, checks, typed, deposits);
   const wrong = [
     missing.length && `${many(missing.length, 'payment')} in the portal ${missing.length === 1 ? 'is' : 'are'} not on Stripe's list`,
     extra.length && `${many(extra.length, 'Stripe payment')} ${extra.length === 1 ? 'is' : 'are'} not in the portal`,
-    stripe.differ && `${many(stripe.differ, 'payment')} ${stripe.differ === 1 ? 'has' : 'have'} another amount at Stripe`,
+    differ.length && `${many(differ.length, 'payment')} ${differ.length === 1 ? 'has' : 'have'} another amount at Stripe`,
+    split.length && `${many(split.length, 'check')} not equal to the bills paid with ${split.length === 1 ? 'it' : 'them'}${some(split.map((row) => row.name))}`,
     noPayout.length && `${noPayout.length} of ${many(payouts.length, 'Stripe payout')} not found in the bank`,
     noDeposit.length && `${many(noDeposit.length, 'check, Zelle or cash payment', 'check, Zelle or cash payments')} with no deposit of that amount${some(noDeposit.map((row) => row.name))}`,
   ].filter(Boolean);
@@ -181,7 +188,7 @@ async function planNotBilled(conn, now) {
 async function leadsIn(conn, now) {
   const from = addETDays(now, -7);
   const [[leads], calls] = await Promise.all([
-    conn('leads').whereNull('deleted_at').where('first_contact_at', '>=', from).count('* as n'),
+    excludeInternalTestLeads(conn('leads').whereNull('deleted_at').modify(scopeToProspects), conn).where('first_contact_at', '>=', from).count('* as n'),
     whereNotSandboxCall(conn('call_log as cl'), 'cl.source').where('cl.direction', 'inbound').where('cl.created_at', '>=', from).where('cl.duration_seconds', '>=', 60).where('cl.answered_by', 'human')
       .whereRaw(`LENGTH(${TEN('cl.from_phone')}) = 10`)
       .whereRaw(`NOT EXISTS (SELECT 1 FROM customers c WHERE c.deleted_at IS NULL AND ${TEN('c.phone')} = ${TEN('cl.from_phone')})`)
