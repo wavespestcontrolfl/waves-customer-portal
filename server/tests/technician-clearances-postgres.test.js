@@ -14,6 +14,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const path = require('path');
 const { randomUUID } = require('node:crypto');
 const migration = require('../models/migrations/20261225040000_technician_clearances');
+const clearedMigration = require('../models/migrations/20261226010000_technician_clearances_default_cleared');
 const { clearanceFor } = require('../services/auto-dispatch/service-category');
 const capabilities = require('../services/technician-capabilities');
 const { capabilityOffWarningsFor } = require('../services/technician-eligibility');
@@ -86,7 +87,8 @@ describeDb('clearances on PostgreSQL', () => {
     delete process.env.GATE_SERVICE_LINE_MAP;
   });
 
-  test.each([['WDO', WDO, TERMITE, 'wdo'], ['Arborjet', PALM, SHRUB, 'arborjet']])('%s goes to the owner until the hire is cleared; the rest of the line stays his', async (_name, needs, plain, clearance) => {
+  test.each([['WDO', WDO, TERMITE, 'wdo'], ['Arborjet', PALM, SHRUB, 'arborjet']])('%s goes to the owner while the hire is Off for it; the rest of the line stays his', async (_name, needs, plain, clearance) => {
+    await capabilities.writeCapabilities(trx, hire, [{ service_category: clearance, state: 'off' }], owner);
     const pick = (service) => pickLineTechnician(trx, { serviceType: service.service_type, date: DAY });
     expect(await pick(needs)).toMatchObject({ technicianId: owner, reason: 'gap_capability_off' });
     expect(await resolveLineTechnician(trx, { serviceType: needs.service_type, date: DAY })).toMatchObject({ technicianId: owner, reason: 'gap_capability_off' });
@@ -117,7 +119,7 @@ describeDb('clearances on PostgreSQL', () => {
   test('office Auto keeps the catalog line for the main service while job type checks are off: Off for general pest does not drop a lawn row', async () => {
     delete process.env.GATE_TECH_JOB_TYPE_CHECKS;
     const palm = await trx('services').where({ service_key: 'palm_treatment' }).first('id', 'service_key', 'name');
-    await capabilities.writeCapabilities(trx, hire, [{ service_category: 'general', state: 'off' }], owner);
+    await capabilities.writeCapabilities(trx, hire, [{ service_category: 'general', state: 'off' }, { service_category: 'arborjet', state: 'off' }], owner);
     const auto = async (serviceType, extra) => (await assignableTechnicians(trx, { day: DAY, serviceType, ...extra })).map((t) => t.id);
     expect(await auto(palm.name, { serviceId: palm.id, serviceKey: palm.service_key })).toContain(hire);
     expect(await auto(PALM.service_type)).not.toContain(hire);
@@ -134,5 +136,28 @@ describeDb('clearances on PostgreSQL', () => {
     expect(await rowsOf(prospective)).toEqual(off);
     expect(await rowsOf(notYetInField)).toEqual(off);
     expect(await rowsOf(owner)).toEqual([]);
+  });
+
+  test('a new hire starts Cleared and is given the work', async () => {
+    for (const needs of [WDO, PALM]) {
+      expect(await pickLineTechnician(trx, { serviceType: needs.service_type, date: DAY })).toMatchObject({ technicianId: hire, reason: 'home' });
+    }
+    const states = Object.fromEntries((await capabilities.listCapabilities(trx, hire)).map((c) => [c.service_category, c.state]));
+    expect(states).toMatchObject({ wdo: 'qualified', arborjet: 'qualified', termite: 'review_required' });
+  });
+
+  test('the second migration clears every technician and keeps who verified a row already Cleared', async () => {
+    const prospective = await technician({ active: false, employment_status: 'prospective' });
+    await migration.down(trx);
+    await migration.up(trx);
+    await capabilities.writeCapabilities(trx, hire, [{ service_category: 'wdo', state: 'qualified' }], owner);
+    await clearedMigration.up(trx);
+    await clearedMigration.up(trx);
+    const on = [{ service_category: 'arborjet', active: true }, { service_category: 'wdo', active: true }];
+    for (const id of [prospective, hire, owner]) expect(await rowsOf(id)).toEqual(on);
+    const everyone = await trx('technicians').count('* as n').first();
+    const cleared = await trx('technician_capabilities').whereIn('service_category', ['wdo', 'arborjet']).where({ active: true, capability_level: 'qualified' }).count('* as n').first();
+    expect(Number(cleared.n)).toBe(2 * Number(everyone.n));
+    expect(await trx('technician_capabilities').where({ technician_id: hire, service_category: 'wdo' }).first('source', 'verified_by')).toEqual({ source: 'admin', verified_by: owner });
   });
 });
