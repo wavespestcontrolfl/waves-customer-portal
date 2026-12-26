@@ -15684,7 +15684,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
                 <PortalHeading as="label" htmlFor="portal-request-description">Details</PortalHeading>
                 <div style={helperText}>
                   {selectedCategory
-                    ? `Tell us what you are seeing for ${selectedCategory.label.toLowerCase()}.`
+                    ? (['pest_issue', 'lawn_concern'].includes(category) ? 'Tell us what you are seeing.' : 'Tell us what you need.')
                     : 'Tell us what you are seeing and what you need from Waves.'}
                 </div>
                 <textarea

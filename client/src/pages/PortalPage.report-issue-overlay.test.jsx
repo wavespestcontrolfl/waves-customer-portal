@@ -384,4 +384,17 @@ describe('ReportIssueOverlay mount safety', () => {
     expect(document.querySelector('#portal-request-description')).toBeNull();
     expect(refreshed).toHaveBeenCalledTimes(1);
   });
+
+  it.each([
+    [/pest issue/i, 'Tell us what you are seeing.'],
+    [/lawn concern/i, 'Tell us what you are seeing.'],
+    [/billing help/i, 'Tell us what you need.'],
+    [/schedule change/i, 'Tell us what you need.'],
+  ])('asks for details in plain words after picking %s', async (type, words) => {
+    echo.value = undefined;
+    const { fireEvent } = await import('@testing-library/react');
+    render(<ReportIssueOverlay open onClose={() => {}} customer={customer} propertyAddress="418 Oak Ave" currentEntry={secondary} savedScope />);
+    fireEvent.click(await screen.findByRole('button', { name: type }));
+    expect(await screen.findByText(words)).toBeInTheDocument();
+  });
 });
