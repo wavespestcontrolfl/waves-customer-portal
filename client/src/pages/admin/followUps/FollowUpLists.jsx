@@ -48,6 +48,10 @@ const STARTED = { en_route: 'set out', on_site: 'arrived' };
 const billed = (status) => status && status !== 'none' && `invoice ${status}`;
 const closeLink = ({ id, day }) => `/admin/dispatch?${new URLSearchParams({ tab: 'schedule', date: day, completeService: id })}`;
 
+// The closeout is filled in already: it opens in the sheet it was made in. Over today, the day a phone still has with no signal; the
+// visit's own day may not load then.
+const unsentLink = ({ id }) => `/admin/dispatch?${new URLSearchParams({ tab: 'schedule', date: etDateString(), savedCloseout: id })}`;
+
 // The New appointment form for this customer and property, with the same technician, on the day it is due. For a day that is over: today.
 function bookLink({ customerId, propertyId, due, technicianId }) {
   const today = etDateString();
@@ -59,6 +63,7 @@ function bookLink({ customerId, propertyId, due, technicianId }) {
 
 // Any missed visit gets a new time, which settles it. A no-show is over: it is booked again, and a person says when that is done.
 function visitButtons(row, act, onMove) {
+  if (row.unsent) return [['Open', unsentLink(row)]];
   const undecided = row.flag && !row.missed && ['Missed', act.miss];
   if (row.status === 'no_show') return [['Book', bookLink(row)], undecided, row.flag && ['Done', act.handled]];
   return row.missed ? [['Move', onMove], ['Undo', act.undo]] : [row.arrived === false && !row.flag && ['Move', onMove], ['Close', closeLink(row)], undecided];
@@ -70,7 +75,8 @@ export function VisitsToClose({ title, rows, act, onMove }) {
       {(row) => (
         <WorkRow key={row.id} row={row} act={act} buttons={visitButtons(row, act, onMove)}
           note={<>
-            {lines(row.service, facts(dayOf(row.day), row.technician, STARTED[row.status], row.worth > 0 && usd(row.worth), billed(row.invoice)))}
+            {lines(row.service, facts(dayOf(row.day) || row.savedAt, row.technician, STARTED[row.status], row.worth > 0 && usd(row.worth), billed(row.invoice)))}
+            {row.unsent && <span className="block text-alert-fg">Not sent</span>}
             {(row.missed || row.status === 'no_show') && <span className="block text-alert-fg">{row.status === 'no_show' ? 'No-show' : 'Missed'}</span>}
           </>} />
       )}
