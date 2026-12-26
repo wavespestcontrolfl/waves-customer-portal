@@ -10,7 +10,7 @@ import SlideRow from './SlideRow';
 export const Section = ({ title, children }) => <Card><CardBody><SlideRow title={title}>{children}</SlideRow></CardBody></Card>;
 
 // What stands in for a picture we do not have yet.
-const GEAR_ICONS = { flashlight: Flashlight, headlamp: Flashlight, gloves: Hand, milwaukee_batteries: BatteryCharging, backpack_sprayer: SprayCan, mist_blower: SprayCan, bg_sprayer: SprayCan, lawn_spray_gun: SprayCan };
+const GEAR_ICONS = { flashlight: Flashlight, headlamp: Flashlight, gloves: Hand, milwaukee_batteries: BatteryCharging, backpack_sprayer: SprayCan, weed_backpack: SprayCan, mist_blower: SprayCan, bg_sprayer: SprayCan, lawn_gun_tip: SprayCan };
 
 export const Icon = ({ of: Shape }) => <Shape size={44} aria-hidden="true" />;
 

@@ -2522,6 +2522,22 @@ function plannedProducts(selected) {
   return [...byId.values()];
 }
 
+// What the visit puts in the lawn tank, for the Truck page, in mixing order: each whole-lawn product at the plan's own strength (its
+// rate over the plan's water), and the water the lawn takes. Products sprayed in different amounts of water are different tanks. A
+// spot, a step mixed on its own or a lawn with no size gives none.
+function tankMixes(selected, mixingOrder = []) {
+  const stepOf = new Map(mixingOrder.map(({ productId, step }) => [String(productId), step]));
+  const order = (line) => stepOf.get(String(line.product.id)) ?? 99;
+  const tanks = new Map();
+  const wholeLawn = ({ planMix: mix, product, bermudaStep }) => !bermudaStep && mix?.amount > 0 && mix.carrierGallons > 0 && mix.areaFactor === 1 && isTankMixable(product);
+  for (const { product, planMix: mix } of selected.filter(wholeLawn).sort((a, b) => order(a) - order(b))) {
+    const gallonsPer1000 = Number(((mix.carrierGallons * 1000) / mix.treatedSqft).toFixed(2));
+    if (!tanks.has(gallonsPer1000)) tanks.set(gallonsPer1000, { gallons: mix.carrierGallons, products: [] });
+    tanks.get(gallonsPer1000).products.push({ productId: String(product.id), name: product.name, perGallon: mix.ratePer1000 / gallonsPer1000, unit: String(mix.amountUnit).replace(/_/g, ' ') });
+  }
+  return [...tanks.values()];
+}
+
 function stockTiles(merged) {
   const planned = merged.filter((line) => line.selected !== false);
   const plannedIds = new Set(planned.map((line) => String(line.product.id)));
@@ -2545,7 +2561,7 @@ const gearUses = (lines, entries) => lines.map((line) => ({
   sprayers: entryMixRateRows(entryForLine(line, entries)).filter((row) => String(row.productId) === String(line.product.id)).flatMap((row) => row.sprayers || []).map(normalizeSprayerKey),
 }));
 
-function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = null, sprayCheck, tank, isToday, now, labelSources = {}, rainRules = { waves: {} } }) {
+function dispatchReadiness({ facts, lines, products = [], mixingOrder, blocks, lawnGrass = null, sprayCheck, tank, isToday, now, labelSources = {}, rainRules = { waves: {} } }) {
   const issues = [];
   // Why a lawn plan lists nothing, when it is known: said in place of "No products resolved" and "Plan blocked".
   const planReason = lawnGrass?.title || (blocks.some((block) => block.code === ALTERNATE_ADDRESS_BLOCK.code) ? 'Visit is at another address' : null);
@@ -2568,7 +2584,7 @@ function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = nu
   });
   if (!tank.calibrated && needsCarrier) issues.push({ kind: 'carrier', status: 'unknown', label: 'No carrier rate' });
   issues.push(...planIssues({ blocks, planReason, stockHeld: stock.some((issue) => issue.status === 'hold') }));
-  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean), stock: stockTiles(merged), products: plannedProducts(selected), dryNeed: longestDryNeed(selected.map((line) => line.product), { labelSources, rainRules }) };
+  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean), stock: stockTiles(merged), products: plannedProducts(selected), tanks: tankMixes(selected, mixingOrder), dryNeed: longestDryNeed(selected.map((line) => line.product), { labelSources, rainRules }) };
 }
 
 // The warnings beside a month-reference mix (owner 2026-11-26: warned, never blocked), every check that used to withhold it
@@ -2674,7 +2690,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
       .catch((err) => logger.warn(`[job-card] rain rule shadow not recorded: ${err.message}`));
   }
   if (readinessOnly) {
-    const readiness = dispatchReadiness({ facts, lines: settleChoices(cardLines, procedureEntries), products, blocks, lawnGrass, sprayCheck, tank, isToday, now, labelSources, rainRules });
+    const readiness = dispatchReadiness({ facts, lines: settleChoices(cardLines, procedureEntries), products, mixingOrder, blocks, lawnGrass, sprayCheck, tank, isToday, now, labelSources, rainRules });
     // Truck kit (docs/tool-inventory-tracker-scope.md PR 2): a required tool
     // the assigned truck lacks is a hold like stock or weather (add-ons and
     // the never-fatal read live in truck-kit.js).

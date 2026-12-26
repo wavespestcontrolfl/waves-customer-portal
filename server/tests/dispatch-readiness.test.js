@@ -174,3 +174,24 @@ test('a one-time lawn visit nobody picked a treatment for is red (owner 2026-12-
   expect(issuesFor({ treatment: 'weed' })).toEqual([]);
   expect(issuesFor(null)).toEqual([]);
 });
+
+describe('the lawn tank on the Truck page', () => {
+  const liquid = (id, ratePer1000, carrier = 2, over = {}) => ({ selected: true, product: { ...product, id, name: id }, planMix: { ratePer1000, amount: ratePer1000 * 7.5, amountUnit: 'fl_oz', areaFactor: 1, treatedSqft: 7500, carrierGallons: carrier * 7.5, ...over } });
+  const tanks = (lines, mixingOrder) => dispatchReadiness({ ...base, lines, mixingOrder }).tanks;
+
+  test("each whole-lawn product is at the plan's own strength, in mixing order: 330 and 27.5 fl oz in 110 gal", () => {
+    const [tank, ...others] = tanks([liquid('micros', 6), liquid('dithiopyr', 0.5)], [{ productId: 'dithiopyr', step: 1 }, { productId: 'micros', step: 2 }]);
+    expect(others).toEqual([]);
+    expect(tank).toEqual({ gallons: 15, products: [{ productId: 'dithiopyr', name: 'dithiopyr', perGallon: 0.25, unit: 'fl oz' }, { productId: 'micros', name: 'micros', perGallon: 3, unit: 'fl oz' }] });
+    expect(tank.products.map(({ perGallon }) => perGallon * 110)).toEqual([27.5, 330]);
+  });
+
+  test('products sprayed in different amounts of water are never one tank', () => {
+    expect(tanks([liquid('micros', 6), liquid('wettable', 0.4, 4)]).map(({ gallons, products }) => [gallons, products.map(({ name }) => name)])).toEqual([[15, ['micros']], [30, ['wettable']]]);
+  });
+
+  test('a spreader product, a spot, a step of its own, one not chosen and a lawn with no size stay out', () => {
+    const granular = { ...liquid('fertilizer', 3), product: { ...product, id: 'g', application_method: 'granular' } };
+    expect(tanks([granular, liquid('spot', 1, 2, { areaFactor: 0.1 }), { ...liquid('removal', 1), bermudaStep: true }, { ...liquid('optional', 1), selected: false }, liquid('unmeasured', 6, 2, { amount: null, carrierGallons: null, treatedSqft: null })])).toEqual([]);
+  });
+});
