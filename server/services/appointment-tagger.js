@@ -91,7 +91,9 @@ class AppointmentTagger {
   // welcome post-commit. The welcome's history checks are scoped to rows
   // created before the triggering booking, which is only meaningful for a
   // just-inserted row. Prep flows carry their own dedupe and always run.
-  async onServiceScheduled(scheduledServiceId, { suppressWelcome = false } = {}) {
+  // opts.tagOnly labels the visit and stops: no prep, welcome, WDO research or draft estimate (a technician's own booking:
+  // the owner approved only the reminders, no other message and no spend).
+  async onServiceScheduled(scheduledServiceId, { suppressWelcome, tagOnly } = {}) {
     const service = await db('scheduled_services')
       .where('scheduled_services.id', scheduledServiceId)
       .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
@@ -105,6 +107,7 @@ class AppointmentTagger {
 
     const type = this.classifyAppointmentType(service.service_type);
     await db('scheduled_services').where({ id: scheduledServiceId }).update({ appointment_type: type.tag });
+    if (tagOnly) return;
 
     // Booking-triggered estimate pre-draft (GATE_ESTIMATOR_BOOKING_PREDRAFTS,
     // default OFF): a Waves Assessment booking seeds a draft estimate so the

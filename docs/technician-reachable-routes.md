@@ -291,6 +291,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/schedule/:id/home-note/photos` | admin-schedule |
 | DELETE | `/api/admin/schedule/:id/home-note/photos/:photoId` | admin-schedule |
 | POST | `/api/admin/schedule/:id/invoice` | admin-schedule |
+| GET | `/api/admin/schedule/:id/next-visit` | admin-schedule |
+| POST | `/api/admin/schedule/:id/next-visit` | admin-schedule |
 | POST | `/api/admin/schedule/:id/no-show-report` | admin-schedule |
 | POST | `/api/admin/schedule/:id/onsite-treat-today` | admin-schedule |
 | POST | `/api/admin/schedule/:id/prepay-switch` | admin-schedule |

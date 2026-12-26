@@ -2788,7 +2788,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         service={stopMenuService}
         dayActions={phoneStopActions({ compactDay: compactDay && !offlineSnapshotAt, services, date, stopMenuService, technicians, office: isAdminRole,
           onEnRoute: handleEnRoute, onRefresh: () => fetchSchedule(date) })}
-        office={isAdminRole}
+        office={isAdminRole} canBook={safeData.techBookVisit === true}
         onQuickLink={(svc, kind, channel) => mintQuickLink(buildScheduleMessageTarget(svc, isAdminRole), svc.id, kind, channel)}
         linkPending={linkPending}
         linkError={linkError}

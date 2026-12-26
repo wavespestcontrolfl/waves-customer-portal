@@ -8155,8 +8155,8 @@ router.get('/', async (req, res, next) => {
       // GATE_NEW_CALLER_BOOKING: New Appointment's Book saves a new caller's visit by address, no customer yet.
       newCallerBooking: isEnabled('newCallerBooking'),
       // GATE_VISIT_HOLD: both apps show the hold action only when this is true.
-      // GATE_TECH_PRICE_CHANGES: a technician's Edit opens the visit's price only when this is true.
-      visitHold: visitHoldService.visitHoldLive(), techPriceChanges: require('../config/feature-gates').techPriceChangesLive(),
+      // GATE_TECH_PRICE_CHANGES and GATE_TECH_BOOK_VISIT: a technician's Edit opens the price, and their stop menu has Book, only when true.
+      visitHold: visitHoldService.visitHoldLive(), techPriceChanges: require('../config/feature-gates').techPriceChangesLive(), techBookVisit: require('../config/feature-gates').techBookVisitLive(),
       // GATE_RAINOUT_BATCH_MOVER: Dispatch shows 1-tap Post-Rain Route Mover to admins only when true.
       rainoutBatchMover: rainoutBatchMoverEnabledFor(req.techRole),
       techSummary: Object.values(byTech),
@@ -9506,7 +9506,9 @@ function throwIfBookingConflict(approvedBooking, rejectOnConflict) {
   }
 }
 
-async function assertNoDuplicateAttemptMarker(trx, customerId, marker) {
+// Under the create transaction's customer lock, so of two attempts at once the second sees the first.
+async function assertNoDuplicateAttempt(trx, customerId, { attemptIdempotencyMarker: marker, assertNotBooked }) {
+  if (assertNotBooked) await assertNotBooked(trx);
   if (!marker) return;
   const existing = await trx('scheduled_services')
     .where({ customer_id: customerId })
@@ -10470,7 +10472,7 @@ async function scheduleCreateHandler(req, res, next) {
     let lockedLinkedEstimate = linkedEstimate;
     // Road times for the booked hour (save road buy): bought BEFORE the transaction, so the save's route check and
     // route number below read the same Google road times the Edit dialog's
-    // check does. This is an admin route (requireAdmin): the staff user pays.
+    // check does. The office user pays; a technician's own booking (tech-book-visit) buys none.
     // A parent with a time, a technician and a location only; any refusal,
     // error or slow answer leaves the save on the cache and the model.
     // An approved (Intelligence Bar card) booking never buys one: the card showed no road-time spend.
@@ -10484,7 +10486,7 @@ async function scheduleCreateHandler(req, res, next) {
       const stopLng = stopPin.lng ?? null;
       if (stopLat != null && stopLng != null) {
         await require('../services/scheduling/save-road-buy').buyRoadsBeforeSave({
-          spender: req.technicianId, date: dateOnly(scheduledDate), technicianId: resolvedTechId,
+          ...adminOnlyFields(req, { spender: req.technicianId }), date: dateOnly(scheduledDate), technicianId: resolvedTechId,
           windowStart, windowEnd: computedEnd,
           prospective: { lat: stopLat, lng: stopLng, estimated_duration_minutes: duration, service_type: serviceType,
             is_recurring: !!isRecurring },
@@ -10510,7 +10512,7 @@ async function scheduleCreateHandler(req, res, next) {
       // the same lock in the same position, so the #3011 customer-row →
       // series-advisory order below is unchanged relative to it.
       await lockCustomerComms(trx, customerId);
-      await assertNoDuplicateAttemptMarker(trx, customerId, req.attemptIdempotencyMarker);
+      await assertNoDuplicateAttempt(trx, customerId, req);
       // An approved booking carries no inspection credit: the credit lock is taken here (comms -> credit -> customer row, as
       // create_appointment takes it), and an open offer, paused ones included, is a change since the card.
       if (approvedBooking) {
@@ -11831,7 +11833,7 @@ async function scheduleCreateHandler(req, res, next) {
         // Trigger appointment type automations
         try {
           const AppointmentTagger = require('../services/appointment-tagger');
-          await AppointmentTagger.onServiceScheduled(svc.id);
+          await AppointmentTagger.onServiceScheduled(svc.id, req.taggerOptions);
         } catch (e) { logger.error(`Appointment tagger failed: ${e.message}`); }
 
         try {
@@ -15431,6 +15433,28 @@ router.put('/:id/price', async (req, res, next) => {
 router.post('/:id/no-show-report', async (req, res, next) => {
   try {
     res.json(await require('../services/tech-no-show').reportNoShow(req));
+  } catch (err) { next(err); }
+});
+// What a visit costs this customer with nothing typed: the create handler's price, and its free re-service for a member.
+// `listed` is the figure the handler checks against expected_price.
+async function plainVisitPrice({ customer, service, propertyId }) {
+  const pricing = await buildAppointmentPricing({
+    serviceRecord: service, serviceType: service.name, serviceId: service.id, customer,
+    refillContext: { propertyId: propertyId || null, sourceEstimateId: null, isRecurring: false },
+  });
+  const free = isReService({ serviceKey: service.service_key, serviceName: service.name, serviceType: service.name })
+    && customerEligibleForFreeCallback(customer);
+  return { price: free ? 0 : pricing.finalPrice ?? null, listed: pricing.finalPrice };
+}
+// A technician books a visit from a stop on their own route (services/tech-book-visit.js).
+router.get('/:id/next-visit', async (req, res, next) => {
+  try {
+    res.json(await require('../services/tech-book-visit').quoteNextVisit(req, { priceOf: plainVisitPrice }));
+  } catch (err) { next(err); }
+});
+router.post('/:id/next-visit', async (req, res, next) => {
+  try {
+    await require('../services/tech-book-visit').bookNextVisit(req, res, next, { priceOf: plainVisitPrice, create: scheduleCreateHandler });
   } catch (err) { next(err); }
 });
 router.get('/:id/checkout-services', async (req, res, next) => {
