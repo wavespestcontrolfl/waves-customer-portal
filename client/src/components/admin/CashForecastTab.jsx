@@ -11,6 +11,7 @@ import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContai
 import { ActionFeedback, Button, Card, Field, Input, Select, Table, THead, TBody, TR, TH, TD, useConfirmDialog } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
 import ActionSlider from "./ActionSlider";
+import { ForecastCharts } from "../../pages/admin/mock-slides";
 import { MobileCreateAction, MobileInlineFormReveal } from "./AdminMobileActionSlot";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 
@@ -596,8 +597,7 @@ export default function CashForecastTab() {
       </div>
       {error && <ActionFeedback error onRetry={load} className="mb-4">The forecast could not be read again: {error}. These numbers are from the last read.</ActionFeedback>}
       <div style={{ opacity: loading ? 0.6 : 1 }}>
-        <ForecastSummary forecast={forecast} floorCents={floorCents} hasHire={hasHire} />
-        <ForecastChart forecast={forecast} floorCents={floorCents} hasHire={hasHire} />
+        <ForecastCharts forecast={forecast} floorCents={floorCents} />
         <MissingData missing={forecast.missing} />
         <ForecastWeeks forecast={forecast} hasHire={hasHire} />
         <RepeatingBills bills={forecast.repeating || []} onChanged={load} />

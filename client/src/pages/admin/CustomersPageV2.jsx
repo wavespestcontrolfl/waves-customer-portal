@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { CustomersCharts } from "./mock-slides";
 import { HoldUntilFresh, useKeepLastList, usePhoneListReturn, usePhoneListPosition, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { readLastList, warmLastList } from "../../lib/adminReadCache";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
@@ -918,6 +919,7 @@ export default function CustomersPageV2() {
       {showSections && <CustomerSections value={section} onChange={chooseSection} />}</div>
 
       {/* ======================= DIRECTORY ======================= */}
+      {section === "dashboard" ? <CustomersCharts /> : (
       <CustomerDirectoryView
         compact={compactDirectory}
         count={counts.list}
@@ -942,6 +944,7 @@ export default function CustomersPageV2() {
         loading={loading}
         searchActive={Boolean(search.trim())}
       />
+      )}
     </CustomersWorkspacePage>
   );
 }

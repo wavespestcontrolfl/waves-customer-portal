@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { InvoicesCharts } from "./mock-slides";
 import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
 import {
   ActionFeedback,
@@ -149,6 +150,7 @@ const INVOICE_SECTIONS = [
   { key: "paid", label: "Paid" },
   { key: "prepaid", label: "Prepaid" },
   { key: "archived", label: "Archived" },
+  { key: "dashboard", label: "Dashboard" },
 ];
 const SECTION_KEYS = INVOICE_SECTIONS.map(({ key }) => key);
 // V2 token pass: teal/blue/purple fold to zinc-900. Semantic green/amber/red preserved.
@@ -1177,7 +1179,8 @@ export default function AdminInvoicesPage() {
           isMobile={isMobile}
         />
       )}
-      {tab === "list" && (
+      {tab === "list" && section === "dashboard" && <InvoicesCharts />}
+      {tab === "list" && section !== "dashboard" && (
         <InvoiceList
           section={section}
           showToast={showToast}
