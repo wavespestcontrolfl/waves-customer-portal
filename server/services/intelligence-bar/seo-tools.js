@@ -23,10 +23,12 @@ const { etDateString, addETDays } = require('../../utils/datetime-et');
 const { extractDomain, NETWORK_DOMAINS, HUB_DOMAINS } = require('../../utils/normalize-url');
 const { dispatchSeoPipeline } = require('../seo/seo-pipeline-dispatcher');
 
+const GSC_GROUPS = { domain: 'domain', day: 'date', device: 'device' };
+
 const SEO_TOOLS = [
   {
     name: 'query_gsc_performance',
-    description: `Get Google Search Console performance for one or all domains. Shows clicks, impressions, avg position, CTR. Supports period comparison.
+    description: `Get Google Search Console performance for one or all domains. Shows clicks, impressions, avg position, CTR. The period ends on the last day Google has reported, a few days ago. Supports comparison with the same number of days before it.
 Use for: "how's our SEO doing?", "which site gets the most clicks?", "compare this month to last month for bradentonflpestcontrol.com"`,
     input_schema: {
       type: 'object',
@@ -411,58 +413,43 @@ async function executeSeoTool(toolName, input, context = {}) {
 
 // ─── IMPLEMENTATIONS ────────────────────────────────────────────
 
+// Google's average position is over every time a result was shown, so a day or page with more impressions counts for more.
+// Never shown is no position and no rate, not 0.
+const gscSums = (positionColumn) => db.raw(`SUM(clicks) as clicks, SUM(impressions) as impressions,
+  SUM(${positionColumn} * impressions) / NULLIF(SUM(impressions) FILTER (WHERE ${positionColumn} IS NOT NULL), 0) as avg_position`);
+function gscNumbers(row) {
+  const clicks = parseInt(row.clicks || 0);
+  const impressions = parseInt(row.impressions || 0);
+  return {
+    clicks, impressions,
+    avg_position: row.avg_position == null ? null : Math.round(parseFloat(row.avg_position) * 10) / 10,
+    ctr: impressions > 0 ? Math.round(clicks / impressions * 10000) / 100 : null,
+  };
+}
+const gscWindow = (periodDays, domain) => require('../seo/search-console-v2').completeWindow(periodDays, domain);
+
 async function queryGscPerformance(input) {
   const { domain, period_days = 28, compare = false, group_by = 'domain' } = input;
-  const since = etDateString(addETDays(new Date(), -period_days));
-  const today = etDateString();
+  const { since, until, prevSince, prevUntil } = await gscWindow(period_days, domain);
 
-  async function fetchPeriod(from, to, groupBy) {
-    let query = db('gsc_performance_daily').whereBetween('date', [from, to]);
-    if (domain) query = query.where('domain', domain);
-
-    if (groupBy === 'domain') {
-      return query.select('domain')
-        .sum('clicks as clicks').sum('impressions as impressions')
-        .avg('avg_position as avg_position')
-        .groupBy('domain').orderByRaw('SUM(clicks) DESC');
-    }
-    if (groupBy === 'day') {
-      return query.select('date')
-        .sum('clicks as clicks').sum('impressions as impressions')
-        .avg('avg_position as avg_position')
-        .groupBy('date').orderBy('date');
-    }
-    // totals
-    return query.select(
-      db.raw('SUM(clicks) as clicks'),
-      db.raw('SUM(impressions) as impressions'),
-      db.raw('AVG(avg_position) as avg_position'),
-    );
+  async function fetchPeriod(from, to) {
+    const query = db('gsc_performance_daily').whereBetween('date', [from, to]).select(gscSums('avg_position'));
+    if (domain) query.where('domain', domain);
+    // Each day has one row for all devices and one for each: never add them together.
+    if (group_by === 'device') query.whereNot('device', 'all');
+    else query.where('device', 'all');
+    if (group_by !== 'none') query.select(GSC_GROUPS[group_by]).groupBy(GSC_GROUPS[group_by]).orderByRaw(group_by === 'day' ? 'date' : 'SUM(clicks) DESC');
+    return (await query).map((row) => ({ domain: row.domain || domain || 'all', date: row.date, device: row.device, ...gscNumbers(row) }));
   }
 
-  const current = await fetchPeriod(since, today, group_by);
-  let previous = null;
-  if (compare) {
-    const prevEnd = etDateString(addETDays(new Date(), -period_days));
-    const prevStart = etDateString(addETDays(new Date(), -period_days * 2));
-    previous = await fetchPeriod(prevStart, prevEnd, group_by);
-  }
-
-  const fmt = rows => (Array.isArray(rows) ? rows : [rows]).map(r => ({
-    domain: r.domain || domain || 'all',
-    date: r.date || undefined,
-    clicks: parseInt(r.clicks || 0),
-    impressions: parseInt(r.impressions || 0),
-    avg_position: parseFloat(parseFloat(r.avg_position || 0).toFixed(1)),
-    ctr: parseInt(r.impressions || 0) > 0 ? Math.round(parseInt(r.clicks || 0) / parseInt(r.impressions || 0) * 10000) / 100 : 0,
-  }));
-
+  const current = await fetchPeriod(since, until);
   return {
-    period: { from: since, to: today, days: period_days },
-    current: fmt(current),
-    previous: previous ? fmt(previous) : null,
-    total_clicks: fmt(current).reduce((s, r) => s + r.clicks, 0),
-    total_impressions: fmt(current).reduce((s, r) => s + r.impressions, 0),
+    period: { from: since, to: until, days: period_days },
+    current,
+    previous_period: compare ? { from: prevSince, to: prevUntil } : null,
+    previous: compare ? await fetchPeriod(prevSince, prevUntil) : null,
+    total_clicks: current.reduce((s, r) => s + r.clicks, 0),
+    total_impressions: current.reduce((s, r) => s + r.impressions, 0),
   };
 }
 
@@ -470,12 +457,11 @@ async function queryGscPerformance(input) {
 async function queryTopQueries(input) {
   const { domain, period_days = 28, branded, service_category, city, sort = 'clicks', limit: rawLimit } = input;
   const limit = Math.min(rawLimit || 20, 100);
-  const since = etDateString(addETDays(new Date(), -period_days));
+  const { since, until } = await gscWindow(period_days, domain);
 
-  let query = db('gsc_queries').where('date', '>=', since)
+  let query = db('gsc_queries').whereBetween('date', [since, until])
     .select('query', 'is_branded', 'service_category', 'city_target', 'intent_type')
-    .sum('clicks as clicks').sum('impressions as impressions')
-    .avg('position as avg_position')
+    .select(gscSums('position'))
     .groupBy('query', 'is_branded', 'service_category', 'city_target', 'intent_type');
 
   if (domain) query = query.where('domain', domain);
@@ -490,16 +476,13 @@ async function queryTopQueries(input) {
   return {
     queries: rows.map(r => ({
       query: r.query,
-      clicks: parseInt(r.clicks || 0),
-      impressions: parseInt(r.impressions || 0),
-      avg_position: parseFloat(parseFloat(r.avg_position || 0).toFixed(1)),
-      ctr: parseInt(r.impressions || 0) > 0 ? Math.round(parseInt(r.clicks || 0) / parseInt(r.impressions || 0) * 10000) / 100 : 0,
+      ...gscNumbers(r),
       branded: r.is_branded,
       category: r.service_category,
       city: r.city_target,
       intent: r.intent_type,
     })),
-    period_days,
+    period: { from: since, to: until, days: period_days },
     total: rows.length,
   };
 }
@@ -508,12 +491,11 @@ async function queryTopQueries(input) {
 async function queryTopPages(input) {
   const { domain, period_days = 28, page_type, service_category, sort = 'clicks', limit: rawLimit } = input;
   const limit = Math.min(rawLimit || 20, 100);
-  const since = etDateString(addETDays(new Date(), -period_days));
+  const { since, until } = await gscWindow(period_days, domain);
 
-  let query = db('gsc_pages').where('date', '>=', since)
+  let query = db('gsc_pages').whereBetween('date', [since, until])
     .select('page_url', 'page_type', 'service_category', 'city_target')
-    .sum('clicks as clicks').sum('impressions as impressions')
-    .avg('position as avg_position')
+    .select(gscSums('position'))
     .groupBy('page_url', 'page_type', 'service_category', 'city_target');
 
   if (domain) query = query.where('domain', domain);
@@ -528,11 +510,9 @@ async function queryTopPages(input) {
       type: r.page_type,
       category: r.service_category,
       city: r.city_target,
-      clicks: parseInt(r.clicks || 0),
-      impressions: parseInt(r.impressions || 0),
-      avg_position: parseFloat(parseFloat(r.avg_position || 0).toFixed(1)),
-      ctr: parseInt(r.impressions || 0) > 0 ? Math.round(parseInt(r.clicks || 0) / parseInt(r.impressions || 0) * 10000) / 100 : 0,
+      ...gscNumbers(r),
     })),
+    period: { from: since, to: until, days: period_days },
     total: rows.length,
   };
 }
@@ -824,12 +804,10 @@ async function compareDomains(input) {
   }
 
   // GSC metrics (clicks or impressions)
-  const since = etDateString(addETDays(new Date(), -period_days));
+  const { since, until } = await gscWindow(period_days);
   const gscData = await db('gsc_performance_daily')
-    .where('date', '>=', since)
-    .select('domain')
-    .sum('clicks as clicks').sum('impressions as impressions')
-    .avg('avg_position as avg_position')
+    .where('device', 'all').whereBetween('date', [since, until])
+    .select('domain', gscSums('avg_position'))
     .groupBy('domain').orderByRaw(`SUM(${metric === 'impressions' ? 'impressions' : 'clicks'}) DESC`);
 
   // Merge with site info
@@ -838,7 +816,7 @@ async function compareDomains(input) {
 
   return {
     metric,
-    period_days,
+    period: { from: since, to: until, days: period_days },
     sites: gscData
       .filter(g => !site_type || site_type === 'all' || siteMap[g.domain]?.site_type === site_type)
       .map(g => ({
@@ -846,9 +824,7 @@ async function compareDomains(input) {
         name: siteMap[g.domain]?.name || g.domain,
         area: siteMap[g.domain]?.area,
         type: siteMap[g.domain]?.site_type,
-        clicks: parseInt(g.clicks || 0),
-        impressions: parseInt(g.impressions || 0),
-        avg_position: parseFloat(parseFloat(g.avg_position || 0).toFixed(1)),
+        ...gscNumbers(g),
       })),
   };
 }

@@ -22,7 +22,8 @@ const { createIbMessage } = require('./fast-mode');
 const { analysesIn } = require('../../utils/fertilizer-analysis');
 const { isToolFailure } = require('./outcomes');
 const { shippingLabel } = require('../price-scan/shipping-rules');
-const { resolveConfiguredLaborRate } = require('../labor-rate');
+const { moneyByLine } = require('../service-charts');
+const { etDateString, addETDays } = require('../../utils/datetime-et');
 
 const PROCUREMENT_TOOLS = [
   {
@@ -124,12 +125,13 @@ Use for: "approve that SiteOne price", "reject the Amazon price for Demand CS"`,
   },
   {
     name: 'analyze_margins',
-    description: `Analyze product cost margins by service type. Shows estimated cost-per-service, revenue-per-service, and margin percentages.
+    description: `Margins by service line from the completed visits of a period: revenue, visits, and the margin over the visits that have a cost on record (null when none do), as the Services dashboard shows them. Also lists the product catalog's prices by category.
 Use for: "what are our margins?", "cost breakdown for pest control service", "which services have the best margins?"`,
     input_schema: {
       type: 'object',
       properties: {
         service_type: { type: 'string', description: 'Filter by service type: pest, lawn, mosquito, termite, tree_shrub' },
+        days_back: { type: 'number', description: 'How many days of visits (default 90)' },
       },
     },
   },
@@ -771,59 +773,23 @@ async function approvePrice(input) {
 
 
 async function analyzeMargins(input) {
-  const { service_type } = input;
-
-  // Get products with pricing, grouped by category
-  const products = await db('products_catalog')
-    .where('best_price', '>', 0)
-    .select('name', 'category', 'best_price', 'best_vendor', 'container_size', 'cost_per_unit', 'cost_unit')
-    .orderBy('category');
-
-  const byCategory = {};
-  products.forEach(p => {
-    const cat = p.category || 'uncategorized';
-    if (!byCategory[cat]) byCategory[cat] = { products: [], total_cost: 0 };
-    byCategory[cat].products.push({
-      name: p.name, price: parseFloat(p.best_price), vendor: p.best_vendor,
-      container: p.container_size, cost_per_unit: p.cost_per_unit ? parseFloat(p.cost_per_unit) : null,
-    });
-    byCategory[cat].total_cost += parseFloat(p.best_price || 0);
-  });
-
-  // Estimate per-service costs (rough — based on typical product usage)
-  const laborRate = await resolveConfiguredLaborRate(db);
-  const round2 = (n) => Math.round(n * 100) / 100;
-  const serviceCosts = {
-    pest_control: { labor: round2(laborRate * 0.5), products: 8, avg_revenue: 125 },
-    lawn_care: { labor: round2(laborRate * 0.75), products: 15, avg_revenue: 89 },
-    mosquito: { labor: round2(laborRate * 0.5), products: 12, avg_revenue: 79 },
-    termite: { labor: round2(laborRate * 2), products: 45, avg_revenue: 350 },
-    tree_shrub: { labor: round2(laborRate * 0.75), products: 20, avg_revenue: 125 },
-  };
-
-  const margins = Object.entries(serviceCosts).map(([service, costs]) => {
-    const totalCost = round2(costs.labor + costs.products);
-    const margin = round2(costs.avg_revenue - totalCost);
-    const marginPct = Math.round((margin / costs.avg_revenue) * 100);
-    return {
-      service, labor_cost: costs.labor, product_cost: costs.products,
-      total_cost: totalCost, avg_revenue: costs.avg_revenue,
-      margin, margin_pct: marginPct,
-    };
-  });
-
-  if (service_type) {
-    const filtered = margins.filter(m => m.service.includes(service_type));
-    return { labor_rate_per_hour: laborRate, margins: filtered, by_category: byCategory };
-  }
+  const { service_type, days_back = 90 } = input;
+  const [from, to] = [etDateString(addETDays(new Date(), -days_back)), etDateString()];
+  const [lines, categories] = await Promise.all([
+    moneyByLine(from, to),
+    db('products_catalog').where('best_price', '>', 0)
+      .select(db.raw("COALESCE(category, 'uncategorized') as category, COUNT(*) as product_count, SUM(best_price) as total_catalog_cost"))
+      .groupByRaw('1').orderByRaw('1'),
+  ]);
+  const asked = String(service_type || '').split('_')[0].toLowerCase();
 
   return {
-    labor_rate_per_hour: laborRate,
-    margins: margins.sort((a, b) => b.margin_pct - a.margin_pct),
-    by_category: Object.entries(byCategory).map(([cat, data]) => ({
-      category: cat, product_count: data.products.length, total_catalog_cost: data.total_cost,
+    period: { from, to },
+    margins: lines.filter(({ line }) => line.toLowerCase().includes(asked)).map(({ line, revenue, visits, costed, margin }) => ({
+      service_line: line, revenue: Math.round(revenue * 100) / 100, visits, visits_with_cost: costed,
+      margin_pct: margin == null ? null : Math.round(margin),
     })),
-    total_products_priced: products.length,
+    by_category: categories.map((c) => ({ category: c.category, product_count: parseInt(c.product_count), total_catalog_cost: parseFloat(c.total_catalog_cost) })),
   };
 }
 

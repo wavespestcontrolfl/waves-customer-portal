@@ -33,9 +33,11 @@ const { resolveBillingLane } = require('../billing-lane');
 const { stampPrimaryLineDiscount, stampPricingRegimeMarker, stampTermiteBaitPctExclusion, capsSnapshotFromPricing } = require('../booking/visit-financial-stamps');
 const { discountStackingLive } = require('../../config/feature-gates');
 const {
-  etDateString, addETDays, validScheduleDate, sameDayWindowElapsed, dateOnlyString,
+  etDateString, addETDays, parseETDateTime, validScheduleDate, sameDayWindowElapsed, dateOnlyString,
   windowDurationMinutes, deriveWindowEnd,
 } = require('../../utils/datetime-et');
+const { addDateOnlyDays } = require('../../utils/date-only');
+const { whereNotInternalTestCustomer } = require('../internal-test-customers');
 const { FORMER_CUSTOMER_STAGES, ALL_PIPELINE_STAGES, stageLifecycleStamps, whereLiveCustomer } = require('../customer-stages');
 const { controllerTimerCounts } = require('../controller-timer');
 const { scheduledServiceTrackTokenExpiry } = require('../track-token-expiry');
@@ -138,7 +140,7 @@ When a name search (no digits) finds nothing exact on the first page, it falls b
     description: `Find customers who are overdue for service based on their expected frequency.
 service_category: "pest" (quarterly = 90 days), "lawn" (monthly = 30 days), "mosquito" (21 days), "tree_shrub" (per customer: bi-monthly 60 days, every 6 weeks 42 days, grandfathered quarterly 90 days), "termite" (annual).
 overdue_days: how many days past their expected service date to flag (e.g. 0 = due now, 30 = a month overdue).
-Only returns active customers with prior service history in that category.`,
+Only returns live customers on a recurring plan for that service who have had a visit for it; a one-time buyer is never overdue. total_found counts them all, also when the list is cut to the limit.`,
     input_schema: {
       type: 'object',
       properties: {
@@ -178,7 +180,7 @@ Only returns active customers with prior service history in that category.`,
   },
   {
     name: 'query_revenue',
-    description: 'Query revenue and billing data. Can filter by date range, customer, status. customer_id must be a customer UUID (use query_customers to find it first), never a name.',
+    description: 'Query invoices: what was billed, by the Eastern day each invoice was made (not money received). Drafts, voided, cancelled and refunded invoices are left out. Can filter by date range (both days included), customer, status. customer_id must be a customer UUID (use query_customers to find it first), never a name.',
     input_schema: {
       type: 'object',
       properties: {
@@ -847,6 +849,29 @@ async function withContextOrder(result, { search, offset, pageCustomerId, keepSo
   return { ...result, customers: order, note: keepSort ? EXACT_KEPT_ORDER_NOTE : EXACT_ORDER_NOTE };
 }
 
+// A visit is for a service by its own name or by an add-on line's: mosquito can ride on the pest visits. Two bindings, the
+// same pattern twice. `line` narrows which add-on lines count.
+const visitIsFor = (table, visitId, line = '') => `(${table}.service_type ~* ? OR EXISTS (SELECT 1 FROM scheduled_service_addons
+  WHERE scheduled_service_addons.scheduled_service_id = ${table}.${visitId} AND scheduled_service_addons.service_name ~* ? ${line}))`;
+const LAST_VISIT_SQL = `(SELECT MAX(service_date) FROM service_records
+  WHERE service_records.customer_id = customers.id AND ${visitIsFor('service_records', 'scheduled_service_id')})`;
+
+// The add-on line that carries the service, when the customer's open recurring visits for it all have another name.
+const addonLineSql = (planLine, terminalSql) => `(SELECT row_to_json(line) FROM (SELECT COALESCE(scheduled_service_addons.recurring_pattern, scheduled_services.recurring_pattern) AS pattern,
+  CASE WHEN scheduled_service_addons.recurring_pattern IS NULL THEN scheduled_services.recurring_interval_days ELSE scheduled_service_addons.recurring_interval_days END AS interval_days
+ FROM scheduled_services JOIN scheduled_service_addons ON scheduled_service_addons.scheduled_service_id = scheduled_services.id
+ WHERE scheduled_services.customer_id = customers.id AND scheduled_services.is_recurring = true AND scheduled_service_addons.service_name ~* ? ${planLine}
+  AND NOT EXISTS (SELECT 1 FROM scheduled_services own WHERE own.customer_id = customers.id AND own.is_recurring = true AND own.service_type ~* ? AND own.status NOT IN (${terminalSql}))
+ ORDER BY (scheduled_services.status IN (${terminalSql})), scheduled_services.scheduled_date DESC LIMIT 1) line)`;
+
+// Days between two visits for a service that is only an add-on line: the line's own cadence or the visit's it rides on, and
+// never less than the category's.
+function addonIntervalDays(line, categoryDays) {
+  if (!line) return categoryDays;
+  const { intervalDaysForPattern } = require('../recurring-appointment-seeder');
+  return Math.max(categoryDays, intervalDaysForPattern(line.pattern, line.interval_days) || 0);
+}
+
 async function findOverdueCustomers(input) {
   const { service_category, overdue_days = 0, limit: rawLimit } = input;
   const limit = Math.min(rawLimit || 50, 200);
@@ -925,6 +950,7 @@ async function findOverdueCustomers(input) {
     : [service_category];
 
   const results = [];
+  const planLine = `AND ${require('../service-library').ADDON_LINE_IS_PLAN_SQL}`;
 
   for (const cat of categories) {
     const baseFreq = frequencies[cat] || 90;
@@ -937,12 +963,13 @@ async function findOverdueCustomers(input) {
     const prefilterDays = cat === 'tree_shrub' ? intervalDaysForPattern('daily') : baseFreq;
     const cutoffEt = etDateString(addETDays(new Date(), -(prefilterDays + overdue_days)));
 
-    let customersQuery = db('customers')
+    const named = [patterns[cat], patterns[cat]];
+    const customersQuery = db('customers')
       .select(
         'customers.id', 'customers.first_name', 'customers.last_name',
         'customers.phone', 'customers.city', 'customers.waveguard_tier',
         'customers.monthly_rate', 'customers.active',
-        db.raw("(SELECT MAX(service_date) FROM service_records WHERE service_records.customer_id = customers.id AND service_type ~* ?) as last_service_date", [patterns[cat]]),
+        db.raw(`${LAST_VISIT_SQL} as last_service_date`, named),
         db.raw("(SELECT service_type FROM service_records WHERE service_records.customer_id = customers.id AND service_type ~* ? ORDER BY service_date DESC LIMIT 1) as last_service_type", [patterns[cat]]),
         // The plan row is matched to its catalog row by id, key snapshot or
         // label (service-library's holder identity predicates — an ID-less
@@ -987,33 +1014,32 @@ async function findOverdueCustomers(input) {
           ...Object.keys(TREE_SHRUB_KEY_INTERVAL), patterns.tree_shrub, ...PLAN_TERMINAL_STATUSES,
         ]),
         db.raw(`(SELECT service_type FROM scheduled_services WHERE scheduled_services.customer_id = customers.id AND service_type ~* ? AND is_recurring = true AND status NOT IN (${terminalSql}) ORDER BY scheduled_date ASC LIMIT 1) as active_plan_service_type`, [patterns[cat], ...PLAN_TERMINAL_STATUSES]),
-        db.raw("(SELECT MIN(scheduled_date) FROM scheduled_services WHERE scheduled_services.customer_id = customers.id AND scheduled_date >= CURRENT_DATE AND status NOT IN ('cancelled','completed') AND service_type ~* ?) as next_scheduled", [patterns[cat]]),
+        // On a plan for this service: an open recurring visit, or a series that ran out without a cancel (nothing booked
+        // next, so the most overdue of all). A one-time buyer has neither.
+        db.raw(`(SELECT status NOT IN ('cancelled', 'canceled') FROM scheduled_services WHERE scheduled_services.customer_id = customers.id AND ${visitIsFor('scheduled_services', 'id', planLine)} AND is_recurring = true ORDER BY (status IN (${terminalSql})), scheduled_date DESC LIMIT 1) as on_plan`, [...named, ...PLAN_TERMINAL_STATUSES]),
+        db.raw(`${addonLineSql(planLine, terminalSql)} as addon_line`, [...named, ...PLAN_TERMINAL_STATUSES, ...PLAN_TERMINAL_STATUSES]),
+        db.raw(`(SELECT MIN(scheduled_date) FROM scheduled_services WHERE scheduled_services.customer_id = customers.id AND scheduled_date >= CURRENT_DATE AND status NOT IN ('cancelled','completed') AND ${visitIsFor('scheduled_services', 'id')}) as next_scheduled`, named),
       )
-      .where('customers.active', true)
-      .whereNull('customers.deleted_at')
-      .whereExists(function () {
-        this.select('*').from('service_records')
-          .whereRaw('service_records.customer_id = customers.id')
-          .whereRaw('service_type ~* ?', [patterns[cat]]);
-      })
+      .modify(whereLiveCustomer).modify(whereNotInternalTestCustomer, 'customers.id')
       // A WHERE, not a HAVING: the query has no GROUP BY, and Postgres
       // rejects HAVING over plain columns ("customers.id must appear in the
       // GROUP BY clause"), which failed this tool for every category.
-      .whereRaw("(SELECT MAX(service_date) FROM service_records WHERE service_records.customer_id = customers.id AND service_type ~* ?) <= ?", [patterns[cat], cutoffEt])
+      // Never seen for this service is no date, so no row.
+      .whereRaw(`${LAST_VISIT_SQL} <= ?`, [...named, cutoffEt])
       // customers.id breaks last-service-date ties so the paged read below
       // sees each row exactly once (codex r21 on #4786).
-      .orderByRaw("(SELECT MAX(service_date) FROM service_records WHERE service_records.customer_id = customers.id AND service_type ~* ?) ASC, customers.id ASC", [patterns[cat]]);
-    // T&S: the 42-day prefilter admits not-yet-due 60/90-day customers, and
-    // they sort oldest-first — ANY SQL cap would let them crowd out a truly
-    // overdue 6-week customer with a newer last visit (codex r11/r19 on
-    // #4786). Page through every prefiltered row, filter per customer, and
-    // let the final slice below apply the limit; total_found stays exact.
-    const pageSize = cat === 'tree_shrub' ? 500 : limit;
+      .orderByRaw(`${LAST_VISIT_SQL} ASC, customers.id ASC`, named);
+    // The prefilter admits customers who are not on a plan, and T&S ones not
+    // yet due, oldest first — ANY SQL cap would let them crowd out a truly
+    // overdue one (codex r11/r19 on #4786). Page through every prefiltered
+    // row, filter per customer, and let the final slice below apply the
+    // limit; total_found stays exact.
+    const pageSize = 500;
     const customers = [];
     for (let offset = 0; ; offset += pageSize) {
       const page = await customersQuery.clone().limit(pageSize).offset(offset);
       customers.push(...page);
-      if (cat !== 'tree_shrub' || page.length < pageSize) break;
+      if (page.length < pageSize) break;
     }
 
     // Days on the Eastern calendar (codex r21 on #4786): service_date is a
@@ -1025,15 +1051,16 @@ async function findOverdueCustomers(input) {
       (Date.parse(`${todayEt}T00:00:00Z`) - Date.parse(`${dateOnlyString(dateOnly)}T00:00:00Z`)) / 86400000,
     );
     for (const c of customers) {
-      const daysSince = c.last_service_date ? calendarDaysSince(c.last_service_date) : null;
-      if (daysSince != null && Number.isNaN(daysSince)) continue;
+      const daysSince = calendarDaysSince(c.last_service_date);
+      if (Number.isNaN(daysSince)) continue;
       const activePlan = typeof c.active_plan === 'string' ? JSON.parse(c.active_plan) : c.active_plan;
+      if (!c.on_plan && !(cat === 'tree_shrub' && activePlan)) continue;
       const freq = cat === 'tree_shrub'
         ? (activePlan?.recurring_pattern === 'seasonal_feb_oct'
           ? seasonalFebOctGapDays(c.last_service_date, activePlan)
           : treeShrubIntervalDays(c.active_plan_service_type || c.last_service_type, activePlan))
-        : baseFreq;
-      if (daysSince != null && daysSince < freq + overdue_days) continue;
+        : addonIntervalDays(c.addon_line, baseFreq);
+      if (daysSince < freq + overdue_days) continue;
 
       results.push({
         id: c.id,
@@ -1046,14 +1073,13 @@ async function findOverdueCustomers(input) {
         expected_frequency_days: freq,
         last_service_date: c.last_service_date,
         days_since_last_service: daysSince,
-        days_overdue: daysSince ? daysSince - freq : null,
-        next_scheduled: c.next_scheduled,
-        has_upcoming_appointment: !!c.next_scheduled,
+        days_overdue: daysSince - freq,
+        next_scheduled: c.next_scheduled, has_upcoming_appointment: !!c.next_scheduled,
       });
     }
   }
 
-  results.sort((a, b) => (b.days_overdue || 0) - (a.days_overdue || 0));
+  results.sort((a, b) => b.days_overdue - a.days_overdue);
 
   return {
     overdue_customers: results.slice(0, limit),
@@ -1271,6 +1297,21 @@ async function getScheduleView(input, readCustomerIds = []) {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+// An invoice nobody owes or paid is not billing.
+const NOT_BILLED = ['draft', 'void', 'cancelled', 'canceled', 'refunded'];
+// What the customer was asked for: applied account credit comes off the total.
+const BILLED_SQL = 'GREATEST(invoices.total - COALESCE(invoices.credit_applied, 0), 0)';
+const REVENUE_GROUPS = {
+  customer: { by: 'customers.id, customers.first_name, customers.last_name', limit: 50 },
+  service_type: { by: 'invoices.service_type', limit: 50 },
+  month: { by: "TO_CHAR(invoices.created_at AT TIME ZONE 'America/New_York', 'YYYY-MM')", as: 'month', limit: 24 },
+};
+const revenueGroupLabel = {
+  customer: (r) => ({ id: r.id, name: `${r.first_name} ${r.last_name}` }),
+  service_type: (r) => ({ service_type: r.service_type || 'Not set' }),
+  month: (r) => ({ month: r.month }),
+};
+
 async function queryRevenue(input) {
   const { date_from, date_to, customer_id, status, group_by } = input;
 
@@ -1282,68 +1323,49 @@ async function queryRevenue(input) {
     return { error: `customer_id must be a customer UUID, got "${customer_id}". Use query_customers to look the customer up, then retry with their id.` };
   }
 
-  let query = db('invoices')
-    .leftJoin('customers', 'invoices.customer_id', 'customers.id');
+  // One filter for the list, the groups and the summary, so they always describe the same invoices.
+  const invoicesAsked = () => db('invoices')
+    .leftJoin('customers', 'invoices.customer_id', 'customers.id')
+    .modify(whereNotInternalTestCustomer, 'invoices.customer_id')
+    .whereNotIn('invoices.status', NOT_BILLED)
+    .modify((q) => {
+      if (date_from) q.where('invoices.created_at', '>=', parseETDateTime(`${date_from}T00:00`));
+      if (date_to) q.where('invoices.created_at', '<', parseETDateTime(`${addDateOnlyDays(date_to, 1)}T00:00`));
+      if (customer_id) q.where('invoices.customer_id', customer_id);
+      if (status && status !== 'all') q.where('invoices.status', status);
+    });
 
-  if (date_from) query = query.where('invoices.created_at', '>=', date_from);
-  if (date_to) query = query.where('invoices.created_at', '<=', date_to);
-  if (customer_id) query = query.where('invoices.customer_id', customer_id);
-  if (status && status !== 'all') query = query.where('invoices.status', status);
-
-  if (group_by === 'customer') {
-    const rows = await query.select(
-      'customers.id', 'customers.first_name', 'customers.last_name',
-      db.raw('SUM(GREATEST(invoices.total - COALESCE(invoices.credit_applied, 0), 0)) as total_revenue'),
-      db.raw('COUNT(*) as invoice_count'),
-    ).groupBy('customers.id', 'customers.first_name', 'customers.last_name')
-      .orderByRaw('SUM(GREATEST(invoices.total - COALESCE(invoices.credit_applied, 0), 0)) DESC').limit(50);
-
-    return { grouped_by: 'customer', rows: rows.map(r => ({ id: r.id, name: `${r.first_name} ${r.last_name}`, total_revenue: parseFloat(r.total_revenue || 0), invoice_count: parseInt(r.invoice_count) })) };
-  }
-
-  if (group_by === 'month') {
-    const rows = await query.select(
-      db.raw("TO_CHAR(invoices.created_at, 'YYYY-MM') as month"),
-      db.raw('SUM(GREATEST(invoices.total - COALESCE(invoices.credit_applied, 0), 0)) as total_revenue'),
-      db.raw('COUNT(*) as invoice_count'),
-    ).groupByRaw("TO_CHAR(invoices.created_at, 'YYYY-MM')")
-      .orderByRaw("TO_CHAR(invoices.created_at, 'YYYY-MM') DESC").limit(24);
-
-    return { grouped_by: 'month', rows: rows.map(r => ({ month: r.month, total_revenue: parseFloat(r.total_revenue || 0), invoice_count: parseInt(r.invoice_count) })) };
+  const group = REVENUE_GROUPS[group_by];
+  if (group) {
+    const rows = await invoicesAsked()
+      .select(db.raw(`${group.by}${group.as ? ` as ${group.as}` : ''}, SUM(${BILLED_SQL}) as total_billed, COUNT(*) as invoice_count`))
+      .groupByRaw(group.by)
+      .orderByRaw(group_by === 'month' ? '1 DESC' : `SUM(${BILLED_SQL}) DESC`)
+      .limit(group.limit);
+    return {
+      grouped_by: group_by,
+      rows: rows.map((r) => ({ ...revenueGroupLabel[group_by](r), total_billed: parseFloat(r.total_billed), invoice_count: parseInt(r.invoice_count) })),
+    };
   }
 
   // Default: return individual invoices
-  const invoices = await query.select(
-    'invoices.*', 'customers.first_name', 'customers.last_name',
-  ).orderBy('invoices.created_at', 'desc').limit(100);
-
-  const totals = await db('invoices')
-    .modify(q => {
-      if (date_from) q.where('created_at', '>=', date_from);
-      if (date_to) q.where('created_at', '<=', date_to);
-      // Same customer scope as the invoice list above — without it a
-      // customer-specific answer pairs one customer's invoices with
-      // COMPANY-WIDE totals in the same response.
-      if (customer_id) q.where('customer_id', customer_id);
-      if (status && status !== 'all') q.where('status', status);
-    })
-    .select(
-      // Amount due (total − applied account credit): a paid credit-applied invoice
-      // keeps its gross total but only collected the reduced cash, so summing raw
-      // total would overstate revenue by the consumed credit.
-      db.raw('SUM(GREATEST(total - COALESCE(credit_applied, 0), 0)) as total_revenue'),
+  const [invoices, totals] = await Promise.all([
+    invoicesAsked().select('invoices.*', 'customers.first_name', 'customers.last_name').orderBy('invoices.created_at', 'desc').limit(100),
+    invoicesAsked().select(
+      db.raw(`COALESCE(SUM(${BILLED_SQL}), 0) as total_billed`),
       db.raw('COUNT(*) as total_invoices'),
-      db.raw("SUM(CASE WHEN status = 'overdue' THEN GREATEST(total - COALESCE(credit_applied, 0) - COALESCE(amount_paid, 0), 0) ELSE 0 END) as overdue_amount"),
-    ).first();
+      db.raw("COALESCE(SUM(GREATEST(invoices.total - COALESCE(invoices.credit_applied, 0) - COALESCE(invoices.amount_paid, 0), 0)) FILTER (WHERE invoices.status = 'overdue'), 0) as overdue_amount"),
+    ).first(),
+  ]);
 
   return {
     invoices: invoices.map(i => ({
       id: i.id, customer: `${i.first_name} ${i.last_name}`, amount: Math.max(0, parseFloat(i.total || 0) - parseFloat(i.credit_applied || 0)), status: i.status, date: i.created_at,
     })),
     summary: {
-      total_revenue: parseFloat(totals.total_revenue || 0),
-      total_invoices: parseInt(totals.total_invoices || 0),
-      overdue_amount: parseFloat(totals.overdue_amount || 0),
+      total_billed: parseFloat(totals.total_billed),
+      total_invoices: parseInt(totals.total_invoices),
+      overdue_amount: parseFloat(totals.overdue_amount),
     },
   };
 }
