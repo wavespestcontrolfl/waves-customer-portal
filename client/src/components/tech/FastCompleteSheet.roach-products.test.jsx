@@ -23,14 +23,14 @@ const CROSSCHECK = 'LESCO Crosscheck Plus';
 
 // Each visit has its own id: the feet around a home are kept by visit.
 let visits = 0;
-async function openVisit(key, { feet = 215, pestBand = null } = {}) {
+async function openVisit(key, { feet = 215, pestBand = null, homeSqft = null } = {}) {
   const { serviceType, serviceKey, typedType, defaults, schema } = ROACH_VISITS[key];
   visits += 1;
   const id = `svc-roach-${visits}`;
   const visit = { id, customerName: 'Pat Jones', customerId: 'cust-1', propertyId: 'prop-1', serviceType, serviceKey, scheduledDate: '2026-12-28', address: { line1: '123 Main St' }, status: 'confirmed' };
   const bodies = [];
   const answers = [
-    ['/pest-recap/context', { ok: true, eligible: false, lane: null, typedType, service: visit, products: ROACH_CATALOG, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: feet, pestBand } }],
+    ['/pest-recap/context', { ok: true, eligible: false, lane: null, typedType, service: visit, products: ROACH_CATALOG, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: feet, pestBand, homeSqft } }],
     ['/default-products', defaults],
     ['/tech-rating-allowed', { allowed: false }],
     ['/tech-tips', { available: false }],
@@ -171,5 +171,32 @@ describe('the other cockroach visits', () => {
     tapGallons(ANTAPEX, '½');
     shows(ANTAPEX, '½ gal · 5 g');
     shows('Tekko Pro IGR', '½ gal · 1 fl oz');
+  });
+});
+
+describe('flea and bed bug visits, on the same lines', () => {
+  test('a flea visit records the gallons tapped over the ones planned from the home', async () => {
+    const sheet = await openVisit('flea', { homeSqft: 2000 });
+    shows(ANTAPEX, '2 gal · 20 g');
+    tapGallons(ANTAPEX, '1');
+    const sent = await sentProducts(sheet);
+    expect(Object.keys(sent).sort()).toEqual(['antapex', 'tekko']);
+    expect(sent.antapex).toMatchObject({ totalAmount: 10, amountUnit: 'g', rate: 10, applicationMethod: 'spot_treatment' });
+    expect(sent.tekko).toMatchObject({ totalAmount: 0.66, amountUnit: 'fl_oz', rate: 0.66 });
+  });
+
+  test('a bed bug visit records each product by its own gallons', async () => {
+    const sheet = await openVisit('bedbug', { homeSqft: 2000 });
+    tapGallons('MGK Crossfire Bed Bug Concentrate', '½');
+    tapGallons(ANTAPEX, '1');
+    const sent = await sentProducts(sheet);
+    expect(sent.crossfire).toMatchObject({ totalAmount: 6.5, amountUnit: 'fl_oz', rate: 13 });
+    expect(sent.antapex).toMatchObject({ totalAmount: 20, amountUnit: 'g', rate: 20 });
+  });
+
+  test('a follow-up where nothing is found records no product', async () => {
+    const sheet = await openVisit('bedbug2');
+    expect(isOnVisit(ANTAPEX)).toBe(false);
+    expect(await sentProducts(sheet)).toEqual({});
   });
 });
