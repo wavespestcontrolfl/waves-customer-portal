@@ -828,6 +828,28 @@ describe("Reviews workspace foundation", () => {
     expect(replyBlock).toHaveClass("empty:hidden");
   });
 
+  it("holds the page still while an AI reply is written and not posted yet", async () => {
+    let write;
+    vi.stubGlobal("fetch", vi.fn((url) => (String(url).endsWith("/ai-reply") ? new Promise((resolve) => { write = () => resolve(response({ reply: "Thank you, Avery." })); }) : Promise.resolve(response({
+      reviews: [{ id: "rev-open", reviewerName: "Avery Waiting", reviewText: "Sample", starRating: 5, locationId: "sarasota" }],
+      locations: [],
+      stats: { totalReviews: 1, avgRating: 5, unresponded: 1, responded: 0 },
+    })))));
+    window.history.pushState({}, "", "/admin/reviews");
+    const { container } = render(<ReviewsPage />);
+    const button = await screen.findByRole("button", { name: "AI Reply" });
+    const held = () => container.querySelector("[data-swipe-hold]") !== null;
+    expect(held()).toBe(false);
+    fireEvent.click(button);
+    expect(held()).toBe(true);
+    await waitFor(() => expect(write).toBeTruthy());
+    write();
+    expect(await screen.findByDisplayValue("Thank you, Avery.")).toBeVisible();
+    expect(held()).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(held()).toBe(false);
+  });
+
   it("Open leaves out a review Google removed: it is under Removed", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => response({
       reviews: [

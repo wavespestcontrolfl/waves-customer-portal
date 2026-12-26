@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import PageSwipe, { SwipeScope, swipeHold, useSwipeRow } from './PageSwipe';
 import { MemoryRouter } from 'react-router-dom';
 import { StaffInboxPane } from './StaffChatInbox';
+import AdminCommandHeader from './AdminCommandHeader';
 import { registerLeaveGuard } from '../../lib/navigation-guard';
 
 const SECTIONS = ['board', 'schedule', 'truck'];
@@ -240,4 +241,96 @@ it('slides inside a pop-up, leaves the page behind it where it was, and stays wh
   swipePage();
   expect(opened).toHaveBeenCalledWith('billing');
   expect(scrollTo).not.toHaveBeenCalled();
+});
+
+function Tabbed({ start = 'one', children }) {
+  const [tab, setTab] = useState(start);
+  const [part, setPart] = useState('a');
+  const rows = { one: [], two: ['a', 'b'], three: [] };
+  return (
+    <main id="admin-main">
+      <div data-testid="page">
+        <AdminCommandHeader swipe title="Things" sections={Object.keys(rows).map((key) => ({ key, label: key }))} activeKey={tab}
+          onSectionChange={(key) => { opened(key); setTab(key); setPart('a'); }}
+          secondarySections={rows[tab].map((key) => ({ key, label: key }))} secondaryActiveKey={part} onSecondaryChange={(key) => { opened(key); setPart(key); }} />
+        <p>Page words</p>
+        {children}
+      </div>
+      <p>Room under a short page</p>
+    </main>
+  );
+}
+const go = (dx, target = words()) => {
+  fireEvent.touchStart(target, finger(200));
+  fireEvent.touchMove(target, finger(200 + dx));
+  fireEvent.touchEnd(target, { touches: [] });
+  wait(200);
+};
+const went = () => opened.mock.calls.map(([key]) => key);
+
+it('swipes a page from its shared header, through the second row and on, also from the room under a short page', () => {
+  render(<Tabbed />);
+  go(-150, screen.getByText('Room under a short page'));
+  go(-150);
+  go(-150);
+  go(150);
+  expect(went()).toEqual(['two', 'b', 'three', 'two']);
+});
+
+it('leaves a header without `swipe` alone', () => {
+  render(<div><AdminCommandHeader title="Things" sections={[{ key: 'one', label: 'one' }, { key: 'two', label: 'two' }]} activeKey="one" onSectionChange={opened} /><p>Page words</p></div>);
+  go(-150);
+  expect(opened).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['typed words', <textarea key="f" aria-label="field" />, (field) => { fireEvent.focusIn(field); fireEvent.input(field, { target: { value: 'Hello' } }); }, (field) => fireEvent.input(field, { target: { value: '' } })],
+  ['a tick', <input key="f" type="checkbox" aria-label="field" />, (field) => fireEvent.click(field), (field) => fireEvent.click(field)],
+  ['a pick', <select key="f" aria-label="field"><option>A</option><option>B</option></select>, (field) => { fireEvent.focusIn(field); fireEvent.change(field, { target: { value: 'B' } }); }, (field) => fireEvent.change(field, { target: { value: 'A' } })],
+  ['words from the mic beside it', <div key="f"><button type="button" className="ui-mic">Mic</button><textarea aria-label="field" /></div>, (field) => { fireEvent.click(screen.getByText('Mic')); field.value = 'Said'; }, (field) => { field.value = ''; }],
+])('keeps %s: the page stays until it is gone', (_what, form, put, undo) => {
+  render(<Tabbed>{form}</Tabbed>);
+  put(screen.getByLabelText('field'));
+  go(-150);
+  expect(opened).not.toHaveBeenCalled();
+  undo(screen.getByLabelText('field'));
+  go(-150);
+  expect(went()).toEqual(['two']);
+});
+
+it('does not take a search or a filter for work', () => {
+  render(<Tabbed><input type="search" aria-label="search" /><div data-swipe-free><select aria-label="filter"><option>A</option><option>B</option></select></div></Tabbed>);
+  fireEvent.input(screen.getByLabelText('search'), { target: { value: 'Avery' } });
+  fireEvent.change(screen.getByLabelText('filter'), { target: { value: 'B' } });
+  go(-150);
+  expect(went()).toEqual(['two']);
+});
+
+it.each([[true, ['b', 'truck']], [false, ['truck']]])('adds the second row of a header to a page that swipes already (swipe: %s)', (swipe, expected) => {
+  function Hub() {
+    const [tab, setTab] = useState('schedule');
+    const [part, setPart] = useState('a');
+    const pick = (set) => (key) => { opened(key); set(key); };
+    return (
+      <PageSwipe sections={SECTIONS} active={tab} onSelect={pick(setTab)}>
+        <AdminCommandHeader swipe={swipe} title="Schedule" sections={SECTIONS.map((key) => ({ key, label: key }))} activeKey={tab} onSectionChange={pick(setTab)}
+          secondarySections={tab === 'schedule' ? ['a', 'b'].map((key) => ({ key, label: key })) : []} secondaryActiveKey={part} onSecondaryChange={pick(setPart)} />
+        <p>Page words</p>
+      </PageSwipe>
+    );
+  }
+  render(<Hub />);
+  expected.forEach(() => go(-150));
+  expect(went()).toEqual(expected);
+});
+
+it('lets go when a radio button is put back, on a phone where a tap gives no focus', () => {
+  const pick = (label) => { fireEvent.pointerDown(screen.getByLabelText(label)); fireEvent.click(screen.getByLabelText(label)); };
+  render(<Tabbed><form>{['Match', 'Mismatch'].map((word) => <label key={word}><input type="radio" name="mark" defaultChecked={word === 'Match'} />{word}</label>)}</form></Tabbed>);
+  pick('Mismatch');
+  go(-150);
+  expect(opened).not.toHaveBeenCalled();
+  pick('Match');
+  go(-150);
+  expect(went()).toEqual(['two']);
 });

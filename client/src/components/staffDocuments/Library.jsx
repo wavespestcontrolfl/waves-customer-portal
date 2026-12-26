@@ -66,7 +66,7 @@ function OfficeRows({ at, onAt, onPanel }) {
       <OpenRow name="Shared policy values" onOpen={() => onPanel('values')} />
       <OpenRow name="Uploaded files" onOpen={() => onPanel('uploads')} />
       <OpenRow name="In force on a date" expanded={dated} onOpen={() => setDated(!dated)}>
-        <div className="px-4 pb-3"><Input type="datetime-local" aria-label="In force on (Eastern)" value={at} onChange={(event) => onAt(event.target.value)} /></div>
+        <div className="px-4 pb-3"><Input data-swipe-free type="datetime-local" aria-label="In force on (Eastern)" value={at} onChange={(event) => onAt(event.target.value)} /></div>
       </OpenRow>
     </RowCard>
   );

@@ -234,7 +234,7 @@ export function ScoreboardView({ scoreboard, onMonthChange }) {
         </div>
         {onMonthChange && scoreboard.availableMonths?.length > 0 && (
           <Field label="Month">
-            <Select value={scoreboard.month} onChange={e => onMonthChange(e.target.value)} aria-label="Scoreboard month">
+            <Select data-swipe-free value={scoreboard.month} onChange={e => onMonthChange(e.target.value)} aria-label="Scoreboard month">
               {scoreboard.availableMonths.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
             </Select>
           </Field>
@@ -410,7 +410,7 @@ export function ScoreboardPreview() {
     <SalesCards onSaved={() => setReloadTick(t => t + 1)} />
     <Card className="grid gap-4 p-4" aria-label="Rewards">
       <Field label="Technician">
-        <Select value={technicianId} onChange={event => { setTechnicianId(event.target.value); setSelectedMonth(''); }} disabled={!technicians}>
+        <Select data-swipe-free value={technicianId} onChange={event => { setTechnicianId(event.target.value); setSelectedMonth(''); }} disabled={!technicians}>
           <option value="">Choose a technician</option>
           {(technicians || []).map(t => <option key={t.id} value={t.id}>{t.active === false ? `${t.name} (no longer active)` : t.name}</option>)}
         </Select>

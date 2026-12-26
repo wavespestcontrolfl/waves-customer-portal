@@ -409,7 +409,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
           </TabList>
         </Tabs>
         <div className="w-full sm:w-44 shrink-0">
-          <Select value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Assessment status">
+          <Select data-swipe-free value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Assessment status">
             <option value="all">All statuses</option>
             <option value="analyzed">Analyzed</option>
             <option value="sent">Sent</option>

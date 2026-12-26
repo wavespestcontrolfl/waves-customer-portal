@@ -22,6 +22,7 @@ import { invoiceDateOnly } from "../../lib/invoiceDates";
 import { adminFetch } from "../../utils/admin-fetch";
 import { formatPhone } from "../../lib/formatPhone";
 import { formatTimeWindow } from "../../components/schedule/timeWindow";
+import { swipeHold } from "../../components/admin/PageSwipe";
 
 // A refusal reads as the server's own reasons (the profile fields that failed)
 // or its one-line error ("Photo 2 is 6.1 MB …"), never a bare status code.
@@ -549,7 +550,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
 
   return (
     // On a phone the last button scrolls clear of the lowest 140 px (tab bar, Safari).
-    <UiSurface
+    <UiSurface {...swipeHold(step !== "select")}
       density="touch"
       className="mx-auto max-w-[1200px] pb-20 text-ui-body text-ink-primary md:pb-0"
     >

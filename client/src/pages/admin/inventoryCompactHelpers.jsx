@@ -5,6 +5,7 @@ import { stockInOunces } from "../../lib/dry-ounces";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Package, Plus, X } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import {
   ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Select, cn,
 } from "../../components/ui";
@@ -79,7 +80,7 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave, ch
   const box = (key, label, input) => <Field label={label}><Input value={form[key]} onChange={set(key)} {...input} /></Field>;
   const longIngredient = (form.activeIngredient || "").length > INGREDIENT_MAX; // said, never cut: a pasted list may lose its end
   return (
-    <div ref={showForm} tabIndex={-1} className="inv-product-form">
+    <div {...swipeHold(true)} ref={showForm} tabIndex={-1} className="inv-product-form">
       <h2 className="inv-detail-title">{title}</h2>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <Field label="Product name" required className="col-span-2"><Input value={form.name} onChange={set("name")} /></Field>
@@ -206,7 +207,7 @@ export function InventorySectionHeader({ visibleTabs, vendorTabs, tab, leafLabel
   const inVendors = vendorTabs.includes(tab);
   const sections = visibleTabs.filter((key) => key === "vendors" || !vendorTabs.includes(key));
   return (
-    <AdminCommandHeader
+    <AdminCommandHeader swipe
       title="Inventory"
       icon={Package}
       action={tab === "products" && isAdminRole ? { label: "Add Product", icon: Plus, onClick: onAddProduct } : null}

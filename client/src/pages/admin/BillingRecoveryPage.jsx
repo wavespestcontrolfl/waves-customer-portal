@@ -515,7 +515,7 @@ export default function BillingRecoveryPage() {
   return (
     <UiSurface density="comfortable" className="money-page max-w-[1300px] mx-auto pb-20 md:pb-0">
       <MoneyHeader title="Recovery" icon={Banknote} />
-      <MoneySectionNav label="Recovery section" activeKey={tab}
+      <MoneySectionNav swipe label="Recovery section" activeKey={tab}
         sections={tabSections(reads, lists)}
         onChange={(key) => setParams(key === "visits" ? {} : { tab: key }, { replace: true })} />
       <SearchInput className="money-search" value={search} onChange={(event) => setSearch(event.target.value)} />

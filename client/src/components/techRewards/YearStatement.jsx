@@ -120,7 +120,7 @@ export default function YearStatement({ path, titled = true }) {
         <p className="m-0 text-ui-caption text-ink-secondary">Amounts from finalized paychecks, by pay date. Not estimates.</p>
       </div>
       {years.length > 0 && <Field label="Year">
-        <Select value={shown} onChange={event => setYear(event.target.value)}>
+        <Select data-swipe-free value={shown} onChange={event => setYear(event.target.value)}>
           {years.map(option => <option key={option} value={option}>{option}</option>)}
         </Select>
       </Field>}
