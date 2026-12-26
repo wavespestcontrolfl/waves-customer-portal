@@ -13,7 +13,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import useSpeechDictation from '../../hooks/useSpeechDictation';
 import { captureTelemetryOption } from '../../hooks/serverDictation';
 import useVoiceFill from '../../hooks/useVoiceFill';
-import { lawnRowWatch, planLawnVoiceFill, planVoiceFill, unresolvedChecks } from '../../lib/fast-complete-voice-plan';
+import { answeredByList, lawnRowWatch, planLawnVoiceFill, planVoiceFill, unresolvedChecks } from '../../lib/fast-complete-voice-plan';
 import { Button, Textarea } from '../ui';
 import { MicGlyph } from './DictationButton';
 import DictationTalkBar, { talkBarPhase } from './DictationTalkBar';
@@ -467,7 +467,7 @@ export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx })
       declined.current.set(id, readFrom);
     }
     const stillOpen = (list) => {
-      const open = list.filter((item) => !item.watch || lawnRowWatch(byKey.get(item.watch)) === item.baseline);
+      const open = list.filter((item) => !answeredByList(item, rows)).filter((item) => !item.watch || lawnRowWatch(byKey.get(item.watch)) === item.baseline);
       return open.length === list.length ? list : open;
     };
     setChecks(stillOpen);
