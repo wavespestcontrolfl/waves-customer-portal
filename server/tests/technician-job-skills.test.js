@@ -49,6 +49,17 @@ describe('which job a service is', () => {
     ['Slab Pre-Treat Termite Service', 'termite.slab'],
   ])('%s is %s', (name, job) => expect(jobOf(name)).toBe(job));
 
+  test('a combined visit needs every job it names in the group', () => {
+    expect(skillNeeds({ serviceType: 'Lawn Care + Tree & Shrub' })).toEqual(['lawn.lawn_care', 'lawn.tree_shrub', 'lawn']);
+    expect(skillNeeds({ serviceType: 'lawn_care+tree_shrub' })).toEqual(['lawn.lawn_care', 'lawn.tree_shrub', 'lawn']);
+    expect(skillNeeds({ serviceType: 'Lawn Care + Pest Control' })).toEqual(['lawn.lawn_care', 'lawn']);
+  });
+
+  test('the free assessment follows its group, not lawn care', () => {
+    expect(skillNeeds({ line: 'lawn', serviceKey: 'lawn_inspection', serviceType: 'Waves Assessment' })).toEqual(['lawn']);
+    expect(skillNeeds({ line: 'general', catalog: { service_key: 'lawn_inspection', name: 'Waves Assessment' } })).toEqual(['general']);
+  });
+
   test('a service that fits no job needs its group alone; WDO and Arborjet need the group and the clearance', () => {
     expect(skillNeeds({ serviceType: 'Something New' })).toEqual(['general']);
     expect(skillNeeds({ serviceType: 'WDO Inspection' })).toEqual(['termite', 'wdo']);
@@ -57,6 +68,14 @@ describe('which job a service is', () => {
 });
 
 describe('auto-dispatch', () => {
+  test('one job Off in a combined visit drops the technician', () => {
+    const read = makeCapabilityFn(new Map([
+      ['hire:lawn', { level: 'review_required', active: true }],
+      ['hire:lawn.lawn_care', { level: 'qualified', active: true }], ['hire:lawn.tree_shrub', { level: 'qualified', active: false }],
+    ]));
+    expect(read('hire', normalizePreferences(null, 'Lawn Care + Tree & Shrub').capability_categories)).toBe('deactivated');
+  });
+
   test('Off for the job drops the technician; the rest of the group does not', () => {
     const read = makeCapabilityFn(new Map([
       ['hire:general', { level: 'review_required', active: true }],

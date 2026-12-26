@@ -106,32 +106,35 @@ function jobIn(group, text) {
   return hit ? `${group}.${hit[0]}` : null;
 }
 
-/** The part of a two-service name ("Lawn Care + Pest Control") that belongs to `group`, else the whole name. */
-function partFor(group, name) {
-  const parts = String(name || '').split('+');
-  return (parts.length > 1 && parts.find((part) => part.trim() && classifyServiceCategory(part) === group)) || name;
+/** The jobs of `group` a text names. A combined visit ("Lawn Care + Tree & Shrub") names one for each of its parts in the group. */
+function jobsIn(group, text) {
+  const parts = String(text || '').split('+');
+  const own = parts.length > 1 ? parts.filter((part) => part.trim() && [part, plainWords(part)].some((name) => classifyServiceCategory(name) === group)) : [];
+  return [...new Set((own.length ? own : [text]).map((part) => jobIn(group, part)).filter(Boolean))];
 }
 
+// The free Waves Assessment kept its first key. It is a look at the lawn, not lawn care, so it follows the group.
+const NO_JOB_KEY = 'lawn_inspection';
+
 /**
- * The skill of a service inside `group`: its job, else the group itself. The library's own key and name decide
- * before the visit's name, so a visit staff renamed keeps its job.
+ * The jobs of a service inside `group`, none when it fits none. The library's own key and name decide before the
+ * visit's name, so a visit staff renamed keeps its job.
  */
-function jobOrGroup(group, { catalog, serviceKey, serviceType } = {}) {
-  if (!JOBS[group]) return group;
-  const texts = [catalog && catalog.service_key, serviceKey, catalog && catalog.name, partFor(group, serviceType)];
-  return texts.map((text) => jobIn(group, text)).find(Boolean) || group;
+function jobsNeeded(group, { catalog, serviceKey, serviceType }) {
+  const texts = [catalog && catalog.service_key, serviceKey, catalog && catalog.name, serviceType];
+  if (!JOBS[group] || texts.includes(NO_JOB_KEY)) return [];
+  return texts.map((text) => jobsIn(group, text)).find((jobs) => jobs.length) || [];
 }
 
 /**
- * The skills a service needs, the most exact first: [job, group], [group] when it fits no job, or
+ * The skills a service needs, the most exact first: [job, group] (more than one job for a combined visit), [group] when it fits no job, or
  * [group, clearance] for WDO and Arborjet work.
  * `line` = the group when the caller has settled it; without one, the library row, else the name.
  */
 function skillNeeds({ catalog = null, serviceKey = null, serviceType = null, line = null } = {}) {
   const group = line || lineForCatalogRow(catalog) || classifyServiceCategory(serviceType);
   const clearance = clearanceFor({ catalog, serviceKey, serviceType });
-  const own = clearance ? group : jobOrGroup(group, { catalog, serviceKey, serviceType });
-  return [...new Set([own, group, ...(clearance ? [clearance] : [])])];
+  return clearance ? [group, clearance] : [...jobsNeeded(group, { catalog, serviceKey, serviceType }), group];
 }
 
 module.exports = {

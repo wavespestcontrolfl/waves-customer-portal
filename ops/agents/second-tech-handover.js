@@ -1007,8 +1007,8 @@ function lineReader(db, cleared, jobsOff) {
       const clearance = clearanceFor({ ...service, catalog });
       const held = clearance && !cleared.has(clearance) ? clearance : null;
       const line = held || (await serviceLineFor(db, service)).line || null;
-      const job = line && !held && skillNeeds({ ...service, catalog, line })[0];
-      cache.set(key, jobsOff.has(job) ? job : line);
+      const offJob = line && !held && skillNeeds({ ...service, catalog, line }).find((skill) => jobsOff.has(skill));
+      cache.set(key, offJob || line);
     }
     return cache.get(key);
   };
