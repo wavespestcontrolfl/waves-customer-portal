@@ -9,9 +9,9 @@
 // The visit stays a TYPED one_time_lawn_treatment completion: the sheet sends
 // that type's structuredFindings through the full /admin/dispatch/:id/complete,
 // so every server rule still runs. The sheet asks for the type's only required
-// field (lawn condition) plus what the tech was treating for and how heavy the
-// weeds were; it sends nothing else (no work_completed, photos, lawn
-// assessment, scores or follow-up).
+// field (lawn condition) plus how heavy the weeds were; it sends nothing else (no
+// work_completed, photos, lawn assessment, scores or follow-up). It does not ask
+// what a product was for or which side of the lawn it went on (owner 2026-12-26).
 //
 // Nothing is assumed applied. The products this property's last lawn visit
 // recorded are SUGGESTION tiles, off until tapped; an amount fills only from
@@ -52,22 +52,20 @@ import { WrapUpClock, WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp'
 import CloseoutExtras from './CloseoutExtras';
 import FastCompleteReserviceAsks, { useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import {
-  UNIT_CHOICES, amountText, hasAmount, measureUnit, productUnits, stockHolds,
+  hasAmount, measureUnit, productUnits, stockHolds,
 } from '../../lib/fast-complete-products';
 import { submittedAmount } from '../../lib/measure-units';
 import { prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import { recordedDimension } from '../../lib/fast-complete-products';
-import {
-  LAWN_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS, productControlsTargets, productTargetsNutrition,
-} from '../../lib/lawn-targets';
-import { gallonsDose, gallonsOf, inShownUnit, mixKeyOf, mixName, mixesOf, weedSpotAsk } from '../../lib/lawn-weed-gallons';
+import { inUsageUnit, lawnAmountText } from '../../lib/lawn-sheet-rows';
+import { gallonsDose, gallonsOf, mixKeyOf, weedSpotAsk } from '../../lib/lawn-weed-gallons';
 import WeedMixCard from './WeedMixCard';
 import {
-  AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, RecoveredCompletion, fittingChoices, refusalWithoutContext, startMethodFor, submissionHolds, ProductTileButton, SavedView, useFastCompleteCloseGuard,
-  VisitBody, SheetHeader, VisitNote, isSendableRateUnit, toggleInSet, useProductPicker, visitChangedSinceSchedule, detailsHandler, offersFullForm,
+  AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, RecoveredCompletion, fittingChoices, refusalWithoutContext, startMethodFor, submissionHolds, SavedView, useFastCompleteCloseGuard,
+  VisitBody, SheetHeader, VisitNote, isSendableRateUnit, useProductPicker, visitChangedSinceSchedule, detailsHandler, offersFullForm,
   SEND_LABEL,
 } from './FastCompleteParts';
-import ProductList, { useOpenProduct } from './ProductList';
+import LawnProductLine from './LawnProductLine';
 import ProductsHead from './ProductsHead';
 import {
   NoteProductsFill, ProductHeardLines, VoiceFillReview, useLawnVoiceFill, useNoteClip,
@@ -76,72 +74,12 @@ import { useDictationOutcome } from '../../lib/dictationOutcome';
 import {
   HandoffAndMessages, StagedSheetBody, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
-import { Button, ActionFeedback, Input, Select } from '../ui';
+import { Button, ActionFeedback, Input } from '../ui';
 import '../../styles/tech-workflow.css';
 
 // The typed form's option lists (server/services/project-types.js
 // one_time_lawn_treatment findingsFields): the server rejects any value outside
 // them. The sheet's test pins these against the server's lists.
-export const TURF_ISSUE_OPTIONS = [
-  'Chinch bug damage', 'Sod webworm signs', 'Armyworm signs', 'Grub activity',
-  'Large patch', 'Gray leaf spot', 'Dollarweed', 'Sedge', 'Crabgrass',
-  'Broadleaf weeds', 'Drought stress', 'Scalping', 'Excess shade', 'Compaction', 'Pet damage',
-];
-// The Treating-for issues a product can be applied against, and the target
-// name each records (service_products.targets → the compliance ledger's
-// target_pest). Every name is one of the full form's LAWN_TARGET_SUGGESTIONS. The rest of the list (drought stress, scalping, shade,
-// compaction, pet damage) are conditions, never an application's target.
-const TARGET_NAME_BY_ISSUE = {
-  'Chinch bug damage': 'Southern chinch bugs',
-  'Sod webworm signs': 'Tropical sod webworms',
-  'Armyworm signs': 'Fall armyworms',
-  'Grub activity': 'White grubs',
-  'Large patch': 'Large patch',
-  'Gray leaf spot': 'Gray leaf spot',
-  Dollarweed: 'Dollarweed',
-  Sedge: 'Nutsedge / sedge',
-  Crabgrass: 'Crabgrass',
-  'Broadleaf weeds': 'Broadleaf weeds',
-};
-// The full completion form's own rules (lib/lawn-targets.js), never a second
-// category policy: a fertilizer-family row records optional nutrition goals;
-// any other target-bearing product (herbicide, insecticide, termiticide, bait,
-// a product with no category, ...) must record what it was applied against;
-// adjuvants, surfactants, soil products and growth regulators record none.
-const isNutritionRow = (row) => productTargetsNutrition(row.product);
-const isPesticideRow = (row) => !isNutritionRow(row) && productControlsTargets(row.product);
-// The visit's selected issues a product can target, in option order.
-const targetIssuesOf = (form) => TURF_ISSUE_OPTIONS.filter((issue) => TARGET_NAME_BY_ISSUE[issue] && form.issues.has(issue));
-// A row's targets as sent: only issues still selected for the visit (a chip
-// the tech later clears drops off every row).
-const rowTargetIssues = (row, form) => targetIssuesOf(form).filter((issue) => (row.targets || []).includes(issue));
-// Every target a pesticide row records, as canonical names: its picked
-// Treating-for issues, then any other target picked on the row.
-const rowTargetNames = (row, form) => [...new Set([
-  ...rowTargetIssues(row, form).map((issue) => TARGET_NAME_BY_ISSUE[issue]),
-  ...(row.otherTargets || []),
-])];
-
-// The targets a row sends: a pesticide row's required targets, a fertilizer
-// row's optional purposes, nothing for anything else.
-const rowSentTargets = (row, form) => {
-  if (isPesticideRow(row)) return rowTargetNames(row, form);
-  return isNutritionRow(row) ? row.purposes || [] : [];
-};
-
-// Where the work was done: the typed form's spot_treatment_areas options (the
-// server rejects anything else). Sent as the findings value and as each product
-// row's applicationArea, the way the pest sheet sends its Where.
-export const AREA_OPTIONS = [
-  'Entire lawn', 'Front lawn', 'Back lawn', 'Side lawns', 'Landscape beds',
-  'Thin / stressed turf areas', 'Weed breakthrough areas', 'Insect activity areas',
-  'Disease-affected areas', 'Along driveway / sidewalk', 'Fence line',
-  'Slope / drainage area', 'Other',
-];
-
-// The sides a weed mix's card offers; the rest of the list is on its product boxes (Different mix).
-const LAWN_SIDES = ['Front lawn', 'Back lawn', 'Side lawns'];
-
 export const WEED_PRESSURE_OPTIONS = ['None observed', 'Light', 'Moderate', 'Heavy'];
 export const LAWN_CONDITION_OPTIONS = ['Excellent', 'Good', 'Fair', 'Poor', 'Recovering', 'Stressed'];
 
@@ -172,7 +110,7 @@ function productRow(product, { last = null, added = false, ctx }) {
   const method = ctx.methods.some((choice) => choice.value === lastMethod) ? lastMethod : '';
   // The area that product recorded last time, in square feet only.
   const areaLast = last?.areaUnit === 'sqft' && Number(last.areaValue) > 0 ? Number(last.areaValue) : null;
-  return withAreaSeed({
+  return withAreaSeed(inUsageUnit({
     product,
     productId: product.id,
     name: product.name,
@@ -191,12 +129,7 @@ function productRow(product, { last = null, added = false, ctx }) {
       ? { rate: Number(last.applicationRate), rateUnit: String(last.rateUnit || '').trim(), method: last.method || '' }
       : null,
     rateInput: null,
-    otherTargets: [],
-    // Fertilizer-family rows' optional nutrition goals (their targets).
-    purposes: [],
-    // Where this product went down: the row's own spot_treatment_areas chips.
-    areas: [],
-  }, ctx);
+  }), ctx);
 }
 
 // A weed mix's row (the server's `weedMix`, the month's program): measured in gallons sprayed on its one card (WeedMixCard), starting
@@ -395,15 +328,8 @@ function useProductRows(ctx) {
       return 'method' in patch ? withAreaSeed(next, ctx) : next;
     }));
   }, [ctx]);
-  // A product turned on with no Where yet starts from the first active row that
-  // has one, as plain editable chips; they are never synced after that.
   const activate = useCallback((productId) => {
-    setRows((prev) => {
-      const seed = prev.find((row) => row.active && row.areas.length)?.areas || [];
-      return prev.map((row) => (row.productId === productId
-        ? { ...row, active: true, areas: row.areas.length ? row.areas : [...seed] }
-        : row));
-    });
+    setRows((prev) => prev.map((row) => (row.productId === productId ? { ...row, active: true } : row)));
   }, []);
   const addProduct = useCallback((product) => {
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [
@@ -411,27 +337,24 @@ function useProductRows(ctx) {
       {
         ...productRow(product, { last: lastAmounts[String(product.id)] || null, added: true, ctx }),
         active: true,
-        areas: [...(prev.find((row) => row.active && row.areas.length)?.areas || [])],
       },
     ]));
   }, [lastAmounts, ctx]);
   const removeRow = useCallback((productId) => setRows((prev) => prev.filter((row) => row.productId !== productId)), []);
-  const addMix = useCallback((mix) => setRows((prev) => [...prev, ...mix.items.map((item) => mixRow(item, mix, ctx))]), [ctx]);
+  const addMix = useCallback((mix, patch) => setRows((prev) => [...prev, ...mix.items.map((item) => ({ ...mixRow(item, mix, ctx), ...patch }))]), [ctx]);
   // Voice fill: a row built the way "+ Other product" builds it, and the read's
-  // rows and patches landed the way the tech's own taps land (a tile turned on
-  // takes the first active row's Where; a way set seeds the square feet it needs).
+  // rows and patches landed the way the tech's own taps land (a way
+  // set seeds the square feet it needs).
   const makeRow = useCallback((product) => ({
     ...productRow(product, { last: lastAmounts[String(product.id)] || null, added: true, ctx }),
     active: true,
   }), [lastAmounts, ctx]);
   const applyVoiceFill = useCallback((added, patches) => {
     setRows((prev) => {
-      const seed = prev.find((row) => row.active && row.areas.length)?.areas || [];
       const known = new Set(prev.map((row) => String(row.productId)));
       const land = (row, patch) => {
         const next = { ...row, ...patch, ...('totalAmount' in patch ? { amountEntered: true } : {}) };
         if ('method' in patch && patch.method !== row.method) next.rateInput = null;
-        if (!next.areas.length) next.areas = [...seed];
         return withAreaSeed(next, ctx);
       };
       return [
@@ -451,9 +374,6 @@ function useProductRows(ctx) {
   return { rows: shown, updateRow, activate, addProduct, addMix, removeRow, applyStock, makeRow, applyVoiceFill };
 }
 
-const toggleInList = (list, value) => (list.includes(value) ? list.filter((item) => item !== value) : [...list, value]);
-const inOptionOrder = (options, set) => options.filter((option) => set.has(option)).join(', ');
-
 const amountAskOf = (row) => {
   const amountAsk = `Enter the amount for ${row.name}.`;
   return isMixRow(row) ? weedSpotAsk(row, amountAsk) : amountAsk;
@@ -467,14 +387,6 @@ function missingRequirement({ form, rows, ctx, dictationPending, voice = null })
   // method needs them. Nothing is defaulted.
   const missingMethod = active.find((row) => !methodChoice(ctx, row.method));
   const missingArea = active.find((row) => needsSqft(ctx, row) && !(Number(row.area) > 0));
-  // A pest-control product needs what it was applied against; nothing else does.
-  const pesticideRows = active.filter(isPesticideRow);
-  const missingTarget = pesticideRows.find((row) => !rowTargetNames(row, form).length);
-  // Treating for (turf_issues) is optional visit context: the server does not
-  // require it, and the application facts it would vouch for are each
-  // pesticide row's own targets, required above. A fertilizer-only visit or
-  // one whose targets come from Other target never has to invent an issue.
-  const missingWhere = active.find((row) => !row.areas.length);
   const [, reason = ''] = [
     // A recorded clip still being taken or transcribed would miss the save.
     [dictationPending, 'Finish dictating before you complete.'],
@@ -483,8 +395,6 @@ function missingRequirement({ form, rows, ctx, dictationPending, voice = null })
     [missingAmount, missingAmount && amountAskOf(missingAmount)],
     [missingMethod, missingMethod && `Pick how ${missingMethod.name} went down.`],
     [missingArea, missingArea && `Enter the square feet treated for ${missingArea.name}.`],
-    [missingTarget, missingTarget && `Pick what ${missingTarget.name} was for.`],
-    [missingWhere, missingWhere && `Pick where ${missingWhere.name} went.`],
     [!form.pressure, 'Select the weed pressure.'],
     [!form.condition, 'Select the lawn condition.'],
     // Voice fill: the note is still being read, a product it set waits on the
@@ -508,14 +418,9 @@ function completionBody({ form, rows, ctx, customerText }) {
         applicationMethod: row.method,
         totalAmount,
         amountUnit,
-        // Where this product went down, comma-joined in option order.
-        applicationArea: inOptionOrder(AREA_OPTIONS, new Set(row.areas)),
         // Only a rate the tech can see and /complete accepts.
         ...(Number(rate) > 0 && rateUnit ? { rate: Number(rate), rateUnit } : {}),
-        // What this product was applied against, picked on its own row:
-        // service_products.targets feeds the compliance ledger's target_pest
-        // and the report's per-product facts. A non-pesticide row sends none.
-        targets: rowSentTargets(row, form),
+        targets: [],
         // What the tech measured on a weed spot.
         ...(isMixRow(row) && gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
         // Only a method /complete needs an area for sends one.
@@ -527,10 +432,6 @@ function completionBody({ form, rows, ctx, customerText }) {
       values: {
         lawn_condition: form.condition,
         weed_pressure: form.pressure,
-        // Not a server-required field: omitted when no Treating-for chip is picked.
-        ...(form.issues.size ? { turf_issues: inOptionOrder(TURF_ISSUE_OPTIONS, form.issues) } : {}),
-        // The union of every active product's Where, in option order.
-        spot_treatment_areas: inOptionOrder(AREA_OPTIONS, new Set(rows.filter((row) => row.active).flatMap((row) => row.areas))),
       },
     },
     technicianNotes: form.note.trim(),
@@ -612,19 +513,10 @@ function SheetBody({ service, request, ctx, submission, locked, dictationPending
 
 function LawnForm({ ctx, service, request, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, voiceFillEnabled = false, onWrapChecking, noteOutcome }) {
   const products = useProductRows(ctx);
-  // Clearing a Treating-for chip also clears it as a target on every product
-  // row, so picking it again never revives an old per-row choice.
-  const toggleIssue = (label) => {
-    if (form.issues.has(label)) {
-      const targeting = products.rows.filter((row) => row.targets?.includes(label));
-      targeting.forEach((row) => products.updateRow(row.productId, { targets: row.targets.filter((item) => item !== label) }));
-    }
-    setField('issues', toggleInSet(form.issues, label));
-  };
   const { rows } = products;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
-  const [form, setForm] = useState({ note: '', issues: new Set(), pressure: '', condition: '' });
+  const [form, setForm] = useState({ note: '', pressure: '', condition: '' });
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   // Each dictated chunk joins what is already in the box.
   const appendNote = useCallback((text) => {
@@ -684,7 +576,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
     submission.submit(
       // The tech's answer to each thing the customer told us rides last; absent unless the block loaded items.
       () => ({ ...completionBody({ form, rows, ctx, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), ...asks.field() }),
-      [names, inOptionOrder(TURF_ISSUE_OPTIONS, form.issues)].filter(Boolean).join(' · '),
+      names,
     );
   };
 
@@ -701,12 +593,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
           <VisitPhotoReview visit={service} locked={locked} />
           <NoteProductsFill voice={voice} note={form.note} locked={locked} busy={dictationPending} />
           <VoiceFillReview voice={voice} locked={locked} />
-          <ProductsSection ctx={ctx} form={form} products={products} locked={locked || voice.filling} fullForm={{ open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} heardLines={<ProductHeardLines voice={voice} rows={rows.filter((row) => row.active)} />} />
-          <ChoiceSection title="Treating for" columns={2}>
-            {TURF_ISSUE_OPTIONS.map((label) => (
-              <Chip disabled={locked} key={label} label={label} pressed={form.issues.has(label)} onClick={() => toggleIssue(label)} />
-            ))}
-          </ChoiceSection>
+          <ProductsSection ctx={ctx} products={products} locked={locked || voice.filling} fullForm={{ open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} heardLines={<ProductHeardLines voice={voice} rows={rows.filter((row) => row.active)} />} />
           <ChoiceSection title="Pressure seen" columns={2}>
             {WEED_PRESSURE_OPTIONS.map((label) => (
               <Chip disabled={locked} key={label} label={label} pressed={form.pressure === label} onClick={() => setField('pressure', label)} />
@@ -756,187 +643,79 @@ function CustomerRequest({ request }) {
 }
 
 // The last lawn visit's products as suggestions, then anything the tech adds.
-function ProductsSection({ ctx, form, products, locked, fullForm, other, popover, search, heardLines = null }) {
-  const { rows, updateRow, activate, removeRow } = products;
-  const plain = useMemo(() => rows.filter((row) => !row.weedGroup), [rows]);
-  const [openId, setOpenId] = useOpenProduct(plain);
-  const noticeOf = (row) => {
-    const text = grassWarningsForProduct(ctx.grassProductWarnings, row.name).join(' ');
-    return text ? <p className="tech-visit-muted" role="status">{text}</p> : null;
-  };
-  const editor = (row) => (
-    <ProductEditor
-      key={row.productId}
-      row={row}
-      methods={ctx.methods}
-      sqft={needsSqft(ctx, row)}
-      targetIssues={isPesticideRow(row) ? targetIssuesOf(form) : null}
-      rate={rateOf(row)}
-      locked={locked}
-      quickAmounts={ctx.fastCompletePhase1 === true}
-      onChange={(patch) => updateRow(row.productId, inShownUnit(row, patch))}
-      onRemove={() => removeRow(row.productId)}
-      fullForm={fullForm}
-    />
+function ProductsSection({ ctx, products, locked, fullForm, other, popover, search, heardLines = null }) {
+  const { rows, updateRow, activate } = products;
+  const warningsOf = (row) => grassWarningsForProduct(ctx.grassProductWarnings, row.name);
+  const plainLine = (row) => (
+    <LawnProductLine
+      key={row.productId} row={row} state={row.active ? 'on' : 'waiting'} detail={row.active ? lawnAmountText(row) : 'Tap if applied'} locked={locked}
+      onTap={() => (row.active ? updateRow(row.productId, { active: false }) : activate(row.productId))}
+    >
+      {row.active && <ProductEditor row={row} methods={ctx.methods} sqft={needsSqft(ctx, row)} rate={rateOf(row)} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} fullForm={fullForm} />}
+      {row.active && warningsOf(row).map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
+    </LawnProductLine>
   );
-  const mixCard = (mix) => {
-    const onChange = (patch) => mix.forEach((row) => updateRow(row.productId, patch));
-    const pesticide = mix.find(isPesticideRow);
-    const notes = [mix[0].mixNote, ...mix.flatMap((row) => grassWarningsForProduct(ctx.grassProductWarnings, row.name))].filter(Boolean);
-    return (
-      <WeedMixCard key={mix[0].weedGroup} rows={mix} notes={[...new Set(notes)]} locked={locked} onChange={onChange} onRemove={() => mix.forEach((row) => removeRow(row.productId))} editors={mix.map(editor)}>
-        <WhereSection row={mix[0]} label="Where on the lawn" options={LAWN_SIDES} locked={locked} onChange={onChange} />
-        {pesticide && <TargetsSection row={pesticide} targetIssues={targetIssuesOf(form)} locked={locked} onChange={onChange} />}
-      </WeedMixCard>
-    );
-  };
   return (
     <section className="tech-visit-choice-section">
       <ProductsHead search={search} />
       {!rows.length && !ctx.weedMixes.length && <p className="tech-visit-muted">No earlier lawn visit products on record. Add what you applied.</p>}
-      {ctx.weedMixes.length > 0 && (
-        <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-product-lines--suggested">
-          {ctx.weedMixes.map((mix) => <WeedMixTile key={mixKeyOf(mix.items)} mix={mix} rows={rows} locked={locked} onAdd={() => products.addMix(mix)} onRemove={removeRow} />)}
-        </div>
-      )}
-      {mixesOf(rows.filter(isMixRow)).map(mixCard)}
-      <ProductList
-        suggested rows={plain} locked={locked} openId={openId} onOpen={setOpenId} detail={tileDetail} editor={editor} notice={noticeOf}
-        onActive={(row, on) => (on ? activate(row.productId) : updateRow(row.productId, { active: false }))}
-      />
+      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-pest-lines">
+        {ctx.weedMixes.map((mix) => <WeedMixLine key={mixKeyOf(mix.items)} mix={mix} ctx={ctx} products={products} locked={locked} warningsOf={warningsOf} />)}
+        {rows.filter((row) => !isMixRow(row)).map(plainLine)}
+      </div>
       {heardLines}
       {!search && <OtherProductButton {...other} popover={popover} />}
     </section>
   );
 }
 
-// The month's weed mix as one tile: a tap opens its card, a second takes it off.
-function WeedMixTile({ mix, rows, locked, onAdd, onRemove }) {
+// The month's weed mix: the gallons put it on the visit, a tap on its line takes it off.
+function WeedMixLine({ mix, ctx, products, locked, warningsOf }) {
+  const { rows, updateRow, addMix, removeRow } = products;
   const key = mixKeyOf(mix.items);
-  const mine = rows.filter((row) => row.weedGroup === key);
+  const mine = rows.filter((row) => row.weedGroup === key && isMixRow(row));
   // One of its products was added on its own: one product, one row.
-  const taken = !mine.length && rows.some((row) => mix.items.some((item) => String(item.productId) === String(row.productId)));
-  const names = mix.items.map((item) => mixName({ name: item.name, plannedConcentrationPct: item.concentrationPct })).join(', ');
+  if (!mine.length && rows.some((row) => mix.items.some((item) => String(item.productId) === String(row.productId)))) return null;
+  const on = mine.length > 0;
+  const shown = on ? mine : mix.items.map((item) => mixRow(item, mix, ctx));
+  const notes = [mix.note, ...mine.flatMap(warningsOf)].filter(Boolean);
   return (
-    <ProductTileButton
-      row={{ productId: key, name: 'Weed spots', product: {} }}
-      detail={names}
-      off={!mine.length}
-      added={mine.length > 0}
-      ariaProps={{ 'aria-pressed': mine.length > 0 }}
-      disabled={locked || taken}
-      onClick={() => (mine.length ? mine.forEach((row) => onRemove(row.productId)) : onAdd())}
+    <WeedMixCard
+      rows={shown} on={on} notes={[...new Set(notes)]} locked={locked}
+      onChange={(patch) => (on ? mine.forEach((row) => updateRow(row.productId, patch)) : addMix(mix, patch))}
+      onAmount={(row, patch) => updateRow(row.productId, patch)}
+      onRemove={() => mine.forEach((row) => removeRow(row.productId))}
     />
   );
 }
 
-// A product tile names what goes on the record. A suggestion starts off.
-function tileDetail(row) {
-  if (!row.active) return 'Tap if applied';
-  return hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
-}
-
 // `fullForm` ({ open, disabled }): leaving drops a dictated note still being taken, so the link waits for it.
-// An applied product: how much (blank until the tech enters it, or last
-// time's amount, labeled), then one section per fact the record needs: how it
-// went down, the rate, what it was for, the area and where.
-function ProductEditor({ row, methods, sqft, targetIssues, rate, locked, quickAmounts = false, onChange, onRemove, fullForm }) {
+// An applied product: how much (blank until the tech enters it, or last time's amount, labeled) and its rate. How it went down is
+// asked only when no earlier visit says so.
+function ProductEditor({ row, methods, sqft, rate, locked, onChange, fullForm }) {
   const amountId = useId();
+  const [asksHow] = useState(() => row.added || !row.method);
   const part = { row, locked, onChange };
   return (
-    <div className="tech-product-editor">
-      <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} onChange={onChange} />
+    <>
+      <AmountEntry id={amountId} row={row} locked={locked} oneUnit onChange={onChange} />
       {row.fromLast && <p className="tech-visit-muted">last time</p>}
-      <RateSection {...part} rate={rate} />
-      <MethodSection {...part} methods={fittingChoices(methods, row.product, 'lawn', [row.method])} footnote={<>Perimeter spray? <button type="button" className="tech-visit-header-link" disabled={locked || fullForm.disabled} onClick={fullForm.open}>Full form</button></>} />
-      {targetIssues && <TargetsSection {...part} targetIssues={targetIssues} />}
-      {!targetIssues && isNutritionRow(row) && <PurposeSection {...part} />}
+      <RateLine rate={rate} />
+      {asksHow && <MethodSection {...part} methods={fittingChoices(methods, row.product, 'lawn', [row.method])} footnote={<>Perimeter spray? <button type="button" className="tech-visit-header-link" disabled={locked || fullForm.disabled} onClick={fullForm.open}>Full form</button></>} />}
       {sqft && <SqftSection {...part} />}
-      <WhereSection {...part} />
-      {row.added && (
-        <div className="tech-product-line-actions">
-          <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={onRemove}>Didn’t use</Button>
-        </div>
-      )}
-    </div>
+    </>
   );
 }
 
-function RateSection({ row, rate, locked, onChange }) {
-  const rateId = useId();
-  if (!rate.rateUnit) return null;
+// The rate that goes on the record, when one is known.
+function RateLine({ rate }) {
+  if (!rate.rateUnit || !(Number(rate.rate) > 0)) return null;
   const overLabel = rate.max != null && parseFloat(rate.rate) > rate.max;
   return (
-    <div>
-      <label htmlFor={rateId} className="tech-product-editor-label">{`${row.name} rate`}</label>
-      <div className="tech-product-editor-amount">
-        <Input
-          id={rateId}
-          className="tech-visit-control tech-product-amount-input"
-          type="number"
-          inputMode="decimal"
-          min="0"
-          step="any"
-          disabled={locked}
-          value={rate.rate ?? ''}
-          onChange={(e) => onChange({ rateInput: e.target.value })}
-        />
-        <span className="tech-visit-muted">{String(rate.rateUnit).replace(/_/g, ' ')}</span>
-      </div>
-      {rate.from && <p className="tech-visit-muted">{rate.from}</p>}
+    <>
+      <p className="tech-visit-muted">{`${rate.rate} ${String(rate.rateUnit).replace(/_/g, ' ')}${rate.from ? `, ${rate.from}` : ''}`}</p>
       {overLabel && <p className="tech-visit-warning" role="status">&gt; label max {rate.max}</p>}
-    </div>
-  );
-}
-
-// A pesticide row's required targets: the visit's Treating-for issues as chips,
-// plus any other target the full form offers as a removable chip.
-function TargetsSection({ row, targetIssues, locked, onChange }) {
-  const forId = useId();
-  const others = row.otherTargets || [];
-  return (
-    <div>
-      <span id={forId} className="tech-product-editor-label">For</span>
-      <div role="group" aria-labelledby={forId} className="tech-visit-tile-grid">
-        {targetIssues.map((issue) => (
-          <Chip disabled={locked} key={issue} label={issue} pressed={(row.targets || []).includes(issue)} onClick={() => onChange({ targets: toggleInList(row.targets || [], issue) })} />
-        ))}
-      </div>
-      <div role="group" aria-label={`Other targets for ${row.name}`} className="tech-visit-tile-grid">
-        {others.map((name) => (
-          <Chip disabled={locked} key={name} label={name} pressed onClick={() => onChange({ otherTargets: others.filter((item) => item !== name) })} />
-        ))}
-      </div>
-      <Select
-        aria-label={`Other target for ${row.name}`}
-        className="tech-visit-control"
-        disabled={locked}
-        value=""
-        onChange={(e) => {
-          const name = e.target.value;
-          if (name && !others.includes(name)) onChange({ otherTargets: [...others, name] });
-        }}
-      >
-        <option value="">Other target</option>
-        {LAWN_TARGET_SUGGESTIONS.map((name) => <option key={name} value={name}>{name}</option>)}
-      </Select>
-    </div>
-  );
-}
-
-// A fertilizer-family row's optional nutrition goals, sent as its targets.
-function PurposeSection({ row, locked, onChange }) {
-  const purposeId = useId();
-  const purposes = row.purposes || [];
-  return (
-    <div>
-      <span id={purposeId} className="tech-product-editor-label">Purpose (optional)</span>
-      <div role="group" aria-labelledby={purposeId} className="tech-visit-tile-grid">
-        {NUTRITION_TARGET_SUGGESTIONS.map((goal) => (
-          <Chip disabled={locked} key={goal} label={goal} pressed={purposes.includes(goal)} onClick={() => onChange({ purposes: toggleInList(purposes, goal) })} />
-        ))}
-      </div>
-    </div>
+    </>
   );
 }
 
@@ -957,22 +736,6 @@ function SqftSection({ row, locked, onChange }) {
         onChange={(e) => onChange({ area: e.target.value })}
       />
       {row.areaFrom && <p className="tech-visit-muted">{row.areaFrom}</p>}
-    </div>
-  );
-}
-
-// Where this product went down: its own chips, required, never synced from
-// another row once the row exists.
-function WhereSection({ row, label = 'Where', options = AREA_OPTIONS, locked, onChange }) {
-  const whereId = useId();
-  return (
-    <div>
-      <span id={whereId} className="tech-product-editor-label">{label}</span>
-      <div role="group" aria-labelledby={whereId} className="tech-visit-tile-grid">
-        {options.map((area) => (
-          <Chip disabled={locked} key={area} label={area} pressed={row.areas.includes(area)} onClick={() => onChange({ areas: toggleInList(row.areas, area) })} />
-        ))}
-      </div>
     </div>
   );
 }

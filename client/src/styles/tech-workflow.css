@@ -1081,6 +1081,7 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-pest-lines .tech-product-line-editor { justify-items: stretch; padding: 0; }
 .tech-pest-lines .tech-product-line-editor > p { margin: 0; }
 .tech-home-feet { margin-top: 12px; }
+.tech-pest-lines .tech-weed-result { font-weight: 600; }
 /* The end of the next button shows, so the row reads as one that slides. */
 .tech-pest-lines .tech-slide-row > .ui-action.tech-visit-action.tech-visit-product { min-width: 58px; }
 .tech-pest-lines .ui-action.tech-visit-product--off { text-decoration: none; }

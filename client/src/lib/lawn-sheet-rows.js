@@ -1,0 +1,57 @@
+// client/src/lib/lawn-sheet-rows.js
+//
+// The products on a lawn visit and a lawn re-service (owner 2026-12-26): one fixed unit each, and whole-lawn amounts that follow the
+// lawn's square feet.
+import { amountText, hasAmount, productUnits } from './fast-complete-products';
+import { convertAmount, gallonsOf } from './lawn-weed-gallons';
+import { gallonsText } from './pest-tanks';
+
+const MIN_SQFT = 100;
+const MAX_SQFT = 500000;
+
+const rounded = (amount, unit) => {
+  const places = unit === 'fl_oz' || unit === 'gal' ? 1000 : 100;
+  return Math.round(amount * places) / places;
+};
+
+/** The lawn size the technician typed for this visit, or null while it is empty or out of range. */
+export function typedLawnSqft(text) {
+  const sqft = Number(text);
+  return sqft >= MIN_SQFT && sqft <= MAX_SQFT ? sqft : null;
+}
+
+/** A planned whole-lawn row at the size typed for this visit: the plan's rate over the new area. Any other row is unchanged. */
+export function atLawnSize(row, typed, wholeLawn) {
+  const from = wholeLawn || row.plannedSqft;
+  if (!typed || !from || typed === from || !row.fromPlan) return row;
+  return {
+    ...row,
+    totalAmount: rounded((Number(row.totalAmount) * typed) / from, row.amountUnit),
+    plannedSqft: row.plannedSqft ? Math.round((row.plannedSqft * typed) / from) : null,
+  };
+}
+
+/** The row in the one unit its product is used in: grams for Celsius, pounds for a granule, fluid ounces for a spray. For the screen only. */
+export function inUsageUnit(row) {
+  const { unit } = productUnits(row.product || {}, { method: row.method });
+  if (!unit || unit === row.amountUnit) return row;
+  const each = convertAmount(1, row.amountUnit, unit, row.dimension);
+  if (each == null) return row;
+  return { ...row, amountUnit: unit, totalAmount: hasAmount(row) ? rounded(row.totalAmount * each, unit) : row.totalAmount };
+}
+
+/** "3.125 lb per 1,000 sq ft", in the row's one unit; '' when no rate is known. */
+export function lawnRateText(row, rate) {
+  if (!rate) return '';
+  const [unit, per] = String(rate.unit).split('/');
+  const base = unit.trim().toLowerCase().replace(/\s+/g, '_');
+  const each = convertAmount(rate.rate, base, row.amountUnit, row.dimension);
+  const said = each == null || each === rate.rate ? `${rate.rate} ${base.replace(/_/g, ' ')}` : amountText(Number(each.toFixed(3)), row.amountUnit);
+  return `${said} per ${/gal/i.test(per || '') ? 'gallon' : '1,000 sq ft'}`;
+}
+
+/** A line's right side: "17.9 lb", or "How much?". */
+export const lawnAmountText = (row) => (hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?');
+
+/** The weed spots line's right side: "4 gal", or "How much?". */
+export const weedAmountText = (row) => (gallonsOf(row) ? gallonsText(gallonsOf(row)) : 'How much?');

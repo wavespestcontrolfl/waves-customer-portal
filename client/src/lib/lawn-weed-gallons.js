@@ -35,15 +35,12 @@ export const weedSpotAsk = (row, amountAsk) => (gallonsOf(row) ? amountAsk : 'Pi
 /** The mix a set of products makes: the rows added together carry it (`weedGroup`) and share one card. */
 export const mixKeyOf = (items) => items.map((item) => String(item.productId).toLowerCase()).sort().join('|');
 
-/** A typed amount is in the unit the box shows (a worked-out amount shows its own unit, not the stored one: 3.6 g must not turn into 9 oz). */
-export const inShownUnit = (row, patch) => ('totalAmount' in patch ? { amountUnit: row.amountUnit, ...patch } : patch);
-
 /** The rows with one more product of a mix: it takes the gallons of the mix already on its card, and the card takes the new place. */
 export function joinMix(rows, added) {
   const mate = added.weedGroup && rows.find((row) => row.weedGroup === added.weedGroup);
   if (!mate) return [...rows, added];
   const pickedPlaces = [...new Set([...(mate.pickedPlaces || []), ...(added.pickedPlaces || [])])];
-  const shared = { sprayedGallons: mate.sprayedGallons, gallonsOther: mate.gallonsOther, mixOpen: mate.mixOpen, ...(pickedPlaces.length ? { pickedPlaces } : {}) };
+  const shared = { sprayedGallons: mate.sprayedGallons, gallonsOther: mate.gallonsOther, ...(pickedPlaces.length ? { pickedPlaces } : {}) };
   return [...rows, added].map((row) => (row.weedGroup === added.weedGroup ? { ...row, ...shared } : row));
 }
 
@@ -86,11 +83,14 @@ function amountWords(row) {
   return `${Number(amount.toFixed(places))} ${UNIT_WORDS[row.amountUnit] || row.amountUnit} ${mixName(row)}`;
 }
 
-/** "3 gal = 3.6 g Celsius, 1.2 g Certainty, 0.96 fl oz surfactant.", from the amounts the rows will record; '' with no gallons. */
+/** "1.2 g Celsius, 0.4 g Certainty, 0.32 fl oz surfactant per gallon": what goes in each gallon; '' with no program rate on file. */
+export function perGallonLine(rows) {
+  const each = rows.map((row) => ({ row, dose: gallonsDose({ ...row, unitPicked: false, sprayedGallons: 1 }) })).filter((item) => item.dose);
+  return each.length ? `${each.map(({ row, dose }) => amountWords({ ...row, totalAmount: dose.amount, amountUnit: dose.unit })).join(', ')} per gallon` : '';
+}
+
+/** "3.6 g Celsius · 1.2 g Certainty · 0.96 fl oz surfactant", from the amounts the rows will record; '' with no gallons. */
 export function resultLine(rows) {
-  const gallons = gallonsOf(rows[0]);
-  const worked = rows.filter((row) => Number(row.totalAmount) > 0);
-  if (!gallons || !worked.length) return '';
-  const said = GALLON_CHOICES.find(([value]) => value === gallons)?.[1] || gallons;
-  return `${said} gal = ${worked.map(amountWords).join(', ')}.`;
+  const worked = gallonsOf(rows[0]) ? rows.filter((row) => Number(row.totalAmount) > 0) : [];
+  return worked.map(amountWords).join(' · ');
 }
