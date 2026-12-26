@@ -103,11 +103,9 @@ describe('treated lawn area', () => {
   it('shows the stored treated-lawn figure without subtracting beds', async () => {
     render(<PropertyTab customer={customer} />);
 
-    expect(await screen.findByText('Treated Lawn')).toBeInTheDocument();
-    expect(screen.getByText('5,000 sq ft')).toBeInTheDocument();
-    expect(screen.getByText('Beds')).toBeInTheDocument();
-    expect(screen.getByText('800 sq ft')).toBeInTheDocument();
-    expect(screen.queryByText('4,200 sq ft')).not.toBeInTheDocument();
+    const facts = await screen.findByText(/5,000 sq ft/);
+    expect(facts).toHaveTextContent('800 sq ft');
+    expect(screen.queryByText(/4,200 sq ft/)).not.toBeInTheDocument();
   });
 });
 

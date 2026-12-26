@@ -58,6 +58,8 @@ import { isNativeApp, nativePlatform } from '../native/platform';
 import { dismissVisibleDialog, minimizeOrExitAndroidApp, registerBackButtonHandler } from '../native/nativeBackButton';
 import { APP_STORE_URL, PLAY_STORE_URL } from '../components/estimate/AppShowcaseCard';
 import { canSaveNative, canShareNative, saveBlobNative, saveUrlNative, shareUrlNative } from '../native/nativeFile';
+import PropertySection, { PropertySections } from '../components/portal/PropertySection';
+import { accessSummary, hoaSummary, mowingSummary, notesSummary, pestVisitSummary, petsSummary, propertyFacts, scheduleSummary, sprinklerSummary } from '../components/portal/propertySummaries';
 import { captureCameraPhoto } from '../native/camera';
 import { maybeAskForAppRating } from '../native/appRating';
 import ReferInviteForm, { REFER_CONTACT_ID } from '../components/portal/ReferInviteForm';
@@ -2295,7 +2297,7 @@ function PortalMowingHeight({ mowing }) {
         {meta.pill && (
           <span style={{
             fontSize: 14, fontWeight: 700, color: '#fff', background: meta.color, borderRadius: 999,
-            padding: '3px 10px', textTransform: 'uppercase', letterSpacing: '0.03em',
+            padding: '3px 10px',
           }}>{meta.pill}</span>
         )}
         <span style={{ fontSize: 14, color: B.textCaption, fontFamily: FONTS.body }}>Ideal {mowing.bandLabel}</span>
@@ -8717,90 +8719,6 @@ function BillingTab({ customer, refreshCustomer, focusPaymentMethods = false, op
 // =========================================================================
 // MY PROPERTY TAB — access codes, pets, scheduling, irrigation, HOA
 // =========================================================================
-// Arriving at /?tab=property#<id> (the lawn report's "Add your weekly inches" button points at #irrigation) brings that
-// section into view. The sections mount only after the tab's data has loaded, so the first scroll happens on mount;
-// the cards above load a little later (the weekly plan), so one more scroll follows only if the section moved away.
-// The portal's header (and on desktop the tab nav) is sticky, so the section stops BELOW them: the margin is the sticky
-// chrome's measured height (elements marked data-portal-sticky: their sticky top plus their height) plus a gap, with the
-// same 90px fallback the weekly watering plan card uses when nothing can be measured.
-const SECTION_SCROLL_GAP = 12;
-const SECTION_SCROLL_FALLBACK = 'calc(90px + env(safe-area-inset-top, 0px))';
-function stickyChromeHeight() {
-  return Math.max(0, ...[...document.querySelectorAll('[data-portal-sticky]')].map((el) => (parseFloat(window.getComputedStyle(el).top) || 0) + el.getBoundingClientRect().height));
-}
-function useScrollToHashSection(id) {
-  useEffect(() => {
-    if (!id || typeof window === 'undefined' || window.location.hash !== `#${id}`) return undefined;
-    const scroll = () => {
-      const el = document.getElementById(id);
-      if (!el) return 0;
-      const chrome = stickyChromeHeight();
-      const margin = chrome > 0 ? chrome + SECTION_SCROLL_GAP : 0;
-      el.style.scrollMarginTop = margin > 0 ? `${margin}px` : SECTION_SCROLL_FALLBACK;
-      el.scrollIntoView?.({ behavior: 'auto', block: 'start' });
-      return margin || 90;
-    };
-    const expected = scroll();
-    const timer = setTimeout(() => {
-      const top = document.getElementById(id)?.getBoundingClientRect?.().top;
-      if (Number.isFinite(top) && Math.abs(top - expected) > 120) scroll();
-    }, 700);
-    return () => clearTimeout(timer);
-  }, [id]);
-}
-
-function PropertySection({ id, title, icon = 'document', summary, defaultOpen, children, aside }) {
-  const [open, setOpen] = useState(defaultOpen !== false);
-  useScrollToHashSection(id);
-  return (
-    <section id={id} data-glass="card" style={{
-      ...(id ? { scrollMarginTop: SECTION_SCROLL_FALLBACK } : {}),
-      background: B.white,
-      borderRadius: 8,
-      overflow: 'hidden',
-      border: '1px solid #E7E2D7',
-      boxShadow: '0 1px 2px rgba(15,23,42,0.04)',
-      position: 'relative',
-    }}>
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        data-glass="soft"
-        style={{
-          width: '100%',
-          border: 'none',
-          background: 'rgba(248,252,254,0.72)',
-          padding: '16px 18px',
-          cursor: 'pointer',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: 12,
-          textAlign: 'left',
-          fontFamily: FONTS.body,
-          position: 'relative',
-        }}
-      >
-        <span style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-          <span style={{ minWidth: 0 }}>
-            <span data-glass="chip" style={{ ...CUSTOMER_SECTION_LABEL, marginLeft: 0 }}>
-              <Icon name={icon} size={15} strokeWidth={2} />
-              {title}
-            </span>
-            {summary && <span style={{ display: 'block', marginTop: 3, fontSize: 14, color: '#475569', lineHeight: 1.35 }}>{summary}</span>}
-          </span>
-        </span>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-          {aside}
-          <Icon name="chevronDown" size={18} strokeWidth={2} style={{ color: '#475569', transform: open ? 'rotate(180deg)' : 'rotate(0)', transition: 'transform 0.2s ease' }} />
-        </span>
-      </button>
-      {open && <div style={{ padding: '8px 18px 18px' }}>{children}</div>}
-    </section>
-  );
-}
-
 function PasswordField({ value, onChange, placeholder, label }) {
   const [show, setShow] = useState(false);
   const inputLabel = label || placeholder || 'Secure field';
@@ -9048,32 +8966,29 @@ function ServicePrefsSection() {
     if (!loadFailed) return null; // still loading
     return (
       <PropertySection
-        title="Service preferences"
-        icon="wrench"
-        summary="Choose what is included on each recurring pest control visit."
+        id="pest-visits"
+        title="Pest visit choices"
+        summary="Could not load your choices"
       >
         <div role="alert" style={{ fontSize: 14, color: B.glassNavy, background: '#FFF7ED', border: '1px solid #FED7AA', borderRadius: 8, padding: '10px 12px', lineHeight: 1.5 }}>
           Your saved visit preferences couldn&apos;t be loaded, so they aren&apos;t shown here. Your work orders still follow what&apos;s on file.
-          <button data-glass-accent="" type="button" onClick={loadPrefs} style={{ ...PORTAL_SECONDARY_ACTION, marginTop: 10, display: 'block' }}>Try again</button>
+          <button type="button" onClick={loadPrefs} style={{ ...PORTAL_SECONDARY_ACTION, marginTop: 10, display: 'block' }}>Try again</button>
         </div>
       </PropertySection>
     );
   }
 
   const rows = [
-    { key: 'interior_spray', icon: 'home', title: 'Interior spraying', desc: 'Treat inside the home on each visit. Turn off for exterior-only service.' },
-    { key: 'exterior_sweep', icon: 'sparkles', title: 'Exterior eave sweep', desc: 'Sweep cobwebs from eaves and exterior corners during recurring service.' },
+    { key: 'interior_spray', icon: 'home', title: 'Inside spraying', desc: 'Treat inside the home on each visit. Turn off for exterior-only service.' },
+    { key: 'exterior_sweep', icon: 'sparkles', title: 'Eave sweep', desc: 'Sweep cobwebs from eaves and exterior corners during recurring service.' },
   ];
 
   return (
     <PropertySection
-      title="Service preferences"
-      icon="wrench"
-      summary="Choose what is included on each recurring pest control visit."
+      id="pest-visits"
+      title="Pest visit choices"
+      summary={pestVisitSummary(prefs)}
     >
-      <div style={{ fontSize: 14, color: '#475569', marginBottom: 12, lineHeight: 1.5 }}>
-        These update your next work order automatically, so the office and technician see the same preference.
-      </div>
       {rows.map((r) => {
         const on = prefs[r.key] !== false;
         // Server-declared lock (commercial plans price interior service as a
@@ -9218,7 +9133,7 @@ function AwayWatchFields({ prefs, updateField, withdrawPair, error, styles }) {
 function AwayWatchSection({ enabled, prefs, updateField, withdrawPair, error, styles }) {
   if (!enabled) return null;
   return (
-    <PropertySection title={AWAY_WATCH_COPY.title} icon="camera" summary={awayWatchSummary(prefs)}>
+    <PropertySection id="away-watch" title={AWAY_WATCH_COPY.title} summary={awayWatchSummary(prefs)}>
       <AwayWatchFields prefs={prefs} updateField={updateField} withdrawPair={withdrawPair} error={error} styles={styles} />
     </PropertySection>
   );
@@ -9605,15 +9520,12 @@ function PropertyTab({
   };
   const muted = '#475569';
   const subtle = portalGlass ? GLASS_SUBTLE : '#FAF8F3';
-  const sectionTitle = CUSTOMER_SECTION_LABEL;
   const labelStyle = {
     fontSize: 14,
     fontWeight: 700,
     color: muted,
     marginBottom: 8,
     display: 'block',
-    textTransform: 'uppercase',
-    letterSpacing: 0,
   };
   const inputStyle = {
     width: '100%',
@@ -9636,7 +9548,6 @@ function PropertyTab({
     return (
       <PortalStatePanel
         icon="house"
-        eyebrow="My Property"
         titleAs="h1"
         title="Loading property info"
         message="Checking your gate, pets, scheduling, HOA, and service-day notes."
@@ -9648,7 +9559,6 @@ function PropertyTab({
       <PortalStatePanel
         icon="warning"
         tone="danger"
-        eyebrow="My Property"
         titleAs="h1"
         title="Unable to load preferences"
         message={loadError || 'Refresh the portal and try again.'}
@@ -9657,15 +9567,6 @@ function PropertyTab({
       />
     );
   }
-
-  const updatedAt = prefs.updatedAt ? (() => {
-    const d = new Date(prefs.updatedAt);
-    if (isNaN(d)) return null;
-    const diff = Math.floor((Date.now() - d) / (1000 * 60 * 60 * 24));
-    if (diff === 0) return 'Updated today';
-    if (diff === 1) return 'Updated yesterday';
-    return `Updated ${diff} days ago`;
-  })() : null;
 
   const focusBorder = e => { e.target.style.borderColor = B.yellow; };
   const blurBorder = e => { e.target.style.borderColor = '#D8D0C0'; };
@@ -9717,7 +9618,7 @@ function PropertyTab({
 
   const irrigationInchesInput = () => (
     <div>
-      <label style={labelStyle}>Weekly Inches</label>
+      <label style={labelStyle}>Weekly inches</label>
       <div style={{ position: 'relative' }}>
         <input
           type="number"
@@ -9754,7 +9655,7 @@ function PropertyTab({
   // (almost none) still get real recommendations.
   const irrigationMinutesInput = () => (
     <div>
-      <label style={labelStyle}>Minutes per Zone</label>
+      <label style={labelStyle}>Minutes per zone</label>
       <div style={{ position: 'relative' }}>
         <input
           type="number"
@@ -9827,20 +9728,12 @@ function PropertyTab({
     }
   })();
 
-  const sqft = (n) => {
-    const num = Number(n || 0);
-    return num > 0 ? `${num.toLocaleString()} sq ft` : 'Not set';
-  };
-  const displayChoice = (value, fallback = 'No preference') => {
-    if (!value || value === 'no_preference') return fallback;
-    return String(value).replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-  };
   const fullAddress = isSecondaryProperty
     ? (selectedPropertyEntry ? formatPropertyAddress(selectedPropertyEntry) : (propertyLabel || ''))
     : formatPropertyAddress(customer);
   const cleanTurf = isSecondaryProperty
-    ? 'Not set'
-    : ((customer.property?.lawnType || '').replace(/\s*(Full Sun|Shade|Sun\/Shade)\s*/gi, '').trim() || 'Not set');
+    ? ''
+    : (customer.property?.lawnType || '').replace(/\s*(Full Sun|Shade|Sun\/Shade)\s*/gi, '').trim();
   const tierHasLawnCare = ['Silver', 'Gold', 'Platinum'].includes(String(customer.tier || ''));
   // Local shortcut OR the server's recurring-lawn-service evidence — a
   // standalone lawn-plan customer with no turf type on file used to get no
@@ -9854,50 +9747,9 @@ function PropertyTab({
   // subtract one from the other, that understates the service area.
   const lawnSqFt = isSecondaryProperty ? 0 : Number(customer.property?.propertySqFt || 0);
   const bedSqFt = isSecondaryProperty ? 0 : Number(customer.property?.bedSqFt || 0);
-  const accessReady = [
-    prefs.neighborhoodGateCode,
-    prefs.propertyGateCode,
-    prefs.garageCode,
-    prefs.lockboxCode,
-    prefs.sideGateAccess,
-  ].some(Boolean);
   const petCount = Math.max(0, Number(prefs.petCount || 0));
   const petPlan = prefs.petsSecuredPlan ?? prefs.petSecuredPlan ?? '';
-  const petSummary = petCount > 0 ? `${petCount} pet${petCount === 1 ? '' : 's'} on file` : 'No pets listed';
-  const scheduleSummary = `${displayChoice(prefs.preferredDay)}, ${displayChoice(prefs.preferredTime).toLowerCase()}`;
-  const irrigationInches = Number(prefs.irrigationInchesPerWeek);
-  const irrigationRunMinutes = Number(prefs.irrigationRunMinutes);
-  const irrigationInchesSummary = Number.isFinite(irrigationInches) && irrigationInches > 0
-    ? ` · ${irrigationInches.toFixed(2).replace(/\.00$/, '')}" / week`
-    : (Number.isFinite(irrigationRunMinutes) && irrigationRunMinutes > 0 ? ` · ${irrigationRunMinutes} min / zone` : '');
-  const wateringDayCount = Array.isArray(prefs.wateringDays) ? prefs.wateringDays.length : 0;
-  const irrigationSummaryParts = [
-    prefs.irrigationZones ? `${prefs.irrigationZones} zone${Number(prefs.irrigationZones) === 1 ? '' : 's'}` : '',
-    wateringDayCount ? `${wateringDayCount} watering day${wateringDayCount === 1 ? '' : 's'}` : '',
-    irrigationInchesSummary.replace(/^ · /, ''),
-    prefs.rainSensor ? 'rain sensor' : '',
-    ({ county: 'county water', reclaimed: 'reclaimed water', well: 'well water' })[prefs.irrigationWaterSource] || '',
-  ].filter(Boolean);
-  // Any persisted irrigation input is a schedule on file — watering days,
-  // head type, controller location or notes alone must not read as empty.
-  const irrigationHasAnything = irrigationSummaryParts.length > 0
-    || (Array.isArray(prefs.irrigationSystemType) && prefs.irrigationSystemType.length > 0)
-    || !!String(prefs.irrigationControllerLocation || '').trim()
-    || !!String(prefs.irrigationScheduleNotes || '').trim();
-  const irrigationSummary = irrigationSummaryParts.length
-    ? irrigationSummaryParts.join(' · ')
-    : (irrigationHasAnything ? 'Schedule details on file' : 'Add your watering schedule');
   const MOWING_DAY_ORDER = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  const MOWING_TIME_SUMMARY = { morning: 'mornings', midday: 'midday', afternoon: 'afternoons', varies: 'time varies' };
-  const mowingDaysList = MOWING_DAY_ORDER.filter(d => (Array.isArray(prefs.mowingDays) ? prefs.mowingDays : []).includes(d));
-  const mowingTimeLabel = MOWING_TIME_SUMMARY[prefs.mowingTimeOfDay] || '';
-  // Summarize whichever pieces are set — a time-only or notes-only answer is
-  // a real saved preference, so the collapsed header must never read "none".
-  const mowingSummaryParts = [mowingDaysList.join(', '), mowingTimeLabel].filter(Boolean);
-  const mowingSummary = mowingSummaryParts.length
-    ? mowingSummaryParts.join(' · ')
-    : (String(prefs.mowingNotes || '').trim() ? 'Schedule notes added' : 'No mowing schedule listed');
-  const hoaSummary = prefs.hoaName || prefs.hoaCompany || 'No HOA details listed';
   const mapsKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
   const staticMapAddress = isSecondaryProperty
     ? (selectedPropertyEntry ? formatPropertyAddress(selectedPropertyEntry) : '')
@@ -9905,14 +9757,7 @@ function PropertyTab({
   const staticMapUrl = mapsKey && staticMapAddress
     ? `https://maps.googleapis.com/maps/api/staticmap?center=${encodeURIComponent(staticMapAddress)}&zoom=19&size=640x280&scale=2&maptype=satellite&key=${mapsKey}`
     : '';
-  const saveText = saveStatus === 'saving'
-    ? 'Saving changes'
-    : saveStatus === 'saved'
-      ? 'Saved'
-      : saveStatus === 'error'
-        ? 'Save failed'
-        : 'Auto-save on';
-  const saveColor = saveStatus === 'error' ? B.red : saveStatus === 'saved' ? B.green : B.glassNavy;
+  const facts = propertyFacts({ turf: cleanTurf, lawnSqFt, bedSqFt, lotSqFt: customer.property?.lotSqFt });
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16, position: 'relative' }}>
@@ -9940,7 +9785,7 @@ function PropertyTab({
         </div>
       )}
       {saveStatus && (
-        <div style={{
+        <div role={saveStatus === 'error' ? 'alert' : 'status'} style={{
           padding: '12px 14px',
           borderRadius: 8,
           border: `1px solid ${saveStatus === 'error' ? `${B.red}33` : '#E7E2D7'}`,
@@ -9983,83 +9828,9 @@ function PropertyTab({
           </div>
         )}
         <div style={{ padding: compact ? 20 : 28 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 18, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-            <div style={{ minWidth: 0, flex: '1 1 300px' }}>
-              <div data-gt="eyebrow" style={{
-                display: 'inline-flex', alignItems: 'center', gap: 8,
-                color: PORTAL_SHELL.muted, fontSize: 14, fontWeight: 600, letterSpacing: '0.06em', textTransform: 'uppercase',
-              }}>
-                <Icon name="house" size={14} strokeWidth={2} />
-                Property Profile
-              </div>
-              <h1 style={{
-                margin: '12px 0 8px',
-                color: B.glassNavy,
-                fontSize: compact ? 28 : 34,
-                lineHeight: 1.1,
-                letterSpacing: 0,
-              }}>
-                My Property
-              </h1>
-              <div style={{ fontSize: 15, color: B.grayDark, lineHeight: 1.55 }}>
-                Access notes, pets, scheduling preferences, irrigation, mowing, and HOA details for your service team.
-              </div>
-              {fullAddress && <div style={{ marginTop: 4, fontSize: 14, color: muted }}>{fullAddress}</div>}
-            </div>
-            <div style={{
-              minWidth: compact ? '100%' : 210,
-              padding: '14px 16px',
-              borderRadius: 8,
-              background: subtle,
-              border: '1px solid #E7E2D7',
-              boxSizing: 'border-box',
-            }}>
-              <div data-glass="chip" style={{ ...sectionTitle, color: saveColor }}><Icon name="checkCircle" size={14} strokeWidth={2} />Status</div>
-              <div style={{ marginTop: 3, fontSize: 20, fontWeight: 700, color: B.glassNavy, fontFamily: FONTS.ui }}>
-                {saveText}
-              </div>
-              <div style={{ marginTop: 2, fontSize: 14, color: muted }}>
-                {updatedAt || 'Ready for updates'}
-              </div>
-            </div>
-          </div>
-
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: compact ? '1fr 1fr' : 'repeat(4, 1fr)',
-            gap: 10,
-            marginTop: 22,
-          }}>
-            {[
-              { label: 'Turf', value: cleanTurf, sub: 'Lawn profile' },
-              { label: 'Treated Lawn', value: sqft(lawnSqFt), sub: 'Service area on file' },
-              { label: 'Beds', value: sqft(bedSqFt), sub: 'Ornamental beds' },
-              { label: 'Lot', value: sqft(customer.property?.lotSqFt), sub: 'Parcel size' },
-            ].map((item) => (
-              <div key={item.label} style={{
-                border: '1px solid #E7E2D7',
-                borderRadius: 8,
-                background: subtle,
-                padding: 14,
-                minHeight: compact ? 0 : 78,
-                boxSizing: 'border-box',
-              }}>
-                <div style={{ fontSize: 14, color: muted, fontWeight: 700 }}>{item.label}</div>
-                <div style={{
-                  marginTop: 6,
-                  color: B.glassNavy,
-                  fontSize: 16,
-                  fontWeight: 700,
-                  lineHeight: 1.2,
-                  fontFamily: FONTS.ui,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}>{item.value}</div>
-                <div style={{ marginTop: 3, color: muted, fontSize: 14 }}>{item.sub}</div>
-              </div>
-            ))}
-          </div>
+          <h1 style={{ margin: 0, color: B.glassNavy, fontSize: compact ? 28 : 34, lineHeight: 1.1, letterSpacing: 0 }}>My Property</h1>
+          {fullAddress && <div style={{ marginTop: 8, fontSize: 16, color: muted }}>{fullAddress}</div>}
+          {facts && <div style={{ marginTop: 6, fontSize: 16, color: B.grayDark, lineHeight: 1.5 }}>{facts}</div>}
         </div>
       </section>
 
@@ -10085,44 +9856,37 @@ function PropertyTab({
         }}
       />}
 
-      {!isSecondaryProperty && <ServicePrefsSection />}
-
-      <PropertySection
-        id="access"
-        title="Access"
-        icon="key"
-        summary={accessReady ? 'Technician access details are on file.' : 'Add gate or parking details before the next visit.'}
-        aside={<span style={{ fontSize: 14, fontWeight: 700, color: accessReady ? B.glassNavy : muted }}>{accessReady ? 'Ready' : 'Needs details'}</span>}
-      >
+      <PropertySections>
+      <PropertySection id="access" title="Getting in" summary={accessSummary(prefs)}>
         <div style={fieldGrid}>
           <PasswordField
-            label="Community Gate"
+            label="Community gate"
             value={prefs.neighborhoodGateCode}
             onChange={v => updateField('neighborhoodGateCode', v)}
             placeholder="e.g., #1234 or press 5"
           />
           <PasswordField
-            label="Property Gate"
+            label="Property gate"
             value={prefs.propertyGateCode}
             onChange={v => updateField('propertyGateCode', v)}
             placeholder="e.g., Combination lock: 4821"
           />
           <PasswordField
-            label="Garage Code"
+            label="Garage code"
             value={prefs.garageCode}
             onChange={v => updateField('garageCode', v)}
             placeholder="e.g., Keypad code: 9876"
           />
           <PasswordField
-            label="Lockbox Code"
+            label="Lockbox code"
             value={prefs.lockboxCode}
             onChange={v => updateField('lockboxCode', v)}
             placeholder="e.g., Back door lockbox: 0000"
           />
-          {textInput('sideGateAccess', 'e.g., Side gate - lift latch, no code needed', 'Side Gate / Backyard Access')}
+          {textInput('sideGateAccess', 'e.g., Side gate - lift latch, no code needed', 'Side gate / backyard access')}
         </div>
         <div style={{ marginTop: 16 }}>
-          <label style={labelStyle}>Parking Notes</label>
+          <label style={labelStyle}>Parking notes</label>
           {textArea('parkingNotes', 'e.g., Park in driveway, HOA enforces no street parking')}
         </div>
         <div style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'flex-start', color: muted, fontSize: 14, lineHeight: 1.45 }}>
@@ -10131,7 +9895,7 @@ function PropertyTab({
         </div>
       </PropertySection>
 
-      <PropertySection id="pets" title="Pets" icon="paw" summary={petSummary}>
+      <PropertySection id="pets" title="Pets" summary={petsSummary(petCount, petPlan)}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, padding: 14, borderRadius: 8, background: subtle, border: '1px solid #E7E2D7', marginBottom: 14 }}>
           <div>
             <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy }}>Pets at this property</div>
@@ -10223,7 +9987,7 @@ function PropertyTab({
               );
             })}
             <div>
-              <label style={labelStyle}>Service Day Plan</label>
+              <label style={labelStyle}>Service day plan</label>
               {textArea('petsSecuredPlan', 'e.g., Dogs will be inside. Please text 15 min before so I can secure them.', 2, 'Service day pet plan', petPlan)}
             </div>
           </>
@@ -10239,10 +10003,10 @@ function PropertyTab({
         styles={{ labelStyle, inputStyle, fieldGrid, muted, focusBorder, blurBorder }}
       />
 
-      <PropertySection title="Scheduling" icon="calendar" summary={scheduleSummary}>
+      <PropertySection id="best-time" title="Best day and time" summary={scheduleSummary(prefs)}>
         <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : 'repeat(2, minmax(0, 1fr))', gap: 16 }}>
           <div>
-            <label style={labelStyle}>Preferred Day</label>
+            <label style={labelStyle}>Preferred day</label>
             <PillSelector
               value={prefs.preferredDay}
               onChange={v => updateField('preferredDay', v)}
@@ -10254,7 +10018,7 @@ function PropertyTab({
             />
           </div>
           <div>
-            <label style={labelStyle}>Preferred Time</label>
+            <label style={labelStyle}>Preferred time</label>
             <PillSelector
               value={prefs.preferredTime}
               onChange={v => updateField('preferredTime', v)}
@@ -10268,7 +10032,9 @@ function PropertyTab({
         </div>
       </PropertySection>
 
-      <PropertySection id="irrigation" title="Irrigation" icon="droplet" summary={irrigationSummary}>
+      {!isSecondaryProperty && <ServicePrefsSection />}
+
+      <PropertySection id="irrigation" title="Sprinklers" summary={sprinklerSummary(prefs)}>
         {/* Irrigation is on by default (owner ruling 2026-08-27) — no toggle;
             the fields are always available. The server stamps
             irrigation_system=true on any irrigation write. */}
@@ -10281,9 +10047,9 @@ function PropertyTab({
           </div>
         </div>
         <div style={fieldGrid}>
-          {textInput('irrigationControllerLocation', 'e.g., Left side of garage, gray box', 'Controller Location')}
+          {textInput('irrigationControllerLocation', 'e.g., Left side of garage, gray box', 'Controller location')}
           <div>
-            <label style={labelStyle}>Number of Zones</label>
+            <label style={labelStyle}>Number of zones</label>
             <NumberStepper value={prefs.irrigationZones} onChange={v => updateField('irrigationZones', v)} max={100} label="Irrigation zones" />
           </div>
           {irrigationMinutesInput()}
@@ -10309,7 +10075,7 @@ function PropertyTab({
           </div>
         )}
         <div style={{ marginTop: 16 }}>
-          <label style={labelStyle}>Watering Days</label>
+          <label style={labelStyle}>Watering days</label>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => {
               // Legacy rows can hold full day names ("Monday") the server
@@ -10345,7 +10111,7 @@ function PropertyTab({
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '1fr 220px', gap: 16, marginTop: 16, alignItems: 'end' }}>
           <div>
-            <label style={labelStyle}>System Type</label>
+            <label style={labelStyle}>System type</label>
             <PillSelector
               multiple
               value={Array.isArray(prefs.irrigationSystemType)
@@ -10357,7 +10123,7 @@ function PropertyTab({
               // selection replaces the stale value instead of 400ing.
               onChange={v => updateField('irrigationSystemType', v.map(t => String(t).toLowerCase()).filter(t => ['spray', 'drip', 'rotor'].includes(t)))}
               options={[
-                { value: 'spray', label: 'In-ground Spray' },
+                { value: 'spray', label: 'In-ground spray' },
                 { value: 'drip', label: 'Drip' },
                 { value: 'rotor', label: 'Rotor' },
               ]}
@@ -10372,7 +10138,7 @@ function PropertyTab({
           </div>
         </div>
         <div style={{ marginTop: 16 }}>
-          <label style={labelStyle}>Water Source</label>
+          <label style={labelStyle}>Water source</label>
           <PillSelector
             value={prefs.irrigationWaterSource || null}
             onChange={v => updateField('irrigationWaterSource', prefs.irrigationWaterSource === v ? null : v)}
@@ -10388,24 +10154,24 @@ function PropertyTab({
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '1fr 1fr', gap: 16, marginTop: 16 }}>
           <div>
-            <label style={labelStyle}>Schedule Notes</label>
+            <label style={labelStyle}>Schedule notes</label>
             {textArea('irrigationScheduleNotes', 'e.g., Runs Mon/Wed/Fri at 4am. Zone 3 seems to run too long.', 3)}
           </div>
           <div>
-            <label style={labelStyle}>Known Issues</label>
+            <label style={labelStyle}>Known issues</label>
             {textArea('irrigationIssues', "e.g., Zone 4 doesn't reach the back corner", 3)}
           </div>
         </div>
       </PropertySection>
 
-      <PropertySection title="Mowing" icon="sprout" summary={mowingSummary}>
+      <PropertySection id="mowing" title="Mowing" summary={mowingSummary(prefs)}>
         <div style={{ marginBottom: 14, fontSize: 14, color: muted, lineHeight: 1.45 }}>
           Mowing right before or right after a lawn treatment can undo it. Tell us when your
           mower or lawn crew typically comes through — your service team sees it with your
           visit details, so treatments can be planned around the cut.
         </div>
         <div>
-          <label style={labelStyle}>Typical Mowing Days</label>
+          <label style={labelStyle}>Typical mowing days</label>
           <PillSelector
             multiple
             value={Array.isArray(prefs.mowingDays) ? prefs.mowingDays : []}
@@ -10415,7 +10181,7 @@ function PropertyTab({
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '1fr 1fr', gap: 16, marginTop: 16 }}>
           <div>
-            <label style={labelStyle}>Typical Time</label>
+            <label style={labelStyle}>Typical time</label>
             <PillSelector
               value={prefs.mowingTimeOfDay}
               // Tapping the active pill clears it. This field feeds the
@@ -10434,49 +10200,50 @@ function PropertyTab({
             </div>
           </div>
           <div>
-            <label style={labelStyle}>Mowing Notes</label>
+            <label style={labelStyle}>Mowing notes</label>
             {textArea('mowingNotes', 'e.g., Lawn crew comes every other Thursday, usually before lunch.', 2)}
           </div>
         </div>
       </PropertySection>
 
-      <PropertySection title="HOA" icon="building" summary={hoaSummary}>
+      <PropertySection id="hoa" title="HOA rules" summary={hoaSummary(prefs)}>
         <div style={fieldGrid}>
-          {textInput('hoaName', 'e.g., Sandpiper Bay HOA', 'HOA Name')}
-          {textInput('hoaCompany', 'e.g., FirstService Residential', 'Management Company')}
-          {textInput('hoaPhone', 'e.g., (239) 555-0100', 'Contact Phone', 'tel')}
-          {textInput('hoaEmail', 'e.g., manager@sandpiperhoa.com', 'Contact Email', 'email')}
-          {textInput('hoaLawnHeight', 'e.g., Must be mowed below 4 inches', 'Lawn Height Requirement')}
-          {textInput('hoaInspectionPeriod', 'e.g., March and October', 'Inspection Period')}
+          {textInput('hoaName', 'e.g., Sandpiper Bay HOA', 'HOA name')}
+          {textInput('hoaCompany', 'e.g., FirstService Residential', 'Management company')}
+          {textInput('hoaPhone', 'e.g., (239) 555-0100', 'Contact phone', 'tel')}
+          {textInput('hoaEmail', 'e.g., manager@sandpiperhoa.com', 'Contact email', 'email')}
+          {textInput('hoaLawnHeight', 'e.g., Must be mowed below 4 inches', 'Lawn height requirement')}
+          {textInput('hoaInspectionPeriod', 'e.g., March and October', 'Inspection period')}
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '1fr 1fr', gap: 16, marginTop: 16 }}>
           <div>
-            <label style={labelStyle}>HOA Restrictions</label>
+            <label style={labelStyle}>HOA restrictions</label>
             {textArea('hoaRestrictions', 'e.g., No signs in yard, must notify management 24hr before exterior treatment, no parking on street', 3)}
           </div>
           <div>
-            <label style={labelStyle}>Treatment Signage</label>
+            <label style={labelStyle}>Treatment signage</label>
             {textArea('hoaSignageRules', 'e.g., No lawn signs allowed', 3)}
           </div>
         </div>
         <div style={{ marginTop: 16 }}>
-          <label style={labelStyle}>Application Timing Restrictions</label>
+          <label style={labelStyle}>Application timing restrictions</label>
           {textArea('hoaTimingRestrictions', 'e.g., No spray before 9 AM near pool', 2)}
         </div>
       </PropertySection>
 
-      <PropertySection title="Technician notes" icon="clipboard" summary="Doorbell, access, and special instructions for the service day.">
+      <PropertySection id="notes" title="Notes for your technician" summary={notesSummary(prefs)}>
         <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '1fr 1fr', gap: 16 }}>
           <div>
-            <label style={labelStyle}>Access Notes</label>
+            <label style={labelStyle}>Access notes</label>
             {textArea('accessNotes', "e.g., Please don't ring doorbell - baby sleeping during morning appointments", 3)}
           </div>
           <div>
-            <label style={labelStyle}>Anything Else</label>
+            <label style={labelStyle}>Anything else</label>
             {textArea('specialInstructions', 'Anything else your technician should know about your property...', 3)}
           </div>
         </div>
       </PropertySection>
+      </PropertySections>
     </div>
   );
 }
@@ -16003,7 +15770,7 @@ function PropertyProfileScopedNotice({ primaryEntry, onSwitch }) {
               : 'Gate codes, pet and access notes, and watering settings are kept with your primary address, which is not available to switch to right now. Call or text Waves to update them.'}
           </div>
           {primaryEntry && typeof onSwitch === 'function' && (
-            <button type="button" onClick={onSwitch} data-glass-accent="" style={{ ...secondaryButton, marginTop: 14, padding: '10px 14px', fontSize: 14 }}>
+            <button type="button" onClick={onSwitch} style={{ ...secondaryButton, marginTop: 14, padding: '10px 14px', fontSize: 14 }}>
               View {primaryEntry.label || 'primary'} property details
             </button>
           )}
