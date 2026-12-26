@@ -1336,7 +1336,7 @@ async function planTechDay(conn, env, { dateStr, techId, rows, dayContext }, sum
   const unfinishedId = env.run.unfinished.get(techDayKey(dateStr, techId));
   const planId = apply ? unfinishedId || crypto.randomUUID() : null;
   const closeGaps = await measureCloseGaps(conn, env, plan, { techId });
-  await savePlan(conn, unfinishedId, planRow({
+  await savePlan(conn, env, planRow({
     runId: env.runId, techId, dateStr, entries, result, check, verdict, closeGaps, ...(apply ? { mode: 'apply', planId } : {}),
   }));
   summary.days += 1;
@@ -1400,16 +1400,17 @@ const techDayKey = (date, techId) => `${dateOnlyString(date)}|${techId}`;
 
 /**
  * The run to write under: a new one, or for the retry after a restart (`resume`) this morning's cut-off run. That one
- * brings the tech-days it settled (never planned again, so no visit moves twice), the plan it was still writing, and
- * the repairs it spent of the night's cap. A failed read throws: without that list a second pass could move a visit again.
+ * brings the tech-days it settled (never planned again, so no visit moves twice), the plans it did not
+ * save (cut off, or failed with nothing written), and the repairs it spent of the night's cap. A failed read throws: without that list a second pass could move a visit again.
  */
 async function openRun(conn, { now, mode, resume }) {
   const rows = resume ? await conn(PLAN_TABLE).where({ mode }).where('created_at', '>=', sameEtDayRange(now).dayStart)
     .orderBy('created_at', 'desc')
-    .select('id', 'run_id', 'service_date', 'technician_id', 'accepted', 'reason', 'apply_status') : [];
+    .select('id', 'run_id', 'service_date', 'technician_id', 'accepted', 'reason', 'apply_status', 'applied_at') : [];
   const runId = rows.length ? rows[0].run_id : crypto.randomUUID();
   const run = rows.filter((r) => r.run_id === runId);
-  const unfinished = run.filter((r) => mode === 'apply' && r.accepted && !r.apply_status);
+  // applied_at commits with the hours: a plan that has it was saved, whatever went wrong afterwards.
+  const unfinished = run.filter((r) => mode === 'apply' && r.accepted && !r.applied_at && [null, 'failed'].includes(r.apply_status ?? null));
   const keyOf = (r) => techDayKey(r.service_date, r.technician_id);
   return {
     runId,
@@ -1419,10 +1420,21 @@ async function openRun(conn, { now, mode, resume }) {
   };
 }
 
-/** One plan row per tech-day and run: a day the restart caught mid-write gets its own row again. */
-async function savePlan(conn, unfinishedId, plan) {
-  if (unfinishedId) await conn(PLAN_TABLE).where({ id: unfinishedId }).update(plan);
-  else await conn(PLAN_TABLE).insert(plan);
+/** One plan row per tech-day and run: a day the cut-off run did not save gets its own row again. */
+async function savePlan(conn, env, plan) {
+  const key = techDayKey(plan.service_date, plan.technician_id);
+  const unfinishedId = env.run.unfinished.get(key);
+  if (!unfinishedId) return conn(PLAN_TABLE).insert(plan);
+  await conn(PLAN_TABLE).where({ id: unfinishedId }).update({ ...plan, apply_status: null, apply_reason: null });
+  return env.run.unfinished.delete(key);
+}
+
+/** A day the cut-off run did not save and the retry had no plan for (it changed since): its old plan no longer counts. */
+async function closeUnfinished(conn, run) {
+  if (!run.unfinished.size) return;
+  await conn(PLAN_TABLE).whereIn('id', [...run.unfinished.values()]).update({
+    accepted: false, reason: 'day_changed', changes: '[]', close_gaps: null, apply_status: 'skipped', apply_reason: 'day_changed',
+  });
 }
 
 async function planDate(conn, env, dateStr, now, summary) {
@@ -1518,6 +1530,7 @@ async function runDayReplanIfEnabled({ now = new Date(), conn = db, deps = null,
   for (const dateStr of horizonDates(now)) {
     await planDate(conn, env, dateStr, now, summary);
   }
+  await closeUnfinished(conn, run);
   // A day the writer could not write (nothing changed) shows in the job's health.
   if (summary.failed.length || (summary.apply || []).some((a) => a.status === 'failed')) summary.status = 'completed_with_errors';
   const baselines = summary.plans.reduce((counts, p) => ({ ...counts, [p.baseline]: (counts[p.baseline] || 0) + 1 }), {});

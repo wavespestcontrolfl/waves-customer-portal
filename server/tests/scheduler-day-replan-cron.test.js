@@ -11,7 +11,7 @@ jest.mock('../utils/scheduled-cron', () => ({
   schedule: jest.fn(), scheduleTimeout: jest.fn(), scheduleInterval: jest.fn(),
 }));
 jest.mock('../models/db', () => {
-  const db = jest.fn(() => ({ where() { return this; }, del: jest.fn().mockResolvedValue(0) }));
+  const db = jest.fn(() => ({ where() { return this; }, whereIn() { return this; }, select: async () => [], del: jest.fn().mockResolvedValue(0) }));
   db.raw = jest.fn().mockResolvedValue({ rows: [] });
   db.fn = { now: jest.fn() };
   return db;
@@ -165,6 +165,19 @@ describe('a restart that cuts the run off runs it again', () => {
     await catchUp();
     expect(settleDeadRunningJobs.mock.invocationCallOrder.at(-1)).toBeLessThan(runDayReplanIfEnabled.mock.invocationCallOrder[0]);
     expect(runDayReplanIfEnabled.mock.invocationCallOrder[0]).toBeLessThan(runAutoDispatchAuditEmail.mock.invocationCallOrder[0]);
+  });
+
+  test('the 5:15 email is held while the retry is still waiting: another instance has it', async () => {
+    await booted();
+    isEnabled.mockReturnValue(true);
+    dayReplanMode.mockReturnValue('apply');
+    withKilledRow(killedRow(new Date(Date.now() - 35 * 60 * 1000).toISOString()));
+    runExclusive.mockImplementation(async (name, task) => (name.startsWith('deploy-kill-retry:') ? { skipped: true, reason: 'lease_held' } : task()));
+    const [, catchUp] = cron.schedule.mock.calls.find(([e, t]) => e === '15 5 * * *' && String(t).includes('triggerNightlyAuditEmail'));
+    await catchUp();
+    runExclusive.mockImplementation(async (_key, task) => task());
+    expect(runAutoDispatchAuditEmail).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('waiting for its retry'));
   });
 
   test('switched off since the kill: no retry, no audit email, no shadow solver', async () => {

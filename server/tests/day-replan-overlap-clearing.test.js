@@ -903,15 +903,26 @@ describe('7. The retry after a restart finishes the cut-off run', () => {
     expect(db.plans.map((p) => [p.service_date, p.run_id, p.apply_status])).toEqual(PLANNED.map((d) => [d, cut.runId, 'applied']));
   });
 
-  test('a day caught between its plan and its save is finished in its own row', async () => {
+  test.each([[null], ['failed']])('a day whose save was cut off or failed (%s) is finished in its own row', async (left) => {
     const { db, run } = setup();
     db.plans.push({
       id: 'half', run_id: 'run-cut', mode: 'apply', service_date: PLANNED[0], technician_id: 'tech-1',
-      accepted: true, reason: 'overlap_cleared', apply_status: null, created_at: THIS_MORNING,
+      accepted: true, reason: 'overlap_cleared', apply_status: left, created_at: THIS_MORNING,
     });
     const out = await run(1, true);
     expect(out.appliedVisits).toBe(1);
     expect(db.plans).toEqual([expect.objectContaining({ id: 'half', run_id: 'run-cut', apply_status: 'applied' })]);
+  });
+
+  test('a cut-off day with nothing left to plan is closed, so no report reads its old plan', async () => {
+    const { db, run } = setup();
+    db.rows.find((r) => r.id === 'x-d1').status = 'cancelled';
+    db.plans.push({
+      id: 'half', run_id: 'run-cut', mode: 'apply', service_date: PLANNED[0], technician_id: 'tech-1',
+      accepted: true, reason: 'overlap_cleared', close_gaps: '{}', apply_status: null, created_at: THIS_MORNING,
+    });
+    expect((await run(1, true)).status).toBe('completed');
+    expect(db.plans).toEqual([expect.objectContaining({ id: 'half', accepted: false, apply_status: 'skipped', apply_reason: 'day_changed', close_gaps: null })]);
   });
 
   const threeRepairs = (createdAt) => [1, 2, 3].map((n) => ({

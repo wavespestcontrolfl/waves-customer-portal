@@ -129,7 +129,7 @@ const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { acceptedScheduledSms, markScheduledSmsSent, dispatchScheduledSms } = require('./scheduled-sms-delivery');
 const { isEnabled, gateEnvValue, aioGapSweepMonthlyLive } = require('../config/feature-gates');
 const { runExclusive, recordMissedTick, recordLeaseFreeJobEnd } = require('../utils/cron-lock');
-const { registerDeployKillRetry, retryDeployKilledJobs } = require('../utils/deploy-kill-retry');
+const { registerDeployKillRetry, retryDeployKilledJobs, deployKillRetryPending } = require('../utils/deploy-kill-retry');
 const { REPRICE_PENDING_ABSENT_SQL } = require('../utils/estimate-claim-sql');
 // Required HERE, at scheduler init (= process boot), not lazily inside the
 // cron tick below (codex r3 P1): the module's own MODULE_LOAD_AT — the
@@ -872,6 +872,8 @@ async function triggerNightlyAuditEmail(isCatchUpTick) {
         // so neither 4:40 nor 5:15 catch-up can race a late day-replan or night writer (zero deadlock cycle).
         const afterReplan = await runExclusive('day-replan-nightly', async () => {
           const afterDispatch = await runExclusive('auto-dispatch-recurring', async () => {
+            // The retry sends the email itself once its moves are saved.
+            if (isCatchUpTick && await deployKillRetryPending('day-replan-nightly')) throw new Error('audit deferred - a cut-off day-replan is waiting for its retry');
             const res = await runAutoDispatchAuditEmail({ nowDate: new Date(), isCatchUpTick });
             if (res && (res.skipped === 'query_failed' || res.error === true)) {
               throw new Error(`auto-dispatch audit email failed (${res.skipped || 'send_error'})`);
