@@ -301,3 +301,10 @@ it("lists the AI's notes for a WDO inspection, and leaves out a question with no
     ['Risk', 'High. Built in 1978'], ['Look at', 'Garage sill\nLanai posts'], ['Weak spots', 'Slab foundation'], ['Ask', 'Any past treatment?'],
   ]);
 });
+
+it('names the plan to offer when the home has none', async () => {
+  adminFetch.mockResolvedValue({ facts: { addon_prompt: { targetLabel: 'Lawn Care', headline: 'No Lawn Care plan on file' } } });
+  render(show(VISIT));
+  expect(await screen.findByText('No Lawn Care plan on file')).toBeVisible();
+  expect(screen.getByText('Offer')).toBeVisible();
+});

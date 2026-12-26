@@ -7,7 +7,7 @@ const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const DISMISSED_KEY = 'waves_call_screen_pop_dismissed';
 const SCREEN_POP_EVENT = 'dispatch:call_screen_pop';
 
-function socketOrigin() {
+export function socketOrigin() {
   if (!API_BASE || API_BASE.startsWith('/')) return undefined;
   try { return new URL(API_BASE).origin; } catch { return undefined; }
 }
