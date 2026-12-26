@@ -18,7 +18,7 @@ const FEE_REASON_RE = /\b(?:same[- ]day|emergency)\b|^(?=.*\btoday\b)(?=.*\b(?:e
 const namesFee = (text) => FEE_NAMED_RE.test(text) || (FEE_AMOUNT_RE.test(text) && FEE_REASON_RE.test(text));
 const PRICE_TALK_RE = /\$|\b(?:fees?|\w*charg\w*|extra|additional|same[- ]day|emergency|prices?|cost\w*|total|75|hundred|dollars?|bucks)\b/i;
 // A price said with no dollar sign. A house number has a street name after it, a phone number more digits.
-const BARE_PRICE_RE = /(?<![\d,.-])\d{3}(?:\.\d\d)?(?!\d|-|[.,]\d|\s+(?:\d|[A-Z][a-z]))/;
+const BARE_PRICE_RE = /(?<![\d,.-])\d{3}(?:\.\d\d)?(?!\d|-|\) ?\d|[.,]\d|\s+(?:\d|[A-Z][a-z]))/;
 const talksPrice = (text) => PRICE_TALK_RE.test(text) || BARE_PRICE_RE.test(text);
 const mayMeanPrice = (text) => talksPrice(text) || /\b(?:that|this|it)\b/i.test(text);
 const asks = (text) => /\?\s*$/.test(text);
@@ -127,8 +127,10 @@ const NOT_CHARGED_RE = /\bwaiv|\bwould(?:'ve| (?:[a-z]+ ){0,3}have)\b|\bwould\b.
 const NORMALLY_RE = /\b(?:normal(?:ly)?|usual(?:ly)?|original(?:ly)?|otherwise|regular(?:ly)?)\b/i;
 const notCharged = (text) => NOT_CHARGED_RE.test(text) || (NORMALLY_RE.test(text) && (asks(text) || talksPrice(text)));
 // Bringing the fee up, by name or not, and a customer only asking whether there is one or what it is.
-const ASKS_PRICE_RE = /^(?:[a-z]+,? ){0,2}(?:how much|what) (?:do|would|will) you (?:guys )?charge(?: for (?:that|this|it))?\?$/i;
-const raisesFee = (text) => namesFee(text) || (/\b\w*charg/i.test(text) && !ASKS_PRICE_RE.test(text)) || (/\b(?:same[- ]day|emergency)\b/i.test(text) && /\$|\b(?:cost|pay|price|free)/i.test(text)) || amountsIn(text).includes(cents(SAME_DAY_FEE)) || /\b(?:rush|surcharge|upcharge|extra|additional)\b/i.test(text);
+const ASKS_PRICE_RE = /^(?:[a-z]+,? ){0,2}(?:how much|what) (?:do|would|will) you (?:guys )?charge(?: for (?!.*\b(?:same|today|tonight|emergency|rush|extra|fee|coming)\b)[^?]*)?\?$/i;
+// Staff offering same-day service, in words that say nothing about what it costs ("on us today" does not pass).
+const OFFER_WORDS = new Set([...AGREED_WORDS, ...'same same-day day service emergency offer available able could come out have today tonight for'.split(' ')]);
+const raisesFee = ({ text, staff }) => namesFee(text) || (staff && /\b(?:same[- ]day|emergency)\b/i.test(text) && !madeOf(OFFER_WORDS, text, [])) || (/\b\w*charg/i.test(text) && !ASKS_PRICE_RE.test(text)) || (/\b(?:same[- ]day|emergency)\b/i.test(text) && /\$|\b(?:cost|pay|price|free)/i.test(text)) || amountsIn(text).includes(cents(SAME_DAY_FEE)) || /\b(?:rush|surcharge|upcharge|extra|additional)\b/i.test(text);
 const FEE_QUESTION_RE = /^(?:(?:and|so|okay|ok),? )?(?:is there|do you (?:have|charge)|what is|what's|how much is) (?:an?|the|any|your) (?:(?:extra|additional|rush|same[- ]day|emergency|service) )*(?:fee|charge)(?: for (?:the )?same[- ]day(?: service)?)?(?: today)?\?$/i;
 
 // Staff saying again that the total holds the fee.
@@ -162,7 +164,7 @@ function feeInPrice(price, serviceKey, sentences) {
   if (!run) return false;
   // From the first time anyone brought up the fee, by name or as the $75: what staff gave up before the quote, they may still have given up.
   const quoted = sentences.indexOf(run[0]);
-  const named = sentences.findIndex((one) => raisesFee(one.text));
+  const named = sentences.findIndex(raisesFee);
   // Said in halves ("plus $75" / "for same day"), no one sentence names it.
   const from = named < 0 ? quoted : Math.min(quoted, named);
   return sentences.slice(from).every((one, i, rest) => run.includes(one) || (from + i < quoted && (one.staff ? states(one) : FEE_QUESTION_RE.test(one.text))) || leavesItIn(one, rest.slice(0, i), amounts));
