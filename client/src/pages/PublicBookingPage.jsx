@@ -1452,9 +1452,7 @@ export default function PublicBookingPage() {
                   onSelectDay={(date) => { appliedSlotParamRef.current = true; setSelectedDate(date); setSelectedSlot(null); }}
                   selectedSlot={selectedSlot}
                   onSelectSlot={(slot) => (slot ? selectSlot(slot.date, slot) : setSelectedSlot(null))}
-                  intro={pickedDayObj && !pickedDayObj.nearby
-                    ? "No route near you that day yet — here's what's close."
-                    : null}
+                  intro={pickedDayObj && !pickedDayObj.nearby ? "No route near you that day yet — here's what's close." : null}
                   slotDetail={(slot) => slot.reason || null}
                   empty={searchResult ? (
                     <div style={{ marginBottom: 16, fontSize: 14, color: COLORS.slate600 }}>
@@ -1542,7 +1540,6 @@ export default function PublicBookingPage() {
                   </div>
                 )}
 
-                {/* Date/time search */}
                 <div style={{ marginTop: 20 }}>
                   <WavesAIScheduleSearch
                     key={aiSession}

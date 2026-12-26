@@ -425,7 +425,7 @@ function TimeSearch({ session, onSearch, aiFiltered, onShowAll, closed, busy, re
   const showAllOff = busy || resetting;
 
   const ask = async (text) => {
-    const q = String(text || '').trim();
+    const q = text.trim();
     if (!q || off) return;
     const finish = (result) => setSearch((now) => (now.session === session ? { session, ...result } : now));
     setSearch({ session, asking: true });
@@ -2613,13 +2613,8 @@ function ScheduleFlowPage({ flow }) {
         <Card><p style={{ margin: 0, fontSize: 14, color: S.body }}>Choose a service above to see available times.</p></Card>
       ) : (<>
         <TimeSearch
-          session={aiSession}
-          onSearch={runAiSearch}
-          aiFiltered={aiFiltered}
-          onShowAll={showAllTimes}
-          closed={searchClosed || (flow === 'reservice' && data?.location_review_required)}
-          busy={submitting}
-          resetting={listing.reset}
+          session={aiSession} onSearch={runAiSearch} aiFiltered={aiFiltered} onShowAll={showAllTimes}
+          closed={searchClosed || (flow === 'reservice' && data?.location_review_required)} busy={submitting} resetting={listing.reset}
         >
         <div ref={pickerRef} />
         <SchedulePicker

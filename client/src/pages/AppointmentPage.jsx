@@ -367,11 +367,26 @@ function ConfirmedLine({ data }) {
   );
 }
 
-function moveNote(visits) {
+// The promise needs a window on the card: the server sends none for a missing
+// or malformed start, and the sentence dangles without a range above it.
+function ArrivalLine({ window: range, tech }) {
+  if (!range) return null;
+  return (
+    <div style={{ fontSize: 16, color: S.body, lineHeight: 1.5, marginTop: 12 }}>
+      {tech?.firstName || 'Your technician'} arrives any time in this 2-hour window.
+    </div>
+  );
+}
+
+function MoveNote({ visits }) {
   const own = ownDayVisit(visits);
   if (!own) return null;
   const name = [own.service, own.address].filter(Boolean).join(' at ');
-  return `This moves your ${name}. To move another visit that day, text or call us.`;
+  return (
+    <div style={{ fontSize: 16, color: S.body, lineHeight: 1.55 }}>
+      This moves your {name}. To move another visit that day, text or call us.
+    </div>
+  );
 }
 
 export default function AppointmentPage() {
@@ -583,14 +598,7 @@ function AppointmentPageInner({ token }) {
           <WeatherChip weather={data.weather} />
         </div>
 
-        {/* Only speak to "this window" when one is actually on the card —
-            the canonical helper returns null for a missing or malformed
-            start, and the sentence dangles without a range above it. */}
-        {appt.arrivalWindow ? (
-          <div style={{ fontSize: 16, color: S.body, lineHeight: 1.5, marginTop: 12 }}>
-            {data.tech?.firstName || 'Your technician'} arrives any time in this 2-hour window.
-          </div>
-        ) : null}
+        <ArrivalLine window={appt.arrivalWindow} tech={data.tech} />
 
         {/* The server's confirmable flag mirrors the POST guard exactly
             (pending only, not dispatch-owned) — rendering on anything less
@@ -669,9 +677,7 @@ function AppointmentPageInner({ token }) {
           <div data-gt="h3x" style={{ fontSize: 22, fontWeight: 700, fontFamily: FONTS.heading, marginBottom: 8 }}>
             Need a different time?
           </div>
-          {moveNote(data.dayVisits) ? (
-            <div style={{ fontSize: 16, color: S.body, lineHeight: 1.55 }}>{moveNote(data.dayVisits)}</div>
-          ) : null}
+          <MoveNote visits={data.dayVisits} />
           <a href={`/reschedule/${data.rescheduleToken}`} data-glass="chip" style={{ ...QUIET_CTA, marginTop: 8 }}>
             See open times
           </a>

@@ -363,7 +363,6 @@ export function SchedulePickerStyles() {
       }
       .wpk-empty-day { font-size: 15px; color: ${S.body}; line-height: 1.55; }
 
-      .wpk-head + .wpk-best-row { margin-top: 10px; }
       .wpk-best-row { display: flex; flex-direction: column; gap: 8px; }
       .wpk-best-chip {
         display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -379,7 +378,7 @@ export function SchedulePickerStyles() {
       }
 
       .wpk-dow, .wpk-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
-      .wpk-head + .wpk-dow { margin-top: 10px; }
+      .wpk-head + .wpk-dow, .wpk-head + .wpk-best-row { margin-top: 10px; }
       .wpk-dow { margin-bottom: 6px; }
       .wpk-dow span { font-size: 14px; font-weight: 700; text-align: center; color: ${S.muted}; }
       .wpk-day {
