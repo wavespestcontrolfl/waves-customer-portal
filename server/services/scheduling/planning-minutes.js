@@ -95,7 +95,7 @@ function pestMinutes(stop, name, opts) {
   return sizedServiceMinutes(kind, sizing, { plan: true, newVisit }) ?? base;
 }
 
-function rodentTermiteMinutes(name, { sizing = null, newVisit = false, day = null } = {}) {
+function rodentTermiteMinutes(name, { sizing = null, newVisit = false, day } = {}) {
   if (/wdo/.test(name)) {
     return sizedServiceMinutes('wdoInspection', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.wdoInspection;
   }

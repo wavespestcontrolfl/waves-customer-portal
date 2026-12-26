@@ -226,7 +226,6 @@ function serviceToRouteStop(service, geo, startMin, siblings = [], routeOrder = 
     startMin,
     // Sequence tie keys (Codex r4): where the visit joins the day's order.
     id: service.id,
-    ...(service.scheduled_date ? { scheduled_date: service.scheduled_date } : {}),
     route_order: routeOrder,
     created_at: service.created_at,
     visit_id: service.visit_id,
@@ -973,15 +972,15 @@ function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home
   const onDay = (visit) => (cand.date ? { ...visit, scheduled_date: cand.date } : visit);
   const moved = movedSiblings(siblings, placement, cand).map(onDay);
   const certifiedOrder = certifiedRouteOrderIds(service, cand, stops, siblings);
-  const visitStop = serviceToRouteStop(
-    onDay(service),
+  const visitStop = onDay(serviceToRouteStop(
+    service,
     geo,
     hhmmToMin(cand.start_time),
     moved,
     candidateRouteOrder(service, cand),
     Boolean(certifiedOrder),
     certifiedOrder,
-  );
+  ));
   const cost = routeCost(stops, visitStop, home, { rampExtraMinutes, locatedBlocks });
   const sameTechCoVisit = hasSameTechCoVisit(service, cand.technician_id, stops);
   const adjacentCoVisit = sameTechCoVisit
