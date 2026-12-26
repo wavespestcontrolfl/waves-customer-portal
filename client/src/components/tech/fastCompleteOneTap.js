@@ -61,7 +61,8 @@ export function initialReportFormFromUndo(service, defaultCustomerHome) {
   return {
     ...base,
     note: String(ctx.rawNote ?? draft.technicianNotes ?? ''),
-    customerHome: draft.customerInteraction || base.customerHome,
+    // Saved with no answer, it comes back with none.
+    customerHome: draft.customerInteraction ?? base.customerHome,
     tipId: ids[0] ? String(ids[0]) : '',
     customTip: firstString(tips.custom, tips.customTip),
     blogPost: restoredBlogStub(draft),

@@ -1053,7 +1053,7 @@ function noteMaxHeight(el) {
 
 export function VisitNote({
   note, onChange, onDictated, onDictationPending, serviceId, locked, onClip, noteClip, children,
-  micInside = false, addPhoto = null, placeholder = 'What you treated and saw',
+  micInside = false, addPhoto = null, placeholder = 'What you treated and saw', onBlur,
 }) {
   const noteId = useId();
   const noteRef = useRef(null);
@@ -1070,6 +1070,7 @@ export function VisitNote({
       value={note}
       disabled={locked}
       onChange={(e) => onChange(e.target.value)}
+      onBlur={onBlur}
       placeholder={placeholder}
     />
   );

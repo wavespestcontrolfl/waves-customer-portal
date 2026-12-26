@@ -799,7 +799,7 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
     color: var(--tech-cta-disabled-fg);
     opacity: var(--tech-cta-disabled-opacity);
   }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action[aria-pressed="true"], html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action.tech-visit-product--added, html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action.tech-product-unit[aria-pressed="true"] {
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action[aria-pressed="true"], html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action.tech-visit-product--added:not(:where(.tech-product-lines *)), html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-action.tech-visit-action.tech-product-unit[aria-pressed="true"] {
     background-color: var(--tech-selected-bg);
     border-color: var(--tech-selected-border);
     color: var(--tech-selected-fg);

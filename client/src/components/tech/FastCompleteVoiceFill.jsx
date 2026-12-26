@@ -8,6 +8,7 @@
 // becomes taps through lib/fast-complete-voice-plan.js and the sheet's own state
 // setters. Nothing is completed from here, and no transcript ever reaches the
 // browser.
+import { NO_TALK } from '../../lib/talk-products';
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import useSpeechDictation from '../../hooks/useSpeechDictation';
 import { captureTelemetryOption } from '../../hooks/serverDictation';
@@ -268,7 +269,9 @@ export const PRODUCT_READ_FAILED = "I couldn't read the products from your note.
 // `sprayFromNote` (a plain pest visit): a spray's way is the note's own read, so a
 // product's spoken spray way is not a tap. A specialty visit has no such read: its
 // rows take the way said for each.
-export function useProductVoiceFill({ enabled, request, serviceId, products, ctx, ops, sprayFromNote = true }) {
+// `talk` (the talk-first pest sheet, useTalkProducts.js): the words also bring the usual mix and Crosscheck's surfactant,
+// and the list itself is what the technician checks, so no row waits on a ✓ (owner 2026-12-26).
+export function useProductVoiceFill({ enabled, request, serviceId, products, ctx, ops, sprayFromNote = true, talk = NO_TALK }) {
   const [checks, setChecks] = useState([]);
   const [confirms, setConfirms] = useState([]);
   const [heard, setHeard] = useState({ products: {}, visit: '' });
@@ -281,8 +284,8 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
   // way: the next read of the same note does not bring it back.
   const addedByFill = useRef(new Map());
   const declined = useRef(new Map());
-  const latest = useRef({ products, ctx, ops, sprayFromNote });
-  latest.current = { products, ctx, ops, sprayFromNote };
+  const latest = useRef({ products, ctx, ops, sprayFromNote, talk });
+  latest.current = { products, ctx, ops, sprayFromNote, talk };
   const rowsRef = useRef(products.rows);
   rowsRef.current = products.rows;
   const on = enabled && !unavailable;
@@ -314,22 +317,22 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
     // A read that worked: an earlier failure is answered, and a later one is told again.
     answered.current.delete(PRODUCT_READ_FAILED);
     setChecks((prev) => (prev.some((check) => check.text === PRODUCT_READ_FAILED) ? prev.filter((check) => check.text !== PRODUCT_READ_FAILED) : prev));
-    const { products: sheetProducts, ctx: sheetCtx, ops: sheetOps, sprayFromNote: stripSprays } = latest.current;
+    const { products: sheetProducts, ctx: sheetCtx, ops: sheetOps, sprayFromNote: stripSprays, talk: talkRules } = latest.current;
+    const said = talkRules.rules(fill, note, rows);
+    const spoken = (said.products || []).filter(notDeclined(declined.current, note)).map((product) => (stripSprays ? withoutSprayWay(product, sheetOps) : product));
     const plan = planVoiceFill({
-      fill: {
-        products: (fill.products || []).filter(notDeclined(declined.current, note)).map((product) => (stripSprays ? withoutSprayWay(product, sheetOps) : product)),
-        unclear: fill.unclear,
-      },
-      rows,
+      fill: { products: spoken, unclear: said.unclear },
+      rows: said.kept,
       form: { method: sprayMethod },
-      ctx: sheetCtx,
+      ctx: talkRules.planCtx(sheetCtx),
       ops: sheetOps,
     });
-    sheetProducts.applyFill(plan.added, plan.patches);
-    const filled = withFill(rows, plan.added, plan.patches);
+    sheetProducts.applyFill(plan.added, plan.patches, said.dropped);
+    for (const key of said.dropped) addedByFill.current.delete(key);
+    const filled = withFill(said.kept, plan.added, plan.patches);
     rowsRef.current = filled;
-    for (const row of filled.filter((item) => item.added && (plan.added.includes(item) || plan.patches[item.productId]?.active))) addedByFill.current.set(String(row.productId), noteKey(note));
-    setConfirms((prev) => [
+    for (const row of filled.filter((item) => (talkRules.on || item.added) && (plan.added.includes(item) || plan.patches[item.productId]?.active))) addedByFill.current.set(String(row.productId), noteKey(note));
+    if (!talkRules.on) setConfirms((prev) => [
       ...prev.filter((old) => !plan.confirms.some((next) => next.watch === old.watch)),
       ...plan.confirms.map((confirm) => ({ ...confirm, id: ++nextId.current })),
     ]);
@@ -584,6 +587,17 @@ function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
 
 // What the fill could not settle. Each one holds Complete until the tech taps
 // it away or fixes the field it points at.
+// The talk-first sheet's failed read: one red line. Skip leaves the products to the technician.
+function FailedRead({ retrying, locked, onRetry, onSkip }) {
+  return (
+    <div className="tech-failed-read" role="group" aria-label="Note not read">
+      <p className="tech-visit-warning" role="alert">Couldn’t read the note</p>
+      {onRetry && <Button type="button" variant="primary" className="tech-visit-action" disabled={locked || retrying} onClick={onRetry}>Retry</Button>}
+      <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked || retrying} onClick={onSkip}>Skip</Button>
+    </div>
+  );
+}
+
 function ChecksSection({ checks, locked, onDismiss }) {
   if (!checks.length) return null;
   return (
@@ -651,10 +665,12 @@ export function VoiceFillMicBar({ voice, locked, onPendingChange }) {
 // Inside the form block: what the fill set (to confirm) and could not settle.
 export function VoiceFillReview({ voice, locked }) {
   if (!voice.enabled) return null;
+  const failed = voice.failedLine && voice.checks.find((check) => check.text === PRODUCT_READ_FAILED);
   return (
     <>
       <ConfirmSection confirms={voice.confirms} locked={locked} onConfirm={voice.confirm} />
-      <ChecksSection checks={voice.checks} locked={locked} onDismiss={voice.dismiss} />
+      {failed && <FailedRead retrying={voice.retrying} locked={locked} onRetry={voice.retry} onSkip={() => voice.dismiss(failed.id)} />}
+      <ChecksSection checks={failed ? voice.checks.filter((check) => check !== failed) : voice.checks} locked={locked} onDismiss={voice.dismiss} />
     </>
   );
 }

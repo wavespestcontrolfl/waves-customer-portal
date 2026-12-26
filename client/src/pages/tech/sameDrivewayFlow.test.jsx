@@ -51,6 +51,21 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       expect(findDrivewayProgress([stopA, stopB], 'svc-3', {})).toBeNull();
     });
 
+    it('the next service at the stop opens on the last answer, until it is taken back', () => {
+      let bridge = null;
+      const Harness = () => {
+        bridge = useDrivewaySheetBridge({ stops: [stopA], operatorId: 'tech-1', request: vi.fn(), openServiceReport: vi.fn(), clearActiveSheets: vi.fn(), fetchSchedule: vi.fn() });
+        return null;
+      };
+      render(<Harness />);
+      const next = () => bridge.fieldsFor(stopA.services[1]).initialCustomerHome;
+      const { onCustomerHomeChange } = bridge.fieldsFor(stopA.services[0]).driveway;
+      onCustomerHomeChange('customer_not_home');
+      expect(next()).toBe('customer_not_home');
+      onCustomerHomeChange('');
+      expect(next()).toBeUndefined();
+    });
+
     it('scopes persisted holds to operatorId, clears matching IndexedDB attempt on commit, and tracks holds on stage independent of Next', async () => {
       const expired = new Date(Date.now() - 5000).toISOString();
       window.sessionStorage.setItem('waves_tech_bg_holds_v1:op-1', JSON.stringify({
@@ -110,6 +125,7 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
         submittedBody: { customerInteraction: 'not_home_full_access', technicianNotes: 'Foamed wall', products: [{ name: 'Termidor' }] },
       })).toBe('not_home_full_access');
       expect(extractCustomerHomeFromStage({ submittedBody: { customerInteraction: 'not_home_partial_access' } })).toBe('not_home_partial_access');
+      expect(extractCustomerHomeFromStage({ submittedBody: { customerInteraction: 'customer_not_home' } })).toBe('customer_not_home');
       expect(extractCustomerHomeFromStage({ submittedBody: { customerInteraction: 'bogus' } })).toBeNull();
       expect(extractCustomerHomeFromStage(null)).toBeNull();
     });

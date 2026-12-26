@@ -3,12 +3,10 @@
 // Customer-home-only carry-over, and background Undo Send polling.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TERMINAL_STATUSES } from './routeStops';
-import { CUSTOMER_HOME_CHOICES } from '../../components/tech/FastCompleteReport';
+import { isCarriedCustomerHome } from '../../components/tech/FastCompleteReport';
 import { deleteFastCompletionAttempt, getFastCompletionAttempt, putFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { genIdempotencyKey } from '../../hooks/useFastCompleteSubmit';
 import { finishedVisitNeeds } from '../../lib/finished-visit-needs';
-
-export const VALID_CUSTOMER_HOME = new Set(CUSTOMER_HOME_CHOICES.map((c) => c.value));
 
 const serviceLabelOf = (row) => String(row?.serviceTypeDisplay || row?.serviceType || row?.service_type || 'Service').trim() || 'Service';
 export const isActiveBackgroundHold = (hold) => hold?.status === 'pending' || hold?.status === 'committing';
@@ -59,7 +57,7 @@ async function clearSettledBackgroundAttempt(serviceId, operatorId, idempotencyK
   } catch { /* best-effort IndexedDB cleanup */ }
 }
 
-export const extractCustomerHomeFromStage = (staged) => (VALID_CUSTOMER_HOME.has(staged?.submittedBody?.customerInteraction) ? staged.submittedBody.customerInteraction : null);
+export const extractCustomerHomeFromStage = (staged) => (isCarriedCustomerHome(staged?.submittedBody?.customerInteraction) ? staged.submittedBody.customerInteraction : null);
 
 function holdRowFromPoll(prev, next) {
   if (prev.dayDone || !next || next.status === 'cancelled' || next.status === 'committed') return null;
@@ -291,6 +289,12 @@ async function cancelStagedHoldRequest({ hold, operatorId, request, clearHold, f
   }
 }
 
+// Keeps the stop's customer answer for its next sheet; '' takes back one the note no longer says.
+function carryCustomerHome(answers, stopKey, value) {
+  if (!value) answers.delete(stopKey);
+  else if (isCarriedCustomerHome(value)) answers.set(stopKey, value);
+}
+
 // `closeOnHold`: the page shows the held send itself (the green strip), so no sheet waits on it.
 function buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule, onFinished }) {
   const onOneTapStaged = (staged, facts) => {
@@ -314,7 +318,7 @@ function buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trac
     driveway: {
       ...baseCallbacks,
       position: progress.position, total: progress.total, nextLabel: progress.nextLabel,
-      onCustomerHomeChange: (val) => { if (VALID_CUSTOMER_HOME.has(val)) customerHomeByStopRef.current.set(progress.stopKey, val); },
+      onCustomerHomeChange: (val) => carryCustomerHome(customerHomeByStopRef.current, progress.stopKey, val),
       onOpenNext: onOneTapStaged,
       onOpenNextAfterSave: () => {
         clearHold(serviceRow.id); clearActiveSheets(); fetchSchedule({ background: true });

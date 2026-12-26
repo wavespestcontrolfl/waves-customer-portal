@@ -163,6 +163,9 @@ function wantedAmount(plan, key, row, p) {
   return lastTimeAmount(plan, key, row);
 }
 
+// An amount that was said is not the one worked out for the home: that one's gallons and rate go with it.
+const NOT_SIZED = { rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false, plannedGallons: null, sprayedGallons: '', gallonsOther: false };
+
 function applyAmount(plan, key, p) {
   const saidNumber = p.amount != null && p.unit;
   if (!saidNumber && !p.sameAsLast) return;
@@ -178,7 +181,7 @@ function applyAmount(plan, key, p) {
     addCheck(plan, `You entered ${textOf(current)}; heard ${textOf(want)} for ${row.name}.`, `amount:${key}`);
     return;
   }
-  patchRow(plan, key, { totalAmount: String(want.amount), amountUnit: want.unit });
+  patchRow(plan, key, { totalAmount: String(want.amount), amountUnit: want.unit, ...(saidNumber && row.rateAutoSized && NOT_SIZED) });
 }
 
 // A product's method: a spray on a row that follows the How row is a hint for
