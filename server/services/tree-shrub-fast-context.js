@@ -14,7 +14,8 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { flaggedDeductionsOf, isFlaggedLine } = require('./flagged-product-lines');
-const { propertyServiceAreasEnabled, resolveVisitPropertyId, reviewedAreas, savedPalmSizes } = require('./property-service-areas');
+const { propertyServiceAreasEnabled, readAreaMeasurements, resolveVisitPropertyId, savedPalmSizes } = require('./property-service-areas');
+const { addressKey } = require('./customer-properties');
 const { resolveEligibility, recapServiceIdentity, loadRecapCatalogProducts } = require('./pest-recap');
 const { resolveMonthProducts } = require('./tree-shrub-month-products');
 const {
@@ -468,21 +469,23 @@ async function filterDueMonthProducts(entries, catalog, svc, knex, serviceId, zo
   }
 }
 
-// The property's REVIEWED bed square feet, or null. It prefills the treated area of the 13-0-13 row, which the county cap
-// (0.75 lb per 100 sq ft) is judged against at closeout; the tech can edit it. It reads the same property record and the same
-// review state as the full form's area reader (property-service-areas.js reviewedAreas): a legacy bed_sqft that no one reviewed,
-// an area service gate that is off, or no property all start the field blank, and the tech enters it (the hold already exists).
-// A failed read is a blank, never a throw.
+// The property's bed square feet, for the treated area of the 13-0-13 row, which the county cap (0.75 lb per 100 sq ft) is judged
+// against at closeout. A reviewed area (property-service-areas.js reviewedAreas) comes first, else the size recorded for this
+// address or read off its saved lookup, marked an estimate (owner 2026-12-26); the tech can edit either. A size saved for another
+// address, an area service gate that is off, or no property leaves the field blank. A failed read is a blank, never a throw.
+const NO_BEDS = { bedSqft: null, bedSqftEstimated: false };
+const sizedForAnotherAddress = (property) => ![undefined, addressKey(property)].includes(property.service_area_measurements?.addressKey);
 async function loadBedSqft(svc, knex) {
   try {
-    if (!propertyServiceAreasEnabled()) return null;
-    const propertyId = await resolveVisitPropertyId(svc, knex);
-    const property = propertyId ? await knex('customer_properties').where({ id: propertyId, customer_id: svc.customer_id, active: true }).first() : null;
-    const beds = property?.address_line1 ? reviewedAreas(property).beds : null;
-    return beds?.reviewedAt && Number(beds.sqft) > 0 ? Number(beds.sqft) : null;
+    const propertyId = propertyServiceAreasEnabled() && await resolveVisitPropertyId(svc, knex);
+    const property = propertyId && await knex('customer_properties').where({ id: propertyId, customer_id: svc.customer_id, active: true }).first();
+    if (!property || sizedForAnotherAddress(property)) return NO_BEDS;
+    const { areas: { beds } } = await readAreaMeasurements({ customerId: svc.customer_id, propertyId }, { techRole: 'admin' }, { knex });
+    const bedSqft = positiveOrNull(beds?.sqft);
+    return { bedSqft, bedSqftEstimated: !!bedSqft && !beds.reviewedAt };
   } catch (err) {
     logger.warn(`[ts-fast-context] bed square feet unavailable: ${err?.code || err?.name || 'Error'}`);
-    return null;
+    return NO_BEDS;
   }
 }
 
@@ -625,7 +628,7 @@ async function buildTreeShrubFastContext(serviceId, knex = db) {
     ordinanceZone: zone,
     products,
     monthProducts,
-    bedSqft: await loadBedSqft(svc, knex),
+    ...await loadBedSqft(svc, knex),
     ...(monthProductHolds.length && { monthProductHolds }),
     lastVisit: buildLastVisit(history),
     lastPalms: buildLastPalms(history),

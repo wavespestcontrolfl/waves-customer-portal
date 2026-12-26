@@ -176,7 +176,7 @@ const rateOf = (row) => (isMixRow(row) ? { rate: '', rateUnit: '', max: null, fr
 function withAreaSeed(row, ctx) {
   if (!needsSqft(ctx, row) || row.area !== '') return row;
   if (row.areaLast) return { ...row, area: String(row.areaLast), areaFrom: 'last time' };
-  if (Number(ctx.lawnSqft) > 0) return { ...row, area: String(Number(ctx.lawnSqft)), areaFrom: 'lawn size' };
+  if (Number(ctx.lawnSqft) > 0) return { ...row, area: String(Number(ctx.lawnSqft)), areaFrom: ctx.lawnSqftEstimated ? 'lawn size (estimate)' : 'lawn size' };
   return row;
 }
 
@@ -221,6 +221,7 @@ function methodContext(data) {
   return {
     methods: (Array.isArray(data?.methods) ? data.methods : []).filter((choice) => choice?.value),
     lawnSqft: Number(data?.lawnSqft) > 0 ? Number(data.lawnSqft) : null,
+    lawnSqftEstimated: data?.lawnSqftEstimated === true,
     // WaveGuard lawn callbacks: the server records a 0-stock shortfall as an
     // advisory and completes, so the sheet shows the flag but never holds.
     stockAdvisory: data?.stockAdvisory === true,

@@ -197,19 +197,24 @@ async function loadLastVisit(svc, knex, visitDate, catalogIds, methodValues = ne
   };
 }
 
-// The property's lawn size from the customer's turf profile (the typed form's
-// own prefill source, GET /admin/customers/:id/turf-profile), or null. The
-// profile is keyed by customer, not property: with more than one property on
-// file it may describe another address, so it prefills nothing then.
-async function loadLawnSqft(svc, knex) {
-  try {
-    if (await customerHasSeveralProperties(svc, knex)) return null;
-    const profile = await knex('customer_turf_profiles').where({ customer_id: svc.customer_id }).first('lawn_sqft');
-    return positiveOrNull(profile?.lawn_sqft);
-  } catch (err) {
+// The property's lawn size: the customer's turf profile (the typed form's own prefill source), else the sizes on the property and
+// its estimates (closeout-dosage-hints.js, which reads only this visit's address), marked an estimate when that is all it is. The
+// profile is keyed by customer, not property: with more than one property on file it may describe another address, so it is not read.
+async function loadTurfProfileSqft(svc, knex) {
+  if (await customerHasSeveralProperties(svc, knex)) return null;
+  const profile = await knex('customer_turf_profiles').where({ customer_id: svc.customer_id }).first('lawn_sqft');
+  return positiveOrNull(profile?.lawn_sqft);
+}
+
+async function loadLawnSqft(svc, knex, profile) {
+  const saved = await loadTurfProfileSqft(svc, knex).catch((err) => {
     logger.warn(`[lawn-reservice-fast-context] lawn size unavailable for ${svc.id}: ${err?.code || err?.name || 'Error'}`);
     return null;
-  }
+  });
+  if (saved) return { lawnSqft: saved, lawnSqftEstimated: false };
+  const hints = await require('./closeout-dosage-hints').loadCloseoutDosageHints(knex, svc, { profile });
+  const lawnSqft = positiveOrNull(hints?.lawnSqft);
+  return { lawnSqft, lawnSqftEstimated: !!lawnSqft && hints.lawnSqftEstimated === true };
 }
 
 // The customer's own words from booking, for the sheet's "They said" line.
@@ -263,7 +268,7 @@ async function buildLawnReserviceFastContext(serviceId, knex = db) {
     customerRequest: customerRequestOf(svc),
     products: catalog,
     methods,
-    lawnSqft: await loadLawnSqft(svc, knex),
+    ...await loadLawnSqft(svc, knex, profile),
     // Whether /complete treats a 0 stock count on this visit as an advisory, not a hold: the server's own classifier
     // (complete-scheduled-service.js isStockAdvisoryCompletion), so the sheet never refuses what the server accepts.
     stockAdvisory: require('./complete-scheduled-service').isStockAdvisoryCompletion({ service_type: svc.service_type }),

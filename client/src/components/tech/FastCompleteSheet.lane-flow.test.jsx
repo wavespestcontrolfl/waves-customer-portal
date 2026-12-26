@@ -610,6 +610,15 @@ describe('an area add-on visit', () => {
     })]);
   });
 
+  test('the area the estimate sold is filled in and marked, until the tech types what was treated', async () => {
+    await open(makeRequest({ visit, lane: key, laneFacts: read }), { ...own, areaSqFt: 2000 });
+    expect((await screen.findByLabelText('Treated sq ft (estimate)')).value).toBe('2000');
+    expect(screen.getByText('Total: 6.9 lb')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Treated sq ft (estimate)'), { target: { value: '1000' } });
+    expect(screen.getByLabelText('Treated sq ft').value).toBe('1000');
+    expect(screen.getByText('Total: 3.45 lb')).toBeTruthy();
+  });
+
   test('a rate the server holds back is asked for, with the reason, never filled from the catalog', async () => {
     await open(makeRequest({ visit, lane: key, laneFacts: read }), { key, governed: { ...own.governed, withheld: 'The label rate is not verified yet.' } });
     expect(await screen.findByText('The label rate is not verified yet. Enter the rate you used.')).toBeTruthy();
