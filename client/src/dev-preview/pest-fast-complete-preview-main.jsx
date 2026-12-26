@@ -12,7 +12,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AdminPortalShellContext } from '../components/tech/fieldPortal';
 import FastCompleteSheet from '../components/tech/FastCompleteSheet';
-import ROACH from './roach-visits.json';
+import { ROACH_CATALOG, ROACH_VISITS } from './roach-visits';
 
 document.documentElement.classList.add('admin-app');
 document.body.style.margin = '0';
@@ -42,8 +42,8 @@ const LAWN_VISIT = {
   category: 'lawn_care', serviceKey: 'lawn_care_recurring', isCallback: false, technicianId: null,
 };
 // ?visit=reservice opens the free re-service instead.
-// ?visit=german | palmetto | followup opens a cockroach visit.
-const ROACH_VISIT = ROACH.visits[new URLSearchParams(window.location.search).get('visit')] || null;
+// ?visit=german | palmetto | followup | vehicle opens a cockroach visit.
+const ROACH_VISIT = ROACH_VISITS[new URLSearchParams(window.location.search).get('visit')] || null;
 const RESERVICE = new URLSearchParams(window.location.search).get('visit') === 'reservice';
 const PEST_VISIT = {
   id: PEST_ID, customerName: 'Jordan Sample', customerId: 'cust-preview', propertyId: 'prop-preview', catalogServiceId: 'cat-1',
@@ -136,7 +136,7 @@ async function request(path, options = {}) {
   if (EXACT_PREVIEW_ROUTES[bare]) return EXACT_PREVIEW_ROUTES[bare];
   if (bare.endsWith('/lawn-fast/context')) return lawnContext();
   if (ROACH_VISIT && bare.endsWith('/default-products')) return ROACH_VISIT.defaults;
-  if (ROACH_VISIT && bare.endsWith('/pest-recap/context')) return { ok: true, eligible: false, reportFlow: true, typedType: ROACH_VISIT.typedType, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: ROACH.catalog, contact: {} };
+  if (ROACH_VISIT && bare.endsWith('/pest-recap/context')) return { ok: true, eligible: false, reportFlow: true, typedType: ROACH_VISIT.typedType, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: ROACH_CATALOG, contact: {} };
   if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, reportFlow: true, taurusYearly: TAURUS_YEARLY, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: previewFeet }, service: PEST_VISIT, products: CATALOG, contact: { phone: '+19415550100', email: 'jordan.sample@example.com' }, oneTap: true, stockAdvisory: true, wrapUp: true, followupBooking: true };
   if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
   if (bare.endsWith('/tech-tips')) return { available: true, groups: [{ tips: [{ id: 'light_warm_bulbs', label: 'Warm porch bulbs', copy: 'A warm 2700K bulb draws far fewer insects to the door.' }, { id: 'mulch_back', label: 'Pull mulch back', copy: 'Keep mulch a few inches off the slab.' }] }], more: [] };

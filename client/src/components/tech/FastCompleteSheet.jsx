@@ -93,6 +93,7 @@ import {
 import {
   ProductSizingBadge, ProductSizingControls, SprayGallons, TankGallons, plannedAmountText, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
 } from './FastCompleteProductSizing';
+import { isRoachCard, roachRows } from '../../lib/roach-sheet-rows';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
   categoryLabel, hasAmount, productUnits, rowAmount, stockHolds,
@@ -579,20 +580,6 @@ const isMechanicalTrappingVisit = (typedType) => typedType === 'rodent_trapping'
 const isDiagnosticInspectionVisit = (typedType) => typedType === 'rodent_inspection';
 const isNoChemicalTypedVisit = (typedType) => isMechanicalTrappingVisit(typedType) || isDiagnosticInspectionVisit(typedType);
 
-// DRAFT
-const roachRows = (rows, card, home, products, make) => {
-  const optional = (match, unit, extra) => products.filter((p) => match.test(p.name)).slice(0, 1).map((p) => ({ ...make(p), amountUnit: unit, dimension: 'weight', active: false, waiting: false, ...extra }));
-  const inside = { methodInput: 'spot_treatment', mixRate: '10' };
-  const gel = optional(/roach gel/i, 'g', { methodInput: 'bait_placement', rateNote: '0.5 g per spot' });
-  const reason = card.matchedVisit?.reason;
-  if (reason === 'cockroach_followup') return [...optional(/antapex/i, 'g', inside), ...gel];
-  if (reason === 'american_roach_exterior') {
-    const sized = applyPropertySizedPestRows(rows.map((row) => (/crosscheck/i.test(row.name) ? { ...row, rateInput: null, mixRate: undefined } : { ...row, amountUnit: 'lb', rateNote: '2.3 lb per 1,000 sq ft' })), home);
-    return [...sized, ...optional(/antapex/i, 'g', inside)];
-  }
-  return [...rows.map((row) => ({ ...row, totalAmount: '', tapGallons: false, sharedTank: 'roach', active: true })), ...gel];
-};
-
 function initialSheetRows({
   houseMix, blankStart, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType,
   propertySizedAutofill, dosageHints, topchoiceYearly, serviceId,
@@ -605,9 +592,10 @@ function initialSheetRows({
     if (blankStart) return [...inside, ...blankRows(baseRows, dosageHints?.pestBand)];
     return [...applyPropertySizedPestRows(baseRows, { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints }), ...inside];
   }
+  const seeds = shouldApplyProtocolCompletionDefaults(cardDefaults);
+  // A cockroach follow-up's card plans no product, but the sheet still offers what it may use.
+  if (!seeds && !isRoachCard(cardDefaults)) return [];
   const rowLane = typedType ? typedProductLane(typedType) : laneKey;
-  if (cardDefaults?.matchedVisit?.reason === 'cockroach_followup') return roachRows([], cardDefaults, {}, products, (p) => productRow(p, { serviceType, totalAmount: '', visitMethod: DEFAULT_METHOD, added: false, lane: rowLane }));
-  if (!shouldApplyProtocolCompletionDefaults(cardDefaults)) return [];
   const seededRows = normalizeBoraCareRows(protocolCompletionDefaultSelections(cardDefaults, products, (product, opts) => {
     const rated = cardRateRow(cardDefaults, product, opts?.applicationMethodOverride);
     const baseRow = productRow(rated.product, {
@@ -623,8 +611,13 @@ function initialSheetRows({
       ...(rated.startRate != null && { rateInput: String(rated.startRate), mixRate: String(rated.startRate), rateMethod: null }),
     };
   }));
+  if (isRoachCard(cardDefaults)) {
+    return roachRows({
+      rows: seededRows, card: cardDefaults, products, blankStart, home: { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints },
+      makeRow: (product) => productRow(product, { serviceType, totalAmount: '', visitMethod: DEFAULT_METHOD, added: false, lane: rowLane }),
+    });
+  }
   if (blankStart) return blankRows(seededRows);
-  if (cardDefaults?.programKey === 'cockroach') return roachRows(seededRows, cardDefaults, { shownFeet: shownFeetByStop.get(serviceId), propertySizedAutofill, dosageHints }, products, (p) => productRow(p, { serviceType, totalAmount: '', visitMethod: DEFAULT_METHOD, added: false, lane: rowLane }));
   return propertySizedAutofill
     ? applyPropertySizedSpecialtyRows(seededRows, {
       programKey: cardDefaults?.programKey || null,
@@ -988,7 +981,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
   const addedRow = useCallback((product, visitMethod, { method = null, ...set } = {}) => {
     const row = productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane });
     const own = { ...row, ...(method && { methodInput: method }), ...set, ...mixFor(product, ctx), sprayers: sprayersFor(product, ctx) };
-    return withOutsideSpray(ctx.houseMix ? inOneUnit(own) : own, ctx, rowMethod(own, visitMethod));
+    return withOutsideSpray(ctx.houseMix || isRoachCard(ctx) ? inOneUnit(own) : own, ctx, rowMethod(own, visitMethod));
   }, [ctx, serviceType, commonById, lane]);
   const addProduct = useCallback((product, visitMethod) => {
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [...prev, addedRow(product, visitMethod)]));
@@ -3053,7 +3046,7 @@ function ProductsSection({
             }}
           />
         ))}
-      </div> : (dosageCtx?.houseMix || dosageCtx?.programKey === 'cockroach') ? <HouseMixLines products={products} method={method} dosageCtx={dosageCtx} stickyPicks={stickyPicks} locked={locked} quickAmounts={quickAmounts} /> : (
+      </div> : (dosageCtx?.houseMix || isRoachCard(dosageCtx)) ? <HouseMixLines products={products} method={method} dosageCtx={dosageCtx} stickyPicks={stickyPicks} locked={locked} quickAmounts={quickAmounts} /> : (
         <ProductList
           rows={rows} locked={locked} openId={editingId} onOpen={setEditingId} detail={plannedAmountText}
           onActive={(row, active) => updateRow(row.productId, { active })}

@@ -1,0 +1,14 @@
+# 2026-12-26 — Cockroach visits: one tank inside, Antapex by the infestation
+
+**Decision** The products on a cockroach visit's Complete sheet use the pest visit's lines: one unit each, the rate and the gallons in sight, a tap on the product takes it off, a tap on the amount changes it.
+- Inside, Antapex WSG and the growth regulator (Gentrol, its backup Tekko Pro, and Tekko Pro in a vehicle) go in one tank: one tap on the gallons fills both.
+- Antapex WSG by the infestation: Low 10 g, Moderate 20 g, High 30 g per gallon. The sheet opens at Low.
+- Gentrol Complete EC3 stays at 2.6 fl oz per gallon, the label's clean-out rate.
+- Gel bait is listed but off. A follow-up lists Antapex and the gel, both off, and no growth regulator.
+- Palmetto bugs: Crosscheck at the house 0.625 fl oz per gallon, with gallons planned from the feet around the home. Antapex is listed but off. Advion granules show 2.3 lb per 1,000 sq ft; the technician enters the pounds, since no bed size is kept.
+
+**Context** The sheet asked for an amount, a unit and a rate for each product, opened Crosscheck at 0.33 fl oz per gallon where the visit card says 0.625, and listed nothing on a follow-up. The owner saw the screens and said yes: Antapex and Gentrol "go in one tank", and 10 to 30 g is "10 low, 20 moderate, 30 high".
+
+**Reasoning** Both labels allow it. Gentrol's (EPA 89459-119, accepted 2026-02-04) lets it be tank mixed and says to add it last. It lists 1.3 fl oz per gallon for maintenance, 2.6 for a clean-out and 5.2 for a severe infestation, with 21 days between applications.
+
+**Revisit if** the owner wants Gentrol to follow the infestation too, or bed sizes are kept for the granules.
