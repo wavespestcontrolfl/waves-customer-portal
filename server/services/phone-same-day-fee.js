@@ -45,7 +45,7 @@ const AGREED_WORDS = new Set(`okay ok so alright all right yes yeah yep sure per
   and for today you we i fine good sounds sound works work does do thanks thank let's go ahead see at schedule scheduled book booked dollars bucks
   me us that'll then please absolutely definitely awesome correct sir ma'am oh um uh hmm any questions
   bye goodbye nice have night soon later can there here between by around tech technician with very appreciate
-  to day you'll we'll will they got text you're welcome i'll i'm agree accept set are come coming arrive calling waves pest control noon minutes hour hours`.split(/\s+/));
+  to day you'll we'll will they got text you're welcome i'll i'm we're agree accept set appointment visit confirm confirmed are come coming arrive calling waves pest control noon minutes hour hours`.split(/\s+/));
 // An address, a name or a phone number: words from here, and names, which are written with a capital. The first word of a
 // sentence always has one, so it is never taken for a name.
 const ANSWER_WORDS = new Set([...AGREED_WORDS, ...'my number address name phone code gate zip in on of street lane drive road court avenue unit apartment north south east west'.split(' ')]);
@@ -142,9 +142,9 @@ function feeInPrice(price, serviceKey, sentences) {
   const run = staff.flatMap((_, end) => [0, 1, 2].map((more) => staff.slice(Math.max(0, end - more), end + 1)))
     .find((some) => some.every(states) && saysTotalHoldsFee(some, amounts));
   if (!run) return false;
-  // From the first time anyone named the fee: what staff gave up before the quote, they may still have given up.
+  // From the first time anyone brought up the fee, by name or as the $75: what staff gave up before the quote, they may still have given up.
   const quoted = sentences.indexOf(run[0]);
-  const named = sentences.findIndex((one) => namesFee(one.text));
+  const named = sentences.findIndex((one) => namesFee(one.text) || amountsIn(one.text).includes(cents(SAME_DAY_FEE)) || /\b(?:rush|surcharge|upcharge)\b/i.test(one.text));
   // Said in halves ("plus $75" / "for same day"), no one sentence names it.
   const from = named < 0 ? quoted : Math.min(quoted, named);
   return sentences.slice(from).every((one, i, rest) => run.includes(one) || (from + i < quoted && one.staff && states(one)) || leavesItIn(one, rest.slice(0, i), amounts));
