@@ -76,7 +76,7 @@ describe('which size a pest visit uses', () => {
     // The form saves the lookup's guess unmarked; a count someone typed over it stands.
     const guess = { engineRequest: { profile: { homeSqFt: 6000, stories: 1, storiesSource: 'default', footprint: 6000 } } };
     expect(ground({ inputs: { homeSqFt: '6000', stories: '1' }, ...guess })).toBeUndefined();
-    expect(ground({ inputs: { homeSqFt: '6000', stories: '2' }, engineRequest: { profile: { ...guess.engineRequest.profile, footprint: undefined } } })).toBe(3000);
+    expect(ground({ inputs: { homeSqFt: '6000', stories: '2' }, ...guess })).toBe(3000);
     // Edited to two floors after the lookup: the lookup's own footprint is stale.
     expect(ground({ inputs: { homeSqFt: 4000, stories: 2, footprint: 2000, footprintSqFt: 3100, storiesSource: 'manual' } })).toBe(2000);
     expect(ground({ inputs: { homeSqFt: 90000, stories: 1, footprintSqFt: 90000, footprintUnknown: true } })).toBeUndefined();

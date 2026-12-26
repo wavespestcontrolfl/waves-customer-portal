@@ -95,7 +95,8 @@ function groundFloorSizes(inputs, profiles) {
   const guessed = all.filter((source) => source.storiesSource === 'default').map((source) => Number(source.stories) || 1);
   const floors = (source) => (source.storiesSource === 'default' || guessed.includes(Number(source.stories)) ? 0 : Number(source.stories));
   // `footprint` first: an estimate edited after its lookup recomputes it and still carries the lookup's footprintSqFt.
-  const footprints = all.flatMap((source) => [source.footprint, source.footprintSqFt]);
+  const guessedGround = all.filter((source) => source.storiesSource === 'default').map(living);
+  const footprints = all.flatMap((source) => [source.footprint, source.footprintSqFt]).filter((size) => !guessedGround.includes(Number(size)));
   if ([...inputs, ...profiles.filter((source) => source.storiesSource || source.storiesAssumed === false)].some((source) => floors(source) > 0)) {
     return [...footprints, ...all.map((source) => (floors(source) > 0 ? living(source) / floors(source) : null))];
   }
