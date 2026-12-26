@@ -440,7 +440,7 @@ async function assertStillOnRoute(req, project, claimToken) {
   try {
     const live = await db('projects').where({ id: project.id }).first();
     if (!(await hasProjectAccess(req, live))) throw notOnRoute();
-    await assertCustomerOnRoute(req, live);
+    await assertCustomerOnRoute(req, project); // the customer it is addressed to
   } catch (err) {
     const before = Object.fromEntries(PUBLISHED_REPORT_FIELDS.filter((key) => key in project)
       .map((key) => [key, project[key] && typeof project[key] === 'object' ? JSON.stringify(project[key]) : project[key]]));
