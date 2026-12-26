@@ -237,6 +237,14 @@ function renderFullBody({ subject, nightLines, agentLines, adamAll, officeAll, s
 
 const metaOf = (checks, key) => checks.find((c) => c.key === key)?.meta || {};
 
+// The subject and the AGENTS block must agree with the agent lines: no "OK" and no "every agent ran" over one that did not.
+function agentNeeds(agentLines = []) {
+  const count = (need) => agentLines.filter((section) => section.need === need).length;
+  return { fix: count('fix'), missed: count('missed'), broken: count('broken') };
+}
+
+const withMissed = (checks, extra) => (extra ? checks.map((c) => (c.key === 'agents_missed' ? { ...c, meta: { ...c.meta, missed: (c.meta?.missed || 0) + extra } } : c)) : checks);
+
 function extractMetaLines(checks, isFriday, nowDate) {
   const oldestHoldLine = formatHoldLine(metaOf(checks, 'holds_promises_comms').oldestHold, nowDate);
   const lsaSimulation = metaOf(checks, 'ads_and_leads').lsaSimulation || [];
@@ -258,8 +266,9 @@ function composeMorningOpsAuditEmail({ checks: ran, isFriday, priorState, autoDi
   const adamAll = surfaced.filter((i) => i.bucket === 'adam');
   const officeAll = surfaced.filter((i) => i.bucket !== 'adam');
   const totalDollars = shownItems.reduce((s, i) => s + Number(i.dollarImpact || 0), 0);
-  const { oldestHoldLine, fridaySupplies, fridayHygiene, missedAgents, ...sections } = extractMetaLines(checks, isFriday, nowDate);
-  const subject = buildSubject({ brokenCount: brokenChecks.length, surfacedCount: shownItems.length, totalDollars, missedAgents, nowDate });
+  const needs = agentNeeds(agentLines);
+  const { oldestHoldLine, fridaySupplies, fridayHygiene, missedAgents, ...sections } = extractMetaLines(withMissed(checks, needs.missed + needs.broken), isFriday, nowDate);
+  const subject = buildSubject({ brokenCount: brokenChecks.length + needs.broken, surfacedCount: shownItems.length + needs.fix, totalDollars, missedAgents: Math.max(missedAgents, needs.missed), nowDate });
   const footerLine = `Checks run: ${checks.length - brokenChecks.length} of ${checks.length} · ${autoDispatchNote}`;
   const backlogLine = formatBacklogLine(selection);
   const isQuiet = !nightLines.length && !missedAgents && !brokenChecks.length && !shownItems.length && !oldestHoldLine && !fridaySupplies.length && !fridayHygiene.length;
