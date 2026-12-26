@@ -72,6 +72,7 @@ import {
   ContactAccessSlotControl, ContactFullAccessConsentBox,
 } from '../components/portal/ContactAccessControls';
 import EmailBounceBanner from '../components/portal/EmailBounceBanner';
+import ServiceOfferRow from '../components/portal/ServiceOfferRow';
 import { useBiometricLock } from '../components/BiometricGate';
 import AppAlertsInvite from '../components/portal/AppAlertsInvite';
 import { VISIT_APP_CHANNEL_KEYS } from '../native/appAlerts';
@@ -1083,12 +1084,12 @@ function usePlanOffers(enabled, reloadKey = 0) {
 }
 
 // =========================================================================
-// The member's plan services, for the two places that NAME them: Billing's
-// Plan Charges and the Learn sentence (owner 2026-11-22, "fix box"). The
+// The member's plan services, for the Learn sentence that NAMES them (owner
+// 2026-11-22, "fix box"). The
 // server builds the list (planFamilies on the all-properties schedule read,
 // from the tier alignment's own rules); this hook only maps each family to
-// its catalog entry, in catalog order. It never guesses from the tier: both
-// places listed the first N catalog services for an N-service tier, so a
+// its catalog entry, in catalog order. It never guesses from the tier: that
+// listed the first N catalog services for an N-service tier, so a
 // lawn-only Bronze member read "Pest Control".
 // null while the read loads, after a failed read, and from a server that
 // does not send the list: the caller then names no service. `enabled` is
@@ -1228,36 +1229,7 @@ function PropertyScoreCard({ data, compact }) {
 // checked request endpoint — a 409 means the server-recomputed offer no
 // longer matches this render, so prompt a refresh, never a dead retry.
 // =========================================================================
-const RECOMMENDATION_PRIORITY_CHIPS = {
-  high: { text: 'High priority', background: '#FFF7ED', border: '#FED7AA', color: '#9A3412' },
-  medium: { text: 'Recommended', background: GLASS_SUBTLE, border: '#E7E2D7', color: B.glassNavy },
-  low: { text: 'Optional', background: GLASS_SUBTLE, border: PORTAL_SHELL.border, color: PORTAL_SHELL.muted },
-};
-
-const RECOMMENDATION_ICONS = {
-  irrigation_advice: 'droplet',
-  mosquito_note: 'bug',
-  // Offer icon by service family: the matrix targets, and the two families
-  // only the My Plan list offers.
-  pest_control: 'shield',
-  lawn_care: 'leaf',
-  tree_shrub: 'tree',
-  termite: 'shield',
-  mosquito: 'bug',
-  rodent_bait: 'rat',
-};
-
-// The Home stack's heading, and the My Plan "Add a service" list's.
-const RECOMMENDATIONS_HEADING = {
-  icon: 'sparkles', label: 'Recommendations', title: 'For your property',
-  subtitle: 'Services that fit this property and your current plan.',
-};
-const ADD_SERVICE_HEADING = {
-  icon: 'plus', label: 'Add a service', title: 'Add to your plan',
-  subtitle: 'Priced for this property. You pay per application, after each visit.',
-};
-
-function RecommendationsCard({ data, heading = RECOMMENDATIONS_HEADING, surface = 'home', onCardSaved = null, onPurchased = null }) {
+function RecommendationsCard({ data, heading = 'You could add', surface = 'home', onCardSaved = null, onPurchased = null }) {
   // Per-card request state: idle → sending → sent | stale | failed.
   const [requestStates, setRequestStates] = useState({});
   // One-tap purchase overlay target (bet 3) — a priced offer card while the
@@ -1335,7 +1307,6 @@ function RecommendationsCard({ data, heading = RECOMMENDATIONS_HEADING, surface 
   ) : null;
   const overlayOnly = <>{null}{overlay}</>;
   if (!data?.cards?.length) return overlayOnly;
-  const muted = PORTAL_SHELL.muted;
   const setCardState = (id, value) => setRequestStates((prev) => ({ ...prev, [id]: value }));
 
   const handleRequest = async (card) => {
@@ -1377,7 +1348,7 @@ function RecommendationsCard({ data, heading = RECOMMENDATIONS_HEADING, surface 
     const after = canonTier(card?.option?.waveguardTier);
     const pct = TIER_DISCOUNTS[after];
     if (!after || !pct) return null;
-    return `With this service your plan prices as WaveGuard ${after} — ${Math.round(pct * 100)}% off ${after === 'Silver' ? 'both services' : 'every plan service'}.`;
+    return `Prices your plan as WaveGuard ${after}, ${Math.round(pct * 100)}% off ${after === 'Silver' ? 'both services' : 'every plan service'}.`;
   };
   // Advice cards (irrigation nudges etc.) are out (owner 08-28) — this card
   // is for services the customer can ask about.
@@ -1389,101 +1360,20 @@ function RecommendationsCard({ data, heading = RECOMMENDATIONS_HEADING, surface 
   return (
     <>
     <section data-glass="card" style={{ ...PORTAL_CARD_STYLE, position: 'relative', padding: 20 }}>
-      <div data-glass="chip" style={CUSTOMER_SECTION_LABEL}>
-        <Icon name={heading.icon} size={14} strokeWidth={2} />{heading.label}
-      </div>
-      <div style={{ marginTop: 8, fontSize: 20, fontWeight: 700, color: B.glassNavy }}>{heading.title}</div>
-      <div style={{ marginTop: 4, fontSize: 14, color: PORTAL_SHELL.muted, lineHeight: 1.45 }}>{heading.subtitle}</div>
-      <div style={{ marginTop: 12, display: 'grid', gap: 10 }}>
-        {visibleCards.map((card) => {
-          const chip = RECOMMENDATION_PRIORITY_CHIPS[card.priority] || RECOMMENDATION_PRIORITY_CHIPS.low;
-          const icon = RECOMMENDATION_ICONS[card.id] || RECOMMENDATION_ICONS[card.serviceKey] || 'sparkles';
-          const state = requestStates[card.id] || 'idle';
-          const priced = card.kind === 'offer' && card.mode === 'priced' && Number(card.option?.perVisit) > 0;
-          return (
-            <div key={card.id} style={{
-              padding: '12px 14px', borderRadius: 10,
-              background: GLASS_SUBTLE, border: `1px solid ${PORTAL_SHELL.border}`,
-            }}>
-              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                <div style={{ display: 'flex', gap: 10, alignItems: 'center', minWidth: 0 }}>
-                  <ShellIconTile icon={icon} size={34} />
-                  <div style={{ fontSize: 16, fontWeight: 700, color: B.glassNavy }}>{card.title}</div>
-                </div>
-                {/* Owner ruling 08-13: offer cards carry no priority chip —
-                    the section header already says "Recommended for your
-                    property". Advice cards keep theirs. */}
-                {/* Owner 08-28: low priority renders no chip at all — an
-                    "Optional" tag next to a service ask read as a shrug. */}
-                {card.kind !== 'offer' && card.priority !== 'low' && (
-                  <div style={{
-                    flexShrink: 0, padding: '3px 10px', borderRadius: 999,
-                    background: chip.background, border: `1px solid ${chip.border}`, color: chip.color,
-                    fontSize: 14, fontWeight: 700, whiteSpace: 'nowrap',
-                  }}>
-                    {chip.text}
-                  </div>
-                )}
-              </div>
-              <div style={{ marginTop: 8, fontSize: 14, color: muted, lineHeight: 1.5 }}>{card.body}</div>
-              {/* Owner 08-28: no per-application price on the card (the
-                  estimate carries pricing) and no "No purchase needed" tag
-                  on advice cards. Offer cards say what adding a service does
-                  to the WaveGuard tier instead — Bronze → Silver = 10% off
-                  both services, and so on up the ladder. */}
-              {card.kind === 'offer' && tierLineFor(card) && (
-                <div style={{ marginTop: 8, fontSize: 14, fontWeight: 700, color: B.glassNavy, lineHeight: 1.45 }}>{tierLineFor(card)}</div>
-              )}
-              {(card.kind === 'offer' || card.kind === 'ask') && (
-                <div style={{ marginTop: 10 }}>
-                  {state === 'sent' ? (
-                    <div style={{ fontSize: 14, fontWeight: 700, color: B.glassNavy }}>
-                      Request received — we&apos;ll confirm the details with you before anything is scheduled.
-                    </div>
-                  ) : state === 'stale' ? (
-                    <button data-glass-accent="" type="button" style={PORTAL_SECONDARY_ACTION} onClick={() => window.location.reload()}>
-                      Offer updated — refresh to see the latest
-                    </button>
-                  ) : data?.oneTap && card.kind === 'offer' && card.mode === 'priced' && priced ? (
-                    // One-tap purchase (bet 3): the buy action is the card's
-                    // ONLY CTA (owner ruling 08-13 — no secondary ask), and it
-                    // carries the yellow glass accent, same treatment as the
-                    // Waves AI Ask button (data-glass-accent, navy text).
-                    <button
-                      type="button"
-                      onClick={() => setPurchaseCard(card)}
-                      data-glass-accent=""
-                      data-glass-size="primary"
-                      style={{ ...PORTAL_PRIMARY_ACTION, width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center' }}
-                    >
-                      Add now — {fmtMoney(card.option.perVisit)} per application
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={state === 'sending'}
-                      onClick={() => handleRequest(card)}
-                      data-glass-accent=""
-                      data-glass-size={card.kind === 'offer' && priced ? 'primary' : undefined}
-                      style={{ ...(card.kind === 'offer' && priced ? PORTAL_PRIMARY_ACTION : PORTAL_SECONDARY_ACTION), width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center' }}
-                    >
-                      {/* One consistent label across offer and ask cards
-                          (owner 08-28) — the request lands with the office
-                          either way, so the server's per-card ctaLabel is
-                          not rendered. */}
-                      {state === 'sending' ? 'Sending…' : 'Get estimate'}
-                    </button>
-                  )}
-                  {state === 'failed' && (
-                    <div style={{ marginTop: 6, fontSize: 14, color: '#9A3412' }}>
-                      That didn&apos;t go through — please try again, or call (941) 297-5749.
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          );
-        })}
+      <PortalHeading>{heading}</PortalHeading>
+      <div style={{ marginTop: 6 }}>
+        {visibleCards.map((card, index) => (
+          <ServiceOfferRow
+            key={card.id}
+            card={card}
+            first={index === 0}
+            state={requestStates[card.id] || 'idle'}
+            tierLine={card.kind === 'offer' ? tierLineFor(card) : null}
+            oneTap={!!data?.oneTap}
+            onRequest={() => handleRequest(card)}
+            onBuy={() => setPurchaseCard(card)}
+          />
+        ))}
       </div>
     </section>
     {overlay}
@@ -1974,7 +1864,7 @@ function OneTapPurchaseOverlay({ open, card, onClose, resume = null, onCardSaved
               <div style={{ marginTop: 6, fontSize: 14, color: muted, lineHeight: 1.5 }}>
                 The offer was updated since this page loaded, so nothing was purchased. Refresh to see the latest.
               </div>
-              <button data-glass-accent="" type="button" style={{ ...PORTAL_SECONDARY_ACTION, marginTop: 10 }} onClick={() => window.location.reload()}>
+              <button type="button" style={{ ...PORTAL_SECONDARY_ACTION, marginTop: 10 }} onClick={() => window.location.reload()}>
                 Refresh the page
               </button>
             </div>
@@ -2057,7 +1947,7 @@ function OneTapPurchaseOverlay({ open, card, onClose, resume = null, onCardSaved
                   </div>
                 </div>
               ))}
-              <button data-glass-accent="" type="button" style={PORTAL_SECONDARY_ACTION} disabled={slotsBusy} onClick={() => refreshSlots()}>
+              <button type="button" style={PORTAL_SECONDARY_ACTION} disabled={slotsBusy} onClick={() => refreshSlots()}>
                 {slotsBusy ? 'Refreshing…' : 'Refresh times'}
               </button>
             </>
@@ -2097,7 +1987,7 @@ function OneTapPurchaseOverlay({ open, card, onClose, resume = null, onCardSaved
                   <div ref={cardMountRef} style={{ marginTop: 10, minHeight: 60 }} />
                   <SaveCardConsent locked onChange={() => {}} methodType="card" style={{ marginTop: 10 }} />
                   {cardError && <div style={{ marginTop: 8, fontSize: 14, color: '#9A3412' }}>{cardError}</div>}
-                  <button data-glass-accent=""
+                  <button
                     type="button"
                     style={{ ...PORTAL_SECONDARY_ACTION, marginTop: 10 }}
                     disabled={cardBusy || !cardReady}
@@ -12123,7 +12013,7 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
       <RecommendationsCard
         key="plan-offers"
         data={planOffers}
-        heading={ADD_SERVICE_HEADING}
+        heading="You could add"
         surface="plan"
         onCardSaved={handleOfferCardSaved}
         onPurchased={handleOfferPurchased}
