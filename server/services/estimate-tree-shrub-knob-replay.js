@@ -1126,7 +1126,9 @@ function applyUnchangedPestGateKnobs(v1Input, services, storedEstimateData) {
 function applySavedMosquitoPlanPrices(v1Input, services, storedEstimateData) {
   delete v1Input.legacyMosquitoPlanPrices;
   const { storedHasMosquito, savedLegacyMosquitoPlanPricesSignal } = require('./estimate-floor-signal-replay');
-  if (services.mosquito && storedHasMosquito(storedEstimateData)) Object.assign(v1Input, savedLegacyMosquitoPlanPricesSignal(storedEstimateData));
+  if (!services.mosquito || !storedHasMosquito(storedEstimateData)) return;
+  const { QUOTED_ON_OLD_PRICES } = require('./pricing-engine/mosquito-plan-prices');
+  v1Input[QUOTED_ON_OLD_PRICES] = savedLegacyMosquitoPlanPricesSignal(storedEstimateData).legacyMosquitoPlanPrices;
 }
 
 // Staff revisions reprice changed services on live config, but MUST preserve

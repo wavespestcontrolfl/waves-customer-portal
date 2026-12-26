@@ -136,12 +136,18 @@ describe('a quote already made', () => {
     const { applyUnchangedRevisionPricingKnobs } = require('../services/estimate-tree-shrub-knob-replay');
     const revised = (estData, posted = {}) => visits(line(generateEstimate(
       applyUnchangedRevisionPricingKnobs({ ...input(10000), ...posted }, estData, { status: 'sent', pricing_authority: 'SERVER' }))));
+    const technician = { operatorAdjustmentsAllowed: false };
     const [before, after] = [made(false), made(true)];
     const pest = { ...HOME, lotSqFt: 10000, services: { pest: { frequency: 'quarterly' } }, legacyMosquitoPlanPrices: true };
-    for (const kept of [before, unstamped(before)]) expect(revised(kept, { legacyMosquitoPlanPrices: false })).toEqual(OLD_10000);
+    for (const kept of [before, unstamped(before)]) {
+      expect(revised(kept, { legacyMosquitoPlanPrices: false })).toEqual(OLD_10000);
+      expect(revised(kept, technician)).toEqual(OLD_10000);
+    }
+    expect(visits(quote(10000, { ...technician, legacyMosquitoPlanPrices: true }))).toEqual(NEW_10000);
     expect(revised({ engineInputs: pest, engineResult: generateEstimate(pest) })).toEqual(NEW_10000);
     process.env.GATE_MOSQUITO_PLAN_PRICES = 'false';
     expect(revised(after)).toEqual(NEW_10000);
+    expect(revised(after, technician)).toEqual(NEW_10000);
   });
 
   test('the line decides over the estimate stamp, and a quote that never had mosquito pins nothing', () => {

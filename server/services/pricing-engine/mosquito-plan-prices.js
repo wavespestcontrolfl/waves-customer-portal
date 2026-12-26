@@ -23,4 +23,8 @@ function planTablePrice(program, lotSqFt) {
   return from[column] + ((lotSqFt - from[0]) / (to[0] - from[0])) * (to[column] - from[column]);
 }
 
-module.exports = { TABLE, planTablePrice };
+// The price list a revised quote was made on, as the server read it from the stored quote. A symbol, because no request can carry one and
+// the clean-up of a technician's request drops every named price rule.
+const QUOTED_ON_OLD_PRICES = Symbol('quotedOnOldMosquitoPrices');
+
+module.exports = { TABLE, planTablePrice, QUOTED_ON_OLD_PRICES };
