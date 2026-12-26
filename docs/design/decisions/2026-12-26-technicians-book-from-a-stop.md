@@ -7,7 +7,9 @@ its price for this customer, and has the date, the start time and the same open 
 theirs, and at that stop's home.
 
 The office keeps its New appointment form, because it also picks the customer, the technician, plans, prices and discounts.
-A technician has none of those here. The customer gets no message when the visit is booked, only the usual reminders, so it
-has a switch (`GATE_TECH_BOOK_VISIT`). That includes the prep
-text and emails a first roach, bed bug or flea visit sends when the office books it: the office sends those by hand. Nor
-does it start the paid research for a WDO inspection. The owner, asked about those reminders the same day: "Yes turn on".
+A technician has none of those here. The customer gets the usual reminders and no confirmation, so it has a switch
+(`GATE_TECH_BOOK_VISIT`). Booking does not start the paid research for a WDO inspection. The owner, asked about those
+reminders the same day: "Yes turn on".
+
+A first roach, bed bug or flea visit sends the customer the same prep text and emails as when the office books it. The
+owner, asked whether a technician's booking should: "Yes.".
