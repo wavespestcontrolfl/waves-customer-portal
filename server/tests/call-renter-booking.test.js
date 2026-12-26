@@ -466,7 +466,7 @@ describe('processor wiring', () => {
   });
   test('a new visit leads its notes with it; reused, attached and idempotent visits get it too', () => {
     expect(source).toMatch(/notes: \[[^\]]*?renterVisitNote\(v2RenterBooking\),\s+'Booked via phone call\.'/);
-    expect(count('primaryRow = await addRenterNoteToVisit(trx, await appendExcludedAccessNoteOnReusedRow(trx, primaryRow,')).toBe(1);
+    expect(count('primaryRow = await noteFeeOnStaffVisit(trx, await addRenterNoteToVisit(trx, await appendExcludedAccessNoteOnReusedRow(trx, primaryRow,')).toBe(1);
     expect(count('await addRenterNoteToVisit(trx, stamped, {')).toBe(1);
     expect(count('return addRenterNoteToVisit(trx, await appendExcludedAccessNoteOnReusedRow(trx, existingByKey,')).toBe(1);
   });

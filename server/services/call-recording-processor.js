@@ -306,7 +306,7 @@ const { enrichFromCall } = require('./call-profile-enrichment');
 const { isV2Extraction, flatView, mapServiceCategoryToLegacy, adoptV2PrimaryFields, callerIdDisclaimedNoteText, EXTRACTION_INVALID_JSON_SUMMARY } = require('../utils/extraction-compat');
 const { flagCallBookingRain } = require('./call-booking-rain-flag');
 const { loadBookableCallServices, loadCallReServiceRows, hasCallReServiceIntent, isReServiceCatalogRow, reServiceLaneForRow, findServiceByName, resolveCallBookingCatalogService, resolveCallBookingPrice, resolveTwoVisitSplitInstallment, callServiceBooksAtPrice, resolveCallFollowUpPlan, callBookingInvoiceOnComplete, callFollowUpBillingShape, callBookingDateOnly, followUpProbeEnd, applyCatalogSelectionGuard } = require('./call-booking-catalog');
-const { phoneSameDayPrice } = require('./phone-same-day-fee');
+const { phoneSameDayPrice, noteFeeOnStaffVisit } = require('./phone-same-day-fee');
 const { wdoCallPriceBeforeBooking, wdoCallPriceForBooking, callBookingPriceNote, wdoTableNote } = require('./wdo-booking-price');
 const { syncCallbackPriceIfEligible } = require('./call-callback-price-sync');
 const { validateAddress, SERVICE_STATE } = require('./address-validation');
@@ -22736,7 +22736,7 @@ const CallRecordingProcessor = {
                       v2Extraction: v2ApprovedExtraction || v2CanonicalExtraction,
                     },
                   });
-                  primaryRow = await addRenterNoteToVisit(trx, await appendExcludedAccessNoteOnReusedRow(trx, primaryRow, excludedSellerAccessContacts, { callId: call.id, skip: primaryRowSkipped }), { renterBooking: v2RenterBooking, callId: call.id, skip: primaryRowSkipped });
+                  primaryRow = await noteFeeOnStaffVisit(trx, await addRenterNoteToVisit(trx, await appendExcludedAccessNoteOnReusedRow(trx, primaryRow, excludedSellerAccessContacts, { callId: call.id, skip: primaryRowSkipped }), { renterBooking: v2RenterBooking, callId: call.id, skip: primaryRowSkipped }), { call, startedAt: callStartedAt(call) });
                   if (!primaryRowSkipped && (!isFreeReServiceBookingRow(primaryRow) || callQuotePromised)) {
                     await convertCallLeadOnPhoneBooking(trx, {
                       leadId,
@@ -22991,7 +22991,7 @@ const CallRecordingProcessor = {
                   // unheld to a caller who just disclaimed their ANI. Same trx
                   // as the attach update, so it commits or rolls back with it.
                   await stampCallbackNumberHoldForCall();
-                  const primaryRow = await addRenterNoteToVisit(trx, stamped, { renterBooking: v2RenterBooking, callId: call.id });
+                  const primaryRow = await noteFeeOnStaffVisit(trx, await addRenterNoteToVisit(trx, stamped, { renterBooking: v2RenterBooking, callId: call.id }), { call, startedAt: callStartedAt(call) });
                   // The deal still closed — same idempotent, ownership-guarded
                   // conversion as the reuse path above, same re-service
                   // exception ($0 callback, not a sale — judged from the

@@ -32,6 +32,7 @@ const {
   NEW_CALLER_SOURCE_ACTION, linkNewCallerVisit, armLinkedVisitComms, newCallerVisitAlertKey,
   slotWords, bookedSlot, newCallerVisitLink: visitLink, raiseWhileVisitWaits,
 } = require('./new-caller-visit');
+const { callStartedAt } = require('../../utils/call-timeline');
 const { loadPlanCheck, planCheckDetail, planCheckRecord } = require('./new-caller-plan-check');
 
 // The owner can silence it in Settings → Notifications (bellDefault, below).
@@ -284,6 +285,9 @@ async function linkOfficeVisitFromCall({ call, procToken, text = {}, extracted =
         logger.warn(`[new-caller] reminders for visit ${linked.visit.id} failed after the link: ${err.code || err.name || 'error'}`);
         return { remindersArmed: false, confirmationSent: false };
       });
+    // A same-day dead rodent job gets its fee note here too: the pass may never reach the booking step. A failed note holds nothing up.
+    await require('../phone-same-day-fee').noteFeeOnStaffVisit(conn, linked.visit, { call, startedAt: callStartedAt(call) })
+      .catch((err) => logger.warn(`[new-caller] same-day fee note for visit ${linked.visit.id} failed: ${err.code || err.name || 'error'}`));
     const heldText = decision.held || null;
     const checks = await checkLinkedVisit(conn, {
       visit: linked.visit, extracted, extraction: text.extraction, createdCustomerId, decision, comms,
