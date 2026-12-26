@@ -1172,7 +1172,7 @@ function ElectronicAuthorizationContractV2({
   };
 
   return (
-    <div {...swipeHold(edits.autopay !== linked.autopay || edits.document !== linked.document)} className="c360-contracts-content">
+    <div className="c360-contracts-content">
       <div className="c360-contracts-heading"><h2 className="text-18 font-semibold">Contracts &amp; authorizations</h2></div>
       <ContractSection title={`Contract history (${contracts.length})`} defaultOpen>
       <div className="mt-4">
@@ -1364,7 +1364,7 @@ function ElectronicAuthorizationContractV2({
         )}
       </div>
       </ContractSection>
-      <ContractSection title={"Auto Pay authorization"} onChange={countEdit("autopay")}>
+      <ContractSection title={"Auto Pay authorization"} {...swipeHold(edits.autopay !== linked.autopay)} onChange={countEdit("autopay")}>
       <div className="c360-contract-form mb-4 rounded-md border-hairline border-zinc-200 bg-surface-card">
         {" "}
         <div className="c360-contract-form-header flex items-center justify-between gap-3 px-4 py-3 border-b border-hairline border-zinc-200">
@@ -1534,7 +1534,7 @@ function ElectronicAuthorizationContractV2({
         </div>{" "}
       </div>{" "}
       </ContractSection>
-      <ContractSection title={"Create a document"} onChange={countEdit("document")}>
+      <ContractSection title={"Create a document"} {...swipeHold(edits.document !== linked.document)} onChange={countEdit("document")}>
       <div className="c360-contract-form mb-4 rounded-md border-hairline border-zinc-200 bg-surface-card">
         <div className="c360-contract-form-header flex items-center justify-between gap-3 px-4 py-3 border-b border-hairline border-zinc-200">
           <div className="c360-contract-form-duplicate-title">
