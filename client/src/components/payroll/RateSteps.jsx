@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
-import { Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../ui/Dialog';
+import { Dialog, DialogBody, DialogHeader, DialogTitle } from '../ui/Dialog';
 import { Field } from '../ui/Field';
 import { Input } from '../ui/Input';
 import { Textarea } from '../ui/Textarea';
@@ -131,7 +131,7 @@ export function RateStepsDialog({ call, technician, onClose, onChange, onSaved }
     ? 'The first full pay week after day 90. Must be a Monday after today.' : '';
 
   return <Dialog open onClose={onClose} size="lg">
-    <DialogHeader>
+    <DialogHeader onClose={onClose}>
       <DialogTitle>Pay rate changes for {technician.name}</DialogTitle>
       <p className="mt-1 text-ui-caption text-ink-secondary">
         Pay rate now: {technician.payRate != null ? `${dollars(technician.payRate)}/hr` : 'Not set'}
@@ -143,7 +143,6 @@ export function RateStepsDialog({ call, technician, onClose, onChange, onSaved }
       {data && <StepList steps={steps} busy={busy} onCancel={cancel} />}
       {data && <StepForm form={form} setForm={setForm} helper={helper} busy={busy} onSubmit={add} />}
     </DialogBody>
-    <DialogFooter><Button type="button" variant="ghost" onClick={onClose}>Close</Button></DialogFooter>
   </Dialog>;
 }
 

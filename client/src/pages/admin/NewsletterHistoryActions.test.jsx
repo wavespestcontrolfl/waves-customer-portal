@@ -286,7 +286,7 @@ it('leaves out the parts of a record that have nothing in them, reads no quiz fo
   // One bounce among three addresses is counted, not marked.
   expect(within(record).getByText('Bounced', { selector: 'dt' }).nextSibling).toHaveTextContent('1');
   expect(within(record).getByText('Bounced', { selector: 'dt' }).nextSibling).not.toHaveClass('text-alert-fg');
-  expect(within(record).getAllByRole('button').map((b) => b.textContent.trim()).filter(Boolean)).toContain('Close');
+  expect(within(record).getByRole('button', { name: 'Close' })).toBeVisible();
 });
 
 it('opens a record for a send that stopped part way with its count still at 0 and for a draft with two subjects, not for one nobody was queued for, which says on its row that it is segmented', async () => {

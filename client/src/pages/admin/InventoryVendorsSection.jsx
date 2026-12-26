@@ -6,7 +6,7 @@ import { ChevronRight } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import { BrandLogo } from "../../components/admin/BrandLogo";
 import {
-  ActionFeedback, Badge, Button, Card, Field, Input, SearchInput, Table, TBody, TD, TH, THead, TR, Textarea, cn, useConfirmDialog,
+  ActionFeedback, Badge, Button, CloseButton, Card, Field, Input, SearchInput, Table, TBody, TD, TH, THead, TR, Textarea, cn, useConfirmDialog,
 } from "../../components/ui";
 import { matchesEquipmentSearch } from "./EquipmentListFilters";
 import { LoadRetry, adminFetch, safeExternalHref } from "./inventoryCompactHelpers";
@@ -271,7 +271,7 @@ function MappingExport({ file, showToast, onClose }) {
     <Card className="grid gap-2 p-4">
       <Textarea readOnly aria-label={file.name} value={file.csv} className="w-full min-h-[260px]" />
       <div className="grid grid-cols-2 gap-2">
-        <Button variant="ghost" className="w-full" onClick={onClose}>Close</Button>
+        <CloseButton className="w-full" onClick={onClose} />
         <Button variant="primary" className="w-full" onClick={copy}>Copy</Button>
       </div>
     </Card>
@@ -305,7 +305,7 @@ function MappingImport({ showToast, onImported, onClose }) {
         <Textarea value={csv} onChange={(e) => setCsv(e.target.value)} className="w-full min-h-[180px]" />
       </Field>
       <div className="grid grid-cols-2 gap-2">
-        <Button variant="ghost" className="w-full" disabled={importing} onClick={onClose}>Close</Button>
+        <CloseButton className="w-full" disabled={importing} onClick={onClose} />
         <Button variant="primary" className="w-full" disabled={importing} onClick={importMappings}>{importing ? "Importing…" : "Import mappings"}</Button>
       </div>
       {/* ActionFeedback wraps its children in a span, which cannot hold these rows. */}

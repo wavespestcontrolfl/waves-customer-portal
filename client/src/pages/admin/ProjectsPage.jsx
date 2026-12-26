@@ -5,7 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { Calendar, Pencil, Trash2 } from "lucide-react";
 import DocumentsHeader from "../../components/admin/DocumentsHeader";
 import {
-  ActionFeedback, Badge, Button, Card, Checkbox, Dialog, DialogBody, DialogFooter, Field, Input, SearchInput, Textarea, UiSurface,
+  ActionFeedback, Badge, Button, DialogTitle, DialogHeader, CloseButton, Card, Checkbox, Dialog, DialogBody, Field, Input, SearchInput, Textarea, UiSurface,
   buttonStyles, cn, useConfirmDialog,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
@@ -2214,7 +2214,7 @@ export function ProjectDetail({
           <span>{loading ? "Loading report…" : error || "Report unavailable."}</span>
           {/* A deep link to a missing report hides the list on a phone, so
               this state keeps the header's way back to the list. */}
-          <Button variant="ghost" onClick={onClose}>Close</Button>
+          <CloseButton onClick={onClose} />
         </Card>
       </UiSurface>
     );
@@ -2255,7 +2255,7 @@ export function ProjectDetail({
           <h2 className="m-0 min-w-0 text-18 font-semibold [overflow-wrap:anywhere]">{project.customer_name || "Customer"}</h2>
           <div className="flex shrink-0 gap-2">
             <Button onClick={saveEdits} disabled={actionsBlocked || !dirty} aria-label={saving ? "Saving…" : "Save changes"}>{saving ? "Saving…" : "Save"}</Button>
-            <Button variant="ghost" onClick={onClose}>Close</Button>
+            <CloseButton onClick={onClose} />
           </div>
         </div>
         <div className="max-h-[40vh] overflow-y-auto">
@@ -2438,6 +2438,7 @@ export function ProjectDetail({
       </div>
       </Card>
       <Dialog open={previewing} size="lg" onClose={() => setPreviewing(false)} aria-label="Report preview">
+          <DialogHeader onClose={() => setPreviewing(false)}><DialogTitle>Report preview</DialogTitle></DialogHeader>
         <DialogBody className="!p-2">
           <CustomerProjectReportPreview
             project={project}
@@ -2451,7 +2452,6 @@ export function ProjectDetail({
             photos={data.photos || []}
           />
         </DialogBody>
-        <DialogFooter><Button variant="ghost" onClick={() => setPreviewing(false)}>Close</Button></DialogFooter>
       </Dialog>
       {confirmDialog}
     </UiSurface>

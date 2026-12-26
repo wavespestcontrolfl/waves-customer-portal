@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useState } from 'react';
-import { ActionFeedback, Button, Card, Sheet, SheetBody, SheetHeader } from '../ui';
+import { ActionFeedback, Button, CloseButton, Card, Sheet, SheetBody, SheetHeader } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import { ReviewTextCompose, useReviewTextOn, visitedLabel } from '../tech/ReviewTextPanel';
 
@@ -44,7 +44,7 @@ export default function ReviewCatchUpList() {
         </Card>
       )}
       <Sheet open={Boolean(picked)} onClose={close} ariaLabel="Text review link">
-        <SheetHeader><h2 className="m-0 text-18 font-semibold">Text review link</h2><Button variant="ghost" onClick={close}>Close</Button></SheetHeader>
+        <SheetHeader><h2 className="m-0 text-18 font-semibold">Text review link</h2><CloseButton onClick={close} /></SheetHeader>
         <SheetBody>{picked && <ReviewTextCompose visitId={picked.visitId} onDone={close} />}</SheetBody>
       </Sheet>
     </div>

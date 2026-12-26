@@ -58,7 +58,7 @@ import { readStock } from "../../lib/dry-ounces";
 import {
   ActionFeedback,
   Badge,
-  Button,
+  Button, CloseButton,
   Card,
   Checkbox,
   Dialog,
@@ -652,7 +652,7 @@ function LawnFactsTab({ showToast }) {
 
       {editing && (
         <Dialog open size="lg" onClose={close} aria-label="Edit product fact">
-          <DialogHeader className="flex items-start justify-between gap-3"><DialogTitle className="min-w-0 [overflow-wrap:anywhere]">{editing.product?.name}</DialogTitle><Button variant="ghost" className="shrink-0" onClick={close}>Close</Button></DialogHeader>
+          <DialogHeader className="flex items-start justify-between gap-3"><DialogTitle className="min-w-0 [overflow-wrap:anywhere]">{editing.product?.name}</DialogTitle><CloseButton onClick={close} /></DialogHeader>
           <DialogBody>
           <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
           {editing.suggestedCopy && (
@@ -823,7 +823,7 @@ function LawnContentModulesTab({ showToast }) {
 
       {editing && (
         <Dialog open size="lg" onClose={close} aria-label="Edit content module">
-          <DialogHeader className="flex items-start justify-between gap-3"><DialogTitle className="min-w-0 [overflow-wrap:anywhere]">{editing.key}</DialogTitle><Button variant="ghost" className="shrink-0" onClick={close}>Close</Button></DialogHeader>
+          <DialogHeader className="flex items-start justify-between gap-3"><DialogTitle className="min-w-0 [overflow-wrap:anywhere]">{editing.key}</DialogTitle><CloseButton onClick={close} /></DialogHeader>
           <DialogBody>
           <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
           <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-[12px]">
@@ -2679,7 +2679,7 @@ function ExpandedProduct({
           {labelRatesEnabled && <ProductLabelReview product={product} kind="rates" />}
         </div>
       )}
-      <Button variant="ghost" className="w-full xl:hidden" onClick={close}>Close</Button>
+      <CloseButton className="w-full xl:hidden" onClick={close} />
     </div>
   );
 }

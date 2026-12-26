@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { X } from "lucide-react";
 import React, { useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../../components/ui/Button";
@@ -45,7 +46,7 @@ export function PhoneSectionDisclosure({ title, meta, mobileActionTarget, childr
           aria-controls={panelId}
           onClick={() => setOpen((prev) => !prev)}
         >
-          {open ? "Close" : title}
+          {open ? <X size={20} role="img" aria-label="Close" /> : title}
         </Button>,
         mobileActionTarget,
       )}

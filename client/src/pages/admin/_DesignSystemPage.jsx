@@ -2,7 +2,7 @@
 import React, { useState } from "react";
 import { FileText } from "lucide-react";
 import {
-  Button,
+  Button, CloseButton,
   SearchInput,
   useConfirmDialog,
   Field,
@@ -482,9 +482,7 @@ export default function DesignSystemPage() {
             </div>{" "}
             <div className="text-18 font-medium">Sample customer</div>{" "}
           </div>{" "}
-          <Button variant="ghost" size="sm" onClick={() => setSheetOpen(false)}>
-            Close
-          </Button>{" "}
+          <CloseButton onClick={() => setSheetOpen(false)} />{" "}
         </SheetHeader>{" "}
         <SheetBody>
           {" "}
@@ -494,9 +492,6 @@ export default function DesignSystemPage() {
         </SheetBody>{" "}
         <SheetFooter>
           {" "}
-          <Button variant="ghost" onClick={() => setSheetOpen(false)}>
-            Close
-          </Button>{" "}
         </SheetFooter>{" "}
       </Sheet>{" "}
     </UiSurface>

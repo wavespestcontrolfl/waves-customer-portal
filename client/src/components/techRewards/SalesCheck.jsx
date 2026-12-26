@@ -138,7 +138,7 @@ function SaleDialog({ item, older, today, onClose, onSaved }) {
   }
 
   return <Dialog open onClose={onClose}>
-    <DialogHeader>
+    <DialogHeader onClose={onClose} closeDisabled={busy}>
       <DialogTitle>{item.customerName}</DialogTitle>
       <p className="m-0 text-ui-caption text-ink-secondary">{item.technicianName}, sold {dayLabel(item.soldOn)}</p>
     </DialogHeader>
@@ -151,7 +151,7 @@ function SaleDialog({ item, older, today, onClose, onSaved }) {
       {error && <p role="alert" className="m-0 text-alert-fg">{error}</p>}
     </DialogBody>
     <DialogFooter>
-      <Button variant="ghost" disabled={busy} onClick={result ? () => setResult(null) : onClose}>{result ? 'Back' : 'Close'}</Button>
+      {result && <Button variant="ghost" disabled={busy} onClick={() => setResult(null)}>Back</Button>}
       <Button variant="primary" disabled={busy || !ready} onClick={() => send(Boolean(result))}>{result ? 'Save' : 'Review'}</Button>
     </DialogFooter>
   </Dialog>;

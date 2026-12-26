@@ -75,7 +75,7 @@ it("keeps the empty staff composer closed, with the form mounted, until New text
   expect(toggle).toHaveAttribute("aria-controls", "sms-compose-v2");
 
   fireEvent.click(toggle);
-  expect(toggle).toHaveTextContent("Close");
+  expect(toggle).toHaveAccessibleName("Close");
   expect(composer).not.toHaveClass("staff-inbox-composer-collapsed");
   expect(screen.getByLabelText("Search by name or enter phone number")).toHaveFocus();
 
