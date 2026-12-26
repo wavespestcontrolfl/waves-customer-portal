@@ -52,6 +52,21 @@ describe("a line over time", () => {
     expect(say({ title: "Mosquito revenue" })).toBe("Mosquito revenue reached a high of $100 on Apr 1");
   });
 
+  it("keeps a line a line, in time order, however its query wrote the months, quarters or years", () => {
+    const drawn = (values, spec) => one(chart(values.map((month, i) => ({ month, revenue: i + 1 })), spec));
+    const two = Array.from({ length: 24 }, (_, i) => `${2025 + Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, "0")}`);
+    const long = drawn(two);
+    expect(long.line).toHaveLength(24);
+    expect(long.say).toBe("Mosquito revenue reached a high of $24 in December 2026 so far");
+    expect(drawn([2024, 2025, 2026]).say).toBe("Mosquito revenue reached a high of $3 in 2026 so far");
+    expect(drawn(["2026-Q3", "2026-Q1"]).line.map((p) => p.label)).toEqual(["Q1 ’26", "Q3 ’26"]);
+    const words = drawn(["Mon", "Tue", "Wed"]);
+    expect(words.line.map((p) => [p.name, p.label])).toEqual([["Mon", "Mon"], ["Tue", "Tue"], ["Wed", "Wed"]]);
+    expect(words.say).toBe("Mosquito revenue peaked at $3");
+    expect(drawn([2024, 2025], { chartType: "bar" }).rows).toHaveLength(2);
+    expect(drawn(["Mon", "Mon"]).rows).toHaveLength(2);
+  });
+
   it("reads days and weeks", () => {
     const weeks = ["2026-12-06", "2026-12-13", "2026-12-20"].map((week, i) => ({ week, n: [5, 9, 2][i] }));
     const slide = one(chart(weeks, { x: "week", y: ["n"], yFormat: "count", title: "New customers per week" }));
@@ -118,7 +133,7 @@ describe("one number, a table, nothing", () => {
   it("says nothing was found, and survives an old or broken saved chart", () => {
     expect(one(chart([])).say).toBe("Nothing found");
     expect(one({ spec: null, rows: [{ value: 5 }], fields: ["value"] }).say).toBe("Value: 5");
-    expect(one({ spec: { chartType: "line", y: "gone" }, rows: [{ a: "x", b: 12 }, { a: "y", b: 3 }], fields: ["a", "b"] }).say).toBe("X leads with 12");
+    expect(one({ spec: { chartType: "line", y: "gone" }, rows: [{ a: "x", b: 12 }, { a: "y", b: 3 }], fields: ["a", "b"] }).say).toBe("B peaked at 12");
   });
 });
 

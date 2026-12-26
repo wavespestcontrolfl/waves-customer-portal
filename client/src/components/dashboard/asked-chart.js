@@ -100,6 +100,7 @@ const TIME_NAMES = {
   month: (d, long) => [`in ${formatETDateOnly(d, { month: "long", ...(long && { year: "numeric" }) })}`, formatETDateOnly(d, { month: long ? "short" : "narrow", ...(long && { year: "2-digit" }) })],
   quarter: (d) => [`in Q${Math.ceil(Number(d.slice(5, 7)) / 3)} ${year(d)}`, `Q${Math.ceil(Number(d.slice(5, 7)) / 3)} ’${d.slice(2, 4)}`],
   year: (d) => [`in ${year(d)}`, year(d)],
+  given: (label) => ["", label], // a line over something that is not a date: its own words
 };
 const tapName = (when) => when.replace(/^(?:in|on|the) /, "").replace(/^w/, "W");
 const LENGTHS = { day: 1, week: 7, month: 28, quarter: 89, year: 365 };
@@ -117,12 +118,30 @@ function overTime(rows, x) {
   return dated.sort((a, b) => a.date.localeCompare(b.date));
 }
 
+// Months, quarters and years a query wrote out in its own way, with the day each starts on.
+const WRITTEN = [
+  ["month", /^(\d{4}-(?:0[1-9]|1[0-2]))$/, ([, month]) => `${month}-01`],
+  ["quarter", /^(\d{4})[- ]?Q([1-4])$/i, ([, y, q]) => `${y}-${String(q * 3 - 2).padStart(2, "0")}-01`],
+  ["year", /^(20\d\d)$/, ([, y]) => `${y}-01-01`],
+];
+// The points of a line and how long each is, or null when the rows are to be compared instead. A chart asked for as a
+// line stays one, in the order its query gave, when its first column is not time.
+function lineOf(rows, x, spec) {
+  const dated = overTime(rows, x);
+  if (dated) return { points: dated, unit: unitOf(dated.map(({ date }) => date), spec, x) };
+  if (spec.chartType !== "line" || rows.length < 2) return null;
+  const [unit, shape, start] = WRITTEN.find(([, form]) => rows.every((r) => form.test(r[x]))) || ["given"];
+  const points = rows.map((r) => ({ r, date: shape ? start(shape.exec(r[x])) : labelOf(r[x]) }));
+  if (new Set(points.map(({ date }) => date)).size !== points.length) return null;
+  return { points: shape ? points.sort((a, b) => a.date.localeCompare(b.date)) : points, unit };
+}
+
 // ── Slides ──
 function lineSay(points, name) {
   const top = Math.max(...points.map((p) => p.amount));
   const highs = points.filter((p) => p.amount === top);
   if (highs.length === points.length) return `${name} stayed at ${highs[0].value}`;
-  if (highs.length > 2) return `${name} peaked at ${highs[0].value}`;
+  if (highs.length > 2 || !highs[0].when) return `${name} peaked at ${highs[0].value}`;
   if (highs.at(-1) === points.at(-1)) return `${name} reached a high of ${highs[0].value} ${highs.at(-1).when}`;
   return `${name} peaked ${highs.map((p) => p.when).join(" and ").replace(/ and (?:in|on) /, " and ")} at ${highs[0].value}`;
 }
@@ -136,7 +155,7 @@ function lineSlide(dated, unit, key, { name, format, today, soft }) {
     const soFar = unfinished && i === kept.length - 1 ? " so far" : "";
     const amount = num(r[key]);
     return {
-      key: date, when: `${when}${soFar}`, name: `${tapName(when)}${soFar}`, label, amount, value: amountText(amount, format), text: shortText(amount, format),
+      key: date, when: `${when}${soFar}`, name: `${tapName(when) || label}${soFar}`, label, amount, value: amountText(amount, format), text: shortText(amount, format),
       ...(soft && { soft: known(num(r[soft])) ? num(r[soft]) : null, sub: `${columnName(soft)}: ${amountText(r[soft], format)}` }),
     };
   });
@@ -201,9 +220,9 @@ function tableSlide(rows, fields, y, { name, format, more }) {
 function seriesSlides(rows, x, y, nameOf, { spec, format, more, today }) {
   const single = y.length === 1;
   const options = (key, name) => ({ name, format: formatOf(key, format, y), more, today });
-  const dated = overTime(rows, x);
-  if (!dated) return y.map((key) => rowsSlide(rows, x, key, options(key, single ? nameOf(key) : columnName(key))));
-  const unit = unitOf(dated.map(({ date }) => date), spec, x);
+  const line = lineOf(rows, x, spec);
+  if (!line) return y.map((key) => rowsSlide(rows, x, key, options(key, single ? nameOf(key) : columnName(key))));
+  const { points: dated, unit } = line;
   // Two of the same kind share a chart; anything else gets a tab each.
   const pair = y.length === 2 && formatOf(y[0], format, y) === formatOf(y[1], format, y) && dated.every(({ r }) => known(num(r[y[0]])));
   if (pair) return [lineSlide(dated, unit, y[0], { ...options(y[0], columnName(y[0])), soft: y[1] })];
