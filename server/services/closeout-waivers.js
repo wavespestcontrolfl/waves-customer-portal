@@ -16,6 +16,7 @@
  * findings form and sends its report. Judged by the visit's primary form; every
  * other service (rodent trapping included) keeps its own billing.
  *
+ *   customerWords, unsentReport — see reportWords.
  *   findingsWaived   — no findings form is owed: an incomplete visit, or a
  *                      no-treatment closeout.
  *   formOwed         — the findings form this closeout must bring, or null.
@@ -35,11 +36,12 @@ const stationInspectionOnly = (visitOutcome, completionProfile) => visitOutcome 
 
 const isNoTreatment = (body, visitOutcome) => body?.noTreatmentNeeded === true && visitOutcome === 'inspection_only';
 
-function closeoutWaivers({ body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile = null }) {
+function closeoutWaivers({ body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile = null, serviceType = '' }) {
   const noTreatmentCloseout = isNoTreatment(body, visitOutcome);
   const formlessCloseout = !!issuedInvoiceCloseout || noTreatmentCloseout;
   const findingsWaived = visitOutcome === 'incomplete' || noTreatmentCloseout;
   return {
+    ...reportWords({ body, visitOutcome, serviceType }),
     findingsWaived,
     formOwed: findingsWaived || issuedInvoiceCloseout ? null : completionProfile?.findingsType || null,
     formlessCloseout,

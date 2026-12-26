@@ -4818,8 +4818,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     const systemQuietCloseout = completionInput.systemQuietCloseout === true;
     // neverMints holds for both invoice deciders below: a formless closeout (issued-invoice or no-treatment),
     // a bait station inspection only and a system quiet closeout (nobody's bill).
-    const { findingsWaived, formOwed, formlessCloseout, neverMints } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile });
-    const { customerWords, unsentReport } = require('./closeout-waivers').reportWords({ body: completionInput.body, visitOutcome, serviceType: svc.service_type });
+    const { findingsWaived, formOwed, formlessCloseout, neverMints, customerWords, unsentReport } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile, serviceType: svc.service_type });
     const quietCloseoutActivity = !!issuedInvoiceCloseout || systemQuietCloseout;
     const typedFindingsType = issuedInvoiceCloseout ? null : (completionProfile?.findingsType || null);
     const typedIndicator = typedFindingsType
