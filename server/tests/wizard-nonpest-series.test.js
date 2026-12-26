@@ -793,8 +793,8 @@ describe('booking route wiring (source contracts)', () => {
     expect(booking).toMatch(/\|\| RecurringAppointmentSeeder\.serviceKeyFor\(\{ service_type: lockedParent\.service_type \}\)\s*\n\s*!== RecurringAppointmentSeeder\.serviceKeyFor\(\{ service_type: resolvedServiceType \}\)/);
     expect(booking).toMatch(/String\(lockedParent\.service_id\) !== String\(seriesParentRow\.service_id\)\)\) \{/);
     const reminders = fs.readFileSync(path.join(__dirname, '..', 'services', 'appointment-reminders.js'), 'utf8');
-    expect(reminders).toMatch(/async function buildServiceLabel\(scheduledServiceId, parentName, conn = db\) \{\s*\n\s*const resolvedParent = await estimateBackedServiceName\(scheduledServiceId, parentName, conn\);/);
-    expect(reminders).toMatch(/const addons = await conn\('scheduled_service_addons'\)/);
+    expect(reminders).toMatch(/async function buildServiceLabel\(scheduledServiceId, parentName, conn = db\) \{\s*\n\s*const all = await visitServiceNames\(scheduledServiceId, parentName, conn\);/);
+    expect(reminders).toMatch(/addons = await conn\('scheduled_service_addons'\)/);
     expect(reminders).toMatch(/await buildServiceLabel\(svc\.id, lockedVisit\.service_type, trx\);/);
   });
 
