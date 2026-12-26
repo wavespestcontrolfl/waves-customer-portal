@@ -91,12 +91,11 @@ async function openVisits(customerId, now = new Date()) {
 
 /** What is really booked for the customer, soonest first: no visit that was moved away, is held, is over, or waits for a day. */
 async function comingVisits(customerId, now = new Date()) {
-  const { liveStops } = require('../visit-tech-relay');
-  const { atStop } = require('../tech-instant-answers');
+  const { liveStops, isUnderway } = require('../visit-tech-relay');
   const rows = await liveStops(db('scheduled_services').where({ customer_id: customerId }).where('scheduled_date', '>=', etDateString(now)), db)
     .whereRaw(placedOrLegacySql()).orderBy([{ column: 'scheduled_date' }, { column: 'window_start' }]).limit(60)
     .select(VISIT_COLUMNS);
-  return rows.map((row) => ({ ...row, here: atStop(row), date: dateOnlyString(row.scheduled_date), time: String(row.window_start || '').slice(0, 5) }));
+  return rows.map((row) => ({ ...row, here: isUnderway(row), date: dateOnlyString(row.scheduled_date), time: String(row.window_start || '').slice(0, 5) }));
 }
 
 async function visitById(id) {
@@ -205,7 +204,8 @@ function visitNotFollowed(action, words) {
 const CALLBACK = /\b(?:call ?backs?|re ?services?|re ?treat(?:ment)?s?|warranty)\b/;
 const ANY_SERVICE = new Set('control care treatment treatments service services visit visits appointment appt stop job program plan rate price spray spraying regular'.split(' '));
 const KIND_SAID = new Set('pest pests bug bugs lawn lawns grass turf yard mosquito mosquitoes mosquitos termite termites rodent rodents'.split(' '));
-const kindOf = (service) => classifyAppointmentType(String(service || '').replace(/\b(?:turf|grass|yard)\b/gi, 'lawn').replace(/(?<!\bbed )\bbugs?\b/gi, 'pest')).tag; // how he says it
+const asSaid = (service) => String(service || '').replace(/\b(?:turf|grass|yard)\b/gi, 'lawn').replace(/(?<!\bbed )\bbugs?\b/gi, 'pest'); // how he says it
+const kindOf = (service) => classifyAppointmentType(asSaid(service)).tag;
 /** Every word he says about the service must be the visit's own ("monthly" is not bi-monthly, "aeration" no lawn care), and of the same kind. */
 function sameService(visit, service) {
   const [said, booked] = [service, visit.service_type].map((text) => norm(text).replace(/\b(bi|semi) (?=[a-z])/g, '$1'));
@@ -224,7 +224,7 @@ const visitText = (v) => `${v.service_type}, ${longDay(v.date)}${v.time ? ` at $
 
 // "Her pest and lawn visit" is two of them: one card cannot hold both.
 const KIND = /\b(?:pest|lawn|mosquito|termite|rodent|tree|shrub|palm|wdo|flea|roach|bed bug)/g;
-const manyKinds = (service) => new Set((norm(service).match(KIND) || []).map((kind) => kind.replace('shrub', 'tree'))).size > 1;
+const manyKinds = (service) => new Set((asSaid(norm(service)).match(KIND) || []).map((kind) => kind.replace('shrub', 'tree'))).size > 1;
 
 // "Her next appointment" is the next one booked, whichever is open.
 const NEXT_VISIT = new RegExp(`\\b(?:next|upcoming) (?:[a-z]+ ){0,6}${VISIT}\\b`);
@@ -400,12 +400,15 @@ const ONE_VISIT = /\b(?:visit|appointment|stop)\b/;
 const CANCELS = /\b(?:cancel|(?:needs?|wants?|get|have|like|please)\b.*\bcancell?ed|call (?:\w+ ){0,4}off|(?:take|pull|yank|cross|knock|get|come|comes|scratch|strike)\b.*\b(?:off|(?:from|out of) the (?:schedule|calendar|books?))|get rid of|remove|drop|scratch|kill|nix|dump|ditch|axe|scrap|wipe|cut|clear|delete|strike)\b/;
 const MAY_CANCEL = /\b(?:might|may|undo|uncancel|reminder|discount|can (?!you|we|i)\w+)\b/;
 const OFF_A_ROUTE = /\b(?:routes?|my)\b|\b(?:his|her|their) (?:schedule|calendar|list)\b/; // "take her off my route": somebody else can still go
-// "Take me off her visit", "take him off Jane Doe's appointment": somebody else can still go.
-const SOMEBODY_OFF = /\b(?:take|taking|pull|get|remove|drop|knock|cross|scratch|strike) (?:(?:me|us)\b|(?:him|her|them) (?:off|from|out of)\b.*\b(?:visit|appointment|appt|stop|job|service)\b)/;
+// "Take me off her visit", "Jane Doe's visit, take him off": somebody else can still go. "Take her off the schedule" is the customer.
+const TAKES = '(?:take|taking|pull|get|remove|drop|knock|cross|scratch|strike|yank)';
+const SOMEBODY_OFF = new RegExp(`\\b${TAKES} (?:(?:me|us)\\b|(?:him|her|them) (?:off|from|out of)\\b(?! (?:the |my |our )?(?:schedule|calendar|books?|board|list|lineup)\\b))`);
+// "I have canceled her visit": done already. "Have her visit canceled" is asked.
+const DONE_ALREADY = /\b(?:i|we|you|he|she|they|somebody|someone|already)(?: (?:ve|d|s|have|has|had|just|already|got))* (?:cancell?ed|removed|dropped|scratched|pulled|took|taken|called (?:\w+ ){0,4}off)\b/;
 function cancelsOneVisit(words, { said, pointed, screen }) {
   const plain = norm(words).replace(/\b(?:on|from) my screen\b/, '').trim();
   const theOpenOne = Boolean(screen?.visitId) && /\bthis(?: (?:please|now|here|for me))*$/.test(plain); // "go ahead and cancel this"
-  if (!CANCELS.test(plain) || MAY_CANCEL.test(plain) || SOMEBODY_OFF.test(plain) || A_QUESTION.test(plain)) return false;
+  if (!CANCELS.test(plain) || MAY_CANCEL.test(plain) || SOMEBODY_OFF.test(plain) || DONE_ALREADY.test(plain) || A_QUESTION.test(plain)) return false;
   return (/\bcancel/.test(plain) || !OFF_A_ROUTE.test(plain)) && Boolean(ONE_VISIT.test(plain) || pointed || theOpenOne || said.currentDay || said.currentTime);
 }
 const HOUSE_NOTE = /\b(?:house|home) notes?\b/;
@@ -419,7 +422,7 @@ function pricedByPeriod(fields, words) {
   return PRICE_FOR_A_PERIOD.test(said) || /\b(?:monthly|quarterly|weekly|annual|annually|yearly)\b/.test(said.replace(HOW_OFTEN_SHE_HAS_IT, ' ')) || A_PERIOD.test(said.replace(norm(fields.service), ''));
 }
 
-const ONE_ONLY = /\b(?:one|single|1) (?:visit|appointment|appt|stop|service|treatment|time)\b/;
+const ONE_ONLY = /\b(?:one|single|1) (?:(?:pest|lawn|mosquito|termite|rodent|tree|shrub|care|control|next|upcoming|regular|monthly|quarterly) ){0,4}(?:visit|appointment|appt|stop|job|service|treatment|time)\b|\b(?:the|for|just|only) one\b(?! (?:in|on|at|over|oh|ten|[a-z]+teen|eleven|twelve|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|thousand|\d))/;
 const priceOfOne = (words, pointed) => Boolean(monthOfVisit(words)) || (!pointed && ONE_ONLY.test(norm(words)));
 const withoutMonthVisit = (words) => (monthOfVisit(words) ? words.replace(MONTH_VISIT, '') : words);
 
@@ -824,4 +827,4 @@ function readBack({ name, input }, preview, card) {
   return `${sentence}${message} Nothing changes until you confirm.`;
 }
 
-module.exports = { run, soundOf, record, readBack, spokenReply, ground, modelInput, screenRecord, LANE, SCHEMA, SYSTEM, ACTIONS };
+module.exports = { run, soundOf, record, readBack, spokenReply, ground, LOOKUPS, modelInput, screenRecord, LANE, SCHEMA, SYSTEM, ACTIONS };

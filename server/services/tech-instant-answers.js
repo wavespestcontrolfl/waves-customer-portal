@@ -325,4 +325,4 @@ async function answer(conn, kind, { technicianId, now = new Date() } = {}) {
   return { kind, title: body.title, lines: body.lines, ...(body.photos ? { photos: body.photos } : {}), visitId: stop.id };
 }
 
-module.exports = { INSTANT_ANSWER_KINDS, atStop, pickStop, answer, houseFacts, _test: { DAY_PLAN_ORDER, spokenFact, WAY_IN_WORDS, PET_WORDS } };
+module.exports = { INSTANT_ANSWER_KINDS, pickStop, answer, houseFacts, _test: { DAY_PLAN_ORDER, spokenFact, WAY_IN_WORDS, PET_WORDS } };

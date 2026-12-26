@@ -201,6 +201,13 @@ suite('spoken commands, short path (scripted model)', () => {
       expect(body.response).not.toMatch(/undefined|null/);
       expect((await db('scheduled_services').where({ id: visitId }).first('status')).status).toBe('confirmed');
     }, 30000);
+    test.each([{ status: 'en_route' }, { track_state: 'en_route' }])('a visit he is driving to is not the next one to cancel: %j', async (now) => {
+      const id = await customer('Una', name);
+      const visitId = await visit(id, addDays(0));
+      await db('scheduled_services').where({ id: visitId }).update(now);
+      const [open] = await require('../services/intelligence-bar/voice-fast').LOOKUPS.comingVisits(id);
+      expect(open).toMatchObject({ id: visitId, here: true });
+    }, 30000);
   });
 
   test('the same command sent twice is one paid call and one card', async () => {
