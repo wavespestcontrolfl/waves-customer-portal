@@ -20,14 +20,10 @@ const LABEL_RATE_STEPS = {
     { label: 'Medium', ratePer1000: 0.0373, note: CERTAINTY_OVER_LOW },
     { label: 'High', ratePer1000: 0.0459, note: CERTAINTY_OVER_LOW },
   ],
-  // Arena 50 WDG (EPA 59639-152), chinch bugs, in the program's 4 gal per 1,000 sq ft. The Florida 2(ee) split comes first (owner
-  // 2026-12-26): 6.4 oz an acre, twice, 8 weeks apart, on St. Augustine only, until its sheet expires. Else one spray of 9.6 to
-  // 12.8 oz; 12.8 oz is a whole year of every clothianidin product together.
+  // Arena 50 WDG (EPA 59639-152), chinch bugs, in the program's 4 gal per 1,000 sq ft: 9.6 to 12.8 oz an acre, 6.2 to 8.3 g per
+  // 1,000 sq ft. Once a year, starting on low (owner 2026-12-26): a second spray would pass the label's 12.8 oz an acre a year.
   'Arena 50 WDG': [
-    { label: 'Split', ratePer1000: 0.147, grass: 'st_augustine', until: '2028-12-31', tell: 'Same amount again in 8 weeks. Carry the Florida 2(ee) sheet.' },
-    ...[['Low', 0.2203], ['Medium', 0.2571], ['High', 0.2938]].map(([label, ratePer1000]) => (
-      { label, ratePer1000, note: 'Only if this lawn has had no Arena this year. This is the last one.' }
-    )),
+    { label: 'Low', ratePer1000: 0.2203 }, { label: 'Medium', ratePer1000: 0.2571 }, { label: 'High', ratePer1000: 0.2938 },
   ],
   // Tetrino (EPA 432-1591), turf table: 0.367 to 0.735 fl oz; 64 fl oz an acre a year, which is two high sprays.
   'Tetrino Insecticide': between(0.367, 0.735),
@@ -56,7 +52,7 @@ const STEP_WORDS = {
   'Arena 50 WDG': {
     reason: 'Chinch bugs outside the sunny turf',
     conditions: [
-      'Count the bugs first, at the edge of the damaged patch', 'Spray it into the thatch and keep the tank stirring', 'Recheck at 5 and 12 days',
+      'Count the bugs first, at the edge of the damaged patch', 'Spray it into the thatch and keep the tank stirring', 'Recheck at 5 and 12 days', 'Once a year on each lawn',
       'Water it in through the thatch',
     ],
   },
@@ -73,9 +69,9 @@ const STEP_WORDS = {
 const RANGE = /([\d.]+) to ([\d.]+) (?:fl oz|oz) per 1,000 sq ft/;
 
 // Else the range the program's own line gives for its first use ("0.18 to 0.275 fl oz per 1,000 sq ft"); medium is halfway.
-function rateSteps(name, raw, day) {
+function rateSteps(name, raw) {
   if (name === HEADWAY) return /take-all/i.test(raw) ? HEADWAY_STEPS.slice(-1) : HEADWAY_STEPS;
-  if (LABEL_RATE_STEPS[name]) return LABEL_RATE_STEPS[name].filter(({ until }) => !until || !day || day <= until);
+  if (LABEL_RATE_STEPS[name]) return LABEL_RATE_STEPS[name];
   const range = String(raw || '').split(';')[0].match(RANGE);
   if (!range) return null;
   return between(Number(range[1]), Number(range[2]));

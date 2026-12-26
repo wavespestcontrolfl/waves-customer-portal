@@ -113,7 +113,6 @@ function SpotMix({ mix, gallons, when }) {
           <Used product={product} />
         </div>
       ))}
-      {steps?.[step].tell && <div style={{ fontSize: 14 }}>{steps[step].tell}</div>}
       {needsWettingAgent(mix) && <div style={MUTED}>Add Dispatch too, the wetting agent.</div>}
       {alerts.map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
       <Instructions {...instructionsOf(mix)} />
