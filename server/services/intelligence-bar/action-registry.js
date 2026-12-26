@@ -174,7 +174,7 @@ const DISCOVERY_TOOL = {
 const validateDiscovery = ajv.compile(DISCOVERY_TOOL.input_schema);
 const DISCOVERY_STOPWORDS = new Set('a an the i me my we our you your it this that these those do does did can could will would should please like want need to for from of on in with is are be have has and or what how get find show search list'.split(' '));
 
-// Actions offered only while their own gate reads on (read at call time).
+// Actions offered only while their own gate reads on (read at call time, with the request's own scope).
 const GATED_ACTIONS = {
   reprice_future_visits: () => repriceVisitsLive(),
   search_ib_history: () => threadsEnabled(),
@@ -248,16 +248,17 @@ const GATED_ACTIONS = {
   propose_admin_edit: () => adminWriteLive(),
   save_field_dev_note: () => gateEnvValue('GATE_IB_PLATFORM'),
   list_field_dev_notes: () => gateEnvValue('GATE_IB_PLATFORM'),
+  // Per person (the dashboard-ai-charts feature), so the route says it for each question (chart-tools.js request()).
+  make_chart: scope => scope.charts === true,
 };
 
-function allowed(action, { role, context, fullAccess, charts } = {}) {
+function allowed(action, scope = {}) {
+  const { role, context, fullAccess } = scope;
   if (!action) return false;
   if (context === 'agent_estimate' && !AGENT_ESTIMATE_TOOL_NAMES.has(action.id)) return false;
   if (role !== 'admin') return role === 'technician' && action.role === 'technician_or_admin';
   if (context === 'tech') return action.role === 'technician_or_admin';
-  if (GATED_ACTIONS[action.id] && !GATED_ACTIONS[action.id]()) return false;
-  // Per person (the dashboard-ai-charts feature), so the route says it for each question (chart-tools.js request()).
-  if (action.id === 'make_chart' && charts !== true) return false;
+  if (GATED_ACTIONS[action.id] && !GATED_ACTIONS[action.id](scope)) return false;
   // The dedicated lead-drafting rail has its own per-user gate and narrower
   // business contract. The global assistant uses the ordinary estimate path.
   if (action.id === 'create_agent_estimate_draft' && context !== 'agent_estimate') return false;

@@ -141,24 +141,27 @@ const labelOf = (value) => {
   return /^[a-z0-9]+(?:_[a-z0-9]+)*$/.test(value) && /[a-z]/.test(value) ? columnName(value) : String(value);
 };
 
-// The leader, when there is one and enough behind it to name it; else just what the chart is.
-function rowsSay(all, { name, format, more }) {
+// Who leads, one or two level, when there is enough behind it to say so.
+function leadersOf(all, { format, more }) {
   const amounts = all.map((r) => r.amount).filter(known);
   const top = Math.max(...amounts);
   const leaders = all.filter((r) => r.amount === top);
   const few = format === "count" && amounts.reduce((sum, n) => sum + n, 0) < ENOUGH;
-  if (more || few || top <= 0 || amounts.length < 2 || leaders.length > 2) return name;
-  if (leaders.length === 2) return `${leaders[0].label} and ${leaders[1].label} tie at ${leaders[0].value}`;
-  return `${leaders[0].label} leads with ${leaders[0].value}`;
+  return more || few || top <= 0 || amounts.length < 2 || leaders.length > 2 ? [] : leaders;
+}
+function rowsSay([first, second], name) {
+  if (!first) return name;
+  return second ? `${first.label} and ${second.label} tie at ${first.value}` : `${first.label} leads with ${first.value}`;
 }
 
 function rowsSlide(rows, x, key, { name, format, more }) {
   const all = rows.map((r, i) => ({ key: i, label: labelOf(r[x]), amount: num(r[key]), value: amountText(r[key], format) }));
+  const leaders = leadersOf(all, { format, more });
   const size = ({ amount }) => (known(amount) ? amount : -Number.MAX_VALUE);
   const shown = all.length > MAX_BARS ? [...all].sort((a, b) => size(b) - size(a)).slice(0, MAX_BARS) : all;
   return {
-    name, say: rowsSay(all, { name, format, more }),
-    rows: shown.map((r) => row(r.key, r.label, known(r.amount) ? Math.abs(r.amount) : 0, r.amount < 0 ? CHART_BAR_SOFT : CHART_BAR, r.value)),
+    name, say: rowsSay(leaders, name),
+    rows: shown.map((r) => row(r.key, r.label, known(r.amount) ? Math.abs(r.amount) : 0, leaders.includes(r) ? CHART_BAR : CHART_BAR_SOFT, r.value)),
     ...(all.length > MAX_BARS && { note: `Top ${MAX_BARS} of ${more ? `more than ${all.length}` : all.length}` }),
   };
 }
@@ -196,20 +199,28 @@ function seriesSlides(rows, x, y, nameOf, { format, more, today }) {
   });
 }
 
+// The columns to draw: the spec's, where they came back, else the first two.
+function columnsOf(spec, cols) {
+  const x = cols.includes(spec.x) ? spec.x : cols[0];
+  const asked = (Array.isArray(spec.y) ? spec.y : []).filter((key) => cols.includes(key));
+  return { x, y: asked.length ? asked : [cols.find((key) => key !== x) ?? x] };
+}
+
 /**
  * The slides of one chart. `spec` is { chartType, title, x, y, yFormat }; `rows` and `fields` are what its query returned
  * just now, and `more` says there were rows it did not send.
  */
 export function chartSlides({ spec, rows, fields, more = false }, today = etDateString()) {
   const { chartType, title, yFormat: format = "number" } = spec || {};
-  const cols = fields?.length ? fields : Object.keys(rows?.[0] || {});
-  const x = cols.includes(spec?.x) ? spec.x : cols[0];
-  const asked = (Array.isArray(spec?.y) ? spec.y : []).filter((key) => cols.includes(key));
-  const y = asked.length ? asked : [cols.find((key) => key !== x) ?? x];
-  const name = chartName(title, y[0] ?? "");
-  if (!rows?.length) return [{ name: name || NOTHING, say: NOTHING }];
+  if (!rows?.length) return [{ name: String(title || NOTHING), say: NOTHING }];
+  const cols = fields?.length ? fields : Object.keys(rows[0]);
+  const { x, y } = columnsOf(spec || {}, cols);
+  const name = chartName(title, y[0]);
   if (chartType === "table") return [tableSlide(rows, cols, y, { name, format, more })];
-  if (y.every((key) => !rows.some((r) => known(num(r[key]))))) return [{ name, say: NOTHING }];
+  if (!rows.some((r) => y.some((key) => known(num(r[key]))))) return [{ name, say: NOTHING }];
   if (chartType === "kpi" || cols.length === 1) return [{ name, say: `${name}: ${amountText(rows[0][y[0]], format)}` }];
   return seriesSlides(rows, x, y, (key, bare) => (bare ? subject : chartName)(title, key), { format, more, today });
 }
+
+// Whether a chart's headline already says what is measured, so its name need not stand over it.
+export const saysItsName = ([slide, ...others], title) => others.length === 0 && slide.say.toLowerCase().includes((withoutTime(title) || title).toLowerCase());

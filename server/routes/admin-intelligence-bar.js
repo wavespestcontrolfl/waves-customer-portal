@@ -204,6 +204,7 @@ const PORTAL_READERS = new Map([
   ...JOB_HEALTH_TOOLS.map(t => [t.name, executeJobHealthTool]),
   ...SWITCH_TOOLS.map(t => [t.name, executeSwitchTool]),
   ...NEEDS_ME_TOOLS.map(t => [t.name, executeNeedsMeTool]),
+  ...ChartTools.CHART_TOOLS.map(t => [t.name, ChartTools.executeChartTool]),
 ]);
 const BILLING_READER_TOOL_NAMES = new Set(BILLING_READER_TOOLS.map(t => t.name));
 const RECEIPT_RESEND_TOOL_NAMES = new Set(RECEIPT_RESEND_TOOLS.map(t => t.name));
@@ -3744,9 +3745,6 @@ function executeToolByName(toolName, input, techContext, actionContext = {}) {
   if (toolName === OFFER_CHOICES_TOOL_NAME) {
     return executeChoiceTool(toolName, input);
   }
-  if (toolName === ChartTools.CHART_TOOL_NAME) {
-    return ChartTools.executeChartTool(toolName, input, actionContext);
-  }
   if (toolName === CHECK_ADDRESS_TOOL_NAME) {
     return executeAddressTool(toolName, input);
   }
@@ -4286,7 +4284,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
     // Red-tier tools additionally require full access (owner ruling
     // 2026-09-28) — never a card either way; see getToolsForContext.
     let tools = (platformEnabled ? ActionRegistry.initialTools(context, { ...actionScope, pageData })
-      : [...getToolsForContext(context, req.techRole === 'admin', ibFullAccess(req)), ...(charts ? ChartTools.CHART_TOOLS : [])]).map(apiToolDefinition);
+      : [...getToolsForContext(context, req.techRole === 'admin', ibFullAccess(req)), ...ChartTools.toolsFor(charts)]).map(apiToolDefinition);
 
     // For tech context, default to WORKHORSE (Sonnet) instead of FLAGSHIP (Opus) to keep field coach low-cost (owner 2026-11-28)
     const model = context === 'tech' ? (process.env.INTELLIGENCE_BAR_TECH_MODEL || MODELS.WORKHORSE) : MODEL;
@@ -4725,8 +4723,8 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
 
       currentMessages = appendRoundMessages(currentMessages, response, results);
       if (activeTask) await IbTasks.checkpoint(activeTask.id, getAdminActorId(req), { runnerToken: activeTask.runner_token, messages: currentMessages });
-      finalResponse = CardEnding.closingWords(limits, pendingProposals.length, { text: textBlocks, round, activity: toolActivity, results, readBack: dictatedNote })
-        ?? ChartTools.closingWords(limits, charts, toolActivity);
+      finalResponse = ChartTools.closingWords(limits, charts, toolActivity,
+        CardEnding.closingWords(limits, pendingProposals.length, { text: textBlocks, round, activity: toolActivity, results, readBack: dictatedNote }));
     }
     // Still null only when every round was tool_use and the loop ran out: fail the round that ended it (#4884).
     if (finalResponse === null && limits.stepLimitReached) ledgerCallRejected(lastToolResponse, 'tool_loop_exhausted');

@@ -3,17 +3,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Button, useConfirmDialog } from "../ui";
 import SliderCard from "./SliderCard";
-import { chartSlides } from "./asked-chart";
+import { chartSlides, saysItsName } from "./asked-chart";
 import { loadPinned, onPinned, unpinChart } from "./pinned-charts";
 
 const slidesOf = ({ title, chartSpec, rows, fields, error }) => (error
   ? [{ name: title, say: "Could not load", tone: "bad" }]
   : chartSlides({ spec: { ...chartSpec, title }, rows, fields }));
 
-// The name stands over the headline, unless the headline is that name.
+// The name stands over the headline only when the headline does not say what is measured.
 function PinnedCard({ chart }) {
   const slides = slidesOf(chart);
-  return <SliderCard title={slides[0].say.startsWith(chart.title) ? "" : chart.title} slides={slides} />;
+  return <SliderCard title={!chart.error && saysItsName(slides, chart.title) ? "" : chart.title} slides={slides} />;
 }
 
 export default function PinnedCharts() {

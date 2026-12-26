@@ -52,9 +52,12 @@ async function executeChartTool(toolName, input, { charts } = {}) {
   return { ...SHOWN };
 }
 
-/** The words saved with a chart that is the whole answer; null when the question goes on. `calls` = this round's activity lines. */
-function closingWords(limits, charts, calls) {
-  if (!charts?.whole || calls.length !== 1 || calls[0].tool !== CHART_TOOL_NAME || calls[0].status !== 'done') return null;
+const toolsFor = (charts) => (charts ? CHART_TOOLS : []);
+
+/** The words saved with a chart that is the whole answer. `ended`: what already ended the question, or null when it goes on.
+ *  `calls` = the question's activity lines so far. */
+function closingWords(limits, charts, calls, ended) {
+  if (ended !== null || !charts?.whole || calls.length !== 1 || calls[0].tool !== CHART_TOOL_NAME || calls[0].status !== 'done') return ended;
   const words = `Chart: ${charts.chart.spec.title}`;
   limits.noteReply(words);
   return words;
@@ -65,4 +68,4 @@ function answerField(charts, reply) {
   return charts?.chart ? { chart: { ...charts.chart, alone: reply === `Chart: ${charts.chart.spec.title}` } } : {};
 }
 
-module.exports = { CHART_TOOLS, CHART_TOOL_NAME, executeChartTool, request, closingWords, answerField };
+module.exports = { CHART_TOOLS, CHART_TOOL_NAME, executeChartTool, request, toolsFor, closingWords, answerField };

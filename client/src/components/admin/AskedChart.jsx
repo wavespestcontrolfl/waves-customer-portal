@@ -23,7 +23,7 @@ export default function AskedChart({ chart }) {
       {pin.state === "failed" && <ActionFeedback error>{pin.message}</ActionFeedback>}
       {chart.rows.length > 0 && (
         <div className="flex justify-end">
-          <Button variant="secondary" density="comfortable" loading={pin.state === "saving"} disabled={pin.state === "done"} onClick={onPin}>{pin.state === "done" ? "Pinned" : "Pin"}</Button>
+          <Button density="comfortable" loading={pin.state === "saving"} disabled={pin.state === "done"} onClick={onPin}>{pin.state === "done" ? "Pinned" : "Pin"}</Button>
         </div>
       )}
     </div>

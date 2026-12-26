@@ -740,7 +740,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const applyServerReply = useCallback((data, { fallbackTaskId = null } = {}) => {
     if (data.threadRolledOver) startNewConversation();
     const taskId = data.taskId || fallbackTaskId;
-    setResponse(data.response); setChart(data.chart || null);
+    setResponse(data.response); setChart(data.chart);
     // Each card's time left counts from here, however often the box folds and shows it again.
     const cards = (data.pendingActions || []).map(action => ({ ...action, taskId, receivedAt: Date.now() }));
     setPendingActions(previous => [...previous, ...cards.filter(action => !previous.some(old => old.id === action.id))]);
@@ -1078,8 +1078,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
               onRetry={loadThreads} onOpen={openThread} />
           </> : <>
             {taskCard}
-            {!chart?.alone && <IntelligenceResponse response={response} activity={toolActivity} task={activeTask} {...answerLinks} />}
-            {chart && <Suspense fallback={null}><AskedChart chart={chart} /></Suspense>}
+            <Answer chart={chart} response={response} activity={toolActivity} task={activeTask} {...answerLinks} />
             <ChoiceButtons choices={shownChoices} onChoose={chooseAnswer} disabled={choicesDisabled} />
             {!activeTask && <PendingActionsCard actions={pendingActions} variant="light" onResolved={onActionResolved} />}
             <KnowledgeGapPrompt gaps={knowledgeGaps.gaps} update={knowledgeGaps.update} save={saveKnowledgeGap} variant="light" />
@@ -1135,6 +1134,14 @@ function AskBarLinks({ loading, hasAnswer, attached, panelShown, showThreads, ca
       {canLeave && <button type="button" className="ask-bar__quiet u-focus-ring" onClick={onNew}>New chat</button>}
     </div>
   );
+}
+
+// The words, and the chart when one was asked for. A chart that is the whole answer needs no words.
+function Answer({ chart, ...words }) {
+  return <>
+    {!chart?.alone && <IntelligenceResponse {...words} />}
+    {chart && <Suspense fallback={null}><AskedChart chart={chart} /></Suspense>}
+  </>;
 }
 
 function IntelligenceResponse({ response, activity, task, onNavigate, canCall }) {

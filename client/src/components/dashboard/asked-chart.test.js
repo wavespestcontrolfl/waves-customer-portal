@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { chartName, chartSlides, dayOf } from "./asked-chart";
+import { chartName, chartSlides, dayOf, saysItsName } from "./asked-chart";
+import { CHART_BAR, CHART_BAR_SOFT } from "./chartPrimitives";
 
 const TODAY = "2026-12-25";
 const months = (amounts, first = 7) => amounts.map((revenue, i) => ({ month: `2026-${String(first + i).padStart(2, "0")}-01T0${first + i < 11 ? 4 : 5}:00:00.000Z`, revenue }));
@@ -62,6 +63,13 @@ describe("a comparison", () => {
     expect(one({ ...by([{ source: "Google", leads: 41 }, { source: "Yelp", leads: 12 }]), more: true }).say).toBe("Leads by source");
   });
 
+  it("colors the leader strong and the rest soft; all soft when nobody leads, as the other pages do", () => {
+    const colors = (leads) => one(by(leads.map((n, i) => ({ source: `S${i}`, leads: n })))).rows.map((r) => r.color);
+    expect(colors([41, 12, 5])).toEqual([CHART_BAR, CHART_BAR_SOFT, CHART_BAR_SOFT]);
+    expect(colors([20, 20, 5])).toEqual([CHART_BAR, CHART_BAR, CHART_BAR_SOFT]);
+    expect(colors([2, 1])).toEqual([CHART_BAR_SOFT, CHART_BAR_SOFT]);
+  });
+
   it("keeps a missing number a dash and shows the top 12 of a long list", () => {
     expect(one(by([{ source: "A", leads: 30 }, { source: "B", leads: null }])).rows[1]).toMatchObject({ value: "—", amount: 0 });
     const long = one(by(Array.from({ length: 20 }, (_, i) => ({ source: `S${i}`, leads: i }))));
@@ -87,6 +95,14 @@ describe("one number, a table, nothing", () => {
     expect(one({ spec: null, rows: [{ value: 5 }], fields: ["value"] }).say).toBe("Value: 5");
     expect(one({ spec: { chartType: "line", y: "gone" }, rows: [{ a: "x", b: 12 }, { a: "y", b: 3 }], fields: ["a", "b"] }).say).toBe("X leads with 12");
   });
+});
+
+it("knows when the headline already says what is measured", () => {
+  const named = (input) => saysItsName(chartSlides(input, TODAY), input.spec.title);
+  expect(named(chart(months([4300, 6100, 3300])))).toBe(true);
+  expect(named(by([{ source: "Google", leads: 2 }, { source: "Yelp", leads: 1 }]))).toBe(true);
+  expect(named(by([{ source: "Google", leads: 41 }, { source: "Yelp", leads: 12 }]))).toBe(false);
+  expect(named(chart([]))).toBe(false);
 });
 
 it("does not take a claim from the AI's title", () => {

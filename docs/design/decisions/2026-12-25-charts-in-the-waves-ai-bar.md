@@ -10,6 +10,7 @@
 - The AI never sees the numbers. The rows go to the screen, and the headline is worked out there from those rows. The AI's title is used only as a name; one that makes a claim is dropped. With no clear leader, or fewer than 10 counted, the headline is just the name.
 - A saved conversation keeps the words "Chart: ..." and not the chart, so an old conversation never shows a stale or wrong one. Pin keeps the query and runs it again each time.
 - Access did not change: admins with the `dashboard-ai-charts` feature on, 40 charts an hour each. Technicians never get it.
-- A pinned chart carries its name over the headline, because the question is no longer beside it.
+- A pinned chart carries its name over the headline only when the headline does not already say what is measured.
+- In a comparison the leader is the strong blue and the rest are soft, as on the other pages.
 
 **Revisit if:** two charts in one answer are often asked for, or people look for old charts in their conversations.
