@@ -24,6 +24,7 @@ import ProductLabelReview from "../../components/admin/ProductLabelReview";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import { BrandLogo, BrandName, MakerName } from "../../components/admin/BrandLogo";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { ItemAskList, NO_ASK, useAskToAdd } from "./InventoryItemAsks";
@@ -2484,7 +2485,7 @@ function ProductSettingsEditor({ product, vendors, showToast, onInventoryChanged
   };
   const unit = product.inventoryUnit ? ` (${unitText(product.inventoryUnit)})` : "";
   return (
-    <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
+    <fieldset data-swipe-free {...swipeHold(Object.keys(changes).length > 0)} disabled={saving} className="m-0 min-w-0 border-0 p-0">
       <AutoReorderFields product={product} vendors={vendors} unit={unit} form={form} change={change} />
       {/* products_catalog.no_restock: left out of Running low and the weekly low-stock alert, unless a booked visit needs it. */}
       <DetailSection title="Restock">

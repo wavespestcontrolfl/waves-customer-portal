@@ -133,8 +133,16 @@ function useUnsavedFields(boxRef) {
     const note = (field, was) => {
       if (field.matches?.('input, textarea, select') && field.type !== 'search' && !field.closest('[data-swipe-free]') && !fields.has(field)) fields.set(field, was);
     };
-    const onFocus = ({ target }) => note(target, valueOf(target));
-    // Heard only after it changed: a tick on an iPhone takes no focus.
+    // Picking one radio button clears another, so its whole group is noted.
+    const noteNow = (field) => (field.type === 'radio' ? [...box.querySelectorAll('[type="radio"]')].filter((one) => one.name === field.name && one.form === field.form) : [field])
+      .forEach((one) => note(one, valueOf(one)));
+    const onFocus = ({ target }) => noteNow(target);
+    // A tick on an iPhone takes no focus, so it is noted as the finger comes down on it or its words.
+    const onPress = ({ target }) => {
+      const field = target.closest?.('label')?.control || target;
+      if (field.matches?.(TICKS)) noteNow(field);
+    };
+    // Heard only after it changed.
     const onChange = ({ target }) => note(target, target.matches(TICKS) && !target.checked);
     // A mic writes in the field beside it, and React sends no event for that.
     const onMic = ({ target }) => {
@@ -142,7 +150,7 @@ function useUnsavedFields(boxRef) {
       while (part && part !== box && !part.querySelector('input, textarea')) part = part.parentElement;
       part?.querySelectorAll('input, textarea').forEach((field) => note(field, valueOf(field)));
     };
-    const heard = [['focusin', onFocus], ['input', onChange], ['change', onChange], [DICTATED_EVENT, onChange], ['click', onMic]];
+    const heard = [['pointerdown', onPress], ['focusin', onFocus], ['input', onChange], ['change', onChange], [DICTATED_EVENT, onChange], ['click', onMic]];
     heard.forEach(([name, hear]) => box.addEventListener(name, hear, true));
     return () => heard.forEach(([name, hear]) => box.removeEventListener(name, hear, true));
   }, [boxRef]);

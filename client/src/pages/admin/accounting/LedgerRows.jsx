@@ -81,7 +81,7 @@ export function TickRow({ label, title, meta, amount, checked, disabled = false,
   return (
     <div className={LINE}>
       <label className={disabled ? STILL_ROW : ROW}>
-        <Checkbox aria-label={label} checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
+        <Checkbox data-swipe-free aria-label={label} checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
         <RowText title={title} meta={meta} amount={amount} />
       </label>
     </div>

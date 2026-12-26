@@ -323,3 +323,14 @@ it.each([[true, ['b', 'truck']], [false, ['truck']]])('adds the second row of a 
   expected.forEach(() => go(-150));
   expect(went()).toEqual(expected);
 });
+
+it('lets go when a radio button is put back, on a phone where a tap gives no focus', () => {
+  const pick = (label) => { fireEvent.pointerDown(screen.getByLabelText(label)); fireEvent.click(screen.getByLabelText(label)); };
+  render(<Tabbed><form>{['Match', 'Mismatch'].map((word) => <label key={word}><input type="radio" name="mark" defaultChecked={word === 'Match'} />{word}</label>)}</form></Tabbed>);
+  pick('Mismatch');
+  go(-150);
+  expect(opened).not.toHaveBeenCalled();
+  pick('Match');
+  go(-150);
+  expect(went()).toEqual(['two']);
+});
