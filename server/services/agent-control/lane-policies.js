@@ -264,6 +264,8 @@ const LANE_RUNTIME = {
   // 2026-10-29: runPerception's OpenAI backup (on a Gemini miss) runs through dispatch() and records under this
   // lane; the Gemini primary is still the raw fetch, so the lane stays unrecordable.
   lawn_diag_vision: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'direct_sdk', fallback_class: 'offline', eval_family: 'vision_id' },
+  // Lawn assessment cards (lawn-cards/, dark: GATE_LAWN_ASSESSMENT_CARDS): saved for staff, who review, edit and send.
+  lawn_assessment_cards: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'vision_id', maturity: 'M2' },
   lawn_challenge: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'compliance_check' },
   // M3 (Codex r19): the public lawn analyzer persists customer_summary and returns the teaser without staff review.
   // Both runWriter (OpenAI primary) and runNarrative (Claude fallback) record via ledgerCall under lawn_diag_writer.

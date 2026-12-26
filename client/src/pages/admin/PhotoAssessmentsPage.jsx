@@ -48,6 +48,7 @@ import { etDateString } from "../../lib/timezone";
 import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import PhotoAssessmentDetailSheet from "./PhotoAssessmentDetailSheet";
+import { LawnFacts } from "./PhotoAssessmentCardFields";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
 
 const TYPE_LABELS = { lawn: "Lawn", pest: "Pest ID", tree_shrub: "Tree & Shrub" };
@@ -226,13 +227,30 @@ function StaffNote({ type, value, onChange }) {
   );
 }
 
-function NewAssessmentDialog({ open, onClose, onCreated }) {
+function PhotosField({ files, max, onFiles }) {
+  return (
+    <div>
+      <label className="block text-[14px] font-medium text-zinc-500 mb-1">Photos (1–{max})</label>
+      <input
+        type="file"
+        accept="image/*"
+        multiple
+        onChange={(e) => onFiles(Array.from(e.target.files || []).slice(0, max))}
+        className="block w-full text-[14px] text-zinc-700 file:mr-3 file:min-h-[44px] file:rounded-[10px] file:border file:border-[var(--border-strong)] file:bg-[var(--surface-primary)] file:px-3 file:py-1.5 file:text-[14px] file:font-medium file:text-[var(--text-primary)]"
+      />
+      {files.length ? <div className="mt-1 text-[14px] text-zinc-500">{files.length} photo{files.length > 1 ? "s" : ""} selected</div> : null}
+    </div>
+  );
+}
+
+function NewAssessmentDialog({ open, onClose, onCreated, gates }) {
   const [type, setType] = useState("lawn");
   const [files, setFiles] = useState([]);
   const [customer, setCustomer] = useState(null);
   const [contact, setContact] = useState({ first_name: "", last_name: "", email: "", phone: "" });
   const [note, setNote] = useState("");
   const [sodLaidOn, setSodLaidOn] = useState(null);
+  const [lawnFacts, setLawnFacts] = useState({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -244,14 +262,18 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
       setContact({ first_name: "", last_name: "", email: "", phone: "" });
       setNote("");
       setSodLaidOn(null);
+      setLawnFacts({});
       setError("");
       setBusy(false);
     }
   }, [open]);
 
   const isLawn = type === "lawn";
-  // The sod date belongs to one lawn: leaving a picked customer starts it over.
-  const pickCustomer = (next) => { if (customer) setSodLaidOn(null); setCustomer(next); };
+  // GATE_LAWN_ASSESSMENT_CARDS: a lawn assessment then asks what staff know and takes a sixth photo.
+  const asksFacts = isLawn && gates?.photo_cards === true;
+  const maxPhotos = asksFacts ? 6 : 5;
+  // The sod date and the lawn facts belong to one lawn: leaving a picked customer starts them over.
+  const pickCustomer = (next) => { if (customer) { setSodLaidOn(null); setLawnFacts({}); } setCustomer(next); };
 
   const runAnalysis = async () => {
     if (busy) return;
@@ -259,11 +281,11 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
     setBusy(true);
     setError("");
     try {
-      const photos = await Promise.all(files.slice(0, 5).map(fileToResizedBase64));
+      const photos = await Promise.all(files.slice(0, maxPhotos).map(fileToResizedBase64));
       const r = await adminFetch(`/admin/photo-assessments/${type}`, {
         method: "POST",
         // A picked customer goes by id: the server reads their contact details itself.
-        body: { photos, note: note.trim() || undefined, ...(isLawn && sodLaidOn !== null ? { sod_laid_on: sodLaidOn } : {}), ...(customer ? { customer_id: customer.id } : { contact }) },
+        body: { photos, note: note.trim() || undefined, ...(isLawn && sodLaidOn !== null ? { sod_laid_on: sodLaidOn } : {}), ...(asksFacts ? { lawn_facts: lawnFacts } : {}), ...(customer ? { customer_id: customer.id } : { contact }) },
       });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.error || `Create failed (${r.status})`);
@@ -292,19 +314,10 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
             <option value="tree_shrub">Tree &amp; shrub assessment</option>
           </Select>
         </div>
-        <div>
-          <label className="block text-[14px] font-medium text-zinc-500 mb-1">Photos (1–5)</label>
-          <input
-            type="file"
-            accept="image/*"
-            multiple
-            onChange={(e) => setFiles(Array.from(e.target.files || []).slice(0, 5))}
-            className="block w-full text-[14px] text-zinc-700 file:mr-3 file:min-h-[44px] file:rounded-[10px] file:border file:border-[var(--border-strong)] file:bg-[var(--surface-primary)] file:px-3 file:py-1.5 file:text-[14px] file:font-medium file:text-[var(--text-primary)]"
-          />
-          {files.length ? <div className="mt-1 text-[14px] text-zinc-500">{files.length} photo{files.length > 1 ? "s" : ""} selected</div> : null}
-        </div>
+        <PhotosField files={files} max={maxPhotos} onFiles={setFiles} />
         <AssessmentContact customer={customer} onCustomer={pickCustomer} contact={contact} onContact={setContact} />
         {isLawn ? <SodLaidOn customerId={customer?.id} value={sodLaidOn} onChange={setSodLaidOn} /> : null}
+        {asksFacts ? <LawnFacts value={lawnFacts} onChange={setLawnFacts} /> : null}
         <StaffNote type={type} value={note} onChange={setNote} />
         {error ? <div className="text-[14px] text-alert-fg">{error}</div> : null}
       </DialogBody>
@@ -322,7 +335,7 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
 // header also owns the Add Assessment button (same spot + look as Schedule's
 // Add Appointment); standalone keeps the inline button.
 export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav }) {
-  const [assessments, setAssessments] = useState([]);
+  const [{ assessments, gates }, setList] = useState({ assessments: [] });
   const [loading, setLoading] = useState(true);
   const [typeTab, setTypeTab] = useState("all");
   const [status, setStatus] = useState("all");
@@ -363,7 +376,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
       const list = await listRes.json();
       if (seq !== loadSeq.current || (background && overlayOpen.current)) return;
       setLoadError("");
-      setAssessments(list.assessments || []);
+      setList({ assessments: list.assessments || [], gates: list.gates });
     } catch (err) {
       if (seq === loadSeq.current) setLoadError(err.message);
     } finally {
@@ -476,7 +489,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
       />
 
       <NewAssessmentDialog
-        open={showNew}
+        open={showNew} gates={gates}
         onClose={() => setShowNew(false)}
         onCreated={(id, type) => {
           setShowNew(false);

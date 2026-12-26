@@ -319,6 +319,12 @@ const DEFAULTS = Object.freeze({
   // only (never escalates to Carbon, Claude, or OpenAI). Override with
   // MODEL_GEMINI_WALKTHROUGH_PHOTOS.
   GEMINI_WALKTHROUGH_PHOTOS: 'gemini-4-neon',
+  // Staff-created lawn assessment cards (lawn-cards/, owner 2026-12-24, dark behind GATE_LAWN_ASSESSMENT_CARDS):
+  // one model reads the photos, one says what is wrong and words it (owner 2026-12-26: "the best Gemini model for the image and the
+  // best model just to dictate what's wrong with the lawn"). Neon won our own 30-visit lawn photo test (2026-12-15).
+  // Own selectors, never LAWN_VISION_MODEL. Override with MODEL_GEMINI_LAWN_CARDS / MODEL_LAWN_CARDS_EXPERT.
+  GEMINI_LAWN_CARDS: 'gemini-4-neon',
+  LAWN_CARDS_EXPERT: 'claude-opus-5-6',
   // App lawn + tree/shrub/palm Photo ID (owner 2026-10-02, "same as pest"):
   // the model for photoIdPlantV2's one Gemini read; set from the 27-photo eval.
   GEMINI_PHOTO_ID_PLANT: 'gemini-3.6-flash',
@@ -509,6 +515,8 @@ const WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS = Object.freeze(['gemini-4-neon', 'gem
 const GEMINI_WALKTHROUGH_PHOTOS = WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS.includes(process.env.MODEL_GEMINI_WALKTHROUGH_PHOTOS)
   ? process.env.MODEL_GEMINI_WALKTHROUGH_PHOTOS
   : DEFAULTS.GEMINI_WALKTHROUGH_PHOTOS;
+const GEMINI_LAWN_CARDS = process.env.MODEL_GEMINI_LAWN_CARDS || DEFAULTS.GEMINI_LAWN_CARDS;
+const LAWN_CARDS_EXPERT = process.env.MODEL_LAWN_CARDS_EXPERT || DEFAULTS.LAWN_CARDS_EXPERT;
 
 // Gemini TEXT drafting — MEASUREMENT-ONLY today: the sealed-eval exam's
 // experimental third leg drafts with it so Gemini can be ranked against the
@@ -718,6 +726,11 @@ const ROUTES = Object.freeze({
   // single-leg allowlisted Gemini vision, no cross-provider fallback. Dark
   // behind GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI.
   estimateWalkthroughPhotos: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_WALKTHROUGH_PHOTOS }),
+  // Lawn assessment cards (lawn-cards/index.js): Gemini reads the photos, Claude decides and words it. No
+  // backup legs: any miss runs the standard lawn analysis instead.
+  lawnCardsLook: Object.freeze({ provider: PROVIDER.GEMINI, model: GEMINI_LAWN_CARDS }),
+  lawnCardsExpert: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: LAWN_CARDS_EXPERT, effort: 'medium' }),
+  lawnCardsWriter: Object.freeze({ provider: PROVIDER.ANTHROPIC, model: LAWN_CARDS_EXPERT, effort: 'low' }),
 });
 
 // Generated-text policies always cross providers. The shared LLM dispatcher
@@ -1100,6 +1113,8 @@ module.exports = {
   GEMINI_TRUCK_PHOTO_CHECK,
   GEMINI_STATION_PLACEMENT,
   GEMINI_WALKTHROUGH_PHOTOS,
+  GEMINI_LAWN_CARDS,
+  LAWN_CARDS_EXPERT,
   WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS,
   GEMINI_PHOTO_ID_PLANT,
   GEMINI_TEXT_BEST,
