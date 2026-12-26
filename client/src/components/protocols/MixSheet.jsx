@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // How much of a product goes in the sprayer, the spreader or the bucket, and what may go in with it (owner 2026-12-24). The rates are
 // the catalog's, by use. The sizes stay from one product to the next: they are for the same tank.
-import React, { useContext, useEffect, useState } from "react";
+import React, { useContext, useEffect, useRef, useState } from "react";
 import useSavedAnswer from "../../hooks/useSavedAnswer";
 import { adminFetch } from "../../lib/adminFetch";
 import { ProductPhotoById } from "../ProductPhoto";
@@ -110,19 +110,6 @@ function YearCheck({ visitId, productId, rate = 0, unit = "" }) {
 
 const byArea = (use) => use.basis === "per_1000" && !use.perAcre;
 const recorded = (use) => PER_MIX[use.basis] && !use.perAcre;
-// The rate starts at the catalog's, and starts again when the catalog's own numbers have changed. On a visit, the one picked here is
-// the one its finish screen records.
-function useMixRate({ product, use, chosen }) {
-  const visitId = useContext(VisitRatesContext);
-  const kept = visitRate(visitId, product.id);
-  const [rate, setRate] = useState(String((kept?.site === use.site && kept.amount) || use.defaultRate || ""));
-  const keep = (amount, gal, moved = true) => recorded(use) && keepVisitRates(visitId, {
-    [product.id]: { site: use.site, amount: Number(amount), unit: use.unit, per: PER_MIX[use.basis], carrier: Number(gal) || use.carrierGalPer1000 },
-  }, moved);
-  useEffect(() => { keep(rate, null, chosen); }, [visitId]);
-  return [rate, (amount, gal) => { setRate(String(amount)); keep(amount, gal); }];
-}
-
 // Where it goes and in how much water. From a backpack some labels take more water than from the rig.
 function waterOf({ use, sizes, typedWater }) {
   const either = byWater(use) && use.serviceLines?.includes("lawn");
@@ -131,6 +118,25 @@ function waterOf({ use, sizes, typedWater }) {
   const labelWater = (!whole && use.spotGalPer1000) || use.carrierGalPer1000 || 2;
   const carrier = typedWater ?? String(labelWater);
   return { either, way, whole, labelWater, carrier, water: whole ? lawnWater(sizes.sqft, carrier) : null };
+}
+
+// The rate and its water start at the catalog's, and start again when the catalog's own numbers have changed. On a visit, the ones set
+// here are the ones its finish screen records.
+function useMixRate({ product, use, chosen, sizes }) {
+  const visitId = useContext(VisitRatesContext);
+  const found = visitRate(visitId, product.id);
+  const kept = found?.site === use.site ? found : null;
+  const [rate, setRate] = useState(String(kept?.amount || use.defaultRate || ""));
+  const [typedWater, setCarrier] = useState(kept?.carrier > 0 && kept.carrier !== waterOf({ use, sizes }).labelWater ? String(kept.carrier) : null);
+  const place = waterOf({ use, sizes, typedWater });
+  const carrier = use.carrierGalPer1000 && Number(place.carrier);
+  const opened = useRef({ rate, carrier, moved: chosen });
+  useEffect(() => {
+    const was = opened.current;
+    was.moved = was.moved || was.rate !== rate || was.carrier !== carrier;
+    if (recorded(use)) keepVisitRates(visitId, { [product.id]: { site: use.site, amount: Number(rate), unit: use.unit, per: PER_MIX[use.basis], carrier } }, was.moved);
+  }, [visitId, rate, carrier]);
+  return { rate, place, setRate: (amount) => setRate(String(amount)), setCarrier };
 }
 
 const ADD_TO = { gallons: "Add to tank", sqft: "Spread" };
@@ -166,21 +172,19 @@ function StepSlider({ use, rate, name, onPick }) {
 function UseMix({ product, use, chosen, lines, forVisit, sizes: picked, onSizes }) {
   // Some go in one sprayer only: nothing to pick.
   const sizes = use.sprayer ? { ...picked, gallons: use.sprayer } : picked;
-  const [rate, pickRate] = useMixRate({ product, use, chosen });
-  const [typedWater, setCarrier] = useState(null);
+  const { rate, place, setRate, setCarrier } = useMixRate({ product, use, chosen, sizes });
   const size = sizeOf(use);
-  const place = waterOf({ use, sizes, typedWater });
   const covers = sizes.covers ?? String(Number(sizes.gallons) * use.coversPerGallon || "");
   const mixSizes = place.whole ? { ...sizes, gallons: place.water?.gallons } : sizes;
   const mix = use.perAcre ? acreMix(use, sizes.gallons, covers) : mixOf({ product, use, rate, carrier: place.carrier, sizes: mixSizes });
-  const slide = (to) => { pickRate(to.rate, to.gal); if (to.gal) setCarrier(String(to.gal)); };
+  const slide = (to) => { setRate(to.rate); if (to.gal) setCarrier(String(to.gal)); };
   return <>
     {place.either && <WayPicker way={place.way} onPick={(way) => onSizes({ way })} />}
     {!use.sprayer && <Size size={place.whole ? "sqft" : size} sizes={sizes} onSizes={onSizes} />}
     {use.perAcre && <NumberField label="Area covered (sq ft)" value={covers} onChange={(typed) => onSizes({ covers: typed })} />}
     {use.steps && <StepSlider use={use} rate={rate} name={product.name} onPick={slide} />}
     <YearCheck visitId={forVisit} productId={product.id} {...(byArea(use) && { rate, unit: use.unit })} />
-    <AddCard product={product} use={use} size={size} mix={mix} rate={rate} onRate={(typed) => pickRate(typed, place.carrier)} onCarrier={setCarrier} {...place} />
+    <AddCard product={product} use={use} size={size} mix={mix} rate={rate} onRate={setRate} onCarrier={setCarrier} {...place} />
     <SheetRows title="Safety" lines={[
       ...cautions(product),
       product.labelVerified === false && "Label not verified. Check the rate on the container before mixing.",

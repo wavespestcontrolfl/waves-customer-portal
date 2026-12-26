@@ -26,13 +26,19 @@ function lawnGrassState({ grass, lawnSqft }) {
 
 // lawnSqft is the size the plan doses from (its propertyGate: the turf profile's, else the property's estimate), never the older
 // figure on the customer row. A failed read is null: no box and no reason, and the plan's own blocks still show.
-async function loadLawnGrass({ customerId, lawnSqft }, dbh) {
+// The visit's own property decides which lawn this is, so the whole visit row is read, not the customer alone.
+async function visitGrassProfile({ serviceId, customerId }, dbh) {
+  const visit = serviceId ? await dbh('scheduled_services').where({ id: serviceId }).first() : null;
+  return require('./lawn-product-grass-warnings').loadVisitGrassProfile(visit || { customer_id: customerId }, dbh);
+}
+
+async function loadLawnGrass({ customerId, serviceId = null, lawnSqft }, dbh) {
   if (!customerId) return null;
   try {
     const grass = await loadCustomerGrassContext(customerId, dbh, { strict: true });
     const grassType = grass.grassType || grass.trackKey || DEFAULT_GRASS;
     // The patches of another grass, for the products that have to stay off them.
-    const { otherGrasses, cultivar = null } = await require('./lawn-product-grass-warnings').loadVisitGrassProfile({ customer_id: customerId }, dbh);
+    const { otherGrasses, cultivar = null } = await visitGrassProfile({ serviceId, customerId }, dbh);
     return { ...lawnGrassState({ grass, lawnSqft }), ...(grass.noProgram && { guide: require('../config/grass-notes').BAHIA_GUIDE }), otherGrasses, cultivar, speedzone: speedzoneOnStAugustine(cultivar), grassType, grassLabel: grassTypeLabel(grassType), lawnSqft: lawnSqft || null };
   } catch (err) {
     logger.warn(`[job-card] grass and lawn size unavailable: ${err.message}`);
@@ -40,4 +46,4 @@ async function loadLawnGrass({ customerId, lawnSqft }, dbh) {
   }
 }
 
-module.exports = { lawnGrassState, loadLawnGrass };
+module.exports = { lawnGrassState, loadLawnGrass, visitGrassProfile };

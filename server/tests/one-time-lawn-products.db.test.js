@@ -86,6 +86,15 @@ run('the job card of a one-time lawn visit', () => {
     expect(strip.issues.map((issue) => issue.label)).toEqual(['No treatment picked']);
   });
 
+  test('a home with a second property still reads its own lawn: the variety and the patches on file', async () => {
+    const home = (is_primary, address_line1) => ({ customer_id: customerId, active: true, is_primary, address_line1, city: 'Bradenton', state: 'FL', zip: '34202' });
+    const [primary] = await trx('customer_properties').insert([home(true, '1 Test St'), home(false, '2 Test St')]).returning('id');
+    await trx('customer_turf_profiles').where({ customer_id: customerId }).update({ cultivar: 'Palmetto', other_grasses: ['bahiagrass'] });
+    const { loadLawnGrass } = require('../services/job-card-lawn-grass');
+    const [{ id }] = await trx('scheduled_services').insert({ customer_id: customerId, property_id: primary.id, scheduled_date: '2026-12-28', service_type: 'One-Time Lawn Care Service' }).returning('id');
+    expect(await loadLawnGrass({ customerId, serviceId: id, lawnSqft: 4800 }, trx)).toMatchObject({ cultivar: 'Palmetto', otherGrasses: ['bahiagrass'] });
+  });
+
   test('the weed mix still carries this lawn\'s yearly use, like any spot product', async () => {
     const built = await card('weed');
     expect(built.products.find((product) => product.name === 'Celsius WG').yearUse).toBeTruthy();

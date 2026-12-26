@@ -74,7 +74,7 @@ const { labelUseRate, labelRateCarrier, labelRateHoldText, perGallonRate, normal
 const { previewText } = require('../utils/visit-notes');
 const { isConsultation } = require('./truck-kit');
 const { ACTIVE_SPRAYER_PRESETS } = require('./product-use-rates');
-const { loadLawnGrass } = require('./job-card-lawn-grass');
+const { loadLawnGrass, visitGrassProfile } = require('./job-card-lawn-grass');
 const spreaderSettings = require('./spreader-settings');
 const { lawnDoseForCard } = require('./lawn-dose-plan');
 const { attachProductFacts } = require('./product-card-facts');
@@ -1645,7 +1645,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
     } : null;
     return {
       visit: gate.month ? { month: gate.month, visit: gate.visit || null } : null, lines, blocks, procedure, structured,
-      lawnGrass: await loadLawnGrass({ customerId: facts.customerId, lawnSqft: gate.propertyLawnSqft }, dbh),
+      lawnGrass: await loadLawnGrass({ customerId: facts.customerId, serviceId: facts.serviceId, lawnSqft: gate.propertyLawnSqft }, dbh),
       carrierGalPer1000: planProtocolDefaultCarrier(plan),
       mixingOrder: plan.mixingOrder || [], bermudaMixingOrder: plan.bermudaMixingOrder || [],
       mixRequired: requiredNotes(planned.filter((item) => !item.bermudaStep)),
@@ -2767,10 +2767,10 @@ function resolvePlannedMixForProduct(lawnPlan, product) {
 }
 
 // A product this lawn's grass gets no amount of (config/grass-notes.js). The visit can still record what was sprayed.
-async function withGrassHold(card, { onLawn, svc, dbh }) {
+async function withGrassHold(card, { onLawn, visit, dbh }) {
   const { lawnHold } = require('../config/grass-notes');
   if (!onLawn || !lawnHold(card.name)) return card;
-  const reason = lawnHold(card.name, await require('./lawn-product-grass-warnings').loadVisitGrassProfile(svc, dbh));
+  const reason = lawnHold(card.name, await visitGrassProfile(visit, dbh));
   return reason ? { ...card, ratePer1000: null, amount: null, ratePerGallon: null, serviceAmounts: undefined, reason } : card;
 }
 
@@ -2807,8 +2807,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
   // protocol lists as "if needed" warns exactly as the card does.
   const { line: addonLine, treatment, primaryIsLawn, lawnAddon, owners } = await protocolLineForProduct(dbh, serviceId, svc, product, etCalendarDayOf(svc.scheduled_date || now), deps, equipmentSystemId);
   // A lawn visit's plan governs the search too: its blocks warn beside the dose exactly as they warn beside the card's amounts (owner
-  // 2026-11-26), and a product the plan already resolved (substitution, nutrient target) is dosed at the plan's rate, never the catalog's.
-  // Same rule as the card: no plan at a non-primary address.
+  // 2026-11-26), and a product the plan already resolved (substitution, nutrient target) is dosed at the plan's rate, never the catalog's. As on the card, no plan at a non-primary address.
   const lawnPlan = primaryIsLawn ? (svc.address_diverges ? { plan: null, blocks: [ALTERNATE_ADDRESS_BLOCK] } : await loadLawnPlan(serviceId, { dbh, deps, now, selectedConditionalProductIds })) : null;
   const { planned, plannedRate, rowCarrier, minCarrier } = resolvePlannedMixForProduct(lawnPlan, product);
   // The Tank section's rig pick doses a full tank of THAT rig on its own
@@ -2970,7 +2969,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
     // from the answer, not its own list snapshot (Codex #4134 r1 P2).
     rig: pickedRig,
     order: packSizes ? orderFor(product, packSizes[product.id], null, { includePricing }) : null,
-  }, { onLawn: primaryIsLawn, svc, dbh });
+  }, { onLawn: primaryIsLawn, visit: { serviceId, customerId: svc.customer_id }, dbh });
 }
 
 // The spray volume (gal per 1,000 sq ft) a card's own label rate is stated over, or null when the band is not the card's.

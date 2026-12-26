@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { adminFetch } from "../../lib/adminFetch";
 import { VisitRatesContext } from "../admin/useVisitRate";
+import { visitRate } from "../../lib/visit-rates";
 import MixSheet from "./MixSheet";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
@@ -350,4 +351,22 @@ it("mixes from the device's own copy without signal, and says so once", async ()
   expect(await screen.findByRole("searchbox", { name: "Product" })).toBeVisible();
   expect(await screen.findByRole("region", { name: "Guides" })).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("records the water typed on a visit with the rate, and opens with both again", async () => {
+  const { unmount } = render(onVisit());
+  await screen.findByRole("region", { name: "Guides" });
+  choose("Product", "Spray A");
+  expect(visitRate("v1", "a")).toMatchObject({ amount: 0.5, carrier: 4 });
+  fireEvent.click(screen.getByRole("button", { name: /^Rate/ }));
+  type("Gallons per 1,000 sq ft", "5");
+  expect(visitRate("v1", "a")).toMatchObject({ amount: 0.5, carrier: 5 });
+  type("Rate", "1");
+  expect(visitRate("v1", "a")).toMatchObject({ amount: 1, carrier: 5 });
+  unmount();
+  render(onVisit());
+  await screen.findByRole("region", { name: "Guides" });
+  choose("Product", "Spray A");
+  expect(rows("Add to tank")).toContain("CoversAt 5 gal per 1,000 sq ft800 sq ft");
+  expect(visitRate("v1", "a")).toMatchObject({ amount: 1, carrier: 5 });
 });

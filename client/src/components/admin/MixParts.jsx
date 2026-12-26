@@ -30,15 +30,13 @@ export function ProblemRow({ problem, children }) {
 
 const Lines = ({ lines }) => <ul style={{ margin: "0 0 8px", paddingLeft: 18, listStyle: "disc" }}>{lines.map((text) => <li key={text}>{text}</li>)}</ul>;
 
-/** One short instruction reads as a line; more go in a drop-down, the customer's under their own heading. */
+/** The label's instructions, always open; the customer's stand under their own heading. */
 export function Instructions({ tech, customer = [] }) {
   if (!tech.length && !customer.length) return null;
-  if (!customer.length && tech.length === 1 && tech[0].length <= 45) return <div style={{ ...MUTED, marginTop: 6 }}>{tech[0]}</div>;
   return (
-    <details style={{ fontSize: 14 }}>
-      <summary className="u-focus-ring" style={SUMMARY}>Instructions<ChevronDown size={18} aria-hidden="true" /></summary>
-      {tech.length > 0 && <Lines lines={tech} />}
+    <div style={{ fontSize: 14, marginTop: 6 }}>
+      {tech.length === 1 ? <div style={MUTED}>{tech[0]}</div> : tech.length > 0 && <Lines lines={tech} />}
       {customer.length > 0 && <><div style={{ fontWeight: 500 }}>Tell the customer</div><Lines lines={customer} /></>}
-    </details>
+    </div>
   );
 }
