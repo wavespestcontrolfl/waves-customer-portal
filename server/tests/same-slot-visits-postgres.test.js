@@ -5,7 +5,10 @@
  * a private local clone named waves_qa_<32 hex>). It inserts its own rows and deletes exactly those.
  */
 jest.mock('../models/db', () => new Proxy((...args) => mockPg(...args), {
-  get: (_, key) => (typeof mockPg[key] === 'function' ? mockPg[key].bind(mockPg) : mockPg[key]),
+  get: (_, key) => {
+    if (key === 'transaction' && mockBeforeTransaction) return async (...args) => { const before = mockBeforeTransaction; mockBeforeTransaction = null; await before(); return mockPg.transaction(...args); };
+    return typeof mockPg[key] === 'function' ? mockPg[key].bind(mockPg) : mockPg[key];
+  },
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn(async () => ({ sent: true, providerMessageId: 'SMfixture', deliveryOutcome: 'accepted' })) }));
@@ -28,6 +31,7 @@ if (connection) {
 }
 const postgres = SKIP ? describe.skip : describe;
 let mockPg;
+let mockBeforeTransaction = null; // runs once, just before the code under test opens its next transaction
 jest.setTimeout(60000);
 
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
@@ -175,6 +179,15 @@ postgres('several services booked at one time', () => {
     expect(await statuses(s)).toEqual(['pending', 'pending', 'cancelled']);
     expect((await confirm(s.visits[0], await page(s.visits[0]))).status).toBe(200);
     expect(await statuses(s)).toEqual(['confirmed', 'confirmed', 'cancelled']);
+  });
+
+  test.each([['pending'], ['confirmed']])('a service booked after the confirm\'s first read is found under its lock and reloads the page (this one %s)', async (status) => {
+    const s = await stop(THREE.slice(0, 2), (i) => (i ? { status: 'cancelled' } : { status, customer_confirmed: status === 'confirmed' }));
+    const shown = await page(s.visits[0]);
+    mockBeforeTransaction = () => mockPg('scheduled_services').where({ id: s.visits[1].id }).update({ status: 'pending' });
+    expect(await confirm(s.visits[0], shown)).toMatchObject({ status: 409, body: { code: 'CHANGED' } });
+    expect(mockBeforeTransaction).toBeNull();
+    expect(await statuses(s)).toEqual([status, 'pending']);
   });
 
   test.each([

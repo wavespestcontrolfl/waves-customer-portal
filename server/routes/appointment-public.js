@@ -635,9 +635,6 @@ function pageRescheduleToken(svc, visitInfo) {
   return refused ? null : svc.reschedule_token;
 }
 
-// Several services now, or when the page loaded: the tap is for all of them, proven under the stop lock.
-const confirmsStop = (svc, info, shown) => !!(svc.visit_id || info.visit || shown?.membershipKey);
-
 async function resolveServiceLabel(svc) {
   try {
     const rem = await db('appointment_reminders')
@@ -814,7 +811,7 @@ async function dayVisitsField(svc, dayKey, stop = []) {
     const earliest = [svc, ...listed.visits].map((v) => v.window_start).filter(Boolean).sort()[0];
     const dayOnly = await dayOnlyIds(db, listed.visits.map((v) => ({ ...v, window_start: v.window_start && (v.id === svc.id ? svc.window_start : earliest) })));
     const lawnPrep = await dayLawnPrep(svc, listed);
-    if (listed.visits.length <= stop.length) return lawnPrep;
+    if (listed.visits.every((v) => stop.some((m) => String(m.id) === String(v.id)))) return lawnPrep;
     return {
       dayVisits: await Promise.all(listed.visits.map(async (v) => ({
         address: dayVisitAddress(v, listed.customer),
@@ -1133,7 +1130,6 @@ router.post('/:token/confirm', confirmLimiter, async (req, res, next) => {
     // GATE_DAY_ONLY_PROMISE (part C1): a day-only page shows no hour, so the client echoes none. shownSlotFor fills the
     // row's CURRENT start in for that blank echo (the date must still match); every other body is compared as it came.
     const shown = await shownSlotFor(db, svc, req.body, dayOnlyStop(preInfo, preInfo.members));
-    const forStop = confirmsStop(svc, preInfo, shown);
     if (!slotMatchesShown(svc, shown)) {
       return res.status(409).json({
         error: 'This appointment just changed — please refresh.',
@@ -1159,26 +1155,17 @@ router.post('/:token/confirm', confirmLimiter, async (req, res, next) => {
       // STILL be a confirmed member of this visit at the shown slot (P1) —
       // a move landing between the pre-lock read and the lock otherwise
       // confirms siblings at a slot nobody was shown.
-      if (forStop) {
-        let locked = null;
-        const ok = await underStopLock(svc, async (trx) => { locked = await confirmGroupedOrSolo(trx, svc, shown); });
-        if (!ok) return res.status(409).json({ error: 'This appointment just changed — please refresh.', code: 'CHANGED' });
-        // A visit_id with ONE live member is not grouped (local codex
-        // audit): the page rendered single-row behavior, so the existing
-        // race verdict applies — on the LOCKED row — instead of a fan-out
-        // success for a staff confirm the customer never made.
-        if (locked.outcome === 'solo' && confirmRaceVerdict(locked.row) !== 'idempotent_success') {
-          return res.status(409).json({ error: 'This appointment just changed — please refresh.', code: 'CHANGED' });
-        }
-        return res.json({ success: true, confirmed: locked.confirmed !== false });
+      let locked = null;
+      const ok = await underStopLock(svc, async (trx) => { locked = await confirmGroupedOrSolo(trx, svc, shown); });
+      if (!ok) return res.status(409).json({ error: 'This appointment just changed — please refresh.', code: 'CHANGED' });
+      // A visit_id with ONE live member is not grouped (local codex
+      // audit): the page rendered single-row behavior, so the existing
+      // race verdict applies — on the LOCKED row — instead of a fan-out
+      // success for a staff confirm the customer never made.
+      if (locked.outcome === 'solo' && confirmRaceVerdict(locked.row) !== 'idempotent_success') {
+        return res.status(409).json({ error: 'This appointment just changed — please refresh.', code: 'CHANGED' });
       }
-      if (confirmRaceVerdict(svc) === 'idempotent_success') {
-        return res.json({ success: true, confirmed: true });
-      }
-      return res.status(409).json({
-        error: 'This appointment just changed — please refresh.',
-        code: 'CHANGED',
-      });
+      return res.json({ success: true, confirmed: locked.confirmed !== false });
     }
 
     // A call-created follow-up / outbound-review booking is dispatch-owned
@@ -1220,14 +1207,12 @@ router.post('/:token/confirm', confirmLimiter, async (req, res, next) => {
     let stopMovedRetries = 0;
     const confirmOnce = async () => db.transaction(async (trx) => {
       // Visit writers (split, unit move) take the STOP lock before any
-      // member row lock; this confirm follows the same
-      // stop→row order so the two can never form a lock cycle (codex #3609
-      // r7). Taken for grouped rows only — an ungrouped confirm never
-      // touches visit state.
-      if (forStop) {
-        const { lockStopForRow } = require('../services/visit-groups');
-        await lockStopForRow(trx, svc.id);
-      }
+      // member row lock; this confirm follows the same stop→row order so the
+      // two can never form a lock cycle (codex #3609 r7). A visit shown alone
+      // takes it too: a service booked at its time since the page loaded is
+      // found under the lock below.
+      const { lockStopForRow } = require('../services/visit-groups');
+      await lockStopForRow(trx, svc.id);
       updated = await trx('scheduled_services')
         // scheduled_date/window_start come straight off the row we read, so
         // the predicate closes the read->update gap without re-parsing
@@ -1272,14 +1257,12 @@ router.post('/:token/confirm', confirmLimiter, async (req, res, next) => {
       // customer-confirmable (not dispatch-owned/unreviewed) flips with the
       // same guarded write + history row. Members already confirmed or in
       // any other state are untouched.
-      if (forStop) {
-        // Stop lock already held (above) and the CAS just proved the row
-        // still belongs to svc.visit_id. The live member set must be the
-        // size the page showed (membersMatchShown) — a mismatch rolls this
-        // confirm back and reloads the page (CHANGED).
-        await confirmGroupedSiblings(trx, svc, await membersMatchShown(trx, svc, shown));
-        aggregateConfirmed = await visitAllConfirmed(trx, svc);
-      }
+      // Stop lock already held (above) and the CAS just proved the row
+      // still belongs to svc.visit_id. The live member set must be the
+      // size the page showed (membersMatchShown) — a mismatch rolls this
+      // confirm back and reloads the page (CHANGED).
+      await confirmGroupedSiblings(trx, svc, await membersMatchShown(trx, svc, shown));
+      aggregateConfirmed = await visitAllConfirmed(trx, svc);
     });
     for (;;) {
       try {
@@ -1314,21 +1297,18 @@ router.post('/:token/confirm', confirmLimiter, async (req, res, next) => {
         .where({ id: svc.id })
         .first('status', 'customer_confirmed', 'scheduled_date', 'window_start');
       if (confirmRaceVerdict(now) === 'idempotent_success' && slotMatchesShown(now, shown)) {
-        if (forStop) {
-          // Grouped (local audit): the anchor alone proves nothing about the
-          // visit — a dispatch-owned sibling may still be pending, or the
-          // membership may have changed (which is what made the CAS miss).
-          // Same contract as the other grouped paths, under the stop lock.
-          const grouped = await groupedAggregateUnderLock(svc, shown);
-          if (!grouped.ok) return res.status(409).json({ error: 'This appointment just changed — please refresh.', code: 'CHANGED' });
-          // ONE live member is not grouped: the single-row race verdict
-          // applies, on the LOCKED row (same as the already-confirmed path).
-          if (grouped.outcome === 'solo' && confirmRaceVerdict(grouped.row) !== 'idempotent_success') {
-            return res.status(409).json({ error: 'This appointment just changed — please refresh.', code: 'CHANGED' });
-          }
-          return res.json({ success: true, confirmed: grouped.confirmed !== false });
+        // Grouped (local audit): the anchor alone proves nothing about the
+        // visit — a dispatch-owned sibling may still be pending, or the
+        // membership may have changed (which is what made the CAS miss).
+        // Same contract as the other grouped paths, under the stop lock.
+        const grouped = await groupedAggregateUnderLock(svc, shown);
+        if (!grouped.ok) return res.status(409).json({ error: 'This appointment just changed — please refresh.', code: 'CHANGED' });
+        // ONE live member is not grouped: the single-row race verdict
+        // applies, on the LOCKED row (same as the already-confirmed path).
+        if (grouped.outcome === 'solo' && confirmRaceVerdict(grouped.row) !== 'idempotent_success') {
+          return res.status(409).json({ error: 'This appointment just changed — please refresh.', code: 'CHANGED' });
         }
-        return res.json({ success: true, confirmed: true });
+        return res.json({ success: true, confirmed: grouped.confirmed !== false });
       }
       return res.status(409).json({
         error: 'This appointment just changed — please refresh.',
