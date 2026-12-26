@@ -4285,9 +4285,7 @@ function NotFoundState() {
   // Waves alone (report)" as one of the sets it exists to unify.
   return (
     <CustomerColumn>
-      <PublicStateCard state="not-found" title="Report unavailable">
-        This link may have expired or is not valid.
-      </PublicStateCard>
+      <PublicStateCard state="not-found" resource="report" />
     </CustomerColumn>
   );
 }
@@ -5704,7 +5702,7 @@ export default function ReportViewPage({ previewServiceId = null } = {}) {
   // follows the content). The shared column is what every other state uses.
   if (loadError) return (
     <CustomerColumn>
-      <PublicLoadError resource="service report" onRetry={() => setLoadAttempt(a => a + 1)} />
+      <PublicLoadError resource="report" onRetry={() => setLoadAttempt(a => a + 1)} />
     </CustomerColumn>
   );
   if (!data || data.error) return <NotFoundState />;

@@ -191,7 +191,7 @@ describe('MovingPage', () => {
 
   it('a dead link shows the not-found card', async () => {
     renderPage([[`/public/moving/${TOKEN}`, () => jsonResponse({ error: 'Not found' }, 404)]]);
-    expect(await screen.findByText('Page not found')).toBeInTheDocument();
+    expect(await screen.findByText('We can’t find that page')).toBeInTheDocument();
   });
 
   it('a check error shows the server words', async () => {

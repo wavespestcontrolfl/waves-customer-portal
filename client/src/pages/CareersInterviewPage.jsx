@@ -290,7 +290,7 @@ function InterviewTerminalState({ kind, lang, onRetry }) {
   }
   return (
     <CustomerColumn style={{ position: 'relative', zIndex: 1 }}>
-      <PublicLoadError resource="interview link" onRetry={onRetry} />
+      <PublicLoadError contact="none" resource="interview link" onRetry={onRetry} />
     </CustomerColumn>
   );
 }

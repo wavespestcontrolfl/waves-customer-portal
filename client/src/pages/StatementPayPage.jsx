@@ -546,11 +546,7 @@ function StatementPayPageInner({ token }) {
 
   if (error === 'notfound' || !data) {
     return shell(
-      // contact="none": the affordance here has always been the phone number
-      // inside the sentence, not a button pair.
-      <PublicStateCard state="not-found" title={<>We couldn&rsquo;t find that statement</>} contact="none">
-        The link may have expired or been mistyped. Give us a call and we&rsquo;ll sort it out — <HelpPhoneLink tone="dark" inline />.
-      </PublicStateCard>,
+      <PublicStateCard state="not-found" resource="statement" />,
     );
   }
 

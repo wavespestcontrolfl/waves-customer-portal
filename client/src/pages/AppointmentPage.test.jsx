@@ -533,7 +533,7 @@ describe('AppointmentPage non-upcoming states', () => {
 
     renderPage();
 
-    expect(await screen.findByText("We couldn't find that appointment")).toBeInTheDocument();
+    expect(await screen.findByText('We can’t find that appointment')).toBeInTheDocument();
   });
 
   it('a temporary outage is distinguished from a bad link and can be retried', async () => {
@@ -541,7 +541,7 @@ describe('AppointmentPage non-upcoming states', () => {
 
     renderPage();
 
-    expect(await screen.findByText("We couldn't load that appointment")).toBeInTheDocument();
+    expect(await screen.findByText('We can’t load your appointment')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(1));
   });
