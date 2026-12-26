@@ -76,7 +76,7 @@ function isAnswered(heard, usual, leftOut) {
 }
 
 /** What every other visit gets: the words bring nothing along, and a picked product is the sheet's own row. */
-export const NO_TALK = { on: false, usual: () => [], rowFor: () => null, pick: () => null, rules: (fill) => fill, planCtx: (ctx) => ctx };
+export const NO_TALK = { on: false, usual: () => [], rowFor: () => null, pick: () => null, rules: (fill, note, rows) => ({ ...fill, kept: rows, dropped: [] }), planCtx: (ctx) => ctx };
 
 const mixKeyOf = (name) => PEST_DEFAULT_MIX.find(({ pattern }) => pattern.test(String(name || '').trim()))?.key || null;
 
@@ -93,7 +93,8 @@ export function sizedHouseMix(ctx, makeRow) {
 
 /**
  * The server's fill with what the words bring along: the usual mix, and Crosscheck's surfactant. `usualIds` are the
- * products "the usual" stands for at this home; `mix` the whole house mix; `rows` what is on the sheet now.
+ * products "the usual" stands for at this home; `mix` the whole house mix; `rows` what is on the sheet now. A corrected note
+ * ("the usual, but no Taurus") also takes a row off: `dropped` are those ids, `kept` the rows that stay.
  */
 export function withTalkRules(fill, { note, usualIds, mix, rows }) {
   const id = (value) => String(value);
@@ -105,11 +106,14 @@ export function withTalkRules(fill, { note, usualIds, mix, rows }) {
   const used = (product) => product.amount || !leftOut.keys.has(keyOf.get(id(product.productId)));
   const products = (fill.products || []).filter(used).map((product) => ({ ...product, sameAsLast: false }));
   const said = new Set(products.map((product) => id(product.productId)));
+  // The surfactant only rides with Crosscheck.
+  const without = (key) => leftOut.keys.has(keyOf.get(key)) || (keyOf.get(key) === 'surfactant' && leftOut.keys.has('crosscheck'));
+  const contradicted = rows.filter((row) => !said.has(id(row.productId)) && without(id(row.productId)));
+  // An amount the technician set by hand is theirs: that one is asked about.
+  const dropped = contradicted.filter((row) => !row.amountPicked).map((row) => id(row.productId));
   const bring = (row) => {
     const key = id(row.productId);
-    // The surfactant only rides with Crosscheck.
-    const without = leftOut.keys.has(keyOf.get(key)) || (keyOf.get(key) === 'surfactant' && leftOut.keys.has('crosscheck'));
-    if (said.has(key) || onSheet.has(key) || without) return;
+    if (said.has(key) || onSheet.has(key) || without(key)) return;
     said.add(key);
     products.push({ productId: key, heard: 'usual', amount: null, unit: null, method: '', sameAsLast: false });
   };
@@ -122,7 +126,9 @@ export function withTalkRules(fill, { note, usualIds, mix, rows }) {
   // The house mix first, in its own order (surfactant under Crosscheck), then what was used on a spot.
   const place = (product) => { const at = mix.findIndex((row) => id(row.productId) === id(product.productId)); return at < 0 ? mix.length : at; };
   products.sort((a, b) => place(a) - place(b));
-  return { ...fill, products, unclear: (fill.unclear || []).filter((item) => !isAnswered(String(item?.heard || ''), usual, leftOut)) };
+  const unclear = (fill.unclear || []).filter((item) => !isAnswered(String(item?.heard || ''), usual, leftOut));
+  const asked = contradicted.filter((row) => row.amountPicked).map((row) => ({ heard: row.name, reason: 'negated_product' }));
+  return { ...fill, products, unclear: [...unclear, ...asked], dropped, kept: rows.filter((row) => !dropped.includes(id(row.productId))) };
 }
 
 /** A house-mix product picked from the list, sized like a spoken one, Crosscheck with its surfactant. Null for any other. */

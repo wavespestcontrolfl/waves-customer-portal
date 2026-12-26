@@ -36,7 +36,7 @@ const AGENT_CUSTOMER_HOME_CHOICE = {
   label: 'Met agent / property manager',
   writerLabel: 'Met agent or property manager',
 };
-// What a note can say without the rest (customer-home-words.js): never offered as a choice.
+// What a note can say without the rest (customer-home-words.js): shown as a choice only while it is the answer.
 const SAID_CUSTOMER_HOME = [
   { value: 'customer_home', label: 'Home', writerLabel: 'Customer home' },
   { value: 'customer_not_home', label: 'Not home', writerLabel: 'Customer not home' },
@@ -44,6 +44,8 @@ const SAID_CUSTOMER_HOME = [
 const ALL_CUSTOMER_HOME_CHOICES = [...CUSTOMER_HOME_CHOICES, AGENT_CUSTOMER_HOME_CHOICE];
 export const DEFAULT_CUSTOMER_HOME = 'tech_home_spoke_with_them';
 const customerHomeOf = (value) => [...ALL_CUSTOMER_HOME_CHOICES, ...SAID_CUSTOMER_HOME].find((choice) => choice.value === value);
+// An answer one sheet gives that the next sheet at the same stop opens on.
+export const isCarriedCustomerHome = (value) => [...CUSTOMER_HOME_CHOICES, ...SAID_CUSTOMER_HOME].some((choice) => choice.value === value);
 export const customerHomeWriterLabel = (value) => customerHomeOf(value)?.writerLabel || '';
 export const customerHomeLineText = (value) => (customerHomeOf(value)?.label || '').replace(' — ', ', ');
 
@@ -51,9 +53,10 @@ export function CustomerHomeSection({ value, locked, onChange, title = 'Customer
   const choices = includeAgentChoice || value === AGENT_CUSTOMER_HOME_CHOICE.value
     ? ALL_CUSTOMER_HOME_CHOICES
     : CUSTOMER_HOME_CHOICES;
+  const said = SAID_CUSTOMER_HOME.filter((choice) => choice.value === value);
   return (
     <ChoiceSection title={title} columns={1} quietTitle>
-      {choices.map((choice) => (
+      {[...said, ...choices].map((choice) => (
         <Chip disabled={locked} key={choice.value} label={choice.label} pressed={value === choice.value} onClick={() => onChange(choice.value)} />
       ))}
     </ChoiceSection>

@@ -38,6 +38,16 @@ describe('the usual', () => {
   ])('"%s" keeps Taurus', (note) => {
     expect(ids(rules(note, { products: [{ productId: 't', amount: null }] }))).toContain('t');
   });
+  test('a product already on the sheet comes off, unless the technician set its amount: then it is asked about', () => {
+    const note = 'Did the usual, but no Taurus today.';
+    const auto = rules(note, { rows: MIX });
+    expect(auto.dropped).toEqual(['t']);
+    expect(auto.kept.map((row) => row.productId)).toEqual(['c', 's']);
+    const own = rules(note, { rows: [{ ...MIX[0], amountPicked: true }, MIX[1], MIX[2]] });
+    expect(own.dropped).toEqual([]);
+    expect(own.unclear).toEqual([{ heard: 'Taurus SC', reason: 'negated_product' }]);
+    expect(rules('Did the usual, no Crosscheck.', { rows: MIX }).dropped).toEqual(['c', 's']);
+  });
   test('a product left out that the note does not make clear is still asked about', () => {
     const unclear = [{ heard: 'the pink stuff', reason: 'unknown_product' }];
     expect(rules('Did the usual, no Taurus, and the pink stuff.', { unclear }).unclear).toEqual(unclear);

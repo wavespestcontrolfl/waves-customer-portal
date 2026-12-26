@@ -322,13 +322,14 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
     const spoken = (said.products || []).filter(notDeclined(declined.current, note)).map((product) => (stripSprays ? withoutSprayWay(product, sheetOps) : product));
     const plan = planVoiceFill({
       fill: { products: spoken, unclear: said.unclear },
-      rows,
+      rows: said.kept,
       form: { method: sprayMethod },
       ctx: talkRules.planCtx(sheetCtx),
       ops: sheetOps,
     });
-    sheetProducts.applyFill(plan.added, plan.patches);
-    const filled = withFill(rows, plan.added, plan.patches);
+    sheetProducts.applyFill(plan.added, plan.patches, said.dropped);
+    for (const key of said.dropped) addedByFill.current.delete(key);
+    const filled = withFill(said.kept, plan.added, plan.patches);
     rowsRef.current = filled;
     for (const row of plan.added) addedByFill.current.set(String(row.productId), noteKey(note));
     if (!talkRules.on) setConfirms((prev) => [

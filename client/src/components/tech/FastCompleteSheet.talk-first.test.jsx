@@ -11,6 +11,7 @@ const mic = { props: null };
 vi.mock('./DictationButton', () => ({ default: (props) => { mic.props = props; return <button type="button">Talk about the visit</button>; } }));
 
 import FastCompleteSheet from './FastCompleteSheet';
+import { CustomerHomeSection } from './FastCompleteReport';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); mic.props = null; });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -221,4 +222,21 @@ test('the tip and blog post are one line each, and picking closes the line', asy
   }
   expect(tip().textContent).toBe('TipWarm porch bulbs');
   expect(tip().getAttribute('aria-expanded')).toBe('false');
+});
+
+test('a corrected note takes a product back off, and the same words again bring it back', async () => {
+  const box = await open(makeRequest());
+  say(box, 'Did the usual.');
+  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+  say(box, 'Did the usual, but no Taurus today.');
+  await waitFor(() => expect(line('Taurus SC')).toBeNull());
+  expect(line('LESCO Crosscheck Plus')).toBeTruthy();
+  say(box, 'Did the usual.');
+  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+});
+
+test('an answer a note gave is shown, and pressed, on the next sheet at the stop', () => {
+  render(<CustomerHomeSection value="customer_not_home" onChange={() => {}} />);
+  expect(screen.getByRole('button', { name: 'Not home' }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getAllByRole('button')).toHaveLength(5);
 });

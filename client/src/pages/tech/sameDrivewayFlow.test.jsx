@@ -176,6 +176,7 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
         submittedBody: { customerInteraction: 'not_home_full_access', technicianNotes: 'Foamed wall', products: [{ name: 'Termidor' }] },
       })).toBe('not_home_full_access');
       expect(extractCustomerHomeFromStage({ submittedBody: { customerInteraction: 'not_home_partial_access' } })).toBe('not_home_partial_access');
+      expect(extractCustomerHomeFromStage({ submittedBody: { customerInteraction: 'customer_not_home' } })).toBe('customer_not_home');
       expect(extractCustomerHomeFromStage({ submittedBody: { customerInteraction: 'bogus' } })).toBeNull();
       expect(extractCustomerHomeFromStage(null)).toBeNull();
     });
