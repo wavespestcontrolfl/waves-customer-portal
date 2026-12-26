@@ -12,7 +12,7 @@ const tokens = (text) => [...String(text || '').matchAll(/(?:(?<!\S)[.-](?=\p{N}
 const COMMON = 'please okay ok hey uh um so and can could you i need want a an the to for at on over as with her him them his their this that customer';
 const ASKS = {
   message: new Set(`${COMMON} text texted send message sms tell let know saying say says shoot drop give gets fire off by via quick in one needs heads up`.split(' ')),
-  note: new Set(`${COMMON} add tack here put stick jot log down make save keep leave write take new house home note notes about says saying of in visit stop one get place property`.split(' ')),
+  note: new Set(`${COMMON} add tack here put stick jot log file down make save keep leave write take new house home note notes about says saying of in visit stop one get place property`.split(' ')),
 };
 // After "that": these begin his sentence ("that we're late" says "We're late"), and with those "that" belongs to it ("that won't
 // work"). Before any other word it could be either.
@@ -63,7 +63,9 @@ function onlyTheRequest(kind, before, names) {
   const gap = person < 0 ? [] : before.slice(person + 1);
   // "text Jane Doe please tell him the gate is locked": that "tell him" is for Jane.
   if (gap.some(({ word }, i) => word === 'please' && VERB.has(gap[i + 1]?.word))) return false;
-  return gap.every(({ word }, i) => TO_THE_MESSAGE.has(word) || (i === 0 && word === 'one')); // "the Venice one"
+  // "Jane Doe, yeah, fire off a text to her saying ...": the whole request comes after the name.
+  const requestAfter = named >= 0 && !before.slice(0, named).some(({ word }) => VERB.has(word));
+  return gap.every(({ word }, i) => TO_THE_MESSAGE.has(word) || (requestAfter && (word === 'yeah' || ASKS.message.has(word))) || (i === 0 && word === 'one')); // "the Venice one"
 }
 const POLITE = /^(?:(?:please|thanks|thank you|okay|ok)(?: |$))*$/; // a "you" alone is his: "we'll call you"
 

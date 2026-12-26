@@ -140,7 +140,7 @@ function namedAs(everyone, fields, words) {
 /** "Mary Smith at 88 Lake Drive": the house number and the street's first word, both said. "Mary Smith in Bradenton": the city. */
 function livingAt(found, street, words, person) {
   const said = ` ${norm(words)} `;
-  if (!street) return found.filter((c) => norm(c.city) && ['in', person, 'the'].some((before) => said.includes(` ${before} ${norm(c.city)} ${before === 'the' ? 'one ' : ''}`)));
+  if (!street) return found.filter((c) => norm(c.city) && ['in', person, 'the'].some((before) => said.includes(` ${before} ${norm(c.city)} ${before === 'the' ? 'one ' : ''}`) || said.includes(` ${norm(c.city)} ${person} `)));
   const type = new RegExp(` ${street} ([a-z]+) `).exec(said)?.[1]; // "Palm Drive" is not Palm Avenue
   return found.filter((c) => saidIn(street, words) && [streetKey(c.address_line1), streetKey(c.address_line1).replace(/^\d+ /, '')].includes(street)
     && (!streetType(type) || saysWhere(type, { address: c.address_line1 })));
@@ -420,7 +420,7 @@ function alreadyBooked(fields, words, visits) {
 const A_QUESTION = /^(?:(?:uh|um|hey|so|ok|okay|and|waves) )*(?:is|are|has|have|did|was|were|do|does)\b|\b(?:is|are|was|were|has|did|does) (?:her|his|their|the|this|that|it|she|he|they|we|you)\b/;
 const ONE_VISIT = /\b(?:visit|appointment|stop)\b/;
 // It removes something, so he must say so: a cancellation needs one of these, not only the absence of another request.
-const CANCELS = /\b(?:cancel|(?:needs?|wants?|get|have|like|please)\b.*\bcancell?ed|call (?:\w+ ){0,4}off|(?:take|pull|cross|knock|get|come|comes|scratch|strike)\b.*\b(?:off|(?:from|out of) the (?:schedule|calendar|books?))|get rid of|remove|drop|scratch|kill|nix|dump|ditch|axe|scrap|wipe|cut|clear|delete|strike)\b/;
+const CANCELS = /\b(?:cancel|(?:needs?|wants?|get|have|like|please)\b.*\bcancell?ed|call (?:\w+ ){0,4}off|(?:take|pull|yank|cross|knock|get|come|comes|scratch|strike)\b.*\b(?:off|(?:from|out of) the (?:schedule|calendar|books?))|get rid of|remove|drop|scratch|kill|nix|dump|ditch|axe|scrap|wipe|cut|clear|delete|strike)\b/;
 const MAY_CANCEL = /\b(?:might|may|undo|uncancel|reminder|discount|can (?!you|we|i)\w+)\b/;
 const OFF_A_ROUTE = /\b(?:routes?|my)\b|\b(?:his|her|their) (?:schedule|calendar|list)\b/; // "take her off my route": somebody else can still go
 function cancelsOneVisit(words, { said, pointed, screen }) {
@@ -442,6 +442,7 @@ const A_NUMBER = `(?:\\d+|an?|few|couple(?: of)?|half|${Words.NUMBER_WORDS.join(
 const A_WHILE = `(?:(?:about|maybe|like|another|only|just) )*${A_NUMBER}(?:[- ]${A_NUMBER})? (?:minutes?|mins?|hours?)`;
 const NOT_THE_LABEL = new RegExp([`(?:['’](?:m|re|s)|\\b(?:am|are|is|be|running)) ${A_WHILE} (?:out|late|behind|away|early)\\b(?! (?:of|from))`, `\\b(?:late|behind)(?: by)? ${A_WHILE}\\b`,
   `(?:^|[,.]|\\band) ?${A_WHILE} (?:out|away)\\b(?! (?:of|from))`, `\\b(?:i|we)['’](?:m|re|ll) (?:be )?(?:pulling|heading|rolling|coming|driving|swinging|stopping|getting|arriving|leaving)(?: \\w+){0,5} (?:in|within) ${A_WHILE}\\b`,
+  `^(?:pulling|heading|rolling|coming|driving|swinging|stopping|getting|arriving|leaving)(?: \\w+){0,5} (?:in|within) ${A_WHILE}\\b`,
   `\\b(?:i|we)(?:['’](?:ll|m|re)| will| can| am| are)(?: be)?(?: there| over| back| at \\w+ \\w+| on (?:my|our) way)?,? (?:in|within) ${A_WHILE}\\b`,
   '\\b(?:put|keep|have|get|lock) (?:the|your) \\w+ (?:in|inside|up|away)(?= please|[.,!?]|$)'].join('|'), 'gi');
 const needsTheLabel = (message) => customerCopyViolations(message.replace(NOT_THE_LABEL, ' ')).length > 0 || replyClaimsUngroundedLabelTiming(message.replace(NOT_THE_LABEL, ' '), '');
@@ -471,7 +472,7 @@ const BUILD = {
     return cancelsOneVisit(ctx.words, ctx) ? call('cancel_appointment', { appointment_id: ctx.visit.id }) : bar('cancel_what');
   },
   async next_visit(fields, { customer, visits, words, now, technicianId, pointed, screen }) {
-    if (/\bpull\b(?! up)/.test(norm(words))) return bar('another_question'); // "pull his next visit": look it up, or take it off?
+    if (/\bpull\b(?! up)/.test(norm(words)) || CANCELS.test(norm(words))) return bar('another_question'); // "pull his next visit": look it up, or take it off? "Nix her next visit" is no question
     if (pointed || (screen.visitId && !/\b(?:next|again|upcoming|due)\b/.test(norm(words)))) return bar('another_question'); // "what time is that appointment": the open one
     const day = Words.daysIn(Words.fold(words), now); // "is she booked Tuesday", "her next visit at 1 PM": not simply the next one
     const time = Words.timesIn(day.rest);
@@ -601,17 +602,20 @@ function readSaid(fields, words, now) {
   // The model left out the one day he said ("scratch tomorrow's stop"): code read it, and it can only be the visit's.
   const { days } = Words.daysIn(Words.fold(words), now);
   if (!on.current_day && days.length === 1 && days[0].readings.length) [on.current_day] = days[0].readings;
+  // "Karen's Thursday stop": the model gave the Thursday a week later. There must still be a visit on the day code read.
+  const aWeekOff = on.current_day && days.length === 1 && days[0].readings.length === 1 && Date.parse(on.current_day) - Date.parse(days[0].readings[0]) === 7 * 864e5;
+  if (aWeekOff && !/\b(?:next|following|week)\b|\d(?:st|nd|rd|th)\b/.test(Words.fold(words))) [on.current_day] = days[0].readings;
   return readDayAndTime({ ...fields, ...on }, words, now);
 }
 
 // The small model may take a question for the nearest one of these three. A word that is not known (another town,
 // a technician, "last") goes to today's path: a wrong fact said aloud is as bad as a wrong card.
-const AFTER_THIS_ONE = /\b(?:after|once|when) (?:this(?: (?:one|stop|house|visit|job|yard|lawn|place|customer))?|here|I(?:['’]m| am)? (?:done|finished?|wrap(?:ped)? up|leave)(?: here| this(?: one)?)?)(?=[,.?!]|$| (?:where|who|what)\b)/i;
+const AFTER_THIS_ONE = /\b(?:after|once|when) (?:this(?: (?:one|stop|house|visit|job|yard|lawn|place|customer))?|here|I(?:['’]m| am)? (?:done|finished?|wrap(?:ped)? up|leave|pull out|take off|roll out)(?: of)?(?: here| this(?: one)?)?)(?=[,.?!]|$| (?:where|who|what)(?:['’]?s)?\b)/i;
 
 /** What is left of his own day, or another day of his. A day that is over has no open stops to tell. */
 async function groundOwnDay(fields, words, { now, find, technicianId }) {
   if (!technicianId) return bar('no_own_route');
-  const question = words.replace(AFTER_THIS_ONE, '');
+  const question = words.replace(AFTER_THIS_ONE, '').replace(/\bwhere (?:do |am |should )?I(?:['’]m)? (?:(?:gotta|got to|need to|have to|going to|gonna|supposed to) )?(?:drive|driving)\b/i, 'where');
   if (unknownWords(fields.action, { words: question, fields, now }).length) return bar('another_question');
   const today = etDateString(now);
   if (fields.action === 'next_stop') {

@@ -131,4 +131,23 @@ describe('a fresh set, 2026-12-26', () => {
     expect((await check("Mary Smith's next stop?", { action: 'next_stop', person: 'Mary Smith' })).reason).toBe('two_people');
     expect((await check("what's my next stop after Jane Doe", { action: 'next_stop', person: 'Jane Doe' })).kind).toBe('full_bar');
   });
+  test('"nix her next visit" gets no answer about when it is', async () => {
+    expect((await check('hey nix her next visit', { action: 'next_visit', open_record: true }, { screen: 'jane' })).kind).toBe('full_bar');
+  });
+  test('the model a week off on a weekday: the day code read, and only a visit on it', async () => {
+    const heard = cancel({ person: 'Karen Whitlock', current_day: '2026-12-31' });
+    expect((await check("wipe Karen Whitlock's Thursday stop", heard)).toolUse.input).toEqual({ appointment_id: 'karen-mosquito' });
+    expect((await check("wipe Karen Whitlock's December 24th stop", heard)).kind).not.toBe('action');
+  });
+  test('the request after the name; a verb after the request is for the customer', async () => {
+    const text = (words, message) => check(words, { action: 'text_customer', person: 'Jane Doe', message });
+    expect((await text('Jane Doe yeah fire off a quick text to her saying the side yard is all done', 'the side yard is all done')).toolUse.input.message).toBe('The side yard is all done');
+    expect((await text('text Jane Doe drop the key in the box', 'the key in the box')).kind).toBe('full_bar');
+  });
+  test.each([['Where am I headed after I pull out of here?'], ['after this lawn whos waiting on me'], ['Alright, tell me where I gotta drive next.']])('next stop: %s', async (words) => {
+    expect((await check(words, { action: 'next_stop' })).reply).toMatch(/Sam Porter at 2 PM/);
+  });
+  test('"how long a drive" is another question', async () => {
+    expect((await check('how long do I have to drive to my next stop', { action: 'next_stop' })).kind).toBe('full_bar');
+  });
 });
