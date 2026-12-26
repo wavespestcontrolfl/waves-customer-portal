@@ -22,8 +22,29 @@ describe('HeldBestTime', () => {
   it('shows the best-ranked opening of the next week for a caller with no day', async () => {
     const fetcher = stub([slot('14:00'), slot('09:00')]);
     render(<HeldBestTime row={row} />);
-    expect(await screen.findByText('Best time: Thu, Dec 24, 2:00 PM')).toBeInTheDocument();
+    expect(await screen.findByText('Best time Thu, Dec 24, 2:00 PM')).toBeInTheDocument();
     expect(bodyOf(fetcher)).toMatchObject({ customerId: 'cust-1', serviceType: 'General Pest Control', dateFrom: today, dateTo: etDateString(addETDays(new Date(), 7)) });
+  });
+
+  it('takes the place of "Needs a time", and an overdue row keeps its own line too', async () => {
+    stub([slot('09:00')]);
+    const { rerender } = render(<HeldBestTime row={row}><span>Needs a time</span></HeldBestTime>);
+    expect(screen.getByText('Needs a time')).toBeInTheDocument();
+    await screen.findByText(/^Best time/);
+    expect(screen.queryByText('Needs a time')).not.toBeInTheDocument();
+    rerender(<HeldBestTime row={{ ...row, overdue: true }}><span>Overdue</span></HeldBestTime>);
+    await screen.findByText(/^Best time/);
+    expect(screen.getByText('Overdue')).toBeInTheDocument();
+  });
+
+  it('keeps the part of the day asked for in view when the best time is outside it', async () => {
+    stub([slot('09:00')]);
+    const { rerender } = render(<HeldBestTime row={{ ...row, daypart: 'evening' }}><span>asked for the evening</span></HeldBestTime>);
+    await screen.findByText(/^Best time/);
+    expect(screen.getByText('asked for the evening')).toBeInTheDocument();
+    rerender(<HeldBestTime row={{ ...row, daypart: 'morning' }}><span>asked for the morning</span></HeldBestTime>);
+    await screen.findByText(/^Best time/);
+    expect(screen.queryByText('asked for the morning')).not.toBeInTheDocument();
   });
 
   it('asks only for the day the caller named', async () => {
@@ -43,15 +64,15 @@ describe('HeldBestTime', () => {
   it('prefers the part of the day asked for, and falls back to the best of all', async () => {
     stub([slot('14:00'), slot('09:00')]);
     const { rerender } = render(<HeldBestTime row={{ ...row, daypart: 'morning' }} />);
-    expect(await screen.findByText('Best time: Thu, Dec 24, 9:00 AM')).toBeInTheDocument();
+    expect(await screen.findByText('Best time Thu, Dec 24, 9:00 AM')).toBeInTheDocument();
     rerender(<HeldBestTime row={{ ...row, daypart: 'evening' }} />);
-    expect(await screen.findByText('Best time: Thu, Dec 24, 2:00 PM')).toBeInTheDocument();
+    expect(await screen.findByText('Best time Thu, Dec 24, 2:00 PM')).toBeInTheDocument();
   });
 
   it('asks the server for starts from the hour asked for, and for any hour only when none fits', async () => {
     const fetcher = stub([slot('13:00')]);
     const { rerender } = render(<HeldBestTime row={{ ...row, daypart: 'afternoon' }} />);
-    expect(await screen.findByText('Best time: Thu, Dec 24, 1:00 PM')).toBeInTheDocument();
+    expect(await screen.findByText('Best time Thu, Dec 24, 1:00 PM')).toBeInTheDocument();
     expect(fetcher.mock.calls.map(([, init]) => JSON.parse(init.body).notBeforeMin)).toEqual([720]);
     fetcher.mockClear();
     rerender(<HeldBestTime row={{ ...row, daypart: 'evening' }} />);

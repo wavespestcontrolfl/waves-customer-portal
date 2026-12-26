@@ -190,7 +190,7 @@ export default function DashboardJumpNav({
   };
 
   return (
-    <div ref={navRef} data-qa="dashboard-jump-nav" className="z-20 mb-4 md:sticky md:-top-6 md:bg-surface-page md:pb-2 md:pt-2 md:-mt-2">
+    <div ref={navRef} data-qa="dashboard-jump-nav" data-swipe-still className="z-20 mb-4 md:sticky md:-top-6 md:bg-surface-page md:pb-2 md:pt-2 md:-mt-2">
       <AdminSectionNav workspace label="Dashboard sections" active={current} className="ui-workspace-nav ui-workspace-subnav mb-2"
         items={sections.map(({ id }) => ({ key: id }))}>
         {sections.map(({ id, label }) => (

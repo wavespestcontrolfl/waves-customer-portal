@@ -837,6 +837,20 @@ describe("Feature gates flip switch", () => {
     expect(within(screen.getByRole("dialog")).getByText(full)).toBeVisible();
   });
 
+  it("uses the name written for staff on the row, the switch and the confirm card", async () => {
+    stubGates(true);
+    gates[0].label = "Week card";
+    try {
+      await mountAndSearch();
+      fireEvent.change(screen.getByLabelText("Search switches"), { target: { value: "week card" } });
+      expect(screen.getByText("Week card")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("switch", { name: "Turn on Week card" }));
+      expect(await screen.findByRole("heading", { name: "Turn on Week card" })).toBeInTheDocument();
+    } finally {
+      delete gates[0].label;
+    }
+  });
+
   it("says when an unset gate is on by default", async () => {
     override({ "/admin/settings/gates": () => response({ flipAvailable: false, gates: [
       { ...gates[0], name: "GATE_SYNTH_DEFAULT_ON", readsOn: true },

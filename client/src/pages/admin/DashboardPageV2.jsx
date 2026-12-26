@@ -9,6 +9,7 @@ import useDashboardData from "./dashboard/useDashboardData";
 import { isForbiddenError, isRateLimitError } from "../../utils/admin-fetch";
 import { LayoutDashboard } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import PageSwipe from "../../components/admin/PageSwipe";
 import DashboardJumpNav from "./dashboard/DashboardJumpNav";
 import KeyNumbers from "./dashboard/KeyNumbers";
 import TodaySection from "./dashboard/sections/TodaySection";
@@ -28,6 +29,8 @@ const SECTIONS = [
   { id: "retention", label: "Retention" },
   { id: "cash", label: "Cash" },
 ];
+// A swipe on a phone goes from Overview straight through the reports.
+const SWIPE_ORDER = [VIEWS[0].key, ...SECTIONS.map(({ id }) => id)];
 
 function DashboardAccessState({ forbidden, children }) {
   if (!forbidden) return children;
@@ -62,12 +65,19 @@ export default function DashboardPage() {
     else if (view === "key") params.set("tab", SECTIONS[0].id);
     return params;
   }, { replace: true });
+  const swipeTo = (next) => setSearchParams((params) => {
+    if (next === "key") params.delete("tab");
+    else params.set("tab", next);
+    return params;
+  }, { replace: true });
   return (
+    <PageSwipe sections={SWIPE_ORDER} active={view === "key" ? view : searchParams.get("tab")} onSelect={swipeTo} className="min-h-full">
     <UiSurface density="comfortable" className="dashboard-blackout mx-auto min-h-full max-w-[1300px] text-ui-body text-zinc-900">
       <AdminCommandHeader title="Dashboard" icon={LayoutDashboard} sections={VIEWS} activeKey={view} onSectionChange={selectView}
         ariaLabel="Dashboard views" navGridClassName="grid-cols-2" sticky={false} className="md:!pb-0" />
       {view === "key" ? <KeyNumbersView /> : <DashboardPageV2 isMobile={isMobile} />}
     </UiSurface>
+    </PageSwipe>
   );
 }
 

@@ -10,6 +10,7 @@
 // read-only here — these toggles only tune behavior WHEN the gate is on.
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useState, useEffect } from "react";
+import { useSwipeHold } from "./PageSwipe";
 import { ActionFeedback, Badge, Button, Card, CardBody, Input, Switch } from "../../components/ui";
 import StaffCallRingCard from "./StaffCallRingCard";
 
@@ -41,8 +42,20 @@ const MODE_LABEL = {
   normal_only: "AI off. Unanswered calls go to voicemail.",
 };
 
-export default function CallRoutingSettingsV2() {
+// The settings on screen. A stray swipe must not drop a choice that is not saved.
+function useRoutingConfig() {
   const [config, setConfig] = useState(null);
+  const [unsaved, setUnsaved] = useState(false);
+  useSwipeHold(unsaved);
+  return {
+    config,
+    loaded: (next) => { setUnsaved(false); setConfig(next); },
+    edit: (change) => { setUnsaved(true); setConfig(change); },
+  };
+}
+
+export default function CallRoutingSettingsV2() {
+  const { config, loaded, edit } = useRoutingConfig();
   const { ask, dialog, inform } = useAdminDialogs(config);
   const [gateEnabled, setGateEnabled] = useState(false);
   const [status, setStatus] = useState(null);
@@ -55,10 +68,10 @@ export default function CallRoutingSettingsV2() {
   useEffect(() => {
     adminFetch("/admin/settings/call-routing")
       .then((r) => {
-        setConfig(r.config);
+        loaded(r.config);
         setGateEnabled(!!r.gateEnabled);
       })
-      .catch(() => setConfig(null))
+      .catch(() => loaded(null))
       .finally(() => setLoading(false));
     loadStatus();
   }, []);
@@ -68,10 +81,10 @@ export default function CallRoutingSettingsV2() {
     setTimeout(() => setToast(""), 2500);
   };
 
-  const setField = (key, value) => setConfig((c) => ({ ...c, [key]: value }));
-  const setSched = (field, value) => setConfig((c) => ({ ...c, answerFirstSchedule: { ...c.answerFirstSchedule, [field]: value } }));
+  const setField = (key, value) => edit((c) => ({ ...c, [key]: value }));
+  const setSched = (field, value) => edit((c) => ({ ...c, answerFirstSchedule: { ...c.answerFirstSchedule, [field]: value } }));
   const toggleDay = (i) =>
-    setConfig((c) => {
+    edit((c) => {
       const days = new Set(c.answerFirstSchedule?.openDays || []);
       days.has(i) ? days.delete(i) : days.add(i);
       return { ...c, answerFirstSchedule: { ...c.answerFirstSchedule, openDays: [...days].sort() } };
@@ -84,7 +97,7 @@ export default function CallRoutingSettingsV2() {
         method: "PUT",
         body: JSON.stringify({ config }),
       });
-      setConfig(r.config);
+      loaded(r.config);
       await loadStatus();
       showToast("Call routing saved");
     } catch (e) {
@@ -99,7 +112,7 @@ export default function CallRoutingSettingsV2() {
     setSaving(true);
     try {
       const r = await adminFetch("/admin/settings/call-routing/reset", { method: "POST" });
-      setConfig(r.config);
+      loaded(r.config);
       await loadStatus();
       showToast("Reset to defaults");
     } catch (e) {

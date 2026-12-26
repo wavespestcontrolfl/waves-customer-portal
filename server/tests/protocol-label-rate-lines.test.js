@@ -18,6 +18,11 @@ const REVIEWED = [
   // 1.1 fl oz per gallon at 1 gallon per 1,500 sq ft is 0.73 fl oz per 1,000 (owner 2026-11-25, D7). Barrier visit and event visit.
   ['mosquito', 1, 'Suspend Polyzone', 1.1, 'fl_oz'],
   ['mosquito', 3, 'Suspend Polyzone', 1.1, 'fl_oz'],
+  // The plan rotation (owner 2026-12-25). LESCO Crosscheck Plus, EPA 10404-120, "MOSQUITO CONTROL" (page 9): "0.33 to 1.0 fluid oz. of
+  // this product per gallon of water ... one gallon of dilution per 1,000 square feet"; at 1.0, "do not apply more than once per four
+  // weeks". PolyZone alone goes down at 1 gallon per 1,000 sq ft, so 0.75 per gallon is 0.75 per 1,000, inside the 0.25 to 1.5 above.
+  ['mosquito', 6, 'LESCO Crosscheck Plus', 1, 'fl_oz'],
+  ['mosquito', 7, 'Suspend Polyzone', 0.75, 'fl_oz'],
   // Gentrol Complete EC3, EPA 89459-119 (label accepted 2026-02-04), page 6 rate table: clean-out 2.6 fl oz per gallon, 1 gallon per
   // 800 to 1,600 sq ft. The first choice on German roach jobs (owner 2026-12-24); Tekko Pro is its backup.
   ['cockroach', 1, 'Gentrol Complete EC3', 2.6, 'fl_oz'],

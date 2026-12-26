@@ -223,6 +223,8 @@ const RERING = [
   // and the list goes unseen (the 94-call row closed by the quiet policy 2026-11-19 and never came back).
   { emitter: 'promised-estimate', files: ['services/promised-estimate-watcher.js'], prefixes: ['ops-digest:promised-estimate'], kind: 'periodic', live: 'promisedQuotesOwed',
     decision: 'hold while a promised quote is still unsent (the quiet policy never closes it, the 30-day one skips it); expire once none is' },
+  { emitter: 'tech-no-show', files: ['services/tech-no-show.js'], prefixes: ['tech-no-show:'], kind: 'event',
+    decision: 'expire: only the technician reporting the same visit again on its day raises it again' },
   { emitter: 'truck-kit', files: ['services/truck-kit.js'], prefixes: ['truck-kit:'], kind: 'event',
     decision: 'expire: only a new truck check that still finds tools missing raises it again' },
   { emitter: 'lead-agent-hold', files: ['services/lead-response-tools.js'], prefixes: ['lead-agent-hold:'], kind: 'event',

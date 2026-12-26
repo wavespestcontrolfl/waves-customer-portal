@@ -1024,6 +1024,7 @@ function applyPayrollProfileFields(updates, body) {
     payRate: 'pay_rate',
     hireDate: 'hire_date',
     jobTitle: 'job_title',
+    legalName: 'applicator_printed_name',
     employmentType: 'employment_type',
     address: 'address',
     dob: 'dob',
@@ -1069,6 +1070,12 @@ function employmentTypeError(body) {
 function jobTitleError(body) {
   const v = body.jobTitle;
   return v != null && v !== '' && (typeof v !== 'string' || v.length > 100) ? 'Job title must be 100 characters or fewer' : null;
+}
+
+// The full legal name printed on state forms; blank prints the display name.
+function legalNameError(body) {
+  const v = body.legalName;
+  return v != null && (typeof v !== 'string' || v.trim().length > 120) ? 'Legal name must be 120 characters or fewer' : null;
 }
 
 function ssnLast4Error(body) {
@@ -1130,7 +1137,7 @@ function profileFieldError(body) {
   if (body.name !== undefined && typeof body.name === 'string' && body.name.trim().length > 120) {
     return 'Name must be 120 characters or fewer';
   }
-  return [payRateError, hireDateError, employmentEndedOnError, dobError, employmentTypeError, jobTitleError, ssnLast4Error, supplyStoreError]
+  return [payRateError, hireDateError, employmentEndedOnError, dobError, employmentTypeError, jobTitleError, legalNameError, ssnLast4Error, supplyStoreError]
     .map((check) => check(body))
     .find(Boolean) || null;
 }

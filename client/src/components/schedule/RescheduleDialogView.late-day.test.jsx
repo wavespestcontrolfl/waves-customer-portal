@@ -1,42 +1,34 @@
 // @vitest-environment jsdom
-// Late days: a suggested day whose booked stops already arrive late carries a small tag.
+// Late days: an open day whose booked stops already arrive late says so in the Reschedule window.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import RescheduleDialogView from './RescheduleDialogView';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 const baseProps = {
-  service: { customerName: 'Fixture Customer', serviceType: 'Pest Control' },
+  service: { customerName: 'Fixture Customer', serviceType: 'Pest Control', scheduledDate: '2035-01-02', windowStart: '08:00', windowEnd: '09:00', technicianId: 'tech-1' },
   reason: 'customer_request', setReason: vi.fn(), notes: '', setNotes: vi.fn(), notificationType: 'none', setNotificationType: vi.fn(),
-  sending: false, seriesConfirm: null, reasons: [{ value: 'customer_request', label: 'Customer request' }], loading: false,
-  windowFor: () => null, handleReschedule: vi.fn(), showManual: false, setShowManual: vi.fn(), manualDate: '', setManualDate: vi.fn(),
-  manualTime: '09:00', setManualTime: vi.fn(), durationMinutes: 60, handleManualReschedule: vi.fn(), manualConflicts: [],
-  manualAvailability: null, onClose: vi.fn(),
+  locked: false, setLocked: vi.fn(), sending: false, seriesConfirm: null, reasons: [{ value: 'customer_request', label: 'Customer request' }],
+  manualDate: '2035-01-02', setManualDate: vi.fn(), manualTime: '08:00', setManualTime: vi.fn(), durationMinutes: 60,
+  handleManualReschedule: vi.fn(), manualConflicts: [], manualAvailability: null, onClose: vi.fn(),
 };
-const option = (displayDate, over = {}) => ({
-  displayDate, suggestedWindow: { start: '15:00', end: '17:00', display: '3:00 PM-5:00 PM' }, currentLoad: 4, sameAreaServices: 2, ...over,
-});
 
-it('tags only the suggested day the server marks dayAlreadyLate', () => {
-  render(<RescheduleDialogView {...baseProps} options={[option('Mon, Nov 2', { dayAlreadyLate: true }), option('Tue, Nov 3')]} />);
-  expect(screen.getByText(/Mon, Nov 2/).parentElement).toHaveTextContent('already late');
-  expect(screen.getByText(/Tue, Nov 3/).parentElement).not.toHaveTextContent('already late');
-  expect(screen.getByText(/Mon, Nov 2/).parentElement).toHaveTextContent('4 jobs · 2 same area');
-});
+const hour = (date, start, detourMinutes) => ({ date, start, detourMinutes, driveSource: 'google', technicianId: 'tech-1' });
+const openTimes = {
+  openTimes: { from: '2035-01-01', to: '2035-01-07' },
+  days: [
+    { date: '2035-01-03', status: 'open', alreadyLate: true, hours: [{ ...hour('2035-01-03', '10:00', 4), dayAlreadyLate: true }] },
+    { date: '2035-01-04', status: 'open', hours: [hour('2035-01-04', '13:00', 2)] },
+  ],
+};
 
-// Route-dispatcher audit D: a route-checked day says what it adds to the drive, as Tech Home's sheet does.
-it('a day with driveMinutes says "+N min drive"; a day without keeps the load and same-area counts', () => {
-  render(<RescheduleDialogView {...baseProps} options={[option('Mon, Nov 2', { routeChecked: true, driveMinutes: 12 }), option('Tue, Nov 3')]} />);
-  const mon = screen.getByText(/Mon, Nov 2/).parentElement;
-  expect(mon).toHaveTextContent('3:00 PM-5:00 PM · +12 min drive');
-  expect(mon).not.toHaveTextContent('jobs');
-  expect(screen.getByText(/Tue, Nov 3/).parentElement).toHaveTextContent('3:00 PM-5:00 PM · 4 jobs · 2 same area');
-});
-
-it('a zero-minute drive still reads as a drive, not as the load counts', () => {
-  render(<RescheduleDialogView {...baseProps} options={[option('Wed, Nov 4', { routeChecked: true, driveMinutes: 0 })]} />);
-  expect(screen.getByText(/Wed, Nov 4/).parentElement).toHaveTextContent('+0 min drive');
+it('marks only the day the server says already runs late', () => {
+  render(<RescheduleDialogView {...baseProps} manualAvailability={openTimes} />);
+  const [best, late] = screen.getAllByTestId('open-time-row');
+  expect(best).toHaveTextContent('Thu Jan 4');
+  expect(best).not.toHaveTextContent('already late');
+  expect(late).toHaveTextContent('already late');
 });

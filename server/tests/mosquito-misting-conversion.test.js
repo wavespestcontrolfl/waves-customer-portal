@@ -317,7 +317,7 @@ describe('protocols and the job card route by catalog key', () => {
     expect(typeof _test).toBe('object');
     const job = require('fs').readFileSync(path.join(__dirname, '..', 'services/job-card.js'), 'utf8');
     expect(job).toContain("...(fieldGuide ? { fieldGuide, safetyRules: program.safety_rules || [] } : {}),");
-    expect(job).toContain("...(fieldGuide ? {} : mistingSafetyField(program, programKey || match?.programKey)),");
+    expect(job).toContain("...(fieldGuide ? {} : mistingSafetyField(program, programKey || match?.programKey, cardNote)),");
     // The safety field is for the programs on this list only (misting, the mosquito barrier, and the indoor flea and bed bug sprays):
     // Tree & Shrub is not on it.
     expect(job).toContain("const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'];");

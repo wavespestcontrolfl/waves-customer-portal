@@ -233,7 +233,7 @@ export default function IntelligenceBarShell({
           className="ask-bar__input"
         />
         {!loading && (
-          <AskBarTools shown={inUse} hasText={Boolean(prompt.trim())} busy={waiting} attaching={attachmentsLoading}
+          <AskBarTools shown resting={!inUse} hasText={Boolean(prompt.trim())} busy={waiting} attaching={attachmentsLoading}
             addAttachments={addAttachments} onSend={() => submit()}>
             <DictationButton onAppend={appendTranscript} onDone={sendSpoken} title="Tap to talk" size={38}
               dictationContext={dictationContext} resendWanted={PROMPT_TAKES_WORDS} />

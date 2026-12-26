@@ -39,6 +39,7 @@
  */
 const { capacityEnabled } = require('./policy');
 const { schedulingPlanMinutesOnly } = require('../../config/feature-gates');
+const { isOneTimeLawnName } = require('../../config/one-time-lawn-names');
 const { SERVICE_TIME_STANDARDS, PLANNING_MINUTES, isSecondStopFollowUp, sizedServiceMinutes } = require('./service-time-standards');
 
 // Capacity mode plans the table, and so does plan-only mode
@@ -163,8 +164,14 @@ function callbackTableMinutes(stop, name) {
   return null;
 }
 
-function tableMinutes(stop, { propertySizing = null, newVisit = false } = {}) {
+// "Pest" and "weed" in a one-time lawn's name are the whole lawn's treatment, never a house visit or a spot spray.
+function planningName(stop) {
   const name = String(stop.service_type || '').toLowerCase();
+  return isOneTimeLawnName(name) ? 'one-time lawn care' : name;
+}
+
+function tableMinutes(stop, { propertySizing = null, newVisit = false } = {}) {
+  const name = planningName(stop);
   if (/\s\+\s/.test(name)) return null;
   const cb = callbackTableMinutes(stop, name);
   if (cb != null) return cb;

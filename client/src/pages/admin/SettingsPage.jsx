@@ -566,7 +566,7 @@ function GateFlipDialog({ request, onClose, onDone }) {
   return (
     <Dialog open onClose={busy ? undefined : onClose} size="md">
       <DialogHeader>
-        <DialogTitle>{turnOn ? "Turn on" : "Turn off"} {switchLabel(request.name)}</DialogTitle>
+        <DialogTitle>{turnOn ? "Turn on" : "Turn off"} {switchLabel(request)}</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-3">
         {preview && (
@@ -627,8 +627,10 @@ const SWITCH_WORDS = {
 };
 const SWITCH_CAPITALS = /^(a2a|ach|aeo|ai|aio|api|crm|cta|dacs|epa|eta|faq|gl|gpt|hoa|id|irs|jev|kpi|llm|lsa|mcp|paf|pdf|ppc|qa|rcs|sds|seo|sla|ui|url|voip|wdo)$/;
 
-// "GATE_LEAD_SMS_REPLY" reads "Lead text reply". The stored name is under Details and still finds the row.
-function switchLabel(name) {
+// The name written for staff (server/config/gate-names.json). A newer switch without one gets it from the stored
+// name: "GATE_LEAD_SMS_REPLY" reads "Lead text reply". The stored name is under Details and still finds the row.
+function switchLabel({ name, label: written }) {
+  if (written) return written;
   const words = name.replace(/^GATE_/, "").toLowerCase().split("_")
     .map((w) => SWITCH_WORDS[w] || (SWITCH_CAPITALS.test(w) ? w.toUpperCase() : w));
   const label = words.join(" ");
@@ -640,22 +642,23 @@ function filterFeatureGates(gates, query, written) {
   const q = query.trim().toLowerCase();
   if (!q) return gates.filter((g) => g.set || g.readsOn || g.name in written);
   return gates.filter((g) =>
-    `${g.name || ""} ${switchLabel(g.name || "")} ${g.description || ""}`.toLowerCase().includes(q),
+    `${g.name || ""} ${switchLabel(g)} ${g.summary || ""} ${g.description || ""}`.toLowerCase().includes(q),
   );
 }
 
 // One or two plain sentences. The stored name, which Railway needs, and the
 // full note are a tap away. The confirm dialog always shows both (GateFlipDialog).
-function GateDescription({ gate: { name, description, summary } }) {
+function GateDescription({ gate }) {
+  const { name, description, summary } = gate;
   return (
     <>
-      {description && <div className="mt-1 break-words text-ui-caption text-ink-secondary">{summary || description}</div>}
+      {(summary || description) && <div className="mt-1 break-words text-ui-caption text-ink-secondary">{summary || description}</div>}
       <details>
-        <summary aria-label={`Details for ${switchLabel(name)}`} className="inline-flex min-h-11 cursor-pointer items-center text-ui-caption font-medium text-ink-primary underline sm:min-h-8 u-focus-ring">
+        <summary aria-label={`Details for ${switchLabel(gate)}`} className="inline-flex min-h-11 cursor-pointer items-center text-ui-caption font-medium text-ink-primary underline sm:min-h-8 u-focus-ring">
           Details
         </summary>
         <p className="break-all pb-1 text-ui-caption text-ink-secondary u-nums">{name}</p>
-        {summary && summary !== description && <p className="break-words pb-1 text-ui-caption text-ink-secondary">{description}</p>}
+        {description && summary && summary !== description && <p className="break-words pb-1 text-ui-caption text-ink-secondary">{description}</p>}
       </details>
     </>
   );
@@ -665,7 +668,7 @@ function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
   return (
     <div className="flex min-h-14 flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 flex-1">
-        <div className="break-words font-medium text-ink-primary u-nums">{switchLabel(g.name)}</div>
+        <div className="break-words font-medium text-ink-primary u-nums">{switchLabel(g)}</div>
         <GateDescription gate={g} />
         {!g.readByCode && <div className="mt-1 text-ui-caption text-ink-secondary">Set in Railway, but no code reads it.</div>}
         {g.value !== null && g.value !== g.value.trim() && (
@@ -683,8 +686,8 @@ function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
         {flipAvailable && g.flippable && (
           <Switch
             checked={gateReadsOn(g, written)}
-            onChange={(next) => setFlipRequest({ name: g.name, value: next ? "true" : "false" })}
-            aria-label={`${gateReadsOn(g, written) ? "Turn off" : "Turn on"} ${switchLabel(g.name)}`}
+            onChange={(next) => setFlipRequest({ name: g.name, label: g.label, value: next ? "true" : "false" })}
+            aria-label={`${gateReadsOn(g, written) ? "Turn off" : "Turn on"} ${switchLabel(g)}`}
           />
         )}
       </div>

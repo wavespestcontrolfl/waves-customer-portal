@@ -83,7 +83,7 @@ describe('loadCloseoutDosageHints', () => {
     });
   });
 
-  test('falls back to estimate mosquito area (estimated=true) and ignores archived estimates', async () => {
+  test('with no reviewed mosquito area, sizes the spray at 20% of the lot (estimated=true), never the whole yard, and ignores archived estimates', async () => {
     const db = fakeDb({
       customers: [{ id: 'c1', address_line1: '100 Oak St', city: 'Sarasota', zip: '34231', property_type: 'single_family' }],
       customer_properties: [{ id: 'p1', customer_id: 'c1', active: true, address_line1: '100 Oak St', city: 'Sarasota', zip: '34231' }],
@@ -98,7 +98,7 @@ describe('loadCloseoutDosageHints', () => {
       { id: 's1', customer_id: 'c1', property_id: 'p1' },
       { catalog: CATALOG, deps: { getCachedLookup: async () => ({ enriched_snapshot: { homeSqFt: 2400, propertyType: 'commercial' } }) } },
     );
-    expect(out.mosquitoAreaSqft).toBe(7000);
+    expect(out.mosquitoAreaSqft).toBe(2000);
     expect(out.mosquitoAreaEstimated).toBe(true);
     expect(out.homeSqft).toBe(2400);
     expect(out.homeSqftSource).toBe('lookup');
@@ -213,7 +213,7 @@ describe('loadCloseoutDosageHints', () => {
       expect(await floors({ homeSqFt: 3000 })).toBeNull();
       expect(await floors({ homeSqFt: 3000, stories: 6, unitCount: 12 })).toBeNull();
       expect(storedOut.homeSqftSource).toBe('lookup');
-      expect(storedOut.mosquitoAreaSqft).toBe(9000);
+      expect(storedOut.mosquitoAreaSqft).toBe(2240);
 
       // Multi-unit / HOA aggregate cached lookup MUST NOT return aggregate building sq ft unless tech-verified.
       const multiUnitOut = await loadCloseoutDosageHints(

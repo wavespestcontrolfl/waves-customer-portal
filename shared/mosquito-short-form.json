@@ -1,9 +1,28 @@
 {
   "serviceKeys": ["mosquito_monthly", "mosquito_seasonal", "mosquito_one_time"],
-  "sqftPerGallon": 1500,
-  "products": [
-    { "name": "Suspend Polyzone", "where": "Barrier spray", "flOzPerGallon": 1.1 },
-    { "name": "Tekko Pro IGR", "where": "Barrier spray", "flOzPerGallon": 1 },
-    { "name": "Summit Mosquito Dunk Tablets", "where": "Water you can’t dump" }
-  ]
+  "mixes": {
+    "start": {
+      "sqftPerGallon": 1500,
+      "products": [
+        { "name": "Suspend Polyzone", "where": "Barrier spray", "flOzPerGallon": 1.1 },
+        { "name": "Tekko Pro IGR", "where": "Barrier spray", "flOzPerGallon": 1 },
+        { "name": "Summit Mosquito Dunk Tablets", "where": "Water you can’t dump" }
+      ]
+    },
+    "bifenthrin": {
+      "sqftPerGallon": 1000,
+      "products": [
+        { "name": "LESCO Crosscheck Plus", "where": "Barrier spray", "flOzPerGallon": 1 },
+        { "name": "Summit Mosquito Dunk Tablets", "where": "Water you can’t dump" }
+      ]
+    },
+    "polyzone": {
+      "sqftPerGallon": 1000,
+      "products": [
+        { "name": "Suspend Polyzone", "where": "Barrier spray", "flOzPerGallon": 0.75 },
+        { "name": "Summit Mosquito Dunk Tablets", "where": "Water you can’t dump" }
+      ]
+    },
+    "none": { "products": [{ "name": "Summit Mosquito Dunk Tablets", "where": "Water you can’t dump" }] }
+  }
 }
