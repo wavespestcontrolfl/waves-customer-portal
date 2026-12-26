@@ -26340,6 +26340,9 @@ router.get('/card-request-availability', async (req, res, next) => {
     const payload = { enabled };
     if (gates.inPersonCardLive()) payload.inPerson = enabled;
     if (gates.onsiteContactAutoTextsLive()) payload.onsiteContactAutoTextsEnabled = true;
+    // The bait station visits New Appointment books beside a pest visit, for one sheet to finish.
+    const stations = [gates.finishPestAndTermiteLive() && 'termite', gates.finishPestAndBaitLive() && 'rodent'].filter(Boolean);
+    if (stations.length) payload.stationsWithPest = stations;
     res.json(payload);
   } catch (err) { next(err); }
 });

@@ -2017,7 +2017,39 @@ function slotCustomerContext(selectedCustomer, selectedBookingProperty) {
 }
 
 // One submit group's identity: its cadence plus that cadence's own settings.
+// A station service booked with a pest service is its own appointment at the same time: the pest visit's Complete
+// service sheet finishes both (lib/finish-with-pest.js), each with its own record and bill.
+const STATION_KEYS = { termite: /^termite_(active_)?bait/, rodent: /^rodent_bait/ };
+const lineKeyOf = (line) => String(line?.service_key ?? line?.serviceKey ?? '');
+const stationOf = (line, live) => live.find((kind) => STATION_KEYS[kind].test(lineKeyOf(line)));
+// The pest visits that open the sheet: a plan, a one-time treatment or a first visit.
+const isPestVisit = (line) => /^(pest_(general|control|recurring|onetime|initial)|one_time_pest_control$)/.test(lineKeyOf(line));
+
+/** One station group each for termite and rodent, or none when no pest visit of this booking would finish them. */
+export function splitStationLines(rows, live, groupLines) {
+  const others = rows.filter((line) => !stationOf(line, live));
+  const groups = groupLines(others);
+  if (others.length === rows.length || !groups.some((group) => isPestVisit(group.lines[0]))) return groupLines(rows);
+  const stations = live.map((station) => [station, rows.filter((line) => stationOf(line, live) === station)]);
+  return [...groups, ...stations.filter(([, lines]) => lines.length).map(([station, lines]) => ({ ...groupLines(lines)[0], station }))];
+}
+
+/** Auto picks a technician free at that time, and the pest visit just took one: its stations go to the same person. */
+export function stationTechnician(group, groups, savedOf) {
+  const pest = group.station && groups.find((one) => !one.station && isPestVisit(one.lines[0]));
+  const auto = pest && savedOf(pest)?.autoAssign;
+  if (!auto) return {};
+  return auto.technicianId ? { assignmentMode: 'choose', technicianId: auto.technicianId } : { assignmentMode: 'unassigned' };
+}
+
+// The visits after the first, one line each: appointments on the same dates share one.
+function nextVisitLines(preview, labelOf) {
+  const rows = preview.map(({ group, dates }) => [labelOf(group), dates.map((d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })).join(', ')]);
+  return rows.every(([, dates]) => dates === rows[0][1]) ? [`Next: ${rows[0][1]}`] : rows.map(([label, dates]) => `${label}: ${dates}`);
+}
+
 function groupKey(group) {
+  if (group.station) return `station:${group.station}`;
   if (group.cadence === 'custom') return `custom:${group.intervalDays}`;
   if (group.cadence === 'monthly_nth_weekday') return `nth:${group.nth}:${group.weekday}`;
   // Seasonal groups are split ONE PER LINE, so the cadence alone would
@@ -2728,6 +2760,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // read keeps today's checkbox.
   const [inPersonAvailable, setInPersonAvailable] = useState(false); const [onsiteAutoTextsEnabled, setOnsiteAutoTextsEnabled] = useState(false);
   const [cardHere, setCardHere] = useState(false);
+  // The bait station visits a pest visit's sheet also finishes (GATE_FINISH_PEST_AND_TERMITE / _BAIT).
+  const [stationsWithPest, setStationsWithPest] = useState([]);
   // Set after a "here, now" booking saves: the Booked sheet replaces the form.
   const [bookedSheet, setBookedSheet] = useState(null);
   useEffect(() => {
@@ -2737,6 +2771,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         if (cancelled) return;
         setCardLinkAvailable(!!r?.enabled);
         setInPersonAvailable(!!r?.enabled && r?.inPerson === true); setOnsiteAutoTextsEnabled(r?.onsiteContactAutoTextsEnabled === true);
+        setStationsWithPest(r?.stationsWithPest || []);
       })
       .catch(() => {});
     return () => { cancelled = true; };
@@ -3770,6 +3805,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // configurations (e.g. "3rd Wed" vs "1st Mon") become separate parent
   // appointments instead of collapsing into one group.
   const groupLabel = (group) => {
+    if (appointmentSubmitGroups.some((g) => g.station)) return group.lines[0].name;
     if (group.cadence === 'custom') return `Every ${group.intervalDays} days`;
     if (group.cadence === 'monthly_nth_weekday') {
       const nthOpt = NTH_OPTIONS.find((o) => o.value === parseInt(group.nth));
@@ -3820,6 +3856,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     };
   }
   function groupServicesForAppointmentSubmit(rows) {
+    // A quote's booking is priced and prepaid as one appointment.
+    return linkedEstimate ? groupLinesByCadence(rows) : splitStationLines(rows, stationsWithPest, groupLinesByCadence);
+  }
+  function groupLinesByCadence(rows) {
     const buildGroup = (subset) => {
       const sorted = [...subset].sort((a, b) => {
         const rank = cadenceRankDays(a) - cadenceRankDays(b);
@@ -4575,7 +4615,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       return { group, dates };
     });
     // Deliberately keyed on the scheduling inputs only.
-  }, [services, apptDate, recurringCount, skipWeekends, weekendShift]);
+  }, [services, apptDate, recurringCount, skipWeekends, weekendShift, linkedEstimate, stationsWithPest]);
 
   // The booking shape the annual-prepay preview prices, plus the reasons the
   // CLIENT already knows make it unsellable (no server round-trip needed).
@@ -4655,7 +4695,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // committedGroupPricesRef check, and nothing else in this list changes
     // on a bare commit, so this memo would otherwise keep the pre-commit
     // (possibly now-stale) price until an unrelated edit forced a recompute.
-  }, [services, selectedCustomer, mosquitoQuote, wdoQuote, wdoQuoteKey, apptDate, windowStart, skipWeekends, recurringCount, appointmentDiscount, appointmentDiscountGroup, appointmentDiscountCompound, percentExcludedKeys, stackingEnabled, serverPreview, previewRequestKey, committedGroupKeysVersion]);
+  }, [services, selectedCustomer, mosquitoQuote, wdoQuote, wdoQuoteKey, apptDate, windowStart, skipWeekends, recurringCount, appointmentDiscount, appointmentDiscountGroup, appointmentDiscountCompound, percentExcludedKeys, stackingEnabled, serverPreview, previewRequestKey, committedGroupKeysVersion, linkedEstimate, stationsWithPest]);
   const manualPrepayQuery = manualPrepayPlan.query;
 
   // Preview fetch. Runs whenever the control is on screen — NOT only once
@@ -5172,7 +5212,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             break;
           }
           bookingPostAttempted = true;
-          const r = await adminFetch('/admin/schedule', { method: 'POST', body: JSON.stringify(body) });
+          const r = await adminFetch('/admin/schedule', { method: 'POST', body: JSON.stringify({ ...body, ...stationTechnician(group, groups, (one) => createdGroupKeysRef.current.get(groupKey(one))) }) });
           // Codex pre-push audit P1 (round 5, blocked push 9): freeze THIS
           // group's displayed total to whatever groupStackedPerVisitTotal
           // just produced (the same number that shaped this POST) before
@@ -5957,7 +5997,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     setWeekendShift(value === 'back' ? 'back' : 'forward');
   };
   const serviceLineColumns = isMobile
-    ? 'minmax(0, 1fr) 112px'
+    ? 'minmax(0, 1fr) minmax(0, 1fr)'
     : 'minmax(0, 1fr) 112px 132px 36px';
   const serviceLineGrid = (isDiscount = false) => ({
     display: 'grid',
@@ -5973,8 +6013,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     <div style={{
       fontSize: 14,
       color: D.muted,
-      textTransform: 'uppercase',
-      letterSpacing: 0.6,
       marginBottom: 5,
       textAlign: align,
       fontWeight: 500,
@@ -6495,7 +6533,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         <div style={sectionStyle}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 10, flexWrap: 'wrap' }}>
             <div style={{ fontSize: 16, fontWeight: 600, color: D.text }}>
-              Services {services.length > 1 ? <span style={{ fontWeight: 400, color: D.muted, fontSize: 14 }}>({services.length})</span> : null}
+              Services
             </div>
             {services.length > 0 && subtotal > 0 && (
               <div style={{ fontSize: 14, fontWeight: 500, color: D.text, textAlign: 'right' }}>
@@ -6514,7 +6552,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             )}
           </div>
 
-          {(selectedCustomer || scheduleEstimatesLoading || scheduleEstimates.length > 0) && (
+          {(scheduleEstimatesLoading || scheduleEstimateError || scheduleEstimates.length > 0) && (
             <div style={{ marginBottom: 12, paddingBottom: 12, borderBottom: `1px solid ${D.border}` }}>
               <label style={labelStyle}>{ESTIMATE_SOURCE_LABEL}</label>
               {scheduleEstimatesLoading ? (
@@ -6741,11 +6779,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     </>
                   )}
                 </>
-              ) : (
-                <div style={{ fontSize: 14, color: D.muted, minHeight: 36, display: 'flex', alignItems: 'center' }}>
-                  No estimates found. Choose services manually below.
-                </div>
-              )}
+              ) : null}
             </div>
           )}
 
@@ -6758,10 +6792,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               borderBottom: `1px solid ${D.border}`,
               color: D.muted,
               fontSize: 14,
-              textTransform: 'uppercase',
-              letterSpacing: 0.6,
             }}>
-              <div>Item</div>
+              <div />
               <div>Rate</div>
               <div>Repeats</div>
               <div />
@@ -6770,21 +6802,9 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
           {services.map((svc, idx) => (
             <div key={`line-${idx}-${svc.lineId || svc.id || svc.name}`}>
-              <div style={serviceLineGrid(false)}>
-                <div style={{ minWidth: 0 }}>
-                  {isMobile && serviceFieldLabel(idx === 0 ? 'Primary service' : 'Additional service')}
-                  <div style={{
-                    ...inputStyle,
-                    minHeight: 44,
-                    display: 'flex',
-                    alignItems: 'center',
-                    overflow: 'hidden',
-                  }}>
-                    <span style={{ fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{svc.name}</span>
-                  </div>
-                  {!isMobile && idx === 0 && services.length > 1 && (
-                    <div style={{ fontSize: 14, color: D.muted, textTransform: 'uppercase', letterSpacing: 0.5, marginTop: 4 }}>Primary</div>
-                  )}
+              <div style={{ ...serviceLineGrid(false), ...(idx === 0 ? { borderTop: 'none' } : {}) }}>
+                <div style={{ minWidth: 0, ...(isMobile ? { gridColumn: '1 / -1', gridRow: 1, paddingRight: 44 } : {}) }}>
+                  <div style={{ minHeight: 44, display: 'flex', alignItems: 'center', color: D.text, fontSize: 16, fontWeight: 600, overflowWrap: 'anywhere' }}>{svc.name}</div>
                   {(svc.multiDay || Number(svc.duration) > 480) && (
                     <div style={{ fontSize: 14, color: 'var(--waves-tint-warn-ink)', marginTop: 4, fontWeight: 500 }}>
                       Estimated {Math.round(((svc.estimatedOnSiteMinutes || svc.duration) / 60) * 10) / 10} hrs — consider splitting across multiple days
@@ -6821,7 +6841,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                   )}
                 </div>
 
-                <div style={{ gridColumn: isMobile ? '1 / -1' : undefined }}>
+                <div>
                   {isMobile && serviceFieldLabel('Repeats')}
                   {newCallerBookMode ? (
                     <div style={{ ...inputStyle, color: D.muted }}>First visit only</div>
@@ -6853,10 +6873,9 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     padding: isMobile ? '8px 12px' : '6px 4px',
                     minHeight: 44,
                     minWidth: 44,
-                    gridColumn: isMobile ? '2' : undefined,
-                    gridRow: isMobile ? '3' : undefined,
+                    ...(isMobile ? { gridColumn: 2, gridRow: 1, justifySelf: 'end' } : {}),
                   }}
-                >x</button>
+                >×</button>
 
                 {idx === trappingLineIndex && trappingNotice && (
                   <div
@@ -6957,8 +6976,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                   const boosterKey = svc.lineId || `line_${idx}`;
                   const open = boosterOpenKey === boosterKey;
                   return (
-                    <div style={{ gridColumn: '1 / -1', position: 'relative' }}>
-                      {serviceFieldLabel('Booster months (optional)')}
+                    <div style={{ gridColumn: lineDiscountPresets.length > 0 && !svc.lineDiscount ? 1 : '1 / -1', position: 'relative' }}>
+                      {serviceFieldLabel('Booster months')}
                       <button
                         type="button"
                         onClick={() => setBoosterOpenKey(open ? null : boosterKey)}
@@ -7017,9 +7036,9 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                   );
                 })()}
 
-                {!svc.lineDiscount && (
+                {!svc.lineDiscount && lineDiscountPresets.length > 0 && (
                   <div
-                    style={{ gridColumn: '1 / -1', position: 'relative', padding: '0 0 2px' }}
+                    style={{ gridColumn: !newCallerBookMode && svc.cadence && svc.cadence !== 'one_time' ? '2 / -1' : '1 / -1', position: 'relative', padding: '0 0 2px' }}
                     // Close only when focus leaves the whole picker: the options are
                     // real buttons now, so Tab must be able to reach them.
                     onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setLineDiscountOpenIdx((current) => (current === idx ? null : current)); }}
@@ -7125,22 +7144,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               onClick={() => setAddingService(true)}
               disabled={partialCommitLocked}
               style={{
-                padding: isMobile ? '12px 14px' : '8px 12px',
-                background: 'transparent',
-                border: 'none',
-                color: D.text,
-                fontSize: isMobile ? 14 : 12,
-                fontWeight: 500,
-                cursor: 'pointer',
-                minHeight: 44,
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-                textTransform: 'uppercase',
-                letterSpacing: 0.4,
+                width: '100%', minHeight: 44, marginTop: 4, padding: '12px 14px', borderRadius: 10, cursor: 'pointer',
+                background: 'var(--waves-gold)', border: '1px solid var(--waves-gold)', color: 'var(--waves-gold-ink)', fontSize: 14, fontWeight: 600,
               }}
-            >+ Add service</button>
+            >+ Service</button>
           )}
 
           {/* Appointment-level discount — stacks on top of the line
@@ -7305,7 +7312,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
               number caps the series at that many visits. */}
           {!newCallerBookMode && services.some((s) => s.cadence && s.cadence !== 'one_time') && (
             <div style={{ borderTop: `1px solid ${D.border}`, marginTop: 12, paddingTop: 12 }}>
-              <label style={labelStyle}>Visits (leave blank for ongoing)</label>
+              <label style={labelStyle}>Visits</label>
               <input
                 type="number"
                 min={2}
@@ -7317,29 +7324,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                 style={inputStyle}
               />
               {recurringPreview.length > 0 && (
-                <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {recurringPreview.map(({ group, dates }) => (
-                    <div key={groupKey(group)} style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                      <span style={{ fontSize: 14, color: D.muted, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 500, minWidth: 96 }}>
-                        {groupLabel(group)}
-                      </span>
-                      {dates.map((d, i) => (
-                        <span
-                          key={`${groupKey(group)}-${i}`}
-                          style={{
-                            fontSize: 14, color: D.text, padding: '2px 8px',
-                            background: 'var(--surface-hover)', border: `1px solid ${D.border}`,
-                            borderRadius: 4, whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                        </span>
-                      ))}
-                      {!Number.isInteger(Number.parseInt(recurringCount, 10)) && (
-                        <span style={{ fontSize: 14, color: D.muted }}>… then auto-extends</span>
-                      )}
-                    </div>
-                  ))}
+                <div style={{ marginTop: 10, fontSize: 14, color: D.text }}>
+                  {nextVisitLines(recurringPreview, groupLabel).map((line) => <div key={line}>{line}</div>)}
                 </div>
               )}
             </div>
@@ -7555,11 +7541,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             </div>
           )}
           <div style={{ marginBottom: 10 }}>
-            <label htmlFor="new-appt-customer-notes" style={labelStyle}>Customer Notes</label>
+            <label htmlFor="new-appt-customer-notes" style={labelStyle}>Customer notes</label>
             <textarea id="new-appt-customer-notes" value={customerNotes} onChange={e => setCustomerNotes(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }} />
           </div>
           <div style={{ marginBottom: 12 }}>
-            <label htmlFor="new-appt-internal-notes" style={{ ...labelStyle, color: D.muted }}>Internal Notes (Admin only)</label>
+            <label htmlFor="new-appt-internal-notes" style={{ ...labelStyle, color: D.muted }}>Internal notes</label>
             <textarea id="new-appt-internal-notes" value={internalNotes} onChange={e => setInternalNotes(e.target.value)} rows={2} style={{ ...inputStyle, resize: 'vertical', minHeight: 60 }} />
           </div>
           <OnSiteContactFields hidden={newCallerBookMode} value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(selectedCustomer)} autoTextsEnabled={onsiteAutoTextsEnabled} mode="create" disabled={saving} idPrefix="new-appt-onsite" />
@@ -7568,7 +7554,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 14 }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', minHeight: 44 }}>
               <input type="checkbox" checked={sendSms} onChange={e => setSendSms(e.target.checked)} style={{ width: 18, height: 18, accentColor: D.teal }} />
-              <span style={{ fontSize: 14, color: D.text }}>Send confirmation SMS</span>
+              <span style={{ fontSize: 14, color: D.text }}>Text confirmation</span>
             </label>
             {cardLinkAvailable && (inPersonAvailable ? (
               <fieldset style={{ border: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>

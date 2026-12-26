@@ -195,7 +195,7 @@ describe("card choice in the booking window", () => {
     );
     fireEvent.change(screen.getByLabelText("Search services"), { target: { value: "Quarterly" } });
     fireEvent.click(await screen.findByRole("button", { name: /Quarterly Pest Control Service/ }));
-    fireEvent.click(screen.getByRole("button", { name: /Add service/ }));
+    fireEvent.click(screen.getByRole("button", { name: '+ Service' }));
     fireEvent.change(screen.getByLabelText("Search to add service"), { target: { value: "Mosquito" } });
     fireEvent.click(await screen.findByRole("button", { name: /Seasonal Mosquito Control Service/ }));
     fireEvent.click(await screen.findByRole("radio", { name: /Customer saves it here, now/ }));
