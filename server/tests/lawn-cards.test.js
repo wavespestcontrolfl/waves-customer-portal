@@ -92,7 +92,7 @@ describe('the pipeline', () => {
     answers({ write: [written({ action_ids: ['treat_weeds', 'free_resod', 'check_roots'], photo_id: 'photo-3', second_photo_id: 'photo-1' })] });
     const { cards } = await run({ sod: NEW_SOD });
     expect(cards.findings[0].action_ids).toEqual(['check_roots']);
-    expect(cards.findings[0].photos).toEqual([1, 0]);
+    expect(cards.findings[0].photos).toEqual([1]);
     expect(cards.tip_ids).toEqual(['sod_date', 'skip_weed_killer', 'sharp_blade']);
   });
 

@@ -13,6 +13,7 @@
 
 const { lawnProtocols, lawnV13AnyGrassTrack } = require('../lawn-program');
 const { sodHolds } = require('../lawn-sod-holds');
+const { FIXES, fixIdsFor } = require('./fixes');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const TRACKS = new Set(['st_augustine', 'bermuda', 'zoysia']);
@@ -95,7 +96,7 @@ const ACTIONS = Object.freeze({
   check_insects: { check: 'whether insects are feeding at the base of the grass' },
   check_blades: { check: 'the blades up close for disease and torn tips' },
   identify_weeds: { check: 'which weeds are there' },
-  identify_grass: { say: 'We look at it up close to see what it is. If it is another grass, we mark how far it has spread and tell you what can and cannot be done about it.' },
+  identify_grass: { say: 'We look at it up close to confirm what it is, and mark how far it has spread.' },
   treat_weeds: { say: 'We spot treat the weeds once we know what they are.' },
   treat_disease: { say: 'We treat for disease only if we find it.' },
   treat_insects: { say: 'We treat for insects only if we find them.' },
@@ -131,7 +132,7 @@ function holdsFor(sod, today, grass) {
 }
 
 /**
- * { actionIds, tipIds, requiredTipIds } this lawn may carry today (an ET
+ * { actionIds, fixIds, tipIds, requiredTipIds } this lawn may carry today (an ET
  * 'YYYY-MM-DD'). `ordinances` are the fertilizer rules on file for its address.
  */
 function allowedFor({ grass, staff = {}, sod, ordinances = [], today }) {
@@ -162,8 +163,10 @@ function allowedFor({ grass, staff = {}, sod, ordinances = [], today }) {
     watch_sprinklers: sprinklers,
     clear_leaves: true,
   };
+  const treats = grass === 'bahia' ? [] : Object.keys(offered).filter((id) => offered[id] && /^treat_|^feed$/.test(id));
   return {
     actionIds: Object.keys(offered).filter((id) => offered[id] && !held.has(id)),
+    fixIds: fixIdsFor({ grass, holds, has: (step) => inProgram(visits, step), treats, sprinklers, month: Number(today.slice(5, 7)) }).filter((id) => !held.has(FIXES[id].action)),
     tipIds: Object.keys(tips).filter((id) => tips[id]),
     requiredTipIds: holds?.active ? ['sod_date', ...(holds.weedKiller.held ? ['skip_weed_killer'] : [])] : [],
   };

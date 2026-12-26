@@ -13,6 +13,7 @@ const FINDINGS = [
   { id: 'f1', title: 'Tan patches in the sunny part', see: 'Tan patches show in the open middle.', could_be: 'New sod can brown in spots while it roots.', action_ids: ['check_roots', 'check_moisture', 'check_insects'], photos: [2, 0] },
   { id: 'f2', title: 'Small dark spots on one blade', see: 'One yellowing blade has small dark spots.', could_be: 'It could be a leaf fungus.', action_ids: ['check_blades', 'treat_disease'], photos: [1] },
 ];
+const NAMED = { id: 'f3', title: 'Tan patches by the walk', see: 'Tan patches show by the walk.', could_be: 'It could be large patch fungus or chinch bugs.', action_ids: ['check_insects', 'treat_disease'], photos: [0] };
 const ALLOWED = ['check_roots', 'check_moisture', 'check_insects', 'check_blades', 'treat_weeds', 'treat_disease', 'feed'];
 const row = ({ cards = {}, sod = SOD, edits = null } = {}) => ({
   id: 'diag-1',
@@ -24,7 +25,7 @@ const row = ({ cards = {}, sod = SOD, edits = null } = {}) => ({
   report_contract: {
     customer_summary: 'Your sod is mostly green.',
     ...(sod ? { new_sod: sod } : {}),
-    cards: { version: 1, assessed_on: '2026-12-24', grass: 'st_augustine', headline: 'your new sod is mostly green', intro: 'A few tan spots are worth a closer look.', findings: FINDINGS, allowed_action_ids: ALLOWED, allowed_tip_ids: ['sod_date', 'skip_weed_killer', 'sharp_blade'], tip_ids: ['sod_date', 'skip_weed_killer', 'made_up'], ...cards },
+    cards: { version: 1, assessed_on: '2026-12-24', grass: 'st_augustine', headline: 'your new sod is mostly green', intro: 'A few tan spots are worth a closer look.', findings: FINDINGS, allowed_action_ids: ALLOWED, allowed_fix_ids: ['large_patch', 'chinch_bugs', 'not_rooted', 'bermuda', 'weeds', 'dry_check'], allowed_tip_ids: ['sod_date', 'skip_weed_killer', 'sharp_blade'], tip_ids: ['sod_date', 'skip_weed_killer', 'made_up'], ...cards },
   },
 });
 const pageOf = (input) => buildPublicLawnReport(row(input)).cards;
@@ -36,18 +37,46 @@ test('first-visit lines are the code’s own words, and an unknown id prints not
   expect(visitLine(['free_resod', 'toString'])).toBeNull();
 });
 
-test('the sod timeline follows the program holds', () => {
-  const { sod, tips } = pageOf();
-  expect(sod.based_on).toBe('Based on sod laid about November 11. These dates move if that one is off.');
-  expect(sod.steps.map(({ when, what }) => [when, what])).toEqual([
-    ['Now', 'First visit'], ['Once it has rooted', 'Weed control can start'], ['October 2027', 'Weed prevention can start'],
-  ]);
+test('the steps follow the sod holds and the fixes on the page', () => {
+  const { plan, tips } = pageOf();
+  expect(plan.based_on).toBe('Based on sod laid about November 11. The steps move if that date is off.');
+  expect(plan.steps.map(({ when }) => when)).toEqual(['First visit', 'Once the sod has rooted', 'October 2027']);
   expect(tips).toEqual(['Tell us the day the sod went down, if November 11 is not right.', 'Skip store-bought weed killer and weed-and-feed for now.']);
-  const fresh = pageOf({ sod: { ...SOD, laid_on: '2026-12-14' } }).sod;
-  expect(fresh.steps[0].note).toContain('No fertilizer on the new sod before January 13, 2027.');
-  expect(fresh.steps[1].note).toContain('No sooner than January 13, 2027.');
-  expect(pageOf({ sod: { ...SOD, rooted_on: '2026-12-20' } }).sod.steps[1].when).toBe('Now');
-  expect(pageOf({ sod: null }).sod).toBeNull();
+  const fresh = pageOf({ sod: { ...SOD, laid_on: '2026-12-14' } }).plan;
+  expect(fresh.steps[0].what).toContain('No fertilizer on the new sod before January 13, 2027.');
+  expect(fresh.steps[1].what).toContain('No sooner than January 13, 2027.');
+  expect(pageOf({ sod: { ...SOD, rooted_on: '2026-12-20' } }).plan.steps.map(({ when }) => when)).toEqual(['First visit', 'October 2027']);
+  expect(pageOf({ sod: null }).plan).toBeNull();
+  const treated = pageOf({ sod: null, cards: { findings: [NAMED] } }).plan;
+  expect(treated).toEqual({ based_on: null, steps: [
+    { when: 'First visit', what: 'Find the cause, and start treatment if it needs one.' },
+    { when: 'Next visit', what: 'Second fungus treatment if you need one.' },
+  ] });
+});
+
+test('a named cause prints its fix, and the visit line then only checks', () => {
+  const [finding] = pageOf({ sod: null, cards: { findings: [NAMED] } }).findings;
+  expect(finding.fixes.map(({ when }) => when)).toEqual(['If it is a fungus called large patch', 'If it is chinch bugs']);
+  expect(finding.visit).toBe('We check whether insects are feeding at the base of the grass.');
+  expect(finding.first).toBe('Some causes of this can spread, so it comes first.');
+  // A treatment no fix explains keeps its own line.
+  const mower = pageOf({ sod: null, cards: { findings: [{ ...FINDINGS[1], could_be: 'It could be a leaf fungus or a dull mower blade.' }], allowed_fix_ids: ['mowing'] } }).findings[0];
+  expect(mower.fixes.map(({ when }) => when)).toEqual(['If it is the mowing']);
+  expect(mower.visit).toContain('We treat for disease only if we find it.');
+  // Not offered to this lawn, or stored before fixes: nothing is promised.
+  expect(pageOf({ cards: { findings: [NAMED], allowed_fix_ids: ['chinch_bugs'] } }).findings[0].fixes).toHaveLength(1);
+  expect(pageOf({ cards: { findings: [NAMED], allowed_fix_ids: undefined } }).findings[0].fixes).toEqual([]);
+  // Sod still too new for the product: the sod hold wins over a stored id.
+  expect(pageOf({ sod: { ...SOD, laid_on: '2026-12-14' }, cards: { findings: [NAMED] } }).findings[0].fixes.map(({ when }) => when)).toEqual(['If it is a fungus called large patch']);
+});
+
+test('the first finding and the next one we can treat get full cards, the rest are short', () => {
+  const plain = (title) => ({ ...FINDINGS[1], title, could_be: 'It could be a dull mower blade.' });
+  const cards = (...findings) => pageOf({ sod: null, cards: { findings } }).findings.map(({ short }) => short);
+  expect(cards(plain('Torn tips'), plain('Pale blades'), NAMED)).toEqual([false, true, false]);
+  expect(cards(plain('Torn tips'), plain('Pale blades'), plain('Thin edge'))).toEqual([false, false, true]);
+  const [, second] = pageOf({ sod: null, cards: { findings: [NAMED, { ...NAMED, title: 'Tan strip' }] } }).findings;
+  expect(second.fixes.map(({ text }) => text)).toEqual(['Same as above.', 'Same as above.']);
 });
 
 test('the page checks stored lines again: a finding that fails is left off', () => {
@@ -67,10 +96,10 @@ test('a grass our program does not treat gets no weed date, and only what this l
   const findings = [{ ...FINDINGS[1], action_ids: ['check_blades', 'treat_weeds', 'treat_disease', 'feed'] }];
   const page = pageOf({ cards: { grass: 'bahia', findings, allowed_action_ids: ['check_blades', 'check_roots'] } });
   expect(pageOf({ cards: { findings, allowed_action_ids: undefined } }).findings[0].visit).toBeNull();
-  expect(page.sod).toBeNull();
+  expect(page.plan).toBeNull();
   expect(page.findings[0].visit).toBe('We check the blades up close for disease and torn tips.');
-  expect(pageOf({ cards: { grass: null } }).sod).toBeNull();
-  expect(pageOf({ cards: { grass: null }, sod: { ...SOD, laid_on: '2026-12-14' } }).sod.steps).toHaveLength(1);
+  expect(pageOf({ cards: { grass: null } }).plan).toBeNull();
+  expect(pageOf({ cards: { grass: null }, sod: { ...SOD, laid_on: '2026-12-14' } }).plan.steps).toHaveLength(1);
 });
 
 test('stored cards of the wrong shape never read as a healthy lawn or break the page', () => {
@@ -81,7 +110,7 @@ test('stored cards of the wrong shape never read as a healthy lawn or break the 
 
 test('a tip this lawn was not offered is not printed, and a broken sod record drops the sod parts only', () => {
   expect(pageOf({ cards: { tip_ids: ['mow_high', 'sharp_blade'] } }).tips).toEqual(['Ask whoever mows to keep the blade sharp.']);
-  expect(pageOf({ sod: {} })).toMatchObject({ sod: null, tips: ['Skip store-bought weed killer and weed-and-feed for now.'], findings: [{ id: 'card-1', title: FINDINGS[1].title }] });
+  expect(pageOf({ sod: {} })).toMatchObject({ plan: null, tips: ['Skip store-bought weed killer and weed-and-feed for now.'], findings: [{ id: 'card-1', title: FINDINGS[1].title }] });
 });
 
 test('only an assessment our staff created prints cards', () => {
@@ -132,6 +161,11 @@ test('an estimate’s frozen cards are checked again by today’s rules', () => 
   expect(recheckCards(report, row().report_contract)).toEqual(report);
   const stale = { ...report, cards: { ...report.cards, intro: 'We will treat it.', findings: [{ ...report.cards.findings[0], see: 'We guarantee it.' }, report.cards.findings[1]] } };
   expect(recheckCards(stale, row().report_contract).cards).toMatchObject({ intro: null, findings: [report.cards.findings[1]] });
+  // Frozen before the steps: its new-sod dates still print.
+  const { plan, ...before } = report.cards;
+  const sod = { based_on: 'Based on sod laid about November 11.', steps: [{ when: 'After May', what: 'Weed prevention can start', note: 'New sod needs one full summer before we use it.' }] };
+  expect(recheckCards({ ...report, cards: { ...before, sod } }, row().report_contract).cards.plan)
+    .toEqual({ based_on: sod.based_on, steps: [{ when: 'After May', what: 'Weed prevention can start. New sod needs one full summer before we use it.' }] });
 });
 
 describe('staff edits', () => {
