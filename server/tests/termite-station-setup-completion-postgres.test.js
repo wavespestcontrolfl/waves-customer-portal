@@ -618,6 +618,26 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
     await mockPg('scheduled_service_addons').where({ scheduled_service_id: f.setupVisitId }).del();
   });
 
+  test('one booking cannot carry the setup twice', async () => {
+    const { assertSetupNotTaken } = require('../services/termite-station-setup');
+    const f = await make();
+    const estimate = await mockPg('estimates').where({ id: f.estimateId }).first();
+    const book = (primaryServiceKey, addonLines) => mockPg.transaction((trx) => assertSetupNotTaken(trx, estimate, { primaryServiceKey, addonLines }, { isRecurring: false }));
+    const quoted = { serviceKey: 'termite_bait', recurringPattern: 'one_time', price: SETUP };
+    await book('pest_control', [quoted, { serviceKey: 'termite_installation_setup', price: 0 }]);
+    await expect(book('pest_control', [quoted, { serviceKey: 'termite_installation_setup', price: SETUP }])).rejects.toMatchObject({ status: 409, message: expect.stringMatching(/more than once/) });
+    await expect(book('termite_installation_setup', [quoted])).rejects.toThrow(/more than once/);
+  });
+
+  test('a setup bill on no visit, stamped with the estimate by the office: the install does not bill it again', async () => {
+    const f = await make();
+    const make2 = (notes) => require('../services/invoice').create({ customerId: f.customerId, title: 'Setup', notes, lineItems: setupInvoiceLine(SETUP) });
+    const bill = await make2('Setup collected at signing');
+    expect(await setupOwedAtVisit(mockPg, await visitRow(f.rootId))).toMatchObject({ amount: SETUP });
+    await mockPg('invoices').where({ id: bill.id }).update({ notes: `Setup for accepted estimate #${f.estimateId}.` });
+    expect(await setupOwedAtVisit(mockPg, await visitRow(f.rootId))).toBeNull();
+  });
+
   test('a closeout that died after its bill, linked only through the service record, is settled on that bill', async () => {
     const f = await make();
     const record = randomUUID();
@@ -643,7 +663,7 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
     const { assertEditAddsNoTakenSetup } = require('../services/termite-station-setup');
     const f = await make();
     const lines = [{ serviceKey: 'termite_installation_setup', recurringPattern: null, price: SETUP }];
-    const edit = () => mockPg.transaction((trx) => assertEditAddsNoTakenSetup(trx, f.childId, { updates: {}, lines }));
+    const edit = (posted = lines) => mockPg.transaction((trx) => assertEditAddsNoTakenSetup(trx, f.childId, { updates: {}, lines: posted }));
     const setup = await mockPg('services').where({ service_key: 'termite_installation_setup' }).first('id', 'name');
     const swap = (posted = null) => mockPg.transaction((trx) => assertEditAddsNoTakenSetup(trx, f.childId, { updates: { service_id: setup.id, service_type: setup.name }, lines: posted }));
     await edit();
@@ -655,6 +675,7 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
     await edit();
     // Moved from a line to the visit's own service: still one setup.
     await swap([]);
+    await expect(edit([lines[0], { serviceKey: 'termite_bait', recurringPattern: 'one_time', price: SETUP }])).rejects.toThrow(/more than once/);
     await expect(swap()).rejects.toMatchObject({ status: 409 });
   });
 

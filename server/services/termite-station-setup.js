@@ -75,9 +75,9 @@ function withSetupPreview(bundle, estimateData) {
 const isTermiteRow = (row) => recurringServiceKey({ service: row?.service, name: row?.name }) === TERMITE_KEY;
 
 // The setup an acceptance invoice must bill: its first application covers the termite first year, and the office neither
-// booked nor billed the setup before the customer accepted. One held slot bills only its own program, so a pest slot leaves
-// the setup to the termite visit. The caller holds the estimate row, so a staff booking waits.
-async function setupForAcceptInvoice(trx, { estimate, rowAmounts, recurringServices, heldVisit = null, treatAsOneTime = false }) {
+// booked nor billed the setup before the customer accepted. `firstVisits` are the visits this acceptance takes over. One held
+// slot bills only its own program, so a pest slot leaves the setup to the termite visit. The caller holds the estimate row, so a staff booking waits.
+async function setupForAcceptInvoice(trx, { estimate, rowAmounts, recurringServices, heldVisit = null, treatAsOneTime = false, firstVisits = [] }) {
   if (treatAsOneTime) return 0;
   const billed = list(rowAmounts).filter((row) => Number(row?.amount) > 0);
   const services = list(recurringServices);
@@ -85,7 +85,7 @@ async function setupForAcceptInvoice(trx, { estimate, rowAmounts, recurringServi
     ? heldVisit.serviceKey === TERMITE_KEY
     : (billed.length ? billed.some(isTermiteRow) : services.length === 1 && isTermiteRow(services[0]));
   const amount = covered ? besideNoRodentSetup(frozenTermiteStationSetup(estimate.estimate_data), estimate.estimate_data) : 0;
-  return amount > 0 && !(await setupAlreadyTaken(trx, estimate)) ? amount : 0;
+  return amount > 0 && !(await setupAlreadyTaken(trx, estimate, { firstVisitIds: list(firstVisits).map((row) => row?.id) })) ? amount : 0;
 }
 
 const setupInvoiceLine = (amount) => (amount > 0 ? [{ description: TERMITE_SETUP_LINE, quantity: 1, unit_price: amount }] : []);
@@ -173,15 +173,16 @@ async function setupVisits(conn, { estimateId, customerId, rootId = null }) {
     .orderBy('s.scheduled_date').select('s.id', 's.status', 's.service_type', 's.service_id', 's.is_recurring', 's.is_callback', 's.recurring_parent_id',
       's.estimated_price', 'r.structured_notes');
   for (const row of rows) row.key = await authoritativeServiceKey(conn, row);
-  return { rootIds, liveRootIds: live, all: rows, termite: rows.filter((row) => row.key === TERMITE_KEY) };
+  return { estimateId, customerId, rootIds, liveRootIds: live, all: rows, termite: rows.filter((row) => row.key === TERMITE_KEY) };
 }
 
 // The office booked the Station Setup line itself: a one-time termite add-on, or its own one-time termite visit.
-async function setupBookedAsLine(conn, visits, visitId) {
+// `ownIds` are termite visits known to be the first year itself: only their extra lines can be the setup.
+async function setupBookedAsLine(conn, visits, ownIds = []) {
+  const own = (row) => ownIds.some((id) => String(id) === String(row.id));
   // An extra visit added under the yearly series is a booster, not the setup. A booking on a visit that ended without the work (cancelled, skipped, declined, unfinished) bills nothing.
-  const counted = visits.all.filter((row) => String(row.id) === String(visitId)
-    || (row.status === 'completed' ? performed(row) : !['skipped', 'no_show', ...CANCELLED].includes(row.status)));
-  if (counted.some((row) => String(row.id) !== String(visitId) && Number(row.estimated_price) > 0 && isSetupVisit(row))) return true;
+  const counted = visits.all.filter((row) => own(row) || (row.status === 'completed' ? performed(row) : !['skipped', 'no_show', ...CANCELLED].includes(row.status)));
+  if (counted.some((row) => !(own(row) && row.key === TERMITE_KEY) && Number(row.estimated_price) > 0 && isSetupVisit(row))) return true;
   return (await setupAddOns(conn, counted.map((row) => row.id))).length > 0;
 }
 
@@ -199,7 +200,8 @@ async function setupAddOns(conn, visitIds) {
 }
 
 // The live invoices of those visits that carry a setup line, with its cents, also when their claim record was never written.
-// A setup the office booked goes on the bill under the name it was booked with, on a visit of any service.
+// A setup the office booked goes on the bill under the name it was booked with, on a visit of any service. An invoice on no
+// visit counts when its note names the estimate, as the office's own invoice form writes it.
 async function setupInvoices(conn, visits, exceptInvoiceId = null) {
   const ids = visits.all.map((row) => row.id);
   const booked = [...(await setupAddOns(conn, ids)).map((row) => [row.scheduled_service_id, row.service_name]),
@@ -208,7 +210,8 @@ async function setupInvoices(conn, visits, exceptInvoiceId = null) {
   const isSetupLine = (description, visitId) => SETUP_LINE_RE.test(description) || booked.includes(`${visitId} ${lower(description).trim()}`)
     || (termite.includes(visitId) && PLAIN_SETUP_LINE_RE.test(description));
   const invoices = await conn('invoices as i').leftJoin('service_records as r', 'r.id', 'i.service_record_id')
-    .where((q) => q.whereIn('i.scheduled_service_id', ids).orWhereIn('r.scheduled_service_id', ids))
+    .where((q) => q.whereIn('i.scheduled_service_id', ids).orWhereIn('r.scheduled_service_id', ids)
+      .orWhere((note) => note.where('i.customer_id', visits.customerId).where('i.notes', 'ilike', `%accepted estimate #${visits.estimateId}%`)))
     .whereNotIn('i.status', [...UNCOLLECTED]).select('i.id', 'i.line_items', conn.raw('COALESCE(i.scheduled_service_id, r.scheduled_service_id) as visit_id'));
   return invoices.filter((invoice) => String(invoice.id) !== String(exceptInvoiceId)).map((invoice) => ({
     id: invoice.id, lines: list(parseJson(invoice.line_items, [])).filter((line) => isSetupLine(line?.description || '', invoice.visit_id)),
@@ -227,7 +230,7 @@ async function setupCentsInvoiced(conn, visits, exceptInvoiceId = null) {
 // is the office's to settle), a booked line bills it, or the office holds it. A booster or a callback is not the install.
 async function setupSettledOnSeries(conn, visits, visitId) {
   if (visits.termite.some((row) => String(row.id) !== String(visitId) && row.is_recurring && !row.is_callback && performed(row))) return true;
-  if (await setupBookedAsLine(conn, visits, visitId)) return true;
+  if (await setupBookedAsLine(conn, visits, [visitId])) return true;
   const { officeParkedSetupFeeSeries } = require('./setup-fee-obligation');
   return Boolean(await officeParkedSetupFeeSeries(conn, visits.termite.map((row) => row.id)));
 }
@@ -308,8 +311,11 @@ async function officeHandoffEvidence(conn, { termite, estimate_id: estimateId, e
 // series reads the claim the first one wrote. With the gate off it only takes back what was queued.
 async function queueSetupForVisit(database, visit) {
   const live = require('../config/feature-gates').termiteSetupWithFirstYearLive();
-  if (!(await rootWithQueuedSetup(database, visit)) && !(live && await setupOwedAtVisit(database, visit))) return null;
+  const found = await rootWithQueuedSetup(database, visit) || (live && await setupOwedAtVisit(database, visit));
+  if (!found) return null;
   return database.transaction(async (trx) => {
+    // The lock an office invoice for this estimate takes (invoice.js acquireInvoiceCreateLocks), before any row lock as there.
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`unminted_setup_fee_manual_billing:${visit.source_estimate_id || found.estimateId || found.source_estimate_id}`]);
     await trx('scheduled_services').where({ id: visit.recurring_parent_id || visit.id }).forUpdate().first('id');
     await withdrawQueuedSetup(trx, visit);
     const owed = live ? await setupOwedAtVisit(trx, visit) : null;
@@ -340,16 +346,16 @@ async function setupForCombinedInvoice(trx, members) {
 
 // The quote page's pricing beside what is already booked: a first visit of another service leaves the setup to termite's,
 // and before acceptance a setup the office booked or billed is not billed again.
-async function pricingBesideAppointment(conn, estimate, bundle, serviceKey) {
+async function pricingBesideAppointment(conn, estimate, bundle, { serviceKey, visitId }) {
   if (!bundle) return bundle;
   const { termiteStationSetupFee: setup, ...rest } = bundle;
-  const billed = setup && (!serviceKey || serviceKey === TERMITE_KEY) && (estimate.status === 'accepted' || !(await setupAlreadyTaken(conn, estimate)));
+  const billed = setup && (!serviceKey || serviceKey === TERMITE_KEY) && (estimate.status === 'accepted' || !(await setupAlreadyTaken(conn, estimate, { firstVisitIds: [visitId] })));
   return { ...rest, ...(serviceKey ? { bookedFirstService: serviceKey } : {}), ...(billed ? { termiteStationSetupFee: setup } : {}) };
 }
 
 // Whether the estimate's setup is already on a bill or an appointment, or with the office, whatever the gate says now. A
 // restored invoice asks about everything but itself and the series its own claim is on, whose records its caller settles.
-async function setupAlreadyTaken(conn, estimate, { exceptInvoiceId = null, exceptRootId = null } = {}) {
+async function setupAlreadyTaken(conn, estimate, { exceptInvoiceId = null, exceptRootId = null, firstVisitIds = [] } = {}) {
   const amount = disclosedSetup(estimate?.estimate_data);
   if (!(amount > 0) || !estimate.customer_id) return false;
   const estimateId = estimate.id;
@@ -360,23 +366,26 @@ async function setupAlreadyTaken(conn, estimate, { exceptInvoiceId = null, excep
   for (const id of others(visits.liveRootIds)) if (await rootWithQueuedSetup(conn, { id, source_estimate_id: estimateId })) return true;
   // Handed to the office, which bills it by invoice or decided not to.
   if (await require('./setup-fee-obligation').officeParkedSetupFeeSeries(conn, others(visits.rootIds))) return true;
-  return (await setupBookedAsLine(conn, visits, null)) || (await setupCentsInvoiced(conn, visits, exceptInvoiceId)) > 0;
+  return (await setupBookedAsLine(conn, visits, firstVisitIds)) || (await setupCentsInvoiced(conn, visits, exceptInvoiceId)) > 0;
 }
 
-const postsSetupAddOn = (lines) => list(lines).some((line) => isSetupAddOn(line.serviceKey || line.service_key_snapshot, line.recurringPattern));
+const setupLinesPosted = (lines) => list(lines).filter((line) => (line.price == null || Number(line.price) > 0)
+  && isSetupAddOn(line.serviceKey || line.service_key_snapshot, line.recurringPattern)).length;
+const refuseSetup = (message) => Object.assign(new Error(message), { status: 409, statusCode: 409, code: 'TERMITE_SETUP_ALREADY_BILLED', isOperational: true });
+const assertOneSetup = (count) => { if (count > 1) throw refuseSetup('The termite station setup is on this visit more than once. Keep one and save again.'); };
 
 // Refuses a booking that would bill the estimate's setup again (a form opened before the customer accepted still offers
 // it). The caller holds the estimate row; the series roots are locked here, so a closeout queueing the setup waits.
 async function assertSetupNotTaken(trx, estimate, pricing, { isRecurring }) {
   if (!(disclosedSetup(estimate?.estimate_data) > 0) || !estimate.customer_id) return;
   const primary = pricing.primaryServiceKey;
-  const posted = primary === SETUP_SERVICE_KEY || (primary === TERMITE_KEY && !isRecurring) || postsSetupAddOn(pricing.addonLines);
+  const posted = Number(primary === SETUP_SERVICE_KEY || (primary === TERMITE_KEY && !isRecurring)) + setupLinesPosted(pricing.addonLines);
   if (!posted) return;
+  assertOneSetup(posted);
   const roots = await termiteRoots(trx, { estimateId: estimate.id, customerId: estimate.customer_id });
   await trx('scheduled_services').whereIn('id', roots.all).orderBy('id').forUpdate().select('id');
   if (!(await setupAlreadyTaken(trx, estimate))) return;
-  throw Object.assign(new Error('The termite station setup from this estimate is already billed or booked. Remove that line and save again.'),
-    { status: 409, statusCode: 409, code: 'TERMITE_SETUP_ALREADY_BILLED', isOperational: true });
+  throw refuseSetup('The termite station setup from this estimate is already billed or booked. Remove that line and save again.');
 }
 
 // The same refusal for an edit that adds the setup to a visit, as a line or as the visit's own service. What the visit
@@ -389,12 +398,14 @@ async function assertEditAddsNoTakenSetup(trx, visitId, { updates, lines }) {
   if (!estimateId) return;
   const next = { ...visit, ...updates };
   const isSetup = async (row) => isSetupVisit({ ...row, key: await authoritativeServiceKey(trx, row) });
-  const hadLine = (await setupAddOns(trx, [visitId])).length > 0;
-  const before = Number(hadLine) + Number(await isSetup(visit));
-  const after = Number(lines ? postsSetupAddOn(lines) : hadLine) + Number(await isSetup(next));
+  const had = (await setupAddOns(trx, [visitId])).length;
+  const before = had + Number(await isSetup(visit));
+  const after = (lines ? setupLinesPosted(lines) : had) + Number(await isSetup(next));
   if (after <= before) return;
   const estimate = await trx('estimates').where({ id: estimateId }).first('id', 'customer_id', 'estimate_data');
-  if (estimate) await assertSetupNotTaken(trx, estimate, { primaryServiceKey: SETUP_SERVICE_KEY }, {});
+  if (!(disclosedSetup(estimate?.estimate_data) > 0)) return;
+  assertOneSetup(after);
+  await assertSetupNotTaken(trx, estimate, { primaryServiceKey: SETUP_SERVICE_KEY }, {});
 }
 
 // The booking window's lines, without a Station Setup already billed or booked.
@@ -407,7 +418,7 @@ async function withoutBilledSetupLine(conn, estimate, lines) {
 // next termite visit, or a line the office booked, bills it.
 async function voidedSetupNeedsOffice(conn, { estimate, scheduled_service_id: rootId }) {
   const visits = await setupVisits(conn, { estimateId: estimate.id, customerId: estimate.customer_id, rootId });
-  if (await setupBookedAsLine(conn, visits, null)) return false;
+  if (await setupBookedAsLine(conn, visits)) return false;
   const next = visits.termite.find((row) => row.is_recurring && !['completed', 'skipped', 'no_show', ...CANCELLED].includes(row.status));
   return !next || !(await setupOwedAtVisit(conn, await conn('scheduled_services').where({ id: next.id }).first()));
 }

@@ -272,6 +272,31 @@ suite('public accept — the yearly termite plan bills its station setup with th
     expect(booked.pricing.bookedFirstService).toBe('pest_control');
   });
 
+  // A page opened before the booking accepts without naming the visit: the setup is then collected at that visit.
+  test.each([['named', true], ['not named', false]])('the office booked the termite first visit itself, then the customer accepts (visit %s): the setup is shown and billed once', async (_label, named) => {
+    const data = quote(YEARLY);
+    const { estimateId, token, phone } = await estimateFixture(mockTransaction, {
+      estimateData: data, monthly: data.result.recurring.monthlyTotal, annual: data.result.recurring.monthlyTotal * 12, onetime: data.result.oneTime.total,
+    });
+    const customerId = randomUUID();
+    await mockTransaction('customers').insert({ id: customerId, first_name: 'Fixture', phone, property_type: 'residential' });
+    await mockTransaction('estimates').where({ id: estimateId }).update({ customer_id: customerId, bill_by_invoice: true });
+    const service = await mockTransaction('services').where({ service_key: 'termite_bait' }).first('id', 'name');
+    await mockTransaction('scheduled_services').insert({
+      customer_id: customerId, source_estimate_id: estimateId, scheduled_date: etDateString(addETDays(new Date(), 9)), window_start: '09:00:00',
+      window_end: '10:30:00', service_id: service.id, service_type: service.name, status: 'confirmed', estimated_price: 299, estimated_duration_minutes: 75, is_recurring: false,
+    });
+    const page = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
+    expect(JSON.stringify(page)).toContain('"mode":"existing_appointment"');
+    expect(page.pricing.termiteStationSetupFee.amount).toBe(setupRowOf(data).price);
+    const existingAppointmentId = (page.acceptance || page.estimate.acceptance).appointment.id;
+    const res = await putAccept(token, named ? { existingAppointmentId } : {});
+    expect(res.status).toBe(200);
+    expect(setupLines(await mockTransaction('invoices').where({ customer_id: customerId }))).toHaveLength(named ? 1 : 0);
+    const owed = await setupOwedAtVisit(mockTransaction, await mockTransaction('scheduled_services').where({ id: existingAppointmentId }).first());
+    if (named) expect(owed).toBeNull(); else expect(owed).toMatchObject({ amount: setupRowOf(data).price, forOffice: false });
+  });
+
   test.each([['booked', 'invoice sent'], ['billed', 'invoice sent'], ['booked', 'standard']])('a setup the office already %s before the customer accepted (%s): not shown and not billed again', async (how, mode) => {
     const data = quote(mode === 'standard' ? { ...YEARLY, ...PEST } : YEARLY);
     const { estimateId, token, phone } = await estimateFixture(mockTransaction, {

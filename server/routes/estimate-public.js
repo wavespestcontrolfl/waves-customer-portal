@@ -13849,7 +13849,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
       // the payment method is captured on /pay/:token.
 
       // The termite station setup, when this accept's invoice bills the termite first year (else its visit does).
-      const acceptTermiteSetupAmount = await TermiteStationSetup.setupForAcceptInvoice(trx, { estimate: { id: estimate.id, customer_id: customerId, estimate_data: acceptedEstDataForPricing }, rowAmounts: firstApplicationRowAmounts, recurringServices: recurringSvcList, heldVisit: singleFirstVisitBilling, treatAsOneTime });
+      const acceptTermiteSetupAmount = await TermiteStationSetup.setupForAcceptInvoice(trx, { estimate: { id: estimate.id, customer_id: customerId, estimate_data: acceptedEstDataForPricing }, rowAmounts: firstApplicationRowAmounts, recurringServices: recurringSvcList, heldVisit: singleFirstVisitBilling, treatAsOneTime, firstVisits: [reservationRow, existingAppointmentRow] });
       let invoiceModeResult = false;
       let invoiceIdResult = null;
       let invoiceAmountResult = null;
@@ -30059,9 +30059,9 @@ async function resolveEstimateAcceptance(estimate, estData, pricingBundle) {
     multiHourMultiDay,
     acceptance,
     // The service of an already booked first visit (never a hold: the page follows the customer's pick) when it bills alone.
-    bookedFirstService: linkedAppointment?.customer_id && !linkedAppointment.reservation_service_mix && process.env.GATE_VISIT_COMBINED_CAPACITY !== 'true'
+    bookedFirstVisit: { visitId: linkedAppointment?.id, serviceKey: linkedAppointment?.customer_id && !linkedAppointment.reservation_service_mix && process.env.GATE_VISIT_COMBINED_CAPACITY !== 'true'
       ? require('../services/recurring-appointment-seeder').serviceKeyFor({ service_key: linkedAppointment.catalog_service_key || linkedAppointment.service_key_snapshot, service_type: linkedAppointment.service_type })
-      : null,
+      : null },
   };
 }
 
@@ -32685,14 +32685,14 @@ async function composeEstimateDataPayload(estimate, {
     const pricingNow = new Date(); const rawPricingBundle = await buildPricingBundle(estimate, { monthlyBilled: monthlyBilledEstimate, now: pricingNow });
     const {
       defaultServiceMode, quoteRequirement, siteConfirmationHold, guaranteeOnlyAccept,
-      recurringMultiHourOfficeSchedule, acceptance, bookedFirstService,
+      recurringMultiHourOfficeSchedule, acceptance, bookedFirstVisit,
     } = await resolveEstimateAcceptance(estimate, estimateDataForIntelligence, rawPricingBundle);
     // Non-sign-before-pay recurring >2h jobs hide self-booking and approve
     // slotless; close annual prepay on /data so the UI matches /accept's
     // slot-required prepay guard (Codex r1 P2).
     const closePrepayForMultiHour = recurringMultiHourOfficeSchedule
       && !require('../services/estimate-converter').isTermiteAnnualSignBeforePayAccept(estimate, estimateDataForIntelligence, 'prepay_annual');
-    const pricingBundle = await TermiteStationSetup.pricingBesideAppointment(db, estimate, closePrepayForMultiHour ? closeAnnualPrepayOnBundle(rawPricingBundle) : rawPricingBundle, bookedFirstService);
+    const pricingBundle = await TermiteStationSetup.pricingBesideAppointment(db, estimate, closePrepayForMultiHour ? closeAnnualPrepayOnBundle(rawPricingBundle) : rawPricingBundle, bookedFirstVisit);
     const trenchingReviewBeforeBooking = !quoteRequirement.quoteRequired
       && estimateTrenchingReviewRequired(estimateDataForIntelligence);
     const recurringServicesForIntelligence = recurringServicesWithSupplements(
