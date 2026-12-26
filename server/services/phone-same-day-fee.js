@@ -57,9 +57,13 @@ const cents = (value) => Math.round(Number(value || 0) * 100);
 const dollars = (amount) => `$${Number(amount).toFixed(2)}`;
 const amountsIn = (text) => (text.match(/\d[\d,]*(?:\.\d+)?/g) || []).map((n) => cents(n.replace(/,/g, '')));
 
-// "at 5:30 pm", "between three and five": a time of day, which is not an amount. A number word anywhere else is not plain talk.
+// "at 5:30 pm", "see you between three and five": a time of day, which is not an amount. A bare "at six" is one only in a
+// sentence about somebody arriving; "let's do it at six" could be an offer. A number word anywhere else is not plain talk.
 const HOUR = String.raw`(?:(?:1[0-2]|[1-9])(?::[0-5]\d)?(?: ?[ap]\.?m\b)?(?![\d,.:]*\d)|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b(?![ -](?:one|two|three|four|five|six|seven|eight|nine|\d|\w+teen|\w+ty|hundred|dollar|buck)))`;
 const CLOCK_RE = new RegExp(String.raw`\b(?:(?:between|from) ${HOUR} (?:and|to) ${HOUR}|(?:at|by|around) ${HOUR})`, 'gi');
+const ARRIVAL_RE = /\b(?:arriv\w*|be (?:there|here|out)|see you|schedul\w*|tech\w*|(?:we|i|he|she|they)(?:'ll| will| can) come(?: out)? (?:at|by|around|between|from))\b/i;
+const withoutTimes = (said) => (PRICE_TALK_RE.test(said) ? said
+  : said.replace(CLOCK_RE, (time) => (/:\d|\d ?[ap]\.?m\b/i.test(time) || ARRIVAL_RE.test(said) ? '' : time)));
 
 // Whole phrases that are never about the price, though a word in them could be ("that is too much").
 const COURTESY_RE = /\b(?:(?:thank you|thanks) (?:so|very) much|(?:thank you|thanks) for (?:your|the|all your) help|have a (?:good|great|nice) one|you too|in (?:an|one|two|\d) hours?)\b/gi;
@@ -68,7 +72,7 @@ const COURTESY_RE = /\b(?:(?:thank you|thanks) (?:so|very) much|(?:thank you|tha
 function sentencesOf(transcript) {
   return speakerTurns(String(transcript || '').replace(/[\u2018\u2019]/g, "'")).flatMap(({ label, text }) => text
     .replace(/^\s*[A-Za-z][A-Za-z0-9 ]{0,20}?\s*:/, '').replace(/\bseventy[- ]?five\b/gi, '75').replace(COURTESY_RE, '').split(/(?<=[.?!])\s+|\n+/)
-    .map((said) => ({ text: (PRICE_TALK_RE.test(said) ? said : said.replace(CLOCK_RE, '')).trim(), staff: /^agent$/i.test(label) })));
+    .map((said) => ({ text: withoutTimes(said).trim(), staff: /^agent$/i.test(label) })));
 }
 
 // The list price in cents when `price` is that plus the fee, else null.
@@ -86,7 +90,9 @@ const madeOf = (words, text, amounts) => (text.toLowerCase().match(/[a-z][a-z'-]
 
 // One to three staff sentences in a row that say the total holds the fee: "$594 plus $75 for same day, so $669", "$669
 // including the same-day fee", or "the same-day fee is $75, bringing that to $669". "$669 plus $75" says no such thing.
-const saysIncluded = (text) => INCLUDES_FEE_RE.test(text) && !ADDS_RE.test(text);
+// "$669 if the fee is included" does not say it is.
+const IN_DOUBT_RE = new RegExp(String.raw`${ADDS_RE.source}|\bif\b`, 'i');
+const saysIncluded = (text) => INCLUDES_FEE_RE.test(text) && !IN_DOUBT_RE.test(text);
 function saysTotalHoldsFee(run, [list, fee, price]) {
   const said = run.map((one) => one.text).join(' ');
   const amounts = amountsIn(said).join();
@@ -96,9 +102,11 @@ function saysTotalHoldsFee(run, [list, fee, price]) {
   // Included in the price of its own sentence, or "that includes" the one right before it, with no other price in either.
   const pricedAt = (one) => Boolean(one) && amountsIn(one.text).includes(price);
   return run.some((one, i) => INCLUDES_FEE_RE.test(one.text) && (pricedAt(one) || (pricedAt(run[i - 1]) && /^(?:(?:and|so) )?(?:that|this|it)\b/i.test(one.text))))
-    && !ADDS_RE.test(said) && amountsIn(said.replace(INCLUDES_FEE_RE, '')).join() === String(price);
+    && !IN_DOUBT_RE.test(said) && amountsIn(said.replace(INCLUDES_FEE_RE, '')).join() === String(price);
 }
 
+// "Sam Example." after staff ask for a name: nothing but two or three words written as names.
+const isName = (text, asked) => /\bname\b/i.test(asked) && /^[A-Z][a-z'-]+(?: [A-Z][a-z'-]+){1,2}\.?$/.test(text);
 const isVisitQuestion = (text) => asks(text) && !mayMeanPrice(text) && VISIT_QUESTION_RE.test(text) && inSmallWords(QUESTION_WORDS, text);
 
 // Staff saying again that the total holds the fee.
@@ -109,12 +117,14 @@ const saysItAgain = (text, amounts) => !asks(text) && madeOf(PLAIN_WORDS, text, 
 // staff and customer alike: agreeing, the arrival time and goodbyes in everyday words, staff saying again that the total holds the
 // fee, staff asking for an address, name or number and the customer's answer, and the customer asking what time. Anything more
 // may be about not paying the fee, however it is put.
-function leavesItIn({ text, staff }, before, amounts) {
+function leavesItIn({ text: said, staff }, before, amounts) {
+  const last = before[before.length - 1];
+  // The answer to "what time?" is a time.
+  const text = last && last.staff !== staff && asks(last.text) && TIME_QUESTION_RE.test(last.text) && !talksPrice(said) ? said.replace(CLOCK_RE, '') : said;
   const agrees = !namesFee(text) && !ADDS_RE.test(text) && madeOf(AGREED_WORDS, text, [amounts[2]]);
   if (staff) return agrees || saysItAgain(text, amounts) || isVisitQuestion(text);
   if (asks(text)) return !talksPrice(text) && TIME_QUESTION_RE.test(text) && inSmallWords(QUESTION_WORDS, text);
-  const last = before[before.length - 1];
-  return agrees || (!talksPrice(text) && last.staff && isVisitQuestion(last.text) && inSmallWords(ANSWER_WORDS, text));
+  return agrees || (!talksPrice(text) && last.staff && isVisitQuestion(last.text) && (inSmallWords(ANSWER_WORDS, text) || isName(text, last.text)));
 }
 
 // Staff said the agreed total holds the fee, in plain words, and nothing said about the price since is in any doubt.
