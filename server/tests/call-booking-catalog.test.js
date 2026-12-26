@@ -2970,7 +2970,7 @@ describe('resolveTwoVisitSplitInstallment & split billing shape (owner 2026-12-0
     asked.service_request.prices[0].evidence_quote = 'The total for the cleanout is $400.';
     asked.service_request.prices.push({ unit: 'one_time', accepted: false, stated_by: 'caller', amount_usd: 300, evidence_quote: 'Could I get two treatments for $300?' });
     expect(await resolveSoldSplitInstallment(conn('single_family'), { customer_id: 'c1' }, { ...args, v2Extraction: asked })).toBeNull();
-    const home = makeSplitV2({ quotedPriceUsd: 175 });
+    const home = makeSplitV2({ quotedPriceUsd: 175, halfQuote: 'You can split it up, $175 at the first visit and $175 at the second visit.' });
     home.service_request.prices[0].evidence_quote = 'The total for the cleanout is $350.';
     expect(await resolveSoldSplitInstallment(conn('single_family'), { customer_id: 'c1' }, { ...args, totalPrice: 175, v2Extraction: home })).toEqual({ totalPrice: 350, visit1Price: 175, visit2Price: 175 });
     // The booking code reads the split through this one check, both before visit 1 and before visit 2.
