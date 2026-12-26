@@ -146,6 +146,7 @@ final class SpokenAlerts {
     // iOS gives a push about 30 seconds.
     var speakWithin: TimeInterval = 20
     var motionWithin: TimeInterval = 3
+    var pressWithin: TimeInterval = 8 // He asked for it and waits: the sensor may take longer to say "still".
     private static let receiptsMax = 50
 
     private let bridge: GlassesBridge
@@ -249,8 +250,8 @@ final class SpokenAlerts {
             if isBusy { return (0, nil, .busy) }
             switch check(engineOffAt: engineOffAt) {
             case .driving: return (0, nil, .driving)
-            case .unsure: return (0, nil, .no_motion)
-            case .waiting:
+            // The sensor often starts with "unsure" and says "still" a moment later.
+            case .unsure, .waiting:
                 if Date() >= motionBy { return (0, nil, .no_motion) }
                 reason = .no_motion
                 await nap(0.1)
@@ -308,23 +309,27 @@ final class SpokenAlerts {
         let engineOffAt = last?.engineOffAt, asked = signOuts
         motion.start()
         defer { motion.stop() }
-        guard await mayReadLast(engineOffAt: engineOffAt), asked == signOuts else { return }
+        let motionBy = Date().addingTimeInterval(pressWithin)
         let words = last?.words ?? WavesLine.nothingToRead
         var isFirst = true
-        _ = await bridge.sayToGlasses(WavesVoice.sentences(words)) { [self] in
-            guard asked == signOuts, stopReason(engineOffAt: engineOffAt, isFirst: isFirst) == nil else { return false }
-            isFirst = false
-            return true
-        }
+        // "Unsure" can come back while the voice gets ready: then nothing was said yet, and it waits for "still" again.
+        repeat {
+            guard await mayReadLast(engineOffAt: engineOffAt, by: motionBy), asked == signOuts, !isBusy else { return }
+            let said = await bridge.sayToGlasses(WavesVoice.sentences(words)) { [self] in
+                guard asked == signOuts, stopReason(engineOffAt: engineOffAt, isFirst: isFirst) == nil else { return false }
+                isFirst = false
+                return true
+            }
+            if said == nil { return }
+        } while isFirst && Date() < motionBy && asked == signOuts
     }
 
-    private func mayReadLast(engineOffAt: Date?) async -> Bool {
-        let motionBy = Date().addingTimeInterval(motionWithin)
+    private func mayReadLast(engineOffAt: Date?, by motionBy: Date) async -> Bool {
         while true {
             switch check(engineOffAt: engineOffAt) {
             case .parked: return true
-            case .driving, .unsure: return false
-            case .waiting:
+            case .driving: return false
+            case .unsure, .waiting:
                 guard Date() < motionBy else { return false }
                 await nap(0.1)
             }
