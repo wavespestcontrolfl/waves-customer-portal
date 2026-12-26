@@ -25,8 +25,10 @@ const {
   createTechnician, getTechnicianCapabilities, listTechnicians, putTechnicianCapabilities,
 } = router._handlers;
 const {
-  CAPABILITY_CATEGORIES, EDITOR_CATEGORIES, normalizeCapabilityEntries, stateOf,
+  EDITOR_CATEGORIES, normalizeCapabilityEntries, stateOf,
 } = require('../services/technician-capabilities');
+
+const { JOB_SKILLS, jobsOf } = require('../services/technician-skills');
 
 const TECH = {
   id: 'tech-1', name: 'Jordan Reyes', email: 'jordan@wavespestcontrol.com', role: 'technician',
@@ -162,7 +164,7 @@ describe('PUT /technicians/:id/capabilities', () => {
     expect(db.transaction).not.toHaveBeenCalled();
   });
 
-  test('upserts each entry with the caller as verifier; Off flips active and keeps the level column mergeable-safe', async () => {
+  test('a group sets every job in it, with the caller as verifier; Off flips active and keeps the level column mergeable-safe', async () => {
     const conn = fakeConn({
       futureVisits: [
         { id: 'v1', scheduled_date: '2026-09-10', service_type: 'Lawn Fertilization', first_name: 'Pat', last_name: 'Lee' },
@@ -180,22 +182,25 @@ describe('PUT /technicians/:id/capabilities', () => {
       },
     });
     expect(res.statusCode).toBe(200);
-    expect(conn.writes).toHaveLength(2);
-    expect(conn.writes[0]).toMatchObject({
-      technician_id: 'tech-1', service_category: 'general', capability_level: 'qualified', active: true,
-      source: 'admin', notes: 'ride-along 9/4', verified_by: 'adam', verified_at: 'NOW',
+    const written = Object.fromEntries(conn.writes.map((row, i) => [row.service_category, { row, merged: conn.merges[i] }]));
+    expect(Object.keys(written).sort()).toEqual(['general', 'lawn', ...jobsOf('general'), ...jobsOf('lawn')].sort());
+    expect(written['general.bed_bugs'].row).toMatchObject({
+      technician_id: 'tech-1', capability_level: 'qualified', active: true,
+      source: 'admin', notes: null, verified_by: 'adam', verified_at: 'NOW',
     });
-    expect(conn.writes[1]).toMatchObject({
-      technician_id: 'tech-1', service_category: 'lawn', active: false, verified_by: 'adam', notes: null,
+    // The note goes on the group's own row.
+    expect(written.general.row.notes).toBe('ride-along 9/4');
+    expect(written.general.merged).toContain('notes');
+    expect(written['lawn.fungus'].row).toMatchObject({
+      technician_id: 'tech-1', active: false, verified_by: 'adam', notes: null,
     });
     // The Off write must NOT overwrite an existing level on conflict — only
     // `active` (and the audit stamps) merge, so turning it back on restores
     // the prior level.
-    expect(conn.merges).toHaveLength(2);
-    expect(conn.merges[0]).toEqual(expect.arrayContaining(['capability_level', 'active', 'verified_by', 'notes']));
+    expect(written['general.bed_bugs'].merged).toEqual(expect.arrayContaining(['capability_level', 'active', 'verified_by']));
     // Off keeps the level; an OMITTED note keeps the stored note (not merged)
-    expect(conn.merges[1]).not.toContain('capability_level');
-    expect(conn.merges[1]).not.toContain('notes');
+    expect(written['lawn.fungus'].merged).not.toContain('capability_level');
+    expect(written['lawn.fungus'].merged).not.toContain('notes');
     // Only the lawn visit is reported back for manual reassignment; the
     // pest visit is unaffected by turning lawn off. Nothing is moved.
     expect(res.body.futureAssignedVisits).toEqual([
@@ -252,7 +257,7 @@ describe('PUT /technicians/:id/capabilities — optimistic baseline', () => {
       body: { capabilities: [{ service_category: 'lawn', state: 'qualified', expected_updated_at: '2026-09-05T10:00:00Z' }] },
     });
     expect(ok.statusCode).toBe(200);
-    expect(conn.writes).toHaveLength(1);
+    expect(conn.writes.length).toBeGreaterThan(0);
 
     conn = connWithRow(new Date('2026-09-05T10:05:00.000Z'));
     installDb(conn);
@@ -294,10 +299,9 @@ describe('PUT /technicians/:id/capabilities — optimistic baseline', () => {
     });
     expect(res.statusCode).toBe(409);
     expect(res.body).toMatchObject({ code: 'CAPABILITY_STALE', service_category: 'lawn' });
-    // the first write was issued inside the transaction…
-    expect(conn.writes).toHaveLength(1);
-    // …and the transaction callback REJECTED, so Postgres rolls it back (a
-    // normal return would have committed it).
+    // Every baseline is checked before the first write, and the transaction callback REJECTED (a normal
+    // return would have committed).
+    expect(conn.writes).toHaveLength(0);
     await expect(db.transaction.mock.results[0].value).rejects.toMatchObject({ code: 'CAPABILITY_STALE' });
   });
 
@@ -329,7 +333,7 @@ describe('PUT /technicians/:id/capabilities — optimistic baseline', () => {
 });
 
 describe('roster summary + new-hire seed', () => {
-  test('GET /technicians carries per-tech counts; a tech with no rows is fully unset', async () => {
+  test('GET /technicians carries per-tech counts of jobs; a tech with no rows is fully unset', async () => {
     const techs = [
       { ...TECH },
       { ...TECH, id: 'tech-2', name: 'Tech #2', employment_status: 'prospective', active: false, field_dispatchable: false },
@@ -344,9 +348,9 @@ describe('roster summary + new-hire seed', () => {
       if (table === 'technician_capabilities') {
         return makeChain({
           rows: [
-            { technician_id: 'tech-1', service_category: 'general', capability_level: 'qualified', active: true },
-            { technician_id: 'tech-1', service_category: 'lawn', capability_level: 'review_required', active: true },
-            { technician_id: 'tech-1', service_category: 'termite', capability_level: 'qualified', active: false },
+            { technician_id: 'tech-1', service_category: 'general.bed_bugs', capability_level: 'qualified', active: true },
+            { technician_id: 'tech-1', service_category: 'lawn.fungus', capability_level: 'review_required', active: true },
+            { technician_id: 'tech-1', service_category: 'termite.slab', capability_level: 'qualified', active: false },
           ],
         });
       }
@@ -356,8 +360,8 @@ describe('roster summary + new-hire seed', () => {
     const res = await invoke(listTechnicians, { technician: { role: 'admin' } });
     expect(res.statusCode).toBe(200);
     const [t1, t2] = res.body.technicians;
-    expect(t1.capability_summary).toEqual({ qualified: 1, review_required: 1, off: 1, unset: CAPABILITY_CATEGORIES.length - 3 });
-    expect(t2.capability_summary).toEqual({ qualified: 0, review_required: 0, off: 0, unset: CAPABILITY_CATEGORIES.length });
+    expect(t1.capability_summary).toEqual({ qualified: 1, review_required: 1, off: 1, unset: JOB_SKILLS.length - 3 });
+    expect(t2.capability_summary).toEqual({ qualified: 0, review_required: 0, off: 0, unset: JOB_SKILLS.length });
     // Non-admin roster readers get the summary too (not PII), never payroll.
     const asTech = await invoke(listTechnicians, { technician: { role: 'technician' } });
     expect(asTech.body.technicians[0]).toHaveProperty('capability_summary');
@@ -483,6 +487,8 @@ describe('roster summary + new-hire seed', () => {
     const byCat = Object.fromEntries(conn.writes[0].map((r) => [r.service_category, r]));
     expect(byCat.lawn.active).toBe(false);
     expect(byCat.exclusion.active).toBe(false);
+    expect(byCat['lawn.fungus'].active).toBe(false);
+    expect(byCat['general.bed_bugs'].active).toBe(true);
     expect(byCat.general.active).toBe(true);
     expect(byCat.mosquito.active).toBe(true);
     expect(byCat.rodent.active).toBe(true);

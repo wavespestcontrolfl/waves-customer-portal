@@ -98,6 +98,7 @@ jest.mock('../services/technician-capabilities', () => ({
 }));
 
 const express = require('express');
+const { jobsOf } = require('../services/technician-skills');
 const lookupRoutes = require('../routes/property-lookup-v2');
 const persistence = require('../services/admin-estimate-persistence');
 const soldBy = require('../services/estimate-sold-by');
@@ -109,6 +110,9 @@ const { PEST_SERVICES, _private: { ENGINE_SERVICES } } = require('../services/te
 const router = require('../routes/tech-estimates');
 
 const sharedCap = require('../middleware/public-llm-shared-cap');
+
+// Qualified in each group and in every job of it (technician-skills.js).
+const qualifiedIn = (...groups) => groups.flatMap((group) => [group, ...jobsOf(group)]).map((skill) => ({ service_category: skill, state: 'qualified' }));
 const CUSTOMER_ID = '00000000-0000-4000-8000-0000000000c1';
 const VISIT_ID = '00000000-0000-4000-8000-0000000000a1';
 const UNIT_VISIT_ID = '00000000-0000-4000-8000-0000000000a3';
@@ -208,7 +212,7 @@ beforeEach(() => {
     updates: [],
     fresh: null,
     caps: [
-      { service_category: 'general', state: 'qualified' }, { service_category: 'mosquito', state: 'qualified' },
+      ...qualifiedIn('general', 'mosquito'),
       { service_category: 'rodent', state: 'review_required' }, { service_category: 'termite', state: 'off' },
       { service_category: 'lawn', state: 'qualified' },
     ],
@@ -378,7 +382,7 @@ describe('POST /price: who, which services, and the county-confirmed home', () =
   });
 
   test('only a termite bait quote asks the lookup for the county wall drawing', async () => {
-    mockState.caps = ['general', 'rodent', 'termite'].map((c) => ({ service_category: c, state: 'qualified' }));
+    mockState.caps = qualifiedIn('general', 'rodent', 'termite');
     lookupSpy.mockResolvedValue(null);
     await price({ visitId: VISIT_ID, services: ['PEST', 'TERMITE_BAIT'] });
     expect(lookupSpy.mock.calls.map((call) => call[1])).toEqual(Array(2).fill(expect.objectContaining({ termiteBaitWalls: true, termiteBaitBackfill: true })));
@@ -540,7 +544,7 @@ describe('POST /price: measured facts', () => {
   });
 
   test('a termite perimeter rides services.termite.measurements, only with the termite line', async () => {
-    mockState.caps = ['general', 'termite'].map((c) => ({ service_category: c, state: 'qualified' }));
+    mockState.caps = qualifiedIn('general', 'termite');
     const res = await price({ visitId: VISIT_ID, services: ['TERMITE_BAIT'], facts: { perimeterLF: 220 } });
     expect(savedInputs().services.termite).toEqual(expect.objectContaining({ measurements: { perimeterLF: 220 } }));
     expect(reasons(res)).toEqual(['changed_fact:perimeterLF']);

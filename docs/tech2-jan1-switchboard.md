@@ -35,6 +35,7 @@ Both access gates already read `true`. Confirm they still do before Tech #2 gets
 - **Leave "Can be assigned field work" off** on his Team row until Jan 18. It keeps him out of booking slots and auto-dispatch.
 - **Work days:** Mon–Thu on his row. Leave Adam's blank, which means any day.
 - **Capabilities** (Team tab): leave all six lines on, rodent exclusion included (owner 2026-12-22). Mark a line *Qualified* once Adam has seen him do it.
+- **Skills are set by job** (owner 2026-12-26): Staff, open his row, Skills. Six tabs, a setting per job, and an "All" line that sets the whole tab. Off for one job keeps that work with Adam, in booking, auto-dispatch, rain moves and the handover, and leaves the rest of the tab alone.
 - **WDO and Arborjet are Cleared** for every technician (owner 2026-12-26), so from his first solo day booking and auto-dispatch can give him both. To keep either with Adam, set it to Off for him: Staff, open his row, Skills. The office can still assign one by hand and sees a warning.
 - **Clock in and out by hand** in the app during the ride-along. Truck clock-in cannot start a trainee's shift, and Adam's truck device must not be linked to him.
 - `GATE_COMMISSION_SOLD_BY=true` records who sold each estimate. A seller cannot be added after the customer accepts. It pays nothing by itself.

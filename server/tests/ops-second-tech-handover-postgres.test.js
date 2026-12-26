@@ -318,6 +318,37 @@ describeDb('second-tech-handover readers on PostgreSQL', () => {
     expect(noRodent.capability_lines).toEqual(['termite']);
   });
 
+  test('a job the hire is Off for stays with the owner while the rest of its line moves (Staff > Skills)', async () => {
+    const [ownerJ, hireJ] = [randomUUID(), randomUUID()];
+    extraTechIds.push(ownerJ, hireJ);
+    await knex('technicians').insert([tech(ownerJ), tech(hireJ, { work_days: [1, 2, 3, 4] })]);
+    const on = (o = {}) => ({ technician_id: ownerJ, ...o });
+    const pest = await series(await customer(), on());
+    await child(pest, '2099-07-06', on());
+    const roach = await series(await customer(), on({ service_type: 'German Roach Cleanout Service' }));
+    await child(roach, '2099-07-07', on({ service_type: roach.service_type }));
+    const bait = await series(await customer(), on({ service_type: 'Quarterly Termite Active Bait Station Service' }));
+    await child(bait, '2099-07-08', on({ service_type: bait.service_type }));
+
+    const { writeCapabilities } = require('../services/technician-capabilities');
+    const { jobsOf } = require('../services/technician-skills');
+    const set = (skill, state) => writeCapabilities(knex, hireJ, [{ service_category: skill, state }], null);
+    const run = () => handover.planHandover(knex, { from: ownerJ, to: hireJ, start: START, today: TODAY });
+    expect(new Set((await run()).ids.series)).toEqual(new Set([pest.id, roach.id, bait.id]));
+
+    await set('general.german_roach', 'off');
+    const plan = await run();
+    expect(new Set(plan.ids.series)).toEqual(new Set([pest.id, bait.id]));
+    expect(plan.skipped.other_line).toEqual({ series: 1, visits: 1 });
+
+    // A hire Off for bait stations takes no bait customer, and a whole line at Off still refuses the run.
+    await set('termite.bait_stations', 'off');
+    const noBait = await run();
+    expect(noBait.ids.series).toEqual([pest.id]);
+    for (const job of jobsOf('general')) await set(job, 'off');
+    await expect(run()).rejects.toMatchObject({ code: 'TARGET_CAPABILITY_OFF' });
+  });
+
   test('termite series move in every run, bait customers too; WDO stays, lawn moves; --zips limits; --to Off refuses', async () => {
     const ownerE = randomUUID();
     const hireE = randomUUID();

@@ -155,21 +155,21 @@ describe('buildBookingAvailability — serviceLines (line map live)', () => {
 });
 
 describe('funnelServiceLines / buildFunnelAvailability', () => {
-  test('a funnel key maps to its unique capability lines; a composite key to both', () => {
-    expect(funnelServiceLines('pest_control')).toEqual(['general']);
-    expect(funnelServiceLines('tree_shrub')).toEqual(['lawn']);
-    expect(funnelServiceLines('lawn_care+tree_shrub')).toEqual(['lawn']);
-    expect(funnelServiceLines('pest_control+lawn_care')).toEqual(['general', 'lawn']);
-    expect(funnelServiceLines('bora_care')).toEqual(['termite']);
+  test('a funnel key maps to its job inside its line, unique; a composite key to both', () => {
+    expect(funnelServiceLines('pest_control')).toEqual(['general.general_pest']);
+    expect(funnelServiceLines('tree_shrub')).toEqual(['lawn.tree_shrub']);
+    expect(funnelServiceLines('lawn_care+tree_shrub')).toEqual(['lawn.lawn_care', 'lawn.tree_shrub']);
+    expect(funnelServiceLines('pest_control+lawn_care')).toEqual(['general.general_pest', 'lawn.lawn_care']);
+    expect(funnelServiceLines('bora_care')).toEqual(['termite.bora_care']);
     // The /book rodent option saves a general "Rodent Control" visit (the first look; the
     // booking-link text sends a rodent inspection here too): the exclusion line, the same line
     // the saved visit's name reads, so the offer and the saved visit agree.
-    expect(funnelServiceLines('rodent')).toEqual(['exclusion']);
+    expect(funnelServiceLines('rodent')).toEqual(['exclusion.inspection']);
     expect(classifyServiceCategory('Rodent Control')).toBe('exclusion');
-    expect(funnelServiceLines('pest_control+rodent')).toEqual(['exclusion', 'general']);
+    expect(funnelServiceLines('pest_control+rodent')).toEqual(['exclusion.inspection', 'general.general_pest']);
     // A two-choice booking saves both labels joined by " + ": the saved visit still reads exclusion,
     // so a later reschedule of it offers the exclusion line, never the trapping line.
-    expect(funnelServiceLines('mosquito+rodent')).toEqual(['exclusion', 'mosquito']);
+    expect(funnelServiceLines('mosquito+rodent')).toEqual(['exclusion.inspection', 'mosquito.recurring']);
     expect(classifyServiceCategory('Mosquito Control + Rodent Control')).toBe('exclusion');
   });
 
@@ -184,7 +184,7 @@ describe('funnelServiceLines / buildFunnelAvailability', () => {
     findAvailableSlots.mockResolvedValue({ slots: [slotOf('tech-home', '10:00')], total_feasible: 1 });
     const args = { lat: 27.4, lng: -82.4, duration: 60, rangeFrom: D, rangeTo: D, config: CONFIG, today: NOW, serviceKey: 'pest_control' };
     await buildFunnelAvailability(args);
-    expect(lineTech.lineOfferRanking).toHaveBeenCalledWith(db, { lines: ['general'], place: { lat: 27.4, lng: -82.4 }, strict: false });
+    expect(lineTech.lineOfferRanking).toHaveBeenCalledWith(db, { lines: ['general.general_pest'], place: { lat: 27.4, lng: -82.4 }, strict: false });
     lineTech.lineOfferRanking.mockClear();
     lineTech.lineMapLive.mockReturnValue(false);
     await buildFunnelAvailability(args);

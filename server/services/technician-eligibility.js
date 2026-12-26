@@ -220,7 +220,7 @@ async function dayWarningFor(technicianId, dateStr, { conn = db, block = null, s
 /**
  * Warning lines an office path adds when it puts a technician on work whose job
  * type the technician is set to Off for in the Team tab ("Tech One is set to Off
- * for Lawn, tree & shrub work."), one line per distinct category (GATE_TECH_JOB_TYPE_CHECKS).
+ * for Lawn, tree & shrub work."), one line per distinct job or category (GATE_TECH_JOB_TYPE_CHECKS).
  * `services` is the visit's rows: { service_type, service_id?, service_key? };
  * the category comes from the service library first, then the name
  * (technician-capabilities.capabilitiesForServices, a WDO or Arborjet clearance included). Same shape as dayWarningsFor:
@@ -233,6 +233,7 @@ async function capabilityOffWarningsFor(technicianId, services, { conn = db } = 
   if (!techJobTypeChecksLive() || !technicianId || !rows.length) return [];
   try {
     const { capabilitiesForServices, CATEGORY_LABELS } = require('./technician-capabilities');
+    const { groupOf } = require('./technician-skills');
     const read = async (c) => {
       const categories = [...new Set((await capabilitiesForServices(c, rows)).flat())];
       if (!categories.length) return { off: [], tech: null };
@@ -246,7 +247,8 @@ async function capabilityOffWarningsFor(technicianId, services, { conn = db } = 
       ? await conn.transaction((sp) => read(sp))
       : await read(conn);
     const name = (tech && tech.name) || 'This technician';
-    return [...new Set(off)].map((category) => `${name} is set to Off for ${CATEGORY_LABELS[category] || category} work.`);
+    // A whole group at Off says so once, not once more for the job.
+    return [...new Set(off)].filter((skill) => skill === groupOf(skill) || !off.includes(groupOf(skill))).map((category) => `${name} is set to Off for ${CATEGORY_LABELS[category] || category} work.`);
   } catch {
     return [];
   }

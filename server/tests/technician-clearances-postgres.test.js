@@ -14,6 +14,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const path = require('path');
 const { randomUUID } = require('node:crypto');
 const migration = require('../models/migrations/20261225040000_technician_clearances');
+const jobMigration = require('../models/migrations/20261226230000_technician_job_skills');
 const clearedMigration = require('../models/migrations/20261226010000_technician_clearances_default_cleared');
 const { clearanceFor } = require('../services/auto-dispatch/service-category');
 const capabilities = require('../services/technician-capabilities');
@@ -87,7 +88,7 @@ describeDb('clearances on PostgreSQL', () => {
     delete process.env.GATE_SERVICE_LINE_MAP;
   });
 
-  test.each([['WDO', WDO, TERMITE, 'wdo'], ['Arborjet', PALM, SHRUB, 'arborjet']])('%s goes to the owner while the hire is Off for it; the rest of the line stays his', async (_name, needs, plain, clearance) => {
+  test.each([['WDO', WDO, TERMITE, 'wdo', 'WDO inspection'], ['Arborjet', PALM, SHRUB, 'arborjet', 'Arborjet injection']])('%s goes to the owner while the hire is Off for it; the rest of the line stays his', async (_name, needs, plain, clearance, label) => {
     await capabilities.writeCapabilities(trx, hire, [{ service_category: clearance, state: 'off' }], owner);
     const pick = (service) => pickLineTechnician(trx, { serviceType: service.service_type, date: DAY });
     expect(await pick(needs)).toMatchObject({ technicianId: owner, reason: 'gap_capability_off' });
@@ -105,7 +106,7 @@ describeDb('clearances on PostgreSQL', () => {
     expect(await auto({ serviceType: plain.service_type })).toContain(hire);
     const refuse = (id, why) => new Error(`${id} ${why}`);
     await expect(capabilities.assertCapabilitiesActive(trx, hire, [{ id: 'v1', ...plain }, { id: 'v2', ...needs }], refuse))
-      .rejects.toThrow(`v2 cannot be assigned to a technician deactivated for ${clearance}`);
+      .rejects.toThrow(`v2 cannot be assigned to a technician deactivated for ${label}`);
     await expect(capabilities.assertCapabilitiesActive(trx, owner, [{ id: 'v2', ...needs }], refuse)).resolves.toBeUndefined();
 
     // The office may still assign by hand: one warning line.
@@ -128,6 +129,7 @@ describeDb('clearances on PostgreSQL', () => {
   test('the migration starts everyone not taking field work at Off, leaves the rest alone, and goes down and up', async () => {
     const prospective = await technician({ active: false, employment_status: 'prospective' });
     const notYetInField = await technician({ field_dispatchable: false });
+    await jobMigration.down(trx); // it came after this one, so it is undone first
     await migration.down(trx);
     expect(await rowsOf(hire)).toEqual([]);
     await migration.up(trx);
@@ -148,6 +150,7 @@ describeDb('clearances on PostgreSQL', () => {
 
   test('the second migration clears every technician and keeps who verified a row already Cleared', async () => {
     const prospective = await technician({ active: false, employment_status: 'prospective' });
+    await jobMigration.down(trx); // it came after this one, so it is undone first
     await migration.down(trx);
     await migration.up(trx);
     await capabilities.writeCapabilities(trx, hire, [{ service_category: 'wdo', state: 'qualified' }], owner);

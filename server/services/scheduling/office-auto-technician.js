@@ -60,11 +60,10 @@ async function assignableTechnicians(conn, { day, serviceId, serviceKey, service
   if (!techs.length) return [];
   techs = await filterTechsByShift(conn, techs, { day, windowStart, windowEnd, durationMinutes });
   if (!techs.length) return [];
-  // The line decides the main service's category; only its clearance (WDO, Arborjet) is added to it.
+  // The line decides the main service's group; its job and clearance are read inside it.
   const { line } = await serviceLineFor(conn, { serviceId, serviceKey, serviceType });
-  const [[, ...clearances]] = await capabilitiesForServices(conn, [{ service_type: serviceType, service_id: serviceId, service_key: serviceKey }]);
-  const needs = [line, ...clearances].filter(Boolean);
-  if (needs.length) {
+  if (line) {
+    const [needs] = await capabilitiesForServices(conn, [{ service_type: serviceType, service_id: serviceId, service_key: serviceKey }], { line });
     const rows = await conn('technician_capabilities')
       .whereIn('technician_id', techs.map((t) => t.id)).whereIn('service_category', needs)
       .select('technician_id', 'service_category', 'capability_level', 'active');
