@@ -13594,7 +13594,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
               setupFeeClaimInFlight = true;
             }
           }
-          if (secureSetupFee) secureSetupFee.description = await require('../services/termite-station-setup').queuedSetupLineName(db, svc);
+          if (secureSetupFee) Object.assign(secureSetupFee, await require('../services/termite-station-setup').claimedFeeIdentity(db, svc));
         }
       } catch (e) {
         // The claim (or the prepay-coverage read that decides it) could not
@@ -13986,7 +13986,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
                   amount: secureSetupFee.amount,
                   // Provenance for the refund path: which accept owns this fee
                   // (an adopted child's parent may belong to another series).
-                  ...(svc.source_estimate_id ? { estimate_id: svc.source_estimate_id } : {}),
+                  ...(secureSetupFee.estimateId ? { estimate_id: secureSetupFee.estimateId } : {}),
                 })
                 .onConflict('invoice_id')
                 .ignore();

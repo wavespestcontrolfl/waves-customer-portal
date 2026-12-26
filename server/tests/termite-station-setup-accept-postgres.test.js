@@ -244,7 +244,7 @@ suite('public accept — the yearly termite plan bills its station setup with th
     expect(out.invoices).toHaveLength(1);
     expect(setupLines(out.invoices)).toHaveLength(0);
     expect(out.claims).toHaveLength(0);
-    expect(await setupOwedAtVisit(mockTransaction, out.termiteRoot)).toEqual({ rootId: out.termiteRoot.id, amount: out.setup, forOffice: false });
+    expect(await setupOwedAtVisit(mockTransaction, out.termiteRoot)).toMatchObject({ rootId: out.termiteRoot.id, amount: out.setup, forOffice: false });
     const pestRoot = out.visits.find((v) => !v.recurring_parent_id && /pest/i.test(v.service_type));
     expect(await setupOwedAtVisit(mockTransaction, pestRoot)).toBeNull();
   });

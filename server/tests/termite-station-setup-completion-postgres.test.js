@@ -164,6 +164,9 @@ const visitRow = (id) => mockPg('scheduled_services').where({ id }).first();
 const invoicesOf = (f) => mockPg('invoices').where({ customer_id: f.customerId }).orderBy('created_at');
 const linesOf = (inv) => (typeof inv.line_items === 'string' ? JSON.parse(inv.line_items) : inv.line_items) || [];
 const setupLines = (invoices) => invoices.flatMap(linesOf).filter((line) => /one-time setup fee/i.test(line.description || ''));
+const handBill = (f, description, amount) => require('../services/invoice').create({
+  customerId: f.customerId, scheduledServiceId: f.childId, title: 'Setup', lineItems: [{ description, quantity: 1, unit_price: amount }],
+});
 const officeAlerts = (f) => mockPg('dispatch_alerts').where({ type: 'setup_fee_office_billing', job_id: f.rootId });
 const { setupOwedAtVisit, withoutBilledSetupLine, setupInvoiceLine, recordSetupOnAcceptInvoice } = require('../services/termite-station-setup');
 
@@ -361,6 +364,44 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
     expect(await invoicesOf(f)).toHaveLength(0);
     expect((await officeAlerts(f)).map((a) => Number(a.payload.amount))).toEqual([SETUP]);
     expect((await visitRow(f.rootId)).pending_setup_fee).toBeNull();
+    // The office has it, so the booking window does not offer it as well.
+    const estimate = await mockPg('estimates').where({ id: f.estimateId }).first();
+    expect(await withoutBilledSetupLine(mockPg, estimate, [{ source: 'one_time', serviceKey: 'termite_bait' }])).toEqual([]);
+  });
+
+  test('queued by a closeout that crashed, then billed by hand: the retry bills the year only', async () => {
+    const f = await make();
+    const { queueSetupForVisit } = require('../services/termite-station-setup');
+    await handBill(f, 'Termite Station Setup', SETUP);
+    const stamp = (fee) => mockPg('scheduled_services').where({ id: f.rootId }).update({ pending_setup_fee: fee, updated_at: new Date(Date.now() - 24 * 3600 * 1000) });
+    // Claimed by the closeout that died, not only queued: taken back too, never adopted and billed again.
+    await stamp(-SETUP);
+    await queueSetupForVisit(mockPg, await visitRow(f.rootId));
+    expect((await visitRow(f.rootId)).pending_setup_fee).toBeNull();
+    await stamp(SETUP);
+    await complete(f, f.rootId);
+    expect((await invoicesOf(f)).map((inv) => Number(inv.subtotal)).sort((a, b) => a - b)).toEqual([YEAR, SETUP].sort((a, b) => a - b));
+    expect((await visitRow(f.rootId)).pending_setup_fee).toBeNull();
+    expect(await officeAlerts(f)).toHaveLength(0);
+  });
+
+  test('installed on a later visit of a series since replaced: the new series owes no second setup', async () => {
+    const f = await make();
+    await complete(f, f.rootId, { visitOutcome: 'customer_declined' });
+    await complete(f, f.childId);
+    const [claim] = await mockPg('setup_fee_claims').where({ scheduled_service_id: f.rootId });
+    // The estimate is on the series root only; the claim still names it.
+    expect(claim).toMatchObject({ estimate_id: f.estimateId });
+    const { id: _id, ...root } = await visitRow(f.rootId);
+    f.setupVisitId = randomUUID();
+    await mockPg('scheduled_services').insert({
+      id: f.setupVisitId, customer_id: f.customerId, service_id: root.service_id, service_type: root.service_type, source_estimate_id: f.estimateId,
+      scheduled_date: root.scheduled_date, status: 'pending', estimated_price: YEAR, is_recurring: true, recurring_pattern: 'annual',
+    });
+    expect(await setupOwedAtVisit(mockPg, await visitRow(f.setupVisitId))).toBeNull();
+    // Also when the claim does not name the estimate: the replaced series' own visits show the install.
+    await mockPg('setup_fee_claims').where({ id: claim.id }).update({ estimate_id: null });
+    expect(await setupOwedAtVisit(mockPg, await visitRow(f.setupVisitId))).toBeNull();
   });
 
   test('queued by a closeout that crashed, then the gate turned off: the retry bills the year only', async () => {
@@ -391,11 +432,9 @@ postgres('the yearly termite plan bills its station setup on install day', () =>
     expect((await visitRow(f.rootId)).pending_setup_fee).toBeNull();
   });
 
-  test.each([[SETUP, []], [40, [SETUP - 40]]])('the office typed its own "Termite Station Setup" line for $%s: only what is left goes to the office', async (billed, owed) => {
+  test.each([['Termite Station Setup', SETUP, []], ['Termite Bait Station Setup', SETUP, []], ['Termite Bait Station Setup', 40, [SETUP - 40]]])('the office typed its own "%s" line for $%s: only what is left goes to the office', async (description, billed, owed) => {
     const f = await make();
-    await require('../services/invoice').create({
-      customerId: f.customerId, scheduledServiceId: f.childId, title: 'Setup', lineItems: [{ description: 'Termite Station Setup', quantity: 1, unit_price: billed }],
-    });
+    await handBill(f, description, billed);
     await complete(f, f.rootId);
     expect((await invoicesOf(f)).map((inv) => Number(inv.subtotal)).sort((a, b) => a - b)).toEqual([billed, YEAR].sort((a, b) => a - b));
     expect((await officeAlerts(f)).map((a) => Number(a.payload.amount))).toEqual(owed);

@@ -58,7 +58,7 @@ describe('setup-fee claim → mint → restore lifecycle (admin-dispatch)', () =
   test('the claimed fee rides the SAME completion mint as its own line', () => {
     expect(dispatchSource).toMatch(/const mintOptions = \{[\s\S]{0,4400}extraLineItems: secureSetupFee\s*\n\s*\? \[\{\s*\n\s*description: secureSetupFee\.description,/);
     // 'One-time setup fee', unless the claim is the yearly termite plan's station setup.
-    expect(dispatchSource).toMatch(/secureSetupFee\.description = await require\('\.\.\/services\/termite-station-setup'\)\.queuedSetupLineName\(db, svc\);/);
+    expect(dispatchSource).toMatch(/Object\.assign\(secureSetupFee, await require\('\.\.\/services\/termite-station-setup'\)\.claimedFeeIdentity\(db, svc\)\);/);
     // The line amount is the CLAIMED (stamped-at-selection) value — the
     // billed fee always equals the disclosed fee.
     expect(dispatchSource).toMatch(/unit_price: secureSetupFee\.amount,\s*\n\s*amount: secureSetupFee\.amount,/);
