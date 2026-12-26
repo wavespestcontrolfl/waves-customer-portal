@@ -97,7 +97,7 @@ describe('Pets form kinds', () => {
   });
 
   it('a saved specialty kind opens Other with that sub-choice active, and other fields stay available', async () => {
-    api.getPropertyPreferences.mockResolvedValue({ preferences: { petCount: 1, petsStructured: [{ ...blankPet, name: 'Shelly', type: 'Grass eater' }] }, hasLawnCare: false });
+    api.getPropertyPreferences.mockResolvedValue({ preferences: { petCount: 1, petsStructured: [{ ...blankPet, name: 'Shelly', type: 'Grass eater', breed: 'Gopher tortoise' }] }, hasLawnCare: false });
     render(<PropertyTab customer={customer} />);
     await screen.findByText('Pet 1');
     expect(screen.getByRole('button', { name: 'Other' })).toHaveAttribute('aria-pressed', 'true');
