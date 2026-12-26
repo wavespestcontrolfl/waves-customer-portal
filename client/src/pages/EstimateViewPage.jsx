@@ -1237,6 +1237,18 @@ export function oneTimeExtrasForPaymentNote(pricing, estimate, serviceMode) {
   return Math.max(0, Math.round((total - setup) * 100) / 100);
 }
 
+// Up-front rows beside the first application, beyond the WaveGuard setup: every accept path invoices them.
+function upFrontInvoiceRows(pricing) {
+  return [
+    [pricing?.rodentBaitSetupFee, 'Bait Station Setup'],
+    // The mosquito misting installation (misting PR 2a) is invoiced up front beside the first application on the standard,
+    // invoice-mode and annual-prepay invoices, never prepay-waived: PPB previews it as its own row, labeled by the tier.
+    [pricing?.mistingInstallFee, 'Mosquito Misting System Installation'],
+    // Lethal Bronzing UF lab test pass-through (GATE_PALM_PRICING_V2) is invoiced up front on standard, invoice-mode, and annual-prepay invoices.
+    [pricing?.palmLabTestFee, 'UF Lethal Bronzing Lab Test'],
+  ].filter(([fee]) => Number(fee?.amount) > 0).map(([fee, label]) => ({ label: fee.label || label, amount: Number(fee.amount) }));
+}
+
 // The misting installation rides the one-time breakdown but is invoiced up front with the accept (PPB previews it via
 // extraInvoiceRows), so it is not an "after completion" extra either.
 export function isMistingInstallBreakdownRow(item = {}) {
@@ -9596,20 +9608,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // Up-front rows beyond the WaveGuard setup (codex #3591 r33 P1): the
   // frozen rodent bait-station setup is invoiced beside the first
   // application by BOTH accept paths, so the payment choice previews it.
-  const rodentSetupInvoiceRows = [
-    ...(Number(pricing?.rodentBaitSetupFee?.amount) > 0
-      ? [{ label: pricing.rodentBaitSetupFee.label || 'Bait Station Setup', amount: Number(pricing.rodentBaitSetupFee.amount) }]
-      : []),
-    // The mosquito misting installation (misting PR 2a) is invoiced up front beside the first application on the standard,
-    // invoice-mode and annual-prepay invoices, never prepay-waived: PPB previews it as its own row, labeled by the tier.
-    ...(Number(pricing?.mistingInstallFee?.amount) > 0
-      ? [{ label: pricing.mistingInstallFee.label || 'Mosquito Misting System Installation', amount: Number(pricing.mistingInstallFee.amount) }]
-      : []),
-    // Lethal Bronzing UF lab test pass-through (GATE_PALM_PRICING_V2) is invoiced up front on standard, invoice-mode, and annual-prepay invoices.
-    ...(Number(pricing?.palmLabTestFee?.amount) > 0
-      ? [{ label: pricing.palmLabTestFee.label || 'UF Lethal Bronzing Lab Test', amount: Number(pricing.palmLabTestFee.amount) }]
-      : []),
-  ];
+  const rodentSetupInvoiceRows = upFrontInvoiceRows(pricing);
   // The after-visit card promise the capture surfaces render (GitHub Codex #5481
   // r3): the server's best-case promise (/data afterVisitConsent + version) AND
   // an invoice shape that is actually deferred to the first visit — a setup-only

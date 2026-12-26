@@ -334,7 +334,7 @@ describe('audit 5: the customer previews carry the install line the invoices bil
 
   test('the client previews the install via the same extraInvoiceRows seam and keeps it out of the after-completion extras', () => {
     const client = fs.readFileSync(path.join(__dirname, '..', '..', 'client/src/pages/EstimateViewPage.jsx'), 'utf8');
-    expect(client).toContain('pricing?.mistingInstallFee?.amount');
+    expect(client).toContain("[pricing?.mistingInstallFee, 'Mosquito Misting System Installation'],");
     expect(client).toContain('isMistingInstallBreakdownRow(row)');
   });
 });
