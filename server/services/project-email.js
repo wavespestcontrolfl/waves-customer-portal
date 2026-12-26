@@ -586,7 +586,7 @@ async function sendPrepGuide({
     customer,
     templateKey: resolvedTemplateKey,
     payload,
-    content: await require('./prep-email').shortPrepEmail(resolvedTemplateKey, { first_name: payload.first_name, last_name: customer?.last_name, email: recipient?.email, prep_url: payload.prep_url }),
+    content: await require('./prep-email').shortPrepEmail(resolvedTemplateKey, { ...customer, first_name: payload.first_name, email: recipient.email, prep_url: payload.prep_url }),
     suppressionGroupKey: SERVICE_GROUP,
     categories: ['project_prep', `project_type_${safeKey(project?.project_type)}`],
     triggerEventId: `project_prep.ready:${project?.id || 'unknown'}:${resolvedTemplateKey}`,
