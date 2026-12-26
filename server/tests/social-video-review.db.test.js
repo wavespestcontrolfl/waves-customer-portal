@@ -1,0 +1,153 @@
+/** The office's side of social videos, on PostgreSQL. The sites are fakes: nothing here posts. */
+const { randomUUID } = require('crypto');
+
+const mockReel = jest.fn();
+const mockFacebook = jest.fn();
+const mockJudge = jest.fn();
+const mockRunEdits = jest.fn();
+const mockFlags = { dryRun: false };
+const mockReady = jest.fn();
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/social-videos/edit', () => ({ runEdits: mockRunEdits }));
+jest.mock('../services/social-compliance-judge', () => ({ judgeSocialCopy: mockJudge }));
+jest.mock('../services/social-media', () => ({
+  validateContent: jest.requireActual('../services/social-media').validateContent,
+  SOCIAL_FLAGS: mockFlags,
+  assertSocialPublishingReady: mockReady,
+  postToInstagramReel: mockReel,
+  postToFacebookVideo: mockFacebook,
+}));
+jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: async (_s3, command) => `https://storage.test/${command.input.Key}` }));
+
+// CI's DB-gated step selects suites by this exact line (.github/workflows/tests.yml).
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
+
+postgres('the office reviewing social videos', () => {
+  const db = require('../models/db');
+  const { waiting, post, retry, reject } = require('../services/social-videos/review');
+  const BOTH = { platforms: ['instagram', 'facebook'], caption: 'A nest came down today.' };
+  let id;
+  const video = async (over = {}) => {
+    [{ id }] = await db('social_videos').insert({
+      scheduled_service_id: randomUUID(), clip_key: 'c.mov', video_key: 'v.mp4', poster_key: 'p.jpg', content_type: 'video/mp4', status: 'ready', headline: 'Wasps', ...over,
+    }).returning('id');
+  };
+  const status = async () => (await db('social_videos').where({ id }).first('status')).status;
+  const sites = async () => Object.fromEntries((await db('social_video_posts').where({ social_video_id: id })).map((row) => [row.platform, row.status]));
+  const send = async (ask = BOTH) => { const { sent } = await post(id, ask); await sent; };
+  const clean = async () => {
+    await db('social_videos').del();
+    await db('social_media_posts').where({ source_type: 'social_video' }).del();
+  };
+
+  beforeEach(async () => {
+    mockFlags.dryRun = false;
+    mockReady.mockReset().mockResolvedValue({ ready: true });
+    mockJudge.mockReset().mockResolvedValue({ ok: true, compliant: true, violations: [] });
+    mockReel.mockReset().mockResolvedValue({ postId: 'ig1' });
+    mockFacebook.mockReset().mockResolvedValue({ postId: 'fb1' });
+    await clean();
+    await video();
+  });
+  afterAll(async () => { await clean(); await db.destroy(); });
+
+  it('posts to the picked sites with the caption, and records them in the post history', async () => {
+    await send();
+    expect(mockReel).toHaveBeenCalledWith(BOTH.caption, 'https://storage.test/v.mp4');
+    expect(mockFacebook).toHaveBeenCalledWith(BOTH.caption, null, 'https://storage.test/v.mp4');
+    expect(await status()).toBe('posted');
+    const [logged] = await db('social_media_posts').where({ source_type: 'social_video' });
+    expect(logged).toMatchObject({ title: 'Wasps', description: BOTH.caption, status: 'published' });
+    expect(logged.platforms_posted.map((site) => site.postId)).toEqual(['ig1', 'fb1']);
+    expect((await waiting()).videos).toEqual([]);
+  });
+
+  it('posts once when Post is pressed twice at the same moment', async () => {
+    const asks = await Promise.allSettled([post(id, BOTH), post(id, BOTH)]);
+    await Promise.all(asks.map((ask) => ask.value?.sent));
+    expect(asks.map((ask) => ask.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(mockReel).toHaveBeenCalledTimes(1);
+    expect(mockFacebook).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a video whose one site refused it, and posts again to that site alone', async () => {
+    mockReel.mockRejectedValueOnce(new Error('Instagram Reel container 400: bad'));
+    await send();
+    expect(await sites()).toEqual({ instagram: 'failed', facebook: 'posted' });
+    expect((await waiting()).videos[0]).toMatchObject({ id, status: 'posting', posts: expect.arrayContaining([{ platform: 'instagram', status: 'failed' }]) });
+    await expect(post(id, BOTH)).rejects.toMatchObject({ status: 409 });
+    expect(await sites()).toEqual({ instagram: 'failed', facebook: 'posted' });
+    await send({ ...BOTH, platforms: ['instagram'] });
+    expect(await status()).toBe('posted');
+    expect(mockFacebook).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a lost answer', 'fetch failed', 'unsure'],
+    ['an error on their side while publishing', 'Instagram Reel publish 500: oops', 'unsure'],
+    ['a no while publishing', 'Instagram Reel publish 400: no', 'failed'],
+    ['a video they could not take in', 'Instagram media not ready after 100s: null', 'failed'],
+  ])('reads %s as %s: %s', async (_name, message, expected) => {
+    mockReel.mockRejectedValue(new Error(message));
+    await send({ ...BOTH, platforms: ['instagram'] });
+    expect(await sites()).toEqual({ instagram: expected });
+  });
+
+  it('says it is unsure of an ask whose server died, and never asks again by itself', async () => {
+    await db('social_videos').where({ id }).update({ status: 'posting' });
+    await db('social_video_posts').insert({ social_video_id: id, platform: 'facebook', updated_at: new Date(Date.now() - 20 * 60000) });
+    expect((await waiting()).videos[0].posts).toEqual([{ platform: 'facebook', status: 'unsure' }]);
+    expect(mockFacebook).not.toHaveBeenCalled();
+  });
+
+  it.each(['held', 'failed', 'queued', 'editing', 'rejected', 'posted'])('never posts a %s video', async (state) => {
+    await db('social_videos').where({ id }).update({ status: state });
+    await expect(post(id, BOTH)).rejects.toMatchObject({ status: 409 });
+    expect(mockReel).not.toHaveBeenCalled();
+  });
+
+  it('posts nothing in dry run, while paused, without a caption, or with a claim in it', async () => {
+    mockFlags.dryRun = true;
+    await expect(post(id, BOTH)).rejects.toMatchObject({ status: 400 });
+    mockFlags.dryRun = false;
+    mockReady.mockResolvedValue({ ready: false });
+    await expect(post(id, BOTH)).rejects.toMatchObject({ status: 400 });
+    expect((await waiting()).platforms).toEqual([]);
+    mockReady.mockResolvedValue({ ready: true });
+    await expect(post(id, { ...BOTH, caption: ' ' })).rejects.toMatchObject({ status: 400 });
+    await expect(post(id, { ...BOTH, caption: 'Guaranteed 100% effective.' })).rejects.toMatchObject({ status: 400 });
+    mockJudge.mockResolvedValue({ ok: true, compliant: false, violations: ['Claims safety'] });
+    await expect(post(id, BOTH)).rejects.toMatchObject({ status: 400, message: 'Claims safety' });
+    expect(mockReel).not.toHaveBeenCalled();
+    expect(await sites()).toEqual({});
+  });
+
+  it('rejects a video, but calls one that may be on a site posted', async () => {
+    await reject(id);
+    expect(await status()).toBe('rejected');
+    await video({ status: 'posting' });
+    await db('social_video_posts').insert({ social_video_id: id, platform: 'facebook' });
+    await expect(reject(id)).rejects.toMatchObject({ status: 409 });
+    await db('social_video_posts').update({ status: 'unsure' });
+    await reject(id);
+    expect(await status()).toBe('posted');
+  });
+
+  it('closes a video that is on every site when its server died before saying so', async () => {
+    await db('social_videos').where({ id }).update({ status: 'posting' });
+    await db('social_video_posts').insert({ social_video_id: id, platform: 'instagram', status: 'posted' });
+    expect((await waiting()).videos).toEqual([]);
+    expect(await status()).toBe('posted');
+  });
+
+  it('sends a failed video through again, never a ready or held one', async () => {
+    await expect(retry(id)).rejects.toMatchObject({ status: 409 });
+    await db('social_videos').where({ id }).update({ status: 'held' });
+    await expect(retry(id)).rejects.toMatchObject({ status: 409 });
+    await db('social_videos').where({ id }).update({ status: 'failed', attempts: 2 });
+    await retry(id);
+    expect(await db('social_videos').where({ id }).first('status', 'attempts')).toEqual({ status: 'queued', attempts: 0 });
+    expect(mockRunEdits).toHaveBeenCalled();
+  });
+});

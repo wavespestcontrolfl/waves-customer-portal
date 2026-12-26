@@ -1,0 +1,161 @@
+// admin-ui-standard: v1
+//
+// Social videos waiting for the office (GATE_SOCIAL_VIDEOS; off, the list answers 404 and nothing shows). A video
+// leaves the page once it is posted or rejected.
+import React, { useCallback, useEffect, useState } from "react";
+import BoxWithTools from "../../../components/admin/BoxWithTools";
+import { SourceLabel } from "../../../components/admin/brandMarks";
+import DictationButton from "../../../components/tech/DictationButton";
+import { ActionFeedback, Button, Card, Textarea } from "../../../components/ui";
+import useVisiblePageRefresh from "../../../hooks/useVisiblePageRefresh";
+import { adminFetch } from "../../../lib/adminFetch";
+import { platformLabel } from "./labels";
+
+const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+const problemWords = ({ text, at }) => (Number.isFinite(at) ? `${text} at ${clock(at)}` : text);
+const names = (posts) => posts.map((post) => platformLabel(post.platform)).join(" and ");
+
+async function send(path, body) {
+  const reply = await adminFetch(`/admin/social-videos${path}`, { method: "POST", body: body || {} });
+  if (reply.ok) return;
+  const { error } = await reply.json().catch(() => ({}));
+  throw new Error((reply.status < 500 && error) || "That did not go through.");
+}
+
+function useSocialVideos() {
+  const [list, setList] = useState({ videos: [], platforms: [] });
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(async () => {
+    try {
+      const reply = await adminFetch("/admin/social-videos");
+      const off = reply.status === 404;
+      if (!reply.ok && !off) throw new Error(`HTTP ${reply.status}`);
+      setList(off ? { videos: [], platforms: [] } : await reply.json());
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  const moving = list.videos.some((video) => ["queued", "editing"].includes(video.status) || video.posts.some((post) => post.status === "posting"));
+  useVisiblePageRefresh(load, { intervalMs: moving ? 10_000 : 120_000 });
+  return { ...list, failed, load };
+}
+
+// One press at a time on a card. The list is read again after it, also when it failed: another person may have been first.
+function usePress(video, load) {
+  const [state, setState] = useState({ busy: "", error: "" });
+  const press = async (action, body) => {
+    setState({ busy: action, error: "" });
+    let error = "";
+    try {
+      await send(`/${video.id}/${action}`, body);
+    } catch (err) {
+      error = err.message;
+    }
+    await load();
+    setState({ busy: "", error });
+  };
+  const button = (action, label, props = {}, body) => (
+    <Button {...props} loading={state.busy === action} disabled={Boolean(state.busy) || props.disabled} onClick={() => press(action, body)}>{label}</Button>
+  );
+  return { button, error: state.error };
+}
+
+function PickSites({ platforms, picked, onChange }) {
+  return (
+    <div className="grid grid-cols-2 gap-2" role="group" aria-label="Post to">
+      {platforms.map((site) => (
+        <Button key={site} aria-pressed={picked.includes(site)} className="!px-2"
+          onClick={() => onChange(picked.includes(site) ? picked.filter((one) => one !== site) : [...picked, site])}>
+          <SourceLabel kind={site}>{platformLabel(site)}</SourceLabel>
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+function ReadyVideo({ video, platforms, load }) {
+  const [caption, setCaption] = useState(video.caption || "");
+  const [left, setLeft] = useState([]);
+  const { button, error } = usePress(video, load);
+  const picked = platforms.filter((site) => !left.includes(site));
+  return (
+    <>
+      <video controls playsInline preload="none" src={video.video} poster={video.poster} aria-label="Video" className="mx-auto aspect-[9/16] w-full max-w-[280px] rounded-md object-cover md:mx-0" />
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
+        <BoxWithTools value={caption} tools={(
+          <DictationButton title="Dictate caption" size={38} onAppend={(words) => setCaption((prev) => (prev.trim() ? `${prev.trimEnd()} ${words}` : words))} />
+        )}>
+          <Textarea data-own-mic="true" aria-label="Caption" rows={7} value={caption} onChange={(e) => setCaption(e.target.value)} />
+        </BoxWithTools>
+        {platforms.length
+          ? <PickSites platforms={platforms} picked={picked} onChange={(next) => setLeft(platforms.filter((site) => !next.includes(site)))} />
+          : <div className="text-alert-fg">Posting is off</div>}
+        {error && <ActionFeedback error>{error}</ActionFeedback>}
+        <div className="flex gap-2">
+          {button("post", "Post", { variant: "primary", disabled: !picked.length || !caption.trim() }, { platforms: picked, caption })}
+          {button("reject", "Reject", { variant: "ghost" })}
+        </div>
+      </div>
+    </>
+  );
+}
+
+// What a video that cannot be posted yet says, and its way on.
+function stateOf(video) {
+  const having = (status) => video.posts.filter((post) => post.status === status);
+  if (having("posting").length) return { doing: `Posting to ${names(having("posting"))}` };
+  if (video.status === "posting") {
+    const [no, unsure] = [having("failed"), having("unsure")];
+    return {
+      wrong: [no.length && `${names(no)} did not post`, unsure.length && `May already be on ${names(unsure)}. Look there before Retry.`].filter(Boolean),
+      action: ["post", "Retry", { platforms: [...no, ...unsure].map((post) => post.platform), caption: video.caption }],
+    };
+  }
+  if (["queued", "editing"].includes(video.status)) return { doing: "Blurring" };
+  const wrong = video.problems.map(problemWords);
+  if (video.status === "failed") return { wrong, action: ["retry", "Retry"] };
+  return { wrong, action: video.problems.some((problem) => problem.box) && ["blur", "Blur"] };
+}
+
+function WaitingVideo({ video, load }) {
+  const { button, error } = usePress(video, load);
+  const { doing, wrong = [], action } = stateOf(video);
+  return (
+    <>
+      {video.poster && <img src={video.poster} alt="" className="aspect-[9/16] w-24 shrink-0 rounded-md object-cover" />}
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
+        {doing && <div role="status">{doing}</div>}
+        {wrong.length > 0 && <ul className="m-0 list-none p-0 text-alert-fg">{wrong.map((words, i) => <li key={i}>{words}</li>)}</ul>}
+        {error && <ActionFeedback error>{error}</ActionFeedback>}
+        {!doing && (
+          <div className="flex gap-2">
+            {action && button(action[0], action[1], { variant: "primary" }, action[2])}
+            {button("reject", "Reject", { variant: "ghost" })}
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+export default function SocialVideos() {
+  const { videos, platforms, failed, load } = useSocialVideos();
+  return (
+    <>
+      {failed && <ActionFeedback error onRetry={load} className="mb-4">Videos did not load.</ActionFeedback>}
+      {videos.map((video) => {
+        const ready = video.status === "ready";
+        return (
+          <Card key={video.id} role="group" aria-label={`Video from ${video.technician || "a visit"}`} className="mb-4 p-4 text-14">
+            <h2 className="mb-3 mt-0 text-16 font-medium text-ink-primary">{video.technician || "Video"}</h2>
+            <div className={ready ? "flex flex-col gap-4 md:flex-row" : "flex gap-4"}>
+              {ready ? <ReadyVideo video={video} platforms={platforms} load={load} /> : <WaitingVideo video={video} load={load} />}
+            </div>
+          </Card>
+        );
+      })}
+    </>
+  );
+}
