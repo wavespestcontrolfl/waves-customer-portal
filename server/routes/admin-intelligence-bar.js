@@ -3997,7 +3997,7 @@ async function answerOnShortPath({ req, res, context, activeTask, taskContext, r
       result.reason = `refused_${proposed.modelResult?.code || 'by_check'}`;
     }
   }
-  const outcome = !reply ? 'full_bar' : reply.pendingActions.length ? 'card' : reply.spokenAsk ? 'asked' : 'answered';
+  const outcome = !reply ? 'full_bar' : reply.pendingActions.length ? 'card' : 'asked';
   await VoiceFast.record(result, { outcome, startedAt });
   if (!reply) return false;
   const saved = await require('../services/intelligence-bar/voice-reply').saveSpokenReply({ context, activeTask, actorId, reply, turn, historyBase, priorThread, prompt,

@@ -11,12 +11,6 @@ const check = (words, fields, { screen = '', exact, answer, customerId, visitId,
 
 // Ways to say it that no list of words holds. Only words that change what he wants send a command to today's path.
 describe('any wording, when nothing in it changes what he wants', () => {
-  test.each([['who am I rolling to after this'], ["who's the very next name on my sheet"], ['where do I point the truck next'], ["all right who's up next on my run"]])('next stop: %s', async (words) => {
-    expect((await check(words, { action: 'next_stop' })).reply).toMatch(/Sam Porter at 2 PM/);
-  });
-  test.each([['run me through tomorrow real quick'], ['how many places do I have to hit tomorrow'], ['what kind of a day am I looking at tomorrow']])('my schedule: %s', async (words) => {
-    expect((await check(words, { action: 'my_schedule', day: '2026-12-22' })).reply).toMatch(/^You have 2 stops on Tuesday/);
-  });
   test('the day of the visit he cancels, when only code read it', async () => {
     expect((await check("scratch tomorrow's stop at Jane Doe's", { action: 'cancel_visit', person: 'Jane Doe' })).toolUse.input).toEqual({ appointment_id: 'jane-pest' });
   });
@@ -77,21 +71,10 @@ describe('a fresh set, 2026-12-26', () => {
     expect((await check("Pull Alice Brandt's January 6th lawn visit from the schedule.", heard)).toolUse.input).toEqual({ appointment_id: 'alice-lawn' });
     expect((await check("Pull Alice Brandt's January 6th lawn visit from my schedule.", heard)).kind).toBe('full_bar');
   });
-  test('one day said twice is one day', async () => {
-    expect((await check("Do I have any jobs sitting on New Year's Eve, December 31?", { action: 'my_schedule', day: '2026-12-31' })).reply).toContain('no stops on Thursday, December 31');
-  });
   test('the day before "visit" names the visit, also when the model gave only the new day', async () => {
     const heard = { action: 'move_visit', person: 'Jane Doe', day: '2026-12-28', time: '13:30' };
     expect((await check("bump Jane Doe's Tuesday visit over to Monday December 28 at 1:30 PM", heard)).toolUse.input).toEqual({ appointment_id: 'jane-pest', new_date: '2026-12-28', new_time_window: '1:30 PM' });
     expect((await check('move Jane Doe Tuesday or Monday December 28 at 1:30 PM', heard)).kind).not.toBe('action');
-  });
-  test('"pull his next visit" may take it off: no answer, and no card', async () => {
-    expect((await check("Hey, can you pull Robert Fielding's next visit?", { action: 'next_visit', person: 'Robert Fielding' })).kind).toBe('full_bar');
-    expect((await check("pull up Robert Fielding's next visit", { action: 'next_visit', person: 'Robert Fielding' })).kind).toBe('answer');
-  });
-  test('"next stop today" is his next stop, "next stop tomorrow" is another question', async () => {
-    expect((await check('gimme the next stop I got today', { action: 'next_stop', day: '2026-12-21' })).reply).toMatch(/Sam Porter at 2 PM/);
-    expect((await check('gimme the next stop I got tomorrow', { action: 'next_stop', day: '2026-12-22' })).kind).toBe('full_bar');
   });
   test('"asking whether" leaves the words to be written: no text goes out like that', async () => {
     const text = (words, message) => check(words, { action: 'text_customer', person: 'Karen Whitlock', message });
@@ -103,10 +86,6 @@ describe('a fresh set, 2026-12-26', () => {
     expect((await cancel3('Sarasota')).toolUse.input).toEqual({ appointment_id: 'mary1-pest' });
     expect((await cancel3('Venice')).kind).not.toBe('action');
   });
-  test('"Mary Smith\'s next stop" is hers, and "my next stop" is his', async () => {
-    expect((await check("Mary Smith's next stop?", { action: 'next_stop', person: 'Mary Smith' })).reason).toBe('two_people');
-    expect((await check("what's my next stop after Jane Doe", { action: 'next_stop', person: 'Jane Doe' })).kind).toBe('full_bar');
-  });
   test('"nix her next visit" gets no answer about when it is', async () => {
     expect((await check('hey nix her next visit', { action: 'next_visit', open_record: true }, { screen: 'jane' })).kind).toBe('full_bar');
   });
@@ -114,9 +93,6 @@ describe('a fresh set, 2026-12-26', () => {
     const heard = cancel({ person: 'Karen Whitlock', current_day: '2026-12-31' });
     expect((await check("wipe Karen Whitlock's Thursday stop", heard)).toolUse.input).toEqual({ appointment_id: 'karen-mosquito' });
     expect((await check("wipe Karen Whitlock's December 24th stop", heard)).kind).not.toBe('action');
-  });
-  test.each([['Where am I headed after I pull out of here?'], ['after this lawn whos waiting on me'], ['Alright, tell me where I gotta drive next.']])('next stop: %s', async (words) => {
-    expect((await check(words, { action: 'next_stop' })).reply).toMatch(/Sam Porter at 2 PM/);
   });
   test('"how long a drive" is another question', async () => {
     expect((await check('how long do I have to drive to my next stop', { action: 'next_stop' })).kind).toBe('full_bar');

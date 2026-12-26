@@ -17,10 +17,9 @@ const { classifyAppointmentType } = require('../appointment-tagger');
 const TaskContext = require('./task-context');
 const Spend = require('./voice-spend');
 const Words = require('./voice-words');
-const { nextStop, mySchedule, nextVisit, clockText } = require('./voice-answers');
 const { unknownWords, saysWhere, streetType } = require('./voice-known-words');
 const { isReService } = require('../re-service');
-const { isPlacedOrLegacyDateOnly, placedOrLegacySql } = require('../stops-ahead');
+const { placedOrLegacySql } = require('../stops-ahead');
 const { ACTIONS, SCHEMA, SYSTEM, UNITS, modelInput, longDay } = require('./voice-fields');
 const { TERMINAL_APPOINTMENT_STATUSES } = require('./proposal-pins');
 const { etDateString, dateOnlyString } = require('../../utils/datetime-et');
@@ -31,12 +30,16 @@ const MAX_OUTPUT_TOKENS = 2000;
 const TIMEOUT_MS = 5000;
 const CODES = { gate_code: 'property_gate_code', community_gate_code: 'neighborhood_gate_code', garage_code: 'garage_code', lockbox_code: 'lockbox_code' };
 
+function clockText(time) {
+  if (!/^\d{1,2}:\d{2}/.test(time || '')) return time || '';
+  const [h, m] = time.split(':').map(Number);
+  return `${h % 12 || 12}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h >= 12 ? 'PM' : 'AM'}`;
+}
 const dollars = (n) => `$${Number(n).toFixed(2).replace(/\.00$/, '')}`;
 
 const bar = (reason) => ({ kind: 'full_bar', reason });
 const CHOICES = 4;
 const ask = (reason, question, choices = []) => ({ kind: 'ask', reason, question, choices: [...new Set(choices)].slice(0, CHOICES) });
-const reply = (text) => ({ kind: 'answer', reply: text });
 const norm = (value) => String(value || '').toLowerCase().replace(/[’']s\b/g, '').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 const saidIn = (value, words) => {
   const said = new Set(`${norm(words)} ${norm(Words.fold(words))}`.split(' '));
@@ -100,21 +103,7 @@ async function visitById(id) {
   return db('scheduled_services').where({ id }).first('id', 'customer_id');
 }
 
-/** The open stops of one day on this login's own route, in order; `here` = he is there now. Services of one customer at one time are one stop (stops-ahead.js). */
-async function dayStops(technicianId, date) {
-  const Day = require('../tech-instant-answers');
-  const stops = new Map();
-  for (const row of (await Day.dayStops(db, technicianId, date)).filter(isPlacedOrLegacyDateOnly)) { // one that waits for its place is no stop yet
-    const key = `${row.customer_id}|${row.window_start || ''}`;
-    const stop = stops.get(key) || { ...row, here: false, services: [] };
-    stop.here ||= Day.atStop(row);
-    stop.services.push(row.service_type);
-    stops.set(key, stop);
-  }
-  return [...stops.values()].map(({ services, ...stop }) => ({ ...stop, service_type: [...new Set(services)].join(' and ') }));
-}
-
-const LOOKUPS = { dayStops, allCustomers, openVisits, comingVisits, visitById, customerById: TaskContext.customerById };
+const LOOKUPS = { allCustomers, openVisits, comingVisits, visitById, customerById: TaskContext.customerById };
 
 const asCustomer = (c) => ({ customer: { id: c.id, name: nameOf(c), city: norm(c.city), address: norm(c.address_line1) } });
 
@@ -288,7 +277,7 @@ function readDayAndTime(fields, words, now) {
   const clock = Words.timesIn(day.rest);
   if (day.unsupported || clock.unsupported) return bar('day_or_time_not_read');
   // "New Year's Eve, December 31": one day, said twice in a row.
-  const said = day.days.filter((d, i, all) => !(i && d.readings.length === 1 && String(d.readings) === String(all[i - 1].readings) && (fields.action === 'my_schedule' || !folded.slice(all[i - 1].end, d.index).trim())));
+  const said = day.days.filter((d, i, all) => !(i && d.readings.length === 1 && String(d.readings) === String(all[i - 1].readings) && !folded.slice(all[i - 1].end, d.index).trim()));
   // The model may put "March 22" in the year that is over; the words say no year, and code read the next one.
   const comingYear = (date) => (date && date < etDateString(now) && said.flatMap((d) => d.readings).find((read) => read.slice(4) === date.slice(4))) || date;
   // "Bump her Tuesday visit to Monday": the model gave only the new day; the first one names the visit.
@@ -409,31 +398,13 @@ function cancelsOneVisit(words, { said, pointed, screen }) {
   return (/\bcancel/.test(plain) || !OFF_A_ROUTE.test(plain)) && Boolean(ONE_VISIT.test(plain) || pointed || theOpenOne || said.currentDay || said.currentTime);
 }
 const HOUSE_NOTE = /\b(?:house|home) notes?\b/;
-// "When is MY next stop at Tom's": another technician's visit is no answer.
-const HIS_OWN = /\b(?:my|i|with me)\b/;
 // "Pull John Carver off my route for the 29th" takes him off that day: no move to it.
 const OFF_THE_ROUTE = /^(?=.*\b(?:off|from)\b).*\b(?:route|schedule|calendar|books?|list|board|sheet|run)\b/;
 
 const BUILD = {
   async cancel_visit(fields, ctx) {
-    if (unknownWords('cancel_visit', { ...ctx, fields, words: monthOfVisit(ctx.words) ? ctx.words.replace(MONTH_VISIT, '') : ctx.words }).length) return bar('word_not_known');
+    if (unknownWords({ ...ctx, fields, words: monthOfVisit(ctx.words) ? ctx.words.replace(MONTH_VISIT, '') : ctx.words }).length) return bar('word_not_known');
     return cancelsOneVisit(ctx.words, ctx) ? call('cancel_appointment', { appointment_id: ctx.visit.id }) : bar('cancel_what');
-  },
-  async next_visit(fields, { customer, visits, words, now, technicianId, pointed, screen }) {
-    if (/\bpull\b(?! up)/.test(norm(words)) || CANCELS.test(norm(words))) return bar('another_question'); // "pull his next visit": look it up, or take it off? "Nix her next visit" is no question
-    if (pointed || (screen.visitId && !/\b(?:next|again|upcoming|due)\b/.test(norm(words)))) return bar('another_question'); // "what time is that appointment": the open one
-    const day = Words.daysIn(Words.fold(words), now); // "is she booked Tuesday", "her next visit at 1 PM": not simply the next one
-    const time = Words.timesIn(day.rest);
-    const more = [day.days.length, day.unsupported, time.times.length, time.unsupported, unknownWords('next_visit', { words, fields, customer, now }).length];
-    if (more.some(Boolean)) return bar('another_question');
-    const next = visits.find((v) => !fields.service || sameService(v, fields.service));
-    if (HIS_OWN.test(norm(words)) && next && String(next.technician_id) !== String(technicianId)) return bar('another_question');
-    // "No turf visit booked" is said only of a kind code knows, when nothing booked is near it: a termite inspection, when he asks for "termite", is.
-    const kinds = norm(fields.service).match(KIND) || [];
-    const asked = kindOf(fields.service);
-    const known = norm(fields.service).split(' ').every((word) => ANY_SERVICE.has(word) || KIND_SAID.has(word));
-    if (!next && fields.service && (!known || visits.some((v) => kindOf(v.service_type) === asked || kinds.some((kind) => norm(v.service_type).includes(kind))))) return bar('another_question');
-    return reply(nextVisit(customer, visits, fields.service, next));
   },
   async move_visit(fields, { said, visit, words }) {
     if (OFF_THE_ROUTE.test(norm(words))) return bar('off_the_route');
@@ -489,8 +460,7 @@ const STOCK = {
   restock_request: (fields, quantity) => ['create_restock_request', { product_name: fields.product, quantity, unit: fields.unit }],
 };
 const ON_A_VISIT = new Set(['move_visit', 'assign_technician', 'cancel_visit']);
-const NEEDS_VISITS = new Set([...ON_A_VISIT, 'visit_price', 'next_visit']);
-const REALLY_BOOKED = new Set(['cancel_visit', 'next_visit']); // what is read aloud as the next one is what is canceled
+const NEEDS_VISITS = new Set([...ON_A_VISIT, 'visit_price']);
 const MOVES = /\b(?:move|push|bump|slide|shift|reschedule|change)\b/i;
 const WITH_A_DAY = new Set([...ON_A_VISIT, 'book_visit']);
 
@@ -511,11 +481,11 @@ function notTheVisit({ visit, words, technicianId }) {
 async function addVisits(fields, ctx, find) {
   if (visitNotFollowed(fields.action, ctx.words)) return bar('visit_not_followed');
   if (manyKinds(fields.service)) return bar('many_kinds');
-  if (REALLY_BOOKED.has(fields.action) && fields.service && !saidIn(fields.service, ctx.words)) return bar('service_not_in_words');
+  if (fields.action === 'cancel_visit' && fields.service && !saidIn(fields.service, ctx.words)) return bar('service_not_in_words');
   const pointed = pointsAtVisit(ctx.words, ctx.customer, ctx.screen);
   if (pointed.kind) return pointed;
   ctx.pointed = pointed;
-  ctx.visits = await (REALLY_BOOKED.has(fields.action) ? find.comingVisits : find.openVisits)(ctx.customer.id, ctx.now);
+  ctx.visits = await (fields.action === 'cancel_visit' ? find.comingVisits : find.openVisits)(ctx.customer.id, ctx.now);
   if (ctx.visits.some((v) => v.here)) return bar('visit_under_way'); // is "her next visit" this one or the one after it?
   if (atAnotherHome(ctx)) return bar('visit_at_another_home');
   if (!ON_A_VISIT.has(fields.action)) return null;
@@ -530,7 +500,6 @@ const GENERIC_SERVICE = new RegExp(`\\b(?:${MONTHS.join('|')}|visits?|appointmen
 function cleaned(answer) {
   const fields = Object.fromEntries(Object.entries(answer || {}).map(([k, v]) => [k, typeof v === 'string' ? (/[a-z0-9]/i.test(v) ? v.replace(/^["'`\s]+|["'`\s]+$/g, '') : '') : v]));
   if (POINTS_AT_SCREEN.test(norm(fields.person))) Object.assign(fields, { person: '', open_record: true }); // "her" names nobody
-  if (fields.action === 'next_stop' && fields.person) fields.action = 'next_visit'; // "Mary Smith's next stop" is hers, not his
   return { ...fields, service: String(fields.service || '').replace(GENERIC_SERVICE, ' ').replace(/\s+/g, ' ').trim() };
 }
 
@@ -585,32 +554,6 @@ function readSaid(fields, words, now) {
   return readDayAndTime({ ...fields, ...on }, words, now);
 }
 
-// The small model may take a question for the nearest one of these three. A word that is not known (another town,
-// a technician, "last") goes to today's path: a wrong fact said aloud is as bad as a wrong card.
-const AFTER_THIS_ONE = /\b(?:after|once|when) (?:this(?: (?:one|stop|house|visit|job|yard|lawn|place|customer))?|here|I(?:['’]m| am)? (?:done|finished?|wrap(?:ped)? up|leave|pull out|take off|roll out)(?: of)?(?: here| this(?: one)?)?)(?=[,.?!]|$| (?:where|who|what)(?:['’]?s)?\b)/i;
-
-/** What is left of his own day, or another day of his. A day that is over has no open stops to tell. */
-async function groundOwnDay(fields, words, { now, find, technicianId }) {
-  if (!technicianId) return bar('no_own_route');
-  const question = words.replace(AFTER_THIS_ONE, '').replace(/\bwhere (?:do |am |should )?I(?:['’]m)? (?:(?:gotta|got to|need to|have to|going to|gonna|supposed to) )?(?:drive|driving)\b/i, 'where');
-  if (unknownWords(fields.action, { words: question, fields, now }).length) return bar('another_question');
-  const today = etDateString(now);
-  if (fields.action === 'next_stop') {
-    const day = Words.daysIn(Words.fold(question), now); // "my next stop on December 30th", "at three"
-    const time = Words.timesIn(day.rest);
-    if (day.unsupported || day.days.some((d) => d.readings.some((date) => date !== today)) || time.times.length || time.unsupported) return bar('another_question');
-    const stops = await find.dayStops(technicianId, today);
-    // "After this" is after the stop he is at. On the road it could be the one after that.
-    return question === words || stops.some((stop) => stop.here) ? reply(nextStop(stops)) : bar('another_question');
-  }
-  if (question !== words) return bar('another_question'); // "how many are left after this one": the stop he is at does not count
-  const said = readDayAndTime(fields, words, now);
-  if (said.kind) return said;
-  const date = said.day || today;
-  if (said.time || date < today) return bar('day_not_answered');
-  return reply(mySchedule(await find.dayStops(technicianId, date), date, date === today));
-}
-
 // With stock, "the tube busted open" changes nothing on the card. A second request, a condition or a number does.
 const ANOTHER_REQUEST = /\d|\b(?:and|if|unless|then|also|but|not|text|call|email|tell|remind|order|request|move|book|cancel|assign|change|make)\b/;
 const FILLER = /\b(?:okay|ok|uh|um|hey|so|well|yeah|yes|alright|actually|please|thanks|thank you|now|oh)\b/g;
@@ -631,8 +574,6 @@ function isSmallTalk(fields, words) {
 
 /** Words the fields do not hold and the card would lose, or ''. "In Venice" stays, for onlyWhere() to compare with the customer. */
 function leftOver(fields, words) {
-  // Some answers copy the whole question here. It holds nothing the question itself does not (unknownWords reads it).
-  if (ANSWERS.has(fields.action) && norm(words).startsWith(norm(fields.left_over))) return '';
   // "The garage code changed, it's now 2580": only the code again.
   if (fields.action === 'save_access' && onlyTheCode(fields.left_over, fields)) return '';
   if (!STOCK[fields.action] && isSmallTalk(fields, words)) return '';
@@ -644,7 +585,7 @@ function leftOver(fields, words) {
 const onlyWhere = (left, customer) => left.split(' ').every((word) => !word || saysWhere(word, customer));
 
 // The fields each action puts on its card or checks. Anything else the model heard ("with Adam" on a move or a booking)
-// would be lost without a word: today's path. An action that is not here (a text, a house note) is today's path too.
+// would be lost without a word: today's path. An action that is not here (a text, a house note, a question) is today's path too.
 const DAY_AND_TIME = ['day', 'time', 'current_day', 'current_time'];
 const STOCK_FIELDS = ['product', 'amount', 'unit', 'day'];
 const USES = {
@@ -654,11 +595,8 @@ const USES = {
   save_access: ['person', 'street', ...Object.keys(CODES), 'pets', 'access_note'],
   visit_price: ['person', 'street', 'service', 'amount', 'day'],
   cancel_visit: ['person', 'street', 'service', ...DAY_AND_TIME],
-  next_visit: ['person', 'street', 'service'], next_stop: ['day'], my_schedule: ['day'],
   stock_add: STOCK_FIELDS, stock_lost: STOCK_FIELDS, stock_count: STOCK_FIELDS, restock_request: STOCK_FIELDS,
 };
-const OWN_DAY = new Set(['next_stop', 'my_schedule']);
-const ANSWERS = new Set([...OWN_DAY, 'next_visit']);
 const ALWAYS_READ = ['action', 'open_record', 'left_over'];
 const notUsed = (fields) => Object.keys(fields).some((key) => fields[key] && !ALWAYS_READ.includes(key) && !USES[fields.action].includes(key));
 
@@ -700,8 +638,7 @@ async function ground(heard, { words, screen, now, find: lookups = LOOKUPS, tech
   const unread = notFollowed(fields, left);
   if (unread) return bar(unread);
   if (STOCK[fields.action]) return groundStock(fields, words, now);
-  if (OWN_DAY.has(fields.action)) return groundOwnDay(fields, words, { now, find, technicianId });
-  if (!ANSWERS.has(fields.action) && notAnOrder(fields, words)) return bar('not_an_order');
+  if (notAnOrder(fields, words)) return bar('not_an_order');
   const person = await findCustomer(fields, words, screen, find);
   if (!person.customer) return person;
   if (!onlyWhere(left, person.customer)) return bar('words_left_over');
@@ -778,11 +715,9 @@ async function record(result, { outcome, reason = result.reason, startedAt }) {
     .catch((err) => logger.warn(`[ib-voice-fast] outcome not saved (${err?.code || err?.name || 'error'})`));
 }
 
-/** A question or an answer of the short path as the bar's reply, or null when it is neither. */
-function spokenReply({ kind, question, choices, reply: answer, reason }) {
-  const none = { pendingActions: [], toolActivity: [] };
-  if (kind === 'ask') return { response: question, choices, ...none, spokenAsk: { reason } };
-  return kind === 'answer' ? { response: answer, ...none } : null;
+/** A question of the short path as the bar's reply, or null when it is none. */
+function spokenReply({ kind, question, choices }) {
+  return kind === 'ask' ? { response: question, choices, pendingActions: [], toolActivity: [] } : null;
 }
 
 // ── What the operator hears ─────────────────────────────────────────

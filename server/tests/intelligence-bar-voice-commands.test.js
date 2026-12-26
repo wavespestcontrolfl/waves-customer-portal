@@ -80,64 +80,6 @@ test.each([
   expect((await check(words, { person: 'Jane Doe', ...fields })).kind).toBe('full_bar');
 });
 
-describe('three questions answered by code', () => {
-  test('the next stop is the first one he has not reached', async () => {
-    expect((await check("what's my next stop", { action: 'next_stop' })).reply).toBe('Your next stop is Sam Porter at 2 PM, 18 Cedar Ct, Nokomis. Seasonal Mosquito Control Service.');
-    const stops = await World.find.dayStops(World.TECHNICIAN, '2026-12-21');
-    const left = (list) => ({ find: { ...World.find, dayStops: async () => list } });
-    expect((await check("what's next", { action: 'next_stop' }, left(stops.slice(0, 1)))).reply).toBe('Olivia Park is your last stop today.');
-    expect((await check("what's next", { action: 'next_stop' }, left([]))).reply).toBe('You have no more stops today.');
-  });
-  test('"after this" is after the stop he is at; on the road it is a question for the usual path', async () => {
-    const [here, ...rest] = await World.find.dayStops(World.TECHNICIAN, '2026-12-21');
-    const said = (words, list) => check(words, { action: 'next_stop' }, { find: { ...World.find, dayStops: async () => list } });
-    for (const words of ['Where am I headed after this?', 'who do I have after this one', "After I wrap up here, who's the next customer?", "once I'm done here where to"]) {
-      expect((await said(words, [here, ...rest])).reply).toMatch(/^Your next stop is Sam Porter/);
-      expect((await said(words, rest)).kind).toBe('full_bar');
-    }
-    expect((await said('who do I have after this one and the next', [here, ...rest])).kind).toBe('full_bar');
-  });
-  test.each([['Am I working Christmas Eve?', '2026-12-24', 'You have 1 stop on Thursday, December 24'], ['do i have anything on christmas day', '2026-12-25', 'You have no stops on Friday, December 25'],
-    ["what's on my schedule for New Year's Day", '2027-01-01', 'You have no stops on Friday, January 1']])('%s', async (words, day, said) => {
-    expect((await check(words, { action: 'my_schedule', day })).reply).toContain(said);
-    expect((await check(words.replace(/christmas|new year/i, 'the day after $&'), { action: 'my_schedule', day })).kind).not.toBe('answer');
-  });
-  test('his schedule on a day', async () => {
-    const schedule = (words, over = {}) => check(words, { action: 'my_schedule', ...over });
-    expect((await schedule("what's on my schedule Wednesday", { day: '2026-12-23' })).reply).toBe('You have 2 stops on Wednesday, December 23: 10 AM Mary Smith, Sarasota; 10 AM Robert Fielding, Venice.');
-    expect((await schedule("what's left today", { day: '2026-12-21' })).reply).toMatch(/^You have 3 stops left today: 8 AM Olivia Park, Osprey;/);
-    expect((await schedule('what do I have Friday', { day: '2026-12-25' })).reply).toBe('You have no stops on Friday, December 25.');
-    expect((await schedule('what do I have Friday', { day: '2026-12-24' })).kind).toBe('ask'); // the model and the words differ
-    expect((await schedule("what's on Adam's schedule Wednesday", { day: '2026-12-23', technician: 'Adam' })).kind).toBe('full_bar');
-    expect((await check('what do I have Friday', { action: 'my_schedule', day: '2026-12-25' }, { technicianId: null })).kind).toBe('full_bar');
-  });
-  test.each([
-    ['my_schedule', 'what does my week look like'], ['my_schedule', 'how many stops do I have in Venice today'], ['my_schedule', 'what does Miguels route look like today'], ['my_schedule', 'how many lawn visits do I have today'], ['my_schedule', 'who am I working with today'], ['my_schedule', "what's Miguel's schedule"], ['my_schedule', 'what did I do yesterday'], ['my_schedule', 'how much do I make today'],
-    ['next_stop', "who's after my next stop"], ['next_stop', "what's my first stop tomorrow"], ['next_stop', "what's my next stop on December 30th"], ['next_stop', "what's my next stop at 4 PM"], ['next_stop', "what's Miguel's next stop"], ['next_stop', 'how far is my next stop'],
-    ['next_visit', 'when is the March visit for Jane Doe'], ['next_visit', "when is Jane Doe's next pest visit"], ['next_visit', "when is Jane Doe's next visit at 1 PM"], ['next_visit', 'when is Jane Doe next and what does she owe'], ['next_visit', 'is Jane Doe booked on Tuesday'], ['next_visit', "when was Jane Doe's last visit"], ['next_visit', "who's doing Jane Doe's next visit"], ['next_visit', "how much is Jane Doe's next visit"],
-  ])("another question, whatever the model made of it: %s, %s", async (action, words) => {
-    expect((await check(words, { action, ...(action === 'next_visit' ? { person: 'Jane Doe' } : {}) })).kind).toBe('full_bar');
-  });
-  test.each(["what's today's schedule", "what's left today", 'what do I have today', "read me today's stops"])('%s', async (words) => {
-    expect((await check(words, { action: 'my_schedule', day: '2026-12-21' })).reply).toMatch(/^You have 3 stops left today/);
-  });
-  test('more stops than an ear can hold are counted, not read', async () => {
-    const stops = await World.find.dayStops(World.TECHNICIAN, '2026-12-22');
-    const find = { ...World.find, dayStops: async () => Array(8).fill(stops[0]) };
-    expect((await check("what's my schedule tomorrow", { action: 'my_schedule', day: '2026-12-22' }, { find })).reply).toMatch(/^You have 8 stops on Tuesday, December 22: .*; and 3 more\.$/);
-  });
-  test("a customer's next visit", async () => {
-    const next = (person, over = {}) => check(`when is ${person} booked next`, { action: 'next_visit', person, ...over });
-    expect((await next('Jane Doe')).reply).toBe("Jane Doe's next visit is Tuesday, December 22 at 9 AM. Quarterly Pest Control Service.");
-    expect((await next('Denise Okafor')).reply).toBe('Denise Okafor has no visit booked.');
-    expect((await check('when is Jane Doe booked next for lawn', { action: 'next_visit', person: 'Jane Doe', service: 'lawn' })).reply)
-      .toBe("Jane Doe has no lawn visit booked. The next visit is Tuesday, December 22 at 9 AM. Quarterly Pest Control Service.");
-    const find = { ...World.find, comingVisits: async () => [] }; // on the calendar, but held, moved away or done
-    expect((await check('when is Jane Doe booked next', { action: 'next_visit', person: 'Jane Doe' }, { find })).reply).toBe('Jane Doe has no visit booked.');
-    expect((await next('Mary Smith')).kind).toBe('ask');
-  });
-});
-
 test('a monthly visit is not a bi-monthly one', async () => {
   const cancel = (often) => check(`cancel Robert Fielding's ${often} lawn visit`, { action: 'cancel_visit', person: 'Robert Fielding', service: `${often} lawn` });
   expect((await cancel('monthly')).kind).not.toBe('action');
@@ -157,16 +99,6 @@ test('a callback is not the regular visit', async () => {
   const callback = { ...World.find, comingVisits: async (id) => (await World.find.comingVisits(id)).slice(0, 1).map((v) => ({ ...v, service_type: 'Pest Control Re-Service' })) };
   expect((await cancel('pest callback', callback)).toolUse.input.appointment_id).toBe('jane-pest');
   for (const other of ['regular pest', 'ant callback', 'monthly pest callback']) expect((await cancel(other, callback)).kind).not.toBe('action');
-});
-
-test('"next" with a long name of the service is the next one, whichever is open; a question cancels nothing', async () => {
-  const words = 'cancel her next quarterly pest control visit';
-  const screen = 'jane-pest-2';
-  const over = { screen, find: World.find };
-  expect((await check(words, { action: 'cancel_visit', open_record: true, service: 'quarterly pest control' }, over)).toolUse?.input.appointment_id).toBe('jane-pest');
-  for (const asked of ['Jane Doe, is her appointment canceled?', "Jane Doe's visit canceled?", "Jane Doe's visit is canceled?"]) expect((await check(asked, { action: 'cancel_visit', person: 'Jane Doe' })).kind).toBe('full_bar');
-  expect((await check("I need Jane Doe's visit canceled", { action: 'cancel_visit', person: 'Jane Doe' })).toolUse.input.appointment_id).toBe('jane-pest');
-  for (const asked of ['what time is this appointment', 'what time is that appointment']) expect(await check(asked, { action: 'next_visit', open_record: true }, over)).toMatchObject({ kind: 'full_bar', reason: 'another_question' });
 });
 
 test('off his route is not canceled', async () => {
@@ -208,14 +140,6 @@ test('"my visit" with her, and the home he named, are the visit that is canceled
   const words = `cancel Jane Doe on ${home} her visit`;
   expect((await cancel(words, { service_address_line1: home, service_address_city: city }, home)).kind).toBe('action');
   for (const other of ['9 Rental Row', home.replace(/ \w+$/, ' Terrace')]) expect(await cancel(words, { service_address_line1: other, service_address_city: city }, home)).toMatchObject({ kind: 'full_bar', reason: 'visit_at_another_home' });
-});
-
-test('"my next stop at Tom\'s" is no visit of another technician', async () => {
-  const find = { ...World.find, comingVisits: async (id) => (await World.find.comingVisits(id)).map((v) => ({ ...v, technician_id: 'somebody' })) };
-  const next = (words, over) => check(words, { action: 'next_visit', person: 'Tom Nguyen' }, over);
-  expect((await next("When's my next stop at Tom Nguyen's?")).kind).toBe('answer');
-  expect(await next("When's my next stop at Tom Nguyen's?", { find })).toMatchObject({ kind: 'full_bar', reason: 'another_question' });
-  expect((await next('When is Tom Nguyen booked next?', { find })).kind).toBe('answer');
 });
 
 test('a move that takes later visits of the plan along says how many', () => {
