@@ -82,18 +82,16 @@ export default function DashboardPage() {
     <UiSurface density="comfortable" className="dashboard-blackout mx-auto min-h-full max-w-[1300px] text-ui-body text-zinc-900">
       <AdminCommandHeader title="Dashboard" icon={LayoutDashboard} sections={VIEWS} activeKey={view} onSectionChange={selectView}
         ariaLabel="Dashboard views" navGridClassName="grid-cols-2" sticky={false} className="md:!pb-0" />
-      {view === "key" ? <KeyNumbersView /> : <DashboardPageV2 isMobile={isMobile} />}
+      {view === "key" ? <KeyNumbersView /> : <DashboardPageV2 isMobile={isMobile} mobileTab={section} />}
     </UiSurface>
     </PageSwipe>
   );
 }
 
 // The Business view: its three cards, then every section the dashboard had before Key numbers.
-function DashboardPageV2({ isMobile }) {
+function DashboardPageV2({ isMobile, mobileTab }) {
   const aiChartsEnabled = useFeatureFlag("dashboard-ai-charts");
-  const [searchParams, setSearchParams] = useSearchParams();
-  const requestedTab = searchParams.get("tab");
-  const mobileTab = SECTIONS.some(({ id }) => id === requestedTab) ? requestedTab : SECTIONS[0].id;
+  const [, setSearchParams] = useSearchParams();
   const [period, setPeriod] = useState("mtd");
   // Custom lookback: a START date through today, driving Core KPIs + attribution
   // when period==='custom'. End is always today, so every metric stays valid.

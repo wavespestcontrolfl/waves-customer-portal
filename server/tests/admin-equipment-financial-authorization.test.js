@@ -2,7 +2,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'equipment-authorization-test
 
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../services/equipment-charts', () => ({ equipmentCharts: jest.fn(async () => ({ buckets: [] })) }));
+jest.mock('../services/equipment-charts', () => ({ equipmentCharts: jest.fn(async () => ({ buckets: await require('../models/db')('equipment') })) }));
 jest.mock('../services/equipment-maintenance', () => ({
   getFleetOverview: jest.fn(),
   costOfOwnership: jest.fn(),

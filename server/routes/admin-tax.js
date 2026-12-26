@@ -17,6 +17,7 @@ const {
 } = require('../services/pnl-report');
 const { invoiceAmountDue } = require('../services/invoice-helpers');
 const TaxCalculator = require('../services/tax-calculator');
+const { sendCharts } = require('../services/chart-window');
 const { applyGenuineStripeGapFilter, gapRemainingDueSql } = require('../services/accounting/stripe-gap-guard');
 
 router.use(adminAuthenticate, requireAdmin);

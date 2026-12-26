@@ -813,7 +813,6 @@ export default function ServiceLibraryPage() {
         title="Services"
         icon={Library}
         sections={office ? OFFICE_TABS : TABS}
-        navGridClassName={office ? "grid-cols-4" : undefined}
         activeKey={isMixing ? "mixing" : tab}
         onSectionChange={setTab}
         ariaLabel="Services section"

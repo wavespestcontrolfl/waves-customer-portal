@@ -284,10 +284,12 @@ export default function EquipmentMaintenancePage({
           {toast}
         </Card>}
       {tab === "fleet" && fleetError && <FleetLoadError loaded={fleetLoaded} error={fleetError} onRetry={loadFleet} />}
-      {tab === "analytics" && <div className="mb-4"><ChartsTab path="/admin/equipment-maintenance/charts" usual="6m" slides={equipmentSlides} /></div>}
-      {analyticsError && tab === "analytics" && <ActionFeedback error onRetry={loadAnalytics} className="mb-4">
+      {tab === "analytics" && <>
+        <div className="mb-4"><ChartsTab path="/admin/equipment-maintenance/charts" usual="6m" slides={equipmentSlides} /></div>
+        {analyticsError && <ActionFeedback error onRetry={loadAnalytics} className="mb-4">
           Could not load costs and mileage: {analyticsError}
         </ActionFeedback>}
+        </>}
       {tab === "fleet" && (!fleetError || fleetLoaded) && <FleetTab {...{
       loading,
       overview,

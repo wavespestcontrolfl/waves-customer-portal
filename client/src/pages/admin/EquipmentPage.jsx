@@ -108,8 +108,7 @@ const EQUIPMENT_TAB_ALIASES = {
 };
 const EQUIPMENT_TAB_KEYS = new Set(EQUIPMENT_SECTIONS.map(s => s.key));
 const EQUIPMENT_LEAF_BY_KEY = Object.fromEntries(EQUIPMENT_SECTIONS.map(s => [s.key, s]));
-const STAFF_SECTIONS = ["assets", "maintenance", "calibrations"].map(key => EQUIPMENT_LEAF_BY_KEY[key]);
-const OFFICE_SECTIONS = [...STAFF_SECTIONS, EQUIPMENT_LEAF_BY_KEY.analytics];
+const VISIBLE_SECTIONS = ["assets", "maintenance", "calibrations", "analytics"].map(key => EQUIPMENT_LEAF_BY_KEY[key]);
 function normalizeEquipmentTab(value) {
   const key = EQUIPMENT_TAB_ALIASES[value] || value;
   return EQUIPMENT_TAB_KEYS.has(key) ? key : "assets";
@@ -161,7 +160,7 @@ export default function EquipmentPage() {
   useRenderedTabBeacon("/admin/equipment", tab, [searchParams]);
   return <UiSurface density="comfortable" className="ui-workspace text-ui-body text-zinc-900">
       {" "}
-      <AdminCommandHeader title="Equipment" icon={Wrench} sections={isAdminRole ? OFFICE_SECTIONS : STAFF_SECTIONS} activeKey={tab} onSectionChange={selectLeaf} ariaLabel="Equipment section" navGridClassName={isAdminRole ? "grid-cols-4" : "grid-cols-3"} action={tab === "assets" && isAdminRole ? {
+      <AdminCommandHeader title="Equipment" icon={Wrench} sections={VISIBLE_SECTIONS.filter(({ key }) => normalizeForRole(key) === key)} activeKey={tab} onSectionChange={selectLeaf} ariaLabel="Equipment section" action={tab === "assets" && isAdminRole ? {
       label: "Add",
       icon: Plus,
       onClick: event => {
