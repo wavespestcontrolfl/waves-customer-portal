@@ -60,7 +60,7 @@ function resolveLauncherContext(form, lookupMeta, savedViewUrl, estimateStatus, 
   return { address, lat: spot.lat ?? null, lng: spot.lng ?? null, county: spot.county || '', token, canPresent: Boolean(token && status && status !== 'draft') };
 }
 
-export default function ExclusionStudioLauncher({ form, estimate, estimateId, estimateStatus, editMode, savedViewUrl, lookupMeta, studio, onStudioChange, onApplyForm }) {
+export default function ExclusionStudioLauncher({ spotPrice = null, form, estimate, estimateId, estimateStatus, editMode, savedViewUrl, lookupMeta, studio, onStudioChange, onApplyForm }) {
   const [studioOpen, setStudioOpen] = useState(false); const [presentOpen, setPresentOpen] = useState(false);
   const ctx = resolveLauncherContext(form, lookupMeta, savedViewUrl, estimateStatus, editMode);
   const { hasWork, hidden, text } = studioSummary(studio);
@@ -83,7 +83,7 @@ export default function ExclusionStudioLauncher({ form, estimate, estimateId, es
           <button type="button" onClick={handleClear} className="text-zinc-600 underline">Clear studio</button>
         </div>
       ) : null}
-      <ExclusionStudioModal open={studioOpen} estimateId={estimateId} address={ctx.address} lat={ctx.lat} lng={ctx.lng} county={ctx.county} initialStudio={studio} currentPricingInputs={currentPricingFromForm(form)} quoteEstimate={quoteProfitInputs(estimate)} onClose={() => setStudioOpen(false)} onApply={({ studio: nextStudio, pricingInputs }) => { onStudioChange?.(nextStudio); onApplyForm?.(pricingInputs); }} />
+      <ExclusionStudioModal spotPrice={spotPrice} open={studioOpen} estimateId={estimateId} address={ctx.address} lat={ctx.lat} lng={ctx.lng} county={ctx.county} initialStudio={studio} currentPricingInputs={currentPricingFromForm(form)} quoteEstimate={quoteProfitInputs(estimate)} onClose={() => setStudioOpen(false)} onApply={({ studio: nextStudio, pricingInputs }) => { onStudioChange?.(nextStudio); onApplyForm?.(pricingInputs); }} />
       <DrivewayPresentModal open={presentOpen} estimateToken={ctx.token} address={ctx.address} onClose={() => setPresentOpen(false)} />
     </div>
   );

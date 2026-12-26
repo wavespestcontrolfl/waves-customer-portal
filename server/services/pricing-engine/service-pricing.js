@@ -12053,10 +12053,10 @@ function priceRodentExclusionV2(options = {}) {
   // estimate engine reads, see estimate-floor-signal-replay.js) drops the factor. Stories come from the inputs being priced.
   const twoStoryRaw = require('./exclusion-pricing-v2').twoStoryMultiplierForExclusion(options, cfg);
   const twoStoryFactor = options.legacyTwoStory !== true && Number(options.stories) >= 2 && twoStoryRaw > 0 ? twoStoryRaw : 1;
-  const advancedPointRate = cfg.wireMeshPoints.advancedRoofHigh * (roof ? roof.multiplier : 1) * twoStoryFactor;
+  const { standard: standardPointRate, roofHigh: advancedPointRate } = require('./seal-spot-price').sealSpotRates(cfg.wireMeshPoints, (roof ? roof.multiplier : 1) * twoStoryFactor, { wholeHome: !!wholeHome, legacy: options.legacySealSpotPrice });
 
   const wireMeshPointSubtotal =
-    stdPts * cfg.wireMeshPoints.standard +
+    stdPts * standardPointRate +
     advPts * advancedPointRate;
 
   const birdBoxSubtotal =
@@ -12205,12 +12205,12 @@ function priceRodentExclusionV2(options = {}) {
   if (wireMeshPointSubtotal > 0) {
     pushComponent('wire_mesh_points', 'Rodent Exclusion — Wire Mesh Points', wireMeshPointSubtotal,
       unitParts([
-        [stdPts, `standard @ $${cfg.wireMeshPoints.standard}/pt`],
+        [stdPts, `standard @ $${standardPointRate}/pt`],
         [advPts, roof && roof.tile
           ? `roof/high tile${twoStoryFactor > 1 ? ' two-story' : ''} @ $${advancedPointRate.toFixed(2)}/pt`
           : (twoStoryFactor > 1
             ? `roof/high two-story @ $${advancedPointRate.toFixed(2)}/pt`
-            : `roof/high @ $${cfg.wireMeshPoints.advancedRoofHigh}/pt`)],
+            : `roof/high @ $${advancedPointRate}/pt`)],
       ]));
   }
   if (birdBoxSubtotal > 0) {
