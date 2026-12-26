@@ -5,21 +5,36 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import SliderCard from "../../../components/dashboard/SliderCard";
 import { ActionFeedback, SearchInput, Select, cn } from "../../../components/ui";
+import { subscribeApiWrites, writesInFlight } from "../../../lib/portalVersion";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { quoteSlides, slideMatches } from "./quote-slides";
 
 const PERIODS = [["month", "This month"], ["30d", "30 days"], ["90d", "90 days"], ["6m", "6 months"], ["year", "This year"], ["last_year", "Last year"]];
 const USUAL = "6m";
 
-// Reads again when `read` changes, and keeps what it last showed until the new answer is in.
-function useRead(read) {
+// Counts the saves made anywhere in the portal, the Intelligence Bar's too. Saves in a row count once, when the last is in.
+function useSaves() {
+  const [saves, setSaves] = useState(0);
+  useEffect(() => {
+    let timer;
+    const stop = subscribeApiWrites(() => {
+      clearTimeout(timer);
+      if (!writesInFlight()) timer = setTimeout(() => setSaves((n) => n + 1), 500);
+    });
+    return () => { clearTimeout(timer); stop(); };
+  }, []);
+  return saves;
+}
+
+// Reads again when `read` changes or something is saved, and keeps what it last showed until the new answer is in.
+function useRead(read, saves) {
   const [answer, setAnswer] = useState({});
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let alive = true;
-    read().then((value) => alive && setAnswer({ value, read }), (error) => alive && setAnswer({ error, read }));
+    read().then((value) => alive && setAnswer({ value, read }), (error) => alive && setAnswer((last) => (last.value && last.read === read ? last : { error, read })));
     return () => { alive = false; };
-  }, [read, attempt]);
+  }, [read, attempt, saves]);
   const retry = () => { setAnswer({}); setAttempt((n) => n + 1); };
   return { ...answer, old: Boolean(answer.read) && answer.read !== read, retry };
 }
@@ -47,11 +62,12 @@ function usePeriod() {
 export default function QuotesDashboard({ readEstimates, onList }) {
   const [period, setPeriod] = usePeriod();
   const [typed, setTyped] = useState("");
-  const charts = useRead(useCallback(() => readCharts(period), [period]));
+  const saves = useSaves();
+  const charts = useRead(useCallback(() => readCharts(period), [period]), saves);
   const open = useRead(useCallback(async () => {
     const [{ rows, truncated }, leads] = await Promise.all([readEstimates(), adminFetch("/admin/leads?status=new&limit=1")]);
     return { estimates: rows, truncated, newLeads: Number(leads.total) || 0 };
-  }, [readEstimates]));
+  }, [readEstimates]), saves);
   const shown = quoteSlides(charts, open, onList).filter((slide) => slideMatches(slide, typed));
   const failed = [charts, open].filter((feed) => feed.error);
   return (

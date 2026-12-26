@@ -35,8 +35,9 @@ postgres('Quotes charts against migrated PostgreSQL', () => {
   afterEach(async () => { if (trx) await trx.rollback(); });
   afterAll(async () => { await database?.destroy(); });
 
+  let phones = 1000;
   const lead = (first_contact_at, response_time_minutes, status = 'contacted', fields = {}) => ({
-    id: randomUUID(), first_name: 'Synthetic', last_name: 'Fixture', phone: `+1202555${String(Math.floor(Math.random() * 9000) + 1000)}`, first_contact_at, response_time_minutes, status, ...fields,
+    id: randomUUID(), first_name: 'Synthetic', last_name: 'Fixture', phone: `+1202555${phones++}`, first_contact_at, response_time_minutes, status, ...fields,
   });
   const estimate = (status, fields) => ({
     id: randomUUID(), token: randomUUID(), customer_name: 'Synthetic Fixture', status, monthly_total: 10, onetime_total: 30, service_interest: 'Lawn Care',
@@ -84,6 +85,23 @@ postgres('Quotes charts against migrated PostgreSQL', () => {
       lead('2003-06-02T15:00:00Z', null, 'new', { estimate_id: opened.id }), lead('2003-06-02T15:00:00Z', null, 'new', { estimate_id: self.id }),
     ]);
     expect((await charts.quoteCharts('30d', NOW)).steps).toEqual({ asked: 5, contacted: 4, sent: 3, opened: 2, won: 1 });
+  });
+
+  test('steps and lost reasons: someone who asks twice is one person, on the day they first asked', async () => {
+    const [ann, bea, cal, dee] = ['+12025550001', '+12025550002', '+12025550003', '+12025550004'].map((phone) => ({ phone }));
+    await trx('leads').insert([
+      lead('2003-06-02T15:00:00Z', 5, 'won', ann), lead('2003-06-03T15:00:00Z', 5, 'contacted', ann),
+      lead('2003-06-02T15:00:00Z', 5, 'lost', { ...bea, lost_reason: 'price' }), lead('2003-06-04T15:00:00Z', 5, 'lost', { ...bea, lost_reason: 'diy' }),
+      // Asked again and still talking, so not lost.
+      lead('2003-06-02T15:00:00Z', 5, 'lost', { ...cal, lost_reason: 'price' }), lead('2003-06-05T15:00:00Z', 5, 'contacted', cal),
+      // First asked in April.
+      lead('2003-04-02T15:00:00Z', 5, 'contacted', dee), lead('2003-06-05T15:00:00Z', 5, 'won', dee),
+    ]);
+    const month = await charts.quoteCharts('month', NOW);
+    expect(month.steps).toEqual({ asked: 3, contacted: 3, sent: 1, opened: 1, won: 1 });
+    expect(month.lostReasons).toEqual([{ reason: 'diy', count: 1 }]);
+    expect(month.buckets.reduce((all, b) => all + b.speed.leads, 0)).toBe(7);
+    expect((await charts.quoteCharts('6m', NOW)).steps).toMatchObject({ asked: 4, won: 2 });
   });
 
   test('lost reasons: a lost lead counts only when it has no estimate, and one reason is one row', async () => {

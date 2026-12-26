@@ -2,7 +2,8 @@
  * The charts of the Dashboard tab in Quotes (owner 2026-12-25), all for one period of Eastern days. Read-only.
  * The date each one goes by:
  *   won and lost: the day the estimate was accepted, was declined or ran out;
- *   first contact and the steps: the day the person first asked;
+ *   first contact: the day of each request;
+ *   the steps: the day the person first asked, however many times they ask;
  *   lost reasons: for an estimate the day it was lost, for a person who never had one the day they first asked
  *     (a lead does not keep the day it was lost);
  *   services: the day the estimate was decided.
@@ -11,6 +12,7 @@ const db = require('../models/db');
 const { etDateString, etMonthEnd, etMonthStart, parseETDateTime } = require('../utils/datetime-et');
 const { addStaffWorkDays } = require('../utils/staff-time-work-date');
 const { INTERNAL_TEST_CUSTOMERS, whereNotInternalTestCustomer } = require('./internal-test-customers');
+const { groupByPerson } = require('./lead-quote-paths');
 const { scopeToProspects } = require('./lead-statuses');
 const { bookedWinSql, dispositionFromDeclineReason } = require('./estimate-disposition');
 const { lossesAndServiceWins } = require('./estimate-winloss');
@@ -54,17 +56,28 @@ function median(values) {
   return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
 }
 
-// The people who first asked in the window, each with how far their estimate got.
-function leadsWhoAsked({ from, before }) {
+// Every request up to the end of the window, each with how far its estimate got. The earlier ones tell who asked before.
+function requests({ before }) {
   return db('leads').leftJoin('estimates as e', 'leads.estimate_id', 'e.id')
     .whereNull('leads.deleted_at').modify(scopeToProspects)
-    .where('leads.first_contact_at', '>=', from).where('leads.first_contact_at', '<', before)
+    .where('leads.first_contact_at', '<', before)
     .whereNotIn(db.raw("LOWER(COALESCE(leads.first_name, '') || ' ' || COALESCE(leads.last_name, ''))"), INTERNAL_TEST_CUSTOMERS)
+    .orderBy('leads.first_contact_at')
     .select(
+      'leads.phone', 'leads.email', 'leads.customer_id',
       'leads.first_contact_at', 'leads.response_time_minutes', 'leads.status', 'leads.lost_reason', 'leads.estimate_id',
       db.raw(`${sentAtSql('e')} IS NOT NULL as was_sent`), db.raw(`${countableViewAtSql('e')} IS NOT NULL as was_opened`),
       db.raw(`(e.status = 'accepted' OR ${bookedWinSql('e')}) as estimate_won`),
     );
+}
+
+const since = (from) => (lead) => new Date(lead.first_contact_at) >= from;
+
+// The requests of each person who first asked in the window, oldest first.
+function peopleWhoAsked(leads, { from }) {
+  return groupByPerson(leads)
+    .map((person) => person.leads.sort((a, b) => new Date(a.first_contact_at) - new Date(b.first_contact_at)))
+    .filter(([first]) => since(from)(first));
 }
 
 function speedToLead(leads, { buckets }) {
@@ -77,7 +90,7 @@ function speedToLead(leads, { buckets }) {
   return minutes.map((list) => ({ minutes: median(list), leads: list.length }));
 }
 
-// How far each person got. Someone further along has passed every step before, so a step never holds more people than
+// How far each person got, by whichever of their requests got furthest. Someone further along has passed every step before, so a step never holds more people than
 // the one above it: a person who booked by phone counts at every step.
 const STEPS = [
   ['won', (lead) => lead.status === 'won' || lead.estimate_won],
@@ -86,8 +99,8 @@ const STEPS = [
   ['contacted', (lead) => lead.response_time_minutes != null || lead.status === 'contacted'],
   ['asked', () => true],
 ];
-function peopleSteps(leads) {
-  const reached = leads.map((lead) => STEPS.findIndex(([, got]) => got(lead)));
+function peopleSteps(people) {
+  const reached = people.map((leads) => STEPS.findIndex(([, got]) => leads.some(got)));
   return Object.fromEntries(STEPS.map(([step], i) => [step, reached.filter((at) => at <= i).length]).reverse());
 }
 
@@ -131,27 +144,32 @@ function leadReason(text) {
   return LEAD_REASONS[code] || code;
 }
 
-// A lead that has an estimate is left to the estimate, so nobody counts twice.
-function lostReasons(losses, leads) {
+const isLost = (lead) => ['lost', 'unresponsive'].includes(lead.status);
+
+// Someone who has an estimate is left to the estimate, and someone who asked twice is lost once, when no request of
+// theirs is still going. The last reason given is theirs.
+function lostReasons(losses, people) {
   const counts = new Map();
   const add = (reason, count) => counts.set(reason, (counts.get(reason) || 0) + count);
   losses.forEach(({ code, count }) => add(LEAD_REASONS[code] || code, count));
-  leads.filter((lead) => ['lost', 'unresponsive'].includes(lead.status) && !lead.estimate_id).forEach((lead) => add(leadReason(lead.lost_reason), 1));
+  people.filter((leads) => leads.every((lead) => isLost(lead) && !lead.estimate_id))
+    .forEach((leads) => add(leadReason(leads.findLast((lead) => lead.lost_reason)?.lost_reason), 1));
   return [...counts].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count);
 }
 
 async function quoteCharts(period, now = new Date()) {
   const window = chartWindow(period, now);
   const [leads, decided, { losses, byServiceLine }] = await Promise.all([
-    leadsWhoAsked(window), decidedByBucket(window),
+    requests(window), decidedByBucket(window),
     lossesAndServiceWins({ from: window.from, before: window.before, narrow: (query) => notInternalTest(query, 'estimates') }),
   ]);
-  const speed = speedToLead(leads, window);
+  const speed = speedToLead(leads.filter(since(window.from)), window);
+  const people = peopleWhoAsked(leads, window);
   return {
     period, unit: window.unit, unfinished: window.unfinished,
     buckets: window.buckets.map((bucket, i) => ({ ...bucket, ...decided[i], speed: speed[i] })),
-    steps: peopleSteps(leads),
-    lostReasons: lostReasons(losses, leads),
+    steps: peopleSteps(people),
+    lostReasons: lostReasons(losses, people),
     services: byServiceLine.map(({ key, label, won, total, winRatePct }) => ({ key, label, won, total, winRatePct })),
   };
 }

@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { duration, quoteSlides, slideMatches } from "./quote-slides";
 
 vi.mock("../../../utils/admin-fetch", () => ({ adminFetch: vi.fn() }));
 import { adminFetch } from "../../../utils/admin-fetch";
+let saved;
+vi.mock("../../../lib/portalVersion", () => ({ subscribeApiWrites: (listen) => { saved = listen; return () => {}; }, writesInFlight: () => 0 }));
 import QuotesDashboard from "./QuotesDashboard";
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
@@ -146,5 +148,21 @@ describe("QuotesDashboard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("40 won, 18 lost")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("reads both again after a save, and keeps the charts when that read fails", async () => {
+    answer();
+    const readEstimates = vi.fn(async () => ({ rows: OPEN.estimates, truncated: false }));
+    show({ readEstimates });
+    expect(await screen.findByText("40 won, 18 lost")).toBeInTheDocument();
+    answer({ ...FEED, buckets: [bucket("2026-12-01", "2026-12-25", 41, 18, 22)] });
+    act(saved);
+    expect(await screen.findByText("41 won, 18 lost")).toBeInTheDocument();
+    expect(readEstimates).toHaveBeenCalledTimes(2);
+    answer(new Error("down"));
+    act(saved);
+    await waitFor(() => expect(readEstimates).toHaveBeenCalledTimes(3));
+    expect(screen.getByText("41 won, 18 lost")).toBeInTheDocument();
+    expect(screen.queryByText("Some charts could not be loaded.")).toBeNull();
   });
 });
