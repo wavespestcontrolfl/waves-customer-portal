@@ -387,7 +387,7 @@ describe('ReportIssueOverlay mount safety', () => {
 
   it.each([
     [/pest issue/i, 'Tell us what you are seeing.', /I am seeing ants/],
-    [/lawn concern/i, 'Tell us what you are seeing.', /I am seeing ants/],
+    [/lawn concern/i, 'Tell us what you are seeing.', /brown patches/],
     [/billing help/i, 'Tell us what you need.', /my last invoice/],
     [/schedule change/i, 'Tell us what you need.', /move my next visit/],
   ])('asks for details in plain words after picking %s, with an example that fits', async (type, words, example) => {

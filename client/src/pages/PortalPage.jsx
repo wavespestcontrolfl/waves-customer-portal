@@ -15053,7 +15053,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
 
   const requestCategories = [
     { value: 'pest_issue', label: 'Pest issue', shortLabel: 'Pest', icon: 'bug', description: 'Activity inside, outside, or around entry points.', ask: 'Tell us what you are seeing.', example: 'Example: I am seeing ants by the kitchen window and along the lanai door.' },
-    { value: 'lawn_concern', label: 'Lawn concern', shortLabel: 'Lawn', icon: 'leaf', description: 'Weeds, turf stress, irrigation, or lawn pests.', ask: 'Tell us what you are seeing.', example: 'Example: I am seeing ants by the kitchen window and along the lanai door.' },
+    { value: 'lawn_concern', label: 'Lawn concern', shortLabel: 'Lawn', icon: 'leaf', description: 'Weeds, turf stress, irrigation, or lawn pests.', ask: 'Tell us what you are seeing.', example: 'Example: I have brown patches by the driveway.' },
     { value: 'billing', label: 'Billing help', shortLabel: 'Billing', icon: 'card', description: 'Invoices, payments, credits, or account questions.', ask: 'Tell us what you need.', example: 'Example: I have a question about my last invoice.' },
     { value: 'schedule_change', label: 'Schedule change', shortLabel: 'Schedule', icon: 'calendar', description: 'Move, add, or adjust an upcoming visit.', ask: 'Tell us what you need.', example: 'Example: Can we move my next visit to Friday?' },
   ];
