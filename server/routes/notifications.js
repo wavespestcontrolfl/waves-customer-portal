@@ -6,7 +6,7 @@ const db = require('../models/db');
 const { accountPropertyIds, resolvePrimaryProfileId, appPropertyScopeEnabled, accountSavedProperties } = require('../services/account-properties');
 const PropertyTexts = require('../services/property-notification-prefs');
 const rateLimit = require('express-rate-limit');
-const { gateEnvValue } = require('../config/feature-gates');
+const { gateEnvValue, appAlertsInviteLive } = require('../config/feature-gates');
 const { authenticate } = require('../middleware/auth');
 const logger = require('../services/logger');
 const AccountMembershipEmail = require('../services/account-membership-email');
@@ -654,7 +654,7 @@ async function loadPreferencePayload(req) {
     // Email/Both offer keys on the ACCOUNT having an address — not on the
     // currently-selected property row alone.
     channelEmailAvailable: accountHasEmail,
-    ...(appPreferencesAvailable(req) && gateEnvValue('GATE_APP_ALERTS_INVITE') ? { visitChannelsChosen: visitChannelsChosen(prefs, channelPrefs) } : {}),
+    ...(appPreferencesAvailable(req) && appAlertsInviteLive(req.customerId) ? { visitChannelsChosen: visitChannelsChosen(prefs, channelPrefs) } : {}),
     // Never changes emailEnabled; absent unless the holder's address carries a customer unsubscribe.
     ...(emailResubscribe ? { emailResubscribe } : {}),
     ...(emailBounce ? { emailBounce } : {}),

@@ -343,8 +343,9 @@ describe('migration 20261105020000_notice_channel_explicit_flags', () => {
 });
 
 describe('settings payload: visit channels the customer set themselves (app alerts invite)', () => {
+  const HOME = '11111111-1111-4111-8111-111111111111';
   const rows = {
-    'house-2': { customer_id: 'house-2', en_route_channel_explicit: true, request_channel_explicit: true },
+    [HOME]: { customer_id: HOME, en_route_channel_explicit: true, request_channel_explicit: true },
     'primary-1': { customer_id: 'primary-1', service_reminder_72h_channel: 'sms', service_reminder_72h_channel_explicit: true, payment_receipt_channel_explicit: true, tech_arrived_channel_explicit: false },
   };
   const read = async () => {
@@ -353,9 +354,9 @@ describe('settings payload: visit channels the customer set themselves (app aler
       const q = { where: (cond) => { row = table === 'notification_prefs' ? rows[cond.customer_id] : null; return q; }, whereIn: () => q, select: async () => [], first: async () => row };
       return q;
     });
-    return loadPreferencePayload({ customerId: 'house-2', query: { appPreferences: '1' } });
+    return loadPreferencePayload({ customerId: HOME, query: { appPreferences: '1' } });
   };
-  afterEach(() => { delete process.env.GATE_APP_ALERTS_INVITE; });
+  afterEach(() => { delete process.env.GATE_APP_ALERTS_INVITE; delete process.env.APP_ALERTS_INVITE_CUSTOMER_ALLOWLIST; });
 
   test('lists account channels from the primary profile and requests from this home, never billing', async () => {
     process.env.GATE_APP_ALERTS_INVITE = 'true';
@@ -363,6 +364,17 @@ describe('settings payload: visit channels the customer set themselves (app aler
   });
 
   test('is absent while the invite is off, so the app never asks', async () => {
+    process.env.APP_ALERTS_INVITE_CUSTOMER_ALLOWLIST = HOME; // the list never turns it on by itself
     expect(await read()).not.toHaveProperty('visitChannelsChosen');
+  });
+
+  test.each([
+    ['the named customer', HOME, true],
+    ['another customer', '22222222-2222-4222-8222-222222222222', false],
+    ['nobody, when the list is a typo', 'not-an-id', false],
+  ])('a tester list limits it to %s', async (_name, list, asked) => {
+    process.env.GATE_APP_ALERTS_INVITE = 'true';
+    process.env.APP_ALERTS_INVITE_CUSTOMER_ALLOWLIST = list;
+    expect('visitChannelsChosen' in await read()).toBe(asked);
   });
 });
