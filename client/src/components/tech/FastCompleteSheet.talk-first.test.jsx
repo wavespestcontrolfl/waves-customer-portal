@@ -240,3 +240,21 @@ test('an answer a note gave is shown, and pressed, on the next sheet at the stop
   expect(screen.getByRole('button', { name: 'Not home' }).getAttribute('aria-pressed')).toBe('true');
   expect(screen.getAllByRole('button')).toHaveLength(5);
 });
+
+test('taking the words back takes the answer back from the next sheet too', async () => {
+  // As the schedule page does it: the stop's answer is handed back to an open sheet as it changes.
+  const stop = { answer: 'tech_home_no_answer' };
+  const Page = () => {
+    const [answer, setAnswer] = React.useState(stop.answer);
+    const service = { ...SERVICE, initialCustomerHome: answer, driveway: { onCustomerHomeChange: (value) => { stop.answer = value; setAnswer(value); } } };
+    return <FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />;
+  };
+  const request = makeRequest();
+  render(<Page />);
+  const box = await screen.findByLabelText('Tell me about the visit');
+  say(box, 'Nobody home.');
+  await waitFor(() => expect(stop.answer).toBe('customer_not_home'));
+  say(box, 'Nobody home last time.');
+  await waitFor(() => expect(stop.answer).toBe('tech_home_no_answer'));
+  expect(line('Customer').textContent).toContain("Home, didn't speak with them");
+});

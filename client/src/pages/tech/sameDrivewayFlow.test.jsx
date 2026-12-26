@@ -83,6 +83,21 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
       expect(findUnclosedOnSiteStop([singleOpen, stopB], 'svc-3', {}, new Set(['row:svc-single']))).toBeNull();
     });
 
+    it('the next service at the stop opens on the last answer, until it is taken back', () => {
+      let bridge = null;
+      const Harness = () => {
+        bridge = useDrivewaySheetBridge({ stops: [stopA], operatorId: 'tech-1', request: vi.fn(), rawHandleEnRoute: vi.fn(), openServiceReport: vi.fn(), clearActiveSheets: vi.fn(), fetchSchedule: vi.fn() });
+        return null;
+      };
+      render(<Harness />);
+      const next = () => bridge.fieldsFor(stopA.services[1]).initialCustomerHome;
+      const { onCustomerHomeChange } = bridge.fieldsFor(stopA.services[0]).driveway;
+      onCustomerHomeChange('customer_not_home');
+      expect(next()).toBe('customer_not_home');
+      onCustomerHomeChange('');
+      expect(next()).toBeUndefined();
+    });
+
     it('useDrivewaySheetBridge.handleEnRoute triggers DriveOffGuard for an earlier single-service on_site stop', async () => {
       const singleOpen = {
         key: 'row:svc-single',

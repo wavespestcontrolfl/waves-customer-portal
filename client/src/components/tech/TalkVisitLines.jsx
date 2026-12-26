@@ -9,7 +9,8 @@ import { CustomerHomeSection, customerHomeLineText } from './FastCompleteReport'
 
 /** Keeps the customer answer in step with the note. Answers the change the line's own picks go through. */
 export function useCustomerFromNote({ enabled, note, service, setForm }) {
-  const initial = service?.initialCustomerHome || '';
+  // What the sheet opened on: the page hands this sheet's own answer back as the stop's, which must not outlive the words.
+  const [initial] = useState(service?.initialCustomerHome || '');
   const onChange = service?.driveway?.onCustomerHomeChange;
   const picked = useRef(false);
   const tell = useRef(onChange);
@@ -18,7 +19,8 @@ export function useCustomerFromNote({ enabled, note, service, setForm }) {
   useEffect(() => {
     if (!enabled || picked.current) return;
     setForm((prev) => (prev.customerHome === (heard || initial) ? prev : { ...prev, customerHome: heard || initial }));
-    if (heard) tell.current?.(heard);
+    // Words taken back take the answer back from the stop's next sheet too.
+    tell.current?.(heard || initial);
   }, [enabled, heard, initial, setForm]);
   return (value) => {
     picked.current = true;

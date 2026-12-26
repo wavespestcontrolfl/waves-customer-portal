@@ -326,6 +326,12 @@ async function cancelStagedHoldRequest({ hold, operatorId, request, clearHold, f
   }
 }
 
+// Keeps the stop's customer answer for its next sheet; '' takes back one the note no longer says.
+function carryCustomerHome(answers, stopKey, value) {
+  if (!value) answers.delete(stopKey);
+  else if (isCarriedCustomerHome(value)) answers.set(stopKey, value);
+}
+
 // `closeOnHold`: the page shows the held send itself (the green strip), so no sheet waits on it.
 function buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule, onFinished }) {
   const onOneTapStaged = (staged, facts) => {
@@ -349,7 +355,7 @@ function buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trac
     driveway: {
       ...baseCallbacks,
       position: progress.position, total: progress.total, nextLabel: progress.nextLabel,
-      onCustomerHomeChange: (val) => { if (isCarriedCustomerHome(val)) customerHomeByStopRef.current.set(progress.stopKey, val); },
+      onCustomerHomeChange: (val) => carryCustomerHome(customerHomeByStopRef.current, progress.stopKey, val),
       onOpenNext: onOneTapStaged,
       onOpenNextAfterSave: () => {
         clearHold(serviceRow.id); clearActiveSheets(); fetchSchedule({ background: true });
