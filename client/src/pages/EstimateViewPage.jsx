@@ -1076,10 +1076,12 @@ const listOf = (value) => (Array.isArray(value) ? value : []);
 const RESTATED_AS = { Home: 'Home size', Lot: 'Lot size', 'Pool/Lanai': 'Pool', 'Treatable lawn': 'Treatable turf' };
 
 // The sourced facts, then the plain ones they do not restate (termite perimeter, misting system).
+// A pool line that names the cage stays too: the sourced pool fact never does, and the cage affects the price.
 function propertyFacts(sourcedFacts, metrics) {
   const sourced = listOf(sourcedFacts);
   const labels = new Set(sourced.map((fact) => fact.label));
-  return [...sourced, ...listOf(metrics).filter((metric) => !labels.has(RESTATED_AS[metric.label]))];
+  const restated = (metric) => labels.has(RESTATED_AS[metric.label]) && !/cage|lanai/.test(metric.value);
+  return [...sourced, ...listOf(metrics).filter((metric) => !restated(metric))];
 }
 
 function IntelligenceNotes({ showYourWork, signals }) {

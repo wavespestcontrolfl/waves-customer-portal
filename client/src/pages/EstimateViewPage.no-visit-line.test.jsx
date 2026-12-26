@@ -127,4 +127,12 @@ describe('estimate page: the facts on the "How we priced it" card', () => {
     expect(screen.getByText('Termite perimeter')).toBeInTheDocument();
     expect(screen.getByText('210 linear ft')).toBeInTheDocument();
   });
+
+  it.each([['Yes (Medium cage)', true], ['Yes (screened lanai)', true], ['Yes (pool)', false]])('beside a sourced pool fact, "%s" prints: %s', async (value, printed) => {
+    const data = payload({ extra: { showYourWork: { facts: [{ label: 'Pool', value: 'Possible', source: 'County records' }] } } });
+    data.estimate.intelligence.metrics = [{ label: 'Pool/Lanai', value }];
+    await renderPage(data);
+    expect(screen.getByText('Possible')).toBeInTheDocument();
+    expect(screen.queryAllByText(value)).toHaveLength(printed ? 1 : 0);
+  });
 });
