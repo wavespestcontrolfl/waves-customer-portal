@@ -796,8 +796,8 @@ function AmountToPay({ invoice, data, stripeSetup, serviceLabel }) {
 
 const SEE_ALL = { ...FAQ_SUMMARY, display: 'block', fontSize: FS.bodyLg, textDecoration: 'underline', textUnderlineOffset: 3 };
 // The four questions most customers ask; the rest open from the link (owner 2026-12-26).
+// The rate is derived like PaymentForm's tile: the /setup rate, else the client mirror.
 function PayFaq({ cardSurchargeRate, zelle, saveRequired, thirdPartyBilled, bankFormReady = false }) {
-  // Same derivation as PaymentForm's tile: the /setup rate, else the client mirror.
   const rate = Number(cardSurchargeRate);
   const pct = Number(((Number.isFinite(rate) && rate > 0 ? rate : DEFAULT_CARD_SURCHARGE_RATE) * 100).toFixed(2)).toString();
   return (
@@ -844,8 +844,7 @@ function PayFaq({ cardSurchargeRate, zelle, saveRequired, thirdPartyBilled, bank
               emailing billing@wavespestcontrol.com or calling us.
             </PayFaqItem>
           )}
-          {/* Manual-entry steps only while the payment form is on the page. */}
-          {bankFormReady && (
+            {bankFormReady && (
           <PayFaqItem question="My bank won’t let me sign in. How do I pay by bank?">
             You don’t need to sign in. Choose Bank account, then pick “Enter bank details manually”
             in the bank window, type your routing and account number, and press Pay. Stripe sends{' '}
