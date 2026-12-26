@@ -692,15 +692,20 @@ function savedLegacyMosquitoWaterFlatSignal(rawEstData) {
 }
 
 const storedMosquitoLine = (container) => [].concat(container.lineItems || []).find((item) => item?.service === 'mosquito') || container.results?.mqMeta;
+// A sent quote can hold only its frozen page: its service sections and what each choice includes.
+function frozenPageServices(estData, container) {
+  if (container.result || container.lineItems || container.recurring || container.results) return [];
+  const { services = [], frequencies = [] } = estData?.sendSnapshot?.pricingBundle || {};
+  return [].concat(services || [], ...[].concat(frequencies || []).map((row) => [].concat(row?.included || [], row?.perServiceTreatments || [])));
+}
 const storedHasMosquito = (rawEstData) => {
   const { recurringServiceKey } = require('./estimates/recurring-service-key');
   const estData = normalizeStored(rawEstData);
   const { container } = readRuleStamp(estData, 'legacyMosquitoPlanPrices');
-  // The oldest saved results hold only the plan's summary row or its price tiers; a sent quote can hold only its frozen page.
-  const frozen = container.result || container.lineItems || container.recurring || container.results ? null : estData?.sendSnapshot?.pricingBundle;
-  const sections = [].concat(frozen?.services || [], ...[].concat(frozen?.frequencies || []).map((row) => [].concat(row?.included || [], row?.perServiceTreatments || [])));
-  const summary = [].concat(container.recurring?.services || [], sections).some((row) => row && recurringServiceKey(row) === 'mosquito');
-  return summary || Boolean(storedMosquitoLine(container) || container.results?.mq) || storedRequestsMosquito(estData);
+  // The oldest saved results hold only the plan's summary row or its price tiers.
+  const summary = [].concat(container.recurring?.services || [], frozenPageServices(estData, container));
+  return summary.some((row) => row && recurringServiceKey(row) === 'mosquito')
+    || Boolean(storedMosquitoLine(container) || container.results?.mq) || storedRequestsMosquito(estData);
 };
 
 // Mosquito plan prices by lot size (new quotes only, owner 2026-12-25): the mosquito line's own stamp, else the estimate's. A priced or
