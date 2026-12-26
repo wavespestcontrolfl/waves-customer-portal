@@ -4820,6 +4820,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // closeout (the issued-invoice closeout, whose invoice IS the visit's, or a
     // no-treatment closeout), a bait station inspection only and a system quiet closeout (nobody's bill).
     const { findingsWaived, formlessCloseout, neverMints } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile });
+    const { customerWords, unsentReport } = require('./closeout-waivers').reportWords({ body: completionInput.body, visitOutcome, serviceType: svc.service_type });
     const quietCloseoutActivity = !!issuedInvoiceCloseout || systemQuietCloseout;
     const typedFindingsType = issuedInvoiceCloseout ? null : (completionProfile?.findingsType || null);
     const typedIndicator = typedFindingsType
@@ -4852,7 +4853,8 @@ async function completeScheduledService(completionInput, packetContext = null, l
       // assessment on customer-copy rules would strand valid internal
       // notes — same reasoning as the caption gate's fresh-consultation
       // skip below.
-      if (!typedFindingsType && !isIncompleteVisit && !isInternalOnlyCompletion) {
+      // A no-treatment closeout brings no form on a typed service either, so its words are checked here too.
+      if ((!typedFindingsType || findingsWaived) && !isIncompleteVisit && !isInternalOnlyCompletion) {
         const untypedCopySources = [
           ...(Array.isArray(observations) ? observations : []),
           ...(Array.isArray(recommendations) ? recommendations : []),
@@ -7191,7 +7193,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
         // — on timeout (or error) we fall back to the deterministic recap.
         // A frozen report note is the customer copy: the recap (and its text)
         // is that screened note, so no model reads the raw note for a recap.
-        let effectiveCustomerRecap = reportNotePick ? reportNotePick.text : customerRecap;
+        let effectiveCustomerRecap = reportNotePick ? reportNotePick.text : customerWords;
         // An invoice-issued closeout has no form, no products and no
         // application evidence behind it, and renders no report — a
         // generated recap would spend an LLM call (plus its six-second
@@ -8154,6 +8156,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             incompleteReason,
             customerConcernText: concernText || null,
             customerRecap: effectiveCustomerRecap || null,
+            ...unsentReport,
             timeOnSite: packetDurationAllocation ? packetDurationAllocation.allocatedMinutes : (effectiveTimeOnSite || null),
             ...(packetDurationAllocation ? {
               visitDurationAllocation: {

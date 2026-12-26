@@ -1,16 +1,22 @@
 // admin-ui-standard: v1
-import { useEffect, useRef, useState } from 'react';
-import { Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Textarea } from '../ui';
-import DictationButton from '../tech/DictationButton';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../ui';
+import TextBox, { useTextBox } from '../admin/TextBox';
+import { linkSendFields } from '../admin/TextBoxTools';
+import { EXPIRED_PHOTO_TEXT, hasExpiredPhoto, photosToSend } from '../admin/TextPhotos';
 import useDictationPending from '../../hooks/dictationPending';
 import { adminFetch } from '../../lib/adminFetch';
+import { completionPhotoFromUrl } from '../../lib/completion-photo';
+import { bodyHasLink } from '../../lib/composerLinks';
 import { attachedVisitInvoice } from './visitInvoice';
 
 // "No treatment needed" on the visit details sheet (owner 2026-12-20): the
-// tech arrived, the problem was gone and the customer did not want a
-// treatment. The tech may write (or dictate) a text to the customer; there is
-// no default wording, and an empty box texts nobody (owner 2026-12-26).
-// Confirm then runs up to three existing requests in order:
+// tech arrived and nothing was applied. One text bar, the one every staff text
+// uses, holds the tech's own words and photos: they are the visit report's
+// summary and photos, and "Text customer" also sends them as a text (owner
+// 2026-12-26). There is no default wording. Left empty, the report gets one
+// fixed sentence and the customer is sent nothing (closeout-waivers.js).
+// Confirm runs up to three existing requests in order:
 //
 //   1. with the review box ticked, the composer's review link for this
 //      customer (POST /admin/communications/customer-link), which opens the
@@ -18,24 +24,23 @@ import { attachedVisitInvoice } from './visitInvoice';
 //   2. the closeout (POST /admin/dispatch/:id/complete): inspection_only, no
 //      products, no invoice, no automatic completion text and no automatic
 //      review ask. `noTreatmentNeeded` tells the server no findings form comes
-//      with it. The tech's words are saved as the visit note;
-//   3. only when the tech wrote one: the text, with the review line under it
+//      with it;
+//   3. with "Text customer" ticked, the text, with the review line under it
 //      (POST /admin/communications/sms, the staff composer's send).
-//
-// The review link goes under the tech's words, so its box needs words first.
 //
 // The closeout mints no invoice, so the choice is not offered on a visit that
 // already carries an invoice or a prepayment.
 //
-// The first confirm fixes the attempt (its Idempotency-Key, its words and its
-// review link) for the life of the sheet, so the box locks once sent. A retry
-// repeats only what has not happened yet: a closed visit is never closed
+// The first confirm fixes the attempt (its Idempotency-Key, its words, photos
+// and review link) for the life of the sheet, so the bar locks once sent. A
+// retry repeats only what has not happened yet: a closed visit is never closed
 // again, and a refused text is sent again with the same words. A text whose
 // send got no definite answer is never sent again from here.
 
 // Texts over 1,600 characters are refused (sms-guard). The cap leaves room for the review line, so a
-// text this box accepts is never refused for length after the visit has closed.
+// text this bar accepts is never refused for length after the visit has closed.
 const MAX_TEXT_CHARS = 1400;
+const DIALOG_LAYER = 1400;
 
 function carriesMoney(service) {
   return !!attachedVisitInvoice(service) || Number(service.prepaidAmount) > 0;
@@ -59,6 +64,7 @@ async function post(path, body, headers) {
   const refusal = new Error(json?.error || json?.reason || `HTTP ${r.status}`);
   // The server answered and nothing left: a refusal before the send, or the provider's definite no.
   refusal.nothingSent = json?.deliveryOutcome ? json.deliveryOutcome === 'not_sent' : r.status < 500;
+  refusal.status = r.status;
   throw refusal;
 }
 
@@ -70,44 +76,144 @@ async function reviewLinkFor(service) {
   return { requestId: link.requestId, line: String(link.line || '').trim() || link.url };
 }
 
-function closeVisit(service, attempt) {
-  return post(`/admin/dispatch/${service.id}/complete`, {
+// A link belongs to the text, not to the report: Quick Links puts each on its own line.
+const HAS_LINK = /https?:\/\/|\b[\w-]+(\.[\w-]+)+\/\S/i;
+const wordsForReport = (text) => text.split('\n').filter((line) => !HAS_LINK.test(line)).join('\n').trim();
+
+const reportPhotos = (photos) => Promise.all(photos.map(async (photo, sortOrder) => ({
+  ...await completionPhotoFromUrl(photo.previewUrl, photo.fileName), photoType: 'after', sortOrder,
+})));
+
+async function closeVisit(service, attempt) {
+  attempt.reportPhotos ||= await reportPhotos(attempt.photos);
+  await post(`/admin/dispatch/${service.id}/complete`, {
     visitOutcome: 'inspection_only',
     noTreatmentNeeded: true,
     technicianNotes: attempt.text,
+    customerRecap: wordsForReport(attempt.text),
+    completionPhotos: attempt.reportPhotos,
     products: [],
     areasServiced: [],
     sendCompletionSms: false,
     requestReview: false,
   }, { 'Idempotency-Key': attempt.key });
+  attempt.closed = true;
 }
 
 function textCustomer(service, attempt) {
-  const link = attempt.link;
+  const { link, links, text } = attempt;
   return post('/admin/communications/sms', {
+    ...linkSendFields(links, text),
     to: service.customerPhone,
     customerId: service.customerId,
-    body: link ? `${attempt.text}\n\n${link.line}` : attempt.text,
+    body: link ? `${text}\n\n${link.line}` : text,
+    mediaAttachments: photosToSend(attempt.photos),
     ...(link?.requestId ? { reviewRequestId: link.requestId } : {}),
   });
 }
 
-// Runs what is left of the attempt and records each step as it lands.
+// Runs what is left of the attempt and records each step as it lands. Answers the text's result, if one went.
 async function runAttempt(service, attempt) {
   if (attempt.wantsReviewLink && !attempt.link) attempt.link = await reviewLinkFor(service);
-  if (!attempt.closed) {
-    await closeVisit(service, attempt);
-    attempt.closed = true;
-  }
-  if (!attempt.text) return;
+  if (!attempt.closed) await closeVisit(service, attempt);
+  if (!attempt.wantsText) return null;
   try {
-    await textCustomer(service, attempt);
+    return await textCustomer(service, attempt);
   } catch (err) {
     if (err.nothingSent) throw new Error(`The visit is complete, but the text was not sent: ${err.message}`);
     // No answer, or the provider may hold the text: a second send could reach the customer twice.
     attempt.textUncertain = true;
     throw new Error('The visit is complete. The text may have gone out, so it was not sent again. Check the customer\'s messages before texting them.');
   }
+}
+
+// Nothing has happened yet, and only a change can help: the review link was refused, or the server refused the words.
+const canChange = (attempt, err) => !attempt.closed && ((attempt.wantsReviewLink && !attempt.link) || !attempt.reportPhotos || err.status === 422);
+
+// The bar's draft. It is kept while the sheet is open, so Back and in again loses nothing.
+function useWords({ service, isAdmin, open, sending, setError }) {
+  const bodyRef = useRef('');
+  const [text, showText] = useState('');
+  const [photos, setPhotos] = useState([]);
+  const [links, setLinks] = useState({});
+  const setBody = (next) => { bodyRef.current = next; showText(next); };
+  const box = useTextBox({
+    audience: 'customer', phone: service.customerPhone || '', customerId: service.customerId, isAdmin, layer: DIALOG_LAYER + 10,
+    draft: text, getBody: () => bodyRef.current, setBody, photos, setPhotos, links, setLinks, sending, open,
+    report: (result) => setError(result && !result.ok ? result.text : ''),
+  });
+  return { box, links, words: text.trim() };
+}
+
+function Choices({ admin, locked, texting, setTexting, review, setReview, reviewOff }) {
+  return (
+    <div className="mt-4 grid gap-3">
+      <Checkbox id="no-treatment-text" checked={texting} disabled={locked} onChange={(e) => setTexting(e.target.checked)} label="Text customer" />
+      {admin && texting && (
+        <Checkbox id="no-treatment-review" checked={review} disabled={locked || reviewOff} onChange={(e) => setReview(e.target.checked)} label="Add review link" />
+      )}
+    </div>
+  );
+}
+
+function ConfirmStep({ service, visit, open, setOpen, onCompleted }) {
+  const id = useId();
+  const [texting, setTexting] = useState(false);
+  const [addReviewLink, setAddReviewLink] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const attempt = useRef(null);
+  const locked = busy || !!attempt.current;
+  const { box, links, words } = useWords({ service, isAdmin: visit.adminActions, open, sending: locked, setError });
+  // The review line goes under the tech's words, once: Quick Links may have put one there already.
+  const reviewOff = !words || bodyHasLink(words, links.review_request?.url);
+  const wantsReviewLink = texting && addReviewLink && !reviewOff;
+  // Words still being transcribed have not reached the bar: completing now would leave them out.
+  const speaking = useDictationPending();
+  const tooLong = words.length > MAX_TEXT_CHARS;
+  const waiting = [box.working && !locked, busy, speaking, tooLong, texting && box.empty, attempt.current?.textUncertain].some(Boolean);
+
+  const confirm = async () => {
+    if (texting && hasExpiredPhoto(box.photos)) { setError(EXPIRED_PHOTO_TEXT); return; }
+    setBusy(true);
+    setError('');
+    attempt.current ||= { key: newAttemptKey(service.id), text: words, photos: box.photos, links, wantsText: texting, wantsReviewLink };
+    try {
+      const sent = await runAttempt(service, attempt.current);
+      if (sent) box.markSent(words, sent);
+      setOpen(false);
+      onCompleted?.(service);
+    } catch (err) {
+      if (canChange(attempt.current, err)) attempt.current = null;
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Leaving after the visit closed (the text was refused) still tells the sheet the visit is done.
+  const leave = () => {
+    if (busy) return;
+    setOpen(false);
+    if (attempt.current?.closed) onCompleted?.(service);
+  };
+
+  return (
+    <Dialog open={open} size="sm" layer={DIALOG_LAYER} onClose={leave}>
+      <DialogHeader><DialogTitle>No treatment needed</DialogTitle></DialogHeader>
+      <DialogBody>
+        <div className="ui-label mb-2" aria-hidden="true">Visit report</div>
+        <TextBox box={box} id={id} label="Visit report" />
+        {tooLong && <div role="alert" className="mt-2 text-ui-caption text-alert-fg">{words.length}/{MAX_TEXT_CHARS}</div>}
+        {error && <div role="alert" className="mt-2 text-ui-caption text-alert-fg">{error}</div>}
+        <Choices admin={visit.adminActions} locked={locked} texting={texting} setTexting={setTexting} review={wantsReviewLink} setReview={setAddReviewLink} reviewOff={reviewOff} />
+      </DialogBody>
+      <DialogFooter className="grid grid-cols-2">
+        <Button type="button" variant="ghost" disabled={busy} onClick={leave}>Back</Button>
+        <Button type="button" disabled={waiting} onClick={confirm}>{busy ? 'Completing' : 'Complete visit'}</Button>
+      </DialogFooter>
+    </Dialog>
+  );
 }
 
 /**
@@ -122,15 +228,6 @@ async function runAttempt(service, attempt) {
  */
 export default function NoTreatmentOption({ service, visit, beforeOpen, onActiveChange, onCompleted }) {
   const [open, setOpen] = useState(false);
-  const [text, setText] = useState('');
-  const [addReviewLink, setAddReviewLink] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const attempt = useRef(null);
-  const locked = busy || !!attempt.current;
-  const wantsReviewLink = addReviewLink && !!text.trim();
-  // Words still being transcribed have not reached the box: completing now would send the text without them.
-  const dictationPending = useDictationPending();
   // Reported only once the step has been opened, so the sheet's other flows keep their own say until then.
   const opened = useRef(false);
   useEffect(() => {
@@ -139,30 +236,6 @@ export default function NoTreatmentOption({ service, visit, beforeOpen, onActive
     onActiveChange(open);
     return () => onActiveChange(false);
   }, [open, onActiveChange]);
-
-  const confirm = async () => {
-    setBusy(true);
-    setError('');
-    attempt.current ||= { key: newAttemptKey(service.id), text: text.trim(), wantsReviewLink };
-    try {
-      await runAttempt(service, attempt.current);
-      setOpen(false);
-      onCompleted?.(service);
-    } catch (err) {
-      // Nothing has happened yet (the review link was refused): the tech may change the words or untick the link.
-      if (attempt.current.wantsReviewLink && !attempt.current.link) attempt.current = null;
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // Leaving after the visit closed (the text was refused) still tells the sheet the visit is done.
-  const leave = () => {
-    if (busy) return;
-    setOpen(false);
-    if (attempt.current?.closed) onCompleted?.(service);
-  };
 
   if (!offeredFor(service, visit)) return null;
   return (
@@ -177,33 +250,7 @@ export default function NoTreatmentOption({ service, visit, beforeOpen, onActive
       >
         No treatment needed
       </Button>
-      <Dialog open={open} size="sm" layer={1400} onClose={leave}>
-        <DialogHeader><DialogTitle>No treatment needed</DialogTitle></DialogHeader>
-        <DialogBody>
-          <div className="relative">
-            <Field label="Text to customer (optional)">
-              <Textarea data-own-mic="true" rows={4} value={text} disabled={locked} maxLength={MAX_TEXT_CHARS} onChange={(e) => setText(e.target.value)} style={{ paddingRight: 56 }} />
-            </Field>
-            <span className="absolute bottom-3 right-3">
-              <DictationButton
-                onAppend={(words) => setText((prev) => `${prev}${prev ? ' ' : ''}${words}`.slice(0, MAX_TEXT_CHARS))}
-                size={36}
-                title="Talk your text"
-                disabled={locked}
-                dictationContext={{ customerId: service.customerId, serviceId: service.id }}
-              />
-            </span>
-          </div>
-          {error && <div role="alert" className="mt-2 text-ui-caption text-alert-fg">{error}</div>}
-          {visit.adminActions && (
-            <div className="mt-4"><Checkbox id="no-treatment-review" checked={wantsReviewLink} disabled={locked || !text.trim()} onChange={(e) => setAddReviewLink(e.target.checked)} label="Add review link" /></div>
-          )}
-        </DialogBody>
-        <DialogFooter className="grid grid-cols-2">
-          <Button type="button" variant="ghost" disabled={busy} onClick={leave}>Back</Button>
-          <Button type="button" disabled={busy || dictationPending || !!attempt.current?.textUncertain} onClick={confirm}>{busy ? 'Completing' : 'Complete visit'}</Button>
-        </DialogFooter>
-      </Dialog>
+      <ConfirmStep service={service} visit={visit} open={open} setOpen={setOpen} onCompleted={onCompleted} />
     </>
   );
 }

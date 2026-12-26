@@ -27,6 +27,7 @@ vi.mock('./EstimateProvenanceCard', () => ({ default: () => null }));
 vi.mock('../../hooks/useCustomerCards', () => ({
   useCustomerCards: () => ({ cards: [], loading: false, error: null }),
 }));
+vi.mock('../../lib/completion-photo', () => ({ completionPhotoFromUrl: async (url, name) => ({ data: `data:${url}`, name }) }));
 vi.mock('../../lib/cardHoldCancel', () => ({
   confirmCardHoldFeeChoice: vi.fn(),
 }));
@@ -404,30 +405,33 @@ describe('mobile access to appointment availability', () => {
     return { ok, status, json: async () => body };
   });
   const sentTo = (fetchMock, end) => fetchMock.mock.calls.filter(([u]) => String(u).endsWith(end)).map(([, o]) => ({ headers: o.headers, body: JSON.parse(o.body) }));
-  const openNoTreatment = (words, onDone) => {
+  const openNoTreatment = (words, onDone, { text = true } = {}) => {
     render(<MobileAppointmentDetailSheet service={{ ...baseService, status: 'confirmed', customerPhone: '(941) 555-0144' }}
       onBillingChanged={onDone} onClose={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'No treatment needed' }));
-    if (words) fireEvent.change(screen.getByLabelText('Text to customer (optional)'), { target: { value: words } });
+    if (words) fireEvent.change(screen.getByLabelText('Visit report'), { target: { value: words } });
+    if (text) fireEvent.click(screen.getByLabelText('Text customer'));
   };
 
-  it('closes the visit with no automatic text, then texts the customer exactly what the tech wrote', async () => {
+  it('closes the visit with no automatic text, puts the words on its report, then texts the customer exactly what the tech wrote', async () => {
     const fetchMock = noTreatmentFetch();
     vi.stubGlobal('fetch', fetchMock);
     const onDone = vi.fn();
     try {
       openNoTreatment(null, onDone);
       // Nothing is sent by opening the step, and there is no default wording to send.
-      // The box stops short of the 1,600-character text limit, leaving room for the review line.
-      expect(screen.getByLabelText('Text to customer (optional)').maxLength).toBe(1400);
-      expect(screen.getByLabelText('Text to customer (optional)').value).toBe('');
-      fireEvent.change(screen.getByLabelText('Text to customer (optional)'), { target: { value: ' Fleas are gone, so no treatment today. ' } });
+      expect(screen.getByLabelText('Visit report').value).toBe('');
+      // A text needs words or a photo. It stops short of the 1,600-character limit, leaving room for the review line.
+      expect(screen.getByRole('button', { name: 'Complete visit' }).disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText('Visit report'), { target: { value: 'x'.repeat(1401) } });
+      expect(screen.getByRole('button', { name: 'Complete visit' }).disabled).toBe(true);
+      fireEvent.change(screen.getByLabelText('Visit report'), { target: { value: ' Fleas are gone, so no treatment today. ' } });
       fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
       await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
       const [closeout] = sentTo(fetchMock, '/admin/dispatch/55/complete');
       expect(closeout.headers['Idempotency-Key']).toMatch(/^no-treatment-55-/);
       expect(closeout.body).toEqual({
-        visitOutcome: 'inspection_only', noTreatmentNeeded: true, technicianNotes: 'Fleas are gone, so no treatment today.',
+        visitOutcome: 'inspection_only', noTreatmentNeeded: true, technicianNotes: 'Fleas are gone, so no treatment today.', customerRecap: 'Fleas are gone, so no treatment today.', completionPhotos: [],
         products: [], areasServiced: [], sendCompletionSms: false, requestReview: false,
       });
       expect(sentTo(fetchMock, '/admin/communications/sms').map((s) => s.body)).toEqual([
@@ -440,18 +444,18 @@ describe('mobile access to appointment availability', () => {
     }
   });
 
-  it.each([['is left empty', null], ['holds only spaces', '   ']])('closes the visit and texts nobody when the box %s', async (_label, words) => {
+  it.each([['is left empty', null], ['holds only spaces', '   ']])('closes the visit and texts nobody when the bar %s', async (_label, words) => {
     const fetchMock = noTreatmentFetch();
     vi.stubGlobal('fetch', fetchMock);
     const onDone = vi.fn();
     try {
-      openNoTreatment(words, onDone);
-      // The review link goes under the tech's words: with none, it cannot be asked for.
-      expect(screen.getByLabelText('Add review link').disabled).toBe(true);
+      openNoTreatment(words, onDone, { text: false });
+      // The review link goes in the text: with none, it is not offered.
+      expect(screen.queryByLabelText('Add review link')).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
       await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
       expect(sentTo(fetchMock, '/admin/dispatch/55/complete').map((s) => s.body)).toEqual([{
-        visitOutcome: 'inspection_only', noTreatmentNeeded: true, technicianNotes: '',
+        visitOutcome: 'inspection_only', noTreatmentNeeded: true, technicianNotes: '', customerRecap: '', completionPhotos: [],
         products: [], areasServiced: [], sendCompletionSms: false, requestReview: false,
       }]);
       expect(sentTo(fetchMock, '/admin/communications/sms')).toHaveLength(0);
@@ -462,18 +466,55 @@ describe('mobile access to appointment availability', () => {
     }
   });
 
-  it('drops a ticked review link when the words are erased, and texts nobody', async () => {
+  it('puts the words on the report and texts nobody unless Text customer is ticked', async () => {
     const fetchMock = noTreatmentFetch();
     vi.stubGlobal('fetch', fetchMock);
     const onDone = vi.fn();
     try {
-      openNoTreatment('Fleas are gone.', onDone);
-      fireEvent.click(screen.getByLabelText('Add review link'));
-      fireEvent.change(screen.getByLabelText('Text to customer (optional)'), { target: { value: '' } });
-      expect(screen.getByLabelText('Add review link').checked).toBe(false);
+      openNoTreatment('The lawn needs plugs before treatments will help.\n\nOur website: https://wavespestcontrol.com', onDone, { text: false });
+      expect(screen.getByLabelText('Text customer').checked).toBe(false);
       fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
       await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
-      expect(sentTo(fetchMock, '/customer-link')).toHaveLength(0);
+      // A link belongs to a text, never to the report.
+      expect(sentTo(fetchMock, '/admin/dispatch/55/complete')[0].body.customerRecap).toBe('The lawn needs plugs before treatments will help.');
+      expect(sentTo(fetchMock, '/admin/communications/sms')).toHaveLength(0);
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('puts an added photo on the report and in the text', async () => {
+    const photo = { key: `sms-attachments/${Date.now()}-a.jpg`, fileName: 'lawn.jpg', size: 10 };
+    const fetchMock = noTreatmentFetch({ '/admin/communications/attach': () => ({ body: { attachments: [photo] } }) });
+    vi.stubGlobal('fetch', fetchMock);
+    const objectUrl = URL.createObjectURL;
+    URL.createObjectURL = () => 'blob:lawn';
+    const onDone = vi.fn();
+    try {
+      openNoTreatment('The lawn needs plugs.', onDone);
+      const picker = document.querySelector('[role="dialog"] input[type="file"]');
+      fireEvent.change(picker, { target: { files: [new File(['x'], 'lawn.jpg', { type: 'image/jpeg' })] } });
+      await screen.findByAltText('lawn.jpg');
+      fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
+      await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+      expect(sentTo(fetchMock, '/admin/dispatch/55/complete')[0].body.completionPhotos).toEqual([{ data: 'data:blob:lawn', name: 'lawn.jpg', photoType: 'after', sortOrder: 0 }]);
+      expect(sentTo(fetchMock, '/admin/communications/sms')[0].body.mediaAttachments).toEqual([photo]);
+    } finally {
+      URL.createObjectURL = objectUrl;
+      cleanup();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('lets the tech change words the report refuses, and texts nothing until they pass', async () => {
+    const fetchMock = noTreatmentFetch({ '/complete': () => ({ ok: false, status: 422, body: { error: 'This completion looks like it contains an access code.' } }) });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      openNoTreatment('Gate code is 4471.', vi.fn());
+      fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
+      expect((await screen.findByRole('alert')).textContent).toBe('This completion looks like it contains an access code.');
+      expect(screen.getByLabelText('Visit report').readOnly).toBe(false);
       expect(sentTo(fetchMock, '/admin/communications/sms')).toHaveLength(0);
     } finally {
       cleanup();
@@ -562,7 +603,7 @@ describe('mobile access to appointment availability', () => {
       expect((await screen.findByRole('alert')).textContent).toBe('The visit is complete, but the text was not sent: The text could not be sent.');
       expect(onDone).not.toHaveBeenCalled();
       // The words are locked so the retry cannot send something else.
-      expect(screen.getByLabelText('Text to customer (optional)').disabled).toBe(true);
+      expect(screen.getByLabelText('Visit report').readOnly).toBe(true);
       textFails = false;
       fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
       await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
@@ -617,7 +658,8 @@ describe('mobile access to appointment availability', () => {
       const visit = { ...baseService, status: 'confirmed', customerPhone: '(941) 555-0144' };
       render(<MobileAppointmentDetailSheet service={visit} adminActions={false} onClose={vi.fn()} />);
       fireEvent.click(screen.getByRole('button', { name: 'No treatment needed' }));
-      expect(screen.getByLabelText('Text to customer (optional)')).toBeTruthy();
+      expect(screen.getByLabelText('Visit report')).toBeTruthy();
+      fireEvent.click(screen.getByLabelText('Text customer'));
       expect(screen.queryByLabelText('Add review link')).toBeNull();
       cleanup();
       render(<MobileAppointmentDetailSheet service={visit} isStoredVisitGroup onClose={vi.fn()} />);

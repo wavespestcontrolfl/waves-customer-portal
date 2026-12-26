@@ -25,12 +25,16 @@
  *                      a bait station inspection only, or a system quiet
  *                      closeout (nobody's bill).
  */
+const { detectServiceLine } = require('./service-report/service-line-configs');
+
 const BAIT_STATION_FORMS = Object.freeze(['termite_bait_station', 'rodent_bait_station']);
 const stationInspectionOnly = (visitOutcome, completionProfile) => visitOutcome === 'inspection_only'
   && BAIT_STATION_FORMS.includes(completionProfile?.findingsType);
 
+const isNoTreatment = (body, visitOutcome) => body?.noTreatmentNeeded === true && visitOutcome === 'inspection_only';
+
 function closeoutWaivers({ body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile = null }) {
-  const noTreatmentCloseout = body?.noTreatmentNeeded === true && visitOutcome === 'inspection_only';
+  const noTreatmentCloseout = isNoTreatment(body, visitOutcome);
   const formlessCloseout = !!issuedInvoiceCloseout || noTreatmentCloseout;
   return {
     findingsWaived: visitOutcome === 'incomplete' || noTreatmentCloseout,
@@ -39,4 +43,31 @@ function closeoutWaivers({ body, visitOutcome, issuedInvoiceCloseout, systemQuie
   };
 }
 
-module.exports = { closeoutWaivers };
+// The report summary when the tech wrote nothing (owner 2026-12-26): true whether the problem was gone or the lawn was past treating.
+const NO_TREATMENT_SUMMARY = Object.freeze({
+  lawn: 'We inspected your lawn today and did not apply a treatment.',
+  other: 'We inspected your property today and did not apply a treatment.',
+});
+// Saved on the record, these keep the report email from being queued now or by a later repair. closeout-status.js
+// reads "Suppressed" as a decision, not a missed send.
+const UNSENT_REPORT = Object.freeze({
+  serviceReportV1EmailStatus: 'skipped',
+  serviceReportV1EmailError: 'Suppressed: no treatment needed, and nothing was written for the customer',
+});
+
+/**
+ * What the visit's report says to the customer, for any closeout.
+ *   customerWords — the summary: the words the closeout sent, or on a
+ *                   no-treatment closeout with none, one fixed sentence.
+ *   unsentReport  — record notes that hold the report email back: set only on
+ *                   a no-treatment closeout with no words (an empty box means
+ *                   the customer is sent nothing). The report itself stays in
+ *                   their portal.
+ */
+function reportWords({ body, visitOutcome, serviceType }) {
+  if (!isNoTreatment(body, visitOutcome) || String(body.customerRecap || '').trim()) return { customerWords: body?.customerRecap, unsentReport: {} };
+  const line = detectServiceLine(serviceType || '');
+  return { customerWords: NO_TREATMENT_SUMMARY[line] || NO_TREATMENT_SUMMARY.other, unsentReport: UNSENT_REPORT };
+}
+
+module.exports = { closeoutWaivers, reportWords };
