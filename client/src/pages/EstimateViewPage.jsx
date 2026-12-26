@@ -131,7 +131,7 @@ import ReferralShareCard from '../components/referral/ReferralShareCard';
 import { resolveApiAssetUrl } from '../utils/apiAssetUrl';
 import { PRICE_FONT, W, waveGuardChipStyle } from '../components/estimate/tokens';
 import { DOC_FONT, docTransition } from '../theme-doc';
-import { CustomerColumn } from '../components/brand';
+import { CustomerColumn, PublicStateCard } from '../components/brand';
 import { scrollBehavior } from '../lib/scrollMotion';
 
 const FONT_BODY = DOC_FONT; // the one customer body stack (theme-doc alias)
@@ -271,7 +271,7 @@ const TERMINAL_HERO = {
   accepted: { h1: 'Hello {first}, your plan is booked!', eyebrow: 'Your Waves plan' },
   quote_required: { h1: 'Hello {first}, your custom quote is in the works.', eyebrow: 'Your custom quote' },
   declined: { h1: "Hello {first}, here's your Waves estimate.", eyebrow: null },
-  expired: { h1: "Hello {first}, here's your Waves estimate.", eyebrow: null },
+  expired: { h1: 'This estimate has expired', eyebrow: null },
 };
 
 const BOOKING_SECTION_ID = 'estimate-booking-section';
@@ -746,12 +746,11 @@ function HeaderTailSkeleton() {
   );
 }
 
-// Short ET dates for the expired card, or null when the card should keep its
-// generic copy (not eligible, a request outcome already showing, no usable
-// expiry date). ET like every other estimate-expiry surface, never the
-// browser zone. `sent` is null when the row has no send date.
-function expiredCardDates({ extensionEligible, requestState, expiresAt, sentAt }) {
-  if (!extensionEligible || !expiresAt || !['idle', 'sending', 'failed'].includes(requestState)) return null;
+// Short ET dates for the expired card, or null when the server sent no usable
+// expiry date. ET like every other estimate-expiry surface, never the browser
+// zone. `sent` is null when the row has no send date.
+function expiredCardDates({ expiresAt, sentAt }) {
+  if (!expiresAt) return null;
   const shortEt = (iso) => {
     const d = new Date(iso);
     return Number.isNaN(d.getTime())
@@ -766,21 +765,11 @@ function expiredCardDates({ extensionEligible, requestState, expiresAt, sentAt }
 function ExpiredCardCopy({ dates }) {
   return (
     <div style={{ fontSize: 16, color: ESTIMATE_BODY, marginTop: 12, lineHeight: 1.5 }}>
-      Your estimate{dates.sent ? ` from ${dates.sent}` : ''} expired on {dates.expired}.
-      {' '}Tap below to reopen it for 7 days. Questions? Call us at{' '}
+      {dates ? `Your estimate${dates.sent ? ` from ${dates.sent}` : ''} expired on ${dates.expired}. ` : null}
+      Tap below to reopen it for 7 days. Questions? Call us at{' '}
       <a href={`tel:${WAVES_PHONE_TEL}`} style={{ color: COLORS.blueDark }}>{WAVES_PHONE_DISPLAY}</a>.
     </div>
   );
-}
-
-function notFoundHeadline({ extended, expired }) {
-  if (extended) return "You're all set";
-  return expired ? 'Your estimate expired' : 'Estimate unavailable';
-}
-
-function extensionButtonLabel({ expired, sending }) {
-  if (!expired) return sending ? 'Extending…' : 'Request an extension';
-  return sending ? 'Reopening…' : 'Reopen my estimate';
 }
 
 // extensionEligible comes from the /data 404 body: the server only sets it
@@ -790,9 +779,8 @@ function extensionButtonLabel({ expired, sending }) {
 // extension (the server texts the refreshed link too). onExtended lets
 // the parent re-fetch /data — the link is live again after a reopen.
 //
-// expiresAt / sentAt also come from that eligible 404 body. With an expiry
-// date the card says plainly that the estimate expired (and when it was sent)
-// instead of the generic "link may have expired" copy.
+// expiresAt / sentAt also come from that eligible 404 body. Any other dead link
+// gets the card every Waves page shows for one.
 function NotFoundCard({ token = null, extensionEligible = false, onExtended = null, expiresAt, sentAt }) {
   // idle | sending | extended | failed. Terminal states render
   // even if a parent re-fetch flips extensionEligible off (a successful
@@ -842,11 +830,9 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
   // outcome the customer just got.
   const extendedNow = requestState === 'extended';
 
-  // The expired framing shows only while the request is still open to a tap
-  // (idle / sending / failed); the extended outcome keeps its own copy. Dates
-  // are ET like every other estimate-expiry surface.
-  const expiredDates = expiredCardDates({ extensionEligible, requestState, expiresAt, sentAt });
-  const expiredHeadline = Boolean(expiredDates);
+  if (!token || (!extensionEligible && requestState === 'idle')) {
+    return <PublicStateCard state="not-found" resource="estimate" />;
+  }
 
   return (
     <div style={estimateCard({ padding: 32, textAlign: 'center', marginTop: 40 })}>
@@ -855,75 +841,65 @@ function NotFoundCard({ token = null, extensionEligible = false, onExtended = nu
           request flow and flips to a success headline, so role="alert" would
           be wrong on it. It needs the right heading element, not the card. */}
       <h1 style={{ fontSize: 18, fontWeight: 600, marginTop: 8 }}>
-        {notFoundHeadline({ extended: extendedNow, expired: expiredHeadline })}
+        {extendedNow ? 'You’re all set' : 'This estimate has expired'}
       </h1>
-      {expiredHeadline ? (
-        <ExpiredCardCopy dates={expiredDates} />
-      ) : !extendedNow ? (
-        <div style={{ fontSize: 16, color: ESTIMATE_BODY, marginTop: 12, lineHeight: 1.5 }}>
-          This link may have expired or isn't valid. Call us at{' '}
-          <a href={`tel:${WAVES_PHONE_TEL}`} style={{ color: COLORS.blueDark }}>{WAVES_PHONE_DISPLAY}</a>{' '}
-          and we'll get you sorted.
-        </div>
-      ) : null}
-      {token && (extensionEligible || requestState !== 'idle') ? (
-        requestState === 'extended' ? (
-          <>
-            <div style={{ fontSize: 16, color: ESTIMATE_BODY, marginTop: 12, lineHeight: 1.5 }}>
-              Your estimate has been extended{expiryLabel ? ` through ${expiryLabel}` : ' by 7 days'}.
-              {freshLinkSentence}
-            </div>
-            {onExtended ? (
-              <button
-                type="button"
-                onClick={onExtended}
-                style={{
-                  minHeight: 48,
-                  border: 0,
-                  borderRadius: 10,
-                  padding: '0 24px',
-                  marginTop: 16,
-                  background: ESTIMATE_BUTTON_BG,
-                  color: COLORS.white,
-                  fontSize: 16,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
-              >
-                View your estimate
-              </button>
-            ) : null}
-          </>
-        ) : (
-          <>
+      {extendedNow ? (
+        <>
+          <div style={{ fontSize: 16, color: ESTIMATE_BODY, marginTop: 12, lineHeight: 1.5 }}>
+            Your estimate has been extended{expiryLabel ? ` through ${expiryLabel}` : ' by 7 days'}.
+            {freshLinkSentence}
+          </div>
+          {onExtended ? (
             <button
               type="button"
-              onClick={requestExtension}
-              disabled={requestState === 'sending'}
+              onClick={onExtended}
               style={{
                 minHeight: 48,
                 border: 0,
                 borderRadius: 10,
                 padding: '0 24px',
-                marginTop: 20,
+                marginTop: 16,
                 background: ESTIMATE_BUTTON_BG,
                 color: COLORS.white,
                 fontSize: 16,
                 fontWeight: 700,
-                cursor: requestState === 'sending' ? 'not-allowed' : 'pointer',
-                opacity: requestState === 'sending' ? 0.8 : 1,
+                cursor: 'pointer',
               }}
             >
-              {extensionButtonLabel({ expired: expiredHeadline, sending: requestState === 'sending' })}
+              View your estimate
             </button>
-            {requestState === 'failed' ? (
-              <div style={{ fontSize: 14, color: ESTIMATE_BODY, marginTop: 10, lineHeight: 1.5 }}>
-                We couldn't extend that just now — give us a call and we'll get it done over the phone.
-              </div>
-            ) : null}
-          </>
-        )
-      ) : null}
+          ) : null}
+        </>
+      ) : (
+        <>
+          <ExpiredCardCopy dates={expiredCardDates({ expiresAt, sentAt })} />
+          <button
+            type="button"
+            onClick={requestExtension}
+            disabled={requestState === 'sending'}
+            style={{
+              minHeight: 48,
+              border: 0,
+              borderRadius: 10,
+              padding: '0 24px',
+              marginTop: 20,
+              background: ESTIMATE_BUTTON_BG,
+              color: COLORS.white,
+              fontSize: 16,
+              fontWeight: 700,
+              cursor: requestState === 'sending' ? 'not-allowed' : 'pointer',
+              opacity: requestState === 'sending' ? 0.8 : 1,
+            }}
+          >
+            {requestState === 'sending' ? 'Reopening…' : 'Reopen my estimate'}
+          </button>
+          {requestState === 'failed' ? (
+            <div style={{ fontSize: 14, color: ESTIMATE_BODY, marginTop: 10, lineHeight: 1.5 }}>
+              We couldn't extend that just now — give us a call and we'll get it done over the phone.
+            </div>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }
@@ -4498,7 +4474,7 @@ export function SuccessCard({ acceptResult, appointmentLabel = null, firstVisit,
     // 45-day window, so the offer closed automatically — nothing was
     // billed or booked. Never re-show the sign-your-agreement copy; the
     // signing link is dead.
-    return <AnnualOfferClosedCard />;
+    return <AnnualOfferClosedCard titled />;
   }
 
   if (nextStep === 'site_confirmation') {
@@ -6262,12 +6238,13 @@ function isRegulatedSurfaceForData(data) {
 // Slice 3b: a termite annual offer that closed unsigned — shown both after
 // an accept retry (nextStep 'offer_closed') and on a normal reload
 // (/data estimate.annualPlanOfferClosed).
-function AnnualOfferClosedCard() {
+// `titled` is for the accept result, where no page title says it.
+function AnnualOfferClosedCard({ titled = false }) {
   return (
     <div style={{ ...estimateCard({ padding: 24, textAlign: 'center' }), borderTop: `4px solid ${ESTIMATE_MUTED}` }}>
-      <div style={{ fontSize: 24, fontWeight: 700, color: COLORS.navy, marginTop: 8 }}>
-        This plan offer has closed.
-      </div>
+      {titled ? (
+        <div style={{ fontSize: 24, fontWeight: 700, color: COLORS.navy, marginTop: 8 }}>This plan offer has closed</div>
+      ) : null}
       <div style={{ fontSize: 16, color: ESTIMATE_BODY, marginTop: 12, lineHeight: 1.5 }}>
         The signing window closed before a signature came in. Nothing was charged or booked. Contact Waves
         if you'd still like the annual plan — we're happy to send a new quote.
@@ -9964,7 +9941,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // server-side from the live customer lane (the same predicate that strips
   // billedPerApplication flags); absent → false → today's behavior.
   const billsMonthly = isCommercialEstimate || cta?.monthlyBilled === true;
-  const proposalPdfEmailed = cta?.proposalPdfEmailed === true;
   // Monthly average (owner 2026-10-20): the monthly average beside
   // the per-application prices, for an open, recurring, per-application plan: not commercial, not billed monthly,
   // not the annual-prepay choice, not a one-time pick. pageMonthlyAverage
@@ -10527,7 +10503,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
           <TerminalStateCard
             state="accepted"
-            customerFirstName={estimate.customerFirstName}
             address={estimate.address}
             // Booked + upcoming visit → show the date, not "we'll follow up". A commercial proposal's
             // self-booked first visit rides cta.commercialFirstVisit.
@@ -10548,6 +10523,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         </Page>
       );
     }
+    // A quote we still have to finish keeps its questions, code and reviews; an
+    // expired or declined estimate says so and how to get a new one.
+    const quoteOpen = cta.terminalState === 'quote_required';
+    const promoCode = <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />;
     return (
       <Page website={websiteMode}>
         {readOnlyPreview ? <DraftPreviewBanner draft={adminDraftPreview} estimateId={data?.estimate?.id} /> : null}
@@ -10566,7 +10545,15 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           : null}<CustomerNoteCard note={data.estimate.customerNote} /><PhotoAssessmentSection assessment={data.photoAssessment} />
         {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
         {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
-        <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
+        {/* Every state but a proposal leads with what to do next. */}
+        {isCommercialProposal ? null : (
+          <TerminalStateCard
+            state={cta.terminalState}
+            address={estimate.address}
+            quoteReason={quoteRequiredReason}
+            textHref={estimateTextHref(estimate)}
+          />
+        )}
         {/* Authored commercial proposal, on-page (/data ships `proposal`): the line items + totals + included-service
             terms the customer used to get only inside the emailed PDF. Rendered
             BEFORE the AI card — the price-before-AI ordering rule applies to a
@@ -10576,9 +10563,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             in resolveEstimateQuoteRequirement, and exactly those customers
             still need their itemization (codex #3281 r1). It stays glass: the
             Field layout is the emailed / printed PDF only (owner 2026-10-26). */}
-        {data.proposal?.enabled === true
-          ? <ProposalDetailCard proposal={data.proposal} pdfEmailed={proposalPdfEmailed} />
-          : null}
+        {authoredProposalOnPage ? <ProposalDetailCard proposal={data.proposal} /> : null}
         <ProposalGuideRows
           proposal={data.proposal}
           token={token}
@@ -10589,19 +10574,20 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {/* Commercial proposal: the what-happens-next card sits below the
             proposal (owner 2026-10-26; it replaces the 2026-08-08 slot under the
             hero) and above the Accept & sign card its wording points to
-            ("below"). Every other terminal state keeps the card in its original
-            slot below the content. */}
+            ("below"). */}
         {isCommercialProposal ? (
-          <TerminalStateCard
-            state={cta.terminalState}
-            customerFirstName={estimate.customerFirstName}
-            address={estimate.address}
-            quoteReason={quoteRequiredReason}
-            isProposal
-            // The browser PDF's own next-step wording (online signing offered
-            // or not), not the legacy "no online checkout" copy.
-            cta={cta}
-          />
+          <>
+            <TerminalStateCard
+              state={cta.terminalState}
+              address={estimate.address}
+              quoteReason={quoteRequiredReason}
+              isProposal
+              // The browser PDF's own next-step wording (online signing offered
+              // or not), not the legacy "no online checkout" copy.
+              cta={cta}
+            />
+            {promoCode}
+          </>
         ) : null}
         {/* "Accept & sign agreement" (GATE_COMMERCIAL_PROPOSAL_SIGN): only when /data carries
             cta.commercialAgreement — absent with the gate off, so the page is unchanged. */}
@@ -10612,11 +10598,10 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           // Booking the first visit accepts the proposal: reload, so the page shows the accepted card with the visit.
           onFirstVisitBooked={() => { loadEstimate({ preserveSelection: true }).catch(() => {}); }}
         />
-        {/* Residential Waves AI property card (HOME sq ft / POOL-LANAI / COMPLEXITY):
-            not for an authored commercial proposal — the PDF document drops
+        {/* The property facts card: not for an authored commercial proposal — the PDF document drops
             `intelligence` for it the same way. */}
         {authoredProposalOnPage ? <AuthoredProposalExclusionCard studio={data.exclusionStudio} address={estimate.address} /> : (
-          <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto} noVisitLine={noVisitLine} />
+          quoteOpen && <WaveGuardIntelligenceCard intelligence={intelligenceDisplay} address={estimate.address} showYourWork={data.showYourWork || null} mistingLayout={data.mistingLayout || null} roofPoints={data.roofPoints || null} exclusionStudio={data.exclusionStudio} fieldFindingPhoto={data.fieldFindingPhoto} noVisitLine={noVisitLine} />
         )}
         {showAskBar && !isRegulatedCertificateSurface ? (
           <EstimateAskBar
@@ -10630,24 +10615,12 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             glassCard={authoredProposalOnPage}
           />
         ) : null}
-        {isCommercialProposal ? null : (
-          <TerminalStateCard
-            state={cta.terminalState}
-            customerFirstName={estimate.customerFirstName}
-            address={estimate.address}
-            quoteReason={quoteRequiredReason}
-            isProposal={isCommercialProposal}
-          />
-        )}
-        {/* The Waves app pitch ("the whole household") is residential: hidden on an
-            authored commercial proposal. Its reviews show only the ones that fit a
-            business, under a business heading (owner 2026-10-26, choice 2A). */}
-        {authoredProposalOnPage ? <CustomerReviews commercial /> : (
+        {quoteOpen ? (
           <>
-            <AppShowcaseCard />
-            <CustomerReviews />
+            {isCommercialProposal ? null : promoCode}
+            <CustomerReviews commercial={authoredProposalOnPage} />
           </>
-        )}
+        ) : null}
       </Page>
     );
   }
