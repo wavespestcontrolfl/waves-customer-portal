@@ -13,11 +13,11 @@ const slides = (feed, onOffice = () => {}) => reviewSlides(onOffice)({ value: { 
 
 describe("reviewSlides", () => {
   it("names the month with the most reviews, and the last month when it is the best", () => {
-    expect(slides()[0].say).toBe("29 new reviews, the most in November");
+    expect(slides()[0].say).toBe("November brought the most new reviews, 14 of 29");
     const [early, , last] = FEED.buckets;
-    expect(slides({ buckets: [early, { ...last, reviews: 12 }] })[0].say).toBe("12 new reviews in December, the most of these 2 months");
+    expect(slides({ buckets: [early, { ...last, reviews: 12 }] })[0].say).toBe("December brought the most new reviews, 12 of 21");
     expect(slides({ buckets: [early, { ...last, reviews: 9 }] })[0].say).toBe("18 new reviews");
-    expect(slides({ unit: "week", buckets: [bucket("2026-12-07", "2026-12-13", 3), bucket("2026-12-14", "2026-12-20", 1)] })[0].say).toBe("4 new reviews, the most the week of Dec 7");
+    expect(slides({ unit: "week", buckets: [bucket("2026-12-07", "2026-12-13", 3), bucket("2026-12-14", "2026-12-20", 1)] })[0].say).toBe("The week of Dec 7 brought the most new reviews, 3 of 4");
     expect(slides({ buckets: [{ ...early, reviews: 0 }] })[0]).toEqual({ name: "Reviews", say: "No new reviews yet" });
   });
 

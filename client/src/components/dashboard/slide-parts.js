@@ -20,17 +20,19 @@ export function timeOf(bucket, { unit, unfinished, buckets }) {
 }
 
 export const longMonth = (date) => formatETDateOnly(date, { month: "long" });
-const whenOf = ({ start }, unit) => (unit === "week" ? `the week of ${day(start)}` : `in ${longMonth(start)}`);
-/** How many in all, and the week or month with the most: "86 new reviews, the most in November". The last one leads when it is the best. */
+/** The one with the most, or nothing when two share it or fewer than two have any. */
+export function leader(list, amountOf) {
+  const [first, second] = [...list].sort((a, b) => amountOf(b) - amountOf(a));
+  return second && amountOf(second) > 0 && amountOf(first) > amountOf(second) ? first : null;
+}
+
+/** The week or month with the most, out of how many: "November brought the most new reviews, 24 of 86". With no such one, how many in all. */
 export function mostWords({ buckets, unit }, amountOf, noun) {
-  const amounts = buckets.map(amountOf);
-  const best = Math.max(...amounts);
-  const say = (n) => `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
-  const all = say(amounts.reduce((a, b) => a + b, 0));
-  if (amounts.filter((n) => n === best).length > 1) return all;
-  const top = buckets[amounts.indexOf(best)];
-  if (top !== buckets.at(-1) || buckets.length === 1) return buckets.length === 1 ? all : `${all}, the most ${whenOf(top, unit)}`;
-  return `${say(best)} ${whenOf(top, unit)}, the most of these ${buckets.length} ${unit}s`;
+  const show = (n) => n.toLocaleString("en-US");
+  const all = buckets.reduce((total, b) => total + amountOf(b), 0);
+  const top = leader(buckets, amountOf);
+  if (!top) return `${show(all)} ${noun}${all === 1 ? "" : "s"}`;
+  return `${unit === "week" ? `The week of ${day(top.start)}` : longMonth(top.start)} brought the most ${noun}s, ${show(amountOf(top))} of ${show(all)}`;
 }
 
 /** ", up from $180" after a headline's number, or nothing when the two read the same. */

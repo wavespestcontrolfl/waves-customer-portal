@@ -10,6 +10,7 @@ import DashboardSection from "../DashboardSection";
 import FoldCard from "../FoldCard";
 import { KpiStrip, KpiTile, signed } from "../KpiTile";
 import MonthlyDuesCards from "../MonthlyDuesCards";
+import { cohortHead } from "../section-headlines";
 
 // New minus lost. `change` is missing when the read failed. Keeps its sign-based red; there is no default target.
 function NetTile({ change, lost, fmt, fmtSub = fmt, ...tile }) {
@@ -122,7 +123,7 @@ export default function RetentionSection({
         onRetry={onRetry}
       />
 
-      <FoldCard title="Retention by cohort" sub="% of each signup month still active · last 12 months">
+      <FoldCard {...cohortHead(cohort)}>
         <DashboardFeed {...feed("cohort", cohort, "retention cohorts")}>
           <RetentionCohortGrid cohorts={cohort?.cohorts} maxOffset={cohort?.maxOffset} />
         </DashboardFeed>

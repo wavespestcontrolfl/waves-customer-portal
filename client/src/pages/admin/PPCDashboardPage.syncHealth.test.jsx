@@ -58,7 +58,7 @@ describe("PPC dashboard load errors and Integrations hub link", () => {
   it("still shows the charts with no synced campaigns", async () => {
     stubFetch({ "/api/admin/ads/campaigns": ok({ campaigns: [] }), [CHARTS_URL]: CHARTS });
     render(<MemoryRouter><PPCDashboardPage /></MemoryRouter>);
-    expect(await screen.findByText("$400 spent, $100 under budget")).toBeInTheDocument();
+    expect(await screen.findByText("You spent $400, $100 under budget")).toBeInTheDocument();
     expect(screen.getByText("Google LSA, campaign not known")).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Campaigns" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open call matching" })).toBeInTheDocument();
@@ -67,10 +67,10 @@ describe("PPC dashboard load errors and Integrations hub link", () => {
   it("reads the charts again for another time, and says so when they cannot be read", async () => {
     stubFetch({ "/api/admin/ads/campaigns": ok({ campaigns: [CAMPAIGN] }), [CHARTS_URL]: CHARTS, "/api/admin/ads/charts?period=6m": { ok: false } });
     render(<MemoryRouter><PPCDashboardPage /></MemoryRouter>);
-    await screen.findByText("$400 spent, $100 under budget");
+    await screen.findByText("You spent $400, $100 under budget");
     fireEvent.change(screen.getByRole("combobox", { name: "Time" }), { target: { value: "6m" } });
     expect(await screen.findByText("The charts could not be loaded.")).toBeInTheDocument();
-    expect(screen.queryByText("$400 spent, $100 under budget")).not.toBeInTheDocument();
+    expect(screen.queryByText("You spent $400, $100 under budget")).not.toBeInTheDocument();
     expect(screen.getByText("Synthetic campaign 1")).toBeInTheDocument();
   });
 
@@ -78,7 +78,7 @@ describe("PPC dashboard load errors and Integrations hub link", () => {
     stubFetch({ "/api/admin/ads/campaigns": ok({ campaigns: [CAMPAIGN] }), [CHARTS_URL]: CHARTS });
     render(<MemoryRouter><PPCDashboardPage /></MemoryRouter>);
     await screen.findByText("Synthetic campaign 1");
-    expect(await screen.findByText("$400 spent, $100 under budget")).toBeInTheDocument();
+    expect(await screen.findByText("You spent $400, $100 under budget")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

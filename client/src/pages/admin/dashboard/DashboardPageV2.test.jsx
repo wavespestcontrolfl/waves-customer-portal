@@ -315,7 +315,7 @@ describe("DashboardPageV2 sections", () => {
     );
     expect(screen.queryByText("Today's Completion")).not.toBeInTheDocument();
     expect(document.getElementById("today")).toContainElement(
-      screen.getByText("Weekly ops scoreboard"),
+      screen.getByText("17% of calls went to voicemail"),
     );
     expect(screen.queryByText("Weekly Monday BI briefing")).not.toBeInTheDocument();
     // GROWTH
@@ -333,7 +333,7 @@ describe("DashboardPageV2 sections", () => {
     );
     // Lead funnel: card + a source row with visible low-sample pill
     expect(document.getElementById("growth")).toContainElement(
-      screen.getByText("Lead funnel"),
+      screen.getByText("36% of leads are won, 4 of 11"),
     );
     expect(document.getElementById("growth")).toContainElement(
       screen.getByText("Low sample · n=3"),
@@ -353,7 +353,7 @@ describe("DashboardPageV2 sections", () => {
       expect(screen.queryByText(gone)).not.toBeInTheDocument();
     }
     expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("Adjusted EBITDA bridge"),
+      screen.getByText("35% of revenue is left after job costs, marketing and overhead"),
     );
     expect(document.getElementById("profit")).toContainElement(
       screen.getByText("Adjusted EBITDA"),
@@ -372,11 +372,11 @@ describe("DashboardPageV2 sections", () => {
       screen.getByText("14d Re-Service (30d)"),
     );
     expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("Monthly dues trend"),
+      screen.getByText("Monthly dues grow 7% a month on average"),
     );
     // Monthly dues movement: month strip + waterfall rows + in-progress flag
     expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("Monthly dues movement"),
+      screen.getByText("Dues are down $55 a month in Jul ’26"),
     );
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("Churned (1)"),

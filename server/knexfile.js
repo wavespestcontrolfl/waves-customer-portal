@@ -52,9 +52,14 @@ function poolConfig(defaultMax) {
   return { min: Math.min(poolSize('DB_POOL_MIN', 2), max), max };
 }
 
+// The planner overprices our larger reads, so Postgres would JIT-compile them again on every call: seconds of compiling
+// for a read that takes milliseconds (measured in production 2026-12-21 and 2026-12-26). Off for every connection.
+// pg ignores PGOPTIONS once options are given, and the read-only ops reports depend on theirs, so it goes along.
+const OPTIONS = `${process.env.PGOPTIONS || ''} -c jit=off`.trim();
+
 const development = {
   client: 'pg',
-  connection: process.env.DATABASE_URL,
+  connection: process.env.DATABASE_URL && { connectionString: process.env.DATABASE_URL, options: OPTIONS },
   pool: poolConfig(10),
   migrations: {
     directory: './models/migrations',
@@ -75,6 +80,7 @@ module.exports = {
     connection: {
       connectionString: process.env.DATABASE_URL,
       ssl: process.env.DATABASE_URL?.includes('localhost') ? false : { rejectUnauthorized: false },
+      options: OPTIONS,
     },
     pool: poolConfig(20),
     migrations: {

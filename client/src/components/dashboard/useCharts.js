@@ -2,6 +2,7 @@
 // What a section's Dashboard tab needs around its charts: the time picked, and reads that keep the last answer on screen.
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { getAdminReadCacheContext, readAdminCache, writeAdminCache } from "../../lib/adminReadCache";
 import { subscribeApiWrites, writesInFlight } from "../../lib/portalVersion";
 import { adminFetch } from "../../utils/admin-fetch";
 
@@ -21,15 +22,24 @@ export function useSaves() {
   return saves;
 }
 
-// Reads again when `read` changes or something is saved, and keeps what it last showed until the new answer is in.
-export function useRead(read, saves) {
+const KEPT_MS = 10 * 60_000;
+
+// Reads again when `read` changes or something is saved, and keeps what it last showed until the new answer is in. Someone
+// coming back sees the answer kept under `key` at once, as old, while it reads again. A save anywhere throws it away.
+export function useRead(key, read, saves) {
   const [answer, setAnswer] = useState({});
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let alive = true;
-    read().then((value) => alive && setAnswer({ value, read }), (error) => alive && setAnswer((last) => (last.value && last.read === read ? last : { error, read })));
+    const { version, scope } = getAdminReadCacheContext();
+    const kept = readAdminCache(key, { maxAgeMs: KEPT_MS });
+    if (kept) setAnswer((last) => (last.read === read ? last : { value: kept.value, read: "kept" }));
+    read().then((value) => {
+      writeAdminCache(key, value, { expectedVersion: version, expectedScope: scope });
+      if (alive) setAnswer({ value, read });
+    }, (error) => alive && setAnswer((last) => (last.value && last.read === read ? last : { error, read })));
     return () => { alive = false; };
-  }, [read, attempt, saves]);
+  }, [key, read, attempt, saves]);
   const retry = () => { setAnswer({}); setAttempt((n) => n + 1); };
   return { ...answer, old: Boolean(answer.read) && answer.read !== read, retry };
 }

@@ -173,7 +173,9 @@ function isPipelineVisibleQuote(e) {
 
 function estimatePipelineFetchPaths(filter, selectedQuote) {
   if (selectedQuote) return [`/admin/estimates?selectedQuote=${encodeURIComponent(selectedQuote)}&archived=all&limit=1&pricingRisk=1`];
-  // limit=all → server-side ESTIMATE_LIST_LIMIT cap. The Open chart
+  // Only a sent or viewed estimate can be open, and that chart shows no pricing risk.
+  if (filter === "open") return ["sentOnly=1", "status=viewed"].map((which) => `/admin/estimates?${which}&limit=all`);
+  // limit=all → server-side ESTIMATE_LIST_LIMIT cap. Leads
   // counts every open estimate from this list, so a numeric page-size here would
   // silently undercount once the table outgrows it.
   const base = `limit=all&pricingRisk=1`;
@@ -204,7 +206,7 @@ async function fetchEstimatePipelineRows(filter, selectedQuote) {
   };
 }
 
-// The rows Leads and the Open chart on the Dashboard tab count: the open pipeline plus archived wins (won = won forever).
+// The rows Leads counts: the open pipeline plus archived wins (won = won forever).
 async function fetchEstimateAnalyticsRows() {
   const [pipeline, archivedAccepted = {}] = await Promise.all([
     fetchEstimatePipelineRows("all"),
@@ -215,6 +217,9 @@ async function fetchEstimateAnalyticsRows() {
     truncated: !!pipeline.truncated || !!archivedAccepted.truncated,
   };
 }
+
+// The rows the Open chart on the Dashboard tab counts.
+const fetchOpenEstimateRows = () => fetchEstimatePipelineRows("open");
 
 // The estimate a link asks for, archived or not, with every live one: its person may have another out.
 async function fetchLinkedEstimateRows(id) {
@@ -2185,7 +2190,7 @@ function EstimatesWorkspace() {
       {activeTab === "leads" && !hasIncoming && (
         <LeadsTab newLeadRequest={newLeadRequest} />
       )}
-      {activeTab === "dashboard" && <QuotesDashboard readEstimates={fetchEstimateAnalyticsRows} onList={openList} onLead={(id) => setSearchParams({ lead: id })} />}
+      {activeTab === "dashboard" && <QuotesDashboard readEstimates={fetchOpenEstimateRows} onList={openList} onLead={(id) => setSearchParams({ lead: id })} />}
       {activeTab === "new" && (
         <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading estimator…</div>}>
           <EstimateSendProvider onSent={() => selectTab("leads")}><EstimateToolViewV2 sayIt

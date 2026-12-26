@@ -518,12 +518,9 @@ async function getScoreboardV2(technicianId, { month, now = new Date(), includeA
   const id = validateTechnicianId(technicianId);
   const today = etDateString(now);
   const targetMonth = resolveTargetMonth(month, today);
-  return db.transaction(async (trx) => {
-    // The planner overprices the recursive visit-group read, so Postgres JIT-compiled it on every board: about
-    // 10 of the board's 12 seconds (measured in production 2026-12-21). SET LOCAL ends with the transaction.
-    await trx.raw('SET LOCAL jit = off');
-    return readScoreboardV2Snapshot(trx, id, targetMonth, today, { includeAdminNotes, now });
-  }, { isolationLevel: 'repeatable read', readOnly: true });
+  return db.transaction((trx) => readScoreboardV2Snapshot(trx, id, targetMonth, today, { includeAdminNotes, now }), {
+    isolationLevel: 'repeatable read', readOnly: true,
+  });
 }
 
 async function readPendingTopPrizeChoices() {

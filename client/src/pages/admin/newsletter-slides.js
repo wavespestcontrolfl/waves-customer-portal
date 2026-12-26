@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // The cards of the Dashboard tab in Newsletter, from GET /admin/newsletter/charts. Pure: no React, no fetches.
 import { CHART_BAR, CHART_BAR_SOFT } from "../../components/dashboard/chartPrimitives";
-import { row, timeOf } from "../../components/dashboard/slide-parts";
+import { ENOUGH, pct, row, timeOf } from "../../components/dashboard/slide-parts";
 import { blankSlide } from "./dashboard/key-numbers";
 import { sum } from "./dashboard/money-cards";
 
@@ -26,8 +26,10 @@ function subscribers({ subscribers: people }) {
   const active = people.active || 0;
   const other = sum(Object.entries(people), ([status, n]) => (NAMED.some(([key]) => key === status) ? 0 : n));
   const rows = [...NAMED.map(([key, label]) => [key, label, people[key] || 0]), ...(other ? [["other", "Other", other]] : [])];
+  const all = sum(rows, ([, , n]) => n);
+  const words = all >= ENOUGH ? `${pct(active, all)}% of subscribers are active, ${count(active)} of ${count(all)}` : `${count(active)} active subscriber${active === 1 ? "" : "s"}`;
   return {
-    say: active ? `${count(active)} active subscriber${active === 1 ? "" : "s"}` : "No active subscribers yet",
+    say: active ? words : "No active subscribers yet",
     rows: rows.map(([key, label, n]) => row(key, label, n, key === "active" ? CHART_BAR : CHART_BAR_SOFT, count(n))),
   };
 }

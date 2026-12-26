@@ -27,7 +27,7 @@ export function ChartGrid({ slides, old, fit }) {
 /** `path` is the feed. `slides({ value, error })` answers its cards, also before it is read and when it cannot be. `after(value)` goes below them. */
 export default function ChartsTab({ path, usual, slides, after }) {
   const [period, setPeriod] = usePeriod(usual);
-  const charts = useRead(useCallback(() => readCharts(path, period), [path, period]), useSaves());
+  const charts = useRead(`${path}:${period}`, useCallback(() => readCharts(path, period), [path, period]), useSaves());
   return (
     <div className="grid gap-3">
       <div className="flex justify-end"><PeriodSelect period={period} onPick={setPeriod} /></div>

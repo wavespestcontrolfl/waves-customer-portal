@@ -2,6 +2,7 @@
 // The Overview's slider cards (owner 2026-12-24), built from the dashboard's feeds. Customers won and Profit are in
 // growth-cards.js. Pure: no React, no fetches. A card is { id, title, slides }; SliderCard.jsx and RoundedColumns.jsx draw them.
 import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT, fmtMoneyCompact } from "../../../components/dashboard/chartPrimitives";
+import { leader } from "../../../components/dashboard/slide-parts";
 import { formatETDateOnly } from "../../../lib/timezone";
 import { customerSlides, profitSlides } from "./growth-cards";
 import { blankSlide as blank, money, percent, signedMoney } from "./key-numbers";
@@ -15,8 +16,8 @@ export const monthColumn = (month, last) => ({ key: month, name: last ? `${month
 
 function against(now, before) {
   const gap = Math.round(now - before);
-  if (gap === 0) return "level";
-  return `${money(Math.abs(gap))} ${gap > 0 ? "ahead" : "behind"}`;
+  if (gap === 0) return `You are level with last month, at ${money(now)}`;
+  return `You are ${money(Math.abs(gap))} ${gap > 0 ? "ahead of" : "behind"} last month, at ${money(now)}`;
 }
 
 // This month in weeks of its dates, each beside the same dates last month.
@@ -35,7 +36,7 @@ function revenueMonth({ compare }, errors) {
     });
   }
   return {
-    name: "Month", say: `${money(now.totals.revenue)} so far, ${against(now.totals.revenue, before.totals.revenue)}`, sub: "Revenue by week, beside the same days last month",
+    name: "Month", say: against(now.totals.revenue, before.totals.revenue), sub: "Revenue by week, beside the same days last month",
     columns, legend: [["This month", CHART_BAR], ["Last month", CHART_BAR_SOFT]],
   };
 }
@@ -70,8 +71,9 @@ function serviceRows(name, services, when, note) {
 
 function serviceMonths(months, top) {
   const now = months[months.length - 1];
+  const best = leader(months, (m) => totalOf(m.services));
   return {
-    name: "Trend", say: `${money(now.services[top] || 0)} of ${serviceName(top)} so far`, sub: `Completed work by month, all and ${serviceName(top)}`,
+    name: "Trend", say: best ? `${formatETDateOnly(best.month, { month: "long" })} had the most work, ${money(totalOf(best.services))}` : `${money(now.services[top] || 0)} of ${serviceName(top)} so far`, sub: `Completed work by month, all and ${serviceName(top)}`,
     legend: [["All services", CHART_BAR], [serviceName(top), CHART_BAR_SOFT]],
     unfinished: true,
     line: months.map((m) => {
@@ -131,7 +133,7 @@ function keptSlide(kept) {
   if (kept?.pct == null) return { name: "Kept", say: "No plans that old yet", sub: "Plan dollars from a year ago" };
   const left = Math.max(0, kept.monthly - kept.keptMonthly);
   return {
-    name: "Kept", say: `You kept ${percent(kept.pct)}`, sub: `Of ${money(kept.monthly)} a month in plans a year ago`,
+    name: "Kept", say: `You kept ${percent(kept.pct)} of last year’s plan dollars`, sub: `Of ${money(kept.monthly)} a month in plans a year ago`,
     rows: [{ key: "kept", label: "Still coming in", amount: kept.keptMonthly, value: money(kept.keptMonthly) }, { key: "left", label: "Lost", amount: left, value: money(left), color: CHART_ALERT }],
   };
 }
