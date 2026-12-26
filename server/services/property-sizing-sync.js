@@ -17,6 +17,7 @@ const { confirmedLawnSqftFromEstimate } = require('./lawn-size-sync');
 const { reviewedAreas, sameCustomerAddress } = require('./property-service-areas');
 const { dateOnlyString } = require('../utils/date-only');
 const { savepointRead } = require('../utils/savepoint-read');
+const { etDateString } = require('../utils/datetime-et');
 const { isOneTimeLawnName } = require('../config/one-time-lawn-names');
 
 const BOUNDS = Object.freeze({
@@ -87,10 +88,11 @@ function quotedPalmTreatmentCount(data, inp, eng, draftEng = {}) {
 // 'default') and a footprint that is just the living area again.
 function groundFloorSizes(inputs, profiles) {
   const all = [...inputs, ...profiles];
-  if (all.some((source) => /condo/i.test(source.propertyType || ''))) return [];
+  if (all.some((source) => /condo/i.test(source.propertyType || '') || source.footprintUnknown === true)) return [];
   const living = (source) => Number(source.homeSqFt ?? source.livingAreaSqFt);
   const floors = (source) => (source.storiesSource === 'default' ? 0 : Number(source.stories));
-  const footprints = all.flatMap((source) => [source.footprintSqFt, source.footprint]);
+  // `footprint` first: an estimate edited after its lookup recomputes it and still carries the lookup's footprintSqFt.
+  const footprints = all.flatMap((source) => [source.footprint, source.footprintSqFt]);
   if ([...inputs, ...profiles.filter((source) => source.storiesSource || source.storiesAssumed === false)].some((source) => floors(source) > 0)) {
     return [...footprints, ...all.map((source) => (floors(source) > 0 ? living(source) / floors(source) : null))];
   }
@@ -615,13 +617,14 @@ const NOT_DONE = ['cancelled', 'skipped', 'rescheduled', 'no_show'];
 const CUSTOMER_PLACE = ['address_line1', 'address_line2', 'city', 'zip'].map((column) => `customers.${column} as customer_${column}`);
 
 // A bait visit's minutes: the stations on the home's map on the visit's day (else its quote's), whether the same technician has a pest
-// visit at that home that day, and whether it installs them: no station on the map and no bait visit there before it. A row may lack
+// visit at that home that day, and whether it installs them: no station on the map before that day and no other bait visit there before it. A row may lack
 // its date, technician or address; the stored visit fills those in.
 async function attachBaitFacts(conn, rows) {
   const bait = rows.filter((row) => row.customer_id && isRodentBait(row.service_type || ''));
   if (!bait.length) return;
   const { stationRowsOnVisitDay } = require('./termite-stations');
   const { samePlace } = require('./auto-dispatch/current-conflict');
+  const { excludeHeld } = require('./visit-hold');
   const customerIds = [...new Set(bait.map((row) => row.customer_id))];
   const [stations, booked] = await savepointRead(conn, async (c) => {
     const visits = () => c('scheduled_services').leftJoin('customers', 'scheduled_services.customer_id', 'customers.id').select(...VISIT_PLACE, ...CUSTOMER_PLACE);
@@ -629,9 +632,9 @@ async function attachBaitFacts(conn, rows) {
     const days = [...new Set([...bait, ...own].map((row) => dateOnlyString(row.scheduled_date)).filter(Boolean))];
     return [
       await c('termite_stations').whereIn('customer_id', customerIds).where({ program: 'rodent' }).select('customer_id', 'is_active', 'created_at', 'retired_at'),
-      { own, earlier: await visits().whereIn('scheduled_services.customer_id', customerIds).where('scheduled_services.service_type', 'ilike', '%rodent%bait%')
+      { own, earlier: await excludeHeld(visits()).whereIn('scheduled_services.customer_id', customerIds).where('scheduled_services.service_type', 'ilike', '%rodent%bait%')
         .whereNotIn('scheduled_services.status', NOT_DONE),
-      sameDays: await visits().whereIn('scheduled_services.customer_id', customerIds).whereIn('scheduled_services.scheduled_date', days)
+      sameDays: await excludeHeld(visits()).whereIn('scheduled_services.customer_id', customerIds).whereIn('scheduled_services.scheduled_date', days)
         .whereNotIn('scheduled_services.status', NOT_DONE) },
     ];
   });
@@ -645,8 +648,9 @@ async function attachBaitFacts(conn, rows) {
     const here = (other) => String(other.customer_id) === String(visit.customer_id) && samePlace(other, visit);
     const baitWithPest = pest.some((other) => dateOnlyString(other.scheduled_date) === day
       && (other.technician_id ?? null) === (visit.technician_id ?? null) && here(other));
-    const baitInstall = !own.length && !booked.earlier.some((other) => dateOnlyString(other.scheduled_date) < day && here(other));
-    addFacts(row, { ...(baitStations ? { baitStations } : {}), ...(baitInstall ? { baitInstall } : {}), baitWithPest });
+    const baitInstall = !own.some((station) => etDateString(new Date(station.created_at)) < day)
+      && !booked.earlier.some((other) => String(other.id) !== String(row.id) && dateOnlyString(other.scheduled_date) < day && here(other));
+    addFacts(row, { ...(baitStations ? { baitStations } : {}), ...(baitInstall ? { baitInstall } : {}), baitWithPest, baitDay: day });
   }
 }
 

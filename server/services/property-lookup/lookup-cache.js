@@ -407,12 +407,13 @@ async function getStoredGroundSizes(conn, addressHashes) {
   return new Map((rows || []).map((row) => {
     const { _countyWalls: walls, _parcel: parcel } = row.property_record || {};
     const found = extractStoredDimensions(row);
+    const safe = !isCacheDisabled() && isCountySnapshotSafe(row.enriched_snapshot, row.property_record);
     // A footprint over a guessed single floor is the whole living area again.
     const { homeSqFt, livingAreaSqFt, storiesSource } = row.enriched_snapshot || {};
     const guessed = storiesSource === 'default' && [homeSqFt, livingAreaSqFt].some((living) => Number(living) === found?.footprintSqFt);
     return [row.address_hash, {
       groundSqFt: guessed ? null : found?.footprintSqFt ?? null,
-      perimeterFt: walls?.ok && walls.parcelId === String(parcel?.paoParcelId) ? positiveDim(walls.wallsFt) : null,
+      perimeterFt: safe && walls?.ok && walls.parcelId === String(parcel?.paoParcelId) ? positiveDim(walls.wallsFt) : null,
     }];
   }));
 }

@@ -42,6 +42,7 @@ const { schedulingPlanMinutesOnly } = require('../../config/feature-gates');
 const { isOneTimeLawnName } = require('../../config/one-time-lawn-names');
 const { SERVICE_TIME_STANDARDS, PLANNING_MINUTES, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes } = require('./service-time-standards');
 const { lawnVisitMethod } = require('./lawn-visit-method');
+const { dateOnlyString } = require('../../utils/date-only');
 
 // Capacity mode plans the table, and so does plan-only mode
 // (GATE_SCHEDULING_CAPACITY=plan): the 2026-11-01 back-test of Adam's
@@ -94,7 +95,7 @@ function pestMinutes(stop, name, opts) {
   return sizedServiceMinutes(kind, sizing, { plan: true, newVisit }) ?? base;
 }
 
-function rodentTermiteMinutes(name, { sizing = null, newVisit = false } = {}) {
+function rodentTermiteMinutes(name, { sizing = null, newVisit = false, day = null } = {}) {
   if (/wdo/.test(name)) {
     return sizedServiceMinutes('wdoInspection', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.wdoInspection;
   }
@@ -103,7 +104,7 @@ function rodentTermiteMinutes(name, { sizing = null, newVisit = false } = {}) {
   }
   if (/rodent/.test(name)) {
     if (/follow[- ]?up|trap check|trap[- ]only|retainer|commercial.*bait/.test(name)) return PLANNING_MINUTES.rodentCheck;
-    if (/bait\s*station|\brodent[\s_]+bait\b/.test(name)) return rodentBaitMinutes(sizing, { install: newVisit });
+    if (/bait\s*station|\brodent[\s_]+bait\b/.test(name)) return rodentBaitMinutes(sizing, { install: newVisit, day });
     if (/trapping/.test(name)) {
       return sizedServiceMinutes('rodentTrapping', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.rodentTrapping;
     }
@@ -182,7 +183,7 @@ function tableMinutes(stop, { propertySizing = null, newVisit = false } = {}) {
   const misting = mistingMaintenanceMinutes(stop, name);
   if (misting != null) return misting;
   if (SIZED_JOB.test(name)) return null;
-  if (/wdo|rodent|termite|foam/.test(name)) return rodentTermiteMinutes(name, { sizing, newVisit });
+  if (/wdo|rodent|termite|foam/.test(name)) return rodentTermiteMinutes(name, { sizing, newVisit, day: dateOnlyString(stop.scheduled_date) });
   if (/assessment|inspection/.test(name)) {
     return sizedServiceMinutes('assessment', sizing, { plan: true, newVisit }) ?? PLANNING_MINUTES.assessment;
   }

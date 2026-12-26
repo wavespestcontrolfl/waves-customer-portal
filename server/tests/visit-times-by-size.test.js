@@ -73,6 +73,9 @@ describe('which size a pest visit uses', () => {
       .lineItems.find((line) => line.service === 'pest_control').costs.onSiteLaborCost;
     expect([labor({}), labor({ stories: 1, storiesSource: 'default' })]).toEqual([17.5, 17.5]); // the flat 30 minutes at $35/hr
     expect(labor({ stories: 1, storiesSource: 'verified' })).toBeGreaterThan(17.5);
+    // Edited to two floors after the lookup: the lookup's own footprint is stale.
+    expect(ground({ inputs: { homeSqFt: 4000, stories: 2, footprint: 2000, footprintSqFt: 3100, storiesSource: 'manual' } })).toBe(2000);
+    expect(ground({ inputs: { homeSqFt: 90000, stories: 1, footprintSqFt: 90000, footprintUnknown: true } })).toBeUndefined();
     const counted = generateEstimate({ homeSqFt: 5500, stories: 1, lotSqFt: 12000, services: { pest: { frequency: 'quarterly' } } });
     expect(ground({ result: counted })).toBe(5500);
     const stated = generateEstimate({ homeSqFt: 6000, stories: 2, lotSqFt: 9000, services: { pest: { frequency: 'quarterly' } } }).property;
@@ -158,6 +161,12 @@ describe('rodent bait', () => {
     const mapped = require('../services/pricing-engine/v1-legacy-mapper').mapV1ToLegacyShape(engine);
     expect(mapped.lineItems).toBeUndefined();
     expect(extractEstimateSizing({ result: mapped }).baitStations).toBe(stations);
+  });
+
+  test('a bait check tried on another day loses the time it saved beside the pest visit', () => {
+    const on = (scheduled_date) => plannedWorkMinutes({ service_type: 'Quarterly Rodent Bait Station Service', scheduled_date,
+      property_sizing: { baitStations: 5, baitWithPest: true, baitDay: '2027-04-10' } });
+    expect([on('2027-04-10'), on(undefined), on('2027-04-12')]).toEqual([12, 12, 16]);
   });
 
   test('commercial bait and termite bait keep their own time', () => {

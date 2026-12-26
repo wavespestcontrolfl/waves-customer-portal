@@ -155,7 +155,13 @@ const SKIP = !process.env.DATABASE_URL;
     await trx('scheduled_services').insert([first, next]);
     expect(await sized({ ...first })).toMatchObject({ baitInstall: true });
     expect((await sized({ ...next })).baitInstall).toBeUndefined();
-    await trx('termite_stations').insert({ customer_id: customerId, station_number: 1, program: 'rodent', geometry_image: JSON.stringify({ x: 1, y: 1 }) });
+    // Tried after its own booked day, it is still the first one.
+    expect(await sized({ ...first, scheduled_date: '2040-05-01' })).toMatchObject({ baitInstall: true });
+    const station = { customer_id: customerId, station_number: 1, program: 'rodent', geometry_image: JSON.stringify({ x: 1, y: 1 }) };
+    // Stations put on the map the day of the visit are the ones it installed.
+    await trx('termite_stations').insert({ ...station, created_at: '2040-04-10T15:00:00Z' });
+    expect(await sized({ ...first })).toMatchObject({ baitInstall: true });
+    await trx('termite_stations').where({ customer_id: customerId }).update({ created_at: '2039-01-10T15:00:00Z' });
     expect((await sized({ ...first })).baitInstall).toBeUndefined();
   });
 });

@@ -226,6 +226,7 @@ function serviceToRouteStop(service, geo, startMin, siblings = [], routeOrder = 
     startMin,
     // Sequence tie keys (Codex r4): where the visit joins the day's order.
     id: service.id,
+    ...(service.scheduled_date ? { scheduled_date: service.scheduled_date } : {}),
     route_order: routeOrder,
     created_at: service.created_at,
     visit_id: service.visit_id,
@@ -968,10 +969,12 @@ function hasAdjacentNearbyMultiProperty(service, techId, stops, visit) {
 }
 
 function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0, unitAddons = [], unitFamilyTarget = undefined, locatedBlocks = []) {
-  const moved = movedSiblings(siblings, placement, cand);
+  // Minutes follow the day being tried (a lawn's spreader months, a bait check beside its pest visit).
+  const onDay = (visit) => (cand.date ? { ...visit, scheduled_date: cand.date } : visit);
+  const moved = movedSiblings(siblings, placement, cand).map(onDay);
   const certifiedOrder = certifiedRouteOrderIds(service, cand, stops, siblings);
   const visitStop = serviceToRouteStop(
-    service,
+    onDay(service),
     geo,
     hhmmToMin(cand.start_time),
     moved,
