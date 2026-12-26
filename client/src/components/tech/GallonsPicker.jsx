@@ -15,7 +15,7 @@ function choicesWith(options, values) {
   return [...options, ...missing.map((value) => [value, gallonsText(value).replace(' gal', '')])].sort((a, b) => a[0] - b[0]);
 }
 
-export default function GallonsPicker({ row, ask = 'How many gallons did you spray?', hint = null, quiet, planned = null, options = GALLON_CHOICES, showPlan = false, locked, onChange, children = null }) {
+export default function GallonsPicker({ row, ask = 'How many gallons did you spray?', hint, quiet, planned, options = GALLON_CHOICES, showPlan, locked, onChange, children }) {
   const askId = useId();
   const { sprayedGallons, gallonsOther = false } = row;
   // The planned gallons are always one tap, never picked in advance: `showPlan` outlines them until one is picked.

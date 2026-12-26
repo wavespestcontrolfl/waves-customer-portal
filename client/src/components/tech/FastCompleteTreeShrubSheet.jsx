@@ -55,7 +55,7 @@ import VisitPhotoReview from './VisitPhotoReview';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
 import {
-  UNIT_CHOICES, amountText, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
+  UNIT_CHOICES, amountText, hasAmount, measureUnit, productUnits, stockHolds,
 } from '../../lib/fast-complete-products';
 import { submittedAmount } from '../../lib/measure-units';
 import { customerMessagesFromContext } from './CustomerMessages';
@@ -177,7 +177,7 @@ function productRow(product, { method, last = null, added = false, bedSqft = nul
   let seeded = { amount: '', unit: own.unit };
   if (lastDimension && lastAmount > 0) {
     dimension = lastDimension;
-    seeded = seededAmount(lastAmount, measureUnit(seedFrom.amountUnit, lastDimension));
+    seeded = { amount: lastAmount, unit: measureUnit(seedFrom.amountUnit, lastDimension) };
   }
   return {
     product,

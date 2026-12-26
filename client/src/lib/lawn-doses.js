@@ -1,4 +1,6 @@
-import { formatMeasuredRange } from "./mix-amount";
+import { formatMeasuredRange as measured } from "./mix-amount";
+
+const formatMeasuredRange = (low, high, unit) => measured(low, high, unit, { spoons: false });
 
 // A lawn product's amounts as a technician measures them, from the numbers the server put on the card (`lawnDose`,
 // services/lawn-dose-plan.js). Rounded down, so the rounding never goes over the plan.

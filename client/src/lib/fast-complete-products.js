@@ -5,17 +5,16 @@
 // products the picker lists, ONE unit model for every row on the sheet, and
 // when a stock at zero holds Complete.
 //
-// Units (owner rulings 2026-09-27/28): nothing a tech sees or types is in
-// mL. A liquid is measured in tsp (the spoon set) under 1 fl oz, otherwise
-// fl oz or gal; a dry product in g, oz or lb (gel baits in grams). A row
-// keeps its product's measure — liquid, weight or count — and offers only
-// that measure's units, starting in the unit the tech is shown the amount
-// in. The server's unit list has no tsp, so a tsp amount is sent as fl oz
-// (6 tsp = 1 fl oz) and read back in tsp by formatMeasuredAmount.
+// Units (owner rulings 2026-09-27/28, 2026-12-26): nothing a tech sees or
+// types is in mL. A row opens in the one unit its product is used in: a
+// liquid in fl oz, a dry product mixed in a tank or a gel in g, a granule in
+// lb, a station, trap or block by count. It keeps that measure and offers
+// only its units. The server's unit list has no tsp, so an amount a tech
+// enters in tsp is sent as fl oz (6 tsp = 1 fl oz).
 import { blockText, blocksPerStockUnit } from "./bait-blocks";
 import { formatMeasuredAmount } from "./mix-amount";
 import { TSP_PER_FL_OZ, submittedAmount } from "./measure-units";
-import { isDryFormProduct, resolveRatePrefill } from "./product-rate-prefill";
+import { defaultApplicationMethodForLine, isDryFormProduct, resolveRatePrefill } from "./product-rate-prefill";
 import { cleanSearchInput } from "@search-query";
 import {
   matchesAllCatalogTokens,
@@ -23,8 +22,8 @@ import {
   tokenizeCatalogText,
 } from "./catalog-search";
 
-// A gel bait's usual weight reads in grams, the unit it is recorded in.
-const GRAMS_PER_UNIT = { g: 1, oz: 28.3495, lb: 453.592 };
+// Grams for a weight, fluid ounces for a liquid.
+const IN_BASE_UNIT = { g: 1, oz: 28.3495, lb: 453.592, tsp: 1 / TSP_PER_FL_OZ, fl_oz: 1, gal: 128 };
 
 // products_catalog.category values. Pest products are listed first; the
 // hidden ones are never applied to a property (yard signs, cleaner, traps,
@@ -142,12 +141,25 @@ function formulationDimension(product) {
 export function productDimension(product, common) {
   if (isGelProduct(product)) return "weight";
   if (blocksPerStockUnit(product)) return "block";
+  const measure = measuredDimension(product, common);
+  return measure !== "liquid" && !WEIGHT_UNITS.has(baseUnit(product?.inventory_unit)) && BLOCK_NAME.test(product?.name || "") ? "block" : measure;
+}
+
+// Counted whatever the catalog leaves out: a station, a cartridge or a trap is never weighed (owner 2026-12-26). A block is
+// counted too, unless its stock is kept by a weight that names no block size.
+const COUNTED_NAME = /\b(stations?|cartridges?|traps?)\b|^\s*(trelona|talpirid)\b/i;
+const BLOCK_NAME = /\b(blox|blocks?)\b/i;
+// Spread dry: a granule, or a fertilizer that is not a liquid.
+const isGranule = (product) => defaultApplicationMethodForLine(product || {}, "lawn") === "granular_broadcast";
+function measuredDimension(product, common) {
   const resolved = resolveRatePrefill(product, { serviceLine: "pest" });
   return unitDimension(product?.inventory_unit)
     || unitDimension(common?.usualUnit)
     || unitDimension(resolved.amountUnit)
     || unitDimension(resolved.rateUnit)
+    || (COUNTED_NAME.test(product?.name || "") ? "count" : null)
     || formulationDimension(product)
+    || (isGranule(product) ? "weight" : null)
     || (isDryFormProduct(product) ? "weight" : "liquid");
 }
 
@@ -158,7 +170,7 @@ export const UNIT_CHOICES = {
   count: [{ value: "each", label: "each" }],
   block: [{ value: "each", label: "blocks" }],
 };
-const FALLBACK_UNIT = { liquid: "fl_oz", weight: "oz", count: "each", block: "each" };
+const FALLBACK_UNIT = { liquid: "fl_oz", weight: "g", count: "each", block: "each" };
 
 // A recorded unit as one of the measure's own units, or null. Bare "oz" is
 // a fluid ounce for a liquid and a weight ounce for a dry product.
@@ -186,8 +198,8 @@ function readingUnit(text, dimension) {
 }
 
 // The usual amount on these visits as the picker writes it, and the row unit
-// that is written in: formatMeasuredAmount reads a spoon-measured liquid dose
-// in tsp and a dry weight under 1 oz in grams, and a gel bait reads in grams.
+// that is written in: a liquid reads in fl oz, a dry weight under 1 oz in
+// grams, and a product used in grams always in grams.
 function usualReading(product, common, dimension) {
   const amount = Number(common?.usualAmount);
   if (!common?.usualUnit || !(amount > 0)) return null;
@@ -196,24 +208,38 @@ function usualReading(product, common, dimension) {
     return perUnit ? { text: blockText(Number((amount * perUnit).toFixed(2))), unit: "each" } : null;
   }
   const unit = measureUnit(common.usualUnit, dimension);
-  const grams = isGelProduct(product) && GRAMS_PER_UNIT[unit];
-  const text = grams ? amountText(amount * grams, "g")
-    : unit ? amountText(amount, unit) : formatMeasuredAmount(amount, common.usualUnit);
+  const usage = usageUnit(product, dimension);
+  // In the unit the row opens in, always: a reading of "8 oz" beside a box in pounds would record 8 lb.
+  const inUsage = usage && IN_BASE_UNIT[unit] ? (amount * IN_BASE_UNIT[unit]) / IN_BASE_UNIT[usage] : null;
+  if (inUsage) return { text: amountText(Number(inUsage.toFixed(2)) || inUsage, usage), unit: usage };
+  const text = formatMeasuredAmount(amount, unit || common.usualUnit, { spoons: false });
   return { text, unit: readingUnit(text, dimension) };
+}
+
+/**
+ * The one unit a product is used in (owner 2026-12-26: "specific to what the typical usage rate is"): its label rate's own, so Certainty
+ * and Celsius are grams, a granule is pounds and a spray is fluid ounces. Null for a liquid or a count whose catalog row names no rate.
+ */
+function usageUnit(product, dimension) {
+  if (isGelProduct(product)) return "g";
+  const unit = measureUnit(product?.default_unit || product?.rate_unit, dimension);
+  if (dimension !== "weight") return unit;
+  // Anything dry that is not spread by the pound goes on the scale.
+  return unit === "lb" || (!unit && isGranule(product)) ? "lb" : "g";
 }
 
 /**
  * A new row's measure and preselected unit. Only the unit is preselected:
  * the amount is the tech's to enter. Gel baits start in grams (owner ruling
- * 2026-09-28); otherwise the unit the picker wrote the usual amount in, so
- * typing the number the tech was shown records that amount ("usually 1½ tsp"
- * starts in tsp, never fl oz); else the catalog's amount unit at the row's
+ * 2026-09-28), any other product in its label rate's unit; with none, the
+ * unit the picker wrote the usual amount in, so typing the number the tech
+ * was shown records that amount; else the catalog's amount unit at the row's
  * method.
  */
 export function productUnits(product, { common = null, method = "" } = {}) {
   const dimension = productDimension(product, common);
   const resolved = resolveRatePrefill(product, { applicationMethod: method, serviceLine: "pest" });
-  const unit = (isGelProduct(product) && "g")
+  const unit = usageUnit(product, dimension)
     || usualReading(product, common, dimension)?.unit
     || measureUnit(common?.usualUnit, dimension)
     || measureUnit(resolved.amountUnit, dimension)
@@ -221,26 +247,13 @@ export function productUnits(product, { common = null, method = "" } = {}) {
   return { dimension, unit };
 }
 
-/**
- * A house total in the unit its tile reads: 0.25 fl oz of surfactant is
- * 1½ tsp, so Edit amounts holds 1.5 tsp — what the tile says — and the
- * record still gets 0.25 fl oz.
- */
-export function seededAmount(amount, unit) {
-  return unit === "fl_oz" && amountText(amount, unit)?.endsWith(" tsp")
-    ? { amount: Number(amount) * TSP_PER_FL_OZ, unit: "tsp" }
-    : { amount, unit };
-}
-
 /** The amount /complete would receive is above zero (a tsp amount goes as fl oz). */
 export const hasAmount = (row) => submittedAmount(row.totalAmount, row.amountUnit).totalAmount > 0;
 
-/** An amount the way the truck measures it: "1½ tsp", "4 fl oz", "5 g". */
+/** An amount in the unit it was entered in: "0.25 fl oz", "5 g"; teaspoons only where the technician picked teaspoons. */
 export function amountText(amount, unit) {
-  // A liquid reads as fl oz so a small dose shows in spoons; bare "oz" would
-  // read as a dry weight.
   if (unit === "tsp") return formatMeasuredAmount(Number(amount) / TSP_PER_FL_OZ, "fl_oz");
-  return formatMeasuredAmount(amount, unit);
+  return formatMeasuredAmount(amount, unit, { spoons: false });
 }
 
 /** A row's amount as people read it: "4 fl oz", "8 blocks". */

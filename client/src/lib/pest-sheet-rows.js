@@ -6,6 +6,7 @@ import { houseMixKey, pestTankRows } from './fast-complete-dosage';
 import { TSP_PER_FL_OZ } from './measure-units';
 import { UNIT_CHOICES, hasAmount, rowAmount } from './fast-complete-products';
 import { gallonsOf } from './lawn-weed-gallons';
+import { flOzNumber } from './mix-amount';
 import { PER_GALLON, gallonsText, pestHomeSize, pickedFeetByStop, shownFeetByStop } from './pest-tanks';
 import { perGallonOf } from './spray-gallons';
 
@@ -41,7 +42,6 @@ export function eachGallon(row, method) {
   return perGallonOf(row, method);
 }
 
-const shortNumber = (amount) => String(Number(Number(amount).toFixed(Number(amount) < 0.01 ? 3 : 2)));
 export const unitName = (row, unit = row.amountUnit) => UNIT_CHOICES[row.dimension]?.find((choice) => choice.value === unit)?.label || '';
 export const rateText = (row, each) => `${each.amount} ${unitName(row, each.unit)} per gallon`;
 
@@ -49,7 +49,7 @@ export const rateText = (row, each) => `${each.amount} ${unitName(row, each.unit
 export function pestAmountText(row) {
   if (!hasAmount(row)) return 'How much?';
   const counted = row.dimension === 'block' || row.dimension === 'count';
-  const amount = counted ? rowAmount(row) : `${shortNumber(row.totalAmount)} ${unitName(row)}`;
+  const amount = counted ? rowAmount(row) : `${flOzNumber(Number(row.totalAmount))} ${unitName(row)}`;
   const gallons = gallonsOf(row) || row.plannedGallons;
   return gallons ? `${gallonsText(gallons)} · ${amount}` : amount;
 }

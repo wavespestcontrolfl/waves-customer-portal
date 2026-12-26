@@ -10,6 +10,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => null }));
 
+import { sprayBothTanks } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 import { fixedNoteLine } from './FastCompleteReport';
 
@@ -80,7 +81,9 @@ const SERVICE = {
 
 async function writeReport(request, heading) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
-  await screen.findByText('¾ gal · 1¾ tsp');
+  await screen.findByRole('button', { name: /^Taurus SC/ });
+  sprayBothTanks();
+  expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
@@ -162,7 +165,9 @@ describe('a visit the note step no longer gives this tech', () => {
   ])('%s: no writer call, the sheet says so, and the next write asks again', async (_label, refusal, message) => {
     const request = makeRequest({ reportNote: refusal });
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
-    await screen.findByText('¾ gal · 1¾ tsp');
+    await screen.findByRole('button', { name: /^Taurus SC/ });
+    sprayBothTanks();
+    expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));

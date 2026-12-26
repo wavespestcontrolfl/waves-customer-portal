@@ -2,7 +2,7 @@
 // (lib/fast-complete-products.js usualAmountFor / usualAmountText).
 import { describe, expect, test } from 'vitest';
 import {
-  amountText, filterRankedProducts, isNotForHomes, lawnProductGroup, productGroup, usualAmountFor, usualAmountText,
+  amountText, filterRankedProducts, isNotForHomes, lawnProductGroup, productGroup, productUnits, usualAmountFor, usualAmountText,
 } from './fast-complete-products';
 
 const liquid = { id: 'p1', name: 'Taurus SC', category: 'Insecticide' };
@@ -22,9 +22,16 @@ describe('usualAmountFor', () => {
     else expect(text == null || usual === null).toBe(true);
   });
 
-  test('a sub-ounce liquid fills in the spoon unit the tile shows, never fl oz', () => {
-    const usual = usualAmountFor(liquid, { usualAmount: 0.25, usualUnit: 'fl_oz' });
-    expect(usual?.unit).toBe('tsp');
+  test('a sub-ounce liquid stays in fl oz, never spoons (owner 2026-12-26)', () => {
+    expect(usualAmountFor(liquid, { usualAmount: 0.25, usualUnit: 'fl_oz' })).toEqual({ amount: 0.25, unit: 'fl_oz' });
+  });
+
+  test("the usual amount reads in the product's own unit, whatever it was recorded in", () => {
+    const granule = { name: 'Advion Insect Granule', default_unit: 'lb/1000sf' };
+    const usual = { usualAmount: 8, usualUnit: 'oz' };
+    expect([usualAmountText(granule, usual), productUnits(granule, { common: usual }).unit]).toEqual(['0.5 lb', 'lb']);
+    const dry = { name: 'Celsius WG', default_unit: 'g/1000sf' };
+    expect(usualAmountText(dry, { usualAmount: 1, usualUnit: 'oz' })).toBe('28.35 g');
   });
 
   test('nothing known is null', () => {

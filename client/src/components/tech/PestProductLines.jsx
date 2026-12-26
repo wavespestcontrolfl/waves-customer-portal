@@ -17,7 +17,7 @@ import GallonsPicker from './GallonsPicker';
 const ON = { active: true, waiting: false };
 
 /** The feet the planned gallons come from. A home with none on file is asked for them instead (HomeFeetChoice). */
-export function HomeFeetField({ rows, dosageCtx, locked, onScale }) {
+function HomeFeetField({ rows, dosageCtx, locked, onScale }) {
   const id = useId();
   const { visitId, dosageHints } = dosageCtx;
   const [text, setText] = useState(() => String(visitFeet(dosageCtx) || ''));
@@ -40,7 +40,7 @@ export function HomeFeetField({ rows, dosageCtx, locked, onScale }) {
   );
 }
 
-export const showsHomeFeet = (ctx) => Boolean(ctx?.houseMix && !ctx.blankStart && ctx.propertySizedAutofill && pestHomeSize(ctx.dosageHints).known);
+const showsHomeFeet = (ctx) => !ctx.blankStart && ctx.propertySizedAutofill && pestHomeSize(ctx.dosageHints).known;
 
 // A product not sprayed by the gallon: its amount, in its one unit.
 function OneAmount({ row, justAdded, ...rest }) {
@@ -83,7 +83,7 @@ function PestProductLine({ row, rows, method, waits, locked, warning, how, onRow
     <div role="group" aria-label={row.name} className="tech-product-line">
       <ProductTileButton
         row={row} detail={lineDetail(rows, row, shown)} off={!shown} added={row.active} disabled={locked}
-        ariaProps={{ 'aria-pressed': row.active, 'aria-label': row.active ? undefined : `${row.name} — not used` }}
+        ariaProps={{ 'aria-pressed': row.active, 'aria-label': shown ? undefined : `${row.name} — not used` }}
         onClick={() => onScale(tapPatches(rows, row))}
       />
       {/* An area add-on's total follows its area and rate (AreaAddOnAmounts), so its line has no amount of its own. */}
@@ -103,13 +103,16 @@ function PestProductLine({ row, rows, method, waits, locked, warning, how, onRow
 export default function PestProductLines({ rows, dosageCtx, editingId, methodOf, how, doseOf, ...rest }) {
   const over = dosageCtx.blankStart ? null : crosscheckWarning(rows, visitFeet(dosageCtx));
   return (
-    <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-pest-lines">
-      {rows.map((row) => (
-        <PestProductLine
-          key={row.productId} row={row} rows={rows} method={methodOf(row)} justAdded={row.added && row.productId === editingId} waits={dosageCtx.blankStart && !!row.waiting && !row.active}
-          suggestedDose={doseOf(row)} warning={houseMixKey(row.name) === 'crosscheck' ? over : null} how={row.added ? how(row) : null} {...rest}
-        />
-      ))}
-    </div>
+    <>
+      {showsHomeFeet(dosageCtx) && <HomeFeetField rows={rows} dosageCtx={dosageCtx} locked={rest.locked} onScale={rest.onScale} />}
+      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-pest-lines">
+        {rows.map((row) => (
+          <PestProductLine
+            key={row.productId} row={row} rows={rows} method={methodOf(row)} justAdded={row.added && row.productId === editingId} waits={dosageCtx.blankStart && !!row.waiting && !row.active}
+            suggestedDose={doseOf(row)} warning={houseMixKey(row.name) === 'crosscheck' ? over : null} how={row.added ? how(row) : null} {...rest}
+          />
+        ))}
+      </div>
+    </>
   );
 }

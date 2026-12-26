@@ -8,7 +8,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { openLine, pickProduct, productLine, rateBox } from './productLinesTestKit';
+import { pickProduct, productLine, sprayBothTanks, tapGallons } from './productLinesTestKit';
 import { IDBFactory } from 'fake-indexeddb';
 
 vi.mock('./TechTreatmentZoneModal', () => ({
@@ -105,7 +105,9 @@ const SERVICE = {
 
 async function openSheet(request, service = SERVICE) {
   render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
-  await screen.findByText('¾ gal · 1¾ tsp');
+  await screen.findByRole('button', { name: /^Taurus SC/ });
+  sprayBothTanks();
+  expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
 }
 
 // The schedule row a phone cached can predate GATE_FAST_COMPLETE_REPORT going
@@ -194,15 +196,11 @@ describe('the visit step', () => {
     expect(screen.queryByRole('group', { name: 'Pest activity' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Activity found' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Quick visit notes' })).toBeNull();
-    // One product per line with its amount, under a search box that is always there; a tap opens its gallons.
+    // One product per line with its amount, under a search box that is always there, its gallons in sight.
     expect(screen.getByLabelText('Search products')).toBeTruthy();
     expect(screen.getByRole('button', { name: /^LESCO Crosscheck Plus — .+ gal · 1.25 fl oz$/ })).toBeTruthy();
-    const taurus = screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 1¾ tsp' });
-    expect(taurus.getAttribute('aria-expanded')).toBe('false');
-    fireEvent.click(taurus);
+    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 0.3 fl oz' }).getAttribute('aria-pressed')).toBe('true');
     expect(within(productLine('Taurus SC')).getByRole('group', { name: 'Gallons sprayed' })).toBeTruthy();
-    fireEvent.click(taurus);
-    expect(screen.queryByRole('group', { name: 'Gallons sprayed' })).toBeNull();
   });
 
   test('a product tapped in the folded section\'s search opens on its amount', async () => {
@@ -210,7 +208,8 @@ describe('the visit step', () => {
     await openSheet(makeRequest({ products: [...CATALOG, extra] }));
     fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'alpine' } });
     fireEvent.click(screen.getByRole('button', { name: /Alpine WSG/ }));
-    expect(screen.getByRole('button', { name: /Alpine WSG — How much\?/ }).getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Alpine WSG — How much?' })).toBeTruthy();
+    expect(document.activeElement).toBe(within(productLine('Alpine WSG')).getByLabelText('How much?'));
     expect(screen.getByLabelText('Search products').value).toBe('');
   });
 
@@ -234,7 +233,7 @@ describe('the visit step', () => {
     const request = makeRequest({ service: { ...REGULAR, serviceType: 'Initial Pest Cleanout', serviceKey: 'pest_initial_cleanout' } });
     render(<FastCompleteSheet service={{ ...SERVICE, serviceType: 'Initial Pest Cleanout' }} request={request} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByRole('button', { name: 'Generate AI report' });
-    expect(screen.queryByText('¾ gal · 1¾ tsp')).toBeNull();
+    expect(screen.queryByText('¾ gal · 0.3 fl oz')).toBeNull();
     expect(screen.queryByText(/LESCO Crosscheck/)).toBeNull();
   });
 
@@ -411,7 +410,9 @@ describe('generate and read', () => {
   test('a report the writer could not write offers the Full form, so an outage leaves a way to complete', async () => {
     const onFullForm = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={makeRequest({ report: Object.assign(new Error('Writer is busy.'), { status: 503 }) })} onClose={() => {}} onCompleted={() => {}} onFullForm={onFullForm} />);
-    await screen.findByText('¾ gal · 1¾ tsp');
+    await screen.findByRole('button', { name: /^Taurus SC/ });
+    sprayBothTanks();
+    expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Full form' })).toBeNull();
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
@@ -503,31 +504,22 @@ describe('generate and read', () => {
     expect(screen.queryByRole('button', { name: 'Back to the report' })).toBeNull();
   });
 
-  test('a rate typed for spot spraying is not recorded under a perimeter the note turned out to say (codex r7)', async () => {
-    const request = makeRequest({
-      facts: { ...FACTS, spray: 'perimeter' },
-      trace: { enabled: true, treatmentZone: { linear_ft: 150, capture_mode: 'perimeter' } },
-    });
+  test('the gallons tapped go on the record with their amount and rate, over the label or not; the report is not written from them', async () => {
+    const request = makeRequest();
     await openSheet(request);
-    openLine('Taurus SC', { mix: true });
-    fireEvent.change(rateBox('Taurus SC'), { target: { value: '0.5' } });
-    await generate();
-    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
-    await screen.findByTestId('fast-complete-sent');
-    const taurus = request.bodies('/complete')[0].products.find((product) => product.productId === 'taurus');
-    expect(taurus.applicationMethod).toBe('perimeter_spray');
-    expect(taurus.rate).not.toBe(0.5);
-  });
-
-  test('a rate the tech changes after the report makes it stale', async () => {
-    await openSheet(makeRequest());
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    tapGallons('LESCO Crosscheck Plus', '8');
     expect(screen.getByRole('button', { name: 'Back to the report' })).toBeTruthy();
-    openLine('Taurus SC', { mix: true });
-    fireEvent.change(rateBox('Taurus SC'), { target: { value: '0.5' } });
-    expect(screen.getByRole('button', { name: 'Rewrite' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Back to the report' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the report' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
+    await screen.findByTestId('fast-complete-sent');
+    const [{ products }] = request.bodies('/complete');
+    const sent = (name) => products.find((row) => row.productId === CATALOG.find((product) => product.name === name).id);
+    expect(sent('LESCO Crosscheck Plus')).toMatchObject({ sprayedGallons: 8, totalAmount: 5, amountUnit: 'fl_oz', rate: 0.625, rateUnit: 'fl_oz/gal' });
+    // Never tapped: the plan's amount, and no gallons.
+    expect(sent('Taurus SC')).toMatchObject({ totalAmount: 0.3, amountUnit: 'fl_oz', rate: 0.4, rateUnit: 'fl_oz/gal' });
+    expect(sent('Taurus SC')).not.toHaveProperty('sprayedGallons');
   });
 
   test('the report waits for the photo list, and a photo added after it is written makes it stale', async () => {
@@ -1379,7 +1371,9 @@ describe('complete and send', () => {
     test('a Go back that cannot discard the saved attempt says so on the heads-up (pre-push P1 on 5f95bc558d)', async () => {
       const request = makeRequest({ complete: [conflict('report_rules_review', 'Refused words: "safe"'), { success: true }] });
       render(<FastCompleteSheet service={SERVICE} operatorId="tech-a" request={request} onClose={() => {}} onCompleted={() => {}} />);
-      await screen.findByText('¾ gal · 1¾ tsp');
+      await screen.findByRole('button', { name: /^Taurus SC/ });
+      sprayBothTanks();
+      expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
       await generate();
       fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
       const back = await screen.findByRole('button', { name: 'Go back' });
@@ -1700,7 +1694,9 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
   test('the product picker waits while a description is open, and a plain visit shows no Full form (codex local r3 on #5624)', async () => {
     const staged = stagedPhotos();
     render(<FastCompleteSheet service={NOTE_BOX} request={makeRequest({ photos: staged.photos, photoChange: staged.photoChange })} onClose={() => {}} onCompleted={() => {}} onFullForm={() => {}} />);
-    await screen.findByText('¾ gal · 1¾ tsp');
+    await screen.findByRole('button', { name: /^Taurus SC/ });
+    sprayBothTanks();
+    expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
     await screen.findByText('Counter edge');
     const otherProduct = () => screen.getByLabelText('Search products');
     expect(screen.queryByRole('button', { name: 'Full form' })).toBeNull();
@@ -1770,7 +1766,9 @@ describe('a visit already invoiced from the payment flow', () => {
     const onCompleted = vi.fn();
     const request = makeRequest({ complete: [response] });
     render(<FastCompleteSheet service={{ ...SERVICE, checkoutInvoiceId: 'inv-fixture' }} request={request} onClose={() => {}} onCompleted={onCompleted} />);
-    await screen.findByText('¾ gal · 1¾ tsp');
+    await screen.findByRole('button', { name: /^Taurus SC/ });
+    sprayBothTanks();
+    expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');

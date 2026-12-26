@@ -18,6 +18,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => null }));
 
+import { sprayBothTanks } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -76,7 +77,9 @@ const SERVICE = {
 
 async function openSheet(request, props = {}) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled {...props} />);
-  await screen.findByText('¾ gal · 1¾ tsp');
+  await screen.findByRole('button', { name: /^Taurus SC/ });
+  sprayBothTanks();
+  expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
 }
 const writeNote = () => fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
 const reportCalls = (request) => request.bodies('/generate-report');
@@ -153,7 +156,9 @@ describe('one-tap: the photo and trace reads hold nothing', () => {
   const openWithFullForm = async (request) => {
     const onFullForm = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} onFullForm={onFullForm} voiceFillEnabled />);
-    await screen.findByText('¾ gal · 1¾ tsp');
+    await screen.findByRole('button', { name: /^Taurus SC/ });
+    sprayBothTanks();
+    expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
     return onFullForm;
   };
   const sentBody = async (request) => {
@@ -312,7 +317,9 @@ describe('one-tap: the trace is optional', () => {
   test('a visit that cannot be traced still takes typed feet, with no Full form hold and no hold at all', async () => {
     const request = makeRequest({ facts: PERIMETER });
     render(<FastCompleteSheet service={{ ...SERVICE, traceEligible: false }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
-    await screen.findByText('¾ gal · 1¾ tsp');
+    await screen.findByRole('button', { name: /^Taurus SC/ });
+    sprayBothTanks();
+    expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
     writeNote();
     await openReport();
     expect(screen.queryByText('Type the feet you sprayed, or trace it.')).toBeNull();
@@ -362,6 +369,7 @@ describe('one-tap: a re-service', () => {
   const openReservice = async (request) => {
     render(<FastCompleteSheet service={{ ...SERVICE, serviceType: 'Pest Control Re-Service' }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
     await screen.findByText(/Taurus SC/);
+    sprayBothTanks();
   };
 
   test('gets the one-tap sheet: the note is not read for products, an untraced spray holds nothing and typed feet are optional', async () => {

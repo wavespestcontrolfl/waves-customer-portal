@@ -92,7 +92,7 @@ import {
 } from './FastCompleteProductSizing';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
-  categoryLabel, hasAmount, productUnits, rowAmount, seededAmount, stockHolds,
+  categoryLabel, hasAmount, productUnits, rowAmount, stockHolds,
 } from '../../lib/fast-complete-products';
 import { submittedAmount } from '../../lib/measure-units';
 import { pestSweepActions, pestSweepCompletionFields } from '../../lib/pest-sweep-action';
@@ -112,7 +112,7 @@ import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsC
 import { customerMessagesFromContext } from './CustomerMessages';
 import ProductsHead from './ProductsHead';
 import ProductList from './ProductList';
-import PestProductLines, { HomeFeetField, showsHomeFeet } from './PestProductLines';
+import PestProductLines from './PestProductLines';
 import { blankRows, inOneUnit, insideSprayRows } from '../../lib/pest-sheet-rows';
 import AreaAddOnAmounts from './AreaAddOnAmounts';
 import { addOnRowsHold, seedAddOnRows } from '../../lib/area-addon-report-rows';
@@ -318,8 +318,7 @@ function productRow(product, { serviceType, totalAmount = '', common = null, vis
     added,
   };
   const { dimension, unit } = productUnits(product, { common, method: rowMethod(row, visitMethod) });
-  const seeded = seededAmount(totalAmount, unit);
-  return { ...row, dimension, totalAmount: seeded.amount, amountUnit: seeded.unit };
+  return { ...row, dimension, totalAmount, amountUnit: unit };
 }
 
 function catalogMethodOf(product, serviceType, lane = null) {
@@ -578,7 +577,7 @@ const isNoChemicalTypedVisit = (typedType) => isMechanicalTrappingVisit(typedTyp
 
 function initialSheetRows({
   houseMix, blankStart, cardDefaults, products, taurusYearly, serviceType, laneKey, typedType,
-  propertySizedAutofill = false, dosageHints = null, topchoiceYearly = null, serviceId = null,
+  propertySizedAutofill, dosageHints, topchoiceYearly, serviceId,
 }) {
   if (houseMix && !isReservicePestCard(cardDefaults)) {
     const baseRows = applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
@@ -659,7 +658,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
   const products = withLabelUseRates(Array.isArray(data?.products) ? data.products : [], cardDefaults);
   const houseMix = seedsHouseMix(visit, { serviceType, reportFlow, laneKey, typedType, cardDefaults });
   // A re-service is spot work: its products wait for the gallons, whatever the home's size (owner 2026-12-26).
-  const blankStart = houseMix && (isReserviceVisit(visit) || isReservicePestCard(cardDefaults));
+  const blankStart = houseMix && isReserviceVisit(visit);
   const taurusYearly = taurusYearlyOf(data?.taurusYearly);
   const autofill = autofillContextFrom(data);
   const initialRows = isNoChemicalTypedVisit(typedType)
@@ -1280,7 +1279,8 @@ function reportServiceDate(day) {
 // the tech picked for one, the customer choice, the rating, the promise
 // marks and the photos the writer reads. The tip prints as its own card on
 // the report (the writer never repeats it), so it is not part of it. Nor is
-// the trace: it only gives a perimeter spray its length.
+// the trace: it only gives a perimeter spray its length. Nor a rate the sheet
+// worked out itself, which an amount heard in the note takes away again.
 // Whether the visit swept the eaves and webs: only what the note's read
 // heard (owner 2026-10-09: the tech says it in the note or it is not on the
 // record; no separate control).
@@ -1296,7 +1296,7 @@ function writerSignature(form, rows, photos, recordPart = null) {
     // Bait the flagged stations put on a pest sheet lands after the report is written, and changes nothing in it: the
     // stations are in the record above.
     products: rows.filter((row) => row.active && !(row.forStations && row.forBaitVisit))
-      .map((row) => [String(row.productId), row.methodInput || null, row.rateInput ?? null, row.rateMethod ?? null, row.areaSqFt || null])
+      .map((row) => [String(row.productId), row.methodInput || null, (row.rateAutoSized ? null : row.rateInput) ?? null, row.rateMethod ?? null, row.areaSqFt || null])
       .sort(([a], [b]) => a.localeCompare(b)),
     customerHome: form.customerHome,
     photos: [photos.length, photoCaptionsOf(photos)],
@@ -2951,7 +2951,7 @@ function suggestedDoseForRow(row, dosageCtx) {
 
 function ProductsSection({
   products, heardLines, method, editAmounts, locked, onToggleEdit, other, popover, onCollapse,
-  stickyPicks = false, taurusNote, quickAmounts = false, dosageCtx = null, search, classic,
+  stickyPicks, taurusNote, quickAmounts, dosageCtx, search, classic,
 }) {
   const { rows, editingId, setEditingId, updateRow, removeRow, addProtocolPickerProduct, scaleRows } = products;
   const editorId = useId();
@@ -2996,15 +2996,7 @@ function ProductsSection({
         )}
       </ProductsHead>
       <PickerProductPills pickerProducts={dosageCtx?.pickerProducts} rows={rows} locked={locked} onPick={(item) => addProtocolPickerProduct(item, method)} />
-      {showsHomeFeet(dosageCtx) && <HomeFeetField rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={scaleRows} />}
       <ProductSizingControls rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={scaleRows} />
-      {!classic && dosageCtx?.houseMix && (
-        <PestProductLines
-          rows={rows} dosageCtx={dosageCtx} editingId={editingId} locked={locked} quickAmounts={quickAmounts} methodOf={(row) => rowMethod(row, method)}
-          doseOf={(row) => suggestedDoseForRow(row, dosageCtx)} onRow={(id, patch) => updateRow(id, patch, method)} onScale={scaleRows}
-          how={(row) => <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={(patch) => updateRow(row.productId, patch, method)} />}
-        />
-      )}
       {classic ? <div className="tech-visit-tile-grid">
         {rows.map((row) => (
           <ProductTile
@@ -3015,7 +3007,13 @@ function ProductsSection({
             }}
           />
         ))}
-      </div> : !dosageCtx?.houseMix && (
+      </div> : dosageCtx?.houseMix ? (
+        <PestProductLines
+          rows={rows} dosageCtx={dosageCtx} editingId={editingId} locked={locked} quickAmounts={quickAmounts} methodOf={(row) => rowMethod(row, method)}
+          doseOf={(row) => suggestedDoseForRow(row, dosageCtx)} onRow={(id, patch) => updateRow(id, patch, method)} onScale={scaleRows}
+          how={(row) => <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={(patch) => updateRow(row.productId, patch, method)} />}
+        />
+      ) : (
         <ProductList
           rows={rows} locked={locked} openId={editingId} onOpen={setEditingId} detail={plannedAmountText}
           onActive={(row, active) => updateRow(row.productId, { active })}
