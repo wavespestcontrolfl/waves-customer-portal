@@ -8,10 +8,10 @@ const knexLib = require('knex');
 const { randomUUID } = require('crypto');
 const { mosquitoMixFor } = require('../services/mosquito-rotation');
 
-const describeOrSkip = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
 const VISIT_DAY = '2027-03-31';
 
-describeOrSkip('mosquito rotation on PostgreSQL', () => {
+(SKIP ? describe.skip : describe)('mosquito rotation on PostgreSQL', () => {
   let db;
   let schema;
   const propA = randomUUID();
