@@ -18186,7 +18186,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/NoTreatmentOption.jsx",
-        "line": 62,
+        "line": 75,
         "handler": "reviewLinkFor"
       },
       "operation": {
@@ -18210,7 +18210,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/NoTreatmentOption.jsx",
-        "line": 83,
+        "line": 136,
         "handler": "textCustomer"
       },
       "operation": {
@@ -18219,7 +18219,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "BapFBgckCwDdCBw7pqKdrmnbyjmMteB3wXZa1dXn0-8",
+      "reviewedFingerprint": "aIHPZscrv5IMur8wpmUylX8mgqoAeR-vxExjM2uTlaQ",
       "evidence": [
         "client/src/components/schedule/MobileAppointmentDetailSheet.test.jsx",
         "server/tests/invoice-issued-closeout-completion-postgres.test.js"
@@ -18234,7 +18234,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/NoTreatmentOption.jsx",
-        "line": 52,
+        "line": 64,
         "handler": "post"
       },
       "operation": {
@@ -18258,7 +18258,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/NoTreatmentOption.jsx",
-        "line": 70,
+        "line": 98,
         "handler": "closeVisit"
       },
       "operation": {
@@ -18267,13 +18267,13 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "KCS9cswx3Q9mL_sd070P7sh86Rlags2HaMwMy7KZQng",
+      "reviewedFingerprint": "ukwc-dHVKkbtSikj3dUHEdBs8GKZ7xPP88xAu0rvgRY",
       "evidence": [
         "client/src/components/schedule/MobileAppointmentDetailSheet.test.jsx",
         "server/tests/invoice-issued-closeout-completion-postgres.test.js"
       ],
       "exception": {
-        "review": "No treatment needed on the phone visit details sheet (owner decisions 2026-12-20 and 2026-12-26): the tech may write the visit report's words, may also text them to the customer, and confirms. NoTreatmentOption closes the visit through the ordinary completion route with visitOutcome inspection_only, noTreatmentNeeded true, no products, no automatic completion text and no review ask, under one Idempotency-Key per attempt. The server waives the findings forms for that closeout and mints no invoice. Tests: MobileAppointmentDetailSheet.test.jsx (exact body, same-key replay), invoice-issued-closeout-completion-postgres.test.js (priced visit closes with no invoice; the flag does nothing with another outcome; companion and lawn-assessment visits close).",
+        "review": "No treatment needed on the phone visit details sheet (owner decisions 2026-12-20 and 2026-12-26): the tech may write the visit report's words, may also text them to the customer, and confirms. NoTreatmentOption closes the visit through the ordinary completion route with visitOutcome inspection_only, noTreatmentNeeded true, no products, no automatic completion text and no review ask, under one Idempotency-Key per attempt. It carries the tech's words as customerRecap and their photos as completionPhotos; a photo storage refused is sent again through service-photo-recovery.js. The server waives the findings forms for that closeout and mints no invoice. Tests: MobileAppointmentDetailSheet.test.jsx (exact body, same-key replay), invoice-issued-closeout-completion-postgres.test.js (priced visit closes with no invoice; the flag does nothing with another outcome; companion and lawn-assessment visits close).",
         "reason": "A field closeout a person confirms on the visit itself; it is not offered on a visit with an invoice or prepayment, on a grouped visit or on a project-backed completion. No Intelligence Bar capability is claimed; parity remains unsupported and unverified."
       }
     },
