@@ -12,6 +12,7 @@
 import { flOzAmount } from '@taurus-concentration';
 import { TSP_PER_FL_OZ } from './measure-units';
 import { gallonsOf } from './lawn-weed-gallons';
+import { mosquitoMixFor } from './mosquito-short-form';
 import { isPerGallonUnit } from './product-rate-prefill';
 import { nestRateFor, outsideSprayFor, outsideSprayMix } from './outside-spray-rules';
 import { DEFAULT_HOME_FEET, PER_GALLON, flOzIn, gallonsText, isTested, pestHomeSize, pestTanks, pickedFeetByStop, pickerFeet } from './pest-tanks';
@@ -34,20 +35,20 @@ export const houseMixKey = (name) => HOUSE_MIX_SPECS.find((spec) => spec.match.t
 const TOPCHOICE_NAME_RE = /\btop\s*choice\b/i;
 const TOPCHOICE_EPA_RE = /(?:^|[^0-9])432-1217(?:[^0-9]|$)/;
 
-function mosquitoSuggestedDose(name, dosageHints) {
+// A barrier product's dose in this visit's mix, or null when the mix does not hold it.
+function mosquitoDose(name, dosageHints, { carrierOf, amountOf }) {
   const sqft = Number(dosageHints?.mosquitoAreaSqft);
-  if (!(sqft > 0)) return null;
-  const gal = roundQuarter(sqft / 1500);
-  const est = dosageHints?.mosquitoAreaEstimated ? ' (Estimated)' : '';
-  const suffix = `~${gal} gal · ${fmtSqft(sqft)}${est}`;
-  if (/suspend\s*polyzone/i.test(name)) {
-    return { amount: fmtNum(gal * 1.1), unit: 'fl_oz', label: suffix };
-  }
-  if (/tekko\s*pro/i.test(name)) {
-    return { amount: fmtNum(gal * 1.0), unit: 'fl_oz', label: suffix };
-  }
-  return null;
+  const { products, sqftPerGallon } = mosquitoMixFor(dosageHints?.mix);
+  const { flOzPerGallon } = products.find((item) => String(name).toLowerCase().startsWith(item.name.toLowerCase())) || {};
+  if (!(sqft > 0) || !flOzPerGallon) return null;
+  const gal = carrierOf(sqft / sqftPerGallon);
+  if (!(gal > 0)) return null;
+  const est = dosageHints.mosquitoAreaEstimated ? ' (Estimated)' : '';
+  const amount = amountOf(gal * flOzPerGallon);
+  return amount === '0' ? null : { amount, unit: 'fl_oz', label: `~${gal} gal · ${fmtSqft(sqft)}${est}` };
 }
+
+const mosquitoSuggestedDose = (name, dosageHints) => mosquitoDose(name, dosageHints, { carrierOf: roundQuarter, amountOf: fmtNum });
 
 function fireAntSuggestedDose(row, dosageHints) {
   const sqft = Number(dosageHints?.lawnSqft);
@@ -57,25 +58,10 @@ function fireAntSuggestedDose(row, dosageHints) {
   return { amount: fmtNum(amount), unit: 'lb', label: `2 lb/1k · ${fmtSqft(sqft)}${est}` };
 }
 
-function mosquitoAutofillDose(name, dosageHints) {
-  const sqft = Number(dosageHints?.mosquitoAreaSqft);
-  if (!(sqft > 0)) return null;
-  // Use one floored carrier volume for BOTH the displayed mix label and product amounts
-  // so mixing the shown quantities never exceeds the 1.1 / 1.0 fl oz/gal card rates.
-  const gal = Math.floor((sqft / 1500) * 10 + 1e-9) / 10;
-  if (!(gal > 0)) return null;
-  const est = dosageHints?.mosquitoAreaEstimated ? ' (Estimated)' : '';
-  const suffix = `~${gal} gal · ${fmtSqft(sqft)}${est}`;
-  if (/suspend\s*polyzone/i.test(name)) {
-    const amount = Math.floor((gal * 1.1) * 10 + 1e-9) / 10;
-    return amount > 0 ? { amount: String(amount), unit: 'fl_oz', label: suffix } : null;
-  }
-  if (/tekko\s*pro/i.test(name)) {
-    const amount = Math.floor((gal * 1.0) * 10 + 1e-9) / 10;
-    return amount > 0 ? { amount: String(amount), unit: 'fl_oz', label: suffix } : null;
-  }
-  return null;
-}
+// One floored carrier volume for BOTH the displayed mix label and the product amounts,
+// so mixing the shown quantities never exceeds the card's rates.
+const floor1 = (value) => Math.floor(value * 10 + 1e-9) / 10;
+const mosquitoAutofillDose = (name, dosageHints) => mosquitoDose(name, dosageHints, { carrierOf: floor1, amountOf: (value) => String(floor1(value)) });
 
 function fireAntAutofillDose(row, dosageHints) {
   const sqft = Number(dosageHints?.lawnSqft);

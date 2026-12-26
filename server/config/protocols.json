@@ -2826,6 +2826,7 @@
     "name": "Mosquito Control Protocol",
     "notes": [
       "Dump and drain, larvicide, then one barrier tank: Suspend PolyZone + Tekko Pro by mist blower. No fogger, no ULV: the bifenthrin and Fendona labels ban ULV and thermal fog for residuals.",
+      "Monthly and seasonal plans take turns (owner 2026-12-25): the first visit is PolyZone + Tekko Pro, then Crosscheck alone and PolyZone alone, 1 gallon per 1,000 sq ft. The app picks from the products logged at the home: 28 days after any bifenthrin, 21 days after PolyZone, else no spray. A callback within 28 days of bifenthrin is PolyZone alone, or no spray.",
       "Stay 25 ft from every lake, pond, retention pond and canal; 10 ft from storm drains. Inside that strip: dump and drain and Bti only. Say it at the sale.",
       "PolyZone repeats at 21 days. No Tekko Pro repeat outdoors inside 14 days (on a Mosquito Callback card, hold BOTH PolyZone and Tekko Pro until day 21; before day 21, apply low-rate LESCO Crosscheck Plus to shaded resting sites ONLY when adults are resting there, no repeat inside 7 days). Out of PolyZone (deltamethrin): LESCO Crosscheck Plus (bifenthrin).",
       "Demand CS and Cyzmic CS go on shrubs only, never on a lawn (\"DO NOT apply directly to residential lawns and turf\"). Scion, In2Care stations and Tekko Trio are not part of this card.",
@@ -3177,6 +3178,196 @@
         "completionDefaultProducts": [
           "In2Care In2Mix Refill Sachets"
         ]
+      },
+      {
+        "visit": 6,
+        "month": "Any",
+        "primary": "Mosquito Barrier Treatment: Bifenthrin Visit\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: LESCO Crosscheck Plus 1 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, the lanai base and fence lines\nGive the customer the dump-and-drain note, containers ticked",
+        "secondary": "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nOr an Altosid 30-day briquet in the same water, when dunks are out",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "tiers": {
+          "bronze": false,
+          "silver": true,
+          "enhanced": true,
+          "premium": true
+        },
+        "notes": "Plan rotation: Crosscheck alone this visit, no PolyZone and no Tekko Pro. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
+        "lineMeta": {
+          "Barrier: LESCO Crosscheck Plus 1 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, the lanai base and fence lines": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "LESCO Crosscheck Plus"
+            ],
+            "completionApplicationMethod": "foliar_spray",
+            "labelRatePerGallon": {
+              "amount": 1,
+              "unit": "fl_oz",
+              "use": "mosquitoes",
+              "epa": "10404-120"
+            }
+          },
+          "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Summit Mosquito Dunk Tablets"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Or an Altosid 30-day briquet in the same water, when dunks are out": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Altosid 30 Day Briquets"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "completionDefaultProducts": [
+          "LESCO Crosscheck Plus"
+        ],
+        "mixRates": [
+          {
+            "product": "LESCO Crosscheck Plus",
+            "where": "Plan visit after PolyZone: shaded foliage and resting sites",
+            "perGallon": {
+              "amount": 1,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "mist_blower_3_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "28 days after any bifenthrin at the home; no spray above 15 mph wind (10 mph max on mist blower)",
+            "epa": "10404-120"
+          },
+          {
+            "product": "Summit Mosquito Dunk Tablets",
+            "where": "Standing water that cannot be dumped",
+            "dose": "1 dunk per 100 sq ft of water, every 30 days. Never an HOA or CDD pond",
+            "epa": "6218-87"
+          }
+        ],
+        "visit_type": "Mosquito Barrier Treatment: Bifenthrin Visit"
+      },
+      {
+        "visit": 7,
+        "month": "Any",
+        "primary": "Mosquito Barrier Treatment: PolyZone Visit\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Suspend PolyZone 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, the lanai base and fence lines\nGive the customer the dump-and-drain note, containers ticked",
+        "secondary": "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nOr an Altosid 30-day briquet in the same water, when dunks are out",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "tiers": {
+          "bronze": false,
+          "silver": true,
+          "enhanced": true,
+          "premium": true
+        },
+        "notes": "Plan rotation: PolyZone alone this visit, no Tekko Pro. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
+        "lineMeta": {
+          "Barrier: Suspend PolyZone 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, the lanai base and fence lines": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Suspend Polyzone"
+            ],
+            "completionApplicationMethod": "foliar_spray",
+            "labelRatePerGallon": {
+              "amount": 0.75,
+              "unit": "fl_oz",
+              "use": "mosquitoes",
+              "epa": "101563-143"
+            }
+          },
+          "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Summit Mosquito Dunk Tablets"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Or an Altosid 30-day briquet in the same water, when dunks are out": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Altosid 30 Day Briquets"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "completionDefaultProducts": [
+          "Suspend Polyzone"
+        ],
+        "mixRates": [
+          {
+            "product": "Suspend Polyzone",
+            "where": "Plan visit after bifenthrin: shaded foliage and resting sites",
+            "perGallon": {
+              "amount": 0.75,
+              "unit": "fl oz"
+            },
+            "sprayers": [
+              "mist_blower_3_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "1 gal per 1,000 sq ft",
+            "limit": "21 days between applications; no spray above 15 mph wind (10 mph max on mist blower)",
+            "epa": "101563-143"
+          },
+          {
+            "product": "Summit Mosquito Dunk Tablets",
+            "where": "Standing water that cannot be dumped",
+            "dose": "1 dunk per 100 sq ft of water, every 30 days. Never an HOA or CDD pond",
+            "epa": "6218-87"
+          }
+        ],
+        "visit_type": "Mosquito Barrier Treatment: PolyZone Visit"
+      },
+      {
+        "visit": 8,
+        "month": "Any",
+        "primary": "Mosquito Visit: No Spray\nNo barrier spray today: bifenthrin was used here in the last 28 days and PolyZone in the last 21\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nLarvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nGive the customer the dump-and-drain note, containers ticked",
+        "secondary": "Or an Altosid 30-day briquet in the same water, when dunks are out",
+        "lineMeta": {
+          "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Summit Mosquito Dunk Tablets"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Or an Altosid 30-day briquet in the same water, when dunks are out": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "Altosid 30 Day Briquets"
+            ],
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "tiers": {
+          "bronze": false,
+          "silver": true,
+          "enhanced": true,
+          "premium": true
+        },
+        "notes": "Both barrier products are inside their label intervals, so nothing is sprayed. Tell the customer when the next spray can go down.",
+        "mixRates": [
+          {
+            "product": "Summit Mosquito Dunk Tablets",
+            "where": "Standing water that cannot be dumped",
+            "dose": "1 dunk per 100 sq ft of water, every 30 days. Never an HOA or CDD pond",
+            "epa": "6218-87"
+          }
+        ],
+        "visit_type": "Mosquito Visit: No Spray"
       }
     ]
   },

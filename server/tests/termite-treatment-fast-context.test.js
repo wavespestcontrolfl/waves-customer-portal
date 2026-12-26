@@ -3,6 +3,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/service-completion-profiles', () => ({ resolveCompletionProfileForScheduledService: jest.fn() }));
 
 jest.mock('../services/closeout-dosage-hints', () => ({ loadCloseoutDosageHints: jest.fn() }));
+jest.mock('../services/mosquito-rotation', () => ({ mosquitoMixFor: jest.fn(async () => ({ mix: 'polyzone', mixNote: 'why' })) }));
 
 jest.mock('../services/rodent-trap-visits', () => ({ trapsLeftOut: jest.fn() }));
 
@@ -137,11 +138,11 @@ test('mosquito: the plans and the one-time spray load the catalog and the yard; 
     return buildMosquitoFastContext('visit-1', fakeKnex({ scheduled_services: VISIT, products_catalog: products }));
   };
   expect([...MOSQUITO_KEYS].sort()).toEqual([...VISIT_FACTS_CONTRACT.mosquito.catalogKeys, ...VISIT_FACTS_CONTRACT.mosquito_event.catalogKeys].sort());
-  loadCloseoutDosageHints.mockResolvedValue({ mosquitoAreaSqft: 6500 });
-  expect(await load({ serviceKey: 'mosquito_monthly' })).toMatchObject({ eligible: true, typed: false, yardSqft: 6500, products: [{ id: 'sc' }] });
+  loadCloseoutDosageHints.mockResolvedValue({ mosquitoAreaSqft: 6500, mosquitoAreaEstimated: true });
+  expect(await load({ serviceKey: 'mosquito_monthly' })).toMatchObject({ eligible: true, typed: false, yardSqft: 6500, yardEstimated: true, mix: 'polyzone', mixNote: 'why', products: [{ id: 'sc' }] });
   expect(loadCloseoutDosageHints.mock.calls[0][1]).toMatchObject({ id: 'visit-1', customer_id: 'cust-1' });
   loadCloseoutDosageHints.mockResolvedValue(null);
-  expect(await load({ serviceKey: 'mosquito_one_time', findingsType: 'mosquito_event' })).toMatchObject({ eligible: true, typed: true, yardSqft: null });
+  expect(await load({ serviceKey: 'mosquito_one_time', findingsType: 'mosquito_event' })).toMatchObject({ eligible: true, typed: true, yardSqft: null, yardEstimated: false });
   expect(await load({ serviceKey: 'mosquito_monthly' }, new Error('down'))).toMatchObject({ eligible: false, reason: 'catalog_unavailable' });
   for (const profile of [{ serviceKey: 'mosquito_misting_service' }, { serviceKey: 'mosquito_monthly', findingsType: 'flea' }]) expect(await load(profile)).toEqual({ ok: false, reason: 'not_mosquito' });
 });

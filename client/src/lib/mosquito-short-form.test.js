@@ -4,7 +4,7 @@ import shortForm from '../../../shared/mosquito-short-form.json';
 import protocols from '../../../server/config/protocols.json';
 import { isCounted, isMosquitoShortFormProfile, mosquitoRecord, protocolRows, readMosquitoNote, rowAmount, tankGallons } from './mosquito-short-form';
 
-const CATALOG = shortForm.products.map(({ name }, i) => ({ id: `p${i}`, name }));
+const CATALOG = shortForm.mixes.start.products.map(({ name }, i) => ({ id: `p${i}`, name }));
 const [POLY, TEKKO, DUNK] = protocolRows(CATALOG);
 
 test('the plans and the one-time spray, never a misting system', () => {
@@ -12,12 +12,25 @@ test('the plans and the one-time spray, never a misting system', () => {
   for (const profile of [{ serviceKey: 'mosquito_misting_service' }, { serviceKey: 'mosquito_monthly', findingsType: 'flea' }, { serviceKey: null }, null]) expect(isMosquitoShortFormProfile(profile)).toBe(false);
 });
 
-test('the rates are the mosquito protocol’s own', () => {
-  const rates = protocols.mosquito.visits[0].mixRates;
-  for (const { name, flOzPerGallon } of shortForm.products) {
-    const rate = rates.find((item) => item.product === name);
-    if (flOzPerGallon) expect(rate).toMatchObject({ perGallon: { amount: flOzPerGallon, unit: 'fl oz' }, sprayVolume: expect.stringContaining(`1 gal per ${shortForm.sqftPerGallon.toLocaleString('en-US')} sq ft`) });
+test.each([['start', 1], ['bifenthrin', 6], ['polyzone', 7], ['none', 8]])('the %s mix is its protocol card’s own', (mix, visit) => {
+  const card = protocols.mosquito.visits.find((item) => item.visit === visit);
+  const { products, sqftPerGallon } = shortForm.mixes[mix];
+  expect(products.filter((item) => item.flOzPerGallon).map((item) => item.name)).toEqual(card.completionDefaultProducts || []);
+  for (const { name, flOzPerGallon } of products) {
+    const rate = card.mixRates.find((item) => item.product === name);
+    if (flOzPerGallon) expect(rate).toMatchObject({ perGallon: { amount: flOzPerGallon, unit: 'fl oz' }, sprayVolume: expect.stringContaining(`1 gal per ${sqftPerGallon.toLocaleString('en-US')} sq ft`) });
     else expect(rate.dose).toMatch(/^1 dunk/);
+  }
+});
+
+test('a callback starts with no spray, and a plan’s single product takes a gallon per 1,000 sq ft', () => {
+  const catalog = [...CATALOG, { id: 'cross', name: 'LESCO Crosscheck Plus' }];
+  expect(protocolRows(catalog, 'callback').map((row) => [row.kind, row.active])).toEqual([['dunk', false]]);
+  expect(tankGallons(1600, 'callback')).toBeNull();
+  for (const [mix, name, totalAmount] of [['bifenthrin', 'LESCO Crosscheck Plus', 1.6], ['polyzone', 'Suspend Polyzone', 1.2]]) {
+    const [spray, ...rest] = protocolRows(catalog, mix);
+    expect([spray.name, rest.map((row) => row.kind)]).toEqual([name, ['dunk']]);
+    expect(rowAmount(spray, { gallons: tankGallons(1600, mix) })).toEqual({ totalAmount, amountUnit: 'fl_oz' });
   }
 });
 

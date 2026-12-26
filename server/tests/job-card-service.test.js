@@ -4641,6 +4641,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
       equipment_systems: [],
       scheduled_service_addons: [],
     });
+    mosquitoBtiDb.raw = async () => ({ rows: [] });
     const mosquitoBtiReadiness = await jobCard.buildJobCard('svc26', {
       dbh: mosquitoBtiDb,
       readinessOnly: true,

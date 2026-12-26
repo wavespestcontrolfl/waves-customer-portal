@@ -91,7 +91,8 @@
  */
 
 const { matchServiceProtocol, followupVisitMatch } = require('./protocol-matcher');
-const { cardKeyFor, CARD_COLUMNS } = require('./reservice-pest-card');
+const { CARD_COLUMNS } = require('./reservice-pest-card');
+const { bookedCardKey } = require('./mosquito-rotation');
 const { backupTakesOver, cardBackups } = require('../utils/protocol-backup-product');
 const { isLaterPackageVisit } = require('./protocol-package-stage');
 const { filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
@@ -525,7 +526,7 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
     const resolved = confirmedNoCard(resolveCompletionDefaultProductNames({
       protocols: protocolSet,
       serviceType: scheduled.service_type,
-      serviceKey: keyRead === KEY_UNREAD ? null : cardKeyFor(scheduled, keyRead),
+      serviceKey: keyRead === KEY_UNREAD ? null : await bookedCardKey(db, scheduled, keyRead),
       month,
       isFollowup: !!scheduled.followup_source_service_id || await isLaterPackageVisit(db, scheduled, { protocols: protocolSet }),
     }), keyRead);

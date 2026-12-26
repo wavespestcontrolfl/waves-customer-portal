@@ -47,7 +47,8 @@ const { awayWatchCardLines } = require('./away-watch');
 
 const { redactAccessCodes } = contextAggregator;
 const { matchServiceProtocol, followupVisitMatch, monthVisit } = require('./protocol-matcher');
-const { cardKeyFor, CARD_COLUMNS } = require('./reservice-pest-card');
+const { CARD_COLUMNS } = require('./reservice-pest-card');
+const { bookedCard, bookedCardKey } = require('./mosquito-rotation');
 const { isLaterPackageVisit } = require('./protocol-package-stage');
 const { stripPriceTokensFromText } = require('./protocol-reader');
 const { isMistingDesignConsultation, isMistingSystemServiceUnconfigured } = require('../utils/mosquito-misting-system');
@@ -705,7 +706,7 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
     scheduledDate: etCalendarDayOf(svc.scheduled_date),
     serviceType: svc.service_type,
     serviceCategory: svc.service_category || null,
-    serviceKey: svc.service_key || null, cardKey: cardKeyFor(svc, svc.service_key),
+    serviceKey: svc.service_key || null, ...await bookedCard(dbh, svc, svc.service_key),
     // Booked as a follow-up of a finished visit, or a later visit of a package booked up front: the card is the program's
     // follow-up card, not the first visit's.
     isFollowup: svc.followup_source_service_id != null || await isLaterPackageVisit(dbh, svc, { protocols: deps.protocols }),
@@ -1626,7 +1627,9 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
       bermudaRequired: requiredNotes(planned.filter((item) => item.bermudaStep)),
     };
   }
-  return { ...resolveProtocolLines(facts.serviceType, facts.scheduledDate, protocols, catalog, { programKey: identityKey || null, serviceKey: cardKeyOf(facts), isFollowup: facts.isFollowup === true }), blocks: [] };
+  const card = resolveProtocolLines(facts.serviceType, facts.scheduledDate, protocols, catalog, { programKey: identityKey || null, serviceKey: cardKeyOf(facts), isFollowup: facts.isFollowup === true });
+  if (facts.cardNote && card.procedure) card.procedure = { ...card.procedure, safety: [facts.cardNote, ...(card.procedure.safety || [])] };
+  return { ...card, blocks: [] };
 }
 
 /**
@@ -2736,7 +2739,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
         .leftJoin('services as s', 'ss.service_id', 's.id')
         .where('ss.id', serviceId)
         .select(
-          'ss.customer_id', 'ss.technician_id', 'ss.scheduled_date', 'ss.service_type', 'ss.assigned_equipment_system_id', 'ss.assigned_calibration_id', 'ss.window_start',
+          'ss.customer_id', 'ss.property_id', 'ss.technician_id', 'ss.scheduled_date', 'ss.service_type', 'ss.assigned_equipment_system_id', 'ss.assigned_calibration_id', 'ss.window_start',
           'ss.followup_source_service_id', 'ss.recurring_parent_id', 'ss.recurring_ongoing', 'ss.area_addon_scope', ...CARD_COLUMNS.map((column) => `ss.${column}`),
           // The primary line's catalog identity, by the card's own rule.
           dbh.raw('COALESCE(ss.service_category_snapshot, s.category) as service_category'),
@@ -3811,7 +3814,7 @@ function protocolHitRate(h) {
 
 async function protocolLineForProduct(dbh, serviceId, svc, product, scheduledDate, deps = {}, pickedSystemId) {
   const protocols = deps.protocols || require('../config/protocols.json');
-  const cardKey = cardKeyFor(svc, svc.service_key);
+  const cardKey = await bookedCardKey(dbh, { ...svc, id: serviceId }, svc.service_key);
   const primaryKey = primaryProgramKey({ ...svc, service_key: cardKey }, protocols);
   const treatment = primaryKey !== null;
   const primaryIsLawn = treatment && (primaryKey === undefined ? detectServiceLine(svc.service_type) === 'lawn' : primaryKey === 'lawn');
