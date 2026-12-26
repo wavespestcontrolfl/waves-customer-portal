@@ -547,6 +547,8 @@ function anotherAddress(fields, words, { address, city }) {
 const withoutStreet = (fields, words, { city } = {}) => [streetKey(fields.street), city && `the ${city} one`].filter(Boolean)
   .reduce((left, where) => left.replace(new RegExp(`\\b${where.replace(/ /g, '\\s+')}\\b`, 'i'), ' '), words);
 
+const NOT_IN_YET = /\b(?:once|when|after|as soon as|until|before|if|unless)\b/; // "once the truck pulls in, add 4 gallons"
+const USED_IT = /\b(?:used|using|sprayed|applied|(?:burned|burnt|went|gone|ran|blew) through|put (?:down|out))\b/;
 function groundStock(heardFields, words, now) {
   const fields = heardFields.unit === 'fl_oz' && !/\bfl/i.test(words) ? { ...heardFields, unit: 'oz' } : heardFields; // he said ounces
   const heard = Words.daysIn(Words.fold(words), now);
@@ -554,6 +556,8 @@ function groundStock(heardFields, words, now) {
   const today = etDateString(now);
   const onlyToday = fields.action !== 'restock_request' && heard.days.every((d) => d.readings.length === 1 && d.readings[0] === today);
   if (heard.unsupported || (heard.days.length && !onlyToday)) return bar('stock_with_a_day');
+  if (fields.action !== 'stock_lost' && NOT_IN_YET.test(norm(words))) return bar('stock_not_in_yet');
+  if (fields.action === 'stock_lost' && USED_IT.test(norm(words))) return bar('stock_used'); // used on lawns is not damaged or lost
   const read = readStock(fields, words, now);
   return read.kind ? read : call(...STOCK[fields.action](fields, read.quantity));
 }
@@ -654,12 +658,14 @@ const notUsed = (fields) => Object.keys(fields).some((key) => fields[key] && !AL
 const ACTS = '(?:cancel|call off|move|push|bump|slide|shift|reschedule|change|book|schedule|add|text|send|tell|let|set|save|update|assign|put|give|take|drop|remove|order|request|raise|make)';
 const TOLD_NOT_TO = new RegExp(`\\b(?:not|don t|dont|didn t|never|won t|can t|shouldn t|wouldn t|no need to)(?: (?:you|to|ever|even|please|go|going|gonna|ahead|and|want|need|have|like|let|supposed|us|me|him|her|them|anyone)){0,8} ${ACTS}\\b`);
 const ONLY_IF = /\b(?:if|unless|whether)\b/;
+// "I should have pushed her visit", "I almost canceled it": told, not asked.
+const ONLY_TOLD = /\b(?:(?:(?:should|could|would|must|might|may)(?: ve| have)|shoulda|coulda|woulda) (?:been |already |just )?(?:[a-z]+ed|put|sent|given|taken|told|set|gone)|almost|nearly|i wish|meant to|(?:she|he|they|somebody|someone) (?:thinks?|thought|says?|said))\b/;
 // Whether the customer hears of it is a line on the card he can only change there: "no need to contact her" goes to today's path.
 const WHO_IS_TOLD = /\b(?:contact|contacting|contacted|notify|notifying|notified|notifications?|inform|informing|informed|sms|texts?|texting|texted|messages?|messaging|emails?|emailing|let (?:\w+ ){1,2}know|hear from|reach out|avoid)\b/;
 const JUST_ASKING = /\b(?:see |check |wondering )?if (?:you|we|i) (?:can|could|would)\b/g;
 function notAnOrder(fields, words) {
   const said = [fields.message, fields.pets, fields.access_note].map(norm).filter(Boolean).reduce((left, own) => left.replace(own, ' '), norm(words)).replace(JUST_ASKING, ' ');
-  return TOLD_NOT_TO.test(said) || (WITH_A_DAY.has(fields.action) && (ONLY_IF.test(said) || WHO_IS_TOLD.test(said)));
+  return TOLD_NOT_TO.test(said) || (WITH_A_DAY.has(fields.action) && (ONLY_IF.test(said) || ONLY_TOLD.test(said) || WHO_IS_TOLD.test(said)));
 }
 
 // Why the fields alone already send the command to today's path, or null.

@@ -27,7 +27,7 @@ const TO_CANCEL = set(`a an the this that it its s i m we re us me my you ya you
   cancel canceled cancelled canceling cancelling called open come comes off out over take taken taking remove drop dropped scratch kill nix axe yank pull pulled cross knock wipe clear scrap ditch dump strike delete cut rid not happening`);
 const STOPS = {
   next_stop: set(`${ASKS_MORE} ${OF_HIS_DAY} pest lawn mosquito termite rodent`),
-  my_schedule: set(`${ASKS_MORE} ${OF_HIS_DAY} next pest lawn lawns mosquito termite rodent`),
+  my_schedule: set(`${ASKS_MORE} ${OF_HIS_DAY} next once pest lawn lawns mosquito termite rodent`),
   next_visit: set(`${ASKS_MORE} second third fourth final much who whose home done turf pest bug bugs lawn grass yard mosquito mosquitoes termite termites rodent rodents tree shrub palm flea roach`),
 };
 const TOLD_WHOLE = /\bcall(?=(?: \w+){0,4} off\b)|\bnot happening\b/gi; // "call it off"; "call her" is something else
