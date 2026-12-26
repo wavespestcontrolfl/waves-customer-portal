@@ -4870,10 +4870,8 @@ async function completeScheduledService(completionInput, packetContext = null, l
                 .filter((t) => typeof t === 'string')
             : []),
         ];
-        // No findings form came with these words, and they print on the report as typed: the full screen.
-        const screenWords = findingsWaived ? bannedReportWords : ActivityIndicators.findBannedCustomerCopy;
         const untypedViolations = [...new Set(
-          untypedCopySources.flatMap((entry) => screenWords(entry)),
+          untypedCopySources.flatMap((entry) => bannedReportWords(entry)),
         )];
         if (untypedViolations.length) {
           return {

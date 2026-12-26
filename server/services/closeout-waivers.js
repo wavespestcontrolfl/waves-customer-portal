@@ -17,8 +17,8 @@
  * other service (rodent trapping included) keeps its own billing.
  *
  *   customerWords, unsentReport — see reportWords.
- *   bannedReportWords — the full customer-copy screen, for words that are
- *                      printed on the report as typed (no-treatment closeout).
+ *   bannedReportWords — the wording screen for free text: the full one when the
+ *                      words print as typed (no-treatment closeout).
  *   findingsWaived   — no findings form is owed: an incomplete visit, or a
  *                      no-treatment closeout.
  *   formOwed         — the findings form this closeout must bring, or null.
@@ -31,6 +31,7 @@
  *                      closeout (nobody's bill).
  */
 const { detectServiceLine } = require('./service-report/service-line-configs');
+const { findBannedCustomerCopy } = require('./service-report/activity-indicators');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
 
 const BAIT_STATION_FORMS = Object.freeze(['termite_bait_station', 'rodent_bait_station']);
@@ -40,7 +41,7 @@ const stationInspectionOnly = (visitOutcome, completionProfile) => visitOutcome 
 const isNoTreatment = (body, visitOutcome) => body?.noTreatmentNeeded === true && visitOutcome === 'inspection_only';
 
 // An access code has its own refusal at the closeout, which says what to do with it.
-const bannedReportWords = (text) => customerCopyViolations(text).filter((word) => word !== 'access_code');
+const fullScreen = (text) => customerCopyViolations(text).filter((word) => word !== 'access_code');
 
 function closeoutWaivers({ body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile = null, serviceType = '' }) {
   const noTreatmentCloseout = isNoTreatment(body, visitOutcome);
@@ -48,7 +49,7 @@ function closeoutWaivers({ body, visitOutcome, issuedInvoiceCloseout, systemQuie
   const findingsWaived = visitOutcome === 'incomplete' || noTreatmentCloseout;
   return {
     ...reportWords({ body, visitOutcome, serviceType }),
-    bannedReportWords,
+    bannedReportWords: noTreatmentCloseout ? fullScreen : findBannedCustomerCopy,
     findingsWaived,
     formOwed: findingsWaived || issuedInvoiceCloseout ? null : completionProfile?.findingsType || null,
     formlessCloseout,
