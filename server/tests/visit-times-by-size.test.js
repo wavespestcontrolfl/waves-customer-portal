@@ -169,12 +169,35 @@ describe('rodent bait', () => {
     expect([on('2027-04-10'), on(undefined), on('2027-04-12')]).toEqual([12, 12, 16]);
   });
 
+  test('a bait check tried with another technician takes the pest visit that technician has at the home', () => {
+    const { _internals: { scoreOnSharedModel } } = require('../services/auto-dispatch/candidate-slots');
+    const HOME = { lat: 27.5, lng: -82.45 };
+    const place = { customer_id: 'c1', property_id: 'p1', service_address_line1: '100 Sample Pine Way', ...HOME };
+    const visit = (baitWithPest) => ({ ...place, id: 'bait', service_type: 'Quarterly Rodent Bait Station Service', is_recurring: true, scheduled_date: '2027-04-10',
+      window_start: '13:00', window_end: '15:00', property_sizing: { baitStations: 5, baitWithPest, baitDay: '2027-04-10' } });
+    const cand = { date: '2027-04-10', technician_id: 't2', start_time: '13:00', end_time: '15:00' };
+    const pest = { ...place, id: 'pest', technician_id: 't2', service_type: 'Quarterly Pest Control Service', geo: HOME, startMin: 540, window_start: '09:00', window_end: '11:00', estimated_duration_minutes: 30 };
+    const minutes = (baitWithPest, stops) => scoreOnSharedModel(visit(baitWithPest), HOME, cand, stops, [], { targets: [] }).route_minutes;
+    expect(minutes(true, [])).toBe(minutes(false, []));
+    expect(minutes(false, [pest])).toBe(minutes(true, [pest]));
+    // The pest visit there is what saves the four minutes; the same stop as another service saves nothing.
+    expect(minutes(false, [{ ...pest, service_type: 'Quarterly Mosquito Service' }]) - minutes(false, [pest])).toBeCloseTo(4, 1);
+  });
+
   test('commercial bait and termite bait keep their own time', () => {
     const sizing = { property_sizing: { baitStations: 8 } };
     expect(plannedWorkMinutes(bait('Commercial Rodent Bait Stations', sizing))).toBe(20);
     expect(standardLaborMinutesFor(bait('Commercial Rodent Bait Stations', sizing))).toBe(20);
     expect(plannedWorkMinutes(bait('Termite Bait Station Service', sizing))).toBe(30);
   });
+});
+
+test('a quote costs the measured distance around the home before its ground floor, and a condo neither', () => {
+  const labor = (extra) => generateEstimate({ homeSqFt: 2000, stories: 1, lotSqFt: 9000, ...extra, services: { pest: { frequency: 'quarterly' } } })
+    .lineItems.find((line) => line.service === 'pest_control').costs.onSiteLaborCost;
+  expect(labor({ perimeterLF: 600 })).toBe(35); // 60 minutes at $35/hr
+  expect(labor({})).toBeCloseTo(35 * 28 / 60, 2);
+  expect(labor({ perimeterLF: 600, propertyType: 'condo_ground' })).toBe(17.5);
 });
 
 test('a condo keeps the flat pest time: its living area is not a building the technician walks around', () => {

@@ -1608,8 +1608,10 @@ function normalizeMosquitoAddOnCount(value, key) {
 // pricer — fully allocated (on-site + drive time + real house chemicals + callback reserve).
 // Adds 7.8% callback reserve
 // and indoor time/chemical cost when indoor service is selected (owner 2026-12-02 "all rec").
-// `groundSqFt`: the home's ground floor, which sets the minutes outside; without it (a condo) they are the flat ones.
-function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0, indoor = false, groundSqFt } = {}) {
+// `perimeterFt`, else `groundSqFt` (the home's ground floor) sets the minutes outside; without either (a condo) they are the flat ones.
+const measuredHomeFeet = (property) => (property.perimeterSource === 'property_perimeter' && !property.unitScoped && !/condo/i.test(property.propertyType || '')
+  ? property.perimeter : undefined);
+function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0, indoor = false, groundSqFt, perimeterFt } = {}) {
   const { SERVICE_TIME_STANDARDS, recurringPestMinutes } = require('../scheduling/service-time-standards');
   // Real house chemical costs, the two-tank amounts service_product_usage holds since 2026-12-24 for a home 240 ft around:
   // Taurus SC 0.292 fl oz on quarterly visits only (4x/yr label cap); every visit takes Crosscheck 1.25 fl oz, Surfactant
@@ -1623,7 +1625,7 @@ function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visit
       : roundMoney(chemCost.bifenthrin + taurusPerVisit + chemCost.surfactant + chemCost.antapex + chemCost.signKit);
   const materialPerVisit = roundMoney(baseMaterial + (indoor ? 4.00 : 0));
   const kind = { monthly: 'monthlyPest', bimonthly: 'biMonthlyPest' }[frequency] || 'quarterlyPest';
-  const onSiteMin = (recurringPestMinutes(kind, { groundSqFt }) ?? SERVICE_TIME_STANDARDS[kind].workMinutes) + (indoor ? 12 : 0);
+  const onSiteMin = (recurringPestMinutes(kind, { groundSqFt, perimeterFt }) ?? SERVICE_TIME_STANDARDS[kind].workMinutes) + (indoor ? 12 : 0);
   const onSiteLaborCost = GLOBAL.LABOR_RATE * onSiteMin / 60;
   const driveLaborCost = GLOBAL.LABOR_RATE * reportingDriveMinutes() / 60;
   const directServiceCost = onSiteLaborCost + materialPerVisit; // no drive
@@ -1740,7 +1742,7 @@ function pricePestControl(property, options = {}) {
   const {
     materialPerVisit, onSiteLaborCost, driveLaborCost, directServiceCost,
     callbackReservePerVisit, fullyAllocatedCost, annualCost, margin,
-  } = pestVisitCostModel({ roachType, frequency, visitsPerYear, annual, indoor: Boolean(normalizedFeatures.indoor), groundSqFt: footprintResolution.groundSqFt });
+  } = pestVisitCostModel({ roachType, frequency, visitsPerYear, annual, indoor: Boolean(normalizedFeatures.indoor), groundSqFt: footprintResolution.groundSqFt, perimeterFt: measuredHomeFeet(property) });
 
   // ── Tier array: quarterly / bimonthly / monthly pre-priced ──
   // Consumed by property-lookup-v2 /calculate-estimate and future tier UIs.

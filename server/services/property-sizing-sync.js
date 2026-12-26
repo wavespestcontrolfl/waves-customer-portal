@@ -618,8 +618,9 @@ const CUSTOMER_PLACE = ['address_line1', 'address_line2', 'city', 'zip'].map((co
 
 // A bait visit's minutes: the stations on the home's map on the visit's day (else its quote's), whether the same technician has a pest
 // visit at that home that day, and whether it installs them: no station on the map before that day and no other bait visit there before it. A row may lack
-// its date, technician or address; the stored visit fills those in.
-async function attachBaitFacts(conn, rows) {
+// its date, technician or address; the stored visit fills those in. The map is the main home's: another property of the same customer
+// goes by its own quote and visits.
+async function attachBaitFacts(conn, rows, rowMeta) {
   const bait = rows.filter((row) => row.customer_id && isRodentBait(row.service_type || ''));
   if (!bait.length) return;
   const { stationRowsOnVisitDay } = require('./termite-stations');
@@ -643,7 +644,7 @@ async function attachBaitFacts(conn, rows) {
     const stored = booked.own.find(({ id }) => String(id) === String(row.id));
     const visit = { ...row, ...stored, technician_id: row.technician_id ?? stored?.technician_id, scheduled_date: row.scheduled_date || stored?.scheduled_date };
     const day = dateOnlyString(visit.scheduled_date);
-    const own = stations.filter((station) => String(station.customer_id) === String(row.customer_id));
+    const own = rowMeta.get(row)?.prop.is_primary === false ? [] : stations.filter((station) => String(station.customer_id) === String(row.customer_id));
     const baitStations = boundedInt(stationRowsOnVisitDay(own, day).length, BOUNDS.baitStations);
     const here = (other) => String(other.customer_id) === String(visit.customer_id) && samePlace(other, visit);
     const baitWithPest = pest.some((other) => dateOnlyString(other.scheduled_date) === day
@@ -652,6 +653,12 @@ async function attachBaitFacts(conn, rows) {
       && !booked.earlier.some((other) => String(other.id) !== String(row.id) && dateOnlyString(other.scheduled_date) < day && here(other));
     addFacts(row, { ...(baitStations ? { baitStations } : {}), ...(baitInstall ? { baitInstall } : {}), baitWithPest, baitDay: day });
   }
+}
+
+/** The bait visit as it would be on `day` with `beside`, the technician's other visits at that home. */
+function baitVisitBeside(visit, day, beside) {
+  if (visit.property_sizing?.baitWithPest === undefined) return visit;
+  return { ...visit, property_sizing: { ...visit.property_sizing, baitDay: day, baitWithPest: beside.some((other) => isPest(other.service_type || '')) } };
 }
 
 /**
@@ -681,7 +688,7 @@ async function attachPropertySizing(conn, rows) {
       await attachHoldEstimateSizing(conn, estimateFallbackPending, customerById, rowMeta);
     }
     await attachGroundSizes(conn, customerPending, rowMeta);
-    await attachBaitFacts(conn, customerPending);
+    await attachBaitFacts(conn, customerPending, rowMeta);
     await attachLawnPatterns(conn, [...initialUnsized].filter((r) => r));
   } catch (err) {
     logger.warn(`[property-sizing-sync] batch load failed code=${errCode(err)}`);
@@ -694,5 +701,6 @@ module.exports = {
   sizingFromPropertyRow,
   syncPropertySizingFromEstimate,
   attachPropertySizing,
+  baitVisitBeside,
   _internals: { BOUNDS, boundedInt, parseJsonObject, sameEstimateAddress, sizingValuesEqual },
 };

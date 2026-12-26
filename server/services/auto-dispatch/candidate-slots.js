@@ -968,9 +968,12 @@ function hasAdjacentNearbyMultiProperty(service, techId, stops, visit) {
 }
 
 function scoreOnSharedModel(service, geo, cand, stops, siblings, placement, home = HQ, rampExtraMinutes = 0, unitAddons = [], unitFamilyTarget = undefined, locatedBlocks = []) {
-  // Minutes follow the day being tried (a lawn's spreader months, a bait check beside its pest visit).
-  const onDay = (visit) => (cand.date ? { ...visit, scheduled_date: cand.date } : visit);
-  const moved = movedSiblings(siblings, placement, cand).map(onDay);
+  // Minutes follow the day and technician being tried (a lawn's spreader months, a bait check beside its pest visit).
+  const { baitVisitBeside } = require('../property-sizing-sync');
+  const siblingsThere = movedSiblings(siblings, placement, cand);
+  const beside = [service, ...siblingsThere, ...stops.filter((stop) => isSameTechCoVisitPartner(service, cand.technician_id, stop))];
+  const onDay = (visit) => (cand.date ? baitVisitBeside({ ...visit, scheduled_date: cand.date }, cand.date, beside) : visit);
+  const moved = siblingsThere.map(onDay);
   const certifiedOrder = certifiedRouteOrderIds(service, cand, stops, siblings);
   const visitStop = onDay(serviceToRouteStop(
     service,

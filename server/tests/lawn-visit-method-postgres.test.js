@@ -85,6 +85,18 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await sized({ ...bait })).toMatchObject({ baitWithPest: false });
   });
 
+  test('a second property goes by its own quote and visits, not the main home\'s station map', async () => {
+    const { customerId, visit } = await home();
+    const second = randomUUID();
+    await trx('customer_properties').insert({ id: second, customer_id: customerId, is_primary: false, ...HOME, address_line1: '900 Other Oak Way' });
+    await trx('termite_stations').insert([1, 2, 3].map((n) => ({ customer_id: customerId, station_number: n, program: 'rodent', geometry_image: JSON.stringify({ x: 1, y: 1 }), created_at: '2020-01-05T15:00:00Z' })));
+    const bait = visit('Quarterly Rodent Bait Station Service');
+    expect(await sized({ ...bait })).not.toHaveProperty('baitInstall');
+    const there = await sized({ ...bait, property_id: second });
+    expect(there).toMatchObject({ baitInstall: true });
+    expect(there.baitStations).toBeUndefined();
+  });
+
   test('a pest visit by another technician that day is not the same stop', async () => {
     const { visit } = await home();
     const [first, second] = [randomUUID(), randomUUID()];
