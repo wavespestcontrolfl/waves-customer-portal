@@ -1040,10 +1040,9 @@ async function queueDeferredSms({ app, stage, contact, body, applicantFromNumber
 // final outcome string.
 // The canonical pipeline input for one recruiting SMS leg: applicant
 // audience + transactional consent basis, the locked provider handoff, and
-// operator provenance (admin attribution always; the send-window operator
-// exemption ONLY for the conversational owner reply — Codex r24 P2 — so a
-// stage-change invite clicked at 9 PM is held for the 8 AM–8 PM ET window
-// and queued on the deferred rail, never sent into the night).
+// operator provenance (a text a staff member sends goes at any hour, owner
+// 2026-12-26; an automatic one is held for the 8 AM–8 PM ET window and
+// queued on the deferred rail).
 function buildSmsSendInput({ app, stage, opts, contact, applicantFromNumber, body, handoffEntry, legEligible }) {
   const byOperator = Boolean(opts.by && opts.by !== 'system' && opts.by !== 'applicant');
   return {
@@ -1060,7 +1059,7 @@ function buildSmsSendInput({ app, stage, opts, contact, applicantFromNumber, bod
     // the pending → handoff stamp all run with the application row held
     // through the Twilio request — see lockedRecruitingHandoff.
     withSmsHandoff: lockedRecruitingHandoff({ app, stage, handoffEntry, legEligible, phone: contact.phone }),
-    ...(stage === 'owner_reply' && byOperator ? { operatorInitiated: true } : {}),
+    ...(byOperator ? { operatorInitiated: true } : {}),
     metadata: { original_message_type: `job_${stage}`, job_application_id: app.id, ...(byOperator ? { adminUserId: opts.by } : {}), ...(applicantFromNumber ? { fromNumber: applicantFromNumber } : {}) },
   };
 }

@@ -291,7 +291,6 @@ const REVIEW_RETRY_PERSISTENCE_FAILED = "review_retry_persistence_failed";
 // very call created), the same contract REVIEW_RETRY_PERSISTENCE_FAILED
 // already has.
 const REVIEW_RESERVATION_PERSISTENCE_FAILED = "review_reservation_persistence_failed";
-const CAP_TOUCH_SQL = OUTREACH.CAP_TOUCH_SQL;
 // Trapping-family catalog keys (owner ruling 2026-08-06: "rodent/wildlife
 // should be deemed multiple visits") — multi-treatment REVIEW-CADENCE
 // semantics only. Deliberately NOT merged into TWO_TREATMENT_PACKAGE_KEYS:
@@ -1562,7 +1561,7 @@ const ReviewService = {
       if (!gate.allowed && !(gate.outcome === "already_queued" && gate.queuedId === existing.id)) {
         throw gateError(gate);
       }
-      const resendOutcome = await this.sendSMS(existing.id, { expectedPhone });
+      const resendOutcome = await this.sendSMS(existing.id, { expectedPhone, operatorInitiated: triggeredBy !== "auto" });
       if (resendOutcome && resendOutcome.refused === "approved_phone_drift") {
         // Park the queued row too (pre-push r17/r18 P1): left pending, the
         // scheduler would later send it WITHOUT the pin — to the very
@@ -1677,7 +1676,7 @@ const ReviewService = {
     if (shouldSendImmediately) {
       let outcome;
       try {
-        outcome = await this.sendSMS(request.id, { expectedPhone, freshCreate: true });
+        outcome = await this.sendSMS(request.id, { expectedPhone, freshCreate: true, operatorInitiated: triggeredBy !== "auto" });
       } catch (err) {
         if ([
           "approved_phone_persistence_failed",
@@ -2610,7 +2609,7 @@ const ReviewService = {
   /**
    * Send the review request SMS.
    */
-  async sendSMS(requestId, { expectedPhone = null, freshCreate = false } = {}) {
+  async sendSMS(requestId, { expectedPhone = null, freshCreate = false, operatorInitiated } = {}) {
     const request = await db("review_requests")
       .where({ id: requestId })
       .first();
@@ -2948,7 +2947,7 @@ const ReviewService = {
           purpose: "review_request",
           customerId: customer.id,
           identityTrustLevel: reviewSmsTrust(contact),
-          entryPoint: "review_request_send",
+          entryPoint: "review_request_send", operatorInitiated,
           metadata: {
             review_request_id: requestId,
             ...(usedCanonicalReviewTemplate ? { templateKey: "review_request" } : {}),
@@ -5015,7 +5014,7 @@ const ReviewService = {
     // duplicate/unresolved send locks. allowReviewed: a staff send may go to
     // a customer who already left a review (owner 2026-12-26).
     // approvedPhone (staff review text): the full number the sender approved; any other recipient is refused.
-    staffComposer, askContext, eveningCutoff, approvedPhone, allowReviewed,
+    staffComposer, askContext, eveningCutoff, approvedPhone, allowReviewed, operatorInitiated,
   }) {
     if (!customer || !customer.id) return { ok: false, reason: "no_customer", terminal: true };
     if (customer.deleted_at) return { ok: false, reason: "deleted", terminal: true };
@@ -5510,7 +5509,7 @@ const ReviewService = {
 
     const dispatch = () => actualChannel === "email"
       ? this._sendOutreachEmail({ request, customer, contact: emailContact, reviewUrl, techName, manageRetryVia, introParagraph: persistedBody })
-      : this._sendOutreachSms({ request, customer, contact, vars, templateId: smsTemplateId, customBody: persistedBody ?? customBody, manageRetryVia });
+      : this._sendOutreachSms({ request, customer, contact, vars, templateId: smsTemplateId, customBody: persistedBody ?? customBody, manageRetryVia, operatorInitiated });
     // The runner owns the sequence lock. Private check-ins are not asks.
     if (sequenceId != null || noLinkSend) return dispatch();
     const result = await require("./review-ask-dispatch").dispatchReviewAsk(
@@ -5556,7 +5555,7 @@ const ReviewService = {
       { ...result, deliveryOutcome: "not_sent", deferred: true, nextAllowedAt }, manageRetryVia, "sms");
   },
 
-  async _sendOutreachSms({ request, customer, contact, vars, templateId, customBody, manageRetryVia }) {
+  async _sendOutreachSms({ request, customer, contact, vars, templateId, customBody, manageRetryVia, operatorInitiated }) {
     // Filled in by the handoff with the claim this attempt took, so any
     // bookkeeping below names THIS sender's claim and never another's.
     const sendClaim = {};
@@ -5677,7 +5676,7 @@ const ReviewService = {
         purpose: "review_request",
         customerId: customer.id,
         identityTrustLevel: reviewSmsTrust(contact),
-        entryPoint: "review_outreach_touch",
+        entryPoint: "review_outreach_touch", operatorInitiated,
         metadata: {
           ...(request.sequence_id ? { review_sequence_id: request.sequence_id } : {}),
           // Stamped onto the sms_log row at send time so the stranded-send
@@ -6634,7 +6633,8 @@ const ReviewService = {
         manageRetryVia,
         skipLegacyFollowup,
         canonicalTemplate,
-        strictChannel, allowReviewed,
+        // Every caller is a staff member pressing Send, so the text goes at any hour (owner 2026-12-26).
+        strictChannel, allowReviewed, operatorInitiated: true,
         staffComposer: Boolean(staffComposer),
       });
 

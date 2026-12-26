@@ -462,9 +462,6 @@ async function sendNowLiveRefusal(invoice) {
 // Everything that must hold before a reminder is composed: { step, dueCents, customer } or a refusal.
 async function sendNowGround(invoice, seq, steps) {
   const at = invoice.id;
-  if (!require('../messaging/send-window').isWithinSendWindowET()) {
-    return refusal('Reminders are not sent from the bar between 8 PM and 8 AM Eastern. Ask again in the morning, or use the Invoices page.', 'outside_send_window', { invoice_id: at });
-  }
   const owner = await ownerRefusal(invoice);
   if (owner) return owner;
   const step = steps[seq.step_index];

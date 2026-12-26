@@ -139,14 +139,7 @@ module.exports = {
   }),
   send_invoice_reminder_now: onInvoice('send the reminder now', {
     gates: REMINDERS, sends: 1, emails: 1,
-    // The button refuses from 8 PM to 8 AM, whatever hour the test runs at.
-    seed: (cast) => {
-      const hours = require('../../../services/messaging/send-window');
-      const real = hours.isWithinSendWindowET;
-      hours.isWithinSendWindowET = () => true;
-      cast.onRetire(() => { hours.isWithinSendWindowET = real; });
-      return withReminders(cast);
-    },
+    seed: withReminders,
     read: (h, s) => h.db('invoice_followup_sequences').where({ invoice_id: s.invoice.id }).first('step_index'), expect: () => ({ step_index: 1 }),
   }),
 };

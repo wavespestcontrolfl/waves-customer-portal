@@ -882,7 +882,7 @@ describe('review request follow-up flow', () => {
       // failure that survives a retry throws through _createGated's own
       // persistence-failure cleanup instead of returning a refusal this row
       // can never recover from (scheduled_for stays null either way).
-      expect(ReviewService.sendSMS).toHaveBeenCalledWith('rr-admin', { expectedPhone: null, freshCreate: true });
+      expect(ReviewService.sendSMS).toHaveBeenCalledWith('rr-admin', { expectedPhone: null, freshCreate: true, operatorInitiated: true });
     } finally {
       ReviewService.sendSMS = originalSendSMS;
     }
@@ -946,7 +946,7 @@ describe('review request follow-up flow', () => {
         triggeredBy: 'tech',
       });
 
-      expect(ReviewService.sendSMS).toHaveBeenCalledWith('rr-existing', { expectedPhone: null });
+      expect(ReviewService.sendSMS).toHaveBeenCalledWith('rr-existing', { expectedPhone: null, operatorInitiated: true });
       expect(result).toMatchObject({ id: 'rr-existing', status: 'sent' });
     } finally {
       ReviewService.sendSMS = originalSendSMS;

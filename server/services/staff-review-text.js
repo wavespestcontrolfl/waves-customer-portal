@@ -97,8 +97,7 @@ async function stopReason(req, target, contact) {
     const stop = await technicianStop(req, target);
     if (stop) return stop;
   }
-  return require('./messaging/send-window').isWithinSendWindowET()
-    ? null : 'Texts go out from 8 AM to 8 PM. Show the code instead.';
+  return null;
 }
 
 async function loadDraft(req, ids) {
