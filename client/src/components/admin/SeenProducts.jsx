@@ -3,6 +3,7 @@ import { Instructions, Line, MUTED, ProblemRow, RED, RateSlider, Row, Section, a
 import ProductName from "./ProductName";
 import useVisitRate from "./useVisitRate";
 import { fieldName } from "../../lib/field-names";
+import { taurusForSheet } from "../../lib/taurus-yearly-limit";
 import { visitRate } from "../../lib/visit-rates";
 import { visitProductRates } from "../../lib/visit-product-rates";
 
@@ -83,7 +84,11 @@ export function SeenFor({ card, names }) {
   if (!rows.length) return null;
   // Products that do the same job: the technician uses one.
   const either = rows.filter((product) => visitProductRates(card.protocol, product).some(({ oneOf, mixedWith }) => oneOf && !mixedWith)).length > 1;
-  return <Section title="Use">{either && <Row>Use one of these. Never mix them.</Row>}{rows.map((product) => <IfSeenRow key={product.rowId || product.id} product={product} protocol={card.protocol} gallons={visitRate(card.serviceId, product.id)?.tank || 1} />)}</Section>;
+  return <Section title="Use">{either && <Row>Use one of these. Never mix them.</Row>}{rows.map((product) => {
+    const { skip } = taurusForSheet(card, product);
+    if (skip) return <Row key={product.rowId || product.id}><ProductName product={product} /><div role="alert" style={RED}>{skip}</div></Row>;
+    return <IfSeenRow key={product.rowId || product.id} product={product} protocol={card.protocol} gallons={visitRate(card.serviceId, product.id)?.tank || 1} />;
+  })}</Section>;
 }
 
 /** What to use only if it is seen: the problems by name, each with every product for it. */

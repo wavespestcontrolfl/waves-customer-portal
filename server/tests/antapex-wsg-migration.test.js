@@ -188,7 +188,7 @@ describe('Atticus Antapex WSG name is the one protocols.json and the service lib
     // The American/Palmetto Roach card (2026-12-03 protocol gaps fix) names it 1 more time in mixRates.
     // Pest visit 3 (Trailing Ants) names it 1 more time in completionDefaultProducts.
     // The German roach cleanout and the vehicle roach add-on (owner 2026-12-24) name it 3 more times: starting products twice, one line.
-    // The ant re-service card (owner 2026-12-24) names it 2 more times: its inside line and its mix row.
-    expect((text.match(/"Atticus Antapex WSG"/g) || []).length).toBe(31);
+    // The ant re-service card (owner 2026-12-24) names it 3 more times: its inside line and its two mix rows (house and carpenter ants).
+    expect((text.match(/"Atticus Antapex WSG"/g) || []).length).toBe(32);
   });
 });

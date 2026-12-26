@@ -26,7 +26,7 @@ describe('a pest re-service gets the card of the pest it was booked for', () => 
   test('ants get Antapex inside and Taurus SC outside, from a picker chip too', () => {
     const { card, products } = cardOf(reservice({ customer_request_pests: ['ants'] }));
     expect(card).toBe('reservice_ants');
-    expect(products).toEqual(['Atticus Antapex WSG', 'Taurus SC']);
+    expect(products).toEqual(['Atticus Antapex WSG', 'Atticus Antapex WSG', 'Taurus SC']);
     expect(cardOf(reservice({ customer_request_pests: '["ants"]' })).card).toBe('reservice_ants');
   });
 

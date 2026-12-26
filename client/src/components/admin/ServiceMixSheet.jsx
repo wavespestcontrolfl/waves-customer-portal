@@ -1,10 +1,11 @@
-import React, { useContext, useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
 import useVisitRate, { VisitRatesContext } from "./useVisitRate";
-import { visitRate } from "../../lib/visit-rates";
+import { visitRate, watchVisitRates } from "../../lib/visit-rates";
 import { UiSurface } from "../ui";
 import { visitProductRates } from "../../lib/visit-product-rates";
 import { Instructions, MUTED, RED, RateSlider, Row, Section, SoldRow, TankPicker, colorsFrom } from "./MixParts";
 import { fieldName } from "../../lib/field-names";
+import { taurusForSheet } from "../../lib/taurus-yearly-limit";
 import ProductName from "./ProductName";
 import { SeenList, conditionOf, sentences } from "./SeenProducts";
 
@@ -16,7 +17,7 @@ const OWN_SHEET = new Set(["lawn", "tree_shrub", "termite"]);
 
 function sortProducts(card) {
   const rows = card.products.map((product) => ({ product, rates: visitProductRates(card.protocol, product) }));
-  const inTank = ({ product, rates }) => !product.governed && !product.conditional && !conditionOf(card.protocol, product) && rates.length === 1 && rates[0].tank;
+  const inTank = ({ product, rates }) => !product.governed && !product.conditional && !conditionOf(card.protocol, product) && (rates.length === 1 || rates.every(({ kind }) => kind)) && rates[0]?.tank;
   return {
     mix: rows.filter(inTank),
     sold: rows.filter(({ product }) => product.governed),
@@ -40,22 +41,43 @@ const coversLine = (mix, gallons) => (mix.every(({ rates }) => rates[0].volume =
 // How a product is let down or put out, when it is not the plain gallon per 1,000 sq ft. One tank says it once.
 const instructionsOf = ({ volume, rules }, first) => sentences([...(first && volume && volume !== PER_1000 ? [volume.charAt(0).toUpperCase() + volume.slice(1)] : []), ...rules]);
 
-function Mix({ title, aside, mix, protocol }) {
-  const tanks = [...new Set(mix.flatMap(({ rates }) => rates[0].tanks))].filter((size) => mix.every(({ rates }) => rates[0].tanks.includes(size))).sort((a, b) => a - b);
-  // A product with its own amounts for each tank is a new strength in each: it opens at the tank last picked, and a new pick is kept.
-  const perTank = !!mix[0].rates[0].oneOf;
-  const kept = visitRate(useContext(VisitRatesContext), perTank && mix[0].product.id)?.tank;
-  const [gallons, setGallons] = useState(tanks.includes(kept) ? kept : tanks[0]);
+// The kinds of pest a product has its own rate for: carpenter ants take more Antapex than house ants.
+const kindsOf = ({ rates }) => (rates.length > 1 ? rates.map(({ kind }) => kind) : []);
+// The kind a mix opens on: the one last picked on this visit, else the one the customer named, else the first.
+function openingKind(kinds, kept, notes) {
+  const words = JSON.stringify(notes || "").toLowerCase();
+  return kinds.find((kind) => kind === kept?.kind) || kinds.find((kind) => words.includes(kind.toLowerCase().replace(/s$/, ""))) || kinds[0];
+}
+
+function Mix({ title, aside, mix, card }) {
+  const [{ product, rates }] = mix;
+  const tanks = [...new Set(mix.flatMap((row) => row.rates[0].tanks))].filter((size) => mix.every((row) => row.rates[0].tanks.includes(size))).sort((a, b) => a - b);
+  const kinds = kindsOf(mix[0]);
+  // A product with its own amounts for each tank, or each kind, is a new strength in each: it opens at the one last picked, and a new pick is kept.
+  const ownAmounts = Boolean(rates[0].oneOf || kinds.length);
+  const visitId = useContext(VisitRatesContext);
+  const kept = visitRate(visitId, ownAmounts && product.id);
+  const [gallons, setGallons] = useState(tanks.includes(kept?.tank) ? kept.tank : tanks[0]);
+  const [kind, setKind] = useState(() => openingKind(kinds, kept, card.notes));
   const [moved, setMoved] = useState(false);
+  // A rate picked in Diagnose, open over this sheet, is for one kind: this sheet turns to it, so both show the strength the finish records.
+  useEffect(() => watchVisitRates(() => setKind((now) => visitRate(visitId, product.id)?.kind || now)), [visitId, product.id]);
+  const pick = (set) => (value) => { set(value); setMoved(true); };
+  const { skip, lowOnly } = taurusForSheet(card, product);
+  if (skip) return <Section title={title} aside={aside}><Row><ProductName product={product} /><div role="alert" style={RED}>{skip}</div></Row></Section>;
   return (
-    <Section title={title} aside={aside} above={tanks.length > 1 && <TankPicker tanks={tanks} gallons={gallons} onPick={(size) => { setGallons(size); setMoved(true); }} label={perTank ? `${title} tank size` : undefined} />}>
-      <Tank key={perTank ? gallons : "mix"} mix={mix} protocol={protocol} gallons={gallons} chosen={perTank && moved} />
+    <Section title={title} aside={aside} above={<>
+      {tanks.length > 1 && <TankPicker tanks={tanks} gallons={gallons} onPick={pick(setGallons)} label={ownAmounts ? `${title} tank size` : undefined} />}
+      {kinds.length > 1 && <TankPicker tanks={kinds} gallons={kind} onPick={pick(setKind)} label="Which kind" unit="" />}
+    </>}>
+      <Tank key={ownAmounts ? `${gallons}|${kind}` : "mix"} mix={mix} protocol={card.protocol} gallons={gallons} kind={kind} lowOnly={lowOnly} chosen={ownAmounts && moved} />
     </Section>
   );
 }
 
-function Tank({ mix, protocol, gallons, chosen }) {
-  const rows = mix.map(({ product }) => ({ product, rate: visitProductRates(protocol, product, gallons)[0] }));
+// `lowOnly`: why this home has no High this year; its rows come from the server without one.
+function Tank({ mix, protocol, gallons, kind, lowOnly, chosen }) {
+  const rows = mix.map(({ product }) => ({ product, rate: visitProductRates(protocol, product, gallons).find((rate) => rate.kind === kind) }));
   const slides = rows.filter(({ rate }) => rate.steps);
   // A product with a house rate sets where the slider starts; a plain range starts low.
   const [step, setStep] = useVisitRate({
@@ -70,6 +92,7 @@ function Tank({ mix, protocol, gallons, chosen }) {
         <div style={MUTED}>{rows[0].rate.use || coversLine(mix, gallons)}</div>
         {slides.length > 0 && <RateSlider steps={slides[0].rate.steps} step={step} onStep={setStep} name={slides.map(({ product }) => product.name).join(" and ")} />}
         {caution && <div role="alert" style={RED}>{caution}</div>}
+        {lowOnly && <div role="status">{lowOnly}</div>}
       </Row>
       {rows.map(({ product, rate }, i) => (
         <Row key={product.rowId || product.id}>
@@ -83,6 +106,9 @@ function Tank({ mix, protocol, gallons, chosen }) {
   );
 }
 
+// A section's heading: its product when it is one of several for the job, the side of the home it is for, else its number.
+const titleOf = ({ product, rates: [{ side }] }, either, number) => (either ? fieldName(product.name) : side || (number ? `Mix ${number}` : "Mix"));
+
 export default function ServiceMixSheet({ card, colors, children }) {
   const { mix, sold, others } = sortProducts({ ...card, products: card.products || [] });
   if (OWN_SHEET.has(card.serviceLine) || !mix.length) return children;
@@ -90,10 +116,12 @@ export default function ServiceMixSheet({ card, colors, children }) {
   const forPest = card.protocol?.procedure?.forPest;
   // Products that do the same job: the technician uses one, so each section carries its product's name.
   const either = mixes.length > 1 && mixes.every(([{ rates }]) => rates[0].oneOf && rates[0].oneOf === mixes[0][0].rates[0].oneOf);
+  const sides = forPest && mix.some(({ rates }) => rates[0].side);
   return (
     <UiSurface density="touch" style={{ ...colorsFrom(colors), fontSize: 16, color: "var(--mix-text)", marginTop: 14 }}>
       {either && <div style={{ marginBottom: 12 }}>{forPest && `They mentioned ${forPest}. `}Use one of these. Never mix them.</div>}
-      {mixes.map((rows, i) => <Mix key={rows[0].product.rowId || rows[0].product.id} title={either ? fieldName(rows[0].product.name) : mixes.length > 1 ? `Mix ${i + 1}` : "Mix"} aside={!either && i === 0 && forPest ? `They mentioned ${forPest}` : undefined} mix={rows} protocol={card.protocol} />)}
+      {sides && <div style={{ marginBottom: 12 }}>They mentioned {forPest}. Treat the side with activity, or both.</div>}
+      {mixes.map((rows, i) => <Mix key={rows[0].product.rowId || rows[0].product.id} title={titleOf(rows[0], either, mixes.length > 1 && i + 1)} mix={rows} card={card} />)}
       {sold.length > 0 && <Section title="Added services">{sold.map(({ product }) => <SoldRow key={product.rowId || product.id} product={product} />)}</Section>}
       {others.length > 0 && <Section title="Only if needed"><SeenList rows={others} protocol={card.protocol} gallons={1} /></Section>}
     </UiSurface>
