@@ -91,7 +91,7 @@ import {
 } from "../../lib/areaAddOns";
 import { formatCalendarDate, moveEstimateForm } from "../../lib/moveEstimateForm";
 import { MISTING_FORM_DEFAULTS, NO_MISTING, defaultMistingLabel, mistingOption, readMistingAvailability } from "../../lib/mosquitoMisting";
-import { hydratedLawnTreatment, lawnTreatmentBlock } from "../../lib/oneTimeLawnTreatment";
+import { hydratedLawnTreatment, lawnTreatmentBlock, linkedLawnTreatment } from "../../lib/oneTimeLawnTreatment";
 import LawnTreatmentPicker from "../../components/estimates/LawnTreatmentPicker";
 import MistingLayoutDesigner from "../../components/admin/MistingLayoutDesigner";
 import RoofReadPanel, { roofSpotFrom, roofAddressDoubtful } from "../../components/admin/RoofReadPanel";
@@ -2789,7 +2789,7 @@ function EstimateToolViewV2({
     mosquitoDunkCount: "0",
     _legacyRecurringMosquitoStationCount: 0,
     _legacyRecurringMosquitoDunkCount: 0,
-    otLawnType: "",
+    otLawnType: linkedLawnTreatment({}, serviceInterest),
     exclStandardWireMesh: "0",
     exclAdvancedWireMesh: "0",
     exclStandardBirdBox: "0",
@@ -3985,7 +3985,7 @@ function EstimateToolViewV2({
     if (dropSearchLead) setLinkedLead(null);
     setForm((f) => ({
       ...f,
-      ...(dropSearchLead && f.leadId === linkedLead.id ? { leadId: "", leadServiceInterest: "" } : {}),
+      ...(dropSearchLead && f.leadId === linkedLead.id ? { leadId: "", leadServiceInterest: "", otLawnType: linkedLawnTreatment(f, "") } : {}),
       customerId: c.id || "",
       propertyId: "",
       // A different link is a different home: the roof style and eave feet were confirmed for the old one, address or not.
@@ -4046,7 +4046,7 @@ function EstimateToolViewV2({
       // removed (typedContact / pickedContactRef).
       customerPhone: lead.phone || (hadSelection ? "" : typedContact(f, "customerPhone", previousPick)),
       customerEmail: lead.email || (hadSelection ? "" : typedContact(f, "customerEmail", previousPick)),
-      leadServiceInterest: lead.service_interest || "",
+      leadServiceInterest: lead.service_interest || "", otLawnType: linkedLawnTreatment(f, lead.service_interest),
       // A lead is not a recurring customer; the loyalty flag may have been set
       // for whoever was linked before.
       isRecurringCustomer: "NO",

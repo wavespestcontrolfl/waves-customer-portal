@@ -13,11 +13,19 @@ export function customerLawnPick(serviceInterest) {
   return ONE_TIME_LAWN_TREATMENTS.find((option) => option.asked.test(text)) || null;
 }
 
+// The treatment once a lead is linked, changed or dropped: its customer's pick. A treatment staff picked stays;
+// one that only came from the last lead goes with that lead.
+export function linkedLawnTreatment({ otLawnType, leadServiceInterest }, serviceInterest) {
+  const fromLastLead = customerLawnPick(leadServiceInterest)?.value === otLawnType;
+  if (otLawnType && !fromLastLead) return otLawnType;
+  return customerLawnPick(serviceInterest)?.value || '';
+}
+
 // A saved quote that never had a one-time lawn visit still holds the old Fertilizer default: that was
-// nobody's pick, so ticking the service on it asks. One that sold the visit keeps what it was priced on.
+// nobody's pick, so ticking the service on it asks, unless the customer picked. One that sold the visit keeps what it was priced on.
 export function hydratedLawnTreatment(inputs) {
   if (!inputs) return {};
-  return { otLawnType: inputs.svcOnetimeLawn ? inputs.otLawnType || 'FERT' : '' };
+  return { otLawnType: inputs.svcOnetimeLawn ? inputs.otLawnType || 'FERT' : linkedLawnTreatment({}, inputs.leadServiceInterest) };
 }
 
 export const PICK_LAWN_TREATMENT = 'Pick a treatment to get the price.';

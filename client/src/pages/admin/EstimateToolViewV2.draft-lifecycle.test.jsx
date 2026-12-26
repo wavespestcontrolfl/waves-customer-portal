@@ -314,6 +314,12 @@ describe('automated draft service prefill (null inputs)', () => {
     expect(JSON.stringify(sent)).toContain('"onetimeLawnType":"FUNGICIDE"');
   });
 
+  it('starting an estimate from a lead selects the treatment that customer picked', async () => {
+    renderEditor({ initialLeadId: 'synthetic-lead', initialCustomerName: 'Dana Sample', initialServiceInterest: 'One-Time Lawn Insect Control' });
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'One-Time Lawn Care Service', exact: true }));
+    expect(screen.getByRole('button', { name: 'Insects' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('a quote that sold a one-time lawn visit keeps the treatment it was priced on', async () => {
     currentSource = { ...structuredClone(source) };
     currentSource.inputs = { ...currentSource.inputs, svcOnetimeLawn: true, otLawnType: undefined };

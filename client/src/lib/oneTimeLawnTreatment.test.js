@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { customerLawnPick, hydratedLawnTreatment, lawnTreatmentBlock } from './oneTimeLawnTreatment';
+import { customerLawnPick, hydratedLawnTreatment, lawnTreatmentBlock, linkedLawnTreatment } from './oneTimeLawnTreatment';
 import { openQuestion, serviceAt, serviceByKey } from './estimateServiceCatalog';
 
 describe('one-time lawn treatment', () => {
@@ -29,9 +29,19 @@ describe('one-time lawn treatment', () => {
     expect(openQuestion(serviceAt(service, true), form, new Set())).toBeNull();
   });
 
+  it('a linked lead brings its pick, and never replaces one staff made', () => {
+    const insects = 'One-Time Lawn Insect Control';
+    expect(linkedLawnTreatment({}, insects)).toBe('PEST');
+    expect(linkedLawnTreatment({ otLawnType: 'WEED', leadServiceInterest: '' }, insects)).toBe('WEED');
+    // Another lead, or none: the last lead's pick does not carry over.
+    expect(linkedLawnTreatment({ otLawnType: 'PEST', leadServiceInterest: insects }, 'One-Time Lawn Fungus Control')).toBe('FUNGICIDE');
+    expect(linkedLawnTreatment({ otLawnType: 'PEST', leadServiceInterest: insects }, '')).toBe('');
+  });
+
   it('reads the old Fertilizer default as unpicked unless the visit was sold', () => {
     expect(hydratedLawnTreatment(null)).toEqual({});
     expect(hydratedLawnTreatment({ otLawnType: 'FERT' })).toEqual({ otLawnType: '' });
+    expect(hydratedLawnTreatment({ otLawnType: 'FERT', leadServiceInterest: 'One-Time Lawn Weed Control' })).toEqual({ otLawnType: 'WEED' });
     expect(hydratedLawnTreatment({ svcOnetimeLawn: true })).toEqual({ otLawnType: 'FERT' });
     expect(hydratedLawnTreatment({ svcOnetimeLawn: true, otLawnType: 'PEST' })).toEqual({ otLawnType: 'PEST' });
   });
