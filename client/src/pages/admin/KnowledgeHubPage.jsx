@@ -100,6 +100,7 @@ function KnowledgeHeader({ tabs, tab, onTab, office, view, onView, factState, fa
     <AdminCommandHeader
       variant="workspace"
       title="Knowledge"
+      swipe
       icon={Library}
       actions={own ? [own.lead, ask] : [ask]}
       sections={tabs.length > 1 ? tabs : []}

@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ChevronDown, ChevronRight } from "lucide-react";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import { matchesAllCatalogTokens, tokenizeCatalogText } from "../../lib/catalog-search";
 import { adminFetch } from "../../utils/admin-fetch";
 import RateReviewSendPanel from "../../components/admin/RateReviewSendPanel";
@@ -502,10 +503,10 @@ function ExceptionsCard({ rows, total, disabled, busyRow, onInclude, onSkip }) {
   );
 }
 
-function SettingsCard({ open, onToggle, draft, onDraft, saving, disabled = false, feedback, onSave, costBlockRef }) {
+function SettingsCard({ open, onToggle, draft, unsaved, onDraft, saving, disabled = false, feedback, onSave, costBlockRef }) {
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <Card className="p-0 overflow-hidden">
+    <Card {...swipeHold(unsaved || saving)} className="p-0 overflow-hidden">
       <button
         type="button"
         className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left u-focus-ring min-h-[44px]"
@@ -941,7 +942,7 @@ export default function RateReviewPage({ embedded = false } = {}) {
   const retryBatch = () => { if (selectedKey) loadBatch(selectedKey); };
 
   return (
-    <UiSurface density="comfortable" className="min-h-full max-w-[1300px] mx-auto space-y-4">
+    <UiSurface data-swipe-free {...swipeHold(sending)} density="comfortable" className="min-h-full max-w-[1300px] mx-auto space-y-4">
       {!embedded && <h1 className="text-22 font-medium text-zinc-900">Rate review</h1>}
 
       <BatchStage loadError={loadError} batches={batches} onRetry={loadBatches} />
@@ -983,7 +984,7 @@ export default function RateReviewPage({ embedded = false } = {}) {
         <SettingsCard
           open={settingsOpen}
           onToggle={() => setSettingsOpen((v) => !v)}
-          draft={settingsDraft}
+          draft={settingsDraft} unsaved={JSON.stringify(settingsDraft) !== JSON.stringify(settingsDraftFrom(config))}
           onDraft={(key, value) => setSettingsDraft((prev) => ({ ...prev, [key]: value }))}
           saving={savingSettings}
           disabled={sending}

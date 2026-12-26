@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { Suspense, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import { Library, Plus } from "lucide-react";
@@ -805,12 +806,14 @@ export default function ServiceLibraryPage() {
 
   return (
     <UiSurface
+      {...swipeHold(saving || list?.openId)}
       density="comfortable"
       className="mx-auto min-w-0 max-w-[1300px] text-ui-body text-zinc-900"
     >
       <AdminCommandHeader
         variant="workspace"
         title="Services"
+        swipe
         icon={Library}
         sections={office ? OFFICE_TABS : TABS}
         activeKey={isMixing ? "mixing" : tab}

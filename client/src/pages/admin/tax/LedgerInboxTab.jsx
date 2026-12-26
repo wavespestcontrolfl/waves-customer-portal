@@ -238,7 +238,7 @@ function RulesTable({ rules, busy, onToggle }) {
             <TD data-label="Priority">{r.priority}</TD>
             <TD data-label="Hits">{r.hits ?? 0}</TD>
             <TD data-label="On">
-              <Checkbox
+              <Checkbox data-swipe-free
                 role="switch"
                 aria-label={`Enable rule ${r.pattern}`}
                 checked={!!r.enabled}
