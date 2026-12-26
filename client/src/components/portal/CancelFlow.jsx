@@ -28,37 +28,18 @@ import MovingEntry from './MovingEntry';
 // the H0 single-step form ("legacy") so cancelling keeps working dark.
 // =========================================================================
 
-// Customer wording for the server reason codes (reason-codes.js). The first
-// ten are the chips shown by default; the rest sit behind "More reasons".
+// Customer wording for the server reason codes (reason-codes.js). The server
+// knows more codes, for the office. These are the ones a customer picks from.
 const REASONS = [
   { code: 'price', label: 'Price' },
-  { code: 'results_pest', label: 'Results (pest)' },
-  { code: 'results_lawn', label: 'Results (lawn)' },
-  { code: 'service_experience', label: 'Bad experience' },
-  { code: 'away', label: 'Away part of the year' },
-  { code: 'scheduling_access_communication', label: 'Scheduling or communication' },
+  { code: 'results_pest', label: 'Pest results', family: 'pest_control' },
+  { code: 'results_lawn', label: 'Lawn results', family: 'lawn_care' },
+  { code: 'service_experience', label: 'Service' },
+  { code: 'billing_issue', label: 'Billing' },
   { code: 'moving_or_property_change', label: 'Moving' },
-  { code: 'no_longer_needed', label: 'No longer needed' },
-  { code: 'service_mix', label: 'Only want some services' },
+  { code: 'away', label: 'Away' },
+  { code: 'no_longer_needed', label: 'Not needed' },
   { code: 'other', label: 'Other' },
-  { code: 'diy', label: 'Doing it myself' },
-  { code: 'competitor', label: 'Going with another company' },
-  { code: 'hoa_or_landlord', label: 'HOA or landlord' },
-  { code: 'financial_hardship', label: 'Financial hardship' },
-  { code: 'health_or_chemicals', label: 'Health or chemical concern' },
-  { code: 'unexpected_recurring', label: 'Did not expect recurring charges' },
-  { code: 'billing_issue', label: 'Billing problem' },
-  { code: 'damage_or_adverse_effect', label: 'Damage or adverse effect' },
-  { code: 'personal_circumstances', label: 'Personal circumstances' },
-];
-const PRIMARY_REASON_COUNT = 10;
-// Scheduler-canonical values (Codex r1 P1): the accept endpoint 409s
-// `preferences_invalid` on anything outside these exact values.
-const DAY_OPTIONS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
-  .map((value) => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) }));
-const TIME_OPTIONS = [
-  { value: 'morning', label: 'Morning' },
-  { value: 'afternoon', label: 'Afternoon' },
 ];
 const HOLD_MAX_DAYS_DEFAULT = 180;
 
@@ -78,9 +59,7 @@ export function acceptLabel(action, familyLabel) {
     case 'away_mode': return 'Switch to exterior-only while I\'m away';
     case 'hold': return `Hold ${family} until I'm back`;
     case 'away_pairing': return 'Away Mode on pest, hold on lawn';
-    case 'set_preferences': return 'Update my service days';
     case 'transfer_request': return 'Transfer WaveGuard to my new home';
-    case 'configure_services': return 'Keep the services I still want';
     case 'cadence_or_pause': return 'Ask the office about a pause or schedule change';
     default: return null;
   }
@@ -110,17 +89,13 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
   // account (the default); families only go to the server when partial.
   const [excluded, setExcluded] = useState([]);
   const [reason, setReason] = useState('');
-  const [moreReasons, setMoreReasons] = useState(false);
   const [details, setDetails] = useState('');
   const [newAddress, setNewAddress] = useState('');
-  const [adverseEvent, setAdverseEvent] = useState(false);
   const [safetyComplaint, setSafetyComplaint] = useState(false);
   const [preview, setPreview] = useState(null);
   const [cardExpanded, setCardExpanded] = useState(false);
   const [declinedViaCard, setDeclinedViaCard] = useState(false);
   const [resumeDate, setResumeDate] = useState('');
-  const [preferredDay, setPreferredDay] = useState('');
-  const [preferredTime, setPreferredTime] = useState('');
   const [receipt, setReceipt] = useState(null);
   const [outcome, setOutcome] = useState(null);
   // H0 fallback state (gate off).
@@ -129,7 +104,10 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
   const impactSeqRef = useRef(0);
 
   useEffect(() => {
-    if (['review', 'reason', 'card', 'confirm', 'receipt', 'done'].includes(stage)) headingRef.current?.focus?.();
+    if (['review', 'reason', 'card', 'confirm', 'receipt', 'done'].includes(stage)) {
+      headingRef.current?.focus?.({ preventScroll: true });
+      headingRef.current?.scrollIntoView?.({ block: 'start' });
+    }
   }, [stage]);
   // The Plan tab shows a plain "Cancel plan" link until the steps are open.
   useEffect(() => { onOpenChange?.(stage !== 'entry'); }, [stage, onOpenChange]);
@@ -148,7 +126,6 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
     ...(selectedFamilies ? { families: selectedFamilies } : {}),
     ...(withReason && reason ? { reason } : {}),
     ...(withReason && reason === 'moving_or_property_change' && newAddress.trim() ? { new_address: newAddress.trim() } : {}),
-    ...(withReason && reason === 'health_or_chemicals' && adverseEvent ? { adverse_event: true } : {}),
     ...(withReason && reason === 'service_experience' && safetyComplaint ? { safety_complaint: true } : {}),
   });
 
@@ -178,6 +155,8 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
     // Unchecking everything is "whole account" again, not "nothing".
     const normalized = next.length >= families.length ? [] : next;
     setExcluded(normalized);
+    // A results reason only fits a service that is still being cancelled.
+    if (normalized.includes(REASONS.find((r) => r.code === reason)?.family)) setReason('');
     try { await loadImpact(normalized); } catch { /* keep the last facts on screen */ }
   };
 
@@ -209,19 +188,9 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
       showCustomerAlert('Enter the address you are moving to so we can transfer your plan.');
       return;
     }
-    if (action?.type === 'set_preferences' && !preferredDay && !preferredTime) {
-      showCustomerAlert('Pick the day or time window that works better.');
-      return;
-    }
     let params;
     if (needsDate) params = { resumeDate };
     else if (action?.type === 'transfer_request') params = { newAddress: newAddress.trim() };
-    else if (action?.type === 'set_preferences') {
-      params = {
-        ...(preferredDay ? { preferredDay } : {}),
-        ...(preferredTime ? { preferredTime } : {}),
-      };
-    }
     setBusy(true);
     try {
       const res = await api.cancelResolutionAccept({
@@ -306,15 +275,14 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
     ...(selectedFamilies ? { families: selectedFamilies } : {}),
     ...(preview?.card?.templateId ? { resolutionTemplateId: preview.card.templateId, resolutionOutcome: declinedViaCard ? 'declined' : 'shown' } : {}),
     ...(reason === 'moving_or_property_change' && newAddress.trim() ? { newAddress: newAddress.trim() } : {}),
-    ...(reason === 'health_or_chemicals' && adverseEvent ? { adverseEvent: true } : {}),
     ...(reason === 'service_experience' && safetyComplaint ? { safetyComplaint: true } : {}),
   });
 
   const reset = () => {
     impactSeqRef.current += 1; setStage('entry');
-    setExcluded([]); setReason(''); setMoreReasons(false); setDetails(''); setNewAddress('');
-    setAdverseEvent(false); setSafetyComplaint(false); setPreview(null); setCardExpanded(false);
-    setDeclinedViaCard(false); setResumeDate(''); setPreferredDay(''); setPreferredTime(''); setReceipt(null);
+    setExcluded([]); setReason(''); setDetails(''); setNewAddress('');
+    setSafetyComplaint(false); setPreview(null); setCardExpanded(false);
+    setDeclinedViaCard(false); setResumeDate(''); setReceipt(null);
   };
 
   // ---- shared bits -------------------------------------------------------
@@ -325,7 +293,7 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
   const pairPrimary = { ...primaryButton, ...pairBox, opacity: busy ? 0.65 : 1, cursor: busy ? 'wait' : 'pointer' };
   const pairSecondary = { ...secondaryButton, ...pairBox };
   const pairCancel = { ...pairPrimary, background: B.grayMid };
-  const heading = { margin: 0, fontSize: 15, color: B.glassNavy, fontWeight: 700, outline: 'none' };
+  const heading = { margin: 0, fontSize: 15, color: B.glassNavy, fontWeight: 700, outline: 'none', scrollMarginTop: 'calc(env(safe-area-inset-top, 0px) + 120px)' };
   const body = { fontSize: 14, color: muted, marginTop: 4, lineHeight: 1.45 };
   const backLink = { ...smallLinkButton, fontSize: 14, padding: '6px 0', marginLeft: 0 };
   // Same treatment as the portal's PillSelector: gold ring + navy text when
@@ -384,9 +352,9 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
     return (
       <dl style={{ margin: dense ? '10px 0 0' : '14px 0 0', display: 'grid', gap: dense ? 6 : 8, background: subtle, borderRadius: 8, padding: dense ? '10px 12px' : '12px 14px' }}>
         {rows.map(([label, value, link]) => (
-          <div key={label} style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : '160px 1fr', gap: compact ? 2 : 10, fontSize: 14, lineHeight: 1.4 }}>
+          <div key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 14, lineHeight: 1.4 }}>
             <dt style={{ margin: 0, color: muted, fontWeight: 700 }}>{label}</dt>
-            <dd style={{ margin: 0, color: B.grayDark }}>
+            <dd style={{ margin: 0, color: B.grayDark, textAlign: 'right', maxWidth: '62%' }}>
               {value}
               {link && <> · <SpaAnchor href={link.href} className="waves-focus-ring" style={{ color: B.glassNavy, fontWeight: 700 }}>{link.label}</SpaAnchor></>}
             </dd>
@@ -497,20 +465,19 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
   }
 
   if (stage === 'reason') {
-    const visible = moreReasons ? REASONS : REASONS.slice(0, PRIMARY_REASON_COUNT);
+    const cancelling = selectedFamilies || families.map((f) => f.key);
+    const choices = REASONS.filter((r) => !r.family || !cancelling.length || cancelling.includes(r.family));
+    const columns = compact ? 2 : 3;
     return (
       <div style={{ marginTop: 14 }}>
         {backButton('review')}
-        <h3 ref={headingRef} tabIndex={-1} style={heading}>What's driving this change?</h3>
-        <div style={body}>Optional. It helps us do better, and it may turn up an option that fits.</div>
-        <div role="group" aria-label="Reason" style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 12 }}>
-          {visible.map((r) => (
-            <button key={r.code} type="button" {...chipGlass(reason === r.code)} onClick={() => setReason(reason === r.code ? '' : r.code)} className="pill-chip waves-focus-ring" aria-pressed={reason === r.code} style={chip(reason === r.code)}>{r.label}</button>
+        <h3 ref={headingRef} tabIndex={-1} style={heading}>Why are you cancelling?</h3>
+        <div style={body}>Optional.</div>
+        <div role="group" aria-label="Reason" style={{ display: 'grid', gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`, gap: 8, marginTop: 12 }}>
+          {choices.map((r) => (
+            <button key={r.code} type="button" {...chipGlass(reason === r.code)} onClick={() => setReason(reason === r.code ? '' : r.code)} className="pill-chip waves-focus-ring" aria-pressed={reason === r.code} style={{ ...chip(reason === r.code), ...(compact && r.code === 'other' && choices.length % 2 ? { gridColumn: '1 / -1' } : {}) }}>{r.label}</button>
           ))}
         </div>
-        {!moreReasons && (
-          <button type="button" onClick={() => setMoreReasons(true)} className="waves-focus-ring" aria-expanded={false} style={{ ...backLink, marginTop: 6 }}>More reasons</button>
-        )}
         {reason === 'moving_or_property_change' && (
           <>
             <input type="text" value={newAddress} onChange={(e) => setNewAddress(e.target.value)} placeholder="New address (optional)" aria-label="New address" autoComplete="street-address" className="waves-focus-ring" style={field} />
@@ -518,19 +485,13 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
             <MovingEntry enabled={movingEntryEnabled} variant="link" styles={{ smallLinkButton }} />
           </>
         )}
-        {reason === 'health_or_chemicals' && (
-          <label style={checkRow}>
-            <input type="checkbox" checked={adverseEvent} onChange={(e) => setAdverseEvent(e.target.checked)} className="waves-focus-ring" style={{ width: 18, height: 18, marginTop: 1 }} />
-            <span>This was a health or pet reaction to a treatment</span>
-          </label>
-        )}
         {reason === 'service_experience' && (
           <label style={checkRow}>
             <input type="checkbox" checked={safetyComplaint} onChange={(e) => setSafetyComplaint(e.target.checked)} className="waves-focus-ring" style={{ width: 18, height: 18, marginTop: 1 }} />
-            <span>This involved conduct, entry or safety</span>
+            <span>This was about safety, health or damage</span>
           </label>
         )}
-        <textarea value={details} onChange={(e) => setDetails(e.target.value)} placeholder="Anything else you'd like us to know? (optional)" aria-label="Cancellation details" rows={2} className="waves-focus-ring" style={{ ...field, minHeight: NOTES_BOX_HEIGHT, resize: 'vertical' }} />
+        <textarea value={details} onChange={(e) => setDetails(e.target.value)} placeholder="Anything else you'd like us to know?" aria-label="Cancellation details" rows={2} className="waves-focus-ring" style={{ ...field, minHeight: NOTES_BOX_HEIGHT, resize: 'vertical' }} />
         <div style={pairRow}>
           <button data-glass-accent="" type="button" onClick={reset} className="waves-focus-ring" style={pairSecondary}>Keep my plan</button>
           <button type="button" disabled={busy} onClick={continueFromReason} className="waves-focus-ring" style={pairPrimary}>{busy ? 'Checking…' : 'Continue'}</button>
@@ -574,24 +535,6 @@ export default function CancelFlow({ tierName, styles, compact, onOpenChange, on
                 New address
                 <input type="text" value={newAddress} onChange={(e) => setNewAddress(e.target.value)} autoComplete="street-address" className="waves-focus-ring" style={{ ...field, marginTop: 6 }} />
               </label>
-            )}
-            {action.type === 'set_preferences' && (
-              <div style={{ display: 'flex', gap: 8, flexDirection: compact ? 'column' : 'row' }}>
-                <label style={{ display: 'block', marginTop: 10, fontSize: 14, color: B.grayDark, flex: '1 1 0' }}>
-                  Preferred day
-                  <select value={preferredDay} onChange={(e) => setPreferredDay(e.target.value)} className="waves-focus-ring" style={{ ...field, marginTop: 6 }}>
-                    <option value="">No preference</option>
-                    {DAY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </label>
-                <label style={{ display: 'block', marginTop: 10, fontSize: 14, color: B.grayDark, flex: '1 1 0' }}>
-                  Preferred time
-                  <select value={preferredTime} onChange={(e) => setPreferredTime(e.target.value)} className="waves-focus-ring" style={{ ...field, marginTop: 6 }}>
-                    <option value="">No preference</option>
-                    {TIME_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </label>
-              </div>
             )}
             <div style={pairRow}>
               {label

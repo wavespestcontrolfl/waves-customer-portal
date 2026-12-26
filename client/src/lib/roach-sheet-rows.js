@@ -4,6 +4,7 @@
 // non-repellent and the growth regulator share one tank. What the card leaves to the technician is there, off until it is tapped.
 import { applyPropertySizedPestRows, houseMixKey } from './fast-complete-dosage';
 import { blankRows } from './pest-sheet-rows';
+import { atMixedRate } from './spray-gallons';
 
 const ANTAPEX = /\bantapex\b/i;
 const ROACH_GEL = /roach gel\b/i;
@@ -38,12 +39,13 @@ function granuleRow(row) {
 // Crosscheck goes around the home as on a pest visit: the house strength, and the gallons for the home's feet.
 const outsideRow = (row) => (houseMixKey(row.name) === 'crosscheck' ? { ...row, rateInput: null, mixRate: undefined, homeSized: true } : granuleRow(row));
 
-/** The sheet's rows. `rows`: the card's products. `home`: what sizes the outside spray. A re-service (`blankStart`) opens with nothing picked. */
-export function roachRows({ rows, card, products, makeRow, home, blankStart }) {
-  const inside = () => optionalRow(products, ANTAPEX, makeRow, antapexRow);
+/** The sheet's rows. `rows`: the card's products. `home`: what sizes the outside spray. A re-service (`blankStart`) opens with nothing picked.
+ * `visitId`: each spray opens at the level its slider was left on (visit-rates.js). */
+export function roachRows({ rows, card, products, makeRow, home, blankStart, visitId = null }) {
+  const inside = () => atMixedRate(optionalRow(products, ANTAPEX, makeRow, antapexRow), visitId);
   const gel = () => optionalRow(products, ROACH_GEL, makeRow, (row) => ({ ...inUnit(row, 'g'), methodInput: 'bait_placement', rateNote: '0.5 g per spot' }));
-  if (reasonOf(card) === 'american_roach_exterior') return [...applyPropertySizedPestRows(rows.map(outsideRow), home), ...inside()];
+  if (reasonOf(card) === 'american_roach_exterior') return [...applyPropertySizedPestRows(atMixedRate(rows.map(outsideRow), visitId), home), ...inside()];
   if (reasonOf(card) === 'cockroach_followup') return [...inside(), ...gel()];
-  const tank = (blankStart ? blankRows(rows) : rows).map((row) => ({ ...tankRow(row), sharedTank: true }));
+  const tank = atMixedRate((blankStart ? blankRows(rows) : rows).map((row) => ({ ...tankRow(row), sharedTank: true })), visitId);
   return blankStart ? tank : [...tank, ...gel()];
 }

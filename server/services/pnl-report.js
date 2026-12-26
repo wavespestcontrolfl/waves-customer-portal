@@ -969,7 +969,7 @@ async function salesTaxCollectedForWindow(db, startDate, endDate) {
  * the response note says so, and the CPA applies the worksheet if elected.
  */
 function buildQuarterlyEstimate({
-  qNum, ytdRevenue = 0, ytdExpenses = 0, priorPayments = 0, monthsElapsed: monthsIn,
+  qNum, ytdRevenue = 0, ytdExpenses = 0, ytdDepreciation = 0, yearDepreciation = 0, priorPayments = 0, monthsElapsed: monthsIn,
 } = {}) {
   const q = Math.min(4, Math.max(1, parseInt(qNum, 10) || 1));
   // Months of the year actually ELAPSED in the data window — for a finished
@@ -979,9 +979,11 @@ function buildQuarterlyEstimate({
   // the annualized figure. Floored at 1 so a Jan-2nd view can't explode.
   const monthsElapsed = round2(Math.min(12, Math.max(1, Number(monthsIn) || q * 3)));
   const revenue = round2(Number(ytdRevenue) || 0);
-  const expenses = round2(Number(ytdExpenses) || 0);
+  const expenses = round2((Number(ytdExpenses) || 0) + ytdDepreciation);
   const estimatedNetIncome = round2(Math.max(0, revenue - expenses));
-  const annualizedNet = round2((estimatedNetIncome / monthsElapsed) * 12);
+  // Depreciation is a figure for the whole year (a §179 purchase is all of it at once), so it comes off after the months
+  // are annualized: multiplied by 12/months, one purchase in January would wipe out the year's tax.
+  const annualizedNet = round2(Math.max(0, ((revenue - (Number(ytdExpenses) || 0)) / monthsElapsed) * 12 - yearDepreciation));
 
   const seBase = annualizedNet * 0.9235;
   const seTax = round2(seBase * 0.153);
@@ -1007,12 +1009,64 @@ function buildQuarterlyEstimate({
   };
 }
 
+// Synced Stripe fees for the window (ET days). All balance-transaction
+// types: charge fees positive, refund fee-reversals negative — the sum
+// is the net merchant cost. Same source the Banking cash-flow uses.
+async function stripeFeesForWindow(db, startDate, endDate) {
+  const row = await db('stripe_payout_transactions')
+    .whereRaw(
+      "DATE(created_at_stripe AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date",
+      [startDate, endDate],
+    )
+    .select(db.raw("COALESCE(SUM(fee)::text, '0') as total"))
+    .first()
+    .catch(missingTableOnly({ total: '0' }));
+  return parseFloat(row?.total || 0);
+}
+
+// Active assets, PLUS disposed ones — disposal caps the proration window
+// (see prorateDepreciation) instead of deleting the asset's history.
+// Rows merely deactivated (active=false, never disposed — archived /
+// non-business) stay excluded, matching every other tax surface.
+// Includes immediate-expensing assets (§179 / bonus — annual NULL):
+// their whole deduction recognizes in the placed-in-service year. ALSO
+// includes MACRS assets (annual NULL) — their year-varying schedule is
+// computed in prorateAssetDepreciation; without this they showed $0.
+function depreciableAssetRows(db) {
+  return db('equipment_register')
+    .where(function hasDeduction() {
+      this.whereNotNull('annual_depreciation')
+        .orWhere('section_179_elected', true)
+        .orWhereIn('depreciation_method', ['section_179', 'bonus_100', 'MACRS']);
+    })
+    .where(function activeOrDisposed() {
+      this.where('active', true)
+        .orWhere('disposed', true)
+        .orWhereNotNull('disposal_date');
+    })
+    .select(
+      'name',
+      'annual_depreciation', 'placed_in_service_date', 'purchase_date', 'disposal_date',
+      'depreciation_method', 'section_179_elected', 'section_179_amount', 'purchase_cost',
+      // Needed to split VEHICLE depreciation out under a standard-mileage
+      // election — the rate already embeds a depreciation component, so
+      // deducting a vehicle's MACRS/§179 beside it double-counts.
+      'asset_category',
+      // MACRS computation inputs: recovery class + listed-property business
+      // use (vehicles) + confirmation flag + averaging convention. Schema
+      // defaults: 100 / false / half_year.
+      'irs_class', 'business_use_pct', 'business_use_confirmed',
+      'luxury_auto_exempt', 'depreciation_convention',
+    )
+    .catch(missingTableOnly([]));
+}
+
 /**
  * Shared 1040-ES quarterly-estimate assembly — ONE implementation for the
  * Tax page route and the Intelligence Bar tax tool, so they can never
  * recommend different payments. YTD revenue = paidRevenueForWindow minus
  * net sales tax (same basis as the P&L); expenses = deductible amounts
- * (clamped); prior filed/paid 1040-ES rows credit the cumulative. `today`
+ * (clamped), Stripe's synced fees and depreciation, as on the P&L; prior filed/paid 1040-ES rows credit the cumulative. `today`
  * (ET 'YYYY-MM-DD') caps the data window for an unfinished quarter and
  * drives the elapsed-months annualization.
  */
@@ -1049,7 +1103,7 @@ async function computeQuarterlyEstimate(db, { year, qNum, today }) {
   // category are left out (uncategorized rows stay) and the year-to-date wages and
   // employer payroll taxes from finalized pay runs are added below.
   const payRunWages = payRunWagesOn();
-  const [paidRevenue, salesTaxCollected, expensesRow, priorRows] = await Promise.all([
+  const [paidRevenue, salesTaxCollected, expensesRow, priorRows, processingFees, assetRows] = await Promise.all([
     paidRevenueForWindow(db, ytdStart, endDate),
     salesTaxCollectedForWindow(db, ytdStart, endDate),
     (payRunWages ? leaveOutPayRunCategory : (q) => q)(
@@ -1072,9 +1126,13 @@ async function computeQuarterlyEstimate(db, { year, qNum, today }) {
         // Same: a swallowed filing-calendar failure would zero the credit
         // and tell the operator to pay an already-paid installment again.
         .first().catch(missingTableOnly({ total: '0' })),
+    stripeFeesForWindow(db, ytdStart, endDate),
+    depreciableAssetRows(db),
   ]);
 
-  let ytdExpenses = parseFloat(expensesRow?.total || 0);
+  let ytdExpenses = round2(parseFloat(expensesRow?.total || 0) + processingFees);
+  // What is on the books by the end of the window; a later purchase belongs to a later quarter's estimate.
+  const assets = annotateMidQuarter((assetRows || []).filter((asset) => dateCellStr(asset.placed_in_service_date || asset.purchase_date) <= endDate));
   if (payRunWages) {
     const payRun = await payRunTotals(db, ytdStart, endDate);
     ytdExpenses = round2(ytdExpenses + payRun.total);
@@ -1085,6 +1143,8 @@ async function computeQuarterlyEstimate(db, { year, qNum, today }) {
     monthsElapsed,
     ytdRevenue: paidRevenue - salesTaxCollected,
     ytdExpenses,
+    ytdDepreciation: prorateDepreciation(assets, ytdStart, endDate),
+    yearDepreciation: prorateDepreciation(assets, ytdStart, `${year}-12-31`),
     priorPayments: parseFloat(priorRows?.total || 0),
   });
   return { startDate, endDate, salesTaxCollected, ...est };
@@ -1140,7 +1200,7 @@ function costLaborByDay(summaryRows, rateRows) {
 async function buildPnlReport(db, startDate, endDate) {
   // GATE_PNL_PAY_RUN_WAGES, read once per report.
   const payRunWages = payRunWagesOn();
-  const [paidRevenue, salesTaxCollected, matRow, opexRows, feeRow, mileageRow, assets,
+  const [paidRevenue, salesTaxCollected, matRow, opexRows, processingFees, mileageRow, assets,
     financialsRow, barredVehicles] = await Promise.all([
     paidRevenueForWindow(db, startDate, endDate),
     // Pass-through sales tax inside those receipts — backed out of revenue
@@ -1190,56 +1250,13 @@ async function buildPnlReport(db, startDate, endDate) {
       )
       .groupBy('expense_categories.name', 'expense_categories.irs_line')
       .catch(missingTableOnly([])),
-    // Synced Stripe fees for the window (ET days). All balance-transaction
-    // types: charge fees positive, refund fee-reversals negative — the sum
-    // is the net merchant cost. Same source the Banking cash-flow uses.
-    db('stripe_payout_transactions')
-      .whereRaw(
-        "DATE(created_at_stripe AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date",
-        [startDate, endDate],
-      )
-      .select(db.raw("COALESCE(SUM(fee)::text, '0') as total"))
-      .first()
-      .catch(missingTableOnly({ total: '0' })),
+    stripeFeesForWindow(db, startDate, endDate),
     db('mileage_log')
       .whereBetween('trip_date', [startDate, endDate])
       .select(db.raw("COALESCE(SUM(deduction_amount)::text, '0') as total"))
       .first()
       .catch(missingTableOnly({ total: '0' })),
-    // Active assets, PLUS disposed ones — disposal caps the proration window
-    // (see prorateDepreciation) instead of deleting the asset's history.
-    // Rows merely deactivated (active=false, never disposed — archived /
-    // non-business) stay excluded, matching every other tax surface.
-    // Includes immediate-expensing assets (§179 / bonus — annual NULL):
-    // their whole deduction recognizes in the placed-in-service year. ALSO
-    // includes MACRS assets (annual NULL) — their year-varying schedule is
-    // computed in prorateAssetDepreciation; without this they showed $0.
-    db('equipment_register')
-      .where(function hasDeduction() {
-        this.whereNotNull('annual_depreciation')
-          .orWhere('section_179_elected', true)
-          .orWhereIn('depreciation_method', ['section_179', 'bonus_100', 'MACRS']);
-      })
-      .where(function activeOrDisposed() {
-        this.where('active', true)
-          .orWhere('disposed', true)
-          .orWhereNotNull('disposal_date');
-      })
-      .select(
-        'name',
-        'annual_depreciation', 'placed_in_service_date', 'purchase_date', 'disposal_date',
-        'depreciation_method', 'section_179_elected', 'section_179_amount', 'purchase_cost',
-        // Needed to split VEHICLE depreciation out under a standard-mileage
-        // election — the rate already embeds a depreciation component, so
-        // deducting a vehicle's MACRS/§179 beside it double-counts.
-        'asset_category',
-        // MACRS computation inputs: recovery class + listed-property business
-        // use (vehicles) + confirmation flag + averaging convention. Schema
-        // defaults: 100 / false / half_year.
-        'irs_class', 'business_use_pct', 'business_use_confirmed',
-        'luxury_auto_exempt', 'depreciation_convention',
-      )
-      .catch(missingTableOnly([])),
+    depreciableAssetRows(db),
     // The vehicle-method election (newest financials row, same accessor every
     // other company_financials consumer uses) and any register vehicle whose
     // depreciation method bars the standard mileage rate.
@@ -1320,7 +1337,7 @@ async function buildPnlReport(db, startDate, endDate) {
     materialsCost: parseFloat(matRow?.total || 0),
     cogsNonDeductible: parseFloat(matRow?.non_deductible || 0),
     opexRows,
-    processingFees: parseFloat(feeRow?.total || 0),
+    processingFees,
     mileageDeduction: parseFloat(mileageRow?.total || 0),
     depreciationTotal: prorateDepreciation(depreciableAssets, startDate, endDate),
     vehicleMethod,

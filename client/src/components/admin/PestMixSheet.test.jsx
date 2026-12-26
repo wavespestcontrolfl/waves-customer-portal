@@ -28,7 +28,12 @@ function Panel({ card, save = async () => ({}) }) {
 const show = (card) => render(<Panel card={card} />);
 const section = (title) => within(screen.getByRole("heading", { name: title }).closest("section"));
 const TAURUS = "1. Taurus", CROSSCHECK = "2. Crosscheck";
-const amount = (title, name) => section(title).getByText(name).closest("[data-line]").lastChild.textContent;
+// The product's own line: its name, then what to add.
+const amount = (title, name) => {
+  let node = section(title).getAllByText(name).at(-1);
+  while (!/Add /.test(node.textContent)) node = node.parentElement;
+  return within(node).getByText(/^Add /).textContent;
+};
 const heading = () => screen.getAllByRole("heading").map((node) => node.textContent);
 
 describe("the pest mix sheet", () => {
@@ -40,15 +45,15 @@ describe("the pest mix sheet", () => {
     expect(first.getByRole("button", { name: "220 ft" })).toHaveAttribute("aria-pressed", "true");
     expect(first.getByText("Fill ½ gal once.")).toBeInTheDocument();
     expect(first.queryByText(/Rinse/)).toBeNull();
-    expect(amount(TAURUS, "Taurus SC")).toBe("0.2 fl oz");
-    expect(first.queryByText("Crosscheck Plus")).toBeNull();
+    expect(amount(TAURUS, "Taurus")).toBe("Add 0.2 fl oz");
+    expect(first.queryByText("Crosscheck")).toBeNull();
     expect(second.getByText("Rinse the tank or switch tanks.")).toBeInTheDocument();
     expect(second.getByText("Fill 1¾ gal once.")).toBeInTheDocument();
     expect(second.getByText(/6 ft band.*Trelona/)).toBeInTheDocument();
-    expect(amount(CROSSCHECK, "Crosscheck Plus")).toBe("1.09 fl oz");
-    expect(amount(CROSSCHECK, "90/10 Surfactant")).toBe("0.11 fl oz");
-    expect(second.queryByText("Taurus SC")).toBeNull();
-    expect(second.queryByText("Atticus Antapex WSG")).toBeNull();
+    expect(amount(CROSSCHECK, "Crosscheck")).toBe("Add 1.09 fl oz");
+    expect(amount(CROSSCHECK, "90/10 Surfactant")).toBe("Add 0.11 fl oz");
+    expect(second.queryByText("Taurus")).toBeNull();
+    expect(second.queryByText("Antapex")).toBeNull();
     expect(screen.queryByText("Full cards")).toBeNull();
   });
 
@@ -58,7 +63,7 @@ describe("the pest mix sheet", () => {
     show(cardWith({ mixRates, pestSizing: { linearFtPerimeter: 220, pestBand, taurusYearly: { eligible: true } } }));
     expect(section(CROSSCHECK).getByText("Fill 2½ gal once.")).toBeInTheDocument();
     expect(section(CROSSCHECK).getByText("Crosscheck is mixed weaker.")).toBeInTheDocument();
-    expect(amount(CROSSCHECK, "Crosscheck Plus")).toBe("1.25 fl oz");
+    expect(amount(CROSSCHECK, "Crosscheck")).toBe("Add 1.25 fl oz");
     expect(section(TAURUS).queryByText(/mixed weaker/)).toBeNull();
     expect(screen.getByText(/"sprayer":"Crosscheck is mixed weaker."/)).toBeInTheDocument();
     const row = { productId: "x", name: "LESCO Crosscheck Plus" };
@@ -159,7 +164,7 @@ describe("the pest mix sheet", () => {
     show(cardWith({ pestSizing: { linearFtPerimeter: 500, taurusYearly: { eligible: true } } }));
     expect(section(TAURUS).getByText("Fill 1½ gal once.")).toBeInTheDocument();
     expect(section(CROSSCHECK).getByText("Fill 4 gal, then ½ gal.")).toBeInTheDocument();
-    expect(amount(CROSSCHECK, "Crosscheck Plus")).toBe("2.5 fl oz");
+    expect(amount(CROSSCHECK, "Crosscheck")).toBe("Add 2.5 fl oz");
     expect(section(CROSSCHECK).getByText("then 0.31 fl oz")).toBeInTheDocument();
     fireEvent.click(section(TAURUS).getByRole("button", { name: "300 ft" }));
     expect(section(CROSSCHECK).getByText("Fill 2½ gal once.")).toBeInTheDocument();
@@ -184,7 +189,7 @@ describe("the pest mix sheet", () => {
   it("gives the inside ant mix only as a spot treatment, in the 1 gal sprayer", () => {
     show(cardWith());
     const seen = section("Only if you see it");
-    expect(seen.getByText("10 g in 1 gal")).toBeInTheDocument();
+    expect(seen.getByText("Add 10 g in 1 gal")).toBeInTheDocument();
     expect(seen.getByRole("alert")).toHaveTextContent("Not for Pharaoh ants");
     expect(seen.queryByText(/4 gal/)).toBeNull();
   });
@@ -192,8 +197,8 @@ describe("the pest mix sheet", () => {
   it("keeps an added service's own rate for a product that is also in the tank", () => {
     const tick = { name: "Tick Treatment", serviceKey: "tick", procedure: { mixRates: rowsOf(4) } };
     show(cardWith({ addons: [tick] }));
-    expect(section("Added services").getByText(/4 fl oz in 4 gal/)).toBeInTheDocument();
-    expect(amount(CROSSCHECK, "Crosscheck Plus")).toBe("1.09 fl oz");
+    expect(section("Added services").getByText("4 fl oz in 4 gal")).toBeInTheDocument();
+    expect(amount(CROSSCHECK, "Crosscheck")).toBe("Add 1.09 fl oz");
   });
 
   it("shows a tank product's warning beside its amount", () => {

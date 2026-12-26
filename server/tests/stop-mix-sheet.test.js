@@ -86,7 +86,7 @@ test("an add-on's own card says all the Job tab says: what was sold, its area, l
   expect(sheet.products[0]).toMatchObject({ amounts: [governed.rate], limits: [governed.sold, governed.area, governed.limit, governed.use, governed.safety], warnings: [governed.rateNote, 'Wind 11 mph', 'Check the wind at the nozzle.'], last_same_kind: 'MOA Group 3A last used 2026-07-15' });
   expect(mixSheetLines(sheet)[0]).toContain('Once per 12 months. Application 2 of 1 in 12 months; last applied 2026-08-01. Clear weeds first.');
   // The numbers behind the rate and the words that make up "sold" and "grass" need no line of their own.
-  const noWords = ['soldAreaNoun', 'ratePer1000', 'rateUnit', 'requiresGrass'];
+  const noWords = ['soldAreaNoun', 'ratePer1000', 'highestPer1000', 'rateUnit', 'requiresGrass'];
   const fields = require('../config/protocols.json').area_addon.visits.flatMap((visit) => Object.keys(visit.labelFacts || {}));
   expect([...new Set(fields)].filter((key) => !(key in governed) && !noWords.includes(key))).toEqual([]);
 });

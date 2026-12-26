@@ -2407,7 +2407,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       )}
       {protocolService && (
         <ProtocolPanel
-          service={protocolService}
+          service={protocolService} onBrief={setBrief}
           initialSection={protocolSection}
           onLawnSaved={rereadChecks}
           onClose={() => { setProtocolService(null); setProtocolSection(null); }}

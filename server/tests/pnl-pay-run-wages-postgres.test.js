@@ -184,6 +184,7 @@ postgres('P&L and Schedule C from pay runs', () => {
   });
 
   it('quarterly estimate year to date: gate off counts the bank payment, gate on counts the pay runs', async () => {
+    await trx('equipment_register').del(); // a migration lists equipment: its depreciation is not what this checks
     const off = await computeQuarterlyEstimate(trx, { year: 2026, qNum: 4, today: '2026-12-31' });
     expect(off.ytdExpenses).toBe(1655.2);
     process.env[GATE] = 'true';

@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
+const { paymentNetSql } = require('../services/customer-lifetime-revenue');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { requireFullAccess } = require('../services/intelligence-bar/ib-access');
@@ -157,7 +158,8 @@ function whereRealCustomer(qb) { return qb.whereIn('pipeline_stage', CUSTOMER_ST
 
 // Internal test customers' payments and visits are not business numbers
 // (whereNotInternalTestCustomer). The P&L (services/pnl-report.js) is the books
-// and keeps this cash, so its received line can differ by these rows.
+// and keeps this cash, so its received line can differ by these rows. It also takes a
+// refund off on the day it was given back; here it comes off the day of the payment.
 async function paidRevenueTotal(from, to) {
   const [ledger, paidInvoiceGaps] = await Promise.all([
     db('payments')
@@ -165,7 +167,7 @@ async function paidRevenueTotal(from, to) {
       .where('payment_date', '>=', from)
       .where('payment_date', '<=', to)
       .modify(whereNotInternalTestCustomer, 'payments.customer_id')
-      .sum('amount as total')
+      .select(db.raw(`SUM(${paymentNetSql()}) as total`))
       .first(),
     applyETTimestampWindow(
       applyGenuineStripeGapFilter(db('invoices as i'), db, { alias: 'i', hasPayments: true })
@@ -195,7 +197,7 @@ async function paidRevenueDaily(from, to) {
       .where('payment_date', '>=', from)
       .where('payment_date', '<=', to)
       .modify(whereNotInternalTestCustomer, 'payments.customer_id')
-      .select(db.raw("payment_date::date as date"), db.raw("SUM(amount) as total"))
+      .select(db.raw("payment_date::date as date"), db.raw(`SUM(${paymentNetSql()}) as total`))
       .groupByRaw("payment_date::date")
       .orderBy('date'),
     applyETTimestampWindow(

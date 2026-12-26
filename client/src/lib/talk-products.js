@@ -11,6 +11,7 @@ import { PEST_DEFAULT_MIX, pestDefaultMixSelections } from './pest-default-mix';
 import { applyPropertySizedPestRows } from './fast-complete-dosage';
 import { inOneUnit } from './pest-sheet-rows';
 import { pickedFeetByStop, shownFeetByStop } from './pest-tanks';
+import { atMixedRate } from './spray-gallons';
 
 const USUAL_RE = /\b(?:the|our|my|did)\s+usual\b|\busual\s+(?:mix|spray|treatment|outside|exterior|perimeter|service|products?)\b|\bhouse\s+mix\b/i;
 const NOT_BEFORE_RE = /\b(?:not|no|never|without|skipped|skip|instead\s+of|except|didn['’]?t|did\s+not|couldn['’]?t|could\s+not|wasn['’]?t)\b[^.;!?]{0,30}$/i;
@@ -93,8 +94,8 @@ const mixKeyOf = (name) => PEST_DEFAULT_MIX.find(({ pattern }) => pattern.test(S
 
 /** The house mix as rows sized for this home. `makeRow(product, totalAmount)` is the sheet's own row. */
 export function sizedHouseMix(ctx, makeRow) {
-  const rows = pestDefaultMixSelections(ctx.products).map(({ product, totalAmount }) => inOneUnit(makeRow(product, totalAmount)));
   const stop = ctx.visit?.id;
+  const rows = atMixedRate(pestDefaultMixSelections(ctx.products).map(({ product, totalAmount }) => inOneUnit(makeRow(product, totalAmount))), stop);
   return applyPropertySizedPestRows(rows, {
     shownFeet: pickedFeetByStop.get(stop) || shownFeetByStop.get(stop),
     propertySizedAutofill: ctx.propertySizedAutofill,
