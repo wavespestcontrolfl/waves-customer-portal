@@ -473,20 +473,29 @@ function checkReloadingAdminLink(file, src, ast) {
   return hits;
 }
 
-// Where the words a button shows can sit. LogicalExpression: {a && 'x'} shows only its right side.
-const SHOWN_PARTS = {
-  JSXElement: ['children'],
-  JSXFragment: ['children'],
-  JSXExpressionContainer: ['expression'],
-  ConditionalExpression: ['consequent', 'alternate'],
-  LogicalExpression: ['right'],
+const UNKNOWN_TEXT = ['\u2026']; // {name}: some text, but not known here
+const isScreenReaderOnly = (node) => /\bsr-only\b/.test(jsxAttribute(node.openingElement, 'className')?.value);
+const joinedLabels = (children) => children.reduce(
+  (starts, child) => [...new Set(starts.flatMap((start) => shownLabels(child).map((end) => start + end)))],
+  [''],
+);
+
+// Every label a node can show, one for each state of {a ? 'x' : 'y'} and {a && 'x'}.
+const LABELS_BY_TYPE = {
+  JSXText: (node) => [node.value],
+  StringLiteral: (node) => [node.value],
+  NullLiteral: () => [''],
+  BooleanLiteral: () => [''],
+  JSXEmptyExpression: () => [''],
+  JSXElement: (node) => (isScreenReaderOnly(node) ? [''] : joinedLabels(node.children)),
+  JSXFragment: (node) => joinedLabels(node.children),
+  JSXExpressionContainer: (node) => shownLabels(node.expression),
+  ConditionalExpression: (node) => [...shownLabels(node.consequent), ...shownLabels(node.alternate)],
+  LogicalExpression: (node) => [...(node.operator === '&&' ? [''] : UNKNOWN_TEXT), ...shownLabels(node.right)],
 };
 
-/** Every word or phrase an element shows, nested tags included. Screen-reader-only text is not shown. */
-function shownWords(node) {
-  if (node.type === 'JSXText' || node.type === 'StringLiteral') return [node.value.trim()];
-  if (node.type === 'JSXElement' && /\bsr-only\b/.test(jsxAttribute(node.openingElement, 'className')?.value)) return [];
-  return (SHOWN_PARTS[node.type] || []).flatMap((part) => node[part]).flatMap(shownWords);
+function shownLabels(node) {
+  return LABELS_BY_TYPE[node.type]?.(node) || UNKNOWN_TEXT;
 }
 
 function checkCloseWord(file, src, ast) {
@@ -495,7 +504,7 @@ function checkCloseWord(file, src, ast) {
   const hits = [];
   walkAst(ast, (node) => {
     if (node.type !== 'JSXElement' || !/button$/i.test(node.openingElement.name.name || '')) return;
-    if (!shownWords(node).includes('Close')) return;
+    if (!shownLabels(node).some((label) => label.trim() === 'Close')) return;
     const { line } = node.loc.start;
     hits.push({ line, excerpt: lineExcerpt(lines, line) });
   });
@@ -747,7 +756,7 @@ function needsAstForFile(relPath, src) {
     return src.includes('datetime-et')
       || src.includes('server/utils')
       || (/<a\s/.test(src) && src.includes('/admin'))
-      || /(?:>\s*|['"])Close(?:\s*<|['"])/.test(src)
+      || /[>}'"]\s*Close\s*[<{'"]/.test(src)
       || (mayImportComponentsUi(relPath, src) && /\bD\b/.test(src))
       || RETIRED_COMPANY_NAME_RX.test(src);
   }

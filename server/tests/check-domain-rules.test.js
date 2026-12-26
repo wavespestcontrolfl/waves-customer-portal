@@ -133,6 +133,7 @@ describe('check-domain-rules promoted AST gates', () => {
         "<Button>{open ? 'Close' : saved ? 'Edit' : 'Add'}</Button>",
         "<Button>{open && 'Close'}</Button>",
         '<Button><span>Close</span></Button>',
+        "<Button>{busy && <Spinner />} Close{all ? ' all' : ''}</Button>",
         '<Button><><X /> Close</></Button>',
         '<Button>{open ? <span>Close</span> : <Pencil />}</Button>',
       ]) expect(ruleIds(file, `const a = ${jsx};`)).toEqual(['close-is-an-x']);
@@ -145,6 +146,9 @@ describe('check-domain-rules promoted AST gates', () => {
         '<button><X /><span className="sr-only">Close</span></button>',
         '<Button>Close without cancelling</Button>',
         '<Button>Close project</Button>',
+        '<Button><span>Close</span> project</Button>',
+        '<Button>Close<span> without cancelling</span></Button>',
+        '<Button>Close {name}</Button>',
         '<Go label="Close" to={finish} />',
       ]) expect(ruleIds(file, `const a = ${jsx};`)).toEqual([]);
     });
