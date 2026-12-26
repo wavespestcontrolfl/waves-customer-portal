@@ -56,10 +56,10 @@ function makePayload(overrides = {}) {
   };
 }
 
-function renderReceipt(payload) {
+function renderReceipt(payload, search = '') {
   global.fetch = vi.fn(() => Promise.resolve({ ok: true, status: 200, json: async () => payload }));
   return render(
-    <MemoryRouter initialEntries={['/receipt/tok-b11']}>
+    <MemoryRouter initialEntries={[`/receipt/tok-b11${search}`]}>
       <Routes>
         <Route path="/receipt/:token" element={<ReceiptPage />} />
       </Routes>
@@ -113,5 +113,27 @@ describe('ReceiptPage date formatting (B-11)', () => {
     const paidRow = (await screen.findByText(/^Paid:/)).parentElement;
     expect(paidRow).toHaveTextContent('Paid: July 19, 2026');
     expect(screen.getByText(/This payment has been fully refunded on July 20, 2026\./)).toBeInTheDocument();
+  });
+});
+
+describe('ReceiptPage heading', () => {
+  it('says Payment received once, right after paying', async () => {
+    renderReceipt(makePayload(), '?fresh=1');
+    expect(await screen.findAllByText('Payment received')).toHaveLength(1);
+    expect(screen.getByText('A receipt is on its way to you.')).toBeInTheDocument();
+  });
+
+  it('says Receipt on a later visit, with one name for the total', async () => {
+    renderReceipt(makePayload());
+    expect(await screen.findByRole('heading', { level: 1, name: 'Receipt' })).toBeInTheDocument();
+    expect(screen.queryByText('A receipt is on its way to you.')).toBeNull();
+    expect(screen.queryByText('Receipt total')).toBeNull();
+    expect(screen.getByText('Total charged')).toBeInTheDocument();
+  });
+
+  it('keeps Amount due on a payment that did not go through', async () => {
+    renderReceipt(makePayload({ invoice: { status: 'sent', paidAt: null } }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Payment not completed' })).toBeInTheDocument();
+    expect(screen.getAllByText('Amount due')).toHaveLength(2);
   });
 });

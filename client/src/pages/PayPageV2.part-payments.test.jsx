@@ -89,17 +89,18 @@ describe('pay page — part-paid invoice summary', () => {
   it('shows the $40 part payment and the $60 still due', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => response(200, payload())));
     renderPage();
-    await screen.findByText('Review and pay');
+    await screen.findByText('Pay your invoice');
     expect(rowValue('Subtotal')).toHaveTextContent('$100.00');
     expect(rowValue('Paid so far')).toHaveTextContent('− $40.00');
     expect(rowValue('Total due')).toHaveTextContent('$60.00');
+    expect(screen.getByTestId('amount-to-pay')).toHaveTextContent('$60.00');
     expect(screen.queryByText('Account credit applied')).not.toBeInTheDocument();
   });
 
   it('shows credit and the part payment as separate rows that add up to the total due', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => response(200, payload({ creditApplied: 10 }))));
     renderPage();
-    await screen.findByText('Review and pay');
+    await screen.findByText('Pay your invoice');
     expect(rowValue('Account credit applied')).toHaveTextContent('− $10.00');
     expect(rowValue('Paid so far')).toHaveTextContent('− $40.00');
     expect(rowValue('Total due')).toHaveTextContent('$50.00');
@@ -108,7 +109,7 @@ describe('pay page — part-paid invoice summary', () => {
   it('shows no Paid so far row when nothing was paid', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => response(200, payload({ amountPaid: 0 }))));
     renderPage();
-    await screen.findByText('Review and pay');
+    await screen.findByText('Pay your invoice');
     expect(screen.queryByText('Paid so far')).not.toBeInTheDocument();
   });
 
@@ -134,10 +135,11 @@ describe('pay page — part-paid invoice summary', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     renderPage();
-    await screen.findByText('Review and pay');
+    await screen.findByText('Pay your invoice');
     await act(async () => { releaseSetup(); await setupGate; });
     await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith('/setup'))).toBe(true));
     await waitFor(() => expect(rowValue('Total due')).toHaveTextContent(`$${setupAmount}.00`));
+    expect(screen.getByTestId('amount-to-pay')).toHaveTextContent(`$${setupAmount}.00`);
     expect(rowValue('Paid so far')).toHaveTextContent('− $40.00');
     if (creditRow) expect(rowValue('Account credit applied')).toHaveTextContent(creditRow);
     else expect(screen.queryByText('Account credit applied')).not.toBeInTheDocument();
@@ -154,7 +156,7 @@ describe('pay page — part-paid invoice summary', () => {
     };
     vi.stubGlobal('fetch', vi.fn(async () => response(200, payload({ amountPaid: 0, invoice }))));
     renderPage();
-    await screen.findByText('Review and pay');
+    await screen.findByText('Pay your invoice');
     expect(rowValue('WaveGuard Silver')).toHaveTextContent('− $11.00');
     expect(rowValue('Military Discount')).toHaveTextContent('− $4.95');
     expect(screen.queryByText('WaveGuard Silver + Military Discount')).not.toBeInTheDocument();
@@ -187,7 +189,7 @@ describe('pay page — part-paid invoice summary', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const { container } = renderPage();
-    await screen.findByText('Review and pay');
+    await screen.findByText('Pay your invoice');
     expect(container.querySelector('[data-section="plan-choice"]')).not.toBeNull();
     await act(async () => { releaseSetup(); await setupGate; });
     await waitFor(() => expect(container.querySelector('[data-section="plan-choice"]')).toBeNull());
@@ -217,7 +219,7 @@ describe('pay page — part-paid invoice summary', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const { container } = renderPage();
-    await screen.findByText('Review and pay');
+    await screen.findByText('Pay your invoice');
     expect(container.querySelector('[data-section="plan-choice"]')).not.toBeNull();
     await act(async () => { releaseSetup(); await setupGate; });
     await waitFor(() => expect(container.querySelector('[data-section="plan-choice"]')).toBeNull());

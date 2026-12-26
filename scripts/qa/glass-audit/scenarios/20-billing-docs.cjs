@@ -377,7 +377,7 @@ module.exports = [
   },
   {
     id: 'receipt', family: 'document-billing', surface: 'customer', role: 'public token', route: '/receipt/:token',
-    url: `/receipt/${RECEIPT_TOKEN}`, ready: 'Payment received', handle: receiptHandle, extraWidths: true, settle: 800,
+    url: `/receipt/${RECEIPT_TOKEN}`, ready: 'What you paid for', handle: receiptHandle, extraWidths: true, settle: 800,
     notes: 'Endpoint mocked: GET /api/receipt/:token. The PDF link (/api/receipt/:token/pdf) is only an href and is never requested by the page.',
     states: [
       { name: 'default' },

@@ -5,7 +5,7 @@
 // with manualPayOptions, and the panel hides on the settled / paid states.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import PayPageV2 from './PayPageV2';
@@ -85,6 +85,7 @@ function renderPage() {
   );
 }
 
+const openAll = () => fireEvent.click(screen.getByRole('button', { name: 'See all questions' }));
 const FAQ = () => screen.queryByRole('region', { name: 'Payment questions' });
 
 afterEach(() => {
@@ -97,13 +98,17 @@ describe('pay page — FAQ under the Pay button', () => {
   it('renders the card-fee, bank-timing and saved-card questions with the derived surcharge percent', async () => {
     stubFetch(payload({ payFaq: true }));
     renderPage();
-    await screen.findByText('Review and pay');
+    await screen.findByText('Pay your invoice');
     expect(FAQ()).not.toBeNull();
     const pct = Number((DEFAULT_CARD_SURCHARGE_RATE * 100).toFixed(2)).toString();
     expect(screen.getByText('Why is there a card fee, and how do I avoid it?')).toBeInTheDocument();
     expect(screen.getByText(new RegExp(`up to ${pct.replace('.', '\\.')}%`))).toBeInTheDocument();
     expect(screen.getByText('How long does a bank (ACH) payment take?')).toBeInTheDocument();
     expect(screen.getByText(/few business days to clear/)).toBeInTheDocument();
+    // Four common questions show; the rest open from the link.
+    expect(within(FAQ()).getAllByRole('group')).toHaveLength(4);
+    openAll();
+    expect(screen.queryByRole('button', { name: 'See all questions' })).toBeNull();
     expect(screen.getByText('Is my card saved?')).toBeInTheDocument();
     expect(screen.getByText(/Only if you check the box/)).toBeInTheDocument();
     // The questions customers call about (owner 2026-11-24), under the "Payment questions" heading.
@@ -131,7 +136,8 @@ describe('pay page — FAQ under the Pay button', () => {
   it('adds the Zelle question only when the server offers Zelle', async () => {
     stubFetch(payload({ payFaq: true, manualPayOptions: { zelle: { recipient: '9415551234' } } }));
     renderPage();
-    await screen.findByText('Review and pay');
+    await screen.findByText('Pay your invoice');
+    openAll();
     expect(screen.getByText('Can I pay by Zelle?')).toBeInTheDocument();
     expect(screen.getByText(/Zelle has no fees/)).toBeInTheDocument();
     const faq = FAQ();
@@ -145,15 +151,16 @@ describe('pay page — FAQ under the Pay button', () => {
     body.invoice.saveRequired = true;
     stubFetch(body);
     renderPage();
-    await screen.findByText('Review and pay');
+    await screen.findByText('Pay your invoice');
+    openAll();
     expect(screen.getByText(/required for recurring service, so this one is saved/)).toBeInTheDocument();
   });
 
   it('drops the saved-card question on a third-party (payer) billed invoice', async () => {
     stubFetch(payload({ payFaq: true, payer: { name: 'Acme HOA', email: 'ap@example.com' } }));
     renderPage();
-    await screen.findByText('Review and pay');
-    expect(FAQ()).not.toBeNull();
+    await screen.findByText('Pay your invoice');
+    openAll();
     expect(screen.queryByText('Is my card saved?')).not.toBeInTheDocument();
     expect(screen.queryByText(/Someone else is paying/)).not.toBeInTheDocument();
   });
