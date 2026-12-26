@@ -42,7 +42,7 @@ test('defaults to what Waves owes; overdue_only narrows; times are Eastern; the 
     row('b', { kind: 'callback', extractor_version: 'relay-v1', call_started_at: new Date().toISOString() }),
   ]);
   const out = await executeCommsTool('get_open_commitments', { overdue_only: true });
-  expect(listOpenCommitments).toHaveBeenCalledWith(db, expect.objectContaining({ party: 'waves', customerId: null, limit: 25 }));
+  expect(listOpenCommitments).toHaveBeenCalledWith(db, expect.objectContaining({ party: 'waves', customerId: null }));
   expect(out).toMatchObject({ enabled: true, total_open: 2, overdue: 1, link: '/admin/communications#tab=owed' });
   expect(out.commitments).toHaveLength(1);
   expect(out.commitments[0]).toMatchObject({ id: 'a', overdue: true, customer: 'Test Customer', source: 'AI' });
@@ -57,6 +57,15 @@ test('defaults to what Waves owes; overdue_only narrows; times are Eastern; the 
   expect(undatedCallback.effective_due_at).toMatch(/ 12:00 AM ET$/);
   expect(listOpenCommitments).toHaveBeenLastCalledWith(db, expect.objectContaining({ party: null }));
   expect(all.commitments.map((c) => c.source)).toEqual(['AI', 'AI phone assistant']);
+});
+
+test('a page of the queue still says how many are owed in all', async () => {
+  listOpenCommitments.mockResolvedValue(Array.from({ length: 40 }, (_, i) => row(`r${i}`)));
+  const page = await executeCommsTool('get_open_commitments', {});
+  expect(page).toMatchObject({ total_open: 40, returned_count: 25, has_more: true });
+  expect(page.commitments).toHaveLength(25);
+  listOpenCommitments.mockResolvedValue(Array.from({ length: 201 }, (_, i) => row(`r${i}`)));
+  expect(await executeCommsTool('get_open_commitments', {})).toMatchObject({ total_open: '200+', has_more: true });
 });
 
 test('resolves a customer by name; an unknown name answers with a note, never an unscoped read', async () => {

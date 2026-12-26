@@ -7,6 +7,7 @@
  */
 
 const db = require('../../models/db');
+const { matchingTotals } = require('./matching-totals');
 const logger = require('../logger');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
@@ -523,6 +524,7 @@ async function getServiceHistory(input, techId = null, technician = false, forTe
   if (service_type) query = query.whereILike('service_type', `%${service_type}%`);
 
   const records = await query.select(SERVICE_RECORD_COLUMNS);
+  const totals = await matchingTotals(query, { returned: records.length, limit });
   const facts = await loadServiceRecordFacts(records, { hideUnit: forTech ? isMlUnit : null });
 
   return {
@@ -535,7 +537,8 @@ async function getServiceHistory(input, techId = null, technician = false, forTe
       products: facts.productsFor(r),
       duration: r.labor_hours ? `${(parseFloat(r.labor_hours) * 60).toFixed(0)} min` : null,
     })),
-    total_records: records.length,
+    total_records: totals.total,
+    has_more: totals.has_more,
   };
 }
 

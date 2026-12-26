@@ -7,6 +7,7 @@
  */
 
 const db = require('../../models/db');
+const { matchingTotals } = require('./matching-totals');
 const logger = require('../logger');
 const { etDateString, addETDays, startOfETMonth, etMonthStart, parseETDateTime } = require('../../utils/datetime-et');
 
@@ -253,7 +254,7 @@ async function getUnrespondedReviews(input) {
       matched_customer: r.cust_first ? `${r.cust_first} ${r.cust_last}` : null,
       customer_tier: r.waveguard_tier,
     })),
-    total: reviews.length,
+    ...await matchingTotals(query, { returned: reviews.length, limit }),
     priority_note: max_rating ? `Showing reviews rated ${max_rating} stars or below` : 'Sorted by rating (lowest first)',
   };
 }
@@ -426,7 +427,7 @@ async function getOutreachCandidates(input) {
       tier: c.waveguard_tier,
       already_asked: sentMap[c.id] || null,
     })),
-    total: customers.length,
+    ...await matchingTotals(query, { returned: customers.length, limit }),
   };
 }
 
@@ -558,7 +559,7 @@ async function searchReviews(input) {
       date: r.review_created_at,
       customer: r.cust_first ? `${r.cust_first} ${r.cust_last}` : null,
     })),
-    total: reviews.length,
+    ...await matchingTotals(query, { returned: reviews.length, limit }),
   };
 }
 

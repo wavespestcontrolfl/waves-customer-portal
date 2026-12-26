@@ -9,6 +9,7 @@ const { recurringDispatchDuePatch } = require('../scheduling/recurring-dispatch-
  */
 
 const db = require('../../models/db');
+const { matchingTotals } = require('./matching-totals');
 const { LIFETIME_REVENUE_SQL, lifetimeRevenueFor } = require('../customer-lifetime-revenue');
 const { lockCustomerComms, lockSmsPhone } = require('../../utils/customer-comms-lock');
 // Shared admin window rules + gated occupancy probe (scheduling/window-rules.js).
@@ -3130,7 +3131,7 @@ async function getRecentCompletions(input = {}) {
   // completions into a morning query. timestamptz AT TIME ZONE ET → ::date
   // is the house pattern for ET day comparison.
   const cutoffEtDay = etDateString(addETDays(new Date(), -(days - 1)));
-  const rows = await db('scheduled_services as ss')
+  const query = db('scheduled_services as ss')
     .join('customers as c', 'c.id', 'ss.customer_id')
     .leftJoin('technicians as t', 't.id', 'ss.technician_id')
     .where('ss.status', 'completed')
@@ -3144,6 +3145,7 @@ async function getRecentCompletions(input = {}) {
       db.raw(`${CLOSED_OUT_AT_SQL} as closed_out_at`),
       't.name as technician_name',
     );
+  const rows = await query;
   return {
     completions: rows.map(r => ({
       scheduled_service_id: r.id,
@@ -3154,7 +3156,7 @@ async function getRecentCompletions(input = {}) {
       completed_at: r.closed_out_at,
       technician: r.technician_name || null,
     })),
-    total: rows.length,
+    ...await matchingTotals(query, { returned: rows.length, limit }),
     days_searched: days,
   };
 }
