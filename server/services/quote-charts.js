@@ -8,7 +8,8 @@
  *   services: the day the estimate was decided.
  */
 const db = require('../models/db');
-const { addETDays, etDateString, etMonthEnd, etMonthStart, parseETDateTime } = require('../utils/datetime-et');
+const { etDateString, etMonthEnd, etMonthStart, parseETDateTime } = require('../utils/datetime-et');
+const { addStaffWorkDays } = require('../utils/staff-time-work-date');
 const { INTERNAL_TEST_CUSTOMERS, whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { scopeToProspects } = require('./lead-statuses');
 const { bookedWinSql, dispositionFromDeclineReason } = require('./estimate-disposition');
@@ -16,17 +17,16 @@ const { lossesAndServiceWins } = require('./estimate-winloss');
 const { countableViewAtSql, sentAtSql } = require('./self-serve-estimates');
 
 const PERIODS = ['month', '30d', '90d', '6m', 'year', 'last_year'];
-const addDays = (day, n) => etDateString(addETDays(parseETDateTime(`${day}T12:00`), n));
 
 // Seven days each. A period of 30 or 90 days ends on a full week, so the odd days fall at its start: a few days there
 // join the first full week, because on their own they would read as a slow one.
 function weeklyBuckets(period, today) {
   const days = { '30d': 30, '90d': 90 }[period];
-  const from = days ? addDays(today, 1 - days) : etMonthStart(parseETDateTime(`${today}T12:00`));
+  const from = days ? addStaffWorkDays(today, 1 - days) : etMonthStart(parseETDateTime(`${today}T12:00`));
   const starts = [from];
   let next = days && days % 7 >= 4 ? days % 7 : 7 + ((days || 0) % 7);
-  for (; addDays(from, next) <= today; next += 7) starts.push(addDays(from, next));
-  return starts.map((start, i) => ({ start, end: starts[i + 1] ? addDays(starts[i + 1], -1) : today }));
+  for (; addStaffWorkDays(from, next) <= today; next += 7) starts.push(addStaffWorkDays(from, next));
+  return starts.map((start, i) => ({ start, end: starts[i + 1] ? addStaffWorkDays(starts[i + 1], -1) : today }));
 }
 
 function monthlyBuckets(period, now) {
@@ -43,7 +43,7 @@ function chartWindow(period, now = new Date()) {
   const buckets = weekly ? weeklyBuckets(period, etDateString(now)) : monthlyBuckets(period, now);
   return {
     unit: weekly ? 'week' : 'month', buckets, unfinished: ['month', '6m', 'year'].includes(period),
-    from: parseETDateTime(`${buckets[0].start}T00:00`), before: parseETDateTime(`${addDays(buckets.at(-1).end, 1)}T00:00`),
+    from: parseETDateTime(`${buckets[0].start}T00:00`), before: parseETDateTime(`${addStaffWorkDays(buckets.at(-1).end, 1)}T00:00`),
   };
 }
 
