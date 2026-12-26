@@ -66,10 +66,12 @@ const usualWait = (answers) => median(answers.filter((a) => a.at != null && !a.l
 /** The leads the count starts with: asked on or after the start date. */
 const sinceStart = (leads) => leads.filter((lead) => !SPEED_TO_LEAD_FRESH_START || new Date(lead.first_contact_at) >= SPEED_TO_LEAD_FRESH_START);
 
+const peopleOf = (leads) => groupByPerson(reachCohort(leads)).map((person) => person.leads.sort((a, b) => new Date(a.first_contact_at) - new Date(b.first_contact_at)));
+
 /** Each person's first answer, for leads already read (scopeToProspects, no test records; COLUMNS): lead-reach-stats.js
  * answerOf, with `leads`, their requests oldest first, and `booked`: no answer on record, yet they became a customer. */
 async function judge(leads, { conn = db } = {}) {
-  const people = groupByPerson(reachCohort(leads)).map((person) => person.leads.sort((a, b) => new Date(a.first_contact_at) - new Date(b.first_contact_at)));
+  const people = peopleOf(leads);
   const answers = (await loadPersonAnswers(people, { conn })).map((answer, i) => ({ ...answer, leads: people[i] }));
   const bookedAt = await lastBooking(conn, answers.filter((a) => a.at == null));
   return answers.map((a) => ({
@@ -98,15 +100,21 @@ async function answersBetween(from, before = new Date(), { conn = db } = {}) {
   return judge(sinceStart(leads), { conn });
 }
 
-/** Who still waits, longest first: asked since the start or in the week before it, no answer on record, not booked, and every
- * request of theirs still open. */
+const isOpen = (lead) => OPEN_LEAD_STATUSES.includes(lead.status) && !lead.converted_at;
+
+/** Who still waits, longest first, with the requests that wait: asked since the start or in the week before it. Someone we
+ * answered or closed before who asks again waits from the new request. */
 async function unansweredPeople({ conn = db, now = new Date() } = {}) {
   const start = SPEED_TO_LEAD_FRESH_START ? SPEED_TO_LEAD_FRESH_START.getTime() : now.getTime() - 30 * DAY_MS;
-  const leads = await leadsQuery(conn).where('first_contact_at', '>=', new Date(start - CARRY_DAYS * DAY_MS));
-  return (await judge(leads, { conn }))
-    .filter((a) => a.at == null && !a.booked && a.leads.every((lead) => OPEN_LEAD_STATUSES.includes(lead.status) && !lead.converted_at))
-    .sort((a, b) => a.askedAt - b.askedAt)
-    .map((a) => ({ ...a, name: a.leads.map((lead) => [lead.first_name, lead.last_name].filter(Boolean).join(' ')).find(Boolean) || 'No name given' }));
+  const people = peopleOf(await leadsQuery(conn).where('first_contact_at', '>=', new Date(start - CARRY_DAYS * DAY_MS)));
+  const answers = await loadPersonAnswers(people, { conn, each: true });
+  const waiting = people.map((leads, i) => {
+    const sinceClosed = leads.findLastIndex((lead) => !isOpen(lead)) + 1;
+    const from = answers[i].findIndex((answer, k) => k >= sinceClosed && answer.at == null);
+    return from >= 0 && { ...answers[i][from], leads: leads.slice(from), name: leads.map((lead) => [lead.first_name, lead.last_name].filter(Boolean).join(' ')).find(Boolean) || 'No name given' };
+  }).filter(Boolean);
+  const bookedAt = await lastBooking(conn, waiting);
+  return waiting.filter((a) => !a.leads.some((lead) => bookedAt.get(String(lead.customer_id)) >= a.askedAt)).sort((a, b) => a.askedAt - b.askedAt);
 }
 
 /** The same people for the Quotes dashboard: { leadId, askedAt, name }. */

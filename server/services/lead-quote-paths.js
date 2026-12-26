@@ -89,4 +89,4 @@ async function withQuotePath(leads, conn = db) {
   }
 }
 
-module.exports = { groupByPerson, personKeys, withQuotePath };
+module.exports = { groupByPerson, withQuotePath };

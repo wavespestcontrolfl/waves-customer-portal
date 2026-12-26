@@ -18,7 +18,7 @@ const logger = require('./logger');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { parseETDateTime } = require('../utils/datetime-et');
 // Who waits, what is not sent and why: open-work.js.
-const { fullName, namesOf, notYetCounted, overdueBills, draftBills, peopleWaiting } = require('./open-work');
+const { fullName, namesOf, oncePerPerson, overdueBills, draftBills, peopleWaiting } = require('./open-work');
 const { scopeToProspects, OPEN_LEAD_STATUSES } = require('./lead-statuses');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { listAtRiskMrrAccounts, whereRecurringPlanCustomer } = require('./mrr-breakdown');
@@ -768,37 +768,39 @@ async function collectPersistedAdminAlerts(alerts, failures) {
 // 8. People waiting on us, in three counts. They share one run because a person is in the first count that holds them,
 //    once: no answer yet, then an estimate written and not sent, then a quiet caller. Who waits: open-work.js.
 async function collectPeopleAlerts(alerts, failures) {
-  const counted = [];
-  for (const [id, collect] of [
-    ['leads_awaiting_contact', leadsAwaitingContactAlert], ['estimate_drafts_unsent', estimateDraftsUnsentAlert], ['quiet_callers', quietCallersAlert],
+  const queues = [];
+  for (const [id, load, alertOf] of [
+    ['leads_awaiting_contact', waitingRows, leadsAwaitingContactAlert], ['estimate_drafts_unsent', unsentEstimateDrafts, estimateDraftsUnsentAlert],
+    ['quiet_callers', quietCallerRows, quietCallersAlert],
   ]) {
-    try {
-      const { alert, people } = await collect(counted);
-      counted.push(...people);
-      if (alert) alerts.push({ id, kind: 'action', ...alert });
-    } catch (err) { failures.push({ id }); logger.error(`[dashboard-alerts] ${id}: ${err.message}`); }
+    try { queues.push({ id, alertOf, rows: await load() }); } catch (err) {
+      failures.push({ id });
+      logger.error(`[dashboard-alerts] ${id}: ${err.message}`);
+    }
   }
+  // The waiting queue is first even when it is empty or could not be read.
+  const waitingFirst = queues[0]?.id === 'leads_awaiting_contact' ? queues : [{ rows: [] }, ...queues];
+  oncePerPerson(waitingFirst.map(({ rows }) => rows)).forEach((rows, i) => {
+    if (rows.length) alerts.push({ id: waitingFirst[i].id, kind: 'action', ...waitingFirst[i].alertOf(rows) });
+  });
 }
 
-async function leadsAwaitingContactAlert() {
-  const waiting = await peopleWaiting();
-  const people = waiting.flatMap(({ leads }) => leads);
-  if (!waiting.length) return { people };
+const waitingRows = async () => (await peopleWaiting()).flatMap((person) => person.leads.map((lead) => ({ ...lead, person })));
+
+function leadsAwaitingContactAlert(rows) {
+  const waiting = [...new Set(rows.map((row) => row.person))];
   const count = waiting.length;
   return {
-    people,
-    alert: {
-      severity: 'critical',
-      count,
-      // Queue membership, not just size: a dismissal stores this so a NEW
-      // lead re-surfaces the alert even at an unchanged (or lower) count,
-      // instead of hiding behind the count-only dismissal. Members stay per
-      // LEAD: a waiting person who asks again is new work.
-      members: queueMembers(people.map((lead) => lead.id)),
-      label: `${count} ${count === 1 ? 'person' : 'people'} waiting for a first answer`,
-      detail: namesOf(waiting),
-      href: count === 1 ? `/admin/pipeline?tab=leads&lead=${encodeURIComponent(waiting[0].leads.at(-1).id)}` : '/admin/pipeline?tab=dashboard',
-    },
+    severity: 'critical',
+    count,
+    // Queue membership, not just size: a dismissal stores this so a NEW
+    // lead re-surfaces the alert even at an unchanged (or lower) count,
+    // instead of hiding behind the count-only dismissal. Members stay per
+    // LEAD: a waiting person who asks again is new work.
+    members: queueMembers(rows.map((lead) => lead.id)),
+    label: `${count} ${count === 1 ? 'person' : 'people'} waiting for a first answer`,
+    detail: namesOf(waiting),
+    href: count === 1 ? `/admin/pipeline?tab=leads&lead=${encodeURIComponent(waiting[0].leads.at(-1).id)}` : '/admin/pipeline?tab=dashboard',
   };
 }
 
@@ -893,22 +895,17 @@ const unsentEstimateDraftIds = async () => (await unsentEstimateDrafts()).map((r
 //     count when an open lead has waited on one for a day (owner 2026-12-22,
 //     replacing the Quotes Follow-Up tab); the rest are mostly months-old
 //     intake shells (lead_webhook, quote_wizard) that would bury the count.
-async function estimateDraftsUnsentAlert(counted) {
-  const people = notYetCounted(await unsentEstimateDrafts(), counted);
-  if (!people.length) return { people };
+function estimateDraftsUnsentAlert(people) {
   const count = people.length;
   return {
-    people,
-    alert: {
-      severity: 'warn',
-      count,
-      members: queueMembers(people.map((row) => row.id)),
-      label: `${count} estimate draft${count === 1 ? '' : 's'} waiting to be sent`,
-      detail: namesOf(people.map((row) => ({ name: fullName(row) || row.phone, next: 'check the estimate and send it' }))),
-      href: count === 1
-        ? `/admin/pipeline?tab=estimates&selectedQuote=${encodeURIComponent(people[0].id)}`
-        : '/admin/estimates?filter=drafts',
-    },
+    severity: 'warn',
+    count,
+    members: queueMembers(people.map((row) => row.id)),
+    label: `${count} estimate draft${count === 1 ? '' : 's'} waiting to be sent`,
+    detail: namesOf(people.map((row) => ({ name: fullName(row) || row.phone, next: 'check the estimate and send it' }))),
+    href: count === 1
+      ? `/admin/pipeline?tab=estimates&selectedQuote=${encodeURIComponent(people[0].id)}`
+      : '/admin/estimates?filter=drafts',
   };
 }
 
@@ -917,24 +914,23 @@ const withoutInternalTests = (rows) => rows.filter((r) => !INTERNAL_TEST_CUSTOME
 // 9c. Callers from the last 2 to 14 days with no quote and no visit (owner
 //     2026-12-22: a count here, in place of the Quotes Follow-Up tab). More
 //     than one opens the Leads list.
-async function quietCallersAlert(counted) {
+async function quietCallerRows() {
   const { loadQuietCallersBucket } = require('./lead-followup-queue');
-  const callers = withoutInternalTests(await loadQuietCallersBucket(db, new Date()));
-  const people = notYetCounted(callers.map((r) => ({ id: r.leadId, first_name: r.firstName, last_name: r.lastName, phone: r.phone, email: r.email, customer_id: r.customerId })), counted);
-  if (!people.length) return { people };
+  return withoutInternalTests(await loadQuietCallersBucket(db, new Date()))
+    .map((r) => ({ id: r.leadId, first_name: r.firstName, last_name: r.lastName, phone: r.phone, email: r.email, customer_id: r.customerId }));
+}
+
+function quietCallersAlert(people) {
   const count = people.length;
   return {
-    people,
-    alert: {
-      severity: 'warn',
-      count,
-      members: queueMembers(people.map((row) => row.id)),
-      label: `${count} quiet caller${count === 1 ? '' : 's'} with no quote yet`,
-      detail: namesOf(people.map((row) => ({ name: fullName(row) || row.phone, next: 'write an estimate or call' }))),
-      href: count === 1
-        ? `/admin/pipeline?tab=leads&lead=${encodeURIComponent(people[0].id)}`
-        : '/admin/pipeline?tab=leads',
-    },
+    severity: 'warn',
+    count,
+    members: queueMembers(people.map((row) => row.id)),
+    label: `${count} quiet caller${count === 1 ? '' : 's'} with no quote yet`,
+    detail: namesOf(people.map((row) => ({ name: fullName(row) || row.phone, next: 'write an estimate or call' }))),
+    href: count === 1
+      ? `/admin/pipeline?tab=leads&lead=${encodeURIComponent(people[0].id)}`
+      : '/admin/pipeline?tab=leads',
   };
 }
 

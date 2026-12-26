@@ -8,7 +8,7 @@
  *   Bills: why a draft was not sent, and whether an overdue bill has reminders running.
  */
 const db = require('../models/db');
-const { personKeys } = require('./lead-quote-paths');
+const { groupByPerson } = require('./lead-quote-paths');
 const { LEAD_RESPONSE_SLA_MINUTES } = require('./lead-waiting-queue');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
@@ -48,15 +48,16 @@ async function peopleWaiting({ conn = db, now = new Date() } = {}) {
     .map((p) => ({ name: p.name === 'No name given' ? p.leads.map((lead) => lead.phone).find(Boolean) : p.name, leads: p.leads, next: p.unclear ? 'check if they were answered' : 'call or text them back' }));
 }
 
-/** `rows` without the people already in `taken` (rows with phone, email, customer_id), each person once. */
-function notYetCounted(rows, taken) {
-  const seen = new Set(taken.flatMap(personKeys));
-  return rows.filter((row) => {
-    const keys = personKeys(row);
-    if (keys.some((key) => seen.has(key))) return false;
-    keys.forEach((key) => seen.add(key));
-    return true;
-  });
+/** `queues` (lists of rows with phone, email, customer_id; most urgent first) with each person only in the first that holds
+ * them, once. Rows that share a contact in any queue are one person. The first queue comes grouped and stays whole. */
+function oncePerPerson(queues) {
+  const tagged = queues.flatMap((rows, queue) => rows.map((row, i) => ({ ...row, queue, i })));
+  const kept = new Set(groupByPerson(tagged).flatMap(({ leads }) => {
+    const queue = Math.min(...leads.map((row) => row.queue));
+    const theirs = leads.filter((row) => row.queue === queue).sort((a, b) => a.i - b.i);
+    return (queue ? theirs.slice(0, 1) : theirs).map((row) => `${row.queue}:${row.i}`);
+  }));
+  return queues.map((rows, queue) => rows.filter((_, i) => kept.has(`${queue}:${i}`)));
 }
 
 const OLD_BILL_DAYS = 30;
@@ -95,4 +96,4 @@ async function overdueBills(bills, { conn = db } = {}) {
   };
 }
 
-module.exports = { WAITING_DAYS, draftBills, draftNext, fullName, namesOf, notYetCounted, overdueBills, peopleWaiting };
+module.exports = { WAITING_DAYS, draftBills, draftNext, fullName, namesOf, oncePerPerson, overdueBills, peopleWaiting };

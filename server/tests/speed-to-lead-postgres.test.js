@@ -173,4 +173,16 @@ postgres('Speed to lead against migrated PostgreSQL', () => {
     expect((await stillWaiting({ now: NOW })).map(({ name }) => name)).toEqual(['Before Fixture', 'Since Fixture']);
     expect(await buckets()).toEqual(expect.arrayContaining(['booked']));
   });
+
+  test('someone we closed or answered before who asks again waits from the new request; an answer after it settles it', async () => {
+    const again = (first, fields) => ask({ first_name: first.first_name, phone: first.phone, first_contact_at: '2003-06-12T15:00:00Z', ...fields });
+    await again(await ask({ first_name: 'Lost', status: 'lost' }));
+    const answered = await ask({ first_name: 'Answered', status: 'contacted' });
+    await text(answered, 9);
+    await again(answered);
+    const settled = await ask({ first_name: 'Settled' });
+    await text(await again(settled), 9, { created_at: '2003-06-13T15:00:00Z' });
+    await again(await ask({ first_name: 'Won later' }), { status: 'won' });
+    expect((await stillWaiting({ now: NOW })).map(({ name, askedAt }) => [name, askedAt])).toEqual([['Lost Fixture', '2003-06-12T15:00:00.000Z'], ['Answered Fixture', '2003-06-12T15:00:00.000Z']]);
+  });
 });

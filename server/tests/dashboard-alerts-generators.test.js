@@ -156,6 +156,16 @@ describe('Action Inbox generators', () => {
     });
   });
 
+  test('one person is in one count even when only a row left out of it links their phone to their email', async () => {
+    mockPeopleWaiting.mockResolvedValue([{ name: 'Pat Fixture', next: 'call or text them back', leads: [{ id: 'lead-a', phone: '9415551234' }] }]);
+    primeDb({ 'estimates as d': [{ id: 'draft-a', first_name: 'Pat', phone: '9415551234', email: 'pat@example.invalid' }] });
+    mockQuietCallers.mockResolvedValue([{ leadId: 'lead-b', name: 'Pat', phone: '9415550002', email: 'pat@example.invalid' }]);
+    const ids = (await computeDashboardAlertsUncached()).alerts.map((a) => a.id);
+    expect(ids).toContain('leads_awaiting_contact');
+    expect(ids).not.toEqual(expect.arrayContaining(['estimate_drafts_unsent']));
+    expect(ids).not.toEqual(expect.arrayContaining(['quiet_callers']));
+  });
+
   test('one person is in one count: waiting before drafts, drafts before quiet callers', async () => {
     const [phone, other] = ['(941) 555-1234', '+19415559876'];
     mockPeopleWaiting.mockResolvedValue([{ name: 'Pat Fixture', next: 'call or text them back', leads: [{ id: 'lead-a', phone }] }]);
