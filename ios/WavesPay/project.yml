@@ -56,8 +56,8 @@ targets:
       path: Resources/Info.plist
       properties:
         CFBundleDisplayName: Waves Admin
-        CFBundleShortVersionString: "1.15"
-        CFBundleVersion: "18"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         LSRequiresIPhoneOS: true
         UILaunchScreen:
           UIColorName: LaunchBackground
@@ -119,7 +119,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Resources/WavesPay.entitlements
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
-        CURRENT_PROJECT_VERSION: 19
+        CURRENT_PROJECT_VERSION: 20
         MARKETING_VERSION: "1.16"
         WAVES_META_APP_ID: "0"
         WAVES_META_CLIENT_TOKEN: "0"

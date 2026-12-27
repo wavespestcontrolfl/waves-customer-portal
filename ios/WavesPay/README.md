@@ -231,6 +231,8 @@ opens it. A new hold, a photo press, a call, driving, a hand-off and a sign-out 
 alert starts between the hold and the end of the answer. Neither his words nor the answer go to
 the log, a file or a notification.
 
+The app version is set once, in `project.yml` (`MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`). `Info.plist` reads both.
+
 Alert switches (1.16 and later). `{ type: 'glassesAlerts' }` answers `{ alerts }`, one yes or no for `battery`, `heat`,
 `charge`, `lastStop`, `update` and `leftBehind` (off to start); with `alert` and `on` it turns one first. They are saved
 on this iPhone. Off silences the sound, the voice and the notification only: the camera still stops at 10% and when the
