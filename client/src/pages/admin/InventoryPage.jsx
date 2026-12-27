@@ -50,6 +50,7 @@ import {
   adminFetch,
   safeExternalHref,
   unitText,
+  moaText,
 } from "./inventoryCompactHelpers";
 import ProductPhoto, { BesideProductPhoto } from "../../components/ProductPhoto";
 import ProductStockPanel from "./ProductStockPanel";
@@ -1807,13 +1808,13 @@ export function ProductsTab({
                   className={cn("inv-product-row cursor-pointer", isExpanded && "bg-zinc-50")}
                 >
                   <TD className="inv-cell-name font-medium text-zinc-900" data-label="Product">
-                    <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />
+                    <ProductNameButton product={p} expanded={isExpanded} />
                   </TD>
                   <TD className="inv-cell-ingredient text-ink-secondary" data-label="Active Ingredient">
                     {p.activeIngredient || "—"}
                   </TD>
                   <TD className="inv-cell-moa text-ink-secondary" data-label="MOA">
-                    {p.moaGroup || "—"}
+                    {moaText(p.moaGroup) || "—"}
                   </TD>
                   <TD nums className="inv-cell-stock" data-label="Stock">
                     <ProductStock product={p} />
@@ -2626,8 +2627,10 @@ function ProductFacts({ product }) {
   const low = readStock(product, product.lowStockThreshold);
   const facts = [
     ["Full name", product.displayName && product.name],
+    ["Category", product.categoryGroup || product.category],
     ["Formulation", product.formulation],
-    ["Size (oz)", product.unitSizeOz],
+    ["Size", product.containerSize],
+    ["Size (oz)", !product.containerSize && product.unitSizeOz],
     ["SKU", product.sku],
     ["Stock", formatStockText(product)],
     ["Low at", product.lowStockThreshold != null && `${low.amount} ${unitText(low.unit)}`],

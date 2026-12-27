@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import InventoryPage from './InventoryPage';
-import { formatStockText } from './inventoryCompactHelpers';
+import { formatStockText, moaText } from './inventoryCompactHelpers';
 import { IntelligenceBarPageDataProvider } from '../../hooks/useIntelligenceBarPageData';
 
 vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: () => {} }));
@@ -117,6 +117,16 @@ describe('Inventory compact layout and products controls', () => {
     expect(formatStockText({ inventoryOnHand: 5, inventoryUnit: null, containerSize: '1 gal' })).toBe('5');
   });
 
+  it.each([
+    ['Group 28 + 4A', '28 + 4A'],
+    ['Group 3 + Group 29', '3 + 29'],
+    ['IRAC 15', 'IRAC 15'],
+    ['3A', '3A'],
+    [null, ''],
+  ])('reads the MOA %s as %s', (saved, text) => {
+    expect(moaText(saved)).toBe(text);
+  });
+
   it.each(['admin', 'technician'])('lists only what is in stock from the In Stock tab between All and Low Stock (%s)', async (role) => {
     mount('tab=products', role);
     const inStock = await screen.findByRole('button', { name: 'In Stock 5' });
@@ -130,14 +140,17 @@ describe('Inventory compact layout and products controls', () => {
   it.each([
     ['admin', ['Product', 'Active Ingredient', 'MOA', 'Stock', 'Best Price', 'Unit Cost', 'Vendor', 'Status', '']],
     ['technician', ['Product', 'Active Ingredient', 'MOA', 'Stock']],
-  ])('shows category and size once, under the name, and opens a row across every column (%s)', async (role, heads) => {
+  ])('names a row by its product alone, and opens it across every column with its category and size (%s)', async (role, heads) => {
     mount('tab=products', role);
     const name = await screen.findByRole('button', { name: 'Zero stock bait' });
-    expect(name).toHaveTextContent('Zero stock baitRodent \u00b7 4 lb');
-    expect(screen.getAllByText(/Rodent|4 lb/)).toHaveLength(1);
+    expect(name).toHaveTextContent(/^Zero stock bait$/);
+    expect(screen.queryByText(/Rodent|4 lb/)).not.toBeInTheDocument();
     expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).toEqual(heads);
     fireEvent.click(name);
-    expect(name.closest('tr').nextElementSibling.firstElementChild.colSpan).toBe(heads.length);
+    const details = name.closest('tr').nextElementSibling;
+    expect(details.firstElementChild.colSpan).toBe(heads.length);
+    expect(details).toHaveTextContent('Category: Rodent');
+    expect(details).toHaveTextContent('Size: 4 lb');
   });
 
   it('keeps both queue shortcuts beside Low Stock at zero', async () => {
@@ -208,17 +221,17 @@ describe('Inventory compact layout and products controls', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument());
   });
 
-  it('lists the short name and group, keeps the full name in the details, and saves an edited short name', async () => {
+  it('lists the short name, keeps the full name and group in the details, and saves an edited short name', async () => {
     const full = 'Synthetic 24-0-10 75% Coated Turfgrass Granular Fertilizer 50 lb. Bag';
     PRODUCTS.push({ ...PRODUCTS[0], id: 'p-3', name: full, displayName: 'Synthetic 24-0-10', category: 'soil_surfactant', categoryGroup: 'Soil & spray additives' });
     try {
       mount('tab=products', 'admin');
       const toggle = await screen.findByRole('button', { name: 'Synthetic 24-0-10' });
       const row = toggle.closest('tr');
-      expect(row).toHaveTextContent('Soil & spray additives');
-      expect(row).not.toHaveTextContent('soil_surfactant');
       fireEvent.click(toggle);
       expect(await screen.findByText(full)).toBeInTheDocument();
+      expect(row.nextElementSibling).toHaveTextContent('Category: Soil & spray additives');
+      expect(row.nextElementSibling).not.toHaveTextContent('soil_surfactant');
       fireEvent.click(within(row).getByRole('button', { name: 'Edit' }));
       expect(screen.getByLabelText('Category')).toHaveValue('soil_surfactant');
       fireEvent.change(screen.getByLabelText('Short name'), { target: { value: 'Synthetic 24' } });

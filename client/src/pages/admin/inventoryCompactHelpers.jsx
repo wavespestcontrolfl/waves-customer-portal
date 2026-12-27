@@ -139,10 +139,11 @@ export const formatStockText = (p) => {
   return `${amount} ${unitText(p.inventoryUnit || (amount === 0 && sizeUnit(p.containerSize)))}`.trim();
 };
 
-export function ProductNameButton({ product, expanded, canAuthor }) {
+// "Group 28 + 4A" reads "28 + 4A". Only the text changes: the rotation checks read the saved value.
+export const moaText = (moa) => String(moa || "").replace(/\bgroup\s+(?=\d)/gi, "");
+
+export function ProductNameButton({ product, expanded }) {
   const label = product.displayName || product.name;
-  // A number stays beside its unit when the line wraps.
-  const size = product.containerSize?.replace(/(\d|fl) /g, "$1\u00a0");
   return (
     <div className="flex items-center gap-[10px]">
       {/* The picture's space stays when there is none, so the names line up. */}
@@ -151,10 +152,6 @@ export function ProductNameButton({ product, expanded, canAuthor }) {
         <span className="inv-row-name">
           {label}
           {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
-        </span>
-        <span className="inv-row-meta">
-          {[product.categoryGroup || product.category, size].filter(Boolean).join(" · ") || "—"}
-          {canAuthor && product.needsPricing && <span className="inv-meta-warn"> · Needs price</span>}
         </span>
       </button>
     </div>

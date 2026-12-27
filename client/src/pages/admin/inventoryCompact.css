@@ -42,7 +42,7 @@
   .inv-compact .inv-cell-actions button { padding-inline: 9px; }
   .inv-compact .inv-products-table .ui-table-heading { height: 44px; padding: 6px 10px; }
   .inv-compact .inv-products-table .ui-table-cell { padding: 8px 10px; vertical-align: middle; }
-  .inv-compact :is(.inv-meta-warn, .inv-row-chevron) { display: none; }
+  .inv-compact .inv-row-chevron { display: none; }
   /* Under the name only where the list has no column for it. */
   .inv-compact .inv-product-row:has(.inv-cell-category) .inv-row-meta { display: none; }
 }
@@ -59,13 +59,13 @@
   .inv-compact .inv-product-row > .inv-cell-name { grid-area: name; }
   .inv-compact .inv-product-row > .inv-cell-stock { grid-area: stock; text-align: right; justify-self: end; }
   .inv-compact .inv-row-name { font-size: 16px; font-weight: 600; line-height: 1.25; }
-  .inv-compact .inv-meta-warn { color: var(--waves-tint-warn-ink); font-weight: 500; }
   .inv-compact .inv-stock-values { flex-direction: column; align-items: flex-end; gap: 1px; line-height: 1.25; }
   .inv-compact .inv-stock-qty { font-size: 16px; font-weight: 700; }
   .inv-compact .inv-row-chevron { color: var(--text-tertiary); flex-shrink: 0; transition: transform 120ms ease; }
   .inv-compact [data-expanded="true"] .inv-row-chevron { transform: rotate(90deg); }
   .inv-compact .inv-product-row:not([data-expanded="true"]) > :is(.inv-cell-category, .inv-cell-ingredient, .inv-cell-moa, .inv-cell-price, .inv-cell-unit-cost, .inv-cell-vendor, .inv-cell-status, .inv-cell-actions) { display: none; }
   .inv-compact .inv-product-row[data-expanded="true"] { align-items: start; }
+  .inv-compact .inv-products-table .inv-product-row[data-expanded="true"] > .inv-cell-stock { align-self: center; }
   .inv-compact .inv-product-row[data-expanded="true"] > .inv-cell-category { display: none; }
   .inv-compact .inv-product-row[data-expanded="true"] > :is(.inv-cell-ingredient, .inv-cell-moa, .inv-cell-price, .inv-cell-unit-cost, .inv-cell-vendor, .inv-cell-status) { grid-column: 1 / -1; display: grid; grid-template-columns: 118px minmax(0, 1fr); column-gap: 10px; padding-top: 6px; margin-top: 4px; border-top: 1px solid var(--border-subtle); text-align: left; justify-self: stretch; }
   .inv-compact .inv-product-row[data-expanded="true"] > :is(.inv-cell-ingredient, .inv-cell-moa, .inv-cell-price, .inv-cell-unit-cost, .inv-cell-vendor, .inv-cell-status)::before { content: attr(data-label); color: var(--text-secondary); font-weight: 500; }
