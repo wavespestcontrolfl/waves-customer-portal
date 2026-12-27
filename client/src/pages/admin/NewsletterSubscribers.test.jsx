@@ -373,7 +373,7 @@ describe('Newsletter subscriber list reads', () => {
     expect(screen.queryByRole('heading')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^(Active|Pending|Unsubscribed|Bounced|All)/ })).not.toBeInTheDocument();
     expect(screen.getAllByRole('button').map((b) => b.textContent.trim())).toEqual(['Add', 'Import', 'Export', 'Unsubscribe']);
-    expect(screen.getByRole('searchbox')).not.toHaveAttribute('placeholder');
+    expect(screen.getByRole('searchbox')).toHaveAttribute('placeholder', 'Search');
   });
 
   it('says who, from where and since when in plain words, and marks only what needs a look', async () => {

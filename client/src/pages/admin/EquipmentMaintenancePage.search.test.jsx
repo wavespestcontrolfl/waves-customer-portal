@@ -44,7 +44,7 @@ describe('search and filters', () => {
     mount();
     await screen.findByText(TRUCK.name);
     const search = screen.getByRole('searchbox', { name: 'Search equipment' });
-    expect(search).not.toHaveAttribute('placeholder');
+    expect(search).toHaveAttribute('placeholder', 'Search');
     fireEvent.change(search, { target: { value: 'sn-4410' } });
     expect(cards()).toEqual([SPRAYER.name]);
     fireEvent.change(search, { target: { value: 'example vehicle' } });

@@ -94,7 +94,7 @@ it("clears both journal dates without clearing the mobile search", async () => {
   window.history.replaceState({}, "", "/admin/accounting?tab=journal");
   render(<BrowserRouter><AccountingPage /></BrowserRouter>);
   const search = await screen.findByRole("searchbox", { name: "Search journal entries" });
-  expect(search).not.toHaveAttribute("placeholder");
+  expect(search).toHaveAttribute("placeholder", "Search");
   fireEvent.change(search, { target: { value: "fixture" } });
   const toggle = screen.getByRole("button", { name: /^Filters/ });
   expect(toggle).toHaveAttribute("aria-expanded", "false");

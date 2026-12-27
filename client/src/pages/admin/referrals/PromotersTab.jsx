@@ -45,7 +45,7 @@ export function PromotersTab({ rows, search, onSearch, busy, error, firstPageErr
   return <div className="space-y-4">
     <MobileCreateAction onClick={opening(onEnroll)}>Enroll customer</MobileCreateAction>
     {children}
-    <SearchInput aria-label="Search promoters" restHint="Search" className="md:max-w-md" value={search} onChange={(e) => onSearch(e.target.value)} />
+    <SearchInput aria-label="Search promoters" className="md:max-w-md" value={search} onChange={(e) => onSearch(e.target.value)} />
     {firstPageError && <ErrorRow what="promoters" onRetry={onReload} />}
     {!firstPageError && error && <ErrorRow what="promoters" onRetry={onRetry} />}
     {!firstPageError && (rows.length > 0 || line) && <Card className="overflow-hidden">

@@ -267,7 +267,7 @@ it("uses a single clean search box with no placeholder or Shared access clutter"
   expect(screen.queryByText(/Shared access for each neighborhood/i)).toBeNull();
   expect(screen.queryByText("Search people, addresses or neighborhoods")).toBeNull();
   const box = screen.getByRole("searchbox", { name: "Search people, addresses or neighborhoods" });
-  expect(box).not.toHaveAttribute("placeholder");
+  expect(box).toHaveAttribute("placeholder", "Search");
   fireEvent.change(box, { target: { value: "4455 Example" } });
   await waitFor(() => expect(rawAdminFetch.mock.calls.some(([p]) => p.includes("q=4455+Example") || p.includes("q=4455%20Example"))).toBe(true));
   // The search finds a home that is in no neighborhood yet, also from here.

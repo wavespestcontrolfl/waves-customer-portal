@@ -89,7 +89,7 @@ describeOrSkip('Staff search reach', () => {
     await db('message_drafts').whereIn('customer_id', people).del();
     await db('knowledge_base').where('slug', 'like', `${tag}-%`).del();
     await db('customer_contracts').whereIn('customer_id', people).del();
-    await db('referral_promoters').where({ last_name: tag }).del();
+    await db('referral_promoters').whereIn('last_name', [tag, `${tag}order`]).del();
     await db('scheduled_services').whereIn('customer_id', people).del();
     await db('customers').whereIn('id', people).del();
     if (admin) await db('technicians').where({ id: admin.id }).del();
@@ -102,6 +102,23 @@ describeOrSkip('Staff search reach', () => {
       const { promoters } = await get(`/referrals/promoters?search=${q(words)}`);
       expect(promoters.map((p) => p.last_name)).toEqual([tag]);
     }
+  });
+
+  test('promoters who brought in customers come first, then those who sent referrals, then A to Z, on every page', async () => {
+    const promoter = (n, first_name, sent, converted) => ({
+      first_name, last_name: `${tag}order`, customer_phone: `+1942${local.slice(0, 6)}${n}`, status: 'active',
+      total_referrals_sent: sent, total_referrals_converted: converted,
+    });
+    await db('referral_promoters').insert([
+      promoter(0, 'Stan', 0, 0), promoter(1, 'bill', 0, 0), promoter(2, 'Zoe', 1, 1), promoter(3, 'Adam', 0, 0),
+      promoter(4, 'Yan', 2, 0), promoter(5, 'Walt', 5, 3), promoter(6, 'Carl', null, null),
+    ]);
+    const names = [];
+    for (const page of [1, 2, 3]) {
+      const { promoters } = await get(`/referrals/promoters?status=all&limit=3&page=${page}&search=${q(`${tag}order`)}`);
+      names.push(...promoters.map((p) => p.first_name));
+    }
+    expect(names).toEqual(['Walt', 'Zoe', 'Yan', 'Adam', 'bill', 'Carl', 'Stan']);
   });
 
   test('a formatted phone number finds the document request, with the same total', async () => {
