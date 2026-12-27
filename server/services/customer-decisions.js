@@ -5,6 +5,8 @@
  * say what to do. It is context: nothing here stops a charge, a text or a visit, and the card says so.
  */
 const { etDateString, etCalendarDayOf } = require('../utils/datetime-et');
+const { validDateOnly } = require('../utils/date-only');
+const { customerCodeRedactor } = require('./customer-code-redactor');
 
 const ACTIONS = {
   no_charge: 'Do not charge',
@@ -16,32 +18,28 @@ const ACTIONS = {
   other: 'Decision',
 };
 const addressOf = (row) => [row.address_line1, row.address_line2, row.city].filter(Boolean).join(', ');
-const HOME = ['p.address_line1', 'p.address_line2', 'p.city'];
+// Where a visit was booked: its own stamp when it has one, since a home's address can be edited later.
+const bookedAt = (row) => (row.service_address_line1 ? [row.service_address_line1, row.service_address_line2, row.service_address_city].filter(Boolean).join(', ') : addressOf(row));
+const HOME = ['t.service_address_line1', 't.service_address_line2', 't.service_address_city', 'p.address_line1', 'p.address_line2', 'p.city'];
 const TARGETS = {
   invoice: { rows: (conn) => conn('invoices as t').select('t.id', 't.invoice_number'), label: (row) => `invoice ${row.invoice_number}` },
   visit: {
     rows: (conn) => conn('scheduled_services as t').leftJoin('customer_properties as p', 'p.id', 't.property_id').select('t.id', 't.service_type', 't.scheduled_date', 't.window_start', ...HOME),
-    label: (row) => `${row.service_type} on ${etCalendarDayOf(row.scheduled_date)}${row.window_start ? ` at ${String(row.window_start).slice(0, 5)}` : ''}, ${addressOf(row) || 'no home on record'}`,
+    label: (row) => `${row.service_type} on ${etCalendarDayOf(row.scheduled_date)}${row.window_start ? ` at ${String(row.window_start).slice(0, 5)}` : ''}, ${bookedAt(row) || 'no home on record'}`,
   },
   home: { rows: (conn) => conn('customer_properties as t').select('t.id', 't.address_line1', 't.address_line2', 't.city'), label: (row) => `the home at ${addressOf(row)}` },
 };
 const MAX_WORDS = 500;
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 const refusal = (error, code) => ({ error, code });
 const listOf = (value) => (Array.isArray(value) ? value : JSON.parse(value || '[]'));
 const keyOf = (targets) => targets.map((t) => `${t.type}:${t.id}`).sort().join(',');
 const day = (value) => (value ? etCalendarDayOf(value) : null);
 
-/** Masks every access code in this customer's free text, the codes on their file included. */
+/** Masks every access code in this customer's free text: every place a code is filed, for every home (customer-code-redactor.js). */
 async function codeMasker(conn, customerId) {
-  const { collectStoredAccessCodes, redactFreeTextAccessCodes } = require('./technician-visit-scope');
-  const [prefs, customer] = await Promise.all([
-    conn('property_preferences').where({ customer_id: customerId }).first('neighborhood_gate_code', 'property_gate_code', 'garage_code', 'lockbox_code'),
-    conn('customers').where({ id: customerId }).first('gate_code'),
-  ]);
-  const known = collectStoredAccessCodes(prefs, customer);
-  return (text) => redactFreeTextAccessCodes(String(text || ''), known);
+  const mask = await customerCodeRedactor(conn, customerId);
+  return (text) => mask(String(text || ''));
 }
 
 /** Every target, with its label, only when it is this customer's own. Two that read the same also carry their id. */
@@ -50,7 +48,7 @@ async function namedTargets(conn, customerId, targets) {
   for (const [type, { rows: read, label }] of Object.entries(TARGETS)) {
     const ids = [...new Set(targets.filter((t) => t.type === type).map((t) => t.id))];
     if (!ids.length) continue;
-    named.push(...(await read(conn).where('t.customer_id', customerId).whereIn('t.id', ids)).map((row) => ({ type, id: row.id, label: label(row) })));
+    named.push(...(await read(conn).where('t.customer_id', customerId).whereIn('t.id', ids).orderBy('t.id')).map((row) => ({ type, id: row.id, label: label(row) })));
   }
   const twice = (label) => named.filter((other) => other.label === label).length > 1;
   return named.map((target) => (twice(target.label) ? { ...target, label: `${target.label} (${target.id.slice(0, 8)})` } : target));
@@ -72,18 +70,23 @@ async function planDecision(conn, input) {
   if ((await codeMasker(conn, customer.id))(words) !== words) return refusal('That sounds like it holds a code. Codes have their own fields on the customer.', 'a_code');
   const today = etDateString();
   const endsOn = input.ends_on || null;
-  if (endsOn && (!DAY.test(endsOn) || endsOn < today)) return refusal('The end day must be today or later.', 'ends_on');
+  if (endsOn && (!validDateOnly(endsOn) || endsOn < today)) return refusal('The end day must be today or later.', 'ends_on');
   const asked = [...new Map((input.targets || []).map((t) => [`${t.type}:${t.id}`, { type: t.type, id: t.id }])).values()];
   const targets = await namedTargets(conn, customer.id, asked);
   if (targets.length !== asked.length) return refusal('One of those bills, visits or homes is not this customer\'s. Nothing was saved.', 'not_theirs');
   return { customer, action: input.action, words, endsOn, decidedOn: today, targets, replaces: await wouldReplace(conn, customer.id, input.action, targets) };
 }
 
-/** Saves it and ends the ones the plan said it replaces; every row stays. Null, and nothing saved, when those are no longer the ones. */
+/**
+ * Saves it and ends the ones the plan said it replaces; every row stays. Null, and nothing saved, when anything the plan
+ * showed has changed: the customer is gone, a target is no longer theirs or reads differently, or other decisions would end.
+ * A merge takes this same customer lock before it moves records, so the targets are read under it and never locked themselves.
+ */
 async function saveDecision(conn, plan, { recordedBy = null, source = 'bar' } = {}) {
   return conn.transaction(async (trx) => {
-    await trx('customers').where({ id: plan.customer.id }).forUpdate().first('id');
+    if (!await trx('customers').where({ id: plan.customer.id }).whereNull('deleted_at').forUpdate().first('id')) return null;
     const targets = plan.targets.map(({ type, id }) => ({ type, id }));
+    if (JSON.stringify(await namedTargets(trx, plan.customer.id, targets)) !== JSON.stringify(plan.targets)) return null;
     const same = (await wouldReplace(trx, plan.customer.id, plan.action, targets)).map((old) => old.id);
     if (same.join() !== plan.replaces.map((old) => old.id).join()) return null;
     const [row] = await trx('customer_decisions').insert({
@@ -104,11 +107,12 @@ async function listDecisions(conn, customerId, { asOf = null } = {}) {
   const rows = await conn('customer_decisions').where({ customer_id: customerId }).modify(known)
     .where((open) => open.whereNull('ends_on').orWhere('ends_on', '>=', etDateString(asOf || new Date())))
     .orderBy([{ column: 'decided_on', order: 'desc' }, { column: 'recorded_at', order: 'desc' }]);
-  const named = await namedTargets(conn, customerId, rows.flatMap((row) => listOf(row.targets)));
+  if (!rows.length) return [];
+  const [named, mask] = await Promise.all([namedTargets(conn, customerId, rows.flatMap((row) => listOf(row.targets))), codeMasker(conn, customerId)]);
   return rows.map((row) => {
     const targets = listOf(row.targets);
     return {
-      id: row.id, action: row.action, means: ACTIONS[row.action] || ACTIONS.other, words: row.words, decided_on: day(row.decided_on), ends_on: day(row.ends_on),
+      id: row.id, action: row.action, means: ACTIONS[row.action] || ACTIONS.other, words: mask(row.words), decided_on: day(row.decided_on), ends_on: day(row.ends_on),
       targets, about: targets.length ? targets.map((t) => named.find((n) => n.type === t.type && n.id === t.id)?.label || `a ${t.type} that is gone`) : ['the whole customer'],
     };
   });

@@ -9,6 +9,8 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 let mockHoldLive = false;
 jest.mock('../services/visit-hold', () => ({ heldColumn: () => (mockHoldLive ? ['held_at'] : []), rowIsHeld: (row) => mockHoldLive && Boolean(row.held_at) }));
 const mockPromises = jest.fn();
+const mockSet = jest.fn();
+jest.mock('../services/customer-dunning/balance-set', () => ({ resolveDunnableSet: (...args) => mockSet(...args) }));
 jest.mock('../services/visit-loops-facts', () => ({ loadCommitments: (...args) => mockPromises(...args) }));
 
 const migration = require('../models/migrations/20261227020000_customer_decisions');
@@ -39,14 +41,17 @@ jest.setTimeout(30000);
     await db.raw('CREATE SCHEMA ??', [schema]);
     for (const table of [
       `customers (${id}, first_name text, last_name text, gate_code text, deleted_at timestamptz)`,
-      `customer_properties (${owned}, active boolean DEFAULT true, is_primary boolean DEFAULT false, label text, address_line1 text, address_line2 text, city text)`,
-      `scheduled_services (${owned}, property_id uuid, scheduled_date date, window_start time, service_type text, status text, estimated_price numeric, notes text, internal_notes text, arrived_at timestamptz, check_in_time timestamptz, customer_confirmed boolean, held_at timestamptz)`,
-      `invoices (${owned}, invoice_number text, title text, total numeric, status text, service_date date, payer_id uuid)`,
+      `customer_properties (${owned}, active boolean DEFAULT true, is_primary boolean DEFAULT false, label text, address_line1 text, address_line2 text, city text, zip text, neighborhood_id uuid)`,
+      `scheduled_services (${owned}, service_address_line1 text, service_address_line2 text, service_address_city text, service_address_zip text, property_id uuid, scheduled_date date, window_start time, service_type text, status text, estimated_price numeric, notes text, internal_notes text, arrived_at timestamptz, check_in_time timestamptz, customer_confirmed boolean, held_at timestamptz)`,
+      `invoices (${owned}, invoice_number text, title text, total numeric, status text, service_date date, payer_id uuid, scheduled_send_error text)`,
       `invoice_followup_sequences (${owned}, invoice_id uuid, status text, next_touch_at timestamptz)`,
       `sms_log (${owned}, direction text, status text, message_type text, metadata jsonb, admin_user_id uuid, from_phone text)`,
       `call_log (${owned}, direction text, duration_seconds int)`,
       `home_notes (${owned}, body text)`,
       `customer_dunning_schedules (${owned}, status text, next_touch_at timestamptz)`,
+      `property_preference_overrides (${owned}, overrides jsonb)`,
+      `customer_access_codes (${owned}, suggested_customer_id uuid, property_id uuid, kind text, code text, instructions text)`,
+      `neighborhood_access (${id}, neighborhood_id uuid, code text, instructions text)`,
       `property_preferences (${owned}, neighborhood_gate_code text, property_gate_code text, garage_code text, lockbox_code text)`,
     ]) await db.raw(`CREATE TABLE ${table}`);
     await migration.up(db);
@@ -86,6 +91,47 @@ jest.setTimeout(30000);
     expect((await story()).gaps).toEqual(['Could not read open promises. Say it is unknown.']);
   });
 
+  test('a code filed for another home, in the codes list or for the neighborhood is hidden in every free text', async () => {
+    const hood = randomUUID();
+    await db('customer_properties').where({ id: oak }).update({ neighborhood_id: hood });
+    await one('property_preference_overrides', { customer_id: jane, overrides: { garage_code: 'BLUE77' } });
+    await one('customer_access_codes', { customer_id: jane, code: '90210' });
+    await one('neighborhood_access', { neighborhood_id: hood, code: '66811' });
+    await visit({ notes: 'Try blue77 first' });
+    mockPromises.mockResolvedValue({ weOwe: [{ description: 'Call about 90210' }], customerWaiting: [{ description: 'Told them 66811' }] });
+    await db('customer_decisions').insert({ customer_id: jane, action: 'other', words: 'Use 66811', targets: '[]', decided_on: dayAt(0), source: 'test' });
+    const told = JSON.stringify(await story());
+    for (const secret of ['blue77', '90210', '66811']) expect(told).not.toContain(secret);
+    expect(await decide({ words: 'Use 90210 there' })).toMatchObject({ code: 'a_code' });
+  });
+
+  test('a visit booked at another address than its home has now is not put at that home', async () => {
+    const id = await visit({ service_address_line1: '9 Old Rd', service_address_city: 'Venice' });
+    const { homes, visits_without_home: loose } = await story();
+    expect(homes[0].visits).toEqual([]);
+    expect(loose).toEqual([expect.objectContaining({ id, booked_at: '9 Old Rd, Venice' })]);
+    expect((await decide({ action: 'keep_visit', targets: [{ type: 'visit', id }] })).about[0]).toContain('9 Old Rd, Venice');
+  });
+
+  test('a reminder that would not go out is not shown as coming', async () => {
+    for (const over of [{ status: 'processing' }, { payer_id: randomUUID() }, { scheduled_send_error: 'payer_billed:x' }, { invoice_number: 'GOES' }]) {
+      await one('invoice_followup_sequences', { customer_id: jane, invoice_id: await bill(over), status: 'active', next_touch_at: addETDays(new Date(), 3) });
+    }
+    expect((await story()).bills.filter((b) => b.reminders_start).map((b) => b.number)).toEqual(['GOES']);
+  });
+
+  test('nothing is saved when the customer or a named record changed after the plan', async () => {
+    const id = await bill({});
+    const plan = await planDecision(db, { customer_id: jane, action: 'no_charge', words: 'Hold', targets: [{ type: 'invoice', id }] });
+    await db('invoices').where({ id }).update({ customer_id: bob });
+    expect(await saveDecision(db, plan)).toBeNull();
+    await db('invoices').where({ id }).update({ customer_id: jane });
+    await db('customers').where({ id: jane }).update({ deleted_at: new Date() });
+    expect(await saveDecision(db, plan)).toBeNull();
+    await db('customers').where({ id: jane }).update({ deleted_at: null });
+    expect(await saveDecision(db, plan)).toMatchObject({ replaced: 0 });
+  });
+
   test('an open past visit says whether we arrived', async () => {
     await visit({ scheduled_date: dayAt(-3), service_type: 'Lawn', status: 'on_site', arrived_at: new Date() });
     await visit({ scheduled_date: dayAt(-4), service_type: 'Shrub' });
@@ -106,8 +152,15 @@ jest.setTimeout(30000);
     const { decisions, conflicts } = await story();
     expect(decisions).toEqual([expect.objectContaining({ words: 'Hold these for now', about: ['invoice A-1', 'invoice A-2'], decided_on: dayAt(0) })]);
     expect(conflicts).toEqual([expect.stringMatching(/^Invoice A-1: .*"Hold these for now", and its next payment reminder is scheduled for/)]);
-    // One combined schedule, paused: nothing is about to go out.
-    await one('customer_dunning_schedules', { customer_id: jane, status: 'paused', next_touch_at: addETDays(new Date(), 3) });
+    // One combined schedule replaces the reminders of the bills in its set, the ones with none of their own included.
+    const schedule = await one('customer_dunning_schedules', { customer_id: jane, status: 'active', next_touch_at: addETDays(new Date(), 6) });
+    const dates = async () => Object.fromEntries((await story()).bills.map((b) => [b.number, b.reminders_start]));
+    mockSet.mockResolvedValue({ members: [{ invoice_id: second }] });
+    expect(await dates()).toEqual({ 'A-1': undefined, 'A-2': dayAt(6), 'A-3': undefined });
+    mockSet.mockResolvedValue({ reason: 'balance_incomplete', members: [] });
+    expect((await story()).gaps).toEqual(['Could not read bills. Say it is unknown.']);
+    mockSet.mockResolvedValue({ members: [{ invoice_id: first }] });
+    await db('customer_dunning_schedules').where({ id: schedule }).update({ status: 'paused' });
     expect((await story()).conflicts).toEqual([]);
   });
 
