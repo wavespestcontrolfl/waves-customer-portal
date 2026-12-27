@@ -29,7 +29,7 @@ function rateOf(low, high, unit) {
   const [, name, area] = /^(fl oz|oz|lb|g|pints|pt)\b.*?(?:per|\/) ?(.*)$/i.exec(unit) || [];
   if (!name) return null;
   const scale = [[/^100 ?gal/i, 1 / 100, 'gal'], [/^gal/i, 1, 'gal'], [/^acre/i, 1 / 43.56, 'area'], [/^1,000 sq ft/i, 1, 'area'], [/^5,000 sq ft/i, 1 / 5, 'area']].find(([test]) => test.test(area));
-  return scale && { low: low * OUNCES[name] * scale[1], high: high * OUNCES[name] * scale[1], per: scale[2] };
+  return scale && { low: low * OUNCES[name] * scale[1], high: high * OUNCES[name] * scale[1], per: `${/^(fl oz|pt|pints)$/.test(name) ? 'fluid' : 'dry'} ${scale[2]}` };
 }
 const amountOf = (text) => { const [, low, high, unit] = /^([\d.]+)(?: to ([\d.]+))? (.*)$/.exec(text.replace(/\s*\([^)]*\)/g, '')) || []; return low ? rateOf(Number(low), Number(high || low), unit) : null; };
 const oneProduct = parts.filter(([, part]) => part.label && !Array.isArray(part.label))

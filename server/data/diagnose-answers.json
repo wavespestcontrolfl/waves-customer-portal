@@ -69,7 +69,7 @@
     "quote": "Brown Patch (Rhizoctonia solani) and other Rhizoctonia (R. spp.) diseases such as Large Patch, Zoysia Patch, Leaf & Sheath Spot (R. zeae) | 1.5-3 fl oz product per 1,000 sq ft | 14-28 days. For Large Patch of all warm-season turfgrasses, make 1 or 2 applications in the fall prior to infection or when conditions are favorable for infection."
    },
    "repeat": "14 to 28 days, 2 in a row at most, then a fungicide from another group",
-   "limits": "23.75 fl oz per 1,000 sq ft a year at most. Artavia, Heritage and Headway count together for 2 in a row"
+   "limits": "23.75 fl oz per 1,000 sq ft a year at most. Artavia, Heritage and Headway count together for 2 in a row. Our lawn program uses Artavia, then Velista, for this"
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/LH044",
@@ -97,8 +97,8 @@
     "unit": "oz product/1,000 sq ft",
     "quote": "Take-all root rot Bermudagrass Decline (Gaeumannomyces spp.) | Use Rate (oz product/1,000 sq ft): 0.4 | Application Interval (days): 28"
    },
-   "repeat": "Every 28 days starting May (preventive)",
-   "limits": "Preventive only; max 10 lb/acre/yr (3.67 oz/1,000 sq ft/yr); phytotoxic to apples/crabapples; no DMI bermudagrass risk."
+   "repeat": "28 days, 2 in a row at most, then a fungicide from another group",
+   "limits": "It prevents, it does not cure. 3.67 oz per 1,000 sq ft a year at most. Our lawn program uses Artavia, then Headway or Artavia, for this"
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/LH079",
@@ -396,8 +396,8 @@
     "unit": "fl oz/1,000 sq ft",
     "quote": "Gray Leaf Spot (Pyricularia grisea) | 1.5-3 fl oz product per 1,000 sq ft | 14-28 days"
    },
-   "repeat": null,
-   "limits": null
+   "repeat": "14 to 28 days, 2 in a row at most, then a fungicide from another group",
+   "limits": "Our lawn program uses Artavia for this"
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/PP126",
@@ -769,11 +769,11 @@
    ],
    "amount": "0.085 fl oz (2.5 mL) per gallon",
    "label": {
-    "epa": "8033-106",
     "low": 8.5,
     "high": 8.5,
-    "unit": "oz/100 gal",
-    "quote": "Mealybugs, such as Citrus, Obscure, Longtail, Pink Hybiscus, and Madeira mealybugs | 8.5 | OUNCES of TriStar 8.5 SL Insecticide per 100 GALLONS*"
+    "unit": "fl oz/100 gal",
+    "quote": "Mealybugs, such as Citrus, Obscure, Longtail, Pink Hybiscus, and Madeira mealybugs | 8.5 | Fluid Ounces of TriStar 8.5 SL Insecticide per 100 Gallons",
+    "epa": "8033-106"
    },
    "repeat": "Repeat in 7 to 14 days for hatching crawlers; max 4/yr",
    "limits": "Max 92.5 fl oz/acre/yr; do not spray while bees visit; not for bearing fruit trees; test surfactant on a small area first."
@@ -935,11 +935,11 @@
    ],
    "amount": "0.04 fl oz (1.15 mL) per gallon",
    "label": {
-    "epa": "8033-106",
     "low": 4.0,
     "high": 4.0,
-    "unit": "oz/100 gal",
-    "quote": "Aphids, such as Green Peach, Wooly, Melon, and Cotton aphid | 4.0 | OUNCES of TriStar 8.5 SL Insecticide per 100 GALLONS*"
+    "unit": "fl oz/100 gal",
+    "quote": "Aphids, such as Green Peach, Wooly, Melon, and Cotton aphid | 4.0 | Fluid Ounces of TriStar 8.5 SL Insecticide per 100 Gallons",
+    "epa": "8033-106"
    },
    "repeat": "Every 7 days if needed; max 4 apps/year",
    "limits": "Max 92.5 fl oz/acre/yr; do not spray while bees visit; not for bearing fruit trees; keep off water."
@@ -1714,7 +1714,7 @@
      "low": null,
      "high": 0.667,
      "unit": "fl oz per 1,000 sq ft",
-     "quote": "Animal Runs, Lawns: 1.0 oz. in a sufficient amount of water (minimum 1 gal.) to cover 1,500 ft2"
+     "quote": "General Surface Application (carpets, furniture, pet sleeping areas & throw rugs): 1 oz. per gal. of water, 1 gal. per 1,500 ft2"
     }
    ],
    "repeat": "Tekko on the first treatment only. For the follow-up, use the Flea card",
