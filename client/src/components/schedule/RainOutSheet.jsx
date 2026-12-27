@@ -855,7 +855,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
   return (
     <UiSurface density="comfortable">
       <Dialog open className="admin-shell-v2 staff-visit-move" onClose={closeIfIdle} layer={110} aria-label="Quick Move Appointment">
-        <DialogHeader><DialogTitle>Quick Move</DialogTitle></DialogHeader>
+        <DialogHeader onClose={committed ? closeIfIdle : undefined}><DialogTitle>Quick Move</DialogTitle></DialogHeader>
         <DialogBody className="space-y-4">
           <MoveHeading service={service} options={options} />
           {!options && !error && <p className="py-4 text-center text-14 text-ink-secondary">Loading…</p>}
@@ -912,7 +912,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
 
               {routeOffered && (
                 <ChoiceButtons label="Which stops to move" className="grid-cols-2" value={scope} onChange={setScope}
-                  choices={[['job', 'This stop'], ['route', routeStale ? 'This + rest of route' : `This + ${routeCount} more`]]} />
+                  choices={[['job', 'Only this stop'], ['route', routeStale ? 'Rest of route' : `Rest of route (${routeCount + 1} stops)`]]} />
               )}
 
               {!pickSelected && (
@@ -930,8 +930,8 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
           )}
           {error && <div role="alert" ref={showNow} className={ALERT_BOX}>{error}</div>}
           {/* At the end of the page, not pinned: a move is pressed after its warnings and the text choice have been passed. */}
-          <div className="grid grid-cols-2 gap-2">
-            <Button variant="ghost" onClick={closeIfIdle} disabled={busy}>{committed ? 'Close' : 'Cancel'}</Button>
+          <div className={committed ? 'grid' : 'grid grid-cols-2 gap-2'}>
+            {!committed && <Button variant="ghost" onClick={closeIfIdle} disabled={busy}>Cancel</Button>}
             {!options && error && <Button onClick={() => { setError(''); setRouteRetry((n) => n + 1); }}>Retry</Button>}
             {options && (
               <Button onClick={handleCommit} disabled={moveLocked} className="[overflow-wrap:anywhere]">

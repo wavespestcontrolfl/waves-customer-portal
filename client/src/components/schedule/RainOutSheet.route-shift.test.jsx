@@ -52,7 +52,7 @@ async function open() {
   render(<RainOutSheet service={{ id: 'visit-1', customerName: 'Fixture Customer' }} onClose={vi.fn()} onDone={vi.fn()} />);
   await screen.findByText('Today, 2:00 PM');
 }
-const restOfRoute = () => fireEvent.click(screen.getByRole('button', { name: /^This \+ / }));
+const restOfRoute = () => fireEvent.click(screen.getByRole('button', { name: /^Rest of route/ }));
 
 describe('RainOutSheet: stops a rest-of-route move would land outside the shift', () => {
   it('says nothing for this stop only, and names the count and the first window for the rest of the route', async () => {
@@ -63,7 +63,7 @@ describe('RainOutSheet: stops a rest-of-route move would land outside the shift'
     expect(screen.getByText("⚠️ With the rest of the route, 2 stops land outside the technician's shift hours (first: 5:00 PM-6:00 PM). Shift hours alone do not block this move.")).toBeInTheDocument();
     // The office's move is allowed.
     expect(screen.getByRole('button', { name: /^Move/ })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'This stop' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Only this stop' }));
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
   });
 
@@ -99,7 +99,7 @@ describe('RainOutSheet: stops a rest-of-route move would land outside the shift'
     restOfRoute();
     expect(screen.getByText(NOTICE)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'tech_emergency' } });
-    expect(await screen.findByRole('button', { name: 'This + rest of route' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Rest of route' })).toBeInTheDocument();
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
     // The time is still the picked one.
     expect(screen.getByText('Today, 2:00 PM')).toBeInTheDocument();

@@ -48,8 +48,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
-async function move(onDone) {
-  render(<RainOutSheet service={{ id: 'visit-1', customerName: 'Fixture Customer' }} onClose={vi.fn()} onDone={onDone} />);
+async function move(onDone, onClose = vi.fn()) {
+  render(<RainOutSheet service={{ id: 'visit-1', customerName: 'Fixture Customer' }} onClose={onClose} onDone={onDone} />);
   const button = await screen.findByRole('button', { name: 'Move appointment' });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
@@ -59,10 +59,16 @@ describe('RainOutSheet commit result', () => {
   it('keeps a not-texted result on screen and locks a second Move', async () => {
     commitBody = { movedCount: 1, failedCount: 0, results: [{ id: 'visit-1', ok: true, smsSent: false }] };
     const onDone = vi.fn();
-    await move(onDone);
+    const onClose = vi.fn();
+    await move(onDone, onClose);
     expect(await screen.findByText(/customer NOT texted\.\s+Some customers were NOT texted/)).toBeInTheDocument();
     expect(onDone).toHaveBeenCalledWith(expect.objectContaining({ movedCount: 1, notTexted: true, failedCount: 0, overlapCount: 0 }));
     expect(screen.getByRole('button', { name: 'Moved' })).toBeDisabled();
+    // What is left is the X (owner 2026-12-26), not a Cancel that can no longer cancel.
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Close')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it('hands a clean move to the parent with no warning shown', async () => {
@@ -250,7 +256,7 @@ describe('RainOutSheet: rest of route waits for the list of the new reason', () 
     render(<RainOutSheet service={{ id: 'visit-1', customerName: 'Fixture Customer' }} onClose={vi.fn()} onDone={vi.fn()} />);
     const move = await screen.findByRole('button', { name: /^Move/ });
     await waitFor(() => expect(move).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: 'This + 2 more' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rest of route (3 stops)' }));
   }
   const reroute = (handler) => {
     const base = fetchMock.getMockImplementation();
@@ -261,7 +267,7 @@ describe('RainOutSheet: rest of route waits for the list of the new reason', () 
     await openWithRoute();
     expect(screen.getByRole('button', { name: 'Move 3 stops' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Text customers' })).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.click(screen.getByRole('button', { name: 'This stop' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Only this stop' }));
     expect(screen.getByRole('button', { name: 'Move appointment' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Text customer' })).toBeInTheDocument();
   });
@@ -275,14 +281,14 @@ describe('RainOutSheet: rest of route waits for the list of the new reason', () 
     })); }));
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'tech_emergency' } });
     expect(screen.getByRole('button', { name: /^Move/ })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'This + rest of route' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rest of route' })).toBeInTheDocument();
     // This stop alone does not wait on the route list.
-    fireEvent.click(screen.getByRole('button', { name: 'This stop' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Only this stop' }));
     expect(screen.getByRole('button', { name: /^Move/ })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: /^This \+ / }));
+    fireEvent.click(screen.getByRole('button', { name: /^Rest of route/ }));
     expect(screen.getByRole('button', { name: /^Move/ })).toBeDisabled();
     release();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'This + 3 more' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Rest of route (4 stops)' })).toBeInTheDocument());
     expect(screen.getByRole('button', { name: /^Move/ })).toBeEnabled();
   });
 
@@ -298,19 +304,19 @@ describe('RainOutSheet: rest of route waits for the list of the new reason', () 
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'tech_emergency' } });
     expect(await screen.findByText(/Could not refresh the rest of the route/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Move/ })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'This stop' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Only this stop' }));
     expect(screen.getByRole('button', { name: /^Move/ })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: /^This \+ / }));
+    fireEvent.click(screen.getByRole('button', { name: /^Rest of route/ }));
     expect(screen.getByRole('button', { name: /^Move/ })).toBeDisabled();
 
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.queryByText(/Could not refresh the rest of the route/)).not.toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'This + 3 more' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rest of route (4 stops)' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Move/ })).toBeEnabled();
   });
 
-  it('drops a rest-of-route pick when the new list has no other stop, so This stop stays reachable', async () => {
+  it('drops a rest-of-route pick when the new list has no other stop, so this stop alone stays reachable', async () => {
     await openWithRoute();
     let rainFails = false;
     const base = fetchMock.getMockImplementation();
@@ -325,7 +331,7 @@ describe('RainOutSheet: rest of route waits for the list of the new reason', () 
       return base(url, init);
     });
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'tech_emergency' } });
-    await waitFor(() => expect(screen.queryByRole('button', { name: /^This \+ / })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Rest of route/ })).not.toBeInTheDocument());
     expect(screen.getByRole('button', { name: /^Move/ })).toBeEnabled();
 
     // Back to rain with a failing refetch: the move is this stop alone, so it is not locked.
@@ -424,7 +430,7 @@ describe('RainOutSheet: SWFL weather options and live SMS preview', () => {
 
     for (const code of ['tech_sick', 'tech_injury']) {
       fireEvent.change(reasonSelect, { target: { value: code } });
-      expect(await screen.findByRole('button', { name: 'This + 2 more' })).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: 'Rest of route (3 stops)' })).toBeInTheDocument();
     }
   });
 
