@@ -51,21 +51,25 @@ const visitRows = (conn, customerId, today) => conn('scheduled_services').where(
 // reminder of its own, and no other bill is reminded while it is open.
 const REMINDER_HOLD = /^(?:payer_billed|chemical_addon_review):/;
 async function readBills(conn, customerId, now) {
-  const { isTerminalInvoice } = require('./invoice-followups');
+  const { isTerminalInvoice, sequenceAnchor, liveNextTouchAt } = require('./invoice-followups');
   const [rows, combined] = await Promise.all([billRows(conn, customerId), require('./customer-dunning/schedule').openScheduleFor(customerId, { database: conn })]);
   const set = combined && await require('./customer-dunning/balance-set').resolveDunnableSet(customerId, { database: conn, now });
   if (set?.reason === 'balance_incomplete') throw new Error('combined reminder set unreadable');
-  const covered = new Set((set?.members || []).map((member) => String(member.invoice_id)));
+  // As its runner decides (customer-dunning/runner.js sendable): a set on hold, or with nothing active in it, sends nothing.
+  const sends = combined?.status === 'active' && ['multi', 'single'].includes(set.kind) && set.activeCount > 0;
+  const covered = new Set(sends ? set.members.map((member) => String(member.invoice_id)) : []);
   const next = (row) => {
     if (isTerminalInvoice(row) || row.payer_id || REMINDER_HOLD.test(row.scheduled_send_error || '')) return null;
-    if (combined) return covered.has(String(row.id)) && combined.status === 'active' ? combined.next_touch_at : null;
-    return row.reminder_status === 'active' ? row.next_touch_at : null;
+    if (combined) return covered.has(String(row.id)) ? combined.next_touch_at : null;
+    // The stored date can belong to another cadence, and a finished one can be resumed: ask for the date it will really use.
+    return ['active', 'completed'].includes(row.reminder_status) ? liveNextTouchAt(row.id, { ...row, status: row.reminder_status, anchor_at: sequenceAnchor(row), created_at: row.reminder_created_at }, now) : null;
   };
-  return rows.map((row) => ({ ...row, next_reminder: next(row) }));
+  return Promise.all(rows.map(async (row) => ({ ...row, next_reminder: await next(row) })));
 }
 const billRows = (conn, customerId) => conn('invoices as i').leftJoin('invoice_followup_sequences as f', 'f.invoice_id', 'i.id')
   .where('i.customer_id', customerId).orderBy('i.created_at', 'desc').limit(MAX_BILLS + 1)
-  .select('i.id', 'i.invoice_number', 'i.title', 'i.total', 'i.status', 'i.service_date', 'i.payer_id', 'i.scheduled_send_error', 'f.status as reminder_status', 'f.next_touch_at');
+  .select('i.id', 'i.invoice_number', 'i.title', 'i.total', 'i.status', 'i.service_date', 'i.payer_id', 'i.scheduled_send_error', 'f.status as reminder_status', 'f.next_touch_at',
+    'f.step_index', 'f.anchor_at', 'f.created_at as reminder_created_at', 'i.sent_at as invoice_sent_at', 'i.sms_sent_at as invoice_sms_sent_at', 'i.created_at as invoice_created_at');
 
 async function readPromises(conn, customerId, now, masker) {
   const [mask, { weOwe, customerWaiting }] = await Promise.all([masker, require('./visit-loops-facts').loadCommitments({ conn, customerId, now, strict: true })]);

@@ -24,7 +24,7 @@ const HOME = ['t.service_address_line1', 't.service_address_line2', 't.service_a
 const TARGETS = {
   invoice: { rows: (conn) => conn('invoices as t').select('t.id', 't.invoice_number'), label: (row) => `invoice ${row.invoice_number}` },
   visit: {
-    rows: (conn) => conn('scheduled_services as t').leftJoin('customer_properties as p', 'p.id', 't.property_id').select('t.id', 't.service_type', 't.scheduled_date', 't.window_start', ...HOME),
+    rows: (conn) => conn('scheduled_services as t').leftJoin('customer_properties as p', { 'p.id': 't.property_id', 'p.customer_id': 't.customer_id' }).select('t.id', 't.service_type', 't.scheduled_date', 't.window_start', ...HOME),
     label: (row) => `${row.service_type} on ${etCalendarDayOf(row.scheduled_date)}${row.window_start ? ` at ${String(row.window_start).slice(0, 5)}` : ''}, ${bookedAt(row) || 'no home on record'}`,
   },
   home: { rows: (conn) => conn('customer_properties as t').select('t.id', 't.address_line1', 't.address_line2', 't.city'), label: (row) => `the home at ${addressOf(row)}` },
@@ -42,14 +42,16 @@ async function codeMasker(conn, customerId) {
   return (text) => mask(String(text || ''));
 }
 
-/** Every target, with its label, only when it is this customer's own. Two that read the same also carry their id. */
+/** Every target, in the order asked, with its label, only when it is this customer's own. Two that read the same also carry their id. */
 async function namedTargets(conn, customerId, targets) {
   const named = [];
   for (const [type, { rows: read, label }] of Object.entries(TARGETS)) {
     const ids = [...new Set(targets.filter((t) => t.type === type).map((t) => t.id))];
     if (!ids.length) continue;
-    named.push(...(await read(conn).where('t.customer_id', customerId).whereIn('t.id', ids).orderBy('t.id')).map((row) => ({ type, id: row.id, label: label(row) })));
+    named.push(...(await read(conn).where('t.customer_id', customerId).whereIn('t.id', ids)).map((row) => ({ type, id: row.id, label: label(row) })));
   }
+  const place = (target) => targets.findIndex((t) => t.type === target.type && t.id === target.id);
+  named.sort((a, b) => place(a) - place(b));
   const twice = (label) => named.filter((other) => other.label === label).length > 1;
   return named.map((target) => (twice(target.label) ? { ...target, label: `${target.label} (${target.id.slice(0, 8)})` } : target));
 }
@@ -67,14 +69,17 @@ async function planDecision(conn, input) {
   if (!Object.hasOwn(ACTIONS, input.action)) return refusal('Say what is decided: no charge, no reminders, keep the visit, and so on.', 'no_action');
   const words = String(input.words || '').replace(/\s+/g, ' ').trim();
   if (!words || words.length > MAX_WORDS) return refusal(`Give the words of the decision, up to ${MAX_WORDS} characters.`, 'words');
-  if ((await codeMasker(conn, customer.id))(words) !== words) return refusal('That sounds like it holds a code. Codes have their own fields on the customer.', 'a_code');
+  const mask = await codeMasker(conn, customer.id);
+  if (mask(words) !== words) return refusal('That sounds like it holds a code. Codes have their own fields on the customer.', 'a_code');
   const today = etDateString();
   const endsOn = input.ends_on || null;
   if (endsOn && (!validDateOnly(endsOn) || endsOn < today)) return refusal('The end day must be today or later.', 'ends_on');
   const asked = [...new Map((input.targets || []).map((t) => [`${t.type}:${t.id}`, { type: t.type, id: t.id }])).values()];
   const targets = await namedTargets(conn, customer.id, asked);
   if (targets.length !== asked.length) return refusal('One of those bills, visits or homes is not this customer\'s. Nothing was saved.', 'not_theirs');
-  return { customer, action: input.action, words, endsOn, decidedOn: today, targets, replaces: await wouldReplace(conn, customer.id, input.action, targets) };
+  // An older decision can hold a code that was filed after it was saved.
+  const replaces = (await wouldReplace(conn, customer.id, input.action, targets)).map((old) => ({ id: old.id, words: mask(old.words) }));
+  return { customer, action: input.action, words, endsOn, decidedOn: today, targets, replaces };
 }
 
 /**

@@ -30,7 +30,7 @@ Use for: "remember, hold these five bills", "remember to keep her Sunday visit",
   },
 }];
 
-const CHANGED = { error: 'Another decision on the same thing was saved after this card was shown. Nothing was saved. Try again.', code: 'preview_changed', failed: true, preview_changed: true };
+const CHANGED = { error: 'Something this card named has changed since it was shown. Nothing was saved. Try again.', code: 'preview_changed', failed: true, preview_changed: true };
 const nameOf = (customer) => [customer.first_name, customer.last_name].filter(Boolean).join(' ');
 
 async function takeBack(input) {
@@ -51,10 +51,11 @@ async function executeCustomerDecisionTool(toolName, input = {}, actionContext =
   if (plan.error) return plan;
   const about = { tool: toolName, customer_id: plan.customer.id, customer_name: nameOf(plan.customer), means: ACTIONS[plan.action], words: plan.words,
     about: plan.targets.length ? plan.targets.map((t) => t.label) : ['the whole customer'], ends_on: plan.endsOn, replaces: plan.replaces.map((old) => old.words) };
-  // What the card showed: Confirm saves only while it would still end exactly these decisions.
-  const version = { replaces: plan.replaces.map((old) => old.id) };
+  // What the card showed: Confirm saves only while it still names the same records, in the same words, and ends the same decisions.
+  const version = { replaces: plan.replaces.map((old) => old.id), about: plan.targets.map((t) => `${t.type}:${t.id}:${t.label}`) };
+  const pin = (value) => JSON.stringify([value?.replaces, value?.about]);
   if (input.confirmed !== true) return { preview: true, ...about, _version: version, note: 'PREVIEW ONLY: nothing was saved.' };
-  const pinned = JSON.stringify(input._verified_customer_decision_version) === JSON.stringify(version);
+  const pinned = pin(input._verified_customer_decision_version) === pin(version);
   const saved = pinned && await Decisions.saveDecision(db, plan, { recordedBy: actionContext.technicianId || null });
   if (!saved) return CHANGED;
   return { success: true, decision_id: saved.id, replaced: saved.replaced, ...about };

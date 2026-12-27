@@ -43,8 +43,8 @@ jest.setTimeout(30000);
       `customers (${id}, first_name text, last_name text, gate_code text, deleted_at timestamptz)`,
       `customer_properties (${owned}, active boolean DEFAULT true, is_primary boolean DEFAULT false, label text, address_line1 text, address_line2 text, city text, zip text, neighborhood_id uuid)`,
       `scheduled_services (${owned}, service_address_line1 text, service_address_line2 text, service_address_city text, service_address_zip text, property_id uuid, scheduled_date date, window_start time, service_type text, status text, estimated_price numeric, notes text, internal_notes text, arrived_at timestamptz, check_in_time timestamptz, customer_confirmed boolean, held_at timestamptz)`,
-      `invoices (${owned}, invoice_number text, title text, total numeric, status text, service_date date, payer_id uuid, scheduled_send_error text)`,
-      `invoice_followup_sequences (${owned}, invoice_id uuid, status text, next_touch_at timestamptz)`,
+      `invoices (${owned}, invoice_number text, title text, total numeric, status text, service_date date, payer_id uuid, scheduled_send_error text, sent_at timestamptz, sms_sent_at timestamptz)`,
+      `invoice_followup_sequences (${owned}, invoice_id uuid, status text, next_touch_at timestamptz, step_index int DEFAULT 0, anchor_at timestamptz)`,
       `sms_log (${owned}, direction text, status text, message_type text, metadata jsonb, admin_user_id uuid, from_phone text)`,
       `call_log (${owned}, direction text, duration_seconds int)`,
       `home_notes (${owned}, body text)`,
@@ -120,6 +120,32 @@ jest.setTimeout(30000);
     expect((await story()).bills.filter((b) => b.reminders_start).map((b) => b.number)).toEqual(['GOES']);
   });
 
+  test('the reminder date follows the cadence that is live, not the one that stored it', async () => {
+    process.env.GATE_DUNNING_LADDER_90 = 'true';
+    try {
+      const { computeNextTouchAt } = require('../services/invoice-followups');
+      const sent = addETDays(new Date(), -5);
+      await one('invoice_followup_sequences', { customer_id: jane, invoice_id: await bill({ sent_at: sent }), status: 'active', step_index: 1, next_touch_at: addETDays(sent, 7) });
+      expect((await story()).bills[0].reminders_start).toBe(etDateString(computeNextTouchAt(sent, 1)));
+      expect((await story()).bills[0].reminders_start).not.toBe(etDateString(addETDays(sent, 7)));
+    } finally { delete process.env.GATE_DUNNING_LADDER_90; }
+  });
+
+  test('a card is refused once a named visit moved; another customer\'s address and a code filed later stay hidden', async () => {
+    const theirs = await one('customer_properties', { customer_id: bob, address_line1: '7 Bob Way' });
+    const id = await visit({ property_id: theirs });
+    const input = { action: 'keep_visit', words: 'Keep the 55731 one', targets: [{ type: 'visit', id }] };
+    const card = await decide(input);
+    expect(JSON.stringify(card)).not.toContain('7 Bob Way');
+    await db('scheduled_services').where({ id }).update({ scheduled_date: dayAt(8) });
+    expect(await decide({ ...input, confirmed: true, _verified_customer_decision_version: card._version })).toMatchObject({ code: 'preview_changed' });
+    expect(await confirm(input)).toMatchObject({ success: true });
+    await one('customer_access_codes', { customer_id: jane, code: '55731' });
+    const again = await decide({ ...input, words: 'Keep it' });
+    expect(again.replaces).toHaveLength(1);
+    expect(JSON.stringify(again)).not.toContain('55731');
+  });
+
   test('nothing is saved when the customer or a named record changed after the plan', async () => {
     const id = await bill({});
     const plan = await planDecision(db, { customer_id: jane, action: 'no_charge', words: 'Hold', targets: [{ type: 'invoice', id }] });
@@ -155,11 +181,15 @@ jest.setTimeout(30000);
     // One combined schedule replaces the reminders of the bills in its set, the ones with none of their own included.
     const schedule = await one('customer_dunning_schedules', { customer_id: jane, status: 'active', next_touch_at: addETDays(new Date(), 6) });
     const dates = async () => Object.fromEntries((await story()).bills.map((b) => [b.number, b.reminders_start]));
-    mockSet.mockResolvedValue({ members: [{ invoice_id: second }] });
+    mockSet.mockResolvedValue({ kind: 'single', activeCount: 1, members: [{ invoice_id: second }] });
     expect(await dates()).toEqual({ 'A-1': undefined, 'A-2': dayAt(6), 'A-3': undefined });
-    mockSet.mockResolvedValue({ reason: 'balance_incomplete', members: [] });
+    for (const none of [{ kind: 'hold', reason: 'member_paused', activeCount: 1 }, { kind: 'single', activeCount: 0 }]) {
+      mockSet.mockResolvedValue({ ...none, members: [{ invoice_id: second }] });
+      expect((await dates())['A-2']).toBeUndefined();
+    }
+    mockSet.mockResolvedValue({ kind: 'hold', reason: 'balance_incomplete', members: [] });
     expect((await story()).gaps).toEqual(['Could not read bills. Say it is unknown.']);
-    mockSet.mockResolvedValue({ members: [{ invoice_id: first }] });
+    mockSet.mockResolvedValue({ kind: 'single', activeCount: 1, members: [{ invoice_id: first }] });
     await db('customer_dunning_schedules').where({ id: schedule }).update({ status: 'paused' });
     expect((await story()).conflicts).toEqual([]);
   });
