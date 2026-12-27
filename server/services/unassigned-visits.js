@@ -43,14 +43,30 @@ function byStop(rows) {
   return [...stops.values()].slice(0, LISTED);
 }
 
+const minutesOf = (time) => Number(String(time).slice(0, 2)) * 60 + Number(String(time).slice(3, 5));
+
+// The hours the whole stop needs, since one assignment gives every service in it: from the first start to the last
+// end, and long enough for the service that finishes last.
+function stopHours(rows) {
+  const timed = rows.filter((row) => row.window_start).map((row) => {
+    const start = String(row.window_start).slice(0, 5);
+    const minutes = Number(row.estimated_duration_minutes) || 60;
+    return { start, minutes, end: String(row.window_end || deriveWindowEnd(start, minutes) || '23:59').slice(0, 5) };
+  });
+  if (!timed.length) return { windowStart: null, windowEnd: null, durationMinutes: Math.max(...rows.map((row) => Number(row.estimated_duration_minutes) || 60)) };
+  const windowStart = timed.map((row) => row.start).sort()[0];
+  return {
+    windowStart, windowEnd: timed.map((row) => row.end).sort().at(-1),
+    durationMinutes: Math.max(...timed.map((row) => minutesOf(row.start) - minutesOf(windowStart) + row.minutes)),
+  };
+}
+
 async function describeStop(conn, [first, ...others], { places, addons }) {
   const ids = [first, ...others].map((row) => row.id);
   const place = places.get(String(first.id));
   const date = dateOnlyString(first.scheduled_date);
-  const durationMinutes = Number(first.estimated_duration_minutes) || 60;
-  const windowStart = first.window_start ? String(first.window_start).slice(0, 5) : null;
   const facts = {
-    windowStart, windowEnd: first.window_end || (windowStart && deriveWindowEnd(windowStart, durationMinutes)), durationMinutes,
+    ...stopHours([first, ...others]),
     serviceId: first.service_id, serviceType: first.service_type, serviceAddons: [...others, ...addons.filter((a) => ids.includes(a.scheduled_service_id))],
   };
   const [technicians, check] = await Promise.all([
@@ -58,7 +74,7 @@ async function describeStop(conn, [first, ...others], { places, addons }) {
     checkBookingDrive({ conn, date, ...facts, customerId: first.customer_id, zip: place?.zip, ...place?.point, excludeServiceIds: ids, excludeCustomerId: null, offerCloser: false }),
   ]);
   return {
-    id: first.id, date, windowStart, customerName: tidyName(fullName(first)) || 'Customer',
+    id: first.id, date, windowStart: facts.windowStart, customerName: tidyName(fullName(first)) || 'Customer',
     service: [...new Set([first, ...others].map((row) => row.service_type).filter(Boolean))].join(' + '), city: place?.city || null,
     technicians: technicians.map(({ id, name }) => ({ id, name })),
     suggestedId: check.technician?.id || null, longDriveMinutes: check.drive?.long ? check.drive.addedMinutes : null,

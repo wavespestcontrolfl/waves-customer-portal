@@ -93,6 +93,27 @@ postgres('unassigned visits (real queries)', () => {
     pick.mockRestore();
   });
 
+  test('a stop is offered only for its whole length: a technician busy during its second hour is not suggested', async () => {
+    const others = await db('technicians').whereNot({ id: tech.id }).where({ field_dispatchable: true }).pluck('id');
+    const [second] = await db('technicians').insert({ id: randomUUID(), name: 'Second Technician', role: 'technician', employment_status: 'active', field_dispatchable: true }).returning('*');
+    await db('technicians').whereIn('id', others).update({ field_dispatchable: false });
+    const pick = jest.spyOn(require('../services/scheduling/office-auto-technician'), 'resolveOfficeAutoTechnician');
+    try {
+      const [stop] = await db('service_visits').insert({ customer_id: ranch.id, scheduled_date: DAY, status: 'open', created_by: 'test', stop_base_key: `synthetic-${randomUUID()}` }).returning('*');
+      await visit(ranch, '09:00', { visit_id: stop.id });
+      await visit(ranch, '09:00', { visit_id: stop.id, service_type: 'Rodent Control', window_end: '11:00', estimated_duration_minutes: 120 });
+      await visit(venice, '10:00', { technician_id: tech.id });
+      const [row] = await mine();
+      expect(pick).toHaveBeenCalledWith(expect.objectContaining({ windowStart: '09:00', windowEnd: '11:00', durationMinutes: 120 }));
+      expect(row.suggestedId).not.toBe(tech.id);
+    } finally {
+      pick.mockRestore();
+      await db('technicians').whereIn('id', others).update({ field_dispatchable: true });
+      await db('scheduled_services').whereIn('customer_id', customers).del();
+      await db('technicians').where({ id: second.id }).del();
+    }
+  });
+
   test('services booked as one stop are one row', async () => {
     const [stop] = await db('service_visits').insert({ customer_id: ranch.id, scheduled_date: DAY, status: 'open', created_by: 'test', stop_base_key: `synthetic-${randomUUID()}` }).returning('*');
     await visit(ranch, '09:00', { visit_id: stop.id });
