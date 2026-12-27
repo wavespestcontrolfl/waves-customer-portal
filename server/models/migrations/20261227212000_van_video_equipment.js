@@ -8,14 +8,17 @@
  */
 const MIGRATION = '20261227212000_van_video_equipment';
 
+// The wording the yellow tip's row already uses (owner 2026-12-27: the tips "come with the gun itself").
+const GUN_TIP = 'Screw-on tip for the LESCO Lawn Spray Gun (007433). Came with the gun.';
+
 // `like`: every pattern must match a name for that row to count as the same item.
 const ITEMS = [
   { name: 'NOCO battery box (truck)', make: 'NOCO', like: ['%battery%box%'] },
   { name: 'Battery disconnect switch, red (truck)', like: ['%battery%', '%switch%'] },
   { name: 'Wireless UP/DOWN remotes, blue (set of 2)', like: ['%remote%'] },
   { name: 'TotalMount remote holders, white (set of 2)', make: 'TotalMount', like: ['%total%mount%'] },
-  { name: 'LESCO green 3 gpm lawn gun tip', make: 'LESCO', model: '007668', category: 'tool', like: ['%green%', '%tip%'] },
-  { name: 'Gray lawn gun tip', category: 'tool', like: ['%gray%', '%tip%'] },
+  { name: 'LESCO green 3 gpm lawn gun tip', make: 'LESCO', model: '007668', category: 'tool', notes: GUN_TIP, like: ['%green%', '%tip%'] },
+  { name: 'LESCO gray lawn gun tip', make: 'LESCO', category: 'tool', notes: GUN_TIP, like: ['%gray%', '%tip%'] },
 ];
 
 exports.up = async function up(knex) {
@@ -34,7 +37,7 @@ exports.up = async function up(knex) {
     }
     // The seeds' defaults (0 hours, a tax method) would be facts nobody gave.
     const [added] = await knex('equipment').insert({
-      category: 'other', ...item, status: 'active', current_hours: null, depreciation_method: null, notes: `Seen in the owner's van video and photos; ${MIGRATION}.`,
+      category: 'other', notes: `Seen in the owner's van video and photos; ${MIGRATION}.`, ...item, status: 'active', current_hours: null, depreciation_method: null,
     }).returning('id');
     await require('../../services/audit-log').recordAuditEvent({
       actor_type: 'system', action: `migration:${MIGRATION}:added`, resource_type: 'equipment', resource_id: String(added.id),

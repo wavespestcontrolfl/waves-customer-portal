@@ -21,6 +21,8 @@ const SKIP = !process.env.DATABASE_URL;
     const rows = await found();
     expect(rows).toHaveLength(6);
     expect(rows.every((row) => row.status === 'active' && row.current_hours === null)).toBe(true);
+    const tips = await trx('equipment').whereRaw("name ~* '(green|gray).*tip'").select('make', 'notes');
+    expect(tips.map((tip) => [tip.make, /LESCO Lawn Spray Gun/.test(tip.notes)])).toEqual([['LESCO', true], ['LESCO', true]]);
   });
 
   test('leaves an item the office already lists', async () => {
