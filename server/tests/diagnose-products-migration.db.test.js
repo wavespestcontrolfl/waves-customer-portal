@@ -6,7 +6,13 @@ jest.setTimeout(30000);
   const migration = require('../models/migrations/20261227190000_diagnose_products_hidden');
   const NAMES = migration.PRODUCTS.map(({ name }) => name);
   let db;
-  beforeAll(() => { db = require('../models/db'); });
+  beforeAll(() => {
+    const url = new URL(process.env.DATABASE_URL);
+    const privateQa = /^\/waves_qa_[a-f0-9]{32}$/.test(url.pathname);
+    const ciTest = process.env.CI === 'true' && ['localhost', '127.0.0.1'].includes(url.hostname) && url.pathname === '/waves_test';
+    if (!privateQa && !ciTest) throw new Error('Use a verified, task-private QA database or the isolated CI database');
+    db = require('../models/db');
+  });
   afterAll(async () => { if (db) await db.destroy(); });
   const rolledBack = async (work) => {
     const rollback = new Error('rollback');
