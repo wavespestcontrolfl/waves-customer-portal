@@ -52,9 +52,9 @@ const GUARANTEE_SERVICES = {
   rodentGuarantee: { eligibility: { trappingCompleted: true, exclusionCompleted: true, noActivityAfterFinalTrapCheck: true } },
 };
 
-// A new cockroach treatment is $350 whatever the size (cockroach-flat-price.test.js). `cockroachReplay: {}` is a quote sold by size
+// A new cockroach treatment is $350 whatever the size (cockroach-flat-price.test.js). `cockroachReplay: { sized: true }` is a quote sold by size
 // that kept no price, the only one the size scale still prices.
-const home = (homeSqFt, stories, extra = {}) => ({ homeSqFt, stories, lotSqFt: 9000, cockroachReplay: {}, ...extra });
+const home = (homeSqFt, stories, extra = {}) => ({ homeSqFt, stories, lotSqFt: 9000, cockroachReplay: { sized: true }, ...extra });
 const lineOf = (estimate, service) => estimate.lineItems.find((line) => line.service === service);
 const bedBugServices = (rooms) => ({ bedBug: { ...BED_BUG_SERVICES.bedBug, rooms } });
 // Every price below marked "main" was computed by running the same inputs through origin/main's engine (00bbc3972b) before this
@@ -114,7 +114,7 @@ describe('a cockroach treatment sold by size prices on the ground-floor footprin
   });
 
   test('the pricer reads no whole-home key: legacy, commercial and measured-home keys change nothing', () => {
-    const regular = { roachType: 'regular', standalone: true, soldTerms: {} };
+    const regular = { roachType: 'regular', standalone: true, soldTerms: { sized: true } };
     for (const property of [{ buildingSqFt: 2000, stories: 2 }, { homeSqFt: 2800, footprint: 900, stories: 2 }, { footprint: 1400, stories: 2 }, { stories: 2 }]) {
       const plain = sp.pricePestInitialRoach(property, regular);
       for (const extra of [{ wholeHomeSizingLegacy: true }, { wholeHomeSizingCommercial: true }, { fleaMeasuredHomeSqFt: 5000, fleaHomeSqFtIsDefault: true }]) {
@@ -618,8 +618,8 @@ describe('website quote: the server lookup\'s measured home replaces the wizard\
   const { serverRecomputeFromEstimateData } = require('../services/admin-estimate-persistence');
   const { fleaSizeReplayOverrides, fleaPriceRecord, generateWithFleaRecord } = require('../services/estimate-flea-size-replay');
   // What public-quote.js hands the engine when the wizard kept its placeholder and the lookup measured a 2,800 sq ft home.
-  const website = (services) => ({ homeSqFt: 2000, stories: 2, lotSqFt: 9000, propertyType: 'single_family', services, cockroachReplay: {}, fleaMeasuredHomeSqFt: 2800, homeSqFtIsDefault: true });
-  const placeholderOnly = (services) => ({ homeSqFt: 2000, stories: 2, lotSqFt: 9000, propertyType: 'single_family', services, cockroachReplay: {} });
+  const website = (services) => ({ homeSqFt: 2000, stories: 2, lotSqFt: 9000, propertyType: 'single_family', services, cockroachReplay: { sized: true }, fleaMeasuredHomeSqFt: 2800, homeSqFtIsDefault: true });
+  const placeholderOnly = (services) => ({ homeSqFt: 2000, stories: 2, lotSqFt: 9000, propertyType: 'single_family', services, cockroachReplay: { sized: true } });
   // The compact row the public writer stores (the fields it carries for a whole-home row).
   const compact = (line) => ({
     service: line.service, name: line.label, price: line.price, legacyWholeHomeSizing: line.legacyWholeHomeSizing,

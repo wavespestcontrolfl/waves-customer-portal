@@ -18,7 +18,7 @@ const inputs = (homeSqFt = 2000, treatment = {}) => ({
 });
 const lineOf = (result) => result.lineItems.find((line) => line.service === 'pest_initial_roach');
 const mappedLine = (result) => [...(result.oneTime?.items || []), ...(result.oneTime?.specItems || [])].find((row) => row.service === 'pest_initial_roach');
-const oldRow = (price, extra = {}) => ({ service: 'pest_initial_roach', name: 'Cockroach Treatment Service', price, bracketPrice: price, standalone: true, roachType: 'regular', treatments: 2, ...extra });
+const oldRow = (price, extra = {}) => ({ service: 'pest_initial_roach', name: 'Cockroach Treatment Service', price, bracketPrice: price, footprintUsed: 2000, standalone: true, roachType: 'regular', treatments: 2, ...extra });
 const saved = (homeSqFt, price, extra) => ({ engineInputs: inputs(homeSqFt), result: { oneTime: { items: [oldRow(price, extra)] } } });
 const OLD = [[1200, 202.5], [2000, 239], [3200, 289]];
 
@@ -68,18 +68,32 @@ describe('a saved cockroach quote keeps its price', () => {
   test('a quote that kept only its inputs prices by size as before', () => {
     for (const [homeSqFt, price] of OLD) expect(lineOf(generateEstimate(extractEngineInputs({ engineInputs: inputs(homeSqFt) }))).price).toBe(price);
     const request = { engineRequest: { selectedServices: ['ROACH'], options: { roachType: 'REGULAR' } } };
-    expect(cockroachSoldTerms(request)).toEqual({});
+    expect(cockroachSoldTerms(request)).toEqual({ sized: true });
     expect(cockroachSoldTerms({ engineRequest: { selectedServices: ['ROACH'], options: { roachType: 'GERMAN' } } })).toBeNull();
   });
   test('an office price on an old quote stays, and taking it off goes back to the old list price', () => {
     const stored = saved(2000, 200, { bracketPrice: 239, priceOverridden: true });
-    expect(cockroachSoldTerms(stored)).toEqual({ price: 239 });
+    expect(cockroachSoldTerms(stored)).toEqual({ price: 239, sized: true });
     stored.engineInputs = inputs(2000, { priceOverride: 200 });
     expect(lineOf(generateEstimate(extractEngineInputs(stored)))).toMatchObject({ price: 200, bracketPrice: 239 });
   });
   test('a new quote survives its own save and replay unchanged', () => {
     const mapped = mapV1ToLegacyShape(generateEstimate(inputs(3200)));
     expect(lineOf(generateEstimate(extractEngineInputs({ engineInputs: inputs(3200), result: mapped })))).toMatchObject({ price: 350, treatments: 2 });
+  });
+  test('an unmeasured home is not held for its size on any replay of a new quote', async () => {
+    const unmeasured = { ...inputs(), buildingSizeMeasured: false };
+    const mapped = mapV1ToLegacyShape(generateEstimate(unmeasured));
+    const compact = { lineItems: [{ service: 'pest_initial_roach', name: 'Cockroach Treatment Service', price: 350 }] };
+    for (const stored of [{ engineInputs: unmeasured, result: mapped }, { engineInputs: unmeasured, engineResult: compact }]) {
+      expect(lineOf(generateEstimate(extractEngineInputs(stored)))).toMatchObject({ price: 350, requiresManualReview: false, manualReviewReasons: [] });
+    }
+    const out = await serverRecomputeFromEstimateData({ engineInputs: unmeasured, result: mapped }, { replaySavedPricingKnobs: true, needsSync: () => false, syncConstantsFromDB: async () => {} });
+    expect(mappedLine(out.serverResult)).toMatchObject({ price: 350, requiresManualReview: false });
+  });
+  test('a quote sold by size with a guessed size keeps its review', () => {
+    const stored = { engineInputs: { ...inputs(), buildingSizeMeasured: false }, result: { oneTime: { items: [oldRow(239)] } } };
+    expect(lineOf(generateEstimate(extractEngineInputs(stored)))).toMatchObject({ price: 239, requiresManualReview: true });
   });
   test("a pest plan's first-visit fee never sets the price of a treatment added later", () => {
     const plan = { engineInputs: { ...inputs(), services: { pest: { frequency: 'quarterly', roachType: 'regular' } } } };

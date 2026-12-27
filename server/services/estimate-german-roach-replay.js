@@ -92,14 +92,15 @@ function asksForTreatment(data) {
   return [data.engineInputs, data.engineInput, data.inputs].some((one) => one?.services?.pestInitialRoach);
 }
 
-// { price } a stored estimate sold its stand-alone cockroach treatment at, {} when it was sold by home size but kept no price of its
-// own (its size scale prices it again), or null when it sold none.
+// { price } a stored estimate sold its stand-alone cockroach treatment at, or null when it sold none. `sized` marks one sold by home
+// size, whose row carries the footprint it read: it keeps that size's review, and its scale prices it when it kept no price.
 function cockroachSoldTerms(estData) {
   const data = parsed(estData) || {};
   const row = storedRows(data, isTreatmentRow)
     .find((one) => !one.quoteRequired && !one.requiresCustomQuote && (one.standalone === true || asksForTreatment(data)));
-  if (row) return row.priceOverridden && !positive(row.bracketPrice) ? {} : { price: positive(row.bracketPrice) || soldPriceOf(row) };
-  return !resultDecides(data) && asksForTreatment(data) ? {} : null;
+  if (!row) return !resultDecides(data) && asksForTreatment(data) ? { sized: true } : null;
+  const price = positive(row.bracketPrice) || (!row.priceOverridden && soldPriceOf(row));
+  return !price || positive(row.footprintUsed) ? { ...(price ? { price } : {}), sized: true } : { price };
 }
 
 const germanRoachReplayOverrides = (estData) => ({

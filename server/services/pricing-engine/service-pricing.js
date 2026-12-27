@@ -1945,11 +1945,12 @@ function germanRoachCleanoutCostModel(visits, price) {
 }
 
 // The list price of a cockroach line, with the size evidence behind it. A new stand-alone treatment is one price for a home, the
-// German cleanout's (owner 2026-12-27), so size neither prices it nor holds it. Everything else reads its size scale: the first-visit
-// fee a pest plan adds, and a saved stand-alone quote (soldTerms, from estimate-german-roach-replay.js) that kept no price of its own.
+// German cleanout's (owner 2026-12-27), so size neither prices it nor holds it, on the quote or on any replay of it. The first-visit
+// fee a pest plan adds reads its size scale, and so does a stand-alone quote sold by size (soldTerms.sized, from
+// estimate-german-roach-replay.js), which keeps its stored price when it has one.
 function roachListPrice(property, { scaleKey, soldTerms, buildingSizeMeasured }) {
-  if (scaleKey === 'regular_standalone' && !soldTerms) {
-    return { price: SPECIALTY.germanRoach.price, reviewReasons: [], warnings: [], fields: { pricingModel: 'cockroach_flat' } };
+  if (scaleKey === 'regular_standalone' && !soldTerms?.sized) {
+    return { price: soldTerms?.price || SPECIALTY.germanRoach.price, reviewReasons: [], warnings: [], fields: { pricingModel: 'cockroach_flat' } };
   }
   const scale = PEST.pestInitialRoach?.[scaleKey];
   if (!Array.isArray(scale) || scale.length === 0) return null;
