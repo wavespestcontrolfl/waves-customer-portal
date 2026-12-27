@@ -137,7 +137,12 @@ it('open times, Quick Move: asks for the box on the visit\'s own route', async (
     : json({}))));
   hooks.availability = openTimesAt();
   render(<RainOutSheet service={{ id: 'svc-1', technicianId: 'tech-1', customerId: 'cust-1', scheduledDate: '2035-01-01' }} onClose={vi.fn()} onDone={vi.fn()} />);
+  // Asked only once Other time is open.
+  const other = await screen.findByRole('button', { name: 'Other time' });
+  expect(hooks.bestTimesArgs.enabled).toBe(false);
+  fireEvent.click(other);
   await screen.findByTestId('open-times-box');
+  expect(hooks.bestTimesArgs.enabled).toBe(true);
   // The server decides whether Quick Move gets the route check.
   expect(hooks.bestTimesArgs).toMatchObject({ technicianId: 'tech-1', quickMove: true });
   expect(hooks.bestTimesArgs.techPick).toBeFalsy();
@@ -154,8 +159,8 @@ it('rain-out, same day only: a row on another day does not change the custom dat
     : json({}))));
   hooks.availability = openTimesAt();
   render(<RainOutSheet service={{ id: 'svc-1', technicianId: 'tech-1', customerId: 'cust-1', scheduledDate: '2035-01-01' }} onClose={vi.fn()} onDone={vi.fn()} />);
-  await screen.findByText('Today, 2:00 PM-3:00 PM');
-  fireEvent.click(screen.getByText('Custom time'));
+  await screen.findByText('Today, 2:00 PM');
+  fireEvent.click(screen.getByText('Other time'));
   await waitFor(() => expect(document.querySelector('input[type="date"]')).toBeDisabled());
   const dateInput = document.querySelector('input[type="date"]');
   const before = dateInput.value;

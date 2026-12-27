@@ -52,14 +52,16 @@ describe('MobileDispatchList technician workflow', () => {
     }
   });
 
-  it("lists one person's stops and reminders when the day is narrowed to them", () => {
+  it("lists one person's stops, the unassigned ones and their reminders when the day is narrowed to them", () => {
     const date = etDateString();
     const mine = { ...SERVICE, technicianId: 'tech-1', scheduledDate: date };
     const theirs = { ...mine, id: 'svc-2', technicianId: 'tech-2' };
     const note = (id, assignedToId) => ({ id, status: 'active', reminderDate: date, title: `Note ${id}`, assignedToId });
-    const { container } = render(<MobileDispatchList date={date} services={[mine, theirs]} compactDay onlyTechId="tech-1"
+    const nobodys = { ...mine, id: 'svc-3', technicianId: null, technicianName: null };
+    const { container } = render(<MobileDispatchList date={date} services={[mine, theirs, nobodys]} compactDay onlyTechId="tech-1"
       reminders={[note('a', 'tech-1'), note('b', 'tech-2')]} onOpenStopMenu={vi.fn()} />);
-    expect([...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId)).toEqual([mine.id]);
+    expect([...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId)).toEqual([mine.id, nobodys.id]);
+    expect(screen.getByText(/Pest Control · Unassigned/)).toBeVisible();
     expect(screen.queryByText('Note b')).toBeNull();
   });
 

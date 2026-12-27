@@ -257,7 +257,7 @@ copy rule 9).
 - `entries/<group>.json` — one JSON array per **group** (not per subgroup),
   e.g. `entries/ants.json` holds every ant entry regardless of which ant
   subgroup it's in. The catalog ships 392 entries (253 pest + 78 plant + 61
-  condition): 373 owner-approved, and 19 drafts of 2026-09-30 no engine or
+  condition): 375 owner-approved, and 17 drafts of 2026-09-30 no engine or
   staff list can name. The loader merges every file in the directory, so **adding a
   species never requires touching the loader**.
 
@@ -297,7 +297,9 @@ The owner's "What to check in the field" lines live in
 the pictures, they sit outside the entries, so a change never voids an approval,
 and only staff readers see them: the Pest ID list, the problems a stop's screen
 opens, and the staff assistant's `search_knowledge_base`. A stop lists the entries
-with a line here first. A line on a draft entry shows once the entry is
+with a line here first, after the owner's scouting list for its service
+(`server/data/stop-look-for.json`: no `months` means all year, and `months` adds
+to the entry's own peak). A line on a draft entry shows once the entry is
 approved. `pest-id-field-checks.test.js` holds the list to real entries and
 those readers.
 

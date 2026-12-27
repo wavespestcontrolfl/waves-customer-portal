@@ -31,7 +31,7 @@ describe('the service an Add appointment form opens with', () => {
   });
 
   it('opens empty for a lead with no service', () => {
-    expect(draft(null)).toMatchObject({ leadId: 'lead-qa', date: '', time: '', serviceId: '', serviceType: '', technicianId: '', notes: '' });
+    expect(draft(null)).toMatchObject({ leadId: 'lead-qa', date: '', time: '', serviceId: '', serviceType: '', technicianId: 'auto', notes: '' });
   });
 
   it('keeps the lead as it was when the form opened', () => {

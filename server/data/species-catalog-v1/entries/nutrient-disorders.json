@@ -1170,15 +1170,11 @@
       "https://ask.ifas.ufl.edu/ep362"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). EP362 covers iron and manganese deficiency on South Florida woody ornamentals and the alkaline/limestone link, but does not name ixora or gardenia for these two nutrients (it names ixora for potassium and phosphorus)."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-26. Ixora and gardenia stay as examples only; UF/IFAS EP362 does not name them for iron or manganese.",
+      "approval_hash": "fe374728acd5fe2ef262950be810293b4d6202e702fdbcbf3d7324b97bd48a92"
     },
-    "verification": [
-      {
-        "claim": "Ixora and gardenia as example hosts for iron/manganese chlorosis",
-        "note": "From the owner brief. EP362 does not name these plants for iron or manganese deficiency; copy lists them as examples only."
-      }
-    ],
+    "verification": [],
     "condition": {
       "hosts": [
         "shrubs"

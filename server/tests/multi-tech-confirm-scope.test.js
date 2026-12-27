@@ -253,9 +253,11 @@ describe('wiring', () => {
       const route = read('routes/admin-intelligence-bar.js');
       expect(route).toContain('ibBookingOverlapProposal(params.scheduled_date, params.time_window, params.technician_id || null)');
       expect(route).toContain('ibBookingOverlapWho(params.scheduled_date, params.time_window, params.technician_id || null)');
-      // The route pins params.technician_id (line "params.technician_id = tech.id") BEFORE the overlap pin.
-      expect(route.indexOf('params.technician_id = tech.id;')).toBeGreaterThan(-1);
-      expect(route.indexOf('params.technician_id = tech.id;')).toBeLessThan(route.indexOf('ibBookingOverlapProposal(params.scheduled_date'));
+      // The route pins params.technician_id (the one named, else the office pick) BEFORE the overlap pin.
+      for (const pin of ['Object.assign(params, { technician_id: tech.id, technician_name: tech.name })', 'BookingTechnician.withTechnician({ params']) {
+        expect(route.indexOf(pin)).toBeGreaterThan(-1);
+        expect(route.indexOf(pin)).toBeLessThan(route.indexOf('ibBookingOverlapProposal(params.scheduled_date'));
+      }
       // Move: the visit keeps its technician.
       expect(probeBlock(tools, 'excludeServiceIds: [appointment_id],\n          // A move keeps')).toContain('technicianId: appt.technician_id || null');
       expect(probeBlock(read('services/intelligence-bar/schedule-tools.js'), 'const overlap = await probeSlotOverlap({')).toContain('technicianId: s.technician_id || null');

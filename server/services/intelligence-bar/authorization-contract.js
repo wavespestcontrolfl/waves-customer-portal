@@ -37,7 +37,7 @@ const CONTRACT_VERSION = 1;
 // and the pins the contract already reads directly).
 const PREVIEW_NOISE_KEYS = new Set([
   'proposal', 'tool', 'params', 'preview', 'pending_confirmation', 'note', 'success', 'error',
-  'pinned_recipient', 'pinned_technician', 'pinned_lead', 'matches', 'action', 'cancellation',
+  'pinned_recipient', 'pinned_technician', 'booking_card', 'pinned_lead', 'matches', 'action', 'cancellation',
 ]);
 // Keys that legitimately differ between two identical previews (clocks,
 // runtime timing metrics) — excluded from both the card and the

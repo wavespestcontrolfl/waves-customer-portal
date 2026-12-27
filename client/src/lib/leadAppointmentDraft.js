@@ -79,7 +79,7 @@ export function leadAppointmentDraft(lead, services) {
     time: "",
     serviceId: row ? row.id : "",
     serviceType: row ? row.name : primaryServiceLabel(interest),
-    technicianId: "",
+    technicianId: "auto",
     notes: "",
   };
 }

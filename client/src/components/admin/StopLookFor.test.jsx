@@ -29,6 +29,16 @@ it('lists the first five for the month, and says how many there are in all', () 
   expect(screen.queryByRole('button', { name: /Show all/ })).not.toBeInTheDocument();
 });
 
+it('lists palms apart from shrubs, each with its own five', () => {
+  const rows = (section, from, to) => Array.from({ length: to - from + 1 }, (_, i) => ({ ...problem(from + i), section }));
+  show({ lookFor: [...rows('Palms', 1, 8), ...rows('Shrubs and hedges', 9, 11)] });
+  const palms = screen.getByRole('list', { name: 'Palms' });
+  expect(within(palms).getAllByRole('listitem')).toHaveLength(5);
+  expect(within(screen.getByRole('list', { name: 'Shrubs and hedges' })).getAllByRole('listitem')).toHaveLength(3);
+  fireEvent.click(screen.getByRole('button', { name: 'Show all 8 for palms' }));
+  expect(within(palms).getAllByRole('listitem')).toHaveLength(8);
+});
+
 it('opens a problem over the stop, and tries again when it does not load', async () => {
   const request = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ entry });
   show({}, request);
