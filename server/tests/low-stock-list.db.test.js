@@ -68,7 +68,10 @@ const NOTHING = { technicians: [], unassigned: { items: [] } };
     const near = new Date('2027-02-01T15:00:00Z');
     const { items } = await read(NOTHING, near);
     expect(items.Spot.waitFor).toEqual({ name: "Presidents' Day", from: '2027-02-12', to: '2027-02-15' });
-    await trx('product_inventory_movements').insert({ id: randomUUID(), product_id: ids.Spot, movement_type: 'usage', quantity: -1, unit: 'each', created_at: new Date() });
+    // One use that converts and one that does not: the use on record is only part of it.
+    const used = (quantity, unit) => trx('product_inventory_movements').insert({ id: randomUUID(), product_id: ids.Spot, movement_type: 'usage', quantity, unit, created_at: new Date() });
+    await used(-0.01, 'oz');
+    await used(-1, 'each');
     expect((await read(NOTHING, near)).items.Spot.waitFor).toBeUndefined();
   });
 

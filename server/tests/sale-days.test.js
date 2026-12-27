@@ -47,7 +47,10 @@ test('stock must outlast the sale and a week of delivery, and unknown use never 
 describe('the advice on a low item', () => {
   const now = day('2027-02-01');
   const low = (over = {}, extra = {}) => ({ item: { productId: 'p1', onHand: 23, onOrder: 0, vendorName: 'SiteOne', ...over }, reason: 'level', dailyUse: 1, ...extra });
-  const advise = async (candidate) => { await addSaleWaits([candidate], { now }); return waitText(candidate.item.waitFor); };
+  let counted;
+  const knex = () => ({ whereIn: () => ({ select: async () => [{ id: 'p1', inventory_on_hand: counted }] }) });
+  beforeEach(() => { counted = '23'; });
+  const advise = async (candidate) => { await addSaleWaits([candidate], { knex, now }); return waitText(candidate.item.waitFor); };
 
   test('says which sale', async () => {
     expect(await advise(low())).toBe("can wait for Presidents' Day sales, about Feb 12");
@@ -58,6 +61,10 @@ describe('the advice on a low item', () => {
     expect(await advise(low({ activeDeal: { kind: 'promo_price' } }))).toBeNull();
     expect(mockDemand).not.toHaveBeenCalled();
     mockDemand.mockResolvedValue(new Map([['p1', 24]]));
+    expect(await advise(low())).toBeNull();
+  });
+  test('a visit finished while the visits were read: its stock is gone too', async () => {
+    counted = '15';
     expect(await advise(low())).toBeNull();
   });
   test('a failed read of the visits gives no advice and does not throw', async () => {

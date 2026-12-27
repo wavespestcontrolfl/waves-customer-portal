@@ -65,7 +65,11 @@ function lastsPast({ sale, supply, dailyUse, booked = 0, now = new Date() }) {
 async function markWaits(waits, { knex, now, toDate }) {
   const { readFullDemand } = require('./weekly-buy-list');
   const booked = await readFullDemand({ knex, now, fromDate: etDateString(now), toDate });
-  for (const c of waits.filter((w) => lastsPast({ ...w, booked: booked.get(String(w.item.productId)) || 0, now }))) {
+  // Counted again after the visits were read: one finished in between must not leave its stock in and its need out.
+  const counted = await knex('products_catalog').whereIn('id', waits.map((c) => c.item.productId)).select('id', 'inventory_on_hand');
+  const onHand = new Map(counted.map((row) => [String(row.id), Number(row.inventory_on_hand)]));
+  const supplyOf = ({ item, supply }) => Math.min(supply, onHand.get(String(item.productId)) + (item.onOrder || 0));
+  for (const c of waits.filter((w) => lastsPast({ ...w, supply: supplyOf(w), booked: booked.get(String(w.item.productId)) || 0, now }))) {
     c.item.waitFor = { name: c.sale.name, from: c.sale.from, to: c.sale.to };
   }
 }

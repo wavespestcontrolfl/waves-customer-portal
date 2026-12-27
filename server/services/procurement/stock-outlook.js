@@ -66,8 +66,9 @@ function lowReason(entry, onHand, unit) {
   return entry.lowAt != null && onHand <= entry.lowAt ? 'level' : null;
 }
 
-// Recent use a day: 0 when none was recorded in 8 weeks, null when it cannot be told.
+// Recent use a day: 0 when none was recorded in 8 weeks, null when it cannot be told in full.
 function useOf(row) {
+  if (row?.useIsPartial) return { useLimit: row.suggestedThreshold, dailyUse: null };
   return { useLimit: row?.suggestedThreshold, dailyUse: row?.dailyUse ?? (row?.status === 'no_usage' ? 0 : null) };
 }
 
