@@ -6,6 +6,7 @@
 const db = require('../models/db');
 const ANSWERS = require('../data/diagnose-answers.json');
 const LOOK_FOR = require('../data/stop-look-for.json');
+const { grassNotes } = require('../config/grass-notes');
 const { approvalContentHash } = require('./species-catalog-approval');
 const { approvedStaffEntry } = require('./species-staff-entry');
 const { photosForSpecies } = require('./species-library-photos');
@@ -27,8 +28,10 @@ const sameLabel = (product, label) => !label || String(product.epa_reg_number ||
 
 // What the owner reads, product rows included. A product that is not on the list, is hidden from technicians, or now carries another
 // label says so.
-const withProducts = (part, products) => part && {
-  amount: part.amount, repeat: part.repeat, limits: part.limits,
+// What each grass changes comes from the lawn program's own rules, read as they are now.
+const grassLines = (names) => [...new Set(names.flatMap((name) => Object.values(grassNotes(name) || {}).map(({ text }) => text)))];
+const withProducts = (part, products, lawn) => part && {
+  amount: part.amount, repeat: part.repeat, limits: part.limits, grass: lawn ? grassLines(part.products) : [],
   products: part.products.map((name, i) => {
     const product = products.get(name);
     return { id: product?.id || null, name, ready: Boolean(product?.tech_selectable) && sameLabel(product, [part.label].flat()[i]) };
@@ -37,7 +40,7 @@ const withProducts = (part, products) => part && {
 const shape = (row, products) => ({
   slug: row.slug, answer: row.answer, check: row.check, sign: row.sign, where: row.where, first: row.first, never: row.never, line: row.line,
   opens: (row.opens || []).map((slug) => approvedStaffEntry(slug)?.common_name).filter(Boolean),
-  use: withProducts(row.use, products), better: row.better && { ...withProducts(row.better, products), line: row.better.line },
+  use: withProducts(row.use, products, sectionOf(row.slug) === 'Lawn'), better: row.better && { ...withProducts(row.better, products), line: row.better.line },
   hash: row.hash,
 });
 

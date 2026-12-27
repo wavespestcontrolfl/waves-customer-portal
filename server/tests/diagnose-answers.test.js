@@ -57,9 +57,10 @@ test('every pesticide has its label rate', () => {
   expect(parts.filter(([, { products, label }]) => !label && !NO_EPA.test(products[0])).map(([name]) => name)).toEqual([]);
 });
 
-// An acre rate comes to a rounded number of ounces, so an amount may sit 3% under its label, and 1% over.
+// An acre rate comes to a rounded number of ounces, so an amount may sit 3% under its label. It is never over: the slack here is the
+// arithmetic's own.
 test.each([...oneProduct.filter(comparable), ...mixes])('%s stays inside its label', (_name, ours, label) => {
-  expect(ours.high).toBeLessThanOrEqual(label.high * 1.01);
+  expect(ours.high).toBeLessThanOrEqual(label.high * 1.0005);
   expect(ours.low).toBeGreaterThanOrEqual(label.low * 0.97);
 });
 
@@ -75,10 +76,6 @@ test('names every amount this test cannot compare by itself', () => {
 
 test('keeps products off the lawns and pests their labels leave out', () => {
   const use = (slug) => ANSWERS.find((row) => row.slug === slug).use;
-  expect(use('bermudagrass').notGrass).toEqual(['bahia', 'bermuda']);
-  const celsius = parts.filter(([, part, row]) => part.products.includes('Celsius WG') && row.answer === 'use');
-  expect(celsius.length).toBeGreaterThan(0);
-  celsius.forEach(([, part]) => expect(part.notGrass).toContain('bahia'));
   expect(use('white-footed-ant').products).not.toContain('Taurus SC'); // not on that label
   expect(ANSWERS.filter(({ slug, answer }) => /termite/.test(slug) && answer !== 'adam')).toEqual([]);
   // Fusilade II alone kills St. Augustine.
@@ -96,6 +93,9 @@ test('keeps to our own yearly limits where they are tighter than the label', () 
   expect(lawn).toContain('At most 2 applications per lawn per calendar year');
   parts.filter(([, { products }]) => products.includes('Dylox 6.2 G Granular Insecticide')).forEach(([, { limits }]) => expect(limits).toContain('2 a year on a lawn at most'));
   expect(use('large-patch').repeat).toContain('2 in a row at most');
+  const { grassNotes } = require('../config/grass-notes');
+  const [, varieties] = /Not (on ProVista, Captiva or Seville)/.exec(grassNotes('Recognition Post Emergent Herbicide').st_augustine.text);
+  expect(ANSWERS.find(({ slug }) => slug === 'bermudagrass').never).toContain(`Never ${varieties}`);
   const spot = ANSWERS.find(({ slug }) => slug === 'mole-cricket');
   expect(lawn).toContain('A spot is baited once a year, at 3 lb');
   expect([spot.where, spot.use.repeat]).toEqual(['On the tunnels only, late in the day, on dry grass.', 'Once a year on each spot']);

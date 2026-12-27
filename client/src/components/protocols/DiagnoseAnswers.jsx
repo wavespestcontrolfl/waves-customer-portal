@@ -11,11 +11,13 @@ import { InfoSheet, OpenRow, RowCard } from "./SheetRows";
 const PATH = "/admin/protocols/diagnose-answers";
 // The rest of what he approves: when it may go on again, and the label's limits.
 function Limits({ part }) {
-  if (!part?.repeat && !part?.limits) return null;
+  const grass = part?.grass || [];
+  if (!part?.repeat && !part?.limits && !grass.length) return null;
   return <div className="text-14 text-ink-secondary">
     <div className="font-medium">{part.products.map(({ name }) => name).join(" + ")}</div>
     {part.repeat && <div>{`Again: ${part.repeat}`}</div>}
     {part.limits && <div>{`Limits: ${part.limits}`}</div>}
+    {grass.map((text) => <div key={text}>{text}</div>)}
   </div>;
 }
 

@@ -111,7 +111,7 @@
   "check": "Trace a runner",
   "sign": "Fine blades, wiry runners",
   "where": "St. Augustine and zoysia only.",
-  "never": "Never on ProVista or Captiva. Never Fusilade II alone.",
+  "never": "Never on ProVista, Captiva or Seville. Never Fusilade II alone.",
   "use": {
    "products": [
     "Recognition Post Emergent Herbicide",
@@ -134,12 +134,8 @@
      "quote": "Recognition label: St. Augustinegrass 0.28 - 0.55, Zoysiagrass 0.367 - 0.55 oz per 1,000 sq. ft."
     }
    ],
-   "repeat": null,
-   "limits": "Never on ProVista or Captiva. Fusilade II alone kills St. Augustine",
-   "notGrass": [
-    "bahia",
-    "bermuda"
-   ]
+   "repeat": "42 days apart, 2 a calendar year at most",
+   "limits": "CitraBlue or an unknown St. Augustine: spray a 3 x 3 ft patch first and watch it for 3 to 4 weeks"
   },
   "sources": [
    "https://sodsolutionspro.com/revolutionizing-turfgrass-management-recognitions-impact-on-bermudagrass-control/",
@@ -166,10 +162,7 @@
     "quote": "Weeds controlled at 0.113 oz (3.2 g) of product per 1,000 sq ft ... Doveweed Murdannia nudiflora"
    },
    "repeat": "Once more, 2 to 4 weeks later, at the low rate only",
-   "limits": "0.17 oz per 1,000 sq ft a year at most, so after this only one low spray (0.057 oz) is left",
-   "notGrass": [
-    "bahia"
-   ]
+   "limits": "0.17 oz per 1,000 sq ft a year at most, so after this only one low spray (0.057 oz) is left"
   },
   "sources": [
    "https://hgic.clemson.edu/factsheet/doveweed/",

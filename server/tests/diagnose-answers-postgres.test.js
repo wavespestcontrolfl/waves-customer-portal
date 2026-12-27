@@ -58,6 +58,14 @@ describeDb('Diagnose answers (PostgreSQL)', () => {
     expect((await ghost()).approved).toBe(false);
   });
 
+  test('a lawn line carries what each grass changes, from the lawn rules', async () => {
+    const { answers } = (await send()).body;
+    const grass = (slug) => answers.find((one) => one.slug === slug).use.grass.join(' ');
+    expect(grass('doveweed')).toMatch(/Not on Bahia\..*Not on carpetgrass\./);
+    expect(grass('large-patch')).toContain('every 30 days on Bermuda');
+    expect(grass('ghost-ant')).toBe('');
+  });
+
   test('a line that changed since waits for him again', async () => {
     expect((await send('POST', '/ghost-ant/approve', { hash: 'older words' })).status).toBe(409);
     expect((await send('POST', '/no-such-pest/approve', { hash: 'x' })).status).toBe(404);
