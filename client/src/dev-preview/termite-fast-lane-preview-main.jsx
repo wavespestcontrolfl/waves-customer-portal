@@ -16,6 +16,7 @@ import FastCompleteTermiteTreatmentSheet from '../components/tech/FastCompleteTe
 import FastCompleteTermiteInspectionSheet from '../components/tech/FastCompleteTermiteInspectionSheet';
 import FastCompleteRodentTrappingSheet from '../components/tech/FastCompleteRodentTrappingSheet';
 import FastCompleteMosquitoSheet from '../components/tech/FastCompleteMosquitoSheet';
+import { withVisitCapture } from './visit-capture-preview';
 
 document.documentElement.classList.add('admin-app');
 document.body.style.margin = '0';
@@ -78,7 +79,7 @@ const TRAP_COUNT = Number(new URLSearchParams(window.location.search).get('traps
 const PICTURE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="340"><rect width="640" height="340" fill="#5d7a4c"/><rect x="200" y="90" width="240" height="150" fill="#b8b2a6"/></svg>')}`;
 const TRAP_MAP = {
   available: true, stationsLoaded: true, nextStationNumberByProgram: { trapping: TRAP_COUNT + 1 },
-  stations: Array.from({ length: TRAP_COUNT }, (_, i) => ({ id: `t${i + 1}`, number: i + 1, program: 'trapping', geometryImage: { type: 'circle', cx: 0.35 + i * 0.12, cy: 0.4, r: 0.035 } })),
+  stations: Array.from({ length: TRAP_COUNT }, (_, i) => ({ id: `t${i + 1}`, number: i + 1, label: ['Attic', 'Garage', 'By the AC'][i] || null, program: 'trapping', geometryImage: { type: 'circle', cx: 0.35 + i * 0.12, cy: 0.4, r: 0.035 } })),
   image: { url: PICTURE, width: 640, height: 340, center: { lat: 27.4, lng: -82.5 }, zoom: 20 },
 };
 
@@ -91,6 +92,11 @@ async function request(path, options) {
   return {};
 }
 
+const SLOTS = { trapping: ['trapping_signs'], inspection: ['inspection_outside', 'inspection_found'], mosquito: ['mosquito_treated'] };
+const captureRequest = withVisitCapture(request, {
+  note: 'Droppings by the air handler and a gap at the garage door.', slots: SLOTS[FORM] || ['termite_before', 'termite_after'], map: FORM === 'trapping' ? TRAP_MAP.image : null,
+});
+
 function Preview() {
   const [closed, setClosed] = React.useState(null);
   if (closed) return <main style={{ maxWidth: 480, margin: '0 auto', padding: '48px 16px', fontSize: 16 }}><p>{closed}</p></main>;
@@ -98,7 +104,7 @@ function Preview() {
     <AdminPortalShellContext.Provider value="admin-shell-v2">
     <Sheet
       service={SERVICE}
-      request={request}
+      request={captureRequest}
       onClose={() => setClosed('Closed without completing.')}
       onCompleted={() => setClosed('Visit completed (preview: nothing was saved).')}
       onFullForm={() => setClosed('The server would open the full form for this visit.')}

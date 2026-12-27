@@ -52,6 +52,7 @@ import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { CustomerContact } from './FastCompleteLawnSheet';
 import { ProductWarning, useProductWarnings, useWarned } from '../ProductWarnings';
+import VisitCapture from './VisitCapture';
 import VisitPhotoReview from './VisitPhotoReview';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
@@ -728,7 +729,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           {ctx.reminders.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <VisitPhotoReview visit={service} locked={locked} />
-          <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} />
+          <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} service={service} request={request} onNote={appendNote} />
           <ProductsSection ctx={ctx} products={products} form={form} setField={setField} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
           {insect && <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
@@ -814,18 +815,25 @@ function usePhotoRead({ base, request, list }) {
 function usePhotoSlots({ base, request }) {
   const photos = usePhotoSlotState({ base, slots: PHOTO_SLOTS });
   const read = usePhotoRead({ base, request, list: photos.list });
-  return { ...photos, ...read };
+  // An empty named photo takes a picture found in the video or photos.
+  const takeSlot = (key, file) => {
+    if (photos.slots[key] || !SLOT_KEYS.has(key)) return false;
+    photos.addPhoto(key, file);
+    return true;
+  };
+  return { ...photos, ...read, takeSlot };
 }
 
-function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
+function PhotosSection({ photos, lastPhotos, previewCurrent, locked, ...capture }) {
   const count = photos.list.length;
   const result = previewCurrent ? photos.preview.result : null;
   return (
     <section className="tech-visit-choice-section">
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Photos</h3>
-        <span className="tech-visit-muted">{`${count} added`}</span>
+        {count > 0 && <span className="tech-visit-muted">{`${count} added`}</span>}
       </div>
+      <VisitCapture {...capture} work="tree_shrub" onSlot={photos.takeSlot} locked={locked} />
       <div className="tech-ts-slots">
         {PHOTO_SLOTS.filter((slot) => !slot.retired || photos.slots[slot.key]).map((slot) => (
           <PhotoSlot

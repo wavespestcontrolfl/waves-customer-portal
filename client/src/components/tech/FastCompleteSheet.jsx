@@ -131,6 +131,7 @@ import TechTreatmentZoneModal from './TechTreatmentZoneModal';
 import InspectionPdfPreviewButton from './InspectionPdfPreviewButton';
 import { useOutlineReuseSkip } from './OptionalOutlineReuseBanner';
 import useTipBlogPairing, { useSuggestedTip } from './useTipBlogPairing';
+import VisitCapture from './VisitCapture';
 import {
   CollectPayment, CustomerTextResult, ConfirmPrompt, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
   BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, ReportCard, SentSummary, StepFooter, SweepChip,
@@ -578,6 +579,8 @@ const wholeFeetOf = (text) => (/^\d+$/.test(String(text).trim()) && Number(text)
 // Rodent trapping visits are mechanical trap work (owner 2026-12-04) and rodent
 // inspections are diagnostic-only (owner 2026-12-16): never auto-seed chemical
 // products, protocol picker pills, or property-sized spray/bait defaults.
+// What Video and Photos read on this sheet (server/services/visit-capture/work.js).
+const captureFor = (service, stations = null) => stations || ({ work: routedTypedOf(service) === 'rodent_exclusion' ? 'exclusion' : 'general' });
 const isMechanicalTrappingVisit = (typedType) => typedType === 'rodent_trapping';
 const isDiagnosticInspectionVisit = (typedType) => typedType === 'rodent_inspection';
 const isNoChemicalTypedVisit = (typedType) => isMechanicalTrappingVisit(typedType) || isDiagnosticInspectionVisit(typedType);
@@ -1186,7 +1189,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={serviceId} locked={formLocked} micInside />
           <OfficeNote voice={voice} locked={formLocked} />
           {/* A clip being recorded keeps recording behind the photo manager, so photos wait until it is finished. */}
-          <PhotosSection serviceId={service?.id} request={request} photos={photos} locked={formLocked || busy} />
+          <VisitCapture {...captureFor(service)} service={service} request={request} onNote={appendNote} locked={formLocked} /><PhotosSection serviceId={service?.id} request={request} photos={photos} locked={formLocked || busy} />
           <ProductsSection
             products={products}
             heardLines={<ProductHeardLines voice={voice} rows={rows} />}
@@ -2691,7 +2694,7 @@ function ReportFlowForm({
       footer={visitFooter.footer}
       writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
       stationBaits={stationBaits} baitAutoAdded={baitAutoAdded} diagUi={diagUi} boraCare={boraCare} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
-      stationPlanCard={recordState.planCard([locked, preReading].some(Boolean))} inspectionFindingsCard={<><BothVisitsCard ctx={ctx} service={service} locked={locked} />{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
+      capture={recordState.capture} stationPlanCard={recordState.planCard([locked, preReading].some(Boolean))} inspectionFindingsCard={<><BothVisitsCard ctx={ctx} service={service} locked={locked} />{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
   );
 }
 
@@ -2849,7 +2852,7 @@ function VisitStep({
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, talk, pickCustomer, onNoteBlur, noteClipEnabled = false, noteOutcome, trace, tracer, onTrace,
   stationBaits, baitAutoAdded, outlineReuse,
-  diagUi, boraCare, stationPlanCard, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
+  diagUi, boraCare, capture, stationPlanCard, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
   const onSiteSince = onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt);
@@ -2925,7 +2928,7 @@ function VisitStep({
               />
             ) : null}
           </VisitNote>
-          {inspectionFindingsCard}
+          <VisitCapture {...captureFor(service, capture)} service={service} request={request} onNote={appendNote} locked={busy} />{inspectionFindingsCard}
           <VisitStepProducts
             hidden={diagUi.active} talk={talk} productVoice={productVoice} products={products} active={active}
             sprayMethod={sprayMethod} ctx={ctx} productsOpen={productsOpen} setProductsOpen={setProductsOpen}

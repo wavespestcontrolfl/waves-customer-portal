@@ -651,13 +651,13 @@ describe('service library guardrails', () => {
 
   // Close-out rules (owner 2026-12-21): a guessed row is held to a fresh guess, not its stored
   // boxes, and the stored boxes can lag the guess. Live, a foam termite row showed a report only
-  // while its visits were held to a product log, 2 photos and a customer notice.
+  // while its visits were held to a product log and a customer notice.
   const laggingFoam = (source) => serviceRow({
     service_key: 'termite_foam', name: 'Termite Foam Service', category: 'termite',
     closeout_requirements_source: source, requires_service_report: true, requires_application_log: false,
     required_photo_count: 0, requires_customer_signature: false, requires_customer_notice: false,
   });
-  const IN_FORCE_FOAM = { requires_service_report: true, requires_application_log: true, required_photo_count: 2,
+  const IN_FORCE_FOAM = { requires_service_report: true, requires_application_log: true, required_photo_count: 0,
     requires_customer_signature: false, requires_customer_notice: true };
 
   test('changing one close-out box on a guessed service keeps the other rules in force', async () => {

@@ -64,6 +64,7 @@ function InspectionForm(props) {
       {...props}
       placeholder="Where you looked, what you found, what you recommend"
       slots={PHOTO_SLOTS}
+      capture="termite_inspection"
       state={state}
       heardNames={said.areas}
       reportLines={quotedLines(form.result, said)}

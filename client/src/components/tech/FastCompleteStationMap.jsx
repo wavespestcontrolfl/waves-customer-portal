@@ -27,7 +27,8 @@ function RetireQuestion({ noun, station, onAnswer }) {
 // `inPage`: the map is always on the form, so a swipe over it scrolls the page until a pin is
 // picked or being placed, the form's own title stands for the map's, and Save and Cancel show
 // once there is something to save.
-export default function StationMapEditor({ map, locked = false, inPage = false }) {
+// `hint`: the one instruction above the map, in place of its own. `savesLater`: finishing the visit saves the map.
+export default function StationMapEditor({ map, locked = false, inPage = false, hint, savesLater = false }) {
   const busy = locked || map.saving;
   return (
     <div className={inPage ? 'tech-station-map tech-station-map--page' : 'tech-station-map'}>
@@ -40,6 +41,7 @@ export default function StationMapEditor({ map, locked = false, inPage = false }
           program={map.program}
           maxStations={map.cap}
           dark={isDark()}
+          hint={hint}
           disabled={busy || !!map.retiring}
           onAddStation={map.add}
           onMoveStation={map.move}
@@ -49,7 +51,7 @@ export default function StationMapEditor({ map, locked = false, inPage = false }
       </Suspense>
       {map.error && <ActionFeedback error className="tech-visit-feedback">{map.error}</ActionFeedback>}
       {map.retiring && <RetireQuestion noun={pinNoun(map.program)} station={map.retiring} onAnswer={map.answerRetire} />}
-      {!map.retiring && map.open && (
+      {!map.retiring && map.open && !savesLater && (
         <div className="tech-station-map-actions">
           <Button type="button" variant="ghost" className="tech-visit-action" disabled={busy} onClick={map.cancel}>Cancel</Button>
           <Button aria-label="Save map" type="button" className="tech-visit-action" loading={map.saving} disabled={busy || !map.canSave} onClick={map.save}>Save</Button>

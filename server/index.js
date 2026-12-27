@@ -1191,6 +1191,7 @@ app.use('/api/admin/gbp', require('./routes/admin-gbp'));
 app.use('/api/admin/automations', require('./routes/admin-automations'));
 app.use('/api/admin/social-media', require('./routes/admin-social-media'));
 app.use('/api/admin/social-videos', require('./routes/admin-social-videos'));
+app.use('/api/admin/visit-captures', require('./routes/admin-visit-captures'));
 app.use('/api/admin/call-recordings', require('./routes/admin-call-recordings'));
 app.use('/api/admin/call-screen-pop', require('./routes/admin-call-screen-pop'));
 app.use('/api/admin/triage', require('./routes/admin-triage'));

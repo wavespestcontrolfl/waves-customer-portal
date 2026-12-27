@@ -142,6 +142,7 @@ function TreatmentForm(props) {
       {...props}
       placeholder="What you treated and saw"
       slots={PHOTO_SLOTS}
+      capture="termite_treatment"
       state={state}
       heardNames={[said.termite, ...said.evidence, ...said.areas].filter(Boolean)}
       missing={missingTreatment(form, active)}

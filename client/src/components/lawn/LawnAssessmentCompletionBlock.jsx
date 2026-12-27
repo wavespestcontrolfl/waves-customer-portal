@@ -344,11 +344,10 @@ function LawnAssessmentCompletionBlock({
     };
   }, [serviceId]);
 
-  async function addPhotos(event) {
+  async function addPhotos(event, pendingZone) {
     const files = Array.from(event.target.files || []);
     // A shot's own "Add" button tags the photos it brings in; only set while
     // the shot list is on, so this is null (every photo untagged) off.
-    const pendingZone = pendingShotRef.current;
     pendingShotRef.current = null;
     // Shot list off keeps its original pre-read cut at the 3-photo cap and its
     // all-at-once decode. On, the batch is bounded BEFORE any file is decoded
@@ -514,6 +513,8 @@ function LawnAssessmentCompletionBlock({
   useImperativeHandle(ref, () => ({
     confirm: () => { if (can.confirm) confirm(); },
     openPhotoPicker: () => { if (can.addPhoto) openPhotoPicker(); },
+    // A picture found in the visit's video or photos, for a named photo that is still empty; false when not taken.
+    takePhoto: (zone, file) => can.addPhoto && photosRef.current.every((photo) => photo.zone !== zone) && !!addPhotos({ target: { files: [file] } }, zone),
   }));
   useEffect(() => {
     onProgress?.({ photos: photos.length + readsInFlight, assessed: hasResult, photosReady, missingPhotoLabel, canAddPhoto: can.addPhoto, canAnalyze: false, canConfirm: can.confirm, analyzing: false, confirming });
@@ -552,7 +553,7 @@ function LawnAssessmentCompletionBlock({
         aria-label="Add turf photos"
         accept="image/*"
         multiple
-        onChange={addPhotos}
+        onChange={(event) => addPhotos(event, pendingShotRef.current)}
         className="hidden"
       />
       <div className="flex flex-wrap items-center gap-2">

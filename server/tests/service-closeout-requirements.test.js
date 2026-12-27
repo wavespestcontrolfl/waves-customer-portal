@@ -147,9 +147,11 @@ describe('service closeout requirements', () => {
     });
     for (const shape of [inferred, migrated]) {
       expect(shape.requiresApplicationLog).toBe(true);
-      expect(shape.requiredPhotoCount).toBe(2);
       expect(shape.requiresCustomerNotice).toBe(true);
     }
+    // Photos are optional (owner 2026-12-27): the guess asks for none, a count set on the service still counts.
+    expect(inferred.requiredPhotoCount).toBe(0);
+    expect(migrated.requiredPhotoCount).toBe(2);
   });
 });
 

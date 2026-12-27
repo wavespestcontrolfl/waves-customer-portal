@@ -12,7 +12,7 @@
 // be tapped off. Whether traps were set or checked is worked out, not asked, and the
 // tech rates no activity level (owner 2026-12-24). One box counts the Victor traps taken from
 // inventory, below zero when some go back (owner 2026-12-24: "do minus on it, -3").
-import React, { useEffect, useId } from 'react';
+import React, { useEffect, useId, useRef } from 'react';
 import {
   RODENT_TRAPPING_TYPE, countText, countsAsked, countsWithMap, readTrappingNote, trapEntries, trapVisitFor, trappingFindings, trapsUsedLabel, workFor,
   trapsUsedOf, trapsUsedText,
@@ -20,7 +20,8 @@ import {
 import { TRAPPING_OUTCOME_CHOICES } from '../../lib/visit-outcome-choice';
 import useTrapMap from '../../hooks/useTrapMap';
 import { VisitOutcomeChoice } from './FastCompleteStationInspection';
-import TrapMapCard from './FastCompleteTrapMap';
+import TrapMapCard, { TrapCaptureCard } from './FastCompleteTrapMap';
+import useVisitCapture from '../../hooks/useVisitCapture';
 import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { Button, Input } from '../ui';
 
@@ -29,12 +30,18 @@ const PHOTO_SLOTS = [
   { key: 'trapping_traps', label: 'Traps', caption: 'A trap in place', photoType: 'progress', reportCaption: 'Traps' },
   { key: 'trapping_signs', label: 'Signs or way in', caption: 'Droppings, gnawing or a gap', photoType: 'progress', reportCaption: 'What we found' },
 ];
+const SIGNS_SLOT = [PHOTO_SLOTS[1]];
 const NO_ANSWERS = { outcome: 'completed', counts: {} };
 const trappingContext = (data) => ({ trapsOut: data?.trapsOut === true });
 
 // The first answer Complete still waits for, or ''.
-function missingAnswer({ visit, counts, traps }) {
-  if (traps.map.open) return 'Save or cancel the trap map first.';
+function missingAnswer({ visit, counts, traps, savesMap }) {
+  const { map } = traps;
+  if (map.open && savesMap) {
+    if (map.retiring) return `Keep or retire trap ${map.retiring.number} first.`;
+    return map.unplaced.length ? `Place trap ${map.unplaced[0].number} on the map, or remove it.` : '';
+  }
+  if (map.open) return 'Save or cancel the trap map first.';
   if (visit !== 'set' || Number(counts.set) > 0) return '';
   if (traps.state === 'loading') return 'Loading the traps…';
   return traps.map.image ? 'Add the traps to the map, or enter how many you set.' : 'How many traps did you set?';
@@ -55,6 +62,7 @@ export default function FastCompleteRodentTrappingSheet(props) {
 function TrappingForm(props) {
   const { service, request, ctx, locked, onMapOpen } = props;
   const state = useTermiteForm({ service, initial: NO_ANSWERS, readNote: readTrappingNote });
+  const slotRef = useRef(() => false);
   const { form, setField, said, heard } = state;
   const traps = useTrapMap({ serviceId: service?.id, request, visitOutcome: form.outcome });
   const trapsUsed = trapsUsedOf(form.counts.used);
@@ -63,7 +71,14 @@ function TrappingForm(props) {
   const entries = trapEntries(visit, traps);
   const usedLabel = trapsUsedLabel(visit, traps);
   const setCount = (key, value) => setField('counts', { ...form.counts, [key]: value });
-  const mapOpen = traps.map.open;
+  const capture = useVisitCapture({
+    serviceId: service?.id, request, work: 'trapping', onNote: state.appendNote, onPlaces: traps.map.addFound,
+    onSlot: (key, file) => slotRef.current(key, file),
+  });
+  const savesMap = capture.enabled;
+  const Card = savesMap ? TrapCaptureCard : TrapMapCard;
+  // Unsaved pins hold Close only where the map has its own Save.
+  const mapOpen = traps.map.open && !savesMap;
   useEffect(() => { onMapOpen(mapOpen); return () => onMapOpen(false); }, [mapOpen, onMapOpen]);
   const record = () => ({
     products: [],
@@ -81,20 +96,22 @@ function TrappingForm(props) {
       work={WORK}
       visitOutcome={form.outcome}
       placeholder="Which rodent, where the traps are, what you saw, what you recommend"
-      slots={PHOTO_SLOTS}
+      slots={savesMap ? SIGNS_SLOT : PHOTO_SLOTS}
+      slotRef={slotRef}
+      saveFirst={savesMap ? { needed: traps.map.open, save: traps.map.save, version: traps.registry, loading: traps.state === 'loading', ready: traps.state === 'ready' } : undefined}
       state={state}
       heardNames={[...said.rodents, ...said.evidence, ...workFor(visit, said.work)]}
       reportLines={[...said.found, ...said.advice]}
-      missing={missingAnswer({ visit, counts, traps })}
+      missing={missingAnswer({ visit, counts, traps, savesMap })}
       reminder={reminderFor({ visit, counts, heard, traps })}
       record={record}
       summary="Rodent trapping"
     >
       <VisitOutcomeChoice service={service} choices={TRAPPING_OUTCOME_CHOICES} value={form.outcome} onChange={(value) => setField('outcome', value)} locked={locked} />
-      <TrapMapCard traps={traps} marking={visit === 'check'} locked={locked}>
+      <Card capture={capture} traps={traps} marking={visit === 'check'} locked={locked}>
         <TrapCounts items={countsAsked(visit, traps)} counts={form.counts} locked={locked} onChange={(key, value) => setCount(key, countText(value))} />
         {usedLabel && <TrapsUsed label={usedLabel} text={form.counts.used || ''} locked={locked} onChange={(value) => setCount('used', trapsUsedText(value))} />}
-      </TrapMapCard>
+      </Card>
     </TermiteVisitForm>
   );
 }

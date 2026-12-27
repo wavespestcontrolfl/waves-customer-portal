@@ -74,6 +74,7 @@ import {
 import { adminEstimateHref, customerEstimateHref } from '../admin/StickyActionBar';
 import { estimateLineOf } from '../../lib/assessment-fast-complete';
 import { offersInspectionCredit } from '../../lib/pest-fast-complete';
+import VisitCapture from './VisitCapture';
 import { InspectionCreditToggle, PhotoStripSection, useVisitPhotos } from './FastCompleteReport';
 import {
   Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, RecoveryOnlyView, SavedView, SheetHeader, VisitBody, VisitNote, useFastCompleteCloseGuard,
@@ -592,6 +593,7 @@ function AssessmentForm({ service, request, row, submission, locked, photos, ass
         <fieldset className="tech-visit-form" disabled={locked}>
           <VisitCustomerMessages serviceId={service?.id} request={request} />
           <VisitNote note={note} onChange={setNote} onDictated={appendNote} onDictationPending={onDictationPending} serviceId={service?.id} locked={locked} micInside />
+          <VisitCapture service={service} request={request} work="general" onNote={appendNote} locked={formLocked} />
           <PhotoStripSection photos={visitPhotos.photos} locked={formLocked} onOpen={photos.open} />
           <ChoiceSection title="Visit" columns={2}>
             <Chip label="Completed" pressed={!incomplete} disabled={locked} onClick={() => setIncomplete(false)} />
