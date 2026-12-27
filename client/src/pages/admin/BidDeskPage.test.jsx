@@ -615,6 +615,23 @@ it("prompts before closing a bid whose note is unsaved, and gives the list back"
   expect(screen.queryByLabelText("Note")).toBeNull();
 });
 
+it("keeps a way back to the list while a bid loads and when it cannot be loaded", async () => {
+  let answer;
+  route({
+    "GET /admin/bid-desk/": () => reply({ bids: LIST }),
+    "GET /admin/bid-desk/gone": () => new Promise((resolve) => { answer = resolve; }),
+  });
+  renderPage("/?bid=gone");
+  expect(await screen.findByText("Loading…")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
+  await act(async () => { answer({ ok: false, status: 404, json: async () => ({ error: "Bid not found" }) }); });
+  expect(await screen.findByText(/Bid not found/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(await screen.findByRole("table")).toBeInTheDocument();
+  expect(screen.queryByText(/Bid not found/)).toBeNull();
+});
+
 it("on a phone lists the name, the buyer and the due date, and names a date that needs work", async () => {
   vi.stubGlobal("innerWidth", 390);
   route({

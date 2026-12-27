@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import MobileListFilters from "../../components/admin/MobileListFilters";
 import {
-  ActionFeedback, Badge, Button, Card, CardBody, Field, Input, Select, Table, TableColumnPicker, TablePagination, TableSavedViews, TableToolbar, TBody, TD, TH, THead, TR, UiSurface,
+  ActionFeedback, Badge, Button, Card, CardBody, CloseButton, Field, Input, Select, Table, TableColumnPicker, TablePagination, TableSavedViews, TableToolbar, TBody, TD, TH, THead, TR, UiSurface,
 } from "../../components/ui";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
 import { useAdminTableViews } from "../../hooks/useAdminTableViews";
@@ -457,9 +457,17 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
     onDirtyChange?.(dirty);
     return () => onDirtyChange?.(false);
   }, [dirty, onDirtyChange]);
-  if (state.loading && !bid) return <Card><CardBody>Loading…</CardBody></Card>;
-  if (state.error) return <ActionFeedback error onRetry={load}>{state.error}</ActionFeedback>;
-  if (!bid) return null;
+  // The bid has the screen to itself, so the way back to the list shows before it loads and when it cannot load.
+  if (state.error || !bid) {
+    return (
+      <Card>
+        <CardBody className="flex items-start justify-between gap-2">
+          {state.error ? <ActionFeedback error onRetry={load} className="min-w-0 flex-1">{state.error}</ActionFeedback> : <span>Loading…</span>}
+          <CloseButton className="shrink-0" onClick={onClose} />
+        </CardBody>
+      </Card>
+    );
+  }
 
   return (
     <Card data-bid-detail className="scroll-mt-4 md:scroll-mt-40">
