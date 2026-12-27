@@ -66,11 +66,13 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/admin\/visit-customer-info\/[^/]+\/contact(\/withdraw)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/services(\/.*)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/line(\/.*)?$/ },
+  // Follow-ups on Schedule (owner 2026-12-27): their own open, held and to-book visits, with no price or phone number.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/follow-ups$/ },
   // Instant answers (next stop, access notes, last treatment): read-only, and the
   // service pins every answer to the caller's own visits (tech-answers.js).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/answers(\/.*)?$/ },
   // Vision Snap-to-ID (GATE_TECH_SNAP_ID, dark by default; stateless photo ID + Waves protocol lookup).
-  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/snap-id(\/lawn-products)?$/ },
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/snap-id$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/snap-id\/(analyze|diagnose)$/ },
   // Morning route mix plan, SDS directory, and pure mix/spreader/T&S calculators:
   // read-only / stateless, pinned to the caller's own visits (tech-mix-plan.js).

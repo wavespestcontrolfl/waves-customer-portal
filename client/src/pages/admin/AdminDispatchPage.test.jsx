@@ -187,14 +187,13 @@ describe("AdminDispatchPage", () => {
     expect(followUps.refresh).toHaveBeenCalledTimes(1);
   });
 
-  it("gives a technician no Follow-ups, reads none of it, and a saved link to it opens their route", async () => {
+  it("gives a technician Follow-ups for their own visits, also from a saved link, and none of the office's lists", async () => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     for (const query of ["tab=schedule&view=follow-ups", "tab=follow-ups"]) {
       renderSchedule(`/admin/dispatch?${query}`);
-      expect(await screen.findByText("Dispatch workspace: calendar")).toBeVisible();
-      expect(screen.queryByText("Office follow-ups")).toBeNull();
-      expect(screen.queryByRole("button", { name: /Follow-ups/ })).toBeNull();
-      expect(followUps.asked.enabled).toBe(false);
+      expect(await screen.findByText("Office follow-ups")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Follow-ups" })).toHaveAttribute("aria-current", "page");
+      expect(followUps.asked).toMatchObject({ enabled: false, own: true });
       cleanup();
     }
   });

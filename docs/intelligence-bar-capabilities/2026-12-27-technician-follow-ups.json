@@ -1,0 +1,3 @@
+[
+  {"id":"d05410b7463e461826e58696","module":"followUps","ui":{"file":"client/src/pages/admin/followUps/useFollowUps.js","line":15,"handler":"askOwn"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"yE8X6tZ8HRLi8lKOA8kv4Qzt6GuCl0f8wU4pOkPV-xw","exception":{"review":"client/src/pages/admin/FollowUpsPage.test.jsx; server/tests/technician-follow-ups-db.test.js; docs/design/decisions/2026-12-27-technicians-have-follow-ups.md","reason":"Read only: a technician lists their own open, held and to-book visits (GET /tech/follow-ups), with no price or phone number. It changes nothing. No Intelligence Bar capability is claimed."}}
+]

@@ -94,7 +94,7 @@ function Findings({ findings }) {
 
 const findingsOf = (answer) => answer?.reportContract.diagnosis?.findings || [];
 
-/** `use(names)`: on a visit, what that visit has for the findings; the report for a prospect is then left out. */
+/** `use()`: on a visit, the way to its other products; the report for a prospect is then left out. */
 export default function DiagnoseSheet({ use, layer, onClose }) {
   const { photos, busy, error, answer, add, remove, diagnose } = useDiagnosis(readPhotos);
   const input = useRef(null);
@@ -113,7 +113,7 @@ export default function DiagnoseSheet({ use, layer, onClose }) {
       {photos.length > 0 && <Photos photos={photos} onRemove={!busy && remove} />}
       {waiting && <Button className="w-full" loading={busy === "read"} disabled={Boolean(busy)} onClick={() => diagnose()}>{busy === "read" ? "Reading" : "Diagnose"}</Button>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div aria-live="polite" className="space-y-5 empty:hidden">{answer && <Findings findings={found} />}{found.length > 0 && use?.(found.map(({ name }) => name))}</div>
+      <div aria-live="polite" className="space-y-5 empty:hidden">{answer && <Findings findings={found} />}{found.length > 0 && use?.()}</div>
       {answer && !use && <DiagnosisReport answer={answer} photos={photos} />}
     </InfoSheet>
   );

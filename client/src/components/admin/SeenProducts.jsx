@@ -1,11 +1,9 @@
 import React from "react";
 import { ProductWarning, useRateWarning, useStepNote, useWarned } from "../ProductWarnings";
-import { Instructions, Line, MUTED, ProblemRow, RED, RateSlider, Row, Section, amountText, doseLines, neverLines, poundsBeside } from "./MixParts";
+import { Instructions, Line, MUTED, ProblemRow, RED, RateSlider, Row, amountText, doseLines, neverLines, poundsBeside } from "./MixParts";
 import ProductName from "./ProductName";
 import useVisitRate from "./useVisitRate";
 import { fieldName } from "../../lib/field-names";
-import { taurusForSheet } from "../../lib/taurus-yearly-limit";
-import { visitRate } from "../../lib/visit-rates";
 import { visitProductRates } from "../../lib/visit-product-rates";
 
 // The products a visit uses only when something is seen or needed, each with its amount, warnings and instructions.
@@ -76,26 +74,6 @@ export const conditionOf = (protocol, product) => {
 export function IfSeenRow({ product, protocol, ...rest }) {
   const condition = conditionOf(protocol, product);
   return <Row>{condition && <div style={{ fontWeight: 500 }}>{condition}</div>}<SeenProduct product={product} protocol={protocol} condition={condition} {...rest} /></Row>;
-}
-
-const COMMON = /^(with|from|only|when|plant|shrub|tree|lea|leaf|insect|pest|visit|activ|heav|treat|this|that|seen|optional|(?:for|the|and|not|bug)$)/;
-// The names a photo gives and the program's own words, spelled one way: "cockroach" is "roach".
-const wordsIn = (text) => (text || "").toLowerCase().replace(/cockroach/g, "roach").replace(/bed bug/g, "bedbug").match(/[a-z]{3,}/g)?.map((word) => word.replace(/(?:ies|y|s)$/, "")).filter((word) => !COMMON.test(word)) || [];
-/** The visit's own products for what a photo showed, each in the tank picked on the visit, or null. On a visit booked for that pest, its standing products are for it too. */
-export function SeenFor({ card, names }) {
-  const seen = new Set(names.flatMap(wordsIn));
-  const isFor = (text) => wordsIn(text).some((word) => seen.has(word));
-  const bookedForIt = [card.strip?.program, card.protocol?.procedure?.forPest].some(isFor);
-  const treats = (condition) => (condition && condition !== "Optional" ? isFor(condition) : bookedForIt);
-  const rows = card.products.filter((product) => !product.addOnKey && treats(conditionOf(card.protocol, product)));
-  if (!rows.length) return null;
-  // Products that do the same job: the technician uses one.
-  const either = rows.filter((product) => visitProductRates(card.protocol, product).some(({ oneOf, mixedWith }) => oneOf && !mixedWith)).length > 1;
-  return <Section title="Use">{either && <Row>Use one of these. Never mix them.</Row>}{rows.map((product) => {
-    const { skip } = taurusForSheet(card, product);
-    if (skip) return <Row key={product.rowId || product.id}><ProductName product={product} /><NotToday why={skip} /></Row>;
-    return <IfSeenRow key={product.rowId || product.id} product={product} protocol={card.protocol} gallons={visitRate(card.serviceId, product.id)?.tank || 1} />;
-  })}</Section>;
 }
 
 /** What to use only if it is seen: the problems by name, each with every product for it. */

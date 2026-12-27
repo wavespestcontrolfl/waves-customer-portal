@@ -70,8 +70,8 @@ const TAB_LIST = [
   // tab too (codex #5683 r1).
   { key: TABS.BOARD, label: "Board", adminOnly: true },
   { key: TABS.SCHEDULE, label: "Schedule" },
-  // Every list on it is the office's (owner 2026-12-26).
-  { key: TABS.FOLLOW_UPS, label: "Follow-ups", adminOnly: true },
+  // The office's lists (owner 2026-12-26), or a technician's own visits (owner 2026-12-27).
+  { key: TABS.FOLLOW_UPS, label: "Follow-ups" },
   // What each truck needs today: a technician sees their own, the office every one (owner 2026-12-24).
   { key: TABS.TRUCK, label: "Truck" },
   { key: TABS.PROTOCOLS, label: "SOPs" },
@@ -106,7 +106,7 @@ function DispatchTabContent({ calendarRef, onToday, tab, followUps, setOpenCreat
       calendarRef={calendarRef}
       setOpenCreateHandler={setOpenCreateHandler}
       onToday={onToday}
-      onCloseoutPutAway={isAdmin ? followUps.refresh : undefined}
+      onCloseoutPutAway={followUps.refresh}
     />
     </VisitScreens>
   );
@@ -119,7 +119,7 @@ function movedTo(params, isAdmin) {
   if (isAdmin && tab === "automation") return <AdminTabRedirect to="/admin/agents" tab="dispatch" />;
   // Follow-ups was a view of Schedule until 2026-12-26. Notifications already sent still link to it there.
   const oldView = ["follow-ups", "on-hold"].includes(params.get("view")) && [null, TABS.SCHEDULE].includes(tab);
-  if (isAdmin && oldView) return <Navigate to={`/admin/dispatch?${TAB_KEY}=${TABS.FOLLOW_UPS}`} replace />;
+  if (oldView) return <Navigate to={`/admin/dispatch?${TAB_KEY}=${TABS.FOLLOW_UPS}`} replace />;
   return null;
 }
 
@@ -137,7 +137,7 @@ function ScheduleHeader({ isAdmin, activeKey, openCreate, actions, ...own }) {
   return (
     <div className="shrink-0">
       <AdminCommandHeader swipe title="Schedule" icon={CalendarDays} activeKey={activeKey} ariaLabel="Schedule section"
-        navGridClassName={isAdmin ? "grid-cols-8" : "grid-cols-6"} {...own}
+        navGridClassName={isAdmin ? "grid-cols-8" : "grid-cols-7"} {...own}
         actions={actions || (activeKey === TABS.SCHEDULE ? [create] : [])} />{" "}
     </div>
   );
@@ -195,7 +195,7 @@ export default function AdminDispatchPage() {
   const verifiedRole = outlet?.user?.role || getAdminUser()?.role;
   const isAdmin = verifiedRole === "admin";
   const { tabList, tab } = useScheduleTabs(isAdmin, searchParams);
-  const followUps = useFollowUps({ enabled: isAdmin, operatorId: fastCompleteOperatorOf(outlet), open: tab === TABS.FOLLOW_UPS });
+  const followUps = useFollowUps({ enabled: isAdmin, own: verifiedRole === "technician", operatorId: fastCompleteOperatorOf(outlet), open: tab === TABS.FOLLOW_UPS });
   const calendarRef = useRef(null);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const [visitMoves, setVisitMoves] = useState(0);

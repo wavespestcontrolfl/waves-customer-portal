@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
-// What the office still has to settle, as the Follow-ups tab of Schedule (owner 2026-12-26): every list open, one card each. It changes no
-// visit by itself. The calendar stays unmounted here, so a visit's link starts on its own day.
+// What is still to settle, as the Follow-ups tab of Schedule: the office's (owner 2026-12-26) or a technician's own (owner 2026-12-27), every
+// list open, one card each. It changes no visit by itself. The calendar stays unmounted here, so a visit's link starts on its own day.
 import { Suspense, useState } from 'react';
 import { lazyPanel } from '../../components/LazyPanel';
 import { withOfficeFields } from '../../components/schedule/useHydratedOfficeService';
@@ -22,7 +22,8 @@ const toMove = (row) => ({
 });
 
 // What did not load, each with the list to ask again.
-function notLoaded({ visits, alerts, money, held }) {
+function notLoaded({ own, visits, alerts, money, held }) {
+  if (own) return own.failed ? [[true, own.data ? 'This may be out of date.' : 'Follow-ups did not load.', own]] : [];
   return [
     [visits.failed, visits.data ? 'Open visits are not up to date.' : 'Open visits did not load.', visits],
     [visits.data?.invoiceStatusUnavailable, 'Invoices did not load.', visits],
@@ -35,7 +36,7 @@ function notLoaded({ visits, alerts, money, held }) {
 }
 
 function Lists({ lists, rows, count, onMove, onChanged }) {
-  const act = useRowActions(onChanged);
+  const act = { ...useRowActions(onChanged), own: Boolean(lists.own) };
   const failures = notLoaded(lists);
   if (!count && !failures.length) return <ActionFeedback>Nothing to follow up.</ActionFeedback>;
   return (
