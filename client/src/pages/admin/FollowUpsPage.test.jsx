@@ -134,6 +134,16 @@ describe('Follow-ups', () => {
     await waitFor(() => expect(write).toHaveBeenCalledWith('POST /admin/dispatch/v-f1/schedule-followup', { date: '2026-12-30' }));
   });
 
+  it('opens a technician\'s unsent closeout as they saved it, also for a visit no list knows', async () => {
+    answers[OWN] = { visits: [{ sourceRecordId: 'v1', customer: { id: 'c1', name: 'Sam Sample' }, metadata: { serviceType: 'Rodent Trapping', scheduledDate: '2026-12-22', status: 'on_site', arrived: true } }], held: [], alerts: [] };
+    unsent(['v1', '2026-12-22T18:00:00Z'], ['v9', '2026-12-25T14:00:00Z']);
+    open(true);
+    await screen.findByText('Sam Sample');
+    expect(linkTo('Open Sam Sample')[1]).toEqual({ tab: 'schedule', date: '2026-12-25', savedCloseout: 'v1' });
+    expect(screen.getAllByRole('link', { name: /^Open / })).toHaveLength(2);
+    expect(screen.queryByRole('link', { name: /^Close / })).toBeNull();
+  });
+
   it('says when a technician\'s list did not load, and asks again', async () => {
     answers[OWN] = new Error('down');
     open(true);

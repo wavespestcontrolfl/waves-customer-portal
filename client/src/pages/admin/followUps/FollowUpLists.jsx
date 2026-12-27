@@ -63,8 +63,8 @@ function bookLink({ customerId, propertyId, due, technicianId }) {
 
 // A technician closes their own visit; moving it and calling it missed are the office's. Any missed visit gets a new time, which settles it. A no-show is over: it is booked again, and a person says when that is done.
 function visitButtons(row, act, onMove) {
-  if (act.own) return [['Close', closeLink(row)]];
   if (row.unsent) return [['Open', unsentLink(row)]];
+  if (act.own) return [['Close', closeLink(row)]];
   const undecided = row.flag && !row.missed && ['Missed', act.miss];
   if (row.status === 'no_show') return [['Book', bookLink(row)], undecided, row.flag && ['Done', act.handled]];
   return row.missed ? [['Move', onMove], ['Undo', act.undo]] : [row.arrived === false && !row.flag && ['Move', onMove], ['Close', closeLink(row)], undecided];
