@@ -44,13 +44,13 @@ export function DayLayoutToggle({ layout, onChange }) {
       aria-pressed={layout === id}
       onClick={() => onChange(id)}
       className={cn(
-        'px-3 h-8 text-14 font-medium u-focus-ring',
-        layout === id ? 'bg-[var(--waves-ocean)] text-[var(--surface-primary)]' : 'bg-white text-zinc-700 hover:bg-zinc-50',
+        'inline-flex min-h-11 items-center justify-center rounded-sm border-hairline border-solid px-4 text-14 font-medium u-focus-ring',
+        layout === id ? 'waves-pill-selected' : 'waves-seg-btn',
       )}
     >{label}</button>
   );
   return (
-    <div role="group" aria-label="Day layout" className="inline-flex overflow-hidden rounded-sm border border-zinc-300">
+    <div role="group" aria-label="Day layout" className="inline-flex gap-1.5">
       {option('grid', 'Grid')}
       {option('route', 'Route')}
     </div>

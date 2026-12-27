@@ -47,3 +47,17 @@ it('no list from the server: nothing is added to the page', async () => {
   await screen.findByText(/Thanks for choosing Waves/);
   expect(screen.queryByText('Your homes today')).toBeNull();
 });
+
+it.each(['en_route', 'on_property'])('%s: the top card counts the day\'s services instead of naming one', async (state) => {
+  Object.assign(body, { state, service: { type: 'Top Card Service' } });
+  renderTrack();
+  expect(await screen.findByText('4 services today')).toBeInTheDocument();
+  expect(screen.queryByText('Top Card Service')).toBeNull();
+});
+
+it('one home: the top card names its service', async () => {
+  delete body.runHomes;
+  Object.assign(body, { state: 'en_route', service: { type: 'Top Card Service' } });
+  renderTrack();
+  expect(await screen.findByText('Top Card Service')).toBeInTheDocument();
+});

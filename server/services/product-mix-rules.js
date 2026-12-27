@@ -221,9 +221,9 @@ async function listRules({ includeInactive = false } = {}) {
   return (await query).map(presentRule);
 }
 
-// The picker list for the screen: active catalog products, name order.
-async function listProducts() {
-  const rows = await db('products_catalog').where({ active: true }).select('id', 'name', 'category').orderBy('name', 'asc');
+// The picker list for the screen: active catalog products, name order. A technician's leaves out the ones hidden from them.
+async function listProducts({ isAdmin }) {
+  const rows = await db('products_catalog').where({ active: true, ...(!isAdmin && { tech_selectable: true }) }).select('id', 'name', 'category').orderBy('name', 'asc');
   return rows.map((row) => ({ id: row.id, name: row.name, category: row.category || null }));
 }
 

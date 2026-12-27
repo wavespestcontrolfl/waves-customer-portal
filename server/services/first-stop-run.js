@@ -13,6 +13,9 @@
  *  - Order: arrival window, then route_order, then id. route_order is often missing on part of a day, so the
  *    window leads; when some stop has no window and every stop has a route_order, route_order decides. Another
  *    customer's stop with neither could be anywhere: no run that day, each home is judged alone.
+ *  - LINKED jobs (linked-day-jobs.js, the Same-day jobs box; owner 2026-12-27 "if they're linked") are one run even with a
+ *    gap or another customer's stop between them, and a job the office unlinked is in no run. A job that is never
+ *    linked because it bills on its own (annual prepay) still runs back to back as above.
  *  - A finished stop still counts as a stop (the truck was there); another customer's cancelled, skipped, no-show,
  *    moved, held or expired-hold row does not. This customer's own such row is no home of the run, but a text
  *    sent from it before it dropped out still counts as told (`tellers`).
@@ -70,6 +73,25 @@ function blockAround(rows, visitId) {
   return block;
 }
 
+/** Pure: the block around `visitId` once the day's links (`found`, linked-day-jobs.js loadDays; null = none) are applied. */
+function blockWithLinks(rows, visitId, found) {
+  const own = blockAround(rows, visitId);
+  if (!found) return own;
+  const leftOut = new Set(found.jobs.filter((j) => j.choice === false && !j.billsAlone).map((j) => String(j.id)));
+  if (leftOut.has(String(visitId))) return own.filter((r) => String(r.id) === String(visitId));
+  const linked = rows.filter((r) => found.linked.has(String(r.id)));
+  const joined = own.some((r) => linked.includes(r)) ? [...own, ...linked.flatMap((r) => blockAround(rows, r.id))] : own;
+  const ids = new Set(joined.map((r) => String(r.id)).filter((id) => !leftOut.has(id)));
+  return drivingOrder(rows).day.filter((r) => ids.has(String(r.id)));
+}
+
+/** The customer's linked day ({ jobs, linked }), or null: gate off, or nothing to link. Throws on a failed read. */
+async function linkedDay(conn, customerId, day) {
+  const LinkedDayJobs = require('./linked-day-jobs');
+  if (!LinkedDayJobs.linkedJobsLive()) return null;
+  return (await LinkedDayJobs.loadDays(conn, [day], customerId))[0] || null;
+}
+
 function loadDay(conn, visitId) {
   const query = conn('scheduled_services as me')
     .join('scheduled_services as s', function sameTechnicianDay() {
@@ -113,7 +135,11 @@ async function holderAloneGetsLinks(conn, customerId, block) {
  * was never in a block of two homes. Throws on a failed read.
  */
 async function loadRun(conn, visitId, kind) {
-  const block = blockAround(await loadDay(conn, visitId), visitId).filter((r) => r.property_id);
+  const rows = await loadDay(conn, visitId);
+  const own = rows.find((r) => String(r.id) === String(visitId));
+  const homes = new Set(rows.filter((r) => r.property_id && String(r.customer_id) === String(own?.customer_id)).map((r) => String(r.property_id)));
+  if (homes.size < 2) return null;
+  const block = blockWithLinks(rows, visitId, await linkedDay(conn, own.customer_id, own.day)).filter((r) => r.property_id);
   if (new Set(block.map((r) => String(r.property_id))).size < 2) return null;
   const { customer_id: customerId, day } = block[0];
   if (!(await holderAloneGetsLinks(conn, customerId, block))) return null;
@@ -161,4 +187,4 @@ function homesAhead(run, senderId, toldIds = new Set()) {
   return others.length ? Object.fromEntries(others.map((v) => [v.id, v.stamp])) : null;
 }
 
-module.exports = { homeStamp, drivingOrder, blockAround, loadRun, runSpeaksForQuietHome, homesAhead };
+module.exports = { homeStamp, drivingOrder, blockAround, blockWithLinks, linkedDay, loadRun, runSpeaksForQuietHome, homesAhead };

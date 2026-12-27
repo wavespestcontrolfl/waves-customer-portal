@@ -754,6 +754,8 @@ async function getProtocolProducts() {
     .where(function () {
       this.where({ active: true }).orWhereNull('active');
     })
+    // As the closeout form's own list: it refuses a product hidden from technicians, so none is suggested.
+    .where(function selectableOrUnknown() { this.where('tech_selectable', true).orWhereNull('tech_selectable'); })
     .select(
       'id', 'name', 'category', 'active_ingredient', 'moa_group',
       'frac_group', 'irac_group', 'hrac_group',

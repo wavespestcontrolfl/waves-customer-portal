@@ -149,7 +149,8 @@ const namedBy = row => p => p.name.trim().toLowerCase() === row.product.trim().t
 
 async function productSources(db, rows, isTree, labelCheck) {
   if (!rows.length) return { products: [], catalog: [] };
-  const catalog = await db('products_catalog').where({ active: true }).select([...documents, ...gearColumns]);
+  // A product hidden from technicians is as good as not on the list, so its row never stands in for the checked label and safety sheet.
+  const catalog = await db('products_catalog').where(selectable).select([...documents, ...gearColumns]);
   const refs = [];
   const matched = rows.map((row, i) => {
     const candidates = catalog.filter(namedBy(row));

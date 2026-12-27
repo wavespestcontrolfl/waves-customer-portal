@@ -101,7 +101,7 @@ function stubDb(serviceRows, catalogRows = []) {
       return {
         where: (cond) => ({
           select: async () => catalogRows.filter((row) =>
-            Object.entries(cond).every(([key, value]) => (key === 'active' ? (row.active ?? true) : row[key]) === value)),
+            Object.entries(cond).every(([key, value]) => (['active', 'tech_selectable'].includes(key) ? (row[key] ?? true) : row[key]) === value)),
         }),
       };
     }
@@ -249,15 +249,17 @@ describe('protocol-product-documents (service detail lookup)', () => {
     }
   });
 
-  test('bed_bug_treatment CimeXa and bee_wasp_removal PT Wasp-Freeze II expose public https document links when absent from catalog', async () => {
-    const bedBugProducts = await productsFor(SVC_BED_BUG, []);
+  const { PRODUCTS } = require('../models/migrations/20261227190000_diagnose_products_hidden');
+  const HIDDEN = PRODUCTS.map((product, i) => ({ id: `hidden-${i}`, ...product, tech_selectable: false }));
+  test.each([['absent from catalog', []], ['on it but hidden from technicians', HIDDEN]])('bed_bug_treatment CimeXa and bee_wasp_removal PT Wasp-Freeze II expose public https document links when %s', async (_state, rows) => {
+    const bedBugProducts = await productsFor(SVC_BED_BUG, rows);
     for (const cimexa of entriesNamed(bedBugProducts, 'CimeXa Insecticide Dust')) {
       expect(cimexa.labelUrl).toMatch(/^https:\/\/[^\s]+$/i);
       expect(cimexa.sdsUrl).toMatch(/^https:\/\/[^\s]+$/i);
       expect(cimexa.directions).toEqual([]);
     }
 
-    const beeWaspProducts = await productsFor(SVC_BEE_WASP, []);
+    const beeWaspProducts = await productsFor(SVC_BEE_WASP, rows);
     for (const waspFreeze of entriesNamed(beeWaspProducts, 'PT Wasp-Freeze II')) {
       expect(waspFreeze.labelUrl).toMatch(/^https:\/\/[^\s]+$/i);
       expect(waspFreeze.sdsUrl).toMatch(/^https:\/\/[^\s]+$/i);

@@ -2,6 +2,7 @@
 // magnifier loupe, tap-2-endpoints work runs with ground-foot badges, and non-billable starter outline.
 import { useRef, useState } from 'react';
 import { RUN_KINDS, effectiveRunFeet } from '../../../lib/exclusionStudioModel';
+import { cn } from '../../ui';
 
 const ZOOM_STEPS = [1, 2, 4, 8];
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -30,6 +31,7 @@ function Loupe({ imageUrl, normPos, containerSize }) {
   );
 }
 
+// Drawn over a photo, so the ink stays navy in both themes: admin-dark.css turns #18181B white, which hid the lengths and pin numbers.
 function CanvasOverlaySvg({ runs, pins, starterPoints, pendingStart, selectedId, frame, onSelectRun, onSelectPin, onStartDragCorner }) {
   return (
     <svg viewBox="0 0 400 400" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', overflow: 'visible' }}>
@@ -49,7 +51,7 @@ function CanvasOverlaySvg({ runs, pins, starterPoints, pendingStart, selectedId,
             <polyline points={ptsAttr} fill="none" stroke="#FFFFFF" strokeWidth={active ? 14 : 11} strokeLinecap="round" strokeLinejoin="round" />
             <polyline points={ptsAttr} fill="none" stroke={meta.color} strokeWidth={active ? 9 : 6.5} strokeLinecap="round" strokeLinejoin="round" />
             <rect x={mid.x * 400 - 30} y={mid.y * 400 - 13} width="60" height="24" rx="6" fill="#FFFFFF" stroke={meta.color} strokeWidth="2" />
-            <text x={mid.x * 400} y={mid.y * 400 + 4} textAnchor="middle" fontSize="14" fontWeight="700" fill="#18181B">{feet > 0 ? `${feet} ft` : 'Enter ft'}</text>
+            <text x={mid.x * 400} y={mid.y * 400 + 4} textAnchor="middle" fontSize="14" fontWeight="700" fill="#04395E">{feet > 0 ? `${feet} ft` : 'Enter ft'}</text>
           </g>
         );
       })}
@@ -58,7 +60,7 @@ function CanvasOverlaySvg({ runs, pins, starterPoints, pendingStart, selectedId,
         const active = selectedId === pin.id;
         return (
           <g key={pin.id} data-testid="studio-pin-marker" style={{ cursor: 'pointer' }} onPointerDown={(e) => { e.stopPropagation(); onSelectPin(pin.id); }}>
-            <circle cx={pin.x * 400} cy={pin.y * 400} r={active ? 17 : 14} fill={pin.category === 'advisory' ? '#52525B' : '#18181B'} stroke="#FFFFFF" strokeWidth="3" />
+            <circle cx={pin.x * 400} cy={pin.y * 400} r={active ? 17 : 14} fill={pin.category === 'advisory' ? '#52525B' : '#04395E'} stroke="#FFFFFF" strokeWidth="3" />
             <text x={pin.x * 400} y={pin.y * 400 + 5} textAnchor="middle" fontSize="14" fontWeight="700" fill="#FFFFFF">{pin.n}</text>
           </g>
         );
@@ -113,8 +115,8 @@ export default function StudioCanvas({ imageUrl, frame, runs, pins, starterPoint
   const rect = stageRef.current?.getBoundingClientRect() || { width: 0, height: 0 };
   return (
     <div className="relative flex-1 min-h-[260px] overflow-hidden bg-zinc-100 select-none" style={{ touchAction: 'none' }}>
-      <div className="absolute top-2 right-2 z-10 flex items-center gap-1 rounded-xs bg-white/95 border-hairline border-zinc-200 p-1 shadow-xs">
-        {ZOOM_STEPS.map((step) => <button key={step} type="button" onClick={() => { g.setZoom(step); if (step === 1) g.setPan({ x: 0, y: 0 }); }} className={`px-2 py-1 text-14 rounded-xs font-medium ${g.zoom === step ? 'bg-[var(--waves-ocean)] text-[var(--surface-primary)]' : 'text-zinc-700 hover:bg-zinc-100'}`}>{step}x</button>)}
+      <div className="absolute right-2 top-2 z-10 flex items-center gap-1 rounded-sm border-hairline border-zinc-200 bg-white p-1 shadow-xs">
+        {ZOOM_STEPS.map((step) => <button key={step} type="button" aria-pressed={g.zoom === step} onClick={() => { g.setZoom(step); if (step === 1) g.setPan({ x: 0, y: 0 }); }} className={cn('min-h-11 min-w-11 rounded-sm text-14 font-medium u-focus-ring', g.zoom === step ? 'waves-pill-selected' : 'waves-seg-btn')}>{step}x</button>)}
       </div>
       <div ref={stageRef} data-testid="studio-canvas-stage" onPointerDown={g.onPointerDown} onPointerMove={g.onPointerMove} onPointerUp={g.onPointerUp} onPointerCancel={g.onPointerUp} className="relative mx-auto h-full max-w-[680px] aspect-square overflow-hidden bg-[#FCFBF8]">
         <div style={{ position: 'absolute', inset: 0, transform: `translate(${g.pan.x}px, ${g.pan.y}px) scale(${g.zoom})`, transformOrigin: 'center center' }}>
