@@ -70,15 +70,19 @@ const SECTIONS_OF = { pest: ['Pest'], lawn: ['Lawn'], tree_shrub: ['Palms', 'Shr
 const LAWN_GRASSES = ['st_augustine', 'bermuda', 'zoysia', 'bahia'];
 // An answer whose own words name the only lawn it is for. A test holds this to the words.
 const ONLY_ON = { 'chinch-bug': ['st_augustine'] };
+// A variety an answer's own words keep it off.
+const NOT_ON_VARIETY = { crabgrass: /tifgreen|\b328\b/i };
 const COUNTED_YEARLY = new RegExp(COUNTED_NAME_SOURCE, 'i');
 // Off a visit a lawn with no grass picked is taken to be St. Augustine (owner 2026-12-26).
 const lawnOf = (visit) => (visit.id ? visit : { grassType: visit.grassType || 'st_augustine' });
 
 // Why an approved product still waits for Adam on this stop: the problem is another service's, the lawn's grass is not one known grass or
-// the product stays off it, or the home may have no room left this year for a strong Taurus spray.
+// the product stays off it, it is a flea follow-up and the answer is the first treatment's mix, or the home may have no room left this year for a strong Taurus spray.
 function waitsForAdam({ slug, section, use: { products } }, visit) {
   if (visit.id && !(SECTIONS_OF[visit.line] || []).includes(section)) return true;
+  if (visit.fleaFollowup && slug === 'cat-flea') return true;
   const { grassType } = lawnOf(visit);
+  if (visit.cultivar && NOT_ON_VARIETY[slug]?.test(String(visit.cultivar).replace(/_/g, ' '))) return true;
   if (section === 'Lawn' && (!(ONLY_ON[slug] || LAWN_GRASSES).includes(grassType) || products.some(({ name }) => grassNotes(name)?.[grassType]?.stop))) return true;
   return !visit.taurusHigh && products.some(({ name }) => COUNTED_YEARLY.test(name));
 }

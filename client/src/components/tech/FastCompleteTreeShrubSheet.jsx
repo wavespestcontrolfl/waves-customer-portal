@@ -51,6 +51,7 @@ import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { CustomerContact } from './FastCompleteLawnSheet';
+import useVisitPicks from './useVisitPicks';
 import { ProductWarning, useProductWarnings, useWarned } from '../ProductWarnings';
 import VisitPhotoReview from './VisitPhotoReview';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
@@ -398,7 +399,7 @@ function useProductRows(ctx) {
     const flags = flagsOf(product);
     const monthHoldReason = ctx.monthProductHolds.find((item) => item.name === product.name)?.reason || '';
     const heldReason = monthHoldReason || flags.nutriRootHoldReason || '';
-    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [
+    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev.map((row) => (row.productId === product.id ? { ...row, active: row.active || !flags.nutriRootHoldReason } : row)) : [
       ...prev,
       {
         ...productRow(product, {
@@ -413,6 +414,7 @@ function useProductRows(ctx) {
     ]));
   }, [lastAmounts, ctx.bedSqft, ctx.bedSqftEstimated, ctx.monthProductHolds]);
   const removeRow = useCallback((productId) => setRows((prev) => prev.filter((row) => row.productId !== productId)), []);
+  useVisitPicks(ctx.visit?.id, 'tree_shrub', ctx.products, rows, addProduct, removeRow);
   // A fresh stock read changes each row's stock on hand, nothing the tech set.
   const applyStock = useCallback((fresh) => {
     setRows((prev) => prev.map((row) => {

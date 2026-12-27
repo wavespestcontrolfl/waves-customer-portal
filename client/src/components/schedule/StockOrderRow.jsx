@@ -11,7 +11,7 @@ import CountButtons from './CountButtons';
 import SegmentBar, { SEGMENTS } from './SegmentBar';
 import { useStockOrders } from './StockOrders';
 
-export function OrderControl({ item, state, stockOrders }) {
+export function OrderControl({ item, state, stockOrders, variant = 'primary', className }) {
   const { order, busy } = state;
   const { isAdmin, setCount } = stockOrders;
   if (order?.request) return <CountButtons item={item} order={order} busy={busy} setCount={setCount} />;
@@ -19,7 +19,7 @@ export function OrderControl({ item, state, stockOrders }) {
   if (!order.orderSize) return <span className="text-ink-secondary">{isAdmin ? 'No stock unit' : 'Tell the office'}</span>;
   // The cart buys; this only puts it there.
   const verb = isAdmin || order.cart ? 'Order' : 'Ask';
-  return <Button variant="primary" className="min-h-11" disabled={busy} aria-label={`${verb} ${item.name}`} onClick={() => setCount(item, order, 1)}>{verb}</Button>;
+  return <Button variant={variant} className={cn('min-h-11', className)} disabled={busy} aria-label={`${verb} ${item.name}`} onClick={() => setCount(item, order, 1)}>{verb}</Button>;
 }
 
 // Anything left shows at least one segment; only an empty shelf shows none.

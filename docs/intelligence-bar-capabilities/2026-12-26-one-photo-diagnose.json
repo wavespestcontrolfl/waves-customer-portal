@@ -1,3 +1,0 @@
-[
-  {"id":"d835b3fbfa3ca7102c86af49","module":"shared admin","ui":{"file":"client/src/components/protocols/PhotoDiagnosis.jsx","line":19,"handler":"readPhotos"},"operation":{"method":"POST","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"6PFUY4Zjl6_7uKo6dZgptbW22y2OMWi_Z5La0HdfnDo","exception":{"review":"client/src/components/protocols/PhotoDiagnosis.test.jsx; docs/design/decisions/2026-12-26-one-photo-diagnose.md","reason":"POST /tech/snap-id/diagnose. It names what one to five photos a person just took show and keeps nothing: no record, no photo, no message. Each read is paid and starts from a tap."}}
-]

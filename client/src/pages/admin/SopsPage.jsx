@@ -11,6 +11,7 @@ import PestPhotoLibrary from '../../components/protocols/PestPhotoLibrary';
 import SopLibrary from '../../components/protocols/SopLibrary';
 import SopStepReports from '../../components/protocols/SopStepReports';
 import { SOP_LINK_PARAMS, SOP_VIEWS } from '../../components/protocols/sopGroups';
+import { StockOrdersProvider } from '../../components/schedule/StockOrders';
 import { UiSurface } from '../../components/ui';
 
 // The service lines of a view, its own first.
@@ -22,8 +23,8 @@ function toolsFor(view, identify) {
   return ['Mix', view === 'lawn' && 'Diagnose', identify && 'Identify'].filter(Boolean);
 }
 
-function PhotoTool({ tool, identify, ...sheet }) {
-  if (tool === 'Diagnose') return identify?.diagnose ? <PhotoDiagnosis canSaveExample={identify.canSaveExample} {...sheet} /> : <DiagnoseSheet onClose={sheet.onClose} />;
+function PhotoTool({ tool, identify, isAdmin, ...sheet }) {
+  if (tool === 'Diagnose') return identify?.diagnose ? <StockOrdersProvider isAdmin={isAdmin}><PhotoDiagnosis isAdmin={isAdmin} {...sheet} /></StockOrdersProvider> : <DiagnoseSheet onClose={sheet.onClose} />;
   return tool === 'Identify' ? <IdentifySheet canSaveExample={identify.canSaveExample} {...sheet} /> : null;
 }
 
@@ -51,7 +52,7 @@ export default function SopsPage({ renderHubHeader, isAdmin }) {
       {office && <DiagnoseAnswers />}
       <SopLibrary searchParams={params} view={view}>{office && <PestPhotoLibrary />}</SopLibrary>
       {tool === 'Mix' && <MixSheet lines={LINES[view]} onClose={close} />}
-      <PhotoTool tool={tool} identify={identify} line={LINES[view]?.[0]} onClose={close} />
+      <PhotoTool tool={tool} identify={identify} isAdmin={isAdmin} line={LINES[view]?.[0]} onClose={close} />
     </UiSurface>
   );
 }

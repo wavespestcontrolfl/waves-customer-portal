@@ -8,7 +8,7 @@ import VisitDiagnose from "./VisitDiagnose";
 const server = vi.hoisted(() => ({ answer: undefined }));
 vi.mock("../protocols/IdentifySheet", () => ({ useIdentify: () => server.answer, default: () => <p>One photo</p> }));
 vi.mock("../protocols/DiagnoseSheet", () => ({ default: () => <p>Old lawn read</p> }));
-vi.mock("../protocols/PhotoDiagnosis", () => ({ default: ({ line, grass, use }) => <><p>{`New read: ${line}, ${grass}`}</p>{use()}</> }));
+vi.mock("../protocols/PhotoDiagnosis", () => ({ default: ({ line, grass, visitId, other }) => <><p>{`New read: ${line}, ${grass}`}</p><p>{`Stop ${visitId}`}</p>{other}</> }));
 afterEach(cleanup);
 
 it.each([
@@ -21,6 +21,13 @@ it.each([
   server.answer = answer;
   render(<VisitDiagnose card={{ serviceLine }} onOther={vi.fn()} onClose={vi.fn()} />);
   expect(screen.getByText(words)).toBeVisible();
+});
+
+it("reads a palm visit as tree and shrub work, for that stop", () => {
+  server.answer = { enabled: true, diagnose: true };
+  render(<VisitDiagnose card={{ serviceLine: "palm", serviceId: "v1" }} onOther={vi.fn()} onClose={vi.fn()} />);
+  expect(screen.getByText("New read: tree_shrub, null")).toBeVisible();
+  expect(screen.getByText("Stop v1")).toBeVisible();
 });
 
 it("goes by the visit's own grass", () => {
