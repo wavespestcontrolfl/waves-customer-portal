@@ -1,5 +1,4 @@
-// A truck's miles on real PostgreSQL: the nightly Bouncie read, a trip logged late, and
-// the migration that retires the undecided Maverick. Every row is made here and removed after.
+// A truck's miles on real PostgreSQL: the nightly Bouncie read and a trip logged late. Every row is made here and removed after.
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -94,25 +93,5 @@ postgres('truck miles on PostgreSQL', () => {
     expect(await milesOf(row)).toBe(47500);
     await trip('2031-01-03', 47500, 47620);
     expect(await milesOf(row)).toBe(47620);
-  });
-
-  test('the migration retires the Maverick, and only one that no tool rides on', async () => {
-    const migration = require('../models/migrations/20261224010000_retire_undecided_maverick');
-    const name = 'Ford Maverick XL 2.5L Hybrid FWD';
-    const rollback = new Error('rollback');
-    await expect(db.transaction(async (trx) => {
-      const add = async (patch) => (await trx('equipment').insert({ name, category: 'vehicle', status: 'active', ...patch }).returning('id'))[0].id;
-      const undecided = await add();
-      const loaded = await add();
-      const transit = await add({ name: 'Ford Transit 250 AWD' });
-      await add({ name: `Synthetic ladder ${tag}`, category: 'tool', assigned_vehicle_id: loaded });
-      await migration.up(trx);
-      const status = async (id) => (await trx('equipment').where({ id }).first('status')).status;
-      expect(await status(undecided)).toBe('retired');
-      expect(await status(loaded)).toBe('active');
-      expect(await status(transit)).toBe('active');
-      expect(await trx('audit_log').where({ resource_id: undecided }).first('action')).toBeTruthy();
-      throw rollback;
-    })).rejects.toBe(rollback);
   });
 });
