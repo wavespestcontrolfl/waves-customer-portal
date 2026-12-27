@@ -242,13 +242,13 @@ describeDb('technician alerts off', () => {
     try {
       if (holder) await db('technicians').where({ id: holder.id }).update({ twilio_number: null });
       await db('technicians').where({ id: tech }).update({ twilio_number: line });
-      await require('../services/tech-line').notifyTechLineText({ lineNumber: line, from: '+19415550188', body: 'Is anyone coming today?', messageSid: sid });
+      await require('../services/tech-line').notifyTechLineText({ lineNumber: line, from: '+19415550188', body: 'Is anyone coming today? Call 941-555-0199', messageSid: sid });
       await settle();
     } finally {
       await db('technicians').where({ id: tech }).update({ twilio_number: null });
       if (holder) await db('technicians').where({ id: holder.id }).update({ twilio_number: line });
     }
-    expect(await told(tech)).toEqual([expect.objectContaining({ title: "Schedule — text from (941) 555-0188 on Terry's number", detail: 'Is anyone coming today?' })]);
+    expect(await told(tech)).toEqual([expect.objectContaining({ title: "Schedule — text from ***0188 on Terry's number", detail: 'Is anyone coming today? Call ***0199' })]);
     // Opening the conversation marks it read, like any text's alert.
     await require('../services/notification-service').markInboundSmsReadAdmin({ twilioSid: sid, role: 'admin' });
     expect((await told(tech))[0].read_at).toBeTruthy();

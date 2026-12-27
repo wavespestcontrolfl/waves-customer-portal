@@ -23,7 +23,7 @@ const silenced = ({ techAlert, adminAlert }) => Boolean(techAlert) && techAlert 
 const ringsTechnicians = (trigger, adminOnly) => Boolean(trigger.techVisible) && !trigger.ownerOnly && !adminOnly && techAlertsOn();
 
 const firstName = (tech) => String(tech?.name || '').trim().split(/\s+/)[0] || 'the technician';
-const technician = (id) => require('../models/db')('technicians').where({ id }).first('id', 'name', 'role', 'email');
+const technician = (id, conn = require('../models/db')) => conn('technicians').where({ id }).first('id', 'name', 'role', 'email');
 
 /**
  * One admin notification for what a technician would have been told. `say(who, tech)` is the headline after "Schedule — ",
@@ -43,7 +43,7 @@ async function tellOffice(notice) {
 async function writeNotice({ technicianId, customer = '', customerId, say, why, detail, link = SCHEDULE_URL, key, subject, banner = true, expiresAt, trx, textSid }) {
   try {
     const { cutAtWord, MAX_WHY_CHARS, raiseAdminAlert } = require('./admin-alert-compose');
-    const tech = firstName(await technician(technicianId));
+    const tech = firstName(await technician(technicianId, trx || undefined));
     const spec = {
       area: 'Schedule', severity: 'fyi', who: 'person', doneWhen: 'admin_reviewed', link,
       action: require('./admin-alert-names').fitAction('Schedule', customer, [(who) => say(who, tech)]),

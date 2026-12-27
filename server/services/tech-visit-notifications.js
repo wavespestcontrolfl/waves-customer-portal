@@ -682,7 +682,8 @@ function visitAlertKind(kind, payloads) {
 
 // Technician alerts are off: the office hears of it instead (tech-alerts.js).
 async function tellOfficeOfCard(notice, checkCurrent) {
-  if (checkCurrent && (await checkCurrent(db)) === false) return;
+  // A recheck that errors tells, as it does for a banner: a missed alert is worse.
+  if (checkCurrent && (await checkCurrent(db).catch(() => null)) === false) return;
   const office = require('./tech-alerts');
   if (!notice.kind) return void await office.tellOfficeOfLateStop(notice);
   const change = { visitId: notice.visitId, kind: notice.kind, parts: partsFromCard(notice.card || {}, notice.kind), url: notice.url };
