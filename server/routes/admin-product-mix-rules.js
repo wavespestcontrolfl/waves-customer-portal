@@ -21,7 +21,7 @@ function sendError(res, next, err) {
 // GET /api/admin/product-mix-rules — active rules, the product picker list and the groups.
 router.get('/', async (req, res, next) => {
   try {
-    const [rules, products] = await Promise.all([mixRules.listRules(), mixRules.listProducts()]);
+    const [rules, products] = await Promise.all([mixRules.listRules(), mixRules.listProducts({ isAdmin: req.techRole === 'admin' })]);
     res.json({ rules, products, groups: mixRules.GROUPS, verdicts: mixRules.VERDICTS });
   } catch (err) { sendError(res, next, err); }
 });
