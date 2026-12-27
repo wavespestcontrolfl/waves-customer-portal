@@ -471,24 +471,25 @@ ${liveIndex}`,
 
       const byDoc = new Map();
       const techProducts = new Map();
-      // Adds what a search found, less the products hidden from technicians. True: it found one of those.
+      let nearHidden = false;
+      const words = new Set(q.toLowerCase().split(/[^a-z0-9.]+/));
+      const isNamed = (doc) => String(doc.title).toLowerCase().split(/[^a-z0-9.]+/).every((word) => words.has(word));
+      // Adds what a search found, less the products hidden from technicians. When it found one of those, another product stays
+      // only if the question has its whole name: its rate must not stand in for the hidden one's.
       const collect = async (terms, label) => {
         const found = new Map();
         collectUniqueDocs(found, await runRead(execution, chunkFtsRows(terms, allowedSources), label));
         if (scope.technicianOnly) (await this.loadTechProducts([...found.values()], execution)).forEach((verified, id) => techProducts.set(id, verified));
-        const isHidden = (doc) => scope.technicianOnly && doc.source === 'product_catalog' && !techProducts.has(String(doc.sourceId));
+        const isProduct = (doc) => scope.technicianOnly && doc.source === 'product_catalog';
+        const isHidden = (doc) => isProduct(doc) && !techProducts.has(String(doc.sourceId));
+        nearHidden = nearHidden || [...found.values()].some(isHidden);
         found.forEach((doc, key) => { if (!isHidden(doc) && !byDoc.has(key)) byDoc.set(key, doc); });
-        return [...found.values()].some(isHidden);
+        if (nearHidden) byDoc.forEach((doc, key) => { if (isProduct(doc) && !isNamed(doc)) byDoc.delete(key); });
       };
-      const askedForHidden = await collect(q, 'knowledge direct corpora');
-      // The words named a hidden product: a looser search would answer with another one and its rate.
-      if (byDoc.size < MAX_DIRECT_DOCS && !askedForHidden) {
+      await collect(q, 'knowledge direct corpora');
+      if (byDoc.size < MAX_DIRECT_DOCS) {
         const orQuery = directOrQuery(q);
-        const nearHidden = orQuery && await collect(orQuery, 'knowledge direct corpora OR');
-        // A whole question may name it too, so only a product whose whole name is in the question stays.
-        const words = new Set(q.toLowerCase().split(/[^a-z0-9.]+/));
-        const isAsked = (doc) => String(doc.title).toLowerCase().split(/[^a-z0-9.]+/).every((word) => words.has(word));
-        if (nearHidden) byDoc.forEach((doc, key) => { if (doc.source === 'product_catalog' && !isAsked(doc)) byDoc.delete(key); });
+        if (orQuery) await collect(orQuery, 'knowledge direct corpora OR');
       }
       if (!byDoc.size) return [];
 

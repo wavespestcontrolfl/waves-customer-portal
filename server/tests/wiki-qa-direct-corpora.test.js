@@ -244,6 +244,8 @@ describe('WikiQA mirror exclusion and direct-corpora retrieval', () => {
     for (const asked of ['PT Alpine Fly Bait', 'Alpine Fly Bait', 'PT  Alpine Fly Bait']) expect(await WikiQA.lookup(`What is the rate for ${asked}?`, tech)).toBeNull();
     expect(await WikiQA.lookup('What is the rate for Advion Fire Ant Bait?', tech)).toContain('1.5 lb');
     expect(await WikiQA.lookup('Advion Fire Ant Bait', tech)).toContain('1.5 lb');
+    expect(await WikiQA.lookup('Alpine', tech)).toBeNull();
+    expect(await WikiQA.lookup('Alpine WSG', tech)).toContain('10 g');
   });
 
   test('customer-facing query reads only customer-safe direct corpora (company_facts, service, prep_guide)', async () => {
