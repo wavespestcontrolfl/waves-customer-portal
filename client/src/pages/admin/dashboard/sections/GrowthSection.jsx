@@ -10,11 +10,9 @@ import {
   RevenueByCity,
   RevenueTrendArea,
   fmtInt,
-  fmtMoney,
 } from "../../../../components/dashboard/charts";
 import DashboardSection from "../DashboardSection";
-import FoldCard from "../FoldCard";
-import { KpiStrip, KpiTile } from "../KpiTile";
+import { KnownTile, KpiStrip, KpiTile } from "../KpiTile";
 import FunnelBySource from "../FunnelBySource";
 import LeadSourceActions from "../LeadSourceActions";
 import { CallProcessingCard, CallsThisMonth } from "../CallReports";
@@ -37,18 +35,12 @@ function googleReviewsHero(k) {
 }
 
 function heroTiles(data) {
-  const { kpis: k, recurringPlans: plans } = data;
+  const { kpis: k } = data;
   return [
     {
       label: "Active Customers",
       value: fmtInt(k.activeCustomers),
       sub: `+${fmtInt(k.newCustomersThisMonth)} new this month`,
-    },
-    {
-      // Every WaveGuard plan member, whatever the billing type: the scorecard's headline number.
-      label: "Recurring revenue a month",
-      value: plans ? fmtMoney(plans.monthly) : "—",
-      sub: plans ? `${fmtInt(plans.customers)} plan customers` : undefined,
     },
     googleReviewsHero(k),
   ];
@@ -63,15 +55,17 @@ function LeadTiles({ kpis, kpiTargets, kpiHistory }) {
   const shared = { targets: kpiTargets, history: kpiHistory, alert: down };
   return (
     <>
-      <KpiTile
+      <KnownTile
         {...shared}
+        known={down ? 0 : sales.conversion}
         label="Lead → Booked"
         metricKey="lead_conversion"
         value={text(sales.conversion, "%")}
         sub={down ? "lead metrics unavailable" : `${sales.booked ?? 0}/${sales.leads ?? 0} leads`}
         chart={{ kind: "gauge", value: known(sales.conversion), max: 100 }}
       />
-      <KpiTile
+      <KnownTile
+        known={known(sales.inboundCalls) == null ? 0 : sales.callToBooking}
         label="Call → Booking"
         value={text(sales.callToBooking, "%")}
         sub={known(sales.inboundCalls) == null ? "unavailable" : `${sales.bookedFromCalls ?? 0} booked / ${sales.inboundCalls} calls`}
@@ -104,6 +98,10 @@ function StaleNote({ label, value, error, onRetry }) {
     </ActionFeedback>
   );
 }
+
+// A report that was read and has nothing in it gets no card. One not read yet, or not readable, keeps its card and says so.
+const isEmpty = (value, list) => value != null && !value[list]?.length;
+const CARD = "mb-4 md:mb-5";
 
 // GROWTH: is the business growing, and where do leads come from? Speed to lead and estimate results sit in Quotes.
 export default function GrowthSection({
@@ -140,18 +138,19 @@ export default function GrowthSection({
       )}
       <StaleNote {...stale("data", data?.kpis, "Growth data")} />
 
-      <div className="mb-4 grid grid-cols-1 gap-3 md:mb-5 md:grid-cols-2">
+      <div className="mb-4 grid grid-cols-1 gap-3 md:mb-5 md:grid-cols-2 md:[&>:only-child]:col-span-2">
         {loaded && <RevenueCard data={data} compare={compare} />}
-        <ChartCard {...cityHead(revenueByCity, periodTag(revenueByCity, kpis))}>
-          <DashboardFeed {...feed("revenueByCity", revenueByCity, "revenue by city")}>
-            <RevenueByCity cities={revenueByCity?.cities} />
-          </DashboardFeed>
-        </ChartCard>
+        {!isEmpty(revenueByCity, "cities") && (
+          <ChartCard {...cityHead(revenueByCity, periodTag(revenueByCity, kpis))}>
+            <DashboardFeed {...feed("revenueByCity", revenueByCity, "revenue by city")}>
+              <RevenueByCity cities={revenueByCity?.cities} />
+            </DashboardFeed>
+          </ChartCard>
+        )}
       </div>
 
-      {/* Column steps follow the pane, not the viewport: the fixed sidebar takes 220-240px from md up. */}
       {loaded && (
-        <div className="mb-4 grid grid-cols-2 gap-3 md:mb-5 lg:grid-cols-3 max-lg:[&>:last-child:nth-child(odd)]:col-span-2">
+        <div className="mb-4 grid grid-cols-2 gap-3 md:mb-5">
           {heroTiles(data).map((h) => <KpiSparklineTile key={h.label} {...h} />)}
         </div>
       )}
@@ -163,18 +162,22 @@ export default function GrowthSection({
       </div>
 
       <StaleNote {...stale("serviceLines", serviceLines, "Service line numbers")} />
-      <FoldCard {...serviceLineHead(serviceLines, periodTag(serviceLines, kpis))}>
-        <ServiceLineTiles data={serviceLines} pending={pending.serviceLines} onRetry={onRetry} />
-      </FoldCard>
+      {(!isEmpty(serviceLines, "lines") || serviceLines.caveats?.length > 0) && (
+        <ChartCard {...serviceLineHead(serviceLines, periodTag(serviceLines, kpis))} className={CARD}>
+          <ServiceLineTiles data={serviceLines} pending={pending.serviceLines} onRetry={onRetry} />
+        </ChartCard>
+      )}
 
       {/* Last 90 days whatever the period: server/services/capital-allocation.js. */}
-      <FoldCard {...leadSourceHead(capAlloc)}>
-        <DashboardFeed {...feed("capAlloc", capAlloc, "lead sources")}>
-          <CapitalAllocationCard data={capAlloc} />
-        </DashboardFeed>
-      </FoldCard>
+      {!isEmpty(capAlloc, "channels") && (
+        <ChartCard {...leadSourceHead(capAlloc)} className={CARD}>
+          <DashboardFeed {...feed("capAlloc", capAlloc, "lead sources")}>
+            <CapitalAllocationCard data={capAlloc} />
+          </DashboardFeed>
+        </ChartCard>
+      )}
 
-      <FoldCard {...attributionHead(attribution, periodTag(callsBySource, kpis))}>
+      <ChartCard {...attributionHead(attribution, periodTag(callsBySource, kpis))} className={CARD}>
         <DashboardFeed value={attribution} pending={attributionLoading} label="marketing attribution" onRetry={onRetry}>
           <AttributionScorecard
             callsBySource={callsBySource} leadsBySource={leadsBySource} channelMix={channelMix}
@@ -183,14 +186,16 @@ export default function GrowthSection({
         </DashboardFeed>
         <CallsThisMonth reports={leadReports} feed={feed} />
         <LeadSourceActions onSaved={onRetry} />
-      </FoldCard>
+      </ChartCard>
 
       <StaleNote {...stale("leadFunnel", leadFunnel, "Lead funnel")} />
-      <FoldCard {...funnelHead(leadFunnel, periodTag(leadFunnel, kpis))}>
-        <DashboardFeed {...feed("leadFunnel", leadFunnel, "lead funnel")}>
-          <FunnelBySource data={leadFunnel} view={funnelView} onView={setFunnelView} />
-        </DashboardFeed>
-      </FoldCard>
+      {!isEmpty(leadFunnel, "sources") && (
+        <ChartCard {...funnelHead(leadFunnel, periodTag(leadFunnel, kpis))} className={CARD}>
+          <DashboardFeed {...feed("leadFunnel", leadFunnel, "lead funnel")}>
+            <FunnelBySource data={leadFunnel} view={funnelView} onView={setFunnelView} />
+          </DashboardFeed>
+        </ChartCard>
+      )}
       <CallProcessingCard reports={leadReports} feed={feed} />
     </DashboardSection>
   );

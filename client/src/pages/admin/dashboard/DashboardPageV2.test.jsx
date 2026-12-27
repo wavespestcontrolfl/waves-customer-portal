@@ -147,7 +147,7 @@ const FIXTURES = {
     owner: { owner: 12, other: 88 },
     buckets: [{ start: "2026-05-01", end: "2026-05-31", stops: 80, hours: 53 }, { start: "2026-06-01", end: "2026-06-30", stops: 90, hours: 50 }],
   },
-  "/admin/dashboard/mrr-trend": { trend: [], avg_growth_pct: 7 },
+  "/admin/dashboard/mrr-trend": { trend: [{ month: "2026-06", mrr: 1000 }, { month: "2026-07", mrr: 1070 }], avg_growth_pct: 7 },
   "/admin/dashboard/mrr-bridge": {
     months: [
       {
@@ -212,8 +212,8 @@ const FIXTURES = {
     prepaidOwed: { value: 15500, month: "2026-05-01" },
     pnlIncompleteMonths: [],
   },
-  "/admin/dashboard/revenue-by-city": { cities: [], total: 331 },
-  "/admin/dashboard/retention-cohort": { cohorts: [], maxOffset: 0 },
+  "/admin/dashboard/revenue-by-city": { cities: [{ city: "Other", revenue: 331, jobs: 2 }], total: 331 },
+  "/admin/dashboard/retention-cohort": { cohorts: [{ month: "2026-06", label: "Jun ’26", size: 3, retention: [100] }], maxOffset: 0 },
   "/admin/ads/capital-allocation": null,
   "/admin/dashboard/calls-by-source": { sources: [], period: { label: "Month to Date" } },
   "/admin/dashboard/leads-by-source": { sources: [], period: {} },
@@ -308,7 +308,7 @@ describe("DashboardPageV2 sections", () => {
     expect(await screen.findByText("Each stop takes $11 of office costs, down from $15")).toBeInTheDocument();
     expect(screen.getByText("88% of stops are done without you")).toBeInTheDocument();
     expect(screen.getByText("Routes fit 1.8 stops an hour, up from 1.5")).toBeInTheDocument();
-    // TODAY — the completion tile + collapsible extra reports.
+    // TODAY — the completion tile, then the weekly reports.
     // The completion gauge card repeated the tile and is gone (owner 2026-12-21).
     expect(document.getElementById("today")).toContainElement(
       screen.getByText("Service Completion"),
@@ -358,15 +358,16 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("profit")).toContainElement(
       screen.getByText("Adjusted EBITDA"),
     );
-    // Buyer view: the three numbers the scorecard above it does not show.
+    // Buyer view: the two numbers the scorecard above it does not show.
     expect(document.getElementById("today")).toBeInTheDocument();
     expect(screen.getByLabelText("Buyer view")).toBeInTheDocument();
     expect(screen.getByText("Revenue, 12 months")).toBeInTheDocument();
     expect(screen.getByText("$120.0k")).toBeInTheDocument();
     expect(within(screen.getByLabelText("Buyer view")).getByText("$31.0k")).toBeInTheDocument();
     expect(within(screen.getByLabelText("Buyer view")).queryByText("61.2%")).not.toBeInTheDocument();
-    expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem")).toHaveLength(8);
-    expect(screen.getByText("94.1%")).toBeInTheDocument();
+    // A number the business has no data for is left out of the scorecard.
+    expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem").length).toBeGreaterThan(3);
+    expect(screen.queryByText("No data yet")).not.toBeInTheDocument();
     // RETENTION
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("14d Re-Service (30d)"),

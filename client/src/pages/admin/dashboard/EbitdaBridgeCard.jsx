@@ -4,9 +4,7 @@ import {
   BarRow, CHART_ALERT, CHART_INK, CHART_PRIOR, CHART_SUCCESS, EmptyState, fmtMoney,
 } from "../../../components/dashboard/chartPrimitives";
 import { formatETDate } from "../../../lib/timezone";
-import { ebitdaVerdict } from "./scorecard-metrics";
 import { RowLink } from "./RowLink";
-import Verdict from "./Verdict";
 
 // Company profit this month (/admin/dashboard/ebitda-bridge, services/ebitda-bridge.js). It sits beside the
 // gross-margin tiles and never mixes with them: gross margin judges jobs, this judges the company after marketing
@@ -65,7 +63,9 @@ export default function EbitdaBridgeCard({ bridge }) {
           </BarRow>
         ))}
       </ul>
-      <Verdict verdict={ebitdaVerdict(bridge)} />
+      {bridge.uncostedRevenue > bridge.revenue * 0.05 && (
+        <p className="m-0 mt-3 text-14 text-warn-fg">{fmtMoney(bridge.uncostedRevenue)} of revenue has no job cost yet</p>
+      )}
       {entered && bridge.overheadEnteredAt && (
         <div className="mt-3 text-14 text-ink-secondary">
           Operating costs entered {formatETDate(bridge.overheadEnteredAt, { month: "short", day: "numeric", year: "numeric" })}.

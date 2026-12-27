@@ -90,7 +90,7 @@ describe('computeServiceLines', () => {
     // Open offers sent a few days ago are not yet "over 7 days".
     expect(pest.aging7).toBe(0);
     expect(out.period).toEqual(WIN);
-    expect(out.caveats.length).toBeGreaterThan(0);
+    expect(out.caveats).toEqual([]);
   });
 
   it('(a2) archived and dead rows leave the math; null close rate with no resolved rows', async () => {
@@ -151,7 +151,6 @@ describe('computeServiceLines', () => {
       expect(row.accepted).toBe(1);
       expect(row.close_rate).toBe(100);
     }
-    expect(out.caveats.join(' ')).toMatch(/several service lines counts once in EACH/);
   });
 
   it('(c) a failing query returns that field as null plus a caveat, never a throw', async () => {
@@ -211,6 +210,5 @@ describe('computeServiceLines', () => {
     const out = await computeServiceLines(WIN, { now: NOW });
     expect(out.period).toEqual(WIN);
     expect(out.lines.every((l) => !('cac' in l))).toBe(true);
-    expect(out.caveats.join(' ')).not.toMatch(/cost per new customer/i);
   });
 });

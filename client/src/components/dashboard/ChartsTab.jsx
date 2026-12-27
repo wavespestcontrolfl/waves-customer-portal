@@ -28,11 +28,13 @@ export function ChartGrid({ slides, old, fit }) {
 export default function ChartsTab({ path, usual, slides, after }) {
   const [period, setPeriod] = usePeriod(usual);
   const charts = useRead(`${path}:${period}`, useCallback(() => readCharts(path, period), [path, period]), useSaves());
+  const cards = slides(charts);
+  if (!cards.length && !charts.error && period === usual) return null;
   return (
     <div className="grid gap-3">
       <div className="flex justify-end"><PeriodSelect period={period} onPick={setPeriod} /></div>
       {charts.error && <ActionFeedback error onRetry={charts.retry}>The charts could not be loaded.</ActionFeedback>}
-      <ChartGrid slides={slides(charts)} old={charts.old} fit />
+      <ChartGrid slides={cards} old={charts.old} fit />
       {charts.value && after?.(charts.value)}
     </div>
   );

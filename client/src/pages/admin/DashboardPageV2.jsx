@@ -173,7 +173,7 @@ function DashboardPageV2({ isMobile, mobileTab }) {
     <DashboardAccessState forbidden={forbidden}>
       {/* On a phone the cards lead the first section only, so another section opens at its own top. */}
       {sectionVisible(SECTIONS[0].id) && (
-        <div className="mb-5"><ChartsTab path="/admin/dashboard/charts" usual="6m" slides={businessSlides} /></div>
+        <div className="mb-5 empty:hidden"><ChartsTab path="/admin/dashboard/charts" usual="6m" slides={businessSlides} /></div>
       )}
       {/* Sticky jump-nav + period selector. The period drives the KPI tiles
           (distributed across sections) and the Marketing Attribution panels;
