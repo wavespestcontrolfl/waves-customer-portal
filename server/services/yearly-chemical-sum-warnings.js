@@ -163,12 +163,11 @@ const CHLORANTRANILIPROLE_FAMILY = {
 // 365 days). Read 2026-12-26: Arena 50 WDG 059639-00152 (12.8 oz an acre), Arena 0.25G 059639-00157-20260612 (160 lb an acre), Aloft
 // LC G 059639-00215-20151228 (160 lb an acre, printed as 3.6 lb per 1,000 sq ft, the lower of the two). Crossfire is indoors only.
 // Arena 50's 0.294 is the same rounded maximum its own cap uses (config/lawn-v13-count-caps.js), so a full label year is at it, not over.
-// `perPlace`: Arena is counted by place. `closeoutOnly`: read once the visit is recorded, for the office; the screens a technician
-// sees before spraying are unchanged (owner 2026-12-26, open). A visit entered late is judged with the later sprays too.
+// `closeoutOnly`: read once the visit is recorded, for the office (tallyForRecord); the screens a technician sees before spraying are
+// unchanged (owner 2026-12-26, open).
 const clothianidin = (key, cap, unit, epaRegs, names) => samePairFamily(key, '', { cap, unit }, epaRegs, names).members[0];
 const CLOTHIANIDIN_FAMILY = {
   ...samePairFamily('clothianidin', 'all clothianidin (Arena 50 WDG, Arena 0.25G, Aloft LC G)', { capSummary: '0.4 lb clothianidin per acre a year', window: 'rolling365', turfOnly: true }, [], ''),
-  perPlace: true,
   closeoutOnly: true,
   when: 'within 365 days',
   members: [
@@ -371,7 +370,7 @@ async function loadFamilyHistory({ family, customerId, startDay, endDay, databas
     'ss.service_type as ss_service_type',
     'ss.service_key_snapshot',
     'ss.service_category_snapshot',
-    ...(family.perPlace ? ['pah.treated_place', 'pah.treated_places', 'pah.area_addon_key'] : []),
+    ...(family.closeoutOnly ? ['pah.treated_place', 'pah.treated_places', 'pah.area_addon_key'] : []),
   ];
   const query = database('property_application_history as pah')
     .leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id')
@@ -428,36 +427,28 @@ function tallyShares(rows, family, propertyId) {
   return { used, unsized, estimated };
 }
 
-// The days of history a check on `day` reads. A `closeoutOnly` family reads the year after it as well (see fullestWindow).
+// The days of history a check on `day` reads. A `closeoutOnly` family reads the year after it as well (see tallyForRecord).
 function historyDays(family, day, shiftDay) {
   if (family.window !== 'rolling365') return { startDay: `${day.slice(0, 4)}-01-01`, lastDay: day };
   return { startDay: shiftDay(day, 1 - ROLLING_365_DAYS), lastDay: family.closeoutOnly ? shiftDay(day, ROLLING_365_DAYS - 1) : day };
 }
 
-const fullest = (tallies) => tallies.reduce((most, tally) => (tally.used > most.used ? tally : most));
-
-// A `perPlace` family: rows recorded at different places of the lawn are not added together, and a row with no place counts at every
-// place. The fullest place is the answer.
-function tallyByPlace(rows, family, propertyId) {
+// A `closeoutOnly` family is judged for one recorded visit (`closeout`: its record's id and day), on the fullest 365 days that hold
+// it, whatever order the visits were entered in: the ones ending on its day or on a later spray. Counted at each place the visit
+// treated: rows recorded at different places are not added together, and a row with no place counts at every place. A visit whose
+// own rows did not go on the lawn has nothing to judge.
+function tallyForRecord(rows, family, propertyId, { recordId, day }, shiftDay) {
   const { placesOfRecord } = require('./lawn-trouble-areas');
-  const places = family.perPlace ? [...new Set(rows.flatMap(placesOfRecord))] : [];
-  if (!places.length) return tallyShares(rows, family, propertyId);
-  const at = (place) => rows.filter((row) => { const own = placesOfRecord(row); return !own.length || own.includes(place); });
-  return fullest(places.map((place) => tallyShares(at(place), family, propertyId)));
-}
-
-// A `closeoutOnly` family is judged on the fullest 365 days that hold `day`, whatever order the visits were entered in: the ones
-// ending on `day` or on a later spray. Only the places that day's own lawn sprays reached: none, and there is nothing to judge.
-function fullestWindow(rows, family, propertyId, day, shiftDay) {
-  if (!family.closeoutOnly) return tallyByPlace(rows, family, propertyId);
-  const { placesOfRecord } = require('./lawn-trouble-areas');
-  const dayOf = (row) => etCalendarDayOf(row.application_date);
-  const own = rows.filter((row) => dayOf(row) === day && !isNonTurfApplicationRow(row)).map(placesOfRecord);
+  const own = rows.filter((row) => String(row.service_record_id) === String(recordId) && !isNonTurfApplicationRow(row));
   if (!own.length) return tallyShares([], family, propertyId);
-  const reached = (row) => { const places = placesOfRecord(row); return !places.length || own.some((mine) => !mine.length || mine.some((place) => places.includes(place))); };
+  const whole = own.some((row) => !placesOfRecord(row).length);
+  const places = [...new Set((whole ? rows : own).flatMap(placesOfRecord))];
+  const dayOf = (row) => etCalendarDayOf(row.application_date);
   const ends = [...new Set([day, ...rows.map(dayOf).filter((later) => later > day)])];
-  const endingOn = (end) => rows.filter((row) => reached(row) && dayOf(row) <= end && dayOf(row) >= shiftDay(end, 1 - ROLLING_365_DAYS));
-  return fullest(ends.map((end) => tallyByPlace(endingOn(end), family, propertyId)));
+  const inWindow = (end) => rows.filter((row) => dayOf(row) <= end && dayOf(row) >= shiftDay(end, 1 - ROLLING_365_DAYS));
+  const at = (place) => (row) => { const treated = placesOfRecord(row); return !place || !treated.length || treated.includes(place); };
+  const tallies = ends.flatMap((end) => (places.length ? places : [null]).map((place) => tallyShares(inWindow(end).filter(at(place)), family, propertyId)));
+  return tallies.reduce((most, tally) => (tally.used > most.used ? tally : most));
 }
 
 function buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote }) {
@@ -628,7 +619,7 @@ async function yearlyChemicalSumWarnings({
   // A closeout-only family looks at the recorded rows themselves, so a lawn add-on on a pest visit counts.
   if (family.closeoutOnly ? !opts.closeout : family.turfOnly && isNonTurfCheckContext(opts)) return [];
 
-  const endDay = etCalendarDayOf(proposedDate);
+  const endDay = etCalendarDayOf(family.closeoutOnly ? opts.closeout.day : proposedDate);
   const { startDay, lastDay } = historyDays(family, endDay, shiftDay);
 
   const lawn = family.basis === 'lawnAmount' ? await lawnOf(database, customerId, opts.propertyId) : null;
@@ -640,7 +631,9 @@ async function yearlyChemicalSumWarnings({
   if (family.basis === 'bandAmount') {
     return [await bandAmountWarning({ database, customerId, family, product, rows, propertyId: opts.propertyId, sizingNote })].filter(Boolean);
   }
-  const { used, unsized, estimated } = fullestWindow(rows, family, opts.propertyId, endDay, shiftDay);
+  const { used, unsized, estimated } = family.closeoutOnly
+    ? tallyForRecord(rows, family, opts.propertyId, { recordId: opts.closeout.recordId, day: endDay }, shiftDay)
+    : tallyShares(rows, family, opts.propertyId);
   const adds = proposedShareFor(member, opts);
   return [buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote })].filter(Boolean);
 }

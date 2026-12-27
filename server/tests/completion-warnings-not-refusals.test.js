@@ -128,7 +128,7 @@ describe('the findings only the office hears of', () => {
       ...office.savedRuleFindings({
         blackout: { advisory: true, blocks: [{ code: 'nitrogen_blackout', message: 'the plan' }, { code: 'actual_nitrogen_blackout', message: 'Fixture County restricts nitrogen; actual completion products include nitrogen.' }, { code: 'actual_north_port_product_window', message: 'Fixture TECH is recorded as applied, but North Port holds this product; the plan held it back.' }] },
         nLimit: { advisory: true, blocks: [{ code: 'unquantified_liquid_nitrogen', message: 'Fixture Feed was applied in an amount the nutrient ledger cannot convert' }, { code: 'actual_annual_n_budget_exceeded', message: 'y', pounds: { added: '0.50', total: '4.50', limit: 4 } }] },
-        manager: { advisory: true, blocks: [{ code: 'off_protocol_product', message: 'plan' }, { code: 'high_rate_application', productId: 'p-1', productName: 'Fixture SC', message: 'Fixture SC rate 5 oz/1k exceeds label max 3 oz/1k.' }] },
+        manager: { advisory: true, blocks: [{ code: 'off_protocol_product', message: 'plan' }, { code: 'high_rate_application', productId: 'p-1', productName: 'Fixture SC', message: 'Fixture SC rate 5 oz/1k exceeds label max 3 oz/1k.' }, { code: 'successive_application_limit', productId: 'p-2', productName: 'Fixture WG', message: 'x', evidence: { limit: 2 } }] },
         treeShrub: [{ code: 'tree_shrub_np_blackout', message: 'x' }, { code: 'tree_shrub_pollinator_block', message: 'x' }, { code: 'tree_shrub_photos_required', message: 'x' }],
       }),
     ];
@@ -138,7 +138,7 @@ describe('the findings only the office hears of', () => {
       expect(() => compose.composeAdminAlert(spec)).not.toThrow();
       expect(spec.link).toBe('/admin/customers?customerId=customer-1');
     }
-    expect(calls.map(([, spec]) => spec.action)).toEqual(['review Celsius WG yearly amount', 'review Recognition yearly amount', 'review a product used during a ban', 'review an insect product used near bees', 'review yearly nitrogen on a lawn', 'review nitrogen not counted on a lawn', 'review Fixture SC label rate']);
+    expect(calls.map(([, spec]) => spec.action)).toEqual(['review Celsius WG yearly amount', 'review Recognition yearly amount', 'review a product used during a ban', 'review an insect product used near bees', 'review yearly nitrogen on a lawn', 'review nitrogen not counted on a lawn', 'review Fixture SC label rate', 'review Fixture WG uses in a row']);
     const details = calls.map(([, , opts]) => opts.detail);
     expect(details[0]).toContain('Check 4 oz on Sep 26, 2026');
     expect(details[0]).not.toContain('Warning only');
@@ -148,6 +148,7 @@ describe('the findings only the office hears of', () => {
     expect(details[4]).toContain('which makes 4.50 for the year. The limit is 4.');
     expect(details[5]).toMatch(/^Fixture Feed was recorded in an amount/);
     expect(details[6]).toContain('Fixture SC rate 5 oz per 1,000 sq ft is over the label maximum of 3 oz per 1,000 sq ft.');
+    expect(details[7]).toContain('no more than 2 in a row');
     expect(calls[0][2].dedupeKey).toBe('application-limit-finding:record-1:application_limit_yearly_chemical_sum:celsius_lawn_amount:yearly_chemical_sum');
   });
 

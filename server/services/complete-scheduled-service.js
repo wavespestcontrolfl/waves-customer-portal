@@ -2728,12 +2728,12 @@ const NAME_KEYED_LIMIT_TYPES = new Set([
 const limitFindingDedupeKey = (record, finding) => `application-limit-finding:${record.id}:${finding.code}:${finding.dedupeId || finding.productId || (NAME_KEYED_LIMIT_TYPES.has(finding.limitType) && finding.productName) || 'all'}:${finding.limitType || 'all'}`;
 
 // What the yearly limit reads of a recorded visit look at.
-const closeoutLimitOpts = (svc) => ({
+const closeoutLimitOpts = (svc, record) => ({
   propertyId: svc.property_id || null,
   serviceType: svc.service_type || null,
   serviceKey: svc.service_key_snapshot || null,
   serviceCategory: svc.service_category_snapshot || null,
-  closeout: true,
+  closeout: { recordId: record.id, day: record.service_date || svc.scheduled_date }, // the day the ledger rows carry
 });
 
 async function notifyOfficeOfLimitFindings({ svc, record, findings }) {
@@ -10864,7 +10864,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
         const reported = new Set();
         const reportedSums = new Set();
         const { extractYearlySumAdvisoryLines } = require('./yearly-chemical-sum-warnings');
-        const checkOpts = closeoutLimitOpts(svc);
+        const checkOpts = closeoutLimitOpts(svc, record);
         for (const { product_id: productId } of ledgered) {
           const { blocks, warnings } = await LimitChecker.checkLimits(svc.customer_id, productId, capDate, connection, checkOpts);
           const sumLines = extractYearlySumAdvisoryLines(warnings, reportedSums);

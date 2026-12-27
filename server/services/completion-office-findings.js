@@ -13,6 +13,7 @@ const NITROGEN_TYPE = 'yearly_nitrogen';
 const UNCOUNTED_NITROGEN_TYPE = 'uncounted_nitrogen';
 const BEES_TYPE = 'bees_active';
 const HIGH_RATE_TYPE = 'label_rate';
+const IN_A_ROW_TYPE = 'label_in_a_row';
 
 const visitOf = (svc) => `${svc.service_type || 'lawn'} visit`;
 
@@ -62,6 +63,7 @@ function savedRuleFindings({ blackout, nLimit, manager, treeShrub }) {
     nitrogen && { code: 'yearly_nitrogen_warning', limitType: NITROGEN_TYPE, message: nitrogen.message, pounds: nitrogen.pounds || null },
     uncounted && { code: 'uncounted_nitrogen_warning', limitType: UNCOUNTED_NITROGEN_TYPE, message: uncounted.message, products: uncounted.message.split(' was applied in an amount')[0] },
     ...savedBlocks(manager, ['high_rate_application']).map(({ productId, productName, message }) => ({ code: 'high_rate_warning', limitType: HIGH_RATE_TYPE, productId, productName, message })),
+    ...savedBlocks(manager, ['successive_application_limit']).map(({ productId, productName, message, evidence }) => ({ code: 'in_a_row_warning', limitType: IN_A_ROW_TYPE, productId, productName, message, max: evidence?.limit || null })),
   ].filter(Boolean);
 }
 
@@ -76,6 +78,7 @@ const WHY = {
   [UNCOUNTED_NITROGEN_TYPE]: () => 'A nitrogen product was recorded in an amount that could not be counted for the year.',
   [BEES_TYPE]: () => 'An insect product was recorded on blooming plants with bees active.',
   [HIGH_RATE_TYPE]: (name) => `${name} was recorded above its label rate.`,
+  [IN_A_ROW_TYPE]: (name) => `${name} was used more times in a row than its label allows.`,
 };
 const ACTION = {
   [YEARLY_SUM_TYPE]: (name) => `review ${name} yearly amount`,
@@ -85,6 +88,7 @@ const ACTION = {
   [UNCOUNTED_NITROGEN_TYPE]: () => 'review nitrogen not counted on a lawn',
   [BEES_TYPE]: () => 'review an insect product used near bees',
   [HIGH_RATE_TYPE]: (name) => `review ${name} label rate`,
+  [IN_A_ROW_TYPE]: (name) => `review ${name} uses in a row`,
 };
 const DETAIL = {
   [YEARLY_SUM_TYPE]: (_name, f, svc) => `${plainSum(f.message)} Recorded on a ${visitOf(svc)}. Check the amounts entered, and fix any that are wrong.`,
@@ -96,6 +100,7 @@ const DETAIL = {
   [UNCOUNTED_NITROGEN_TYPE]: (_name, { products }, svc) => `${products} was recorded in an amount that could not be turned into pounds of nitrogen, so the lawn's total for the year leaves it out. Recorded on a ${visitOf(svc)}. Check the amount entered, and count it by hand if the lawn is near its limit.`,
   [BEES_TYPE]: (_name, f, svc) => `${f.message} The label does not allow that. Recorded on a ${visitOf(svc)}. Review it with the technician.`,
   [HIGH_RATE_TYPE]: (_name, f, svc) => `${f.message.replace(/\/1k/g, ' per 1,000 sq ft').replace('exceeds label max', 'is over the label maximum of')} Recorded on a ${visitOf(svc)}. Check the amount entered, and fix it if it is wrong.`,
+  [IN_A_ROW_TYPE]: (name, { max }, svc) => `${name} was recorded again on this lawn. Its label allows no more than ${max || 'a set number'} in a row before a fungicide of another group. Recorded on a ${visitOf(svc)}. Plan a different group next.`,
 };
 
 module.exports = { yearlySumFindings, bermudaRateFindings, savedRuleFindings, notAlreadyRung, oneEach, WHY, ACTION, DETAIL };

@@ -486,9 +486,10 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
   describe('clothianidin: Arena 50 WDG, Arena 0.25G and Aloft LC G on one lawn in 365 days', () => {
     const arena50 = { id: 'p-a50', name: 'Arena 50 WDG', epa_reg_number: '59639-152', category: 'insecticide', moa_group: null };
     const lawn = { property_id: 'prop-1', application_method: 'broadcast_spray', ss_service_type: 'Every 6 Weeks Lawn Care Service' };
-    const granular = (extra = {}) => ({ ...lawn, application_date: '2026-11-19', application_rate: '1.84', rate_unit: 'lb/1000sf', name: 'Nufarm Arena 0.25G Clothianidin 0.25 Systemic Granular Insecticide', epa_reg_number: '59639-157', ...extra });
-    const spray = (extra = {}) => ({ ...lawn, application_date: '2026-12-26', application_rate: '0.22', rate_unit: 'oz/1000sf', name: 'Arena 50 WDG', epa_reg_number: '59639-152', ...extra });
-    const sum = async (familyHistory, opts = { propertyId: 'prop-1', closeout: true }) => {
+    const granular = (extra = {}) => ({ ...lawn, service_record_id: 'rec-nov', application_date: '2026-11-19', application_rate: '1.84', rate_unit: 'lb/1000sf', name: 'Nufarm Arena 0.25G Clothianidin 0.25 Systemic Granular Insecticide', epa_reg_number: '59639-157', ...extra });
+    const spray = (extra = {}) => ({ ...lawn, service_record_id: 'rec-dec', application_date: '2026-12-26', application_rate: '0.22', rate_unit: 'oz/1000sf', name: 'Arena 50 WDG', epa_reg_number: '59639-152', ...extra });
+    const closeout = { recordId: 'rec-dec', day: '2026-12-26' };
+    const sum = async (familyHistory, opts = { propertyId: 'prop-1', closeout }) => {
       mockCheckDb({ product: arena50, familyHistory });
       const res = await applicationLimits.checkLimits('cust-1', arena50.id, new Date('2026-12-26T16:00:00Z'), db, opts);
       expect(res).toMatchObject({ allowed: true, blocks: [] });
@@ -499,7 +500,7 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
       const [warning] = await sum([granular(), spray()]);
       expect(warning).toMatchObject({ severity: 'warning', matchValue: 'clothianidin', current: 124.9 });
       expect(extractYearlySumAdvisoryLines([warning])[0]).toMatchObject({ over: true, productName: 'Arena 50 WDG' });
-      expect((await sum([granular()])).filter((w) => w.severity === 'warning')).toEqual([]);
+      expect((await sum([granular()], { propertyId: 'prop-1', closeout: { recordId: 'rec-nov', day: '2026-11-19' } })).filter((w) => w.severity === 'warning')).toEqual([]);
       expect((await sum([spray()])).filter((w) => w.severity === 'warning')).toEqual([]);
     });
 
@@ -523,9 +524,16 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
       expect(await over([...front, spray({ ss_service_type: 'Tree & Shrub Care' })])).toEqual([]);
     });
 
+    test('an overdue visit is judged on the day it was recorded, and another visit that day is not taken for it', async () => {
+      const overdue = { propertyId: 'prop-1', closeout: { recordId: 'rec-dec', day: '2026-12-29' } };
+      expect(await sum([granular(), spray({ application_date: '2026-12-29' })], overdue)).toMatchObject([{ current: 124.9 }]);
+      const other = [granular({ treated_places: ['front'] }), spray({ service_record_id: 'rec-other', treated_places: ['front'] })];
+      expect((await sum([...other, spray({ application_rate: '0.01', treated_places: ['back'] })])).filter((w) => w.severity === 'warning')).toEqual([]);
+    });
+
     test('a lawn add-on on a pest visit counts as the lawn', async () => {
       const addOn = spray({ ss_service_type: 'Quarterly Pest Control', area_addon_key: 'area_addon_lawn_insect_spot' });
-      const opts = { propertyId: 'prop-1', closeout: true, serviceType: 'Quarterly Pest Control' };
+      const opts = { propertyId: 'prop-1', closeout, serviceType: 'Quarterly Pest Control' };
       expect(await sum([granular(), addOn], opts)).toMatchObject([{ severity: 'warning', current: 124.9 }]);
       expect(await sum([granular(), { ...addOn, area_addon_key: null }], opts)).toEqual([]);
     });
@@ -536,10 +544,10 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     });
 
     test('a visit entered late is judged with the sprays after it, and never with ones over 365 days apart', async () => {
-      const late = (rows, day) => { mockCheckDb({ product: arena50, familyHistory: rows }); return applicationLimits.checkLimits('cust-1', arena50.id, new Date(`${day}T16:00:00Z`), db, { propertyId: 'prop-1', closeout: true }); };
-      const over = async (rows, day) => (await late(rows, day)).warnings.filter((w) => w.type === 'yearly_chemical_sum' && w.current > 100);
+      const over = async (rows, day) => (await sum(rows, { propertyId: 'prop-1', closeout: { recordId: 'rec-nov', day } })).filter((w) => w.current > 100);
       expect(await over([granular(), spray()], '2026-11-19')).toMatchObject([{ current: 124.9 }]);
-      expect(await over([granular({ application_date: '2025-12-01' }), granular({ application_date: '2026-06-01', application_rate: '0.5' }), spray()], '2026-06-01')).toEqual([]);
+      const mid = granular({ application_date: '2026-06-01', application_rate: '0.5' });
+      expect(await over([granular({ service_record_id: 'rec-old', application_date: '2025-12-01' }), mid, spray()], '2026-06-01')).toEqual([]);
     });
 
     test('a shrub drench is not counted, and the screens before spraying are unchanged', async () => {

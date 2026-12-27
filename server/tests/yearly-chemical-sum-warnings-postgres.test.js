@@ -134,8 +134,9 @@ describeOrSkip('yearly chemical sum warnings on PostgreSQL (strictly warn-only)'
     const [{ id: sprayId }] = await db('products_catalog').insert({ name: 'Arena 50 WDG', category: 'insecticide', epa_reg_number: null }).returning('id');
     const [{ id: granuleId }] = await db('products_catalog').insert({ name: 'Nufarm Arena 0.25G Clothianidin 0.25 Systemic Granular Insecticide', category: 'insecticide', epa_reg_number: null }).returning('id');
     await recordApp({ cust, prop, productId: granuleId, date: '2026-11-19', rate: 1.84, unit: 'lb/1000sf', method: 'granular_broadcast', places: ['front'] });
-    const year = async () => (await applicationLimits.checkLimits(cust, sprayId, new Date('2026-12-26T16:00:00Z'), db, { propertyId: prop, closeout: true })).warnings.filter((w) => w.severity === 'warning');
+    const year = async () => (await applicationLimits.checkLimits(cust, sprayId, new Date('2026-12-26T16:00:00Z'), db, { propertyId: prop, closeout: { recordId, day: '2026-12-26' } })).warnings.filter((w) => w.severity === 'warning');
     await recordApp({ cust, prop, productId: sprayId, date: '2026-12-26', rate: 0.22, unit: 'oz/1000sf', method: 'spot_treatment', places: ['back'] });
+    const { service_record_id: recordId } = await db('property_application_history').where({ product_id: sprayId }).first('service_record_id');
     expect(await year()).toEqual([]);
     await db('property_application_history').where({ product_id: sprayId }).update({ treated_places: null });
     expect(await year()).toMatchObject([{ matchValue: 'clothianidin', current: 124.9 }]);
