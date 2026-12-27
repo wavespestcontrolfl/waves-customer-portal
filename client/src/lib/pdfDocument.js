@@ -67,12 +67,12 @@ export async function marksOnPage(pdf, number, words) {
 const MAX_PIXELS = 12e6;
 
 /** One page as its own new canvas, `cssWidth` wide: PDF.js refuses two drawings on one canvas. `signal` stops it. */
-export async function drawPage(pdf, number, cssWidth, signal) {
+export async function drawPage(pdf, number, cssWidth, signal, maxPixels = MAX_PIXELS) {
   const page = await pdf.getPage(number);
   signal.throwIfAborted();
   const { width, height } = page.getViewport({ scale: 1 });
   const wanted = (cssWidth * (window.devicePixelRatio || 1)) / width;
-  const viewport = page.getViewport({ scale: Math.min(wanted, Math.sqrt(MAX_PIXELS / (width * height))) });
+  const viewport = page.getViewport({ scale: Math.min(wanted, Math.sqrt(maxPixels / (width * height))) });
   const canvas = document.createElement('canvas');
   canvas.width = Math.floor(viewport.width);
   canvas.height = Math.floor(viewport.height);
