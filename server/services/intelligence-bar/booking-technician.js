@@ -15,14 +15,15 @@ const ME = /^(me|myself|i)$/i;
 const NOBODY = /^(unassigned|nobody|no one|none)$/i;
 const VISIT_MINUTES = 60; // create_appointment books a flat hour
 
-/** Before the technician is resolved: "me" is the signed-in person and "unassigned" is nobody. */
+/** Before the technician is resolved: "me" is the signed-in person and "unassigned" is nobody. True when somebody is named. */
 function readSaidTechnician(toolName, params, actorId) {
-  if (toolName !== 'create_appointment') return;
+  if (toolName !== 'create_appointment') return false;
   const said = params.technician_id ? '' : String(params.technician_name || '').trim();
   const me = ME.test(said);
   Object.assign(params, { _booking_technician_picked: false, _booking_leave_unassigned: NOBODY.test(said) });
   if (me || params._booking_leave_unassigned) delete params.technician_name;
   if (me) params.technician_id = String(actorId);
+  return Boolean(params.technician_id || params.technician_name);
 }
 
 // A named property has its own pin; without one there is no drive number, never the main home's.

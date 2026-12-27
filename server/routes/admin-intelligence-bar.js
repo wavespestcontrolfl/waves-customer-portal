@@ -1726,8 +1726,7 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
       const sendRefusal = await sendSmsProposalRefusal(params);
       if (sendRefusal) return { failed: true, modelResult: sendRefusal };
     }
-    BookingTechnician.readSaidTechnician(toolUse.name, params, getAdminActorId(req));
-    if (toolUse.name === 'create_appointment' && (params.technician_id || params.technician_name)) {
+    if (BookingTechnician.readSaidTechnician(toolUse.name, params, getAdminActorId(req))) {
       // Pin the technician like send_sms pins the recipient: resolution
       // happens NOW, so the card names the exact tech the visit binds to
       // and /confirm-action can never re-resolve "Adam" to a different row
@@ -1740,8 +1739,7 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
         : await resolveTechnicianByName(params.technician_name);
       if (!tech) return { failed: true, modelResult: { error: 'No active technician matches — nothing was proposed. Retry with a corrected name, a technician_id from an ambiguity result, or omit the technician.' } };
       if (tech.error) return { failed: true, modelResult: tech };
-      params.technician_id = tech.id;
-      params.technician_name = tech.name;
+      Object.assign(params, { technician_id: tech.id, technician_name: tech.name });
       preview = { ...preview, pinned_technician: { id: tech.id, name: tech.name } };
     }
     if (toolUse.name === 'create_appointment' && params.customer_id) {

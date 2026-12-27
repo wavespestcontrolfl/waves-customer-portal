@@ -2062,12 +2062,10 @@ router.post('/:id/schedule-appointment', async (req, res, next) => {
 
     // Resolve the customer: reuse the lead's linked customer if it still exists,
     // otherwise provision one from the lead's contact fields.
-    let customerId = lead.customer_id || null;
-    let existingCustomer = null;
-    if (customerId) {
-      existingCustomer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first();
-      if (!existingCustomer) customerId = null;
-    }
+    let existingCustomer = lead.customer_id
+      ? await db('customers').where({ id: lead.customer_id }).whereNull('deleted_at').first()
+      : null;
+    let customerId = existingCustomer ? lead.customer_id : null;
 
     // Retired-for-sale catalog rows (quarterly T&S) book only for a customer
     // already on that plan — the shared admin write gate (codex r13 on #4786).

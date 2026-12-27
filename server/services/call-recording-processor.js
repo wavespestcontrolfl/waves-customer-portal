@@ -24479,8 +24479,7 @@ const CallRecordingProcessor = {
                   }
                   bookingTimeConflicts = await recheckCallBookingConflicts({
                     visits: recheckVisits,
-                    excludeCustomerId: customerId,
-                    excludeServiceIds: [svc.id, followUpCreated?.id],
+                    excludeCustomerId: customerId, excludeServiceIds: [svc.id, followUpCreated?.id],
                   });
                 } catch (recheckErr) {
                   logger.warn(`[call-proc] post-commit occupancy recheck failed for ${maskSid(callSid)} (falling back to in-txn advisory findings): ${recheckErr.message}`);
