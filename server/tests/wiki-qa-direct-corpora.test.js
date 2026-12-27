@@ -9,9 +9,9 @@
  *    pricing and product documents both retrieve without needing every question word.
  *  - Selected direct documents hydrate ALL chunks in chunk_index order so multi-chunk
  *    protocols never drop safety rules in later chunks.
- *  - Technician direct-corpus reads live-check products_catalog.label_verified_at,
- *    withholding unverified non-mL rates (fail closed on DB error) as well as mL rates
- *    and vendor prices.
+ *  - Technician direct-corpus reads live-check products_catalog: a product hidden from
+ *    technicians is never named (none is on a DB error), and unverified non-mL rates,
+ *    mL rates and vendor prices are withheld.
  *  - Customer-facing queries read only customer-safe direct corpora.
  *  - Answers that draw on direct:* entries are never filed back into knowledge_base.
  */
@@ -205,7 +205,7 @@ describe('WikiQA mirror exclusion and direct-corpora retrieval', () => {
     expect(answerPrompt).not.toContain('25 mL');
   });
 
-  test('technician lookup fails closed and withholds product rates if label verification query throws', async () => {
+  test('technician lookup names no product if it cannot check which ones are hidden', async () => {
     mockProductsError = new Error('catalog db unavailable');
     mockEmbeddingChunks = [
       {
@@ -218,9 +218,14 @@ describe('WikiQA mirror exclusion and direct-corpora retrieval', () => {
     ];
 
     const found = await WikiQA.lookup('Talstar P', { source: 'tech_field', audience: 'technician' });
-    expect(found).toContain('Signal Word: Caution');
-    expect(found).not.toContain('Default Rate: 1 oz');
-    expect(found).toContain('rate not label-verified');
+    expect(found).toBeNull();
+  });
+
+  test.each([[{ tech_selectable: false }], [{ active: false }]])('a product hidden from technicians or retired never reaches their answer, and still reaches the office: %o', async (state) => {
+    mockProductsCatalog = [{ id: 9, label_verified_at: '2026-10-01T00:00:00Z', ...state }];
+    mockEmbeddingChunks = [{ source: 'product_catalog', source_id: '9', chunk_index: 0, title: 'Hidden Bait', content: 'Signal Word: Caution' }];
+    expect(await WikiQA.lookup('Hidden Bait', { source: 'tech_field', audience: 'technician' })).toBeNull();
+    expect(await WikiQA.lookup('Hidden Bait', { source: 'admin_manual', audience: 'admin' })).toContain('Signal Word: Caution');
   });
 
   test('customer-facing query reads only customer-safe direct corpora (company_facts, service, prep_guide)', async () => {

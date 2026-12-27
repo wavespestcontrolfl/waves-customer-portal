@@ -428,24 +428,26 @@ ${liveIndex}`,
   }
 
   /**
-   * Live-check products_catalog.label_verified_at for technician direct
-   * product docs. Fails closed (empty set = withhold all product rates) on
-   * any lookup failure so an unverified rate never reaches field Q&A.
+   * Live-check the products a technician's answer would name. Only one that is
+   * active and not hidden from technicians comes back (tech_selectable), with
+   * whether its label is verified. Fails closed: on any lookup failure no
+   * product is named, so a hidden one or an unverified rate never reaches
+   * field Q&A.
    */
-  async loadVerifiedProductIds(docs, execution = {}) {
+  async loadTechProducts(docs, execution = {}) {
     const ids = [...new Set(docs.filter((d) => d.source === 'product_catalog').map((d) => d.sourceId))];
-    if (!ids.length) return new Set();
+    if (!ids.length) return new Map();
     try {
       const rows = await runRead(
         execution,
-        db('products_catalog').whereIn('id', ids).select('id', 'label_verified_at'),
-        'knowledge product label verification',
+        db('products_catalog').whereIn('id', ids).select('id', 'active', 'tech_selectable', 'label_verified_at'),
+        'knowledge product visibility',
       );
-      return new Set((rows || []).filter((r) => Boolean(r.label_verified_at)).map((r) => String(r.id)));
+      return new Map((rows || []).filter((r) => r.active !== false && r.tech_selectable !== false).map((r) => [String(r.id), Boolean(r.label_verified_at)]));
     } catch (err) {
       if (isAbortError(err, execution)) throw err;
-      logger.warn(`[wiki-qa] product label verification failed (fail-closed): ${err.message}`);
-      return new Set();
+      logger.warn(`[wiki-qa] product visibility check failed (fail-closed): ${err.message}`);
+      return new Map();
     }
   }
 
@@ -478,16 +480,15 @@ ${liveIndex}`,
       if (!byDoc.size) return [];
 
       const live = await filterLiveCompanyFactDocs([...byDoc.values()], { dbi: db });
-      const hydrated = await this.hydrateDirectDocs(live.slice(0, MAX_DIRECT_DOCS), execution);
-      const verifiedProducts = scope.technicianOnly
-        ? await this.loadVerifiedProductIds(hydrated, execution)
-        : null;
+      const techProducts = scope.technicianOnly ? await this.loadTechProducts(live, execution) : null;
+      const named = techProducts ? live.filter((doc) => doc.source !== 'product_catalog' || techProducts.has(String(doc.sourceId))) : live;
+      const hydrated = await this.hydrateDirectDocs(named.slice(0, MAX_DIRECT_DOCS), execution);
 
       return hydrated.map((doc) => {
         if (!scope.technicianOnly) {
           return { path: `direct:${doc.source}:${doc.sourceId}`, title: doc.title, content: doc.content };
         }
-        const withholdAllRates = doc.source === 'product_catalog' && !verifiedProducts.has(String(doc.sourceId));
+        const withholdAllRates = doc.source === 'product_catalog' && !techProducts.get(String(doc.sourceId));
         return {
           path: `direct:${doc.source}:${doc.sourceId}`,
           title: technicianText(doc.title),
