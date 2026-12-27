@@ -675,7 +675,7 @@ export function LongDriveEvidence({ payload }) {
   );
 }
 
-const EVIDENCE_BY_REASON = { booking_long_drive: LongDriveEvidence, family_account_candidates: FamilyEvidence, name_spelling_differs: NameSpellingEvidence, secondary_contact_captured: SecondContactEvidence, call_prepay_choice: CallPrepayEvidence, call_phone_yes: PhoneYesEvidence, new_number_booking: NewNumberEvidence };
+const EVIDENCE_BY_REASON = { family_account_candidates: FamilyEvidence, name_spelling_differs: NameSpellingEvidence, secondary_contact_captured: SecondContactEvidence, call_prepay_choice: CallPrepayEvidence, call_phone_yes: PhoneYesEvidence, new_number_booking: NewNumberEvidence, booking_long_drive: LongDriveEvidence };
 
 // Cards settled by their own Resolve / Dismiss, never by an Accept / Deny call verdict (the server 400s
 // /verdict on each). The verdict badge is not shown on them.
