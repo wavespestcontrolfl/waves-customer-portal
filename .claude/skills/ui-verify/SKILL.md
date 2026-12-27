@@ -61,7 +61,7 @@ on exercising real customer records or payment flows with live credentials.
    the form) — a screenshot of initial render misses broken states.
 6. For a PR task, put screenshots/findings in the PR description. For a
    local-only task, report local artifact paths and findings. Either way,
-   include the **Design choices** table from `waves-design`. When publishing
+   include the **Design choices** list from `waves-design`. When publishing
    evidence, attach the step-3 files natively: `gh pr create
    --attach <file>` on a new PR, `gh pr edit --attach <file>` to update an
    existing PR's description (`gh` ≥ 2.99.0; alt text via

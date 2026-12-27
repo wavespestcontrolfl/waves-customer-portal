@@ -1,9 +1,9 @@
 # 2026-12-27 — List the design choices nobody asked for
 
-**Decision:** Every screen change, on admin, technician and customer pages, ends with a short table of the design choices the request did not settle: the choice, the other options considered, and why.
+**Decision:** Every screen change, on admin, technician and customer pages, ends with a numbered list of at most five design choices nobody asked for, each with the other options considered. On customer pages the session waits for Adam's answer before merging. Staff screens merge when clean.
 
-**Context:** A request never covers every detail, so agents fill the gaps with their own taste. Adam saw those choices only by spotting them on the finished screen. He shared a prompt that asks for the list and said we might need to start doing this for our own screens.
+**Context:** A request never covers every detail, so agents fill the gaps with their own taste, and Adam found those choices by spotting them on the finished screen. The mic beside the search box became a [rule](2026-12-24-the-mic-sits-inside-its-box.md) that way, and the trimmed estimate page was [put back](2026-12-26-estimate-old-look-back.md) the day it shipped.
 
-**Reasoning:** A list at the end lets Adam change a choice in one reply without slowing the build with questions. Asking about every choice first was the other option, and it would interrupt small jobs. The list goes in the reply and the PR body; only answers that apply beyond one screen become a file here, so this folder does not fill with small choices. A new look or control still needs a yes before it is built.
+**Reasoning:** Adam can answer a numbered list from his phone; a three-column table does not fit one. Sessions merge on their own, so without the wait he would see the list after customers saw the page. Staff screens are easy to fix afterward, so they do not wait. Asking about every choice before building would slow small jobs.
 
-**Revisit if:** the lists get long or go unread.
+**Revisit if:** by January 10, 2027 no list has led Adam to change anything. Then drop the rule.
