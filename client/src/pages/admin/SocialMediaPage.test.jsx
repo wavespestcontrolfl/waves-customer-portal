@@ -152,6 +152,27 @@ describe("+ Post", () => {
     await dialog().findByDisplayValue("For Facebook");
   };
 
+  it("locks what it is about while the words are written, and posts them with what they were written from", async () => {
+    let land;
+    const answered = fetch.getMockImplementation();
+    fetch.mockImplementation((url, options) => (String(url).endsWith("/preview")
+      ? new Promise((resolve) => { land = () => resolve(answered(url, options)); }) : answered(url, options)));
+    open();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Post" })).toBeEnabled());
+    press("Post");
+    const about = dialog().getByRole("textbox", { name: "About" });
+    fireEvent.change(about, { target: { value: "Swarm season" } });
+    fireEvent.change(dialog().getByLabelText("Link"), { target: { value: "https://example.com/swarm" } });
+    press("Write", dialog());
+    await waitFor(() => expect(about).toBeDisabled());
+    // Dictation that lands late reaches the box even while it is locked.
+    fireEvent.change(about, { target: { value: "Another article" } });
+    land();
+    await dialog().findByDisplayValue("For Facebook");
+    press("Post", dialog());
+    await waitFor(() => expect(sent("/social-media/publish")[0]).toMatchObject({ title: "Swarm season", description: "Swarm season", link: "https://example.com/swarm" }));
+  });
+
   it("offers only the sites that can take a post, and schedules the words shown", async () => {
     await write();
     expect(within(dialog().getByRole("group", { name: "Post to" })).getAllByRole("button").map((node) => node.textContent)).toEqual(["Google Business", "Facebook"]);

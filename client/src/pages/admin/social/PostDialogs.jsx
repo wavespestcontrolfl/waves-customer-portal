@@ -68,7 +68,10 @@ function PostDialog({ title, changed, busy, onClose, footer, children }) {
   return (
     <Dialog open onClose={close} layer={250}>
       <DialogHeader onClose={close}><DialogTitle>{title}</DialogTitle></DialogHeader>
-      <DialogBody className="space-y-4">{children}</DialogBody>
+      <DialogBody>
+        {/* What is on its way is what is on the screen: nothing changes until it is back. */}
+        <fieldset disabled={Boolean(busy)} className="m-0 min-w-0 space-y-4 border-0 p-0">{children}</fieldset>
+      </DialogBody>
       <DialogFooter>{footer}</DialogFooter>
       {confirmDialog}
     </Dialog>
@@ -138,7 +141,12 @@ export function NewPostDialog({ sites: allSites, onClose, onSaved }) {
   const { busy, error, press } = usePress();
   const sites = allSites.filter((site) => picked.includes(site));
   const facts = { title: about.trim().slice(0, 500), description: about.trim(), link: link.trim() };
-  const write = async () => setCaptions(await send("/admin/social-media/preview", facts));
+  const write = async () => {
+    setCaptions(await send("/admin/social-media/preview", facts));
+    // Words dictated in the meantime would send these captions with another subject.
+    setAbout(facts.description);
+    setLink(facts.link);
+  };
   const schedule = async () => {
     await send("/admin/content/schedule-social", { ...facts, platforms: sites, scheduledFor: at, customContent: only(sites, captions) });
     onSaved();
