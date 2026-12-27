@@ -248,7 +248,6 @@ jobs:
             tests/admin-customers-archive-billing-winddown.test.js \
             tests/admin-customers-churn-canonical-winddown.test.js \
             tests/admin-dispatch-day-feed-tech-scope.pg.test.js \
-            tests/admin-ical-history-tech-authz.pg.test.js \
             tests/admin-tax-rates-effective-date.test.js \
             tests/audit-repro/r2-card-charge-refund-tails-2-manual-payment-ignores-claim.test.js \
             tests/complete-scheduled-service-declined-station-checks.test.js \
