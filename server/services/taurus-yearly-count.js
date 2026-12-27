@@ -332,7 +332,7 @@ async function projectTaurusEligibility(visits, { knex = db, now = new Date() } 
 }
 
 module.exports = {
-  taurusYearlyCount, projectTaurusEligibility, taurusEligible, applicationConcentration, etYearBounds,
+  taurusYearlyCount, projectTaurusEligibility, taurusEligible, yearAnswer, yearBoundsOf, applicationConcentration, etYearBounds,
   TAURUS_LOW_RATE_SINCE, TAURUS_NAME_PATTERN, TAURUS_EPA_PATTERN,
   TERMITE_METHOD_PATTERN, TERMITE_KEY_PATTERN, TERMITE_SERVICE_PATTERN, NON_LIQUID_TERMITE_PATTERN,
 };

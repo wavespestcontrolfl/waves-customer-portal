@@ -413,6 +413,14 @@ function activeGrassProductRules({ grassType = null, otherGrasses = [], cultivar
   };
 }
 
+/** The rule a product breaks on the lawn's main grass ({ grassLabel, message }), or null: a caution, a patch of another grass and a lawn with no grass on file are not one. */
+function productNotForGrass(productName, { grassType = null, cultivar = null } = {}) {
+  const known = normalizedKnownGrass(grassType);
+  const rule = known && PRODUCT_GRASS_RULES.find((entry) => entry.restrictOn.includes(known) && new RegExp(entry.pattern, 'i').test(String(productName || '')));
+  if (!rule || confirmedVarietyMessage(rule, known, cultivar)) return null;
+  return { grassLabel: grassTypeLabel(known), message: messageForGrass(rule, known) };
+}
+
 async function resolveProfileMatch(svc, scopeKey, knex) {
   const linkage = require('./estimate-property-linkage');
   const { sameResolvedProperty } = require('./service-report/visit-property-scope');
@@ -547,6 +555,7 @@ module.exports = {
   PRODUCT_GRASS_RULES,
   grassBriefWarnings,
   activeGrassProductRules,
+  productNotForGrass,
   loadVisitGrassProfile,
   grassBriefWarningsForVisit,
   buildGrassProductWarningContext,
