@@ -400,7 +400,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     expect((await screen.findByRole('group', { name: 'Topchoice Granular Insecticide' }).then(() => amountBox('Topchoice Granular Insecticide'))).value).toBe('0.2');
     cleanup();
 
-    // Tick autofill on small/intermediate lawns MUST floor from treated area (never exceed 1.0 fl oz / 1,000 sq ft).
+    // Tick autofill on small/intermediate lawns MUST floor from treated area (never exceed 0.5 fl oz / 1,000 sq ft).
     const tickSvc = {
       id: 'svc-tick-small', customerName: 'Pat Jones', serviceType: 'Tick Yard Treatment', serviceKey: 'tick_control',
       reportFlow: true, laneFlow: true, laneKey: 'tick', typedFlow: false, status: 'confirmed',
@@ -425,7 +425,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
         onCompleted={() => {}}
       />,
     );
-    expect((await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' }).then(() => amountBox('LESCO Crosscheck Plus'))).value).toBe('0.1');
+    expect((await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' }).then(() => amountBox('LESCO Crosscheck Plus'))).value).toBe('0.05');
     cleanup();
 
     render(
@@ -442,7 +442,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
         onCompleted={() => {}}
       />,
     );
-    expect((await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' }).then(() => amountBox('LESCO Crosscheck Plus'))).value).toBe('0.7');
+    expect((await screen.findByRole('group', { name: 'LESCO Crosscheck Plus' }).then(() => amountBox('LESCO Crosscheck Plus'))).value).toBe('0.35');
   });
 
   test('Termite bait station cartridges NEVER auto-fill even when propertySizedAutofill is ON', async () => {

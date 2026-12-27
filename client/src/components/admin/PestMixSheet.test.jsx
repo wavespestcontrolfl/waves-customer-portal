@@ -197,7 +197,7 @@ describe("the pest mix sheet", () => {
   it("keeps an added service's own rate for a product that is also in the tank", () => {
     const tick = { name: "Tick Treatment", serviceKey: "tick", procedure: { mixRates: rowsOf(4) } };
     show(cardWith({ addons: [tick] }));
-    expect(section("Added services").getByText("4 fl oz in 4 gal")).toBeInTheDocument();
+    expect(section("Added services").getByText("2 fl oz in 4 gal")).toBeInTheDocument();
     expect(amount(CROSSCHECK, "Crosscheck")).toBe("Add 1.09 fl oz");
   });
 

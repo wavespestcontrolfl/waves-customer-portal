@@ -2043,7 +2043,7 @@
       {
         "visit": 4,
         "month": "Any",
-        "primary": "Tick Treatment\nInterior crack/edge treatment where pets rest\nExterior shaded harborage, fence lines, and transition zones\nIGR where label allows",
+        "primary": "Tick Treatment\nInterior crack/edge treatment where pets rest\nExterior shaded harborage, fence lines, and transition zones\nGrowth regulator in the same tank: Tekko Pro 0.66 fl oz per gallon at 1 gallon per 1,000 sq ft",
         "secondary": "Customer must vacuum before and after service\nPet treatment is required through veterinarian or approved pet product\nSecond treatment may be needed in 14 days",
         "lineMeta": {
           "Exterior shaded harborage, fence lines, and transition zones": {
@@ -2054,20 +2054,24 @@
             ],
             "completionApplicationMethod": "spot_treatment",
             "tankRatePerGallon": {
-              "amount": 1,
+              "amount": 0.5,
               "unit": "fl_oz"
             }
           },
-          "IGR where label allows": {
+          "Growth regulator in the same tank: Tekko Pro 0.66 fl oz per gallon at 1 gallon per 1,000 sq ft": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
               "Tekko Pro IGR"
             ],
             "completionApplicationMethod": "spot_treatment",
-            "tankRatePerGallon": {
-              "amount": 1,
-              "unit": "fl_oz"
+            "labelRatePerGallon": {
+              "amount": 0.66,
+              "unit": "fl_oz",
+              "use": "ticks, in the shared tank at 1 gallon per 1,000 sq ft",
+              "epa": "53883-335",
+              "weakerMix": true,
+              "carrierGalPer1000": 1
             }
           }
         },
@@ -2089,7 +2093,7 @@
             "product": "LESCO Crosscheck Plus",
             "where": "Exterior shaded harborage, fence lines, and transition zones (keep 25 ft from water)",
             "perGallon": {
-              "amount": 1,
+              "amount": 0.5,
               "unit": "fl oz"
             },
             "sprayers": [
@@ -2097,14 +2101,14 @@
               "flowzone_4_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "1 fl oz per 1,000 sq ft at most; 7 days between applications. On lawn, 1 fl oz per 1,000 sq ft a year, all bifenthrin together",
+            "limit": "Treat the whole area ticks use, never spots; 7 days between applications. On lawn, 1 fl oz per 1,000 sq ft a year, all bifenthrin together",
             "epa": "10404-120"
           },
           {
             "product": "Tekko Pro IGR",
             "where": "Same tank as Crosscheck for shaded tick harborage",
             "perGallon": {
-              "amount": 1,
+              "amount": 0.66,
               "unit": "fl oz"
             },
             "sprayers": [
@@ -2932,7 +2936,7 @@
       "No spraying in rain, within 4 hours of rain, or when the wind is over 15 mph (label). In the wet season, do mosquito stops before about 1 PM.",
       "Keep 25 ft from open water and 10 ft from storm drains. No spray on open blooms, vegetables or open sunny turf.",
       "No fogger and no space spray. The Invatech mist blower does all of it.",
-      "Invatech mist blower: a full tank is 3.7 gal. Mix standard per-gallon label dilution only (never concentrate stronger unless the label allows reduced water) and cap output at 1 gal per 1,000 sq ft.",
+      "Invatech mist blower: a full tank is 3.7 gal. Mix standard per-gallon label dilution only (never concentrate stronger unless the label allows reduced water) and cap output at 1 gal per 1,000 sq ft, or 1 gal per 1,500 sq ft with Tekko Pro in the tank.",
       "Mist blower operation: keep wind at or below 10 mph, run the liquid dial at a mid setting (never the lowest setting at full throttle), and close the liquid valve before releasing throttle. Match 2-cycle fuel mix strictly to the engine plate.",
       "Wear protective eyewear and hearing protection with the mist blower in addition to product label PPE; keep mist off water, storm drains, pool cages, open windows, and gardens.",
       "Document standing water sources that cannot be corrected.",
@@ -3012,7 +3016,7 @@
             "sprayers": [
               "mist_blower_3_7_gal"
             ],
-            "sprayVolume": "1 gal per 1,500 sq ft (cap 1 gal per 1,000 sq ft on mist blower)",
+            "sprayVolume": "1 gal per 1,500 sq ft",
             "limit": "21 days between applications; no spray above 15 mph wind (10 mph max on mist blower)",
             "epa": "101563-143"
           },
@@ -3157,7 +3161,7 @@
             "sprayers": [
               "mist_blower_3_7_gal"
             ],
-            "sprayVolume": "1 gal per 1,500 sq ft (cap 1 gal per 1,000 sq ft on mist blower)",
+            "sprayVolume": "1 gal per 1,500 sq ft",
             "limit": "21 days between applications; no spray above 15 mph wind (10 mph max on mist blower)",
             "epa": "101563-143"
           },
@@ -3533,7 +3537,7 @@
         "visit": 2,
         "month": "Any",
         "primary": "Palm Injection Application\nBefore drilling: confirm the tag, the test or diagnosis, and the screen-out list\nDrill one hole with a 3/8 in bit, 4 in deep, 2 to 3 ft up the trunk; fit a #4 plug; inject with the air injector\nRepeat visit, same hole: pull the plug, drill 1/2 in deeper, fit a new plug; new hole only every 3 to 4 treatments\nStay with the palm; log uptake time; disinfect the bit and needle before the next palm\nLeak or no uptake: stop, re-seat the plug or needle, log the amount taken and why",
-        "secondary": "Lethal bronzing prevention: Arbor-OTC, 2.8 g in 5 tsp purified water. Clear trunk under 6 ft: 3¼ tsp; 6 to 15 ft: about 5¼ tsp; over 15 ft: 7 tsp, so mix a second batch. An unusually thin or thick trunk moves the dose one size down or up (label)\nInsects after a diagnosis (royal palm bug, whitefly, mealybug, soft scale): IMA-jet 10, undiluted. Dose from the label's table for that pest, its pressure (light or severe) and the trunk width. Not in flower; no palm that will bear food within 365 days; no repeat inside a year\nPalmetto weevil or leaf skeletonizer on a valuable palm, before crown damage: TREE-äge G4. Dose from the LOW column of the label's table for the trunk width; may be diluted 1 to 9 with water. Carry the Florida 2(ee) bulletin. No food palms\nCoconut bud rot, lab-confirmed Phytophthora only: PHOSPHO-jet, 2 tsp to 1 fl oz diluted to 1 to 2 fl oz; any other palm: the dose from the label's canopy-spread table. Never for Fusarium wilt\nNutrients, last resort after soil fertilizer fails: PALM-jet Mg. Dose from the label's table for the palm's size. Alone, max 3 a year, not within 2 weeks of any other injection, not above 90°F\nDiagnosed manganese or iron pattern: Mn-Jet Fe. Dose from the label's palm table by canopy width; one hole; late summer or fall",
+        "secondary": "Lethal bronzing prevention: Arbor-OTC, 2.8 g in 5 tsp purified water. Clear trunk under 6 ft: 3¼ tsp; 6 to 15 ft: about 5¼ tsp; over 15 ft: 7 tsp, so mix a second batch. An unusually thin or thick trunk moves the dose one size down or up (label)\nInsects after a diagnosis (royal palm bug, whitefly, mealybug, soft scale): IMA-jet 10, undiluted. Dose from the label's table for that pest, its pressure (light or severe) and the trunk width. Not in flower; no palm that will bear food within 365 days; no repeat inside a year\nPalmetto weevil or leaf skeletonizer on a valuable palm, before crown damage: TREE-äge G4. Dose from the LOW column of the label's table for the trunk width; may be diluted 1 to 9 with water. Carry the Florida 2(ee) bulletin. No food palms\nCoconut bud rot, lab-confirmed Phytophthora only: PHOSPHO-jet, 2 tsp to 1 fl oz diluted to 1 to 2 fl oz. No other palm and never for Fusarium wilt\nNutrients, last resort after soil fertilizer fails: PALM-jet Mg. Dose from the label's table for the palm's size. Alone, max 3 a year, not within 2 weeks of any other injection, not above 90°F\nDiagnosed manganese or iron pattern: Mn-Jet Fe. Dose from the label's palm table by canopy width; one hole; late summer or fall",
         "lineMeta": {
           "Palm Injection Application": {
             "scope": "plant",
@@ -3559,7 +3563,7 @@
             "scope": "plant",
             "treatmentApplied": false
           },
-          "Coconut bud rot, lab-confirmed Phytophthora only: PHOSPHO-jet, 2 tsp to 1 fl oz diluted to 1 to 2 fl oz; any other palm: the dose from the label's canopy-spread table. Never for Fusarium wilt": {
+          "Coconut bud rot, lab-confirmed Phytophthora only: PHOSPHO-jet, 2 tsp to 1 fl oz diluted to 1 to 2 fl oz. No other palm and never for Fusarium wilt": {
             "scope": "plant",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -3647,8 +3651,8 @@
           },
           {
             "product": "Arborjet PHOSPHO-Jet Systemic Fungicide",
-            "where": "Lab-confirmed Phytophthora bud rot only",
-            "dose": "Assessment-only reference: dose from EPA 74578-3 canopy-spread table after lab confirmation and assessment approval.",
+            "where": "Lab-confirmed Phytophthora bud rot on coconut palms only",
+            "dose": "Assessment-only reference: 2 tsp to 1 fl oz per palm, diluted to 1 to 2 fl oz (EPA 74578-3), after lab confirmation and assessment approval.",
             "limit": "Never for Fusarium wilt; no food-bearing palms.",
             "epa": "74578-3"
           },
@@ -5014,7 +5018,7 @@
         },
         "notes": "Localized only. Do not call it whole-structure protection unless paired with a full program.",
         "mixRates": [
-          { "product": "Termidor Foam", "where": "Localized active galleries, wall voids, or drywood kick-out zones", "dose": "Ready-to-use dry foam (no tank mix): dispense 5 to 10 sec per void or gallery per label; plug every injection hole in commonly occupied areas and any outdoor injection hole exposed to precipitation", "epa": "499-563" }
+          { "product": "Termidor Foam", "where": "Localized active galleries, wall voids, or drywood kick-out zones", "dose": "Ready-to-use dry foam (no tank mix): fill the void or gallery, then hold the tip in place about 8 sec; foam again only if active after 30 days; plug every injection hole in commonly occupied areas and any outdoor injection hole exposed to precipitation", "epa": "499-563" }
         ]
       },
       {
@@ -5080,7 +5084,7 @@
         "visit": 7,
         "month": "Any",
         "visit_type": "Pre-Slab / New Construction Termite Pretreatment",
-        "primary": "Pre-Slab / New Construction Termite Pretreatment (FL s. 482.0815)\nVerify FDACS written pretreatment notice / permit timing (FL s. 482.0815 and Rule 5E-14.105: file notice before preconstruction soil treatment when required)\nVerify product appears on the current FDACS approved new-construction termiticide list; never substitute a lawn-only bifenthrin formulation\nHorizontal soil pretreatment: apply 0.06% Termidor SC (or work-order Taurus SC) at 1.0 to 1.5 gal per 10 sq ft over compacted fill before 6-mil vapor barrier and concrete pour (retreat if heavy rain washes or dilutes uncovered soil before vapor barrier installation)\nVertical footers, grade beams, and plumbing penetrations: apply 4 gal per 10 linear ft per foot of depth; hollow masonry block voids: 2 gal per 10 linear ft\nWood pretreatment option (when sold as borate): apply Bora-Care 1:1 to accessible raw framing after dried-in stage",
+        "primary": "Pre-Slab / New Construction Termite Pretreatment (FL s. 482.0815)\nVerify FDACS written pretreatment notice / permit timing (FL s. 482.0815 and Rule 5E-14.105: file notice before preconstruction soil treatment when required)\nVerify product appears on the current FDACS approved new-construction termiticide list; never substitute a lawn-only bifenthrin formulation\nHorizontal soil pretreatment: apply 0.06% Termidor SC (or work-order Taurus SC) at 1.0 to 1.5 gal per 10 sq ft over compacted fill before 6-mil vapor barrier and concrete pour (retreat if heavy rain washes or dilutes uncovered soil before vapor barrier installation)\nVertical footers and grade beams: apply 4 gal per 10 linear ft per foot of depth; around plumbing and utility penetrations: 1 gal per sq ft; hollow masonry block voids: 2 gal per 10 linear ft\nWood pretreatment option (when sold as borate): apply Bora-Care 1:1 to accessible raw framing after dried-in stage",
         "secondary": "Do not apply to rain-saturated fill, standing water, or disturbed gravel beds; protect wells, drains, and water bodies per label\nDiagram slab square footage, plumbing traps, perimeter linear footage, product, EPA number, and total gallons applied; collect before/after photos\nIssue the FDACS preconstruction termite treatment certificate and schedule the final exterior perimeter grade treatment after final grading",
         "material_cost": "inventory",
         "labor_cost": "square_footage",
@@ -5094,7 +5098,7 @@
         "mixRates": [
           {
             "product": "Termidor SC",
-            "where": "Horizontal compacted fill (1.0-1.5 gal/10 sq ft) and footers/plumbing (4 gal/10 linear ft per ft of depth)",
+            "where": "Horizontal compacted fill (1.0-1.5 gal/10 sq ft), footers (4 gal/10 linear ft per ft of depth), and plumbing/utility penetrations (1 gal/sq ft)",
             "perGallon": {
               "amount": 0.8,
               "unit": "fl oz"
@@ -5103,7 +5107,7 @@
               "bg_1_gal",
               "flowzone_4_gal"
             ],
-            "sprayVolume": "Horizontal: 1.0 to 1.5 gal per 10 sq ft; vertical/footers: 4 gal per 10 linear ft per ft of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig: 88 fl oz",
+            "sprayVolume": "Horizontal: 1.0 to 1.5 gal per 10 sq ft; vertical/footers: 4 gal per 10 linear ft per ft of depth; plumbing/utility penetrations: 1 gal per sq ft. 100 gal tank: 78 fl oz (label table); 110 gal rig: 88 fl oz",
             "limit": "Verify on current FDACS new-construction approved termiticide list; never weaker than 0.8 fl oz per gal (0.06%)",
             "epa": "7969-210"
           },
@@ -5119,7 +5123,7 @@
               "bg_1_gal",
               "flowzone_4_gal"
             ],
-            "sprayVolume": "Horizontal: 1.0 to 1.5 gal per 10 sq ft; vertical/footers: 4 gal per 10 linear ft per ft of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig: 88 fl oz",
+            "sprayVolume": "Horizontal: 1.0 to 1.5 gal per 10 sq ft; vertical/footers: 4 gal per 10 linear ft per ft of depth; plumbing/utility penetrations: 1 gal per sq ft. 100 gal tank: 78 fl oz (label table); 110 gal rig: 88 fl oz",
             "limit": "Verify on current FDACS new-construction approved termiticide list; never weaker than 0.8 fl oz per gal (0.06%)",
             "epa": "53883-279"
           },

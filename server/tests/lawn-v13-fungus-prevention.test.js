@@ -26,7 +26,7 @@ const lines = (grass, month) => visit(grass, month).secondary.split('\n');
 const lineOf = (grass, month, name) => lines(grass, month).find((l) => l.startsWith(`${name} — `));
 
 const GRAY_LEAF_SPOT_LINE = 'Artavia 2 SC (Azoxy) — gray leaf spot prevention, one pass in May on areas mapped for gray leaf spot last summer';
-const LARGE_PATCH_SPRING_LINE = 'Velista — mapped large patch, spring prevention pass at 2 gal per 1,000 sq ft, one pass in February on areas mapped for large patch this winter, only when the lawn\'s last large patch product was Artavia (never Velista twice in a row)';
+const LARGE_PATCH_SPRING_LINE = 'Velista — mapped large patch, 0.5 to 0.7 oz per 1,000 sq ft, spring prevention pass at 2 gal per 1,000 sq ft, one pass in February on areas mapped for large patch this winter, only when the lawn\'s last large patch product was Artavia (never Velista twice in a row)';
 const ALL_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 describe('fungus prevention: the recipe', () => {
