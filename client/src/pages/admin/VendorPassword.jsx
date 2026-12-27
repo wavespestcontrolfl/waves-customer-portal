@@ -75,7 +75,7 @@ export function VendorPassword({ vendor, showToast }) {
   });
   return (
     <span className="flex items-center justify-end">
-      {shown === null ? dots : <span translate="no" className="min-w-0">{shown}</span>}
+      {shown === null ? dots : <span translate="no" className="min-w-0" style={{ whiteSpace: "break-spaces" }}>{shown}</span>}
       <PasswordEye className="u-focus-ring" shown={shown !== null} disabled={busy} onClick={shown === null ? show : drop} />
       <button type="button" disabled={busy} onClick={copy} aria-label="Copy password"
         className="u-focus-ring inline-flex min-h-11 min-w-11 shrink-0 items-center justify-end border-0 bg-transparent p-0 text-14 text-ink-primary underline underline-offset-2">

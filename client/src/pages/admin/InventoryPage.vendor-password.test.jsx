@@ -74,6 +74,14 @@ test('a second tap, closing the row, a search and leaving the browser tab each h
   expect(reveal).toHaveBeenCalledTimes(4);
 });
 
+test('spaces inside a password are shown as saved', async () => {
+  reveal = vi.fn(async () => reply({ password: 'Sample  Pass ' }));
+  await openVendor();
+  fireEvent.click(eye());
+  const shown = await screen.findByText('Sample  Pass ', { normalizer: (text) => text });
+  expect(shown).toHaveStyle({ whiteSpace: 'break-spaces' });
+});
+
 test('an answer that arrives after the row was closed is dropped', async () => {
   let answer;
   reveal = vi.fn(() => new Promise((resolve) => { answer = () => resolve(reply({ password: PASSWORD })); }));

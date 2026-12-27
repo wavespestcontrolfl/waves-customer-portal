@@ -32,7 +32,7 @@ const SKIP = !process.env.DATABASE_URL;
     await migration.up(trx);
     expect(await trx('fleet_sites').whereNotNull('wp_app_password')).toEqual([]);
     expect((await trx('fleet_sites').count('* as n').first()).n).toBe(before);
-    const logged = await trx('audit_log').where({ action: 'migration:20261227010000_clear_wordpress_passwords' }).select('metadata');
+    const logged = await trx('audit_log').where({ action: 'migration:20261227010000_clear_wordpress_passwords' }).whereRaw('created_at = now()').select('metadata');
     expect(logged).toHaveLength(1);
     expect(logged[0].metadata).toMatchObject({ cleared: 2 });
     expect(JSON.stringify(logged)).not.toContain('synthetic-wp-value');
