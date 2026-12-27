@@ -2249,8 +2249,8 @@
         "visit_type": "Pest Control Re-Service: ants",
         "forPest": "ants",
         "reserviceCard": true,
-        "primary": "Identify the ant and follow the trail before applying\nInside activity: treat trails, cracks and crevices with Atticus Antapex WSG\nOutside activity: treat the foundation band with Taurus SC",
-        "secondary": "Treat only the side with activity, inside, outside or both\nNever spray a repellent on an active trail",
+        "primary": "Identify the ant and follow the trail before applying\nInside activity: treat trails, cracks and crevices with Atticus Antapex WSG\nOutside activity: treat the foundation band with Taurus SC\nFire ant mounds: drench each mound with LESCO Crosscheck Plus",
+        "secondary": "Treat only where there is activity\nNever spray a repellent on an active trail",
         "lineMeta": {
           "Inside activity: treat trails, cracks and crevices with Atticus Antapex WSG": {
             "scope": "interior",
@@ -2266,6 +2266,14 @@
             "catalogProductHints": [
               "Taurus SC"
             ]
+          },
+          "Fire ant mounds: drench each mound with LESCO Crosscheck Plus": {
+            "scope": "exterior",
+            "treatmentApplied": true,
+            "catalogProductHints": [
+              "LESCO Crosscheck Plus"
+            ],
+            "completionApplicationMethod": "spot_treatment"
           }
         },
         "material_cost": "inventory",
@@ -2276,11 +2284,11 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "The customer reported ants. Inside: Antapex, at the rate for the ant found. Outside: Taurus SC, only while the home is under its yearly limit. Tell the customer: it works slowly, and please do not spray over the trails.",
+        "notes": "The customer reported ants. Inside: Antapex, at the rate for the ant found. Outside: Taurus SC, only while the home is under its yearly limit. Fire ant mounds: Crosscheck drench. Tell the customer: Antapex and Taurus work slowly, and please do not spray over the trails.",
         "safety": [
           "Pharaoh ants: do not use Antapex, inside or outside.",
           "Taurus goes outside only. At doors, windows and other openings: 1-inch pin stream.",
-          "Never spray a repellent on an active trail.",
+          "Crosscheck repels ants: fire ant mounds only, never on a trail or inside. Keep it 25 ft from water.",
           "Inside: keep spray off food and dishes. Outside: keep it out of drains, gutters and water.",
           "Keep sprays off blooming plants while bees forage; keep people and pets clear of treated surfaces until dry."
         ],
@@ -2322,8 +2330,33 @@
             "highNote": "High: twice a year at most, or once with two Low.",
             "sprayers": ["flowzone_4_gal"],
             "sprayVolume": "2 qt per 160 linear ft",
+            "note": "Not for fire ants",
             "limit": "Per calendar year: 4 Low, or 2 High, or 2 Low and 1 High",
             "epa": "53883-279"
+          },
+          {
+            "product": "LESCO Crosscheck Plus",
+            "side": "Fire ant mounds",
+            "kind": "Up to 12 in",
+            "where": "Fire ant mounds up to 12 in across: 1 gal on each",
+            "perGallon": { "amount": 1, "unit": "fl oz" },
+            "sprayers": ["bg_1_gal", "flowzone_4_gal"],
+            "tankUse": { "1": "1 gal does 1 mound.", "4": "4 gal does 4 mounds, 1 gal on each." },
+            "note": "Break the top so it flows in. Wet the mound and 3 ft around it. Dry soil: water the spot first. Works best early, late, or at 65 to 80 degrees. Mounds all over the lawn: drench the ones near the home and tell the office",
+            "limit": "At most 1 fl oz per 1,000 sq ft of yard a year, all bifenthrin together",
+            "epa": "10404-120"
+          },
+          {
+            "product": "LESCO Crosscheck Plus",
+            "side": "Fire ant mounds",
+            "kind": "Over 12 in",
+            "where": "Fire ant mounds over 12 in across: 2 gal on each",
+            "perGallon": { "amount": 0.5, "unit": "fl oz" },
+            "sprayers": ["bg_1_gal", "flowzone_4_gal"],
+            "tankUse": { "1": "Each mound takes 2 gal: fill twice.", "4": "4 gal does 2 mounds, 2 gal on each." },
+            "note": "Break the top so it flows in. Wet the mound and 3 ft around it. Dry soil: water the spot first. Works best early, late, or at 65 to 80 degrees. Mounds all over the lawn: drench the ones near the home and tell the office",
+            "limit": "At most 1 fl oz per 1,000 sq ft of yard a year, all bifenthrin together",
+            "epa": "10404-120"
           }
         ]
       }

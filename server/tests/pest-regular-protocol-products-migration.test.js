@@ -555,7 +555,10 @@ describe('pest regular protocol products: the protocol hints', () => {
       [['LESCO Crosscheck Plus'], ['Tekko Pro IGR']],
       [['Topchoice Granular Insecticide']],
       [['Onslaught Fastcap', 'Demand CS', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant']],
-      [['Atticus Antapex WSG'], ['Taurus SC']],
+      [['Atticus Antapex WSG'], ['Taurus SC'], ['LESCO Crosscheck Plus']],
     ]);
+    // A step that says "fire ant" with no product of its own is read as Advion Fire Ant Bait (job-card.js).
+    const ants = protocols.pest.visits.at(-1);
+    expect(`${ants.primary}\n${ants.secondary}`.split('\n').filter((line) => /fire ant/i.test(line) && !ants.lineMeta[line])).toEqual([]);
   });
 });

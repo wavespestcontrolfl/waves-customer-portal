@@ -42,6 +42,15 @@ describe('what to look for on a stop', () => {
     ['a stop with no date', { serviceLine: 'lawn', scheduledDate: null }],
   ])('%s has no list', (_name, stop) => expect(problemsForStop(stop)).toEqual([]));
 
+  test('an ant re-service lists fire ants first when the customer named them, last when they did not', () => {
+    const ants = (words) => names({ serviceLine: 'pest', programKey: 'pest', scheduledDate: '2026-12-26', group: 'ants', words });
+    const isFire = (slug) => /fire-ant/.test(slug);
+    const count = ants('').filter(isFire).length;
+    expect(count).toBeGreaterThan(1);
+    expect(ants('Fire ants by the mailbox').slice(0, count).every(isFire)).toBe(true);
+    expect(ants('Ants in the kitchen').slice(-count).every(isFire)).toBe(true);
+  });
+
   test('an entry opens only when approved, and its look-alikes are named', () => {
     const draft = catalog.listEntries().find((entry) => !isApproved(entry));
     expect(approvedStaffEntry(draft.slug)).toBeNull();
