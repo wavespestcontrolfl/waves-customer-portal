@@ -5,12 +5,16 @@
 const crypto = require('crypto');
 const mockModel = jest.fn();
 let mockHour = 14;
+// Every moment of this run counts as the Eastern day it started on, so a run that crosses midnight does not end the requests it made.
+const mockStarted = new Date();
+const mockDay = (date = new Date()) => (Math.abs(new Date(date) - Date.now()) < 3600 * 1000 ? mockStarted : date);
 jest.mock('@anthropic-ai/sdk', () => jest.fn().mockImplementation(() => ({ messages: { create: mockModel } })));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/email/gmail-client', () => ({ ...jest.requireActual('../services/email/gmail-client'), sendMessage: jest.fn() }));
 jest.mock('../utils/datetime-et', () => {
   const actual = jest.requireActual('../utils/datetime-et');
-  return { ...actual, etParts: (date) => ({ ...actual.etParts(date), hour: mockHour }) };
+  return { ...actual, etParts: (date) => ({ ...actual.etParts(date), hour: mockHour }),
+    etDateString: (date) => actual.etDateString(mockDay(date)), startOfETDay: (date) => actual.startOfETDay(mockDay(date)) };
 });
 
 const databaseUrl = process.env.IB_TEST_DATABASE_URL;
@@ -71,7 +75,7 @@ suite('spoken requests wait until the evening (scripted model)', () => {
       GATE_IB_PLATFORM: 'true', GATE_IB_THREADS: 'false', GATE_IB_WRITES_DISABLED: 'false', GATE_IB_OWNER_DIRECT: 'false', GATE_IB_VOICE_FAST: 'false' });
     db = require('../models/db');
     const { etDateString, addETDays } = require('../utils/datetime-et');
-    addDays = (n) => etDateString(addETDays(new Date(), n));
+    addDays = (n) => etDateString(addETDays(mockStarted, n));
     owner = crypto.randomUUID(); other = crypto.randomUUID();
     process.env.IB_FULL_ACCESS_EMAILS = `owner-${owner.slice(0, 8)}@synthetic.test`;
     await db('technicians').insert([
@@ -270,7 +274,7 @@ suite('spoken requests wait until the evening (scripted model)', () => {
   test.each([
     ['a typed request', () => endedMove('Eve', {}), () => {}],
     ['9 PM', () => endedMove('Fay'), () => { mockHour = 21; }],
-    ['a request from yesterday', () => endedMove('Gus'), ({ taskId }) => db('ib_tasks').where({ id: taskId }).update({ created_at: new Date(Date.now() - 24 * 3600 * 1000) })],
+    ['a request from yesterday', () => endedMove('Gus'), ({ taskId }) => db('ib_tasks').where({ id: taskId }).update({ created_at: new Date(mockStarted.getTime() - 24 * 3600 * 1000) })],
     ['the switch off', () => endedMove('Hal'), () => { process.env.GATE_IB_VOICE_WAITING = 'false'; }],
   ])('%s does not wait', async (label, start, change) => {
     const asked = await start();
