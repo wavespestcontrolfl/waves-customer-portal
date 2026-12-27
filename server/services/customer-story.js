@@ -13,6 +13,7 @@
  */
 const logger = require('./logger');
 const { etDateString, etCalendarDayOf, addETDays } = require('../utils/datetime-et');
+const { UPCOMING_SERVICE_STATUSES: OPEN } = require('./visit-context/statuses');
 const { listDecisions, codeMasker } = require('./customer-decisions');
 const { visitStampMatchesHome } = require('./technician-visit-scope');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
@@ -24,7 +25,6 @@ const DAYS_AHEAD = 60;
 const MAX_VISITS = 40;
 const MAX_BILLS = 20;
 const NOTE_CHARS = 400;
-const OPEN = ['pending', 'confirmed', 'en_route', 'on_site'];
 
 const note = (mask, value) => {
   const text = mask(value).replace(/\s+/g, ' ').trim();
@@ -55,6 +55,9 @@ const visitRows = (conn, customerId, today) => conn('scheduled_services').where(
 // reminder of its own, and no other bill is reminded while it is open.
 const REMINDER_HOLD = /^(?:payer_billed|chemical_addon_review):/;
 async function readBills(conn, customerId, now, masker) {
+  // A collections hold stops every reminder to this customer.
+  const hold = await require('./collections/collection-hold').messagingHeldByCollectionHold(customerId, conn);
+  if (hold.reason === 'lookup_failed') throw hold.error;
   const { isTerminalInvoice, sequenceAnchor, liveNextTouchAt, firstEligibleFireAt } = require('./invoice-followups');
   const [mask, rows, combined] = await Promise.all([masker, billRows(conn, customerId), require('./customer-dunning/schedule').openScheduleFor(customerId, { database: conn })]);
   const set = combined && await require('./customer-dunning/balance-set').resolveDunnableSet(customerId, { database: conn, now });
@@ -63,7 +66,7 @@ async function readBills(conn, customerId, now, masker) {
   const sends = combined?.status === 'active' && ['multi', 'single'].includes(set.kind) && set.activeCount > 0;
   const covered = new Set(sends ? set.members.map((member) => String(member.invoice_id)) : []);
   const next = (row) => {
-    if (isTerminalInvoice(row) || row.payer_id || REMINDER_HOLD.test(row.scheduled_send_error || '')) return null;
+    if (hold.held || isTerminalInvoice(row) || row.payer_id || REMINDER_HOLD.test(row.scheduled_send_error || '')) return null;
     if (combined) return covered.has(String(row.id)) ? combined.next_touch_at : null;
     // The stored date can belong to another cadence, and a finished one can be resumed: ask for the date it will really use.
     return ['active', 'completed'].includes(row.reminder_status) ? liveNextTouchAt(row.id, { ...row, status: row.reminder_status, anchor_at: sequenceAnchor(row), created_at: row.reminder_created_at }, now) : null;
@@ -108,6 +111,7 @@ function findConflicts({ visits, bills, decisions, today }) {
     if (held) found.push(`Invoice ${bill.number}: on ${held.decided_on} the owner said "${held.words}", and its next payment reminder is scheduled for ${bill.reminders_start}.`);
   }
   for (const visit of visits) {
+    if (visit.waiting_for_new_date) found.push(`${visit.service}, set for ${visit.date}: it was marked to be moved and this row has no new date. Check whether another visit replaced it.`);
     if (!visit.open || visit.on_hold) continue;
     const arrived = visit.date < today && visit.arrived;
     if (arrived) found.push(`${visit.service} on ${visit.date}: we arrived, and the visit was never closed.`);
@@ -148,7 +152,7 @@ async function loadCustomerStory(conn, customerId, { now = new Date() } = {}) {
   const homeOf = (row) => { const home = homes.find((one) => one.id === row.property_id); return home && visitStampMatchesHome(row, home) ? home.id : null; };
   const visits = visitsRead.slice(0, MAX_VISITS).map((row) => ({
     id: row.id, home: homeOf(row), booked_at: homeOf(row) ? null : [row.service_address_line1, row.service_address_line2, row.service_address_city].filter(Boolean).join(', '), date: etCalendarDayOf(row.scheduled_date), time: row.window_start ? String(row.window_start).slice(0, 5) : null, service: row.service_type, status: row.status,
-    open: OPEN.includes(row.status), on_hold: (OPEN.includes(row.status) && rowIsHeld(row)) || null, price: row.estimated_price, arrived: at(row.arrived_at || row.check_in_time), customer_confirmed: OPEN.includes(row.status) ? Boolean(row.customer_confirmed) : null,
+    open: OPEN.includes(row.status), waiting_for_new_date: row.status === 'rescheduled' || null, on_hold: (OPEN.includes(row.status) && rowIsHeld(row)) || null, price: row.estimated_price, arrived: at(row.arrived_at || row.check_in_time), customer_confirmed: OPEN.includes(row.status) ? Boolean(row.customer_confirmed) : null,
     visit_note: row.notes, office_note: row.internal_notes,
   }));
   const bills = billsRead.slice(0, MAX_BILLS).map((row) => ({

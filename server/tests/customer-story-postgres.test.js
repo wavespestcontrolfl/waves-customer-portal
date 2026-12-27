@@ -9,6 +9,8 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 let mockHoldLive = false;
 jest.mock('../services/visit-hold', () => ({ heldColumn: () => (mockHoldLive ? ['held_at'] : []), rowIsHeld: (row) => mockHoldLive && Boolean(row.held_at) }));
 const mockPromises = jest.fn();
+const mockHold = jest.fn();
+jest.mock('../services/collections/collection-hold', () => ({ ...jest.requireActual('../services/collections/collection-hold'), messagingHeldByCollectionHold: (...args) => mockHold(...args) }));
 const mockSet = jest.fn();
 jest.mock('../services/customer-dunning/balance-set', () => ({ resolveDunnableSet: (...args) => mockSet(...args) }));
 jest.mock('../services/visit-loops-facts', () => ({ loadCommitments: (...args) => mockPromises(...args) }));
@@ -64,6 +66,7 @@ jest.setTimeout(30000);
   });
   beforeEach(async () => {
     mockHoldLive = false;
+    mockHold.mockReset().mockResolvedValue({ held: false });
     mockPromises.mockReset().mockResolvedValue({ weOwe: [], customerWaiting: [] });
     jane = await one('customers', { first_name: 'Jane', last_name: 'Doe' });
     bob = await one('customers', { first_name: 'Bob', last_name: 'Roe' });
@@ -124,6 +127,10 @@ jest.setTimeout(30000);
       await one('invoice_followup_sequences', { customer_id: jane, invoice_id: await bill(over), status: 'active', next_touch_at: addETDays(new Date(), 3) });
     }
     expect((await story()).bills.filter((b) => b.reminders_start).map((b) => b.number)).toEqual(['GOES']);
+    mockHold.mockResolvedValue({ held: true, reason: 'hold' });
+    expect((await story()).bills.some((b) => b.reminders_start)).toBe(false);
+    mockHold.mockResolvedValue({ held: true, reason: 'lookup_failed', error: new Error('down') });
+    expect((await story()).gaps).toEqual(['Could not read bills. Say it is unknown.']);
   });
 
   test('the reminder date follows the cadence that is live, not the one that stored it', async () => {
@@ -185,7 +192,10 @@ jest.setTimeout(30000);
   test('an open past visit says whether we arrived', async () => {
     await visit({ scheduled_date: dayAt(-3), service_type: 'Lawn', status: 'on_site', arrived_at: new Date() });
     await visit({ scheduled_date: dayAt(-4), service_type: 'Shrub' });
-    const { conflicts } = await story();
+    await visit({ scheduled_date: dayAt(-5), service_type: 'Termite', status: 'rescheduled' });
+    const { conflicts, homes } = await story();
+    expect(homes[0].visits.find((v) => v.service === 'Termite')).toMatchObject({ open: false, waiting_for_new_date: true });
+    expect(conflicts.pop()).toMatch(/^Termite, set for .*no new date/);
     expect(conflicts).toEqual([expect.stringMatching(/^Lawn .*we arrived, and the visit was never closed/), expect.stringMatching(/^Shrub .*nobody marked an arrival.*check before calling it missed/)]);
   });
 
