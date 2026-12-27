@@ -41,7 +41,7 @@ function amountBeside(rate, lines, step) {
 }
 
 /** A product with no amount at this home today, and why. */
-export const NotToday = ({ why }) => <ProductWarning instead={<div style={MUTED}>Not in today's mix.</div>}><div role="alert" style={RED}>{why}</div></ProductWarning>;
+export const NotToday = ({ why }) => <ProductWarning of={why} instead={<div style={MUTED}>Not in today's mix.</div>}><div role="alert" style={RED}>{why}</div></ProductWarning>;
 
 function SeenProduct({ product, dose, protocol, gallons, condition }) {
   const rates = visitProductRates(protocol, product, gallons);

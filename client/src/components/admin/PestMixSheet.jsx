@@ -120,7 +120,7 @@ export default function PestMixSheet({ card, colors, picked = null, onPick, kept
       ))}
       {plan.skip.length > 0 && (
         <Section title="Skip today">
-          {plan.skip.map(({ name, reason }) => <Row key={name}><ProductName product={card.products.find((product) => product.name === name) || { name }} /><ProductWarning><div style={MUTED}>{reason}</div></ProductWarning></Row>)}
+          {plan.skip.map(({ name, reason }) => <Row key={name}><ProductName product={card.products.find((product) => product.name === name) || { name }} /><ProductWarning of={reason}><div style={MUTED}>{reason}</div></ProductWarning></Row>)}
         </Section>
       )}
       {added.length + sold.length > 0 && (

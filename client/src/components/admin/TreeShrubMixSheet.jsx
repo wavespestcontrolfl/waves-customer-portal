@@ -127,7 +127,7 @@ export default function TreeShrubMixSheet({ card, colors, request, onSaved, chil
       )}
       {skip.length > 0 && (
         <Section title="Skip today">
-          {skip.map(({ product, dose }) => <Row key={product.id}><ProductName product={product} /><ProductWarning><div style={MUTED}>{dose.skip}</div></ProductWarning></Row>)}
+          {skip.map(({ product, dose }) => <Row key={product.id}><ProductName product={product} /><ProductWarning of={dose.skip}><div style={MUTED}>{dose.skip}</div></ProductWarning></Row>)}
         </Section>
       )}
       {added.length > 0 && (

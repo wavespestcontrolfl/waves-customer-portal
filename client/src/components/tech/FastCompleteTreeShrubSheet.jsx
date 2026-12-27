@@ -51,7 +51,7 @@ import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { CustomerContact } from './FastCompleteLawnSheet';
-import { ProductWarning, useProductWarnings } from '../ProductWarnings';
+import { ProductWarning, useProductWarnings, useWarned } from '../ProductWarnings';
 import VisitPhotoReview from './VisitPhotoReview';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
@@ -473,12 +473,12 @@ function missingRequirement({ rows, photos, photoBusy, ctx, dictationPending }) 
   return reason;
 }
 
-// `shown`: product warnings are on. The live-insect answer still to give is not one of them.
-function closeoutWarnings({ rows, pestCheck, neonicCap, shown }) {
+// `warned`: the product warnings to show (ProductWarnings.jsx). The live-insect answer still to give is not one of them.
+function closeoutWarnings({ rows, pestCheck, neonicCap, warned }) {
   const warnings = [];
-  if (shown && rows.some((row) => row.active && row.npBlackout)) warnings.push(NP_BLACKOUT_TEXT);
+  if (rows.some((row) => row.active && row.npBlackout)) warnings.push(...warned([NP_BLACKOUT_TEXT]));
   if (pestCheck.evaluation.blockMessage) warnings.push(pestCheck.evaluation.blockMessage);
-  if (shown) warnings.push(...(neonicCap.holds || []).filter(Boolean));
+  warnings.push(...warned((neonicCap.holds || []).filter(Boolean)));
   return [...new Set(warnings)];
 }
 
@@ -686,7 +686,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const insect = rows.some((row) => row.active && flagsOf(row.product).insectFamily);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
   const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending })));
-  const advisoryWarnings = closeoutWarnings({ rows, pestCheck, neonicCap, shown: useProductWarnings() });
+  const advisoryWarnings = closeoutWarnings({ rows, pestCheck, neonicCap, warned: useWarned() });
   // "Update inventory, then tap Check stock": the tech re-reads the stock here
   // instead of closing the sheet and losing the photos and note.
   const { hold: stockRow } = stockState(rows, ctx);
@@ -954,13 +954,13 @@ function tileDetail(row, warnings) {
 
 // The label, county and held lines for a product on the visit: in sight whether or not its line is open.
 function ProductNotices({ row, neonicLine, heldLine: held, warnings }) {
-  if (!useProductWarnings()) return null;
+  const notes = useWarned()([neonicLine, held]).filter(Boolean);
+  const shown = useProductWarnings();
   return (
     <>
-      {neonicLine && <p className="tech-visit-muted" role="status">{neonicLine}</p>}
-      {held && <p className="tech-visit-muted" role="status">{held}</p>}
-      {row.npBlackout && <p className="tech-visit-warning" role="status"><WarningIcon /> {NP_BLACKOUT_TEXT}</p>}
-      {warnings.map((warning) => (
+      {notes.map((note) => <p key={note} className="tech-visit-muted" role="status">{note}</p>)}
+      {shown && row.npBlackout && <p className="tech-visit-warning" role="status"><WarningIcon /> {NP_BLACKOUT_TEXT}</p>}
+      {shown && warnings.map((warning) => (
         <p key={`${warning.type}-${warning.productId}-${warning.message}`} className="tech-visit-warning" role="status"><WarningIcon /> {warning.message}</p>
       ))}
     </>

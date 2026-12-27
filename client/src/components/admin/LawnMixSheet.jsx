@@ -280,7 +280,7 @@ const SpreadList = ({ spread }) => (
 );
 const SkipToday = ({ skip }) => (
   <Section title="Skip today">
-    {skip.map((product) => <Row key={product.id}><ProductName product={product} /><Used product={product} /><ProductWarning><div style={MUTED}>{product.lawnDose.skip}</div></ProductWarning></Row>)}
+    {skip.map((product) => <Row key={product.id}><ProductName product={product} /><Used product={product} /><ProductWarning of={product.lawnDose.skip}><div style={MUTED}>{product.lawnDose.skip}</div></ProductWarning></Row>)}
   </Section>
 );
 const AddedServices = ({ added, sold, protocol }) => (

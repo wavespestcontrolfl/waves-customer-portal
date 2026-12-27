@@ -15,7 +15,7 @@ import { LawnPlanWarnings } from "./schedule/LawnPlanChecks";
 import LawnPlanTab from "./schedule/LawnPlanTab";
 import { carefulRows } from "./schedule/stopBriefWarnings";
 import { AddOnFacts } from "./admin/AreaAddOnFields";
-import { mixingOnly, withoutLimit } from "../lib/quiet-notes";
+import { isUnread, mixingOnly, withoutLimit } from "../lib/quiet-notes";
 import AreaAddOnAmounts from "./tech/AreaAddOnAmounts";
 import { CardNote } from "./tech/FastCompleteLawnSheet";
 import { TopchoiceLimitNotice } from "./tech/FastCompleteProductSizing";
@@ -179,6 +179,26 @@ it("a yearly limit that could not be read is still said, and grass notes keep on
   expect(mixingOnly("On Bahia, do not mix it with Celsius.")).toBe("On Bahia, do not mix it with Celsius.");
   expect(mixingOnly("Only mixed with Recognition. Not on ProVista, Captiva or Seville St. Augustine.")).toBe("Only mixed with Recognition.");
   expect(mixingOnly("Not on Bermuda. Use the Celsius mix.")).toBe("");
+});
+
+it("a check that did not run is still said wherever its warning would stand", () => {
+  const skip = "The last palm feeding could not be read.";
+  const palms = { ...palm, doses: [{ ...palm.doses[0], skip }] };
+  const screens = [
+    [<TopchoiceLimitNotice note="TopChoice auto-fill skipped: 12-month history is unavailable." />, "12-month history is unavailable"],
+    [<TreeShrubMixSheet colors={{}} card={{ serviceId: "v", products: [{ id: "palm", name: "LESCO 8-0-12", verdict: "ok" }], protocol: { procedure: { fieldGuide: { products: {}, mixRates: [] } }, addons: [] }, treeShrubPlan: palms }}><p /></TreeShrubMixSheet>, skip],
+    [pest(null), "Skip Taurus: yearly count unavailable."],
+  ];
+  for (const [screen, unread] of screens) expect(textWith(false, screen)).toContain(unread);
+  expect(["Merit 2F: bed area needed to check the yearly limit.", "Merit 2F: enter the amount in fl oz so the yearly limit can be checked.", "IRAC 4A rotation check unavailable — verify before applying"].every(isUnread)).toBe(true);
+  expect(["Yearly limit reached.", "Merit 2F: 2 applications already made this year. The label allows 2.", "IRAC 4A last used Dec 2", "Summer blackout."].some(isUnread)).toBe(false);
+});
+
+it("the brief and the sheets keep what a product may be mixed with on this grass", () => {
+  const bits = [{ facts: { labelGrassWarnings: { heading: "Bahia on file", lines: ["Do not spray Celsius WG on Bahiagrass. Certainty: never mix with Celsius on Bahia."] } } }];
+  expect(carefulRows(bits, { productWarnings: false }).map((row) => row.text)).toEqual(["Bahia on file\nCertainty: never mix with Celsius on Bahia."]);
+  expect(mixingOnly("Dismiss: apply under 85°F only.")).toBe("Dismiss: apply under 85°F only.");
+  expect(mixingOnly("Celsius WG: NOT labeled for Bahiagrass and kills carpetgrass.")).toBe("");
 });
 
 it("a lawn plan notice about something missing or how to mix is no product warning", () => {

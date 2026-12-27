@@ -101,7 +101,7 @@ import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import { useProductWarnings, useQuiet, useWarned } from '../ProductWarnings';
-import { withoutLimit } from '../../lib/quiet-notes';
+import { mixingOnly, withoutLimit } from '../../lib/quiet-notes';
 import CloseoutExtras from './CloseoutExtras';
 import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import useTipBlogPairing from './useTipBlogPairing';
@@ -2246,7 +2246,7 @@ export function CardNote({ note }) {
 // `shown` false (product warnings off): only where it may go, a limit that could not be read, what new sod changed and how to mix it.
 function rowNotes(row, { ctx, newSod, gov, rows, shown }) {
   const sod = [row.sodSwap?.reason, sodRowNote(newSod, row.productId)];
-  if (!shown) return [takeAllRowNote(gov, row.productId), ...sod, ...tankWarningsForRow(row, rows, { productWarnings: false })].filter(Boolean);
+  if (!shown) return [takeAllRowNote(gov, row.productId), ...sod, ...grassWarningsForProduct(ctx.grassProductWarnings, row.name).map(mixingOnly), ...tankWarningsForRow(row, rows, { productWarnings: false })].filter(Boolean);
   return [
     takeAllRowNote(gov, row.productId),
     ...sod,

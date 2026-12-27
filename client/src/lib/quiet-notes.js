@@ -5,11 +5,12 @@
 const sentencesOf = (note, keep) => note.split(/(?<=\.)\s+/).filter(keep).join(" ");
 export const withoutYearly = (note) => sentencesOf(note, (sentence) => !/\byear/i.test(sentence));
 
-// Of a yearly limit's line (server product-card-facts.js, useYearUse.js, taurus-yearly-limit.js), only that it could not be read.
-export const unreadOnly = (alert) => sentencesOf(alert, (sentence) => /could not be|count is unavailable/i.test(sentence));
+// A check that did not run: its history did not load, or it still needs an amount, an area or a limit on file.
+export const isUnread = (text) => /could not be|unavailable|did ?n[o’']?t load|(?:can|cannot) be checked|needed to check|no yearly limit on file/i.test(text || "");
+export const unreadOnly = (text) => sentencesOf(text, isUnread);
 
-// Of a product's grass notes (server/config/grass-notes.js), only what it may be mixed with.
-export const mixingOnly = (note) => sentencesOf(note, (sentence) => /\bmix(?:ed)? (?:it )?with/i.test(sentence));
+// Of a product's grass notes (server config/grass-notes.js, lawn-product-grass-warnings.js), only what it may be mixed with and the heat.
+export const mixingOnly = (note) => sentencesOf(note, (sentence) => /\bmix(?:ed|ing)? (?:it )?with|tank[- ]mix|°F/i.test(sentence));
 
 // The lawn spot notes (server lawn-treatment-guide.js, lawn-weed-mix.js) open with where take-all goes or when the surfactant stays
 // out, or are a limit that could not be read. A yearly limit or its replacement is the rest.

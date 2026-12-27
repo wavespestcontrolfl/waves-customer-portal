@@ -7207,7 +7207,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, F
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
         {!pending && p.short && <div style={{ color: D.red }}>{Number(p.onHand) > 0 && `${fmtAmount(p.onHand, p.onHandUnit)} left. `}{need}</div>}
         {p.stockNote && <div style={{ color: D.muted }}>{p.stockNote}</div>}
-        {p.rotation && <ProductWarning><div style={{ color: D.muted }}>{p.rotation}</div></ProductWarning>}
+        {p.rotation && <ProductWarning of={p.rotation}><div style={{ color: D.muted }}>{p.rotation}</div></ProductWarning>}
         <StopDocuments product={p} D={D} />
       </div>
     </Frame>

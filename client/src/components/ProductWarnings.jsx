@@ -1,6 +1,6 @@
 import React, { createContext, useContext } from "react";
 import { useFeatureFlag } from "../hooks/useFeatureFlag";
-import { withoutYearly } from "../lib/quiet-notes";
+import { isUnread, unreadOnly, withoutYearly } from "../lib/quiet-notes";
 import PLAN_PROBLEMS from "../../../shared/lawn-plan-problem-codes.json";
 
 // Product warnings on the visit screens (over a label rate, a yearly limit, rotation, a ban, off plan, wrong grass), on or off
@@ -11,10 +11,10 @@ const Shown = createContext(true);
 
 export const useProductWarnings = () => useContext(Shown);
 
-/** A function over a list of product-warning lines: the list, or none of them while they are off. */
+/** A function over a list of product-warning lines: the list, or while they are off only that a check did not run. */
 export function useWarned() {
   const shown = useProductWarnings();
-  return (lines) => (shown ? lines : []);
+  return (lines) => (shown ? lines : lines.filter(Boolean).map(unreadOnly).filter(Boolean));
 }
 
 /** A lawn plan notice that is not a product warning: something missing, not read, out of stock, or how to mix it. */
@@ -35,9 +35,9 @@ export function useQuiet(quiet) {
 /** A picked rate's own note. With product warnings off, only its words on when that rate may be used. */
 export const useStepNote = () => useQuiet(withoutYearly);
 
-/** `instead`: plain words for a warning that stands where an amount would. */
-export function ProductWarning({ children, instead = null }) {
-  return useProductWarnings() ? children : instead;
+/** `instead`: plain words for a warning that stands where an amount would. `of`: the warning's text, which stays when it says a check did not run. */
+export function ProductWarning({ children, instead = null, of = "" }) {
+  return useProductWarnings() || isUnread(of) ? children : instead;
 }
 
 /** The visit screens. Off until the switch is read as on, and off when it cannot be read. */

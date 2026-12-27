@@ -90,9 +90,9 @@ const rowLimits = (rows, shown) => rows.flatMap((row) => [...choiceNotes(row, sh
 const addOnFacts = (governed) => ['sold', 'grass', 'area', 'limit', 'use', 'safety'].map((field) => governed?.[field]);
 const limitsOf = ({ governed, yearUse }, rows, shown) => [...new Set([...addOnFacts(governed), ...rowLimits(rows, shown), yearUse?.text, ...(yearUse?.details || [])].filter(Boolean))];
 
-// The limit read that failed (product-card-facts.js) is not a product warning.
-const UNREAD_YEAR = 'Yearly limit could not be checked.';
-const unreadYear = ({ yearUse }) => yearUse?.alert?.includes(UNREAD_YEAR) && UNREAD_YEAR;
+// A limit whose history did not load is not a product warning (the client's lib/quiet-notes.js).
+const isUnread = (text) => /could not be|unavailable/i.test(text || '');
+const unreadYear = ({ yearUse }) => (yearUse?.alert || '').split(/(?<=\.)\s+/).filter(isUnread).join(' ');
 // `shown` false (tech-alerts.js): how the label says to use it and the weather, and no product warning.
 const warningsOf = (product, rows, shown) => [...new Set([
   ...(shown ? [product.yearUse?.alert, product.amountNote, product.governed?.rateNote] : [unreadYear(product)]),
@@ -107,7 +107,7 @@ function productLine(card, product, shown) {
   const dose = product.addOnKey ? null : card.treeShrubPlan?.doses?.find((item) => item.productId === String(product.id));
   // A product the sheet leaves out today shows the reason in place of an amount.
   const skip = skipReason(card, product, dose);
-  const amounts = skip ? [shown ? `Skip today. ${skip[0].toUpperCase()}${skip.slice(1)}` : 'Not in today\'s mix'] : amountsOf(product, rows, dose);
+  const amounts = skip ? [shown || isUnread(skip) ? `Skip today. ${skip[0].toUpperCase()}${skip.slice(1)}` : 'Not in today\'s mix'] : amountsOf(product, rows, dose);
   return {
     product: product.name,
     // A tree and shrub dose that is due goes down today, though its line is written "if needed".

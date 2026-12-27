@@ -1,6 +1,8 @@
 // The warnings the visit's brief carries beyond the profile's own notes: what the AI found in the customer's words and photos,
 // the product label's lines for the animals and grass on file, and the lawn checks before spraying. One row each; red when it
 // is a hazard.
+import { mixingOnly } from "../../lib/quiet-notes";
+
 const SAFE_LINES = (list) => (Array.isArray(list) ? list : []).filter((line) => typeof line === 'string' && line.trim());
 const PRODUCT_ALERTS = ['group11_rotation', 'successive_fungicide_rotation', 'celsius_annual_cap', 'base_mix_hold']; // the rest is about the lawn or a missing record
 const row = (label, text, warn) => ({ key: `${label}: ${text}`, label, text, warn });
@@ -16,8 +18,9 @@ function labelRows(facts, productWarnings) {
     .filter((w) => w?.label && SAFE_LINES(w.lines).length)
     .map((w) => row('Label', [`${w.label} on file`, ...SAFE_LINES(w.lines)].join('\n'), true));
   const grass = facts?.labelGrassWarnings;
-  const grassLines = SAFE_LINES(grass?.lines);
-  return productWarnings && grassLines.length ? [...animals, row('Label', [grass.heading, ...grassLines].filter(Boolean).join('\n'), true)] : animals;
+  const lines = SAFE_LINES(grass?.lines);
+  const grassLines = productWarnings ? lines : lines.map(mixingOnly).filter(Boolean);
+  return grassLines.length ? [...animals, row('Label', [grass.heading, ...grassLines].filter(Boolean).join('\n'), true)] : animals;
 }
 
 function sprayRows(brief, productWarnings) {
@@ -40,7 +43,7 @@ function photoRows(entries) {
 }
 
 // Every service of the stop, the same words once, hazards first. `productWarnings` false (ProductWarnings.jsx): no rotation, yearly
-// limit or wrong-grass line.
+// limit or wrong-grass line, only what may be mixed and the heat.
 export function carefulRows(memberBits, { productWarnings = true } = {}) {
   const rows = new Map();
   for (const { facts, accessFlags } of memberBits) {

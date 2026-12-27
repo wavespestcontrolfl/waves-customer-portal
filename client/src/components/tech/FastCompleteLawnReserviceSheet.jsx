@@ -37,8 +37,8 @@
 import { atVisitRate, visitRateIn } from '../../lib/visit-rates';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
-import { ProductWarning, useProductWarnings, useQuiet } from '../ProductWarnings';
-import { withoutLimit } from '../../lib/quiet-notes';
+import { ProductWarning, useQuiet } from '../ProductWarnings';
+import { mixingOnly, withoutLimit } from '../../lib/quiet-notes';
 import { customerMessagesFromContext } from './CustomerMessages';
 import VisitPhotoReview from './VisitPhotoReview';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -668,8 +668,8 @@ const activeText = (row) => {
 // The last lawn visit's products as suggestions, then anything the tech adds.
 function ProductsSection({ ctx, products, locked, fullForm, other, popover, search, heardLines = null }) {
   const { rows, updateRow, activate } = products;
-  const shown = useProductWarnings();
-  const warningsOf = (row) => (shown ? grassWarningsForProduct(ctx.grassProductWarnings, row.name) : []);
+  const grassOf = useQuiet(mixingOnly);
+  const warningsOf = (row) => grassWarningsForProduct(ctx.grassProductWarnings, row.name).map(grassOf).filter(Boolean);
   const plainLine = (row) => (
     <LawnProductLine
       key={row.productId} row={row} state={row.active ? 'on' : 'waiting'} detail={activeText(row)} locked={locked}

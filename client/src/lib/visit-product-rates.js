@@ -4,7 +4,7 @@ import { SPRAYERS } from "./protocol-mix-amounts";
 import { lawnDoseForAsk } from "./lawn-doses";
 import { fillAmounts, pestTankPlan } from "./pest-tank-plan";
 import { tankFills } from "./pest-tanks";
-import { unreadOnly, withoutYearly } from "./quiet-notes";
+import { isUnread, unreadOnly, withoutYearly } from "./quiet-notes";
 
 // What to put down for each product on a visit card, read from the visit's own published protocol rows
 // (card.protocol, services/job-card.js): a rate per gallon times each tank the row allows, any other dose as written.
@@ -110,18 +110,19 @@ function outsideTanks(card, picked, productWarnings) {
     tank: name, sprayer: note, rinse_or_switch_tanks_first: rinseFirst, gallons, fills_gal: tankFills(gallons),
     mix: products.map((row) => ({ product: row.product, where: row.where, amount_each_fill: fillAmounts(row, gallons) })),
   }));
-  return { sized_from: picked ? `${picked} ft around, picked by the technician` : plan.size, steps, skip_today: productWarnings ? plan.skip : plan.skip.map(({ name }) => ({ name })) };
+  return { sized_from: picked ? `${picked} ft around, picked by the technician` : plan.size, steps, skip_today: productWarnings ? plan.skip : plan.skip.map(({ name, reason }) => (isUnread(reason) ? { name, reason } : { name })) };
 }
 
 // Whether the Job tab already gives a protocol row's amount and warning, so the Protocol tab need not repeat them.
 export const isOnJobTab = (card, row) => (card.products || []).some((product) => String(product.id) === String(row.productId) && visitProductRates(card.protocol, product).length > 0);
 
 const NOT_TODAY = "Not in today's mix.";
+const quietSkip = (why) => (!why || isUnread(why) ? why : NOT_TODAY);
 // A product without its product warnings, as the screen shows it while they are off.
 const quiet = ({ amountNote: _amountNote, yearUse, lawnDose, ...product }) => ({
   ...product,
   yearUse: yearUse && { ...yearUse, alert: yearUse.alert && unreadOnly(yearUse.alert) },
-  lawnDose: lawnDose && { ...lawnDose, skip: lawnDose.skip && NOT_TODAY },
+  lawnDose: lawnDose && { ...lawnDose, skip: quietSkip(lawnDose.skip) },
 });
 
 // The open visit's products and rates, sent with each question so Waves AI answers from the card on screen.
@@ -129,7 +130,7 @@ const quiet = ({ amountNote: _amountNote, yearUse, lawnDose, ...product }) => ({
 // answer says none, as the screen shows none (components/ProductWarnings.jsx).
 export function visitProtocolForAsk(card, pending = false, pickedFeet = null, productWarnings = true) {
   if (pending || !card?.enabled) return null;
-  const skipWords = (why) => (productWarnings ? why : why && NOT_TODAY);
+  const skipWords = (why) => (productWarnings ? why : quietSkip(why));
   const today = (product) => (product.addOnKey ? null : card.treeShrubPlan?.doses.find((dose) => dose.productId === String(product.id)));
   return {
     program: card.protocol?.procedure?.name || card.strip?.program || null,
