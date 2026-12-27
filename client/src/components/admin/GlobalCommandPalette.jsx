@@ -927,7 +927,7 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   // task's cards and receipts. The server only knows this turn's cards.
   const cardsShown = Boolean(pendingActions.length || activeTask?.pendingActions?.length || activeTask?.receipts?.length);
   const shownChoices = cardsShown ? null : choices;
-  const taskCard = <IntelligenceTaskCard task={activeTask}
+  const taskCard = <IntelligenceTaskCard task={activeTask} response={response}
     onSelectTarget={candidate => refreshTask(activeTask?.taskId, 'select-target', candidate)}
     onRefresh={() => refreshTask()} onContinue={() => refreshTask(activeTask?.taskId, 'resume')} onResolved={onActionResolved} variant="light" />;
 

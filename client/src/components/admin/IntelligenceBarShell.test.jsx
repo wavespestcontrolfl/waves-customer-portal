@@ -94,6 +94,7 @@ it.each([['Confirm', '✓ Done'], ['Cancel', 'Cancelled']])('retains %s after th
   fireEvent.click(await screen.findByRole('button', { name: decision, exact: true }));
   await screen.findByText('Status unavailable: Unavailable');
   expect(screen.getByText(label, { exact: true })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Refresh' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Confirm', exact: true })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Cancel', exact: true })).not.toBeInTheDocument();
 });

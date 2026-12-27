@@ -79,10 +79,12 @@ it.each([false, true])('mobile History follows task availability when threads ar
 
 it.each([false, true])('retains a task receipt after confirmation when its status refresh fails (mobile=%s)', async mobile => {
   useIsMobile.mockReturnValue(mobile);
+  let down = true;
   fetchMock.mockImplementation(async url => {
     if (url.endsWith('/query')) return ok({ taskId: 'task-a', taskState: 'awaiting_approval', response: 'Prepared.',
       pendingActions: [{ id: 'action-a', tool: 'update_customer', summary: 'Save synthetic note', expiresInMs: 600000 }] });
     if (url.endsWith('/confirm-action')) return ok({ success: true, outcome: 'completed' });
+    if (url.includes('/tasks/task-a?') && !down) return ok({ taskId: 'task-a', taskState: 'ready_to_continue', response: 'Prepared.', canContinue: true, pendingActions: [], receipts: [] });
     if (url.includes('/tasks/task-a?')) return { ok: false, status: 503, json: async () => ({ error: 'Unavailable' }) };
     return ok({ actions: [], tasks: [], threads: [], thread: null });
   });
@@ -92,6 +94,10 @@ it.each([false, true])('retains a task receipt after confirmation when its statu
   await screen.findByText('Status unavailable: Unavailable');
   expect(screen.getByText('✓ Done', { exact: true })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Confirm', exact: true })).not.toBeInTheDocument();
+  down = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(await screen.findByRole('button', { name: 'Continue' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
 });
 
 it('sends the viewed record and isolates a late A response after query-only navigation to B', async () => {

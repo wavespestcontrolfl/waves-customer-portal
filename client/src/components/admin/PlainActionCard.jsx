@@ -2,7 +2,7 @@
 /**
  * The plain words on a bar card (owner 2026-12-23, "ok build steps"): what will happen, who hears about it, and what the
  * tap does. The words come from the server (services/intelligence-bar/plain-card.js), next to the contract and never in
- * place of it: the full contract stays under "Show details" unless the words already say all of it (`plain.whole`), and
+ * place of it: the full contract stays under "Show details" unless the words already say all of it (`plain.who`), and
  * Confirm still echoes the contract's hash.
  */
 import { Button } from "../ui/Button";
@@ -99,6 +99,7 @@ function PlainResult({ plain, status, detail, receipt, onCheck }) {
   return (
     <div role="status" className="flex flex-col gap-1.5">
       <div className={`${TITLE} ${words.alert ? "text-alert-fg" : "text-zinc-900"}`}>{words.title}</div>
+      {plain.who && <div className="text-[14px] text-zinc-600 break-words">{plain.who}</div>}
       {words.lines.filter(Boolean).map((line, i) => <div key={i} className={BODY}>{line}</div>)}
       <SavedRecord receipt={receipt} />
       {status === "unknown" && <div><Button variant="primary" density="comfortable" type="button" onClick={onCheck}>Check now</Button></div>}
@@ -136,7 +137,7 @@ export function PlainCard({ plain, status, detail, receipt, remaining, number, t
           <Countdown remaining={remaining} />
         </>
       ) : <PlainResult plain={plain} status={status} detail={detail} receipt={receipt} onCheck={onCheck} />}
-      {!plain.whole && (
+      {!plain.who && (
         <details className="mt-1 -mb-2 text-[14px]">
           <summary className="cursor-pointer py-3 leading-5 text-zinc-600">Show details</summary>
           {details}

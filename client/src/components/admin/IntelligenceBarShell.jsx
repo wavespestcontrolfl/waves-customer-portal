@@ -280,7 +280,7 @@ export default function IntelligenceBarShell({
           >
             {renderMarkdown(response)}
           </div>
-          {activeTask ? <IntelligenceTaskCard task={activeTask}
+          {activeTask ? <IntelligenceTaskCard task={activeTask} response={response}
             onSelectTarget={candidate => refreshTask(activeTask.taskId, 'select-target', candidate)}
             onRefresh={() => refreshTask()} onContinue={() => refreshTask(activeTask.taskId, 'resume')}
             onResolved={onActionResolved} />

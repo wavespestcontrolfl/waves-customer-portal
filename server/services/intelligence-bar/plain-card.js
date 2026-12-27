@@ -6,8 +6,8 @@
  * plainCard() turns a proposal the server already built into what the operator reads first: a question, the few facts
  * that matter, what the button does, and what to say after. Code makes it from the same preview and contract as the
  * full card, never a model. It adds nothing to what is approved: the contract, its hash and the commit checks do not
- * change, and the full contract stays under "Show details". `whole` drops that fold: set it only where these words
- * already say everything in the contract.
+ * change, and the full contract stays under "Show details". `who` drops that fold: set it only where these words
+ * already say everything in the contract. It names the person again once the card shows a result.
  *
  * WARNINGS NEVER FOLD. A customer message, money, something that cannot be undone and a double booking always show
  * above the button. A tool's own words list in `says` what this card really said; whatever is not there is added here
@@ -260,7 +260,7 @@ WORDS.send_sms = ({ params, preview }) => {
   const words = params.message ?? params.body;
   return to && words && {
     title: `Text ${to.name}?`, quote: words, lines: [`Goes to the number ending ${to.phone_last4 || 'unknown'}.`],
-    button: 'Send text', done: 'The text is on its way.', not_done: 'Not sent.', whole: true, says: ['contact', 'undo'],
+    button: 'Send text', done: 'The text is on its way.', not_done: 'Not sent.', who: `${to.name}, number ending ${to.phone_last4 || 'unknown'}`, says: ['contact', 'undo'],
   };
 };
 WORDS.reply_via_sms = WORDS.send_sms;
