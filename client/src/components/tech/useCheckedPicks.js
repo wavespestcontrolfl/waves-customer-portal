@@ -5,9 +5,10 @@ import { dropOldPicks, missedPicksNote, pickLineFor, pickSlugs } from '../../lib
 const WAIT_MS = 6000;
 const late = () => new Promise((_, reject) => { setTimeout(() => reject(new Error('late')), WAIT_MS); });
 
-async function check(visitId, line, slugs) {
-  const res = await Promise.race([adminFetch(`/tech/snap-id/visit/${visitId}/uses?slugs=${slugs.join(',')}`), late()]);
-  if (res.ok) dropOldPicks(visitId, line, (await res.json()).uses);
+// What the stop's answers give it now, by answer; none when that was not learned in time.
+async function usesNow(visitId, slugs) {
+  const res = await adminFetch(`/tech/snap-id/visit/${visitId}/uses?slugs=${slugs.join(',')}`);
+  return res.ok ? (await res.json()).uses : {};
 }
 
 /** True once what Diagnose's Use picked was checked against the visit as it is now. With no answer the picks stand: the finish screen has
@@ -18,7 +19,13 @@ export default function useCheckedPicks(visitId, line) {
   useEffect(() => {
     const slugs = pickSlugs(visitId, line);
     let here = true;
-    if (slugs.length) check(visitId, line, slugs).catch(() => {}).then(() => here && setChecked(key));
+    if (slugs.length) {
+      Promise.race([usesNow(visitId, slugs), late()]).catch(() => ({})).then((uses) => {
+        if (!here) return;
+        dropOldPicks(visitId, line, uses);
+        setChecked(key);
+      });
+    }
     return () => { here = false; };
   }, [visitId, line, key]);
   return checked === key || !pickSlugs(visitId, line).length;

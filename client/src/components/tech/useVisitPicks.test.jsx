@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { keepVisitPick, keepVisitRates, visitPicks, visitRate } from '../../lib/visit-rates';
 import { adminFetch } from '../../lib/adminFetch';
@@ -108,4 +108,34 @@ it('a planned product taken off, picked again and then undone comes off, though 
   first.close();
   keepVisitPick('v1', 'pest', 'GEL', false);
   expect(open([{ productId: 'GEL' }]).remove).toHaveBeenCalledWith('GEL');
+});
+
+it('a pick made while the check is out is not touched by it', async () => {
+  let answer;
+  uses(() => new Promise((resolve) => { answer = () => resolve(says({ uses: { 'cat-flea': [] } })); }));
+  keepVisitPick('v1', 'pest', 'OTHER', true, 'cat-flea');
+  const sheet = open([]);
+  keepVisitPick('v1', 'pest', 'GEL', true, 'ghost-ant');
+  await act(async () => answer());
+  await waitFor(() => expect(sheet.add.mock.calls).toEqual([[GEL]]));
+});
+
+it('an answer that stalls halfway, or comes after the screen closed, changes nothing', async () => {
+  vi.useFakeTimers();
+  try {
+    uses(() => ({ ok: true, json: () => new Promise(() => {}) }));
+    keepVisitPick('v1', 'pest', 'GEL', true, 'ghost-ant');
+    const sheet = open([]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5900); });
+    expect(sheet.add).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(sheet.add).toHaveBeenCalledWith(GEL);
+    sheet.close();
+
+    let answer;
+    uses(() => new Promise((resolve) => { answer = () => resolve(says({ uses: { 'ghost-ant': [] } })); }));
+    open([]).close();
+    await act(async () => answer());
+    expect(visitPicks('v1', 'pest')).toEqual(['gel']);
+  } finally { vi.useRealTimers(); }
 });

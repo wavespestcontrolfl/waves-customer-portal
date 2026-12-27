@@ -82,10 +82,10 @@ export const pickSlugs = (visitId, line) => {
 };
 
 /** Takes back each pick its answer no longer gives this visit: its grass was corrected, or it became a follow-up. `uses`: product ids by
- *  answer. One already put on a finish screen comes off there. */
+ *  answer asked about; a pick made since is left alone. One already put on a finish screen comes off there. */
 export function dropOldPicks(visitId, line, uses) {
   const { picks = [], slugs = {}, at } = picksFor(visitId, line);
-  const still = picks.filter((id) => !slugs[id] || (uses[slugs[id]] || []).map(idKey).includes(id));
+  const still = picks.filter((id) => !uses[slugs[id]] || uses[slugs[id]].map(idKey).includes(id));
   if (still.length < picks.length) writeVisit(picksOf(visitId), { at, picks: still });
 }
 
