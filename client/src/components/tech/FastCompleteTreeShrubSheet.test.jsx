@@ -161,7 +161,7 @@ describe('products', () => {
   test('a month product picked with Use in Diagnose starts on; taken off, it is forgotten', async () => {
     keepVisitPick('svc-ts', 'tree_shrub', 'merit');
     await openSheet();
-    expect(isOnVisit('Merit 2F')).toBe(true);
+    await waitFor(() => expect(isOnVisit('Merit 2F')).toBe(true));
     expect(isOnVisit('Heritage G')).toBe(false);
     fireEvent.click(within(editorFor('Merit 2F')).getByRole('button', { name: /Didn.t use/ }));
     expect(isOnVisit('Merit 2F')).toBe(false);

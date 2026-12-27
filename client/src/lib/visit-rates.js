@@ -85,8 +85,8 @@ export function settleVisitPicks(visitId, line, here) {
 
 const WORK = { lawn: "lawn", tree: "tree_shrub", pest: "pest" };
 /** The work a Diagnose pick can be for on this visit, or null: a rodent, termite or mosquito stop takes none. Pest named first is pest
- *  work, as the server reads it (detectServiceLine). */
-export const pickLineFor = (serviceType) => (/\bpest\b.*\b(rodent|termite)\b/i.test(serviceType || "") ? "pest" : WORK[detectServiceCategory(serviceType)] || null);
+ *  work and so is a palmetto roach, as the server reads them (detectServiceLine). */
+export const pickLineFor = (serviceType) => (/\bpalmetto\b|\bpest\b.*\b(rodent|termite)\b/i.test(serviceType || "") ? "pest" : WORK[detectServiceCategory(serviceType)] || null);
 
 /** The full form fills in its own products, so it only names what was picked in Diagnose for this work and is not on it yet, or null. */
 export function missedPicksNote(visitId, serviceType, products, onForm) {

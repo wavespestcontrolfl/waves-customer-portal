@@ -180,6 +180,11 @@ describe('on a visit', () => {
     expect((await answerOn('carpenter-ant', 'pest')).answer).toBe('use');
     expect((await answerOn('carpenter-ant', 'pest', { taurusHigh: false })).answer).toBe('adam');
   });
+  test('a flea follow-up is Ask Adam: the answer is the first treatment\'s mix', async () => {
+    expect((await answerOn('cat-flea', 'pest')).answer).toBe('use');
+    expect((await answerOn('cat-flea', 'pest', { fleaFollowup: true })).answer).toBe('adam');
+    expect((await answerOn('ghost-ant', 'pest', { fleaFollowup: true })).answer).toBe('use');
+  });
   test('off a visit the grass picked counts, and none picked is St. Augustine', async () => {
     const off = async (grassType) => { looks(picked(['doveweed']), best(['doveweed', 'likely'])); return rowNamed(await read({ line: 'lawn', grassType }), 'doveweed').answer.answer; };
     expect([await off(''), await off('bahia')]).toEqual(['use', 'adam']);

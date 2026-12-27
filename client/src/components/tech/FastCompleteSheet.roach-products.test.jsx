@@ -111,7 +111,7 @@ describe('a German roach cleanout', () => {
 
   test('an optional product picked with Use in Diagnose starts on; tapped off, it is forgotten', async () => {
     const { id } = await openVisit('german', { picked: GEL });
-    expect(isOnVisit(GEL)).toBe(true);
+    await waitFor(() => expect(isOnVisit(GEL)).toBe(true));
     expect(visitPicks(id, 'pest')).toHaveLength(1);
     tapProduct(GEL);
     expect(isOnVisit(GEL)).toBe(false);

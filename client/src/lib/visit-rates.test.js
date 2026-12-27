@@ -55,7 +55,7 @@ it("a visit changed to other work forgets what its old picks put on the sheet", 
   expect(settleVisitPicks("v1", "lawn", ["G"])).toEqual({ picked: ["l"], takenBack: [] });
 });
 
-it.each([["Quarterly Pest Control", "pest"], ["Pest & Rodent Control", "pest"], ["Cockroach Control Service", "pest"], ["Wasp Nest Removal", "pest"], ["Bed Bug Treatment", "pest"], ["Rodent Pest Control", null], ["Lawn Fungicide Treatment", "lawn"], ["Tree & Shrub Fertilization", "tree_shrub"], ["Rodent Bait Stations", null], ["Termite Bait Station", null], ["Mosquito Treatment", null]])("%s takes Diagnose picks for %s", (service, line) => {
+it.each([["Quarterly Pest Control", "pest"], ["Pest & Rodent Control", "pest"], ["Cockroach Control Service", "pest"], ["Wasp Nest Removal", "pest"], ["Bed Bug Treatment", "pest"], ["Rodent Pest Control", null], ["Palmetto Roach Knockdown Service", "pest"], ["Lawn Fungicide Treatment", "lawn"], ["Tree & Shrub Fertilization", "tree_shrub"], ["Rodent Bait Stations", null], ["Termite Bait Station", null], ["Mosquito Treatment", null]])("%s takes Diagnose picks for %s", (service, line) => {
   expect(pickLineFor(service)).toBe(line);
 });
 

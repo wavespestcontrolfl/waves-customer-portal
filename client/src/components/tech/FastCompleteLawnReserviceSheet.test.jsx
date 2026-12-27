@@ -124,7 +124,7 @@ describe('products', () => {
   test('a suggestion picked with Use in Diagnose starts on and is sent; tapped off, it is forgotten', async () => {
     keepVisitPick('svc-lawn', 'lawn', 'celsius');
     const request = await openSheet();
-    expect(isOnVisit('Celsius WG')).toBe(true);
+    await waitFor(() => expect(isOnVisit('Celsius WG')).toBe(true));
     expect(isOnVisit('Talak 7.9%')).toBe(false);
     fireEvent.click(tile('Celsius WG'));
     expect(isOnVisit('Celsius WG')).toBe(false);

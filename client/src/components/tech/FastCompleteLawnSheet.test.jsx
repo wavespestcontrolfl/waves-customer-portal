@@ -1192,10 +1192,10 @@ describe('products', () => {
     const oneTime = () => openSheet({ request: makeRequest({ ctx: ONE_TIME() }) });
     keepVisitPick(VISIT.id, 'lawn', P_IRON);
     await oneTime();
-    expect(isOnVisit('Iron Plus')).toBe(true);
+    await waitFor(() => expect(isOnVisit('Iron Plus')).toBe(true));
     cleanup();
     await oneTime();
-    expect(isOnVisit('Iron Plus')).toBe(true);
+    await waitFor(() => expect(isOnVisit('Iron Plus')).toBe(true));
     cleanup();
     keepVisitPick(VISIT.id, 'lawn', P_IRON, false);
     await oneTime();
