@@ -141,7 +141,7 @@ export default function LawnSideBySideSlots({
             <li
               key={shot.key}
               data-testid={`lawn-shot-${shot.key}`}
-              className={`lawn-shot-slide flex flex-col gap-2 rounded-[14px] border p-3 ${prior || today ? "lawn-shot-slide--photo" : ""} ${added ? "border-[#111111] bg-[#F5F5F5]" : "border-[#E5E5E5] bg-white"}`}
+              className={`lawn-shot-slide flex flex-col gap-2 rounded-[14px] border p-3 ${added ? "border-[#111111] bg-[#F5F5F5]" : "border-[#E5E5E5] bg-white"}`}
             >
               <header className="flex flex-1 flex-col gap-3">
                 <div className="flex-1">
@@ -152,7 +152,7 @@ export default function LawnSideBySideSlots({
                   <div className="sr-only">{shot.key === "front" && prior ? SAME_SPOT_HINT : shot.instruction}</div>
                 </div>
                 {/* Beside last visit's photo, "+ Today" is the add button. A full slot has none. */}
-                {(!prior || today) && !(today && shotIsFull(photos, shot.key)) && <Button
+                {(today ? !shotIsFull(photos, shot.key) : !prior) && <Button
                   className="lawn-assessment-action w-full"
                   aria-label={`Add photo for ${shot.label}`}
                   disabled={addDisabled}
