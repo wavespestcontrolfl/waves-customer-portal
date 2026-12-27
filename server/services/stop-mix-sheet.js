@@ -135,7 +135,7 @@ async function stopMixSheet(serviceId, { dbh, productWarnings = true } = {}) {
   const products = (card.products || []).map((product) => productLine(card, product, productWarnings));
   return {
     products,
-    plan_warnings: (card.planBlocks || []).filter(({ code }) => productWarnings || PLAN_PROBLEMS.includes(code)).map((block) => block.message).filter(Boolean),
+    plan_warnings: (card.planBlocks || []).filter(({ code, message }) => productWarnings || PLAN_PROBLEMS.includes(code) || /could not be read/i.test(message)).map((block) => block.message).filter(Boolean),
     note: noteFor(products),
   };
 }

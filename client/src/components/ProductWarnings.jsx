@@ -18,7 +18,7 @@ export function useWarned() {
 }
 
 /** A lawn plan notice that is not a product warning: something missing, not read, out of stock, or how to mix it. */
-export const isPlanProblem = ({ code }) => PLAN_PROBLEMS.includes(code);
+export const isPlanProblem = ({ code, message }) => PLAN_PROBLEMS.includes(code) || /could not be read/i.test(message || "");
 
 /** What to say beside a protocol rate (visitProductRates): with product warnings off, only its sprayer and a rate not on file. */
 export function useRateWarning() {

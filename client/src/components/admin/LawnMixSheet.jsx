@@ -9,7 +9,8 @@ import useVisitRate, { VisitRatesContext } from "./useVisitRate";
 import useYearUse from "./useYearUse";
 import ProductName from "./ProductName";
 import YearUse from "./YearUse";
-import { ProductWarning, useProductWarnings, useStepNote } from "../ProductWarnings";
+import { mixingOrUnread } from "../../lib/quiet-notes";
+import { ProductWarning, useQuiet, useStepNote } from "../ProductWarnings";
 import { IfSeenRow } from "./SeenProducts";
 
 // A lawn stop as orders, like the tree & shrub and pest ones: what goes on this lawn, then the rates for spots. A
@@ -27,7 +28,7 @@ function Used({ product, dose = product }) {
 
 // `required`: how the label says to use it, always shown. `stepNotes`: the picked rate's own.
 function Alerts({ warnings, required = [], stepNotes = [] }) {
-  const lines = [...new Set([...(useProductWarnings() ? warnings : []), ...stepNotes.map(useStepNote()), ...required].filter(Boolean))];
+  const lines = [...new Set([...warnings.map(useQuiet(mixingOrUnread)), ...stepNotes.map(useStepNote()), ...required].filter(Boolean))];
   return lines.map((text) => <div key={text} role="alert" style={RED}>{text}</div>);
 }
 

@@ -20,7 +20,7 @@ function labelRows(facts, productWarnings) {
   const grass = facts?.labelGrassWarnings;
   const lines = SAFE_LINES(grass?.lines);
   const grassLines = productWarnings ? lines : lines.map(mixingOnly).filter(Boolean);
-  return grassLines.length ? [...animals, row('Label', [grass.heading, ...grassLines].filter(Boolean).join('\n'), true)] : animals;
+  return grassLines.length || /not confirmed/i.test(grass?.heading || '') ? [...animals, row('Label', [grass.heading, ...grassLines].filter(Boolean).join('\n'), true)] : animals;
 }
 
 function sprayRows(brief, productWarnings) {

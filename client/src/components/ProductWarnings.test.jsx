@@ -198,6 +198,12 @@ it("the brief and the sheets keep what a product may be mixed with on this grass
   const bits = [{ facts: { labelGrassWarnings: { heading: "Bahia on file", lines: ["Do not spray Celsius WG on Bahiagrass. Certainty: never mix with Celsius on Bahia."] } } }];
   expect(carefulRows(bits, { productWarnings: false }).map((row) => row.text)).toEqual(["Bahia on file\nCertainty: never mix with Celsius on Bahia."]);
   expect(mixingOnly("Dismiss: apply under 85°F only.")).toBe("Dismiss: apply under 85°F only.");
+  const FUSILADE = "Fusilade II: on St. Augustine, use ONLY tank-mixed with Recognition on eligible cultivars (never alone on St. Augustine; never on ProVista, Captiva, or Seville).";
+  expect(mixingOnly(FUSILADE)).toBe(FUSILADE);
+  expect(textWith(false, lawn(micros({ grassNote: "Only mixed with Recognition. Not on ProVista, Captiva or Seville St. Augustine." })))).toMatch(/Only mixed with Recognition\.(?! Not)/);
+  const unknown = [{ facts: { labelGrassWarnings: { heading: "Grass type not confirmed on file", lines: ["Do not spray Atrazine."] } } }];
+  expect(carefulRows(unknown, { productWarnings: false }).map((row) => row.text)).toEqual(["Grass type not confirmed on file"]);
+  expect(isPlanProblem({ code: "lawn_v13_annual_limit", message: "Celsius WG: application limits could not be read." })).toBe(true);
   expect(mixingOnly("Celsius WG: NOT labeled for Bahiagrass and kills carpetgrass.")).toBe("");
 });
 
