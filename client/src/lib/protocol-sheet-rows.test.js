@@ -67,6 +67,7 @@ describe('a bed bug visit', () => {
   test('a follow-up leaves a strength blank when the server withholds it, and keeps the others', () => {
     const rows = open('bed_bug', 'bed_bug_followup', [], null, [{ id: 'antapex', cardStartRate: '' }]);
     expect(strengths(rows)).toEqual([['crossfire', { amount: 13, unit: 'fl_oz' }], ['antapex', null]]);
+    expect(rows[1].rateInput).toBe('');
   });
 
   test('an inspection lists no product', () => {

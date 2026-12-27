@@ -4,6 +4,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ROACH_CATALOG, ROACH_VISITS } from '../../dev-preview/roach-visits';
+import { keepVisitRates } from '../../lib/visit-rates';
 import { amountIn, isOnVisit, productLine, tapGallons, tapProduct } from './productLinesTestKit';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
@@ -30,15 +31,16 @@ const LANE_FACTS = {
 
 // Each visit has its own id: the feet around a home are kept by visit.
 let visits = 0;
-async function openVisit(key, { feet = 215, pestBand = null, homeSqft = null, lawnSqft = null } = {}) {
+async function openVisit(key, { feet = 215, pestBand = null, homeSqft = null, lawnSqft = null, cardRates = null, mixed = null } = {}) {
   const { serviceType, serviceKey, typedType, defaults, schema, laneKey = null } = ROACH_VISITS[key];
   visits += 1;
   const id = `svc-roach-${visits}`;
+  if (mixed) keepVisitRates(id, mixed, true);
   const visit = { id, customerName: 'Pat Jones', customerId: 'cust-1', propertyId: 'prop-1', serviceType, serviceKey, scheduledDate: '2026-12-28', address: { line1: '123 Main St' }, status: 'confirmed' };
   const bodies = [];
   const answers = [
     ['/pest-recap/context', { ok: true, eligible: false, lane: laneKey, typedType, service: visit, products: ROACH_CATALOG, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: feet, pestBand, homeSqft, lawnSqft }, topchoiceYearly: { count: 0, eligible: true } }],
-    ['/default-products', defaults],
+    ['/default-products', cardRates ? { ...defaults, cardRates } : defaults],
     ['/tech-rating-allowed', { allowed: false }],
     ['/tech-tips', { available: false }],
     ['/blog-posts', { available: false, posts: [] }],
@@ -228,5 +230,22 @@ describe('fire ant, and bee and wasp visits, on the same lines', () => {
     expect(Object.keys(sent).sort()).toEqual(['antapex', 'dust']);
     expect(sent.antapex).toMatchObject({ totalAmount: 15, amountUnit: 'g', rate: 30 });
     expect(sent.dust).toMatchObject({ totalAmount: 6, amountUnit: 'g' });
+    expect(sent.dust).not.toHaveProperty('rate');
+  });
+
+  test('a nest product whose strength the server withholds records its amount and no strength', async () => {
+    const sheet = await openVisit('wasp', { cardRates: [{ id: 'antapex', cardStartRate: '' }] });
+    tapProduct(ANTAPEX);
+    fireEvent.change(amountIn(productLine(ANTAPEX)), { target: { value: '15' } });
+    const sent = await sentProducts(sheet);
+    expect(sent.antapex).toMatchObject({ totalAmount: 15, amountUnit: 'g' });
+    expect(sent.antapex).not.toHaveProperty('rate');
+  });
+
+  test('a nest product is recorded at the strength picked on the mix sheet', async () => {
+    const sheet = await openVisit('wasp', { mixed: { antapex: { label: 'Medium', amount: 20, unit: 'g', per: 'gallon' } } });
+    tapProduct(ANTAPEX);
+    tapGallons(ANTAPEX, '½');
+    expect((await sentProducts(sheet)).antapex).toMatchObject({ totalAmount: 10, amountUnit: 'g', rate: 20 });
   });
 });
