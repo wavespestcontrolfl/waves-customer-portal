@@ -171,7 +171,8 @@ const CLOTHIANIDIN_FAMILY = {
   closeoutOnly: true,
   when: 'within 365 days',
   members: [
-    clothianidin('arena_50_wdg', 0.294, 'oz', ['59639-152'], 'arena\\s*(?:s\\.?\\s*e\\.?\\s*)?50'),
+    // One with no readable amount counts as the old full-year rate, as its own cap counts it.
+    { ...clothianidin('arena_50_wdg', 0.294, 'oz', ['59639-152'], 'arena\\s*(?:s\\.?\\s*e\\.?\\s*)?50'), unreadableRate: 0.29 },
     clothianidin('arena_025_g', 160 / 43.56, 'lb', ['59639-157', '66330-70'], 'arena\\s*0?\\.25\\s*g'),
     clothianidin('aloft_lc_g', 3.6, 'lb', ['59639-215', '66330-368'], 'aloft\\s*lc\\s*g'),
   ],
@@ -303,7 +304,7 @@ function sizeRowForMember(row, member) {
   if (rate != null) return { share: rate / member.cap, estimated: false };
 
   if (member.useCatalogDefaultFallback) {
-    const def = per1000Rate(row.default_rate_per_1000, row.catalog_rate_unit, member.unit);
+    const def = member.unreadableRate ?? per1000Rate(row.default_rate_per_1000, row.catalog_rate_unit, member.unit);
     if (def != null) return { share: def / member.cap, estimated: true };
   }
   if (member.fallbackRate != null) {
@@ -427,6 +428,9 @@ function tallyShares(rows, family, propertyId) {
   return { used, unsized, estimated };
 }
 
+// A recorded visit is judged on the day its rows carry; an overdue one is later than its scheduled date.
+const judgedDay = ({ closeout }, proposedDate) => etCalendarDayOf(closeout?.day || proposedDate);
+
 // The days of history a check on `day` reads. A `closeoutOnly` family reads the year after it as well (see tallyForRecord).
 function historyDays(family, day, shiftDay) {
   if (family.window !== 'rolling365') return { startDay: `${day.slice(0, 4)}-01-01`, lastDay: day };
@@ -436,18 +440,20 @@ function historyDays(family, day, shiftDay) {
 // A `closeoutOnly` family is judged for one recorded visit (`closeout`: its record's id and day), on the fullest 365 days that hold
 // it, whatever order the visits were entered in: the ones ending on its day or on a later spray. Counted at each place the visit
 // treated: rows recorded at different places are not added together, and a row with no place counts at every place. A visit whose
-// own rows did not go on the lawn has nothing to judge.
-function tallyForRecord(rows, family, propertyId, { recordId, day }, shiftDay) {
+// own rows did not go on the lawn has nothing to judge. A visit with no property of its own is judged at the one its rows carry.
+function tallyForRecord(history, family, propertyId, { recordId, day }, shiftDay) {
   const { placesOfRecord } = require('./lawn-trouble-areas');
-  const own = rows.filter((row) => String(row.service_record_id) === String(recordId) && !isNonTurfApplicationRow(row));
+  const own = history.filter((row) => String(row.service_record_id) === String(recordId) && !isNonTurfApplicationRow(row));
   if (!own.length) return tallyShares([], family, propertyId);
+  const home = propertyId || own[0].property_id;
+  const rows = history.filter((row) => !home || [home, null, undefined].includes(row.property_id || row.visit_property_id));
   const whole = own.some((row) => !placesOfRecord(row).length);
   const places = [...new Set((whole ? rows : own).flatMap(placesOfRecord))];
   const dayOf = (row) => etCalendarDayOf(row.application_date);
   const ends = [...new Set([day, ...rows.map(dayOf).filter((later) => later > day)])];
   const inWindow = (end) => rows.filter((row) => dayOf(row) <= end && dayOf(row) >= shiftDay(end, 1 - ROLLING_365_DAYS));
   const at = (place) => (row) => { const treated = placesOfRecord(row); return !place || !treated.length || treated.includes(place); };
-  const tallies = ends.flatMap((end) => (places.length ? places : [null]).map((place) => tallyShares(inWindow(end).filter(at(place)), family, propertyId)));
+  const tallies = ends.flatMap((end) => (places.length ? places : [null]).map((place) => tallyShares(inWindow(end).filter(at(place)), family, home)));
   return tallies.reduce((most, tally) => (tally.used > most.used ? tally : most));
 }
 
@@ -619,7 +625,7 @@ async function yearlyChemicalSumWarnings({
   // A closeout-only family looks at the recorded rows themselves, so a lawn add-on on a pest visit counts.
   if (family.closeoutOnly ? !opts.closeout : family.turfOnly && isNonTurfCheckContext(opts)) return [];
 
-  const endDay = etCalendarDayOf(family.closeoutOnly ? opts.closeout.day : proposedDate);
+  const endDay = judgedDay(opts, proposedDate);
   const { startDay, lastDay } = historyDays(family, endDay, shiftDay);
 
   const lawn = family.basis === 'lawnAmount' ? await lawnOf(database, customerId, opts.propertyId) : null;

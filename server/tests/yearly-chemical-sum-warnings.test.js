@@ -531,6 +531,18 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
       expect((await sum([...other, spray({ application_rate: '0.01', treated_places: ['back'] })])).filter((w) => w.severity === 'warning')).toEqual([]);
     });
 
+    test('with no property on the visit, another home of the customer is not counted', async () => {
+      const opts = { closeout };
+      const rows = (home) => [granular({ property_id: home, application_rate: '3.6' }), spray()];
+      expect((await sum(rows('prop-2'), opts)).filter((w) => w.severity === 'warning')).toEqual([]);
+      expect((await sum(rows('prop-1'), opts)).filter((w) => w.severity === 'warning')).toHaveLength(1);
+    });
+
+    test('an earlier Arena 50 with no readable amount counts as its old full-year rate', async () => {
+      const unreadable = spray({ service_record_id: 'rec-old', application_date: '2026-08-01', application_rate: null, rate_unit: null });
+      expect(await sum([unreadable, granular({ service_record_id: 'rec-dec', application_date: '2026-12-26' })])).toMatchObject([{ severity: 'warning', current: 148.7 }]);
+    });
+
     test('a lawn add-on on a pest visit counts as the lawn', async () => {
       const addOn = spray({ ss_service_type: 'Quarterly Pest Control', area_addon_key: 'area_addon_lawn_insect_spot' });
       const opts = { propertyId: 'prop-1', closeout, serviceType: 'Quarterly Pest Control' };
