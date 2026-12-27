@@ -59,7 +59,6 @@ From the company's own website, unaltered. Fetched: 2026-12-22.
 | `best-buy.ico` | Best Buy | `https://www.bestbuy.com/favicon.ico` (fetched 2026-12-26) |
 | `canva.png` | Canva | `https://static.canva.com/domain-assets/canva/static/images/android-192x192-2.png` (fetched 2026-12-26) |
 | `culvers.ico` | Culver's | `https://www.culvers.com/favicon.ico` (fetched 2026-12-26) |
-| `elementor.svg` | Elementor | `https://elementor.com/wp-content/uploads/2025/10/logo-symbol-1.svg` (fetched 2026-12-26) |
 | `etrailer.png` | etrailer | `https://www.etrailer.com/apple-touch-icon.png` (fetched 2026-12-26) |
 | `exxon.ico` | Exxon | `https://www.exxon.com/favicon.ico` (fetched 2026-12-26) |
 | `indeed.ico` | Indeed | `https://www.indeed.com/favicon.ico` (fetched 2026-12-26) |
@@ -67,26 +66,22 @@ From the company's own website, unaltered. Fetched: 2026-12-22.
 | `lovable.png` | Lovable | `https://lovable.dev/apple-touch-icon.png` (fetched 2026-12-26) |
 | `lyft.png` | Lyft | `https://www.lyft.com/favicon.ico` (fetched 2026-12-26) |
 | `manatee-county.png` | Manatee County | `https://www.mymanatee.org/android-icon-192x192.png` (fetched 2026-12-26) |
-| `nitropack.png` | NitroPack | `https://cdn-iledogo.nitrocdn.com/LRBTWzzQmPfrThisrYRlBbOQtGDRepSl/assets/images/optimized/rev-19b9379/nitropack.io/wp-content/uploads/Favicon-32x32-1.png` (fetched 2026-12-26) |
 | `northern-tool.png` | Northern Tool | `https://www.northerntool.com/favicon.ico` (fetched 2026-12-26) |
 | `paddle.png` | Paddle | `https://www.paddle.com/icon3.png` (fetched 2026-12-26) |
 | `peace-river.png` | Peace River Electric Cooperative | `https://www.preco.coop/wp-content/uploads/cropped-Favicon-192x192.png` (fetched 2026-12-26) |
 | `pirate-ship.png` | Pirate Ship | `https://cdn.prod.website-files.com/6373a03c7d7cb73ba2df4f8e/63cebd814ad20b37f1293666_ARRrrrmoji%20Template%20168.png` (fetched 2026-12-26) |
 | `publix.png` | Publix | `https://images.publixcdn.com/cms/images/publix/favicons/publix196.png` (fetched 2026-12-26) |
-| `rank-math.png` | Rank Math | `https://rankmath.com/wp-content/themes/rm/images/favicons/favicon-192.png` (fetched 2026-12-26) |
 | `rawpixel.png` | rawpixel | `https://www.rawpixel.com/apple-touch-icon.png` (fetched 2026-12-26) |
 | `shutterstock.png` | Shutterstock | `https://www.shutterstock.com/apple-touch-icon.png` (fetched 2026-12-26) |
 | `spectrum.png` | Spectrum | `https://www.spectrum.com/favicon.ico` (fetched 2026-12-26) |
 | `speedway.ico` | Speedway | `https://www.speedway.com/favicon.ico` (fetched 2026-12-26) |
 | `sprayer-depot.png` | Sprayer Depot | `https://www.sprayerdepot.com/cdn/shop/files/logo_symbol.png?crop=center&height=32&v=1644693150&width=32` (fetched 2026-12-26) |
-| `square.ico` | Square | `https://pw-renderer-production-c.squarecdn.com/0d8bb455247adc2878163c1c190443f9dc4639cb/_svelte/favicon.ico` (fetched 2026-12-26) |
 | `sunoco.png` | Sunoco | `https://www.sunoco.com/img/apple-touch-icon.png` (fetched 2026-12-26) |
 | `sunpass.ico` | SunPass | `https://www.sunpass.com/favicon.ico` (fetched 2026-12-26) |
 | `webflow.png` | Webflow | `https://cdn.prod.website-files.com/686294e263eb7e215bd232f7/686d53d0446d4237b2f38c5f_webclip.png` (fetched 2026-12-26) |
 | `west-marine.png` | West Marine | `https://www.westmarine.com/on/demandware.static/Sites-WestMarine-Site/-/default/dwc983460c/images/favicons/favicon-152x152.png` (fetched 2026-12-26) |
 | `whitespark.png` | Whitespark | `https://whitespark.ca/fav-192x192.png` (fetched 2026-12-26) |
 | `x.png` | X | `https://x.com/apple-touch-icon.png` (fetched 2026-12-26) |
-| `zapier.ico` | Zapier | `https://zapier.com/favicon.ico` (fetched 2026-12-26) |
 | `zernio.png` | Zernio | `https://zernio.com/apple-icon.png?v=2` (fetched 2026-12-26) |
 
 From the CC0 icon packages `simple-icons` 16.41.0 (one shape in the brand's listed color) and `@iconify-json/logos` 1.2.21 (`adobe`, `microsoft`, `slack`):

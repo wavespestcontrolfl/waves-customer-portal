@@ -29,8 +29,6 @@ describe("payeeLogo", () => {
     ["CIRCLEK #1234567", "/brands/circle-k.ico"],
     ["RACETRAC208 VENICE, FL US", "/brands/racetrac.ico"],
     ["Debit Card Purchase - SPEEDWAY 1234 BRADENTON, FL US", "/brands/speedway.ico"],
-    ["Debit Card Purchase - SQ SQUARE PAID SERVIC SQUARE COM CA", "/brands/square.ico"],
-    ["ZAPIER.COM/CHARGEZAPIER.COMCA", "/brands/zapier.ico"],
     ["Sprayer Depot", "/brands/sprayer-depot.png"],
     ["PADDLE.NET* EXAMPLE", "/brands/paddle.png"],
   ])("knows the brand in %s", (text, logo) => expect(payeeLogo(text)).toBe(logo));
@@ -38,7 +36,7 @@ describe("payeeLogo", () => {
   it.each([
     ["Zelle money sent to Chase Walmart"], ["VENMO PAYMENT target 123"], ["Chase Miller"], ["Shell Point Rd Landscaping"],
     ["On target consulting"], ["Follow ups LLC"], ["Railway Heights HOA"], ["Zoom Example"], ["Ewing Family"], ["Pat Example"],
-    ["SQ *Example Bakery"], ["Speedway Blvd Dental"], ["Spectrum Painting"], ["Pat Culver"], ["Jiffy Lube"], ["Manatee County Landscaping"], ["Ally Example"], ["Aldi Example"], [""], [null],
+    ["Speedway Blvd Dental"], ["Spectrum Painting"], ["Pat Culver"], ["Jiffy Lube"], ["Manatee County Landscaping"], ["Ally Example"], ["Aldi Example"], [""], [null],
   ])("leaves %s as text", (text) => expect(payeeLogo(text)).toBe(null));
 
   it("names only files that exist", () => {
