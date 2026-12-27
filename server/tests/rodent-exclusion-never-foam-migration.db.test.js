@@ -1,4 +1,6 @@
 // 20261227230000_rodent_exclusion_never_foam against PostgreSQL, rolled back (skips without DATABASE_URL; CI runs it).
+const SKIP = !process.env.DATABASE_URL;
+
 const knexLib = require('knex');
 const seedGuides = require('../models/migrations/20260415000017_seed_rodent_guarantee_docs');
 const migration = require('../models/migrations/20261227230000_rodent_exclusion_never_foam');
@@ -6,7 +8,7 @@ const migration = require('../models/migrations/20261227230000_rodent_exclusion_
 const KEY = 'service_agreement.rodent_exclusion_guarantee';
 const PATHS = ['protocols/rodent-guarantee-sop.md', 'protocols/rodent-service-phases.md'];
 const WITH_FOAM = 'Materials included for re-seal work (copper mesh, expanding foam, caulk, minor hardware cloth patches).\n\nOffice line.';
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const describeDb = SKIP ? describe.skip : describe;
 
 describeDb('rodent exclusion never uses foam (migration)', () => {
   let db; let trx; let warn;
