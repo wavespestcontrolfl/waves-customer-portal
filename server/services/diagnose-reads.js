@@ -38,13 +38,15 @@ async function saveRead({ technicianId, visitId, line, photos, result }) {
   }
 }
 
-/** What the person did with their own read: the row they tapped ('not-sure' too) and after how long, and the product they chose. */
-async function noteRead({ id, technicianId, tapped, seconds, usedProductId }) {
+/** What the person did with their own read: the row they opened ('not-sure' too) and after how long, the product they chose, and
+ *  `ownerSlug`, the name the owner saved for it, which opening another row never changes. */
+async function noteRead({ id, technicianId, tapped, seconds, usedProductId, ownerSlug }) {
   const time = Number(seconds);
   const change = {
     ...(tapped && { tapped: String(tapped).slice(0, 80) }),
     ...(tapped && time >= 0 && { seconds_to_tap: Math.min(Math.round(time * 10) / 10, 9999) }),
     ...(usedProductId && { used_product_id: usedProductId }),
+    ...(ownerSlug && { owner_slug: String(ownerSlug).slice(0, 80) }),
   };
   if (!Object.keys(change).length) return false;
   return (await reads().where({ id, technician_id: technicianId }).update(change)) === 1;

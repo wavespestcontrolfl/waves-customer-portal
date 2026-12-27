@@ -1,15 +1,24 @@
-import { useCallback, useEffect, useRef } from 'react';
-import { keepVisitPick, visitPicks } from '../../lib/visit-rates';
+import { useEffect, useRef } from 'react';
+import { forgetVisitPick, settleVisitPicks, visitPicks } from '../../lib/visit-rates';
 
-/** Starts the finish screen with what Diagnose's Use picked for this visit, through the screen's own `add`. Returns the screen's
- *  own `remove`, which then forgets the pick too. */
-export default function useVisitPicks(visitId, products, add, remove) {
-  const done = useRef(false);
+const rowOf = (rows, id) => rows.find((row) => String(row.productId).toLowerCase() === id);
+const isOn = (row) => Boolean(row) && row.active !== false;
+
+/** Starts the finish screen with what Diagnose's Use picked for this visit: `add` puts a product on, or switches on one that is there and
+ *  off. One it added before and that was taken back in Diagnose comes off again. A pick the technician then takes off is forgotten. */
+export default function useVisitPicks(visitId, products, rows, add, remove) {
+  const seen = useRef(null);
   useEffect(() => {
-    if (done.current || !visitId || !products?.length) return;
-    done.current = true;
-    const picked = new Set(visitPicks(visitId));
-    products.filter(({ id }) => picked.has(String(id).toLowerCase())).forEach((product) => add(product));
-  }, [visitId, products, add]);
-  return useCallback((productId) => { keepVisitPick(visitId, productId, false); remove(productId); }, [visitId, remove]);
+    if (!visitId || !products?.length) return;
+    if (!seen.current) {
+      seen.current = new Set();
+      const { picked, takenBack } = settleVisitPicks(visitId, rows.map((row) => row.productId));
+      takenBack.map((id) => rowOf(rows, id)).filter((row) => row?.added).forEach((row) => remove(row.productId));
+      products.filter(({ id }) => picked.includes(String(id).toLowerCase()) && !isOn(rowOf(rows, String(id).toLowerCase()))).forEach((product) => add(product));
+    }
+    for (const id of visitPicks(visitId)) {
+      if (isOn(rowOf(rows, id))) seen.current.add(id);
+      else if (seen.current.has(id)) forgetVisitPick(visitId, id);
+    }
+  }, [visitId, products, rows, add, remove]);
 }

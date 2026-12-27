@@ -48,6 +48,9 @@ describeDb('saved Diagnose reads (PostgreSQL)', () => {
     expect(await noteRead({ id, technicianId: other, tapped: 'ghost-ant', seconds: 4 })).toBe(false);
     expect(await noteRead({ id, technicianId: mine, tapped: 'ghost-ant', seconds: 4.26 })).toBe(true);
     expect(await row(id)).toMatchObject({ tapped: 'ghost-ant', seconds_to_tap: '4.3' });
+    await noteRead({ id, technicianId: mine, ownerSlug: 'not-sure' });
+    await noteRead({ id, technicianId: mine, tapped: 'pharaoh-ant' });
+    expect(await row(id)).toMatchObject({ tapped: 'pharaoh-ant', owner_slug: 'not-sure' });
   });
 
   test('a photo that would not store saves nothing and takes back what did', async () => {

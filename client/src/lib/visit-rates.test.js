@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
-import { atVisitRate, keepVisitRates, visitGallonRate, visitRate, visitRateIn } from "./visit-rates";
+import { atVisitRate, keepVisitPick, keepVisitRates, visitGallonRate, visitPicks, visitRate, visitRateIn } from "./visit-rates";
 import { VISIT_RATES_KEY } from "./visit-rates-key";
 import { atMixedRate, gallonsPatch, perGallonOf } from "./spray-gallons";
 import { applyPropertySizedPestRows, pestFeetInUse, pestGallonsPatches } from "./fast-complete-dosage";
@@ -20,6 +20,11 @@ it("keeps a pick for its own visit, and a rate only shown never stands over it",
 it("drops a visit's rates after two days, and reads nothing from a broken store", () => {
   localStorage.setItem(VISIT_RATES_KEY, JSON.stringify({ v1: { at: Date.now() - 49 * 3600000, rates: { g: high } } }));
   expect(visitRate("v1", "g")).toBeNull();
+  keepVisitPick("v1", "p");
+  expect(visitRate("v1", "g")).toBeNull(); // a new pick never brings an old rate back
+  localStorage.setItem(VISIT_RATES_KEY, JSON.stringify({ v1: { at: Date.now() - 49 * 3600000, rates: { g: high }, picks: ["old"] } }));
+  keepVisitRates("v1", { h: high }, true);
+  expect([visitRate("v1", "g"), visitPicks("v1")]).toEqual([null, []]);
   localStorage.setItem(VISIT_RATES_KEY, "{");
   expect(visitRate("v1", "g")).toBeNull();
 });

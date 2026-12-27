@@ -120,7 +120,7 @@ import { customerMessagesFromContext } from './CustomerMessages';
 import ProductsHead from './ProductsHead';
 import ProductList from './ProductList';
 import PestProductLines from './PestProductLines';
-import { blankRows, inOneUnit, insideSprayRows, pestTankOf } from '../../lib/pest-sheet-rows';
+import { blankRows, inOneUnit, insideSprayRows, pestTankOf, tapPatches } from '../../lib/pest-sheet-rows';
 import AreaAddOnAmounts from './AreaAddOnAmounts';
 import { addOnRowsHold, seedAddOnRows } from '../../lib/area-addon-report-rows';
 import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
@@ -991,7 +991,12 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     return withOutsideSpray(ctx.houseMix || onPestLines(ctx) ? inOneUnit(own) : own, ctx, rowMethod(own, visitMethod));
   }, [ctx, serviceType, commonById, lane]);
   const addProduct = useCallback((product, visitMethod) => {
-    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [...prev, addedRow(product, visitMethod)]));
+    setRows((prev) => {
+      const here = prev.find((row) => row.productId === product.id);
+      if (!here) return [...prev, addedRow(product, visitMethod)];
+      const patches = here.active ? {} : tapPatches(prev, here); // on the sheet and off: on again, as a tap would
+      return prev.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row));
+    });
     setEditingId(product.id);
   }, [addedRow]);
   const addProtocolPickerProduct = useCallback((pickerItem, visitMethod) => {
@@ -1017,12 +1022,12 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
   const scaleRows = useCallback((patches) => {
     setRows((prev) => prev.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row)));
   }, []);
-  const takeOff = useCallback((productId) => {
+  const removeRow = useCallback((productId) => {
     removedIdsRef.current.add(String(productId));
     setRows((prev) => prev.filter((row) => row.productId !== productId));
     setEditingId(null);
   }, []);
-  const removeRow = useVisitPicks(ctx.visit?.id, ctx.products, addProduct, takeOff);
+  useVisitPicks(ctx.visit?.id, ctx.products, rows, addProduct, removeRow);
   // A rate typed for one spray method doesn't carry to another; keep auto-sized tank concentration (0.4 fl oz/gal Taurus).
   const followVisitMethod = useCallback((visitMethod) => {
     setRows((prev) => prev.map((row) => {

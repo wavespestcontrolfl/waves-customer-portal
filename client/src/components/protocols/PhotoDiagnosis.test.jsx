@@ -143,6 +143,7 @@ it("on the owner's login it reads Save, and sends no message", async () => {
   await tap("Not sure");
   await tap("Save");
   expect(screen.getByRole("status")).toHaveTextContent("Saved");
+  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ ownerSlug: "not-sure" });
   expect(sent("/tech/office-chat")).toEqual([]);
 });
 

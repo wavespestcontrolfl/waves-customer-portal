@@ -4,7 +4,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ROACH_CATALOG, ROACH_VISITS } from '../../dev-preview/roach-visits';
-import { keepVisitRates } from '../../lib/visit-rates';
+import { keepVisitPick, keepVisitRates, visitPicks } from '../../lib/visit-rates';
 import { amountIn, isOnVisit, productLine, tapGallons, tapProduct } from './productLinesTestKit';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
@@ -31,11 +31,12 @@ const LANE_FACTS = {
 
 // Each visit has its own id: the feet around a home are kept by visit.
 let visits = 0;
-async function openVisit(key, { feet = 215, pestBand = null, homeSqft = null, lawnSqft = null, cardRates = null, mixed = null } = {}) {
+async function openVisit(key, { feet = 215, pestBand = null, homeSqft = null, lawnSqft = null, cardRates = null, mixed = null, picked = null } = {}) {
   const { serviceType, serviceKey, typedType, defaults, schema, laneKey = null } = ROACH_VISITS[key];
   visits += 1;
   const id = `svc-roach-${visits}`;
   if (mixed) keepVisitRates(id, mixed, true);
+  if (picked) keepVisitPick(id, ROACH_CATALOG.find((product) => product.name === picked).id);
   const visit = { id, customerName: 'Pat Jones', customerId: 'cust-1', propertyId: 'prop-1', serviceType, serviceKey, scheduledDate: '2026-12-28', address: { line1: '123 Main St' }, status: 'confirmed' };
   const bodies = [];
   const answers = [
@@ -58,7 +59,7 @@ async function openVisit(key, { feet = 215, pestBand = null, homeSqft = null, la
   const service = { id, customerName: 'Pat Jones', serviceType, address: '123 Main St', timeLabel: '9:00 AM', reportFlow: true, laneFlow: Boolean(laneKey), laneKey, typedFlow: !laneKey, typedType, typedSchema: schema, traceEligible: false };
   render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
   await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 10000 });
-  return { bodies };
+  return { bodies, id };
 }
 
 const tapIn = (name, label) => fireEvent.click(within(productLine(name)).getByRole('button', { name: label }));
@@ -106,6 +107,15 @@ describe('a German roach cleanout', () => {
     const sent = await sentProducts(sheet);
     expect(sent.antapex).toMatchObject({ totalAmount: 60, amountUnit: 'g', rate: 30 });
     expect(sent.gentrol).toMatchObject({ totalAmount: 10.4, amountUnit: 'fl_oz', rate: 5.2 });
+  });
+
+  test('an optional product picked with Use in Diagnose starts on; tapped off, it is forgotten', async () => {
+    const { id } = await openVisit('german', { picked: GEL });
+    expect(isOnVisit(GEL)).toBe(true);
+    expect(visitPicks(id)).toHaveLength(1);
+    tapProduct(GEL);
+    expect(isOnVisit(GEL)).toBe(false);
+    expect(visitPicks(id)).toEqual([]);
   });
 
   test('a typed amount stays when the level changes', async () => {

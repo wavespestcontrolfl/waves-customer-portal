@@ -52,7 +52,6 @@ import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { CustomerContact } from './FastCompleteLawnSheet';
 import useVisitPicks from './useVisitPicks';
-import { keepVisitPick } from '../../lib/visit-rates';
 import { ProductWarning, useProductWarnings, useWarned } from '../ProductWarnings';
 import VisitPhotoReview from './VisitPhotoReview';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
@@ -391,12 +390,11 @@ function useProductRows(ctx) {
   const [rows, setRows] = useState(ctx.rows);
   const lastAmounts = useMemo(() => lastAmountsOf(ctx.lastVisit), [ctx.lastVisit]);
   const updateRow = useCallback((productId, patch) => {
-    if (patch.active === false) keepVisitPick(ctx.visit?.id, productId, false);
     setRows((prev) => prev.map((row) => (row.productId === productId
       // An amount the tech changed is no longer last time's.
       ? { ...row, ...patch, ...('totalAmount' in patch || 'amountUnit' in patch ? { fromLast: false } : {}) }
       : row)));
-  }, [ctx.visit?.id]);
+  }, []);
   const addProduct = useCallback((product) => {
     const flags = flagsOf(product);
     const monthHoldReason = ctx.monthProductHolds.find((item) => item.name === product.name)?.reason || '';
@@ -415,8 +413,8 @@ function useProductRows(ctx) {
       },
     ]));
   }, [lastAmounts, ctx.bedSqft, ctx.bedSqftEstimated, ctx.monthProductHolds]);
-  const takeOff = useCallback((productId) => setRows((prev) => prev.filter((row) => row.productId !== productId)), []);
-  const removeRow = useVisitPicks(ctx.visit?.id, ctx.products, addProduct, takeOff);
+  const removeRow = useCallback((productId) => setRows((prev) => prev.filter((row) => row.productId !== productId)), []);
+  useVisitPicks(ctx.visit?.id, ctx.products, rows, addProduct, removeRow);
   // A fresh stock read changes each row's stock on hand, nothing the tech set.
   const applyStock = useCallback((fresh) => {
     setRows((prev) => prev.map((row) => {

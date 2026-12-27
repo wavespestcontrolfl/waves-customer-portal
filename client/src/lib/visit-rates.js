@@ -19,6 +19,13 @@ function writeAll(all) {
   try { localStorage.setItem(VISIT_RATES_KEY, JSON.stringify(memory)); unsaved = false; } catch { unsaved = true; }
 }
 
+// What is kept for one visit; nothing once it is two days old, so a later change never brings an old rate or pick back.
+function keptFor(visitId) {
+  const kept = visitId ? readAll()[visitId] : null;
+  return kept && Date.now() - kept.at < KEEP_MS ? kept : {};
+}
+const writeVisit = (visitId, change) => writeAll({ ...readAll(), [visitId]: { ...keptFor(visitId), ...change, at: Date.now() } });
+
 const watchers = new Set();
 /** Calls `onChange` after any rate is kept, until the returned function is called: one product can be on two open sheets. */
 export function watchVisitRates(onChange) {
@@ -37,33 +44,42 @@ const isRate = (rate) => Number(rate?.amount) > 0 && Boolean(rate.unit);
 export function keepVisitRates(visitId, rates, moved) {
   const found = Object.entries(rates || {}).filter(([, rate]) => isRate(rate));
   if (!visitId || !found.length) return;
-  const all = readAll();
-  const had = all[visitId]?.rates || {};
+  const had = keptFor(visitId).rates || {};
   const fresh = found.filter(([id]) => moved || !had[idKey(id)]);
   if (!fresh.length) return;
-  writeAll({ ...all, [visitId]: { ...all[visitId], at: Date.now(), rates: { ...had, ...Object.fromEntries(fresh.map(([id, rate]) => [idKey(id), { ...rate, unit: unitKey(rate.unit) }])) } } });
+  writeVisit(visitId, { rates: { ...had, ...Object.fromEntries(fresh.map(([id, rate]) => [idKey(id), { ...rate, unit: unitKey(rate.unit) }])) } });
   watchers.forEach((tell) => tell());
 }
 
 /** The rate kept for one product of the visit, or null. */
 export function visitRate(visitId, productId) {
-  const kept = visitId && productId ? readAll()[visitId] : null;
-  const rate = kept && Date.now() - kept.at < KEEP_MS ? kept.rates?.[idKey(productId)] : null;
+  const rate = productId ? keptFor(visitId).rates?.[idKey(productId)] : null;
   return isRate(rate) ? rate : null;
 }
 
 /** Diagnose's Use: the product starts on the visit's finish screen. `on` false takes it back. */
 export function keepVisitPick(visitId, productId, on = true) {
   if (!visitId || !productId) return;
-  const all = readAll();
-  const others = (all[visitId]?.picks || []).filter((id) => id !== idKey(productId));
-  writeAll({ ...all, [visitId]: { ...all[visitId], at: Date.now(), picks: on ? [...others, idKey(productId)] : others } });
+  const others = visitPicks(visitId).filter((id) => id !== idKey(productId));
+  writeVisit(visitId, { picks: on ? [...others, idKey(productId)] : others });
 }
 
 /** The ids of the products picked with Use for the visit. */
-export function visitPicks(visitId) {
-  const kept = visitId ? readAll()[visitId] : null;
-  return kept && Date.now() - kept.at < KEEP_MS ? kept.picks || [] : [];
+export const visitPicks = (visitId) => keptFor(visitId).picks || [];
+
+/** A finish screen opening with `here`, the ids it holds: what is picked, and what a pick put on it that was since taken back. */
+export function settleVisitPicks(visitId, here) {
+  const { picks = [], added = [] } = keptFor(visitId);
+  const had = new Set(here.map(idKey));
+  if (picks.length || added.length) writeVisit(visitId, { added: picks.filter((id) => added.includes(id) || !had.has(id)) });
+  return { picked: picks, takenBack: added.filter((id) => !picks.includes(id)) };
+}
+
+/** The technician took a picked product off the finish screen. */
+export function forgetVisitPick(visitId, productId) {
+  const without = (ids = []) => ids.filter((id) => id !== idKey(productId));
+  const { picks, added } = keptFor(visitId);
+  writeVisit(visitId, { picks: without(picks), added: without(added) });
 }
 
 const DRY = { g: 1, oz: 28.3495, lb: 453.592 };

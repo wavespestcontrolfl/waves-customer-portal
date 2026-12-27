@@ -84,7 +84,7 @@ function AskAdam({ read, photos, about, stopKey, isAdmin }) {
   };
   const ask = async () => {
     setState("busy");
-    setState(await (isAdmin ? noteRead(read, { tapped: read.tapped }) : send()) ? "done" : "failed");
+    setState(await (isAdmin ? noteRead(read, { ownerSlug: read.tapped }) : send()) ? "done" : "failed");
   };
   if (state === "done") return <div role="status" className="mt-3 font-medium">{isAdmin ? "Saved" : "Sent to Adam"}</div>;
   return <>
