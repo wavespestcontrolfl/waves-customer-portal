@@ -107,6 +107,9 @@ function sortProducts(card) {
   };
 }
 
+// The B&G and the FlowZone: no 110 gal tank on shrubs (owner 2026-12-26).
+const SHRUB_TANKS = [1, 4];
+
 export default function TreeShrubMixSheet({ card, colors, request, onSaved, children }) {
   const [gallons, setGallons] = useState(4);
   const plan = card.treeShrubPlan;
@@ -130,7 +133,7 @@ export default function TreeShrubMixSheet({ card, colors, request, onSaved, chil
         <Section title="Added services">{added.map(({ product }) => <IfSeenRow key={product.rowId || product.id} product={product} protocol={card.protocol} />)}</Section>
       )}
       {ifSeen.length > 0 && (
-        <Section title="Only if you see it" above={mixes && <TankPicker gallons={gallons} onPick={setGallons} />}>
+        <Section title="Only if you see it" above={mixes && <TankPicker tanks={SHRUB_TANKS} gallons={gallons} onPick={setGallons} />}>
           <SeenList rows={ifSeen} protocol={card.protocol} gallons={gallons} />
         </Section>
       )}

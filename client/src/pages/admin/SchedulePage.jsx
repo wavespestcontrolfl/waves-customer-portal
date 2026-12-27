@@ -7417,7 +7417,7 @@ function JobCardWeatherSection({ card, products, D }) {
 function JobCardMixSection({ card, lawn, D }) {
   if (lawn?.pending) return <p role="status">Checking the amounts…</p>;
   const ticks = lawn?.ticks || "";
-  const primaryGallons = !card.serviceLine || card.serviceLine === "lawn" || card.serviceLine === "tree_shrub" ? 110 : 4;
+  const primaryGallons = !card.serviceLine || card.serviceLine === "lawn" ? 110 : 4;
   return (
     <>
       {!card.hideTank && (

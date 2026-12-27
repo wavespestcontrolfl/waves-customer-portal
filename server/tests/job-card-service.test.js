@@ -232,7 +232,7 @@ describe('the Tank section\'s rig list and rig pick', () => {
       { equipmentSystemId: 'sys-inv', name: 'Invatech Italia Mister Duster', tankCapacityGal: 3.7 },
     ]);
     expect(jobCard._test.rigOptions(systems, { serviceLine: 'lawn' }).map((r) => r.equipmentSystemId)).toEqual(['sys-1', 'sys-fz']);
-    expect(jobCard._test.rigOptions(systems, { serviceLine: 'tree_shrub' }).map((r) => r.equipmentSystemId)).toEqual(['sys-2', 'sys-fz']);
+    expect(jobCard._test.rigOptions([...systems, { id: 'sys-fz2', name: 'FlowZone Typhoon 3.0 #2', system_type: 'backpack', tank_capacity_gal: '4.00' }], { serviceLine: 'tree_shrub' }).map((r) => r.equipmentSystemId)).toEqual(['sys-fz2']);
     expect(jobCard._test.rigOptions(systems, { serviceLine: 'pest' }).map((r) => r.equipmentSystemId)).toEqual(['sys-fz']);
     expect(jobCard._test.rigOptions(systems, { serviceLine: 'pest', assignedSystemId: 'sys-inv' }).map((r) => r.equipmentSystemId)).toEqual(['sys-fz', 'sys-inv']);
   });
@@ -1701,14 +1701,18 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
     expect(assigned.tank).toMatchObject({ calibrated: true, source: 'rig', carrierGalPer1000: 4, tankCapacityGal: 110 });
     expect(assigned.tank.rigs.map((r) => r.equipmentSystemId)).toEqual(['sys-2', 'sys-3']);
 
-    // Tree & Shrub visit: defaults to Tank #2 (4.0 gal/1k), hides Tank #1 (never doubles concentration).
-    const ts = await runCard({ service_type: 'Tree & Shrub Care' });
-    expect(ts.tank).toMatchObject({ calibrated: true, source: 'rig', carrierGalPer1000: 4, tankCapacityGal: 110 });
-    expect(ts.tank.rigs.map((r) => r.equipmentSystemId)).toEqual(['sys-2', 'sys-3']);
+    // Tree & Shrub visit (owner 2026-12-26, "no tank"): FlowZone #2, never a 110-gal tank or the weed killer's #1, still mixed at 4 gal/1k.
+    systems.push({ id: 'sys-5', name: 'FlowZone Typhoon 3.0 #3', system_type: 'backpack', tank_capacity_gal: '4.00' }, { id: 'sys-4', name: 'FlowZone Typhoon 3.0 #2', system_type: 'backpack', tank_capacity_gal: '4.00' });
+    const spare = (id, n) => ({ id: `cal-${id}`, equipment_system_id: `sys-${id}`, system_type: 'backpack', system_name: `FlowZone Typhoon 3.0 #${n}`, carrier_gal_per_1000: 2, calibration_status: 'owner_estimate', tank_capacity_gal: '4.00' });
+    const ts = await runCard({ service_type: 'Tree & Shrub Care' }, [...rigs, spare(5, 3), spare(4, 2)]);
+    expect(ts.tank).toMatchObject({ calibrated: true, source: 'rig', carrierGalPer1000: 4, tankCapacityGal: 4, systemName: 'FlowZone Typhoon 3.0 #2' });
+    expect(ts.tank.rigs.map((r) => r.equipmentSystemId)).toEqual(['sys-5', 'sys-4']);
+    systems.splice(-2);
 
-    // Tree & Shrub with Tank #2 offline must NEVER silently fall back to Tank #1 (2.0 gal/1k) or backpack.
-    const tsNoTank2 = await runCard({ service_type: 'Tree & Shrub Care' }, rigs.filter((r) => r.id !== 'cal-2'));
-    expect(tsNoTank2.tank).toMatchObject({ calibrated: false, carrierGalPer1000: null, reason: 'No carrier rate on file' });
+    // With #2 and #3 off, a tree & shrub visit never falls back to a tank or to #1.
+    const tsNoSpare = await runCard({ service_type: 'Tree & Shrub Care' });
+    expect(tsNoSpare.tank).toMatchObject({ calibrated: false, carrierGalPer1000: null, reason: 'No carrier rate on file' });
+    expect(tsNoSpare.tank.rigs).toEqual([]);
 
     // Lawn visit: defaults to Tank #1 (2.0 gal/1k), hides Tank #2, keeps FlowZone backpack.
     const lawn = await runCard({ service_type: 'Lawn Care' });
@@ -4251,6 +4255,24 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     expect(lawnCard.tank).toMatchObject({ source: 'protocol_default', carrierGalPer1000: 1.5 });
     const lawnCalc = await jobCard.mixForProduct('p1', 100, { serviceId: 'svc3', dbh: lawnDb, deps: { buildPlan: jest.fn().mockResolvedValue(mockPlan) }, now: new Date('2028-05-10T15:00:00Z') });
     expect(lawnCalc.tank).toMatchObject({ source: 'protocol_default', carrierGalPer1000: 1.5 });
+
+    // On shrubs a product rated per 1,000 sq ft is mixed at 4 gal per 1,000 sq ft, picked backpack or not: at the backpack's own 2 gal
+    // lawn estimate every gallon would carry twice as much (2 fl oz / 4 = 0.5 fl oz a gallon, 2 fl oz in 4 gal).
+    const shrubDb = dbFor({
+      scheduled_services: [{ id: 'svc8', customer_id: 'c1', technician_id: 'tech-a', scheduled_date: '2028-01-10', service_type: 'Tree & Shrub Care', service_category: 'tree_shrub', first_name: 'A', last_name: 'B' }],
+      property_preferences: [{}],
+      products_catalog: [{ id: 'fung', name: 'Sample Fungicide', category: 'fungicide', default_rate_per_1000: 2, rate_unit: 'fl_oz', label_verified_at: '2027-12-01', active: true }],
+      product_aliases: [],
+      equipment_calibrations: [{ id: 'cal-t2', equipment_system_id: 'sys-t2', system_type: 'tank', system_name: 'Tank #2', carrier_gal_per_1000: 4, calibration_status: 'owner_estimate', tank_capacity_gal: '110.00' },
+        ...[1, 2].map((n) => ({ id: `cal-fz${n}`, equipment_system_id: `sys-fz${n}`, system_type: 'backpack', system_name: `FlowZone #${n}`, carrier_gal_per_1000: 2, calibration_status: 'owner_estimate', tank_capacity_gal: '4.00' }))],
+      equipment_systems: [{ id: 'sys-fz2', name: 'FlowZone #2', system_type: 'backpack', tank_capacity_gal: '4.00' }],
+      scheduled_service_addons: [],
+    });
+    for (const pick of [{}, { equipmentSystemId: 'sys-fz2' }]) {
+      const shrubMix = await jobCard.mixForProduct('fung', 4, { serviceId: 'svc8', ...pick, dbh: shrubDb, deps: { buildPlan: jest.fn() }, now: new Date('2028-01-10T15:00:00Z') });
+      expect(shrubMix).toMatchObject({ amount: 2, gallons: 4, coversSqft: 1000 });
+      expect(shrubMix.tank).toMatchObject({ systemName: 'FlowZone #2', carrierGalPer1000: 4, tankCapacityGal: 4 });
+    }
 
     // The tank calculator also checks minimum and maximum spray-volume bounds against the picked or assigned rig.
     const ace = { id: 'ace', name: 'Acelepryn Insecticide', epa_reg_number: '100-1489', default_rate: '0.02-0.16', default_unit: 'fl_oz/gal', label_verified_at: '2027-12-01', active: true };

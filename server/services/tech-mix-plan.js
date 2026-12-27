@@ -3,8 +3,9 @@
  * calculators, and offline-cacheable SDS directory.
  *
  * Owner decisions (2026-11-28):
- * - Active chemical rigs: two 110-gal tanks (Tank #1 at 2.0 gal/1k lawn, Tank #2 at 4.0 gal/1k T&S),
+ * - Active chemical rigs: two 110-gal tanks (Tank #1 at 2.0 gal/1k lawn, Tank #2 at 4.0 gal/1k),
  *   4-gal FlowZone backpack, and 1-gal B&G sprayer.
+ * - Tree & Shrub plan visits never use a 110-gal tank (2026-12-26): FlowZone #2 or #3, or the B&G.
  * - 65-gal tank is fresh water only (eye-flush / rinse, NEVER chemical mix).
  * - Pro-Trade 2-gal handheld sprayer is retired.
  * - All mix-safety alerts are warning-only and never block finishing a visit.
@@ -21,7 +22,7 @@ const DAY_PLAN_ORDER = "COALESCE(scheduled_services.route_order, 999), COALESCE(
 
 const ACTIVE_CHEMICAL_RIGS = Object.freeze([
   { id: 'tank_110_1', name: '110-gal Tank #1 (Lawn)', capacityGal: 110, carrierGalPer1000: 2.0, minTopOffFloorGal: 10, role: 'lawn' },
-  { id: 'tank_110_2', name: '110-gal Tank #2 (Tree/Shrub & Heavy)', capacityGal: 110, carrierGalPer1000: 4.0, minTopOffFloorGal: 10, role: 'tree_shrub' },
+  { id: 'tank_110_2', name: '110-gal Tank #2 (separately quoted tree jobs)', capacityGal: 110, carrierGalPer1000: 4.0, minTopOffFloorGal: 10, role: 'tree_shrub' },
   { id: 'flowzone_4_gal', name: '4-gal FlowZone Backpack', capacityGal: 4, carrierGalPer1000: 1.0, minTopOffFloorGal: 0.5, role: 'pest_exterior' },
   { id: 'bg_1_gal', name: '1-gal B&G Sprayer', capacityGal: 1, carrierGalPer1000: 1.0, minTopOffFloorGal: 0.25, role: 'pest_interior' },
 ]);
@@ -386,7 +387,7 @@ function buildRouteWarnings({ counts, missingLawnSqftStops, northPortLawnStops }
     warnings.push(`${missingLawnSqftStops} lawn stop(s) have no recorded turf sq ft — Tank #1 load excludes unmeasured lawns.`);
   }
   if (counts.tree_shrub > 0) {
-    warnings.push(`${counts.tree_shrub} Tree & Shrub stop(s) scheduled — size Tank #2 from each property's bed/canopy notes and T&S job card.`);
+    warnings.push(`${counts.tree_shrub} Tree & Shrub stop(s) scheduled — bring FlowZone #2 or #3 (never #1), no 110-gal tank.`);
   }
   return warnings;
 }
@@ -464,7 +465,7 @@ async function loadSprayerCompatibility(conn, rigId, cleanIds) {
 /**
  * Stateless morning route mix summary for a technician's own stops on `date`.
  * Reads today's live stops and active customer_turf_profiles.lawn_sqft,
- * sizes Tank #1 strictly from measured lawn stops, keeps Tank #2 separate for T&S stops,
+ * sizes Tank #1 strictly from measured lawn stops (T&S stops use no tank),
  * and checks mix safety for any requested productIds (warning-only).
  */
 async function buildRouteMixPlan(conn, { technicianId, date = null, productIds = [], rigId = null } = {}) {
@@ -531,7 +532,7 @@ async function buildRouteMixPlan(conn, { technicianId, date = null, productIds =
     missingLawnSqftStops: summary.missingLawnSqftStops,
     estimatedRigLoads: {
       tank_110_1: { gallons: tank1Gal, fullTanks: round(tank1Gal / 110, 2), carrierGalPer1000: 2.0 },
-      tank_110_2: { gallons: null, fullTanks: null, carrierGalPer1000: 4.0, treeShrubStops: summary.counts.tree_shrub },
+      tank_110_2: { gallons: null, fullTanks: null, carrierGalPer1000: 4.0 },
       flowzone_4_gal: { gallons: pestFlowZoneGal, fills: Math.ceil(pestFlowZoneGal / 4) || 0 },
       bg_1_gal: { gallons: pestBgGal, fills: Math.ceil(pestBgGal / 1) || 0 },
     },

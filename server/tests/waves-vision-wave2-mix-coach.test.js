@@ -30,7 +30,7 @@ describe('get_mix_coach (Waves Vision Wave 2B)', () => {
       missingLawnSqftStops: 2,
       estimatedRigLoads: {
         tank_110_1: { gallons: 30, fullTanks: 0.27, carrierGalPer1000: 2.0 },
-        tank_110_2: { gallons: null, fullTanks: null, carrierGalPer1000: 4.0, treeShrubStops: 1 },
+        tank_110_2: { gallons: null, fullTanks: null, carrierGalPer1000: 4.0 },
         flowzone_4_gal: { gallons: 1.5, fills: 1 },
         bg_1_gal: { gallons: 0.25, fills: 1 },
       },
@@ -145,7 +145,7 @@ describe('get_mix_coach (Waves Vision Wave 2B)', () => {
       missingLawnSqftStops: 0,
       estimatedRigLoads: {
         tank_110_1: { gallons: 18, fullTanks: 0.16, carrierGalPer1000: 2.0 },
-        tank_110_2: { gallons: null, fullTanks: null, carrierGalPer1000: 4.0, treeShrubStops: 0 },
+        tank_110_2: { gallons: null, fullTanks: null, carrierGalPer1000: 4.0 },
         flowzone_4_gal: { gallons: 0, fills: 0 },
         bg_1_gal: { gallons: 0, fills: 0 },
       },

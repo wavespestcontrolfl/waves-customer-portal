@@ -15,7 +15,7 @@ const ACTIVE_SPRAYER_PRESETS = Object.freeze([
   { id: 'flowzone_4_gal', label: '4-gal FlowZone', gallons: 4 },
   { id: 'rig_100_gal', label: '100-gal Rig', gallons: 100 },
   { id: 'tank_110_1', label: '110-gal Tank #1 (Lawn)', gallons: 110 },
-  { id: 'tank_110_2', label: '110-gal Tank #2 (T&S)', gallons: 110 },
+  { id: 'tank_110_2', label: '110-gal Tank #2', gallons: 110 },
 ]);
 
 const ML_UNIT_RE = /\bml\b|milliliter/i;

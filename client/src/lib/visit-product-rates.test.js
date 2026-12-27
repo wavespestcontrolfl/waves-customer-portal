@@ -10,14 +10,14 @@ const amounts = (id, extra) => visitProductRates({ procedure, addons: [] }, { id
 it('gives a granular product its short dose and a sprayed one an amount for each tank it may go in', () => {
   expect(amounts('p-snap')).toEqual([['2.3–4.6 lb / 1,000 sq ft']]);
   const [trees, shrubs] = amounts('p-dipel');
-  expect(trees.map((text) => text.replace(/^.* in /, 'in '))).toEqual(['in 1 gal', 'in 4 gal', 'in 110 gal']);
+  expect(trees.map((text) => text.replace(/^.* in /, 'in '))).toEqual(['in 1 gal', 'in 4 gal']);
   expect(shrubs).toEqual(['0.2 to 0.7 oz of product per 1,000 sq ft treated']);
 });
 
 it('gives only the picked tank, in the label spoons for a small sprayer', () => {
   const dipel = (gallons) => visitProductRates({ procedure, addons: [] }, { id: 'p-dipel' }, gallons)[0].amounts;
   expect(dipel(4)).toEqual(['4 – 8 tsp in 4 gal']);
-  expect(dipel(110)).toEqual(['8.8 oz – 17.6 oz in 110 gal']);
+  expect(dipel(1)).toEqual(['1 – 2 tsp in 1 gal']);
 });
 
 describe('one product at two strengths', () => {

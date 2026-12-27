@@ -34,10 +34,9 @@ test('truck amounts switch with equipment and palm quantities remain pounds', ()
   expect(screen.getByText('≈ 1½ fl oz')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Mix size'), { target: { value: 'bg' } });
   expect(screen.getByText('≈ 1½ fl oz')).toBeTruthy();
-  fireEvent.change(screen.getByLabelText('Mix size'), { target: { value: 'rig' } });
-  expect(equipment.value).toBe('rig');
-  // Fixed label-minimum doses round up, never below the 1% minimum.
-  expect(screen.getByText('≈ 141 fl oz')).toBeTruthy();
+  // No 110 gal tank on shrubs (owner 2026-12-26).
+  expect(within(screen.getByLabelText('Mix size')).getAllByRole('option').map(option => option.value)).toEqual(['bg', 'flowzone']);
+  expect(within(equipment).getAllByRole('option').map(option => option.value)).toEqual(['bg', 'flowzone']);
   expect(screen.getByText('3.8 lb')).toBeTruthy();
   expect(screen.queryByText(/6x only|9x only|Look for scale/)).toBeNull();
 });
@@ -127,15 +126,15 @@ const mixTableOf = () => screen.getByText('Mix Amounts').parentElement.querySele
 test("the month's Mix Amounts table sizes each tank from the card's equipment, shows doses as written and each line's condition", () => {
   render(<TreeShrubFieldGuide guide={monthGuide(0)} />);
   const table = mixTableOf();
-  // The card's own tanks: the rig column is the 110 gal rig, the same as the product grid.
-  expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Product', 'B&G · 1 gal', 'FlowZone · 4 gal', 'Rig · 110 gal', 'Spray volume, placement, limit']);
+  // The card's own tanks, no 110 gal one (owner 2026-12-26).
+  expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['Product', 'B&G · 1 gal', 'FlowZone · 4 gal', 'Spray volume, placement, limit']);
   const row = (where) => within(table).getByText(where).closest('tr');
-  // TriStar aphids: one label rate (4 fl oz per 100 gal) times 1, 4 and 110 gal.
-  expect(within(row('Aphids')).getAllByRole('cell').slice(0, 3).map(cell => cell.lastChild.textContent)).toEqual(['0.04 fl oz (1.2 mL)', '0.16 fl oz (4.7 mL)', '4.4 fl oz']);
+  // TriStar aphids: one label rate (4 fl oz per 100 gal) times 1 and 4 gal.
+  expect(within(row('Aphids')).getAllByRole('cell').slice(0, 2).map(cell => cell.lastChild.textContent)).toEqual(['0.04 fl oz (1.2 mL)', '0.16 fl oz (4.7 mL)']);
   expect(within(row('Aphids')).getByText('If you find: Whitefly, mealybug, aphid or soft scale, live finds')).toBeTruthy();
   // Merit: a soil drench by trunk or shrub size, never a tank amount.
   const merit = row('Soil drench, FlowZone soil injector');
-  expect(within(merit).getAllByRole('cell').slice(0, 3).map(cell => cell.textContent)).toEqual(['—', '—', '—']);
+  expect(within(merit).getAllByRole('cell').slice(0, 2).map(cell => cell.textContent)).toEqual(['—', '—']);
   expect(within(merit).getByText(/per inch of trunk diameter, or per foot of shrub height/)).toBeTruthy();
   // Snapshot and the palm fertilizer: a rate per area or plant and the hand-spread note.
   expect(within(row('Planting beds, before weeds germinate')).getByText(/2\.3, 3\.45 or 4\.6 lb per 1,000 sq ft/)).toBeTruthy();
@@ -150,7 +149,7 @@ test('a product with no verified label rate (June copper) shows "Label rate not 
   render(<TreeShrubFieldGuide guide={monthGuide(5)} />);
   const copper = within(mixTableOf()).getByText('Disease, only with the exact product').closest('tr');
   expect(within(copper).getByText('Label rate not on file')).toBeTruthy();
-  expect(within(copper).getAllByRole('cell').slice(0, 3).map(cell => cell.textContent)).toEqual(['—', '—', '—']);
+  expect(within(copper).getAllByRole('cell').slice(0, 2).map(cell => cell.textContent)).toEqual(['—', '—']);
   expect(within(copper).queryByText(/\d+(\.\d+)? (fl oz|oz|lb)/)).toBeNull();
 });
 
@@ -172,11 +171,17 @@ test('a stop card names each place Zylam goes with its own dose', () => {
   expect(within(zylam).getByText(/0\.18 to 0\.8 fl oz per inch DBH/)).toBeTruthy();
 });
 
-test('on a stop, a single rate for the rig is never rounded under the label (TriStar aphids 4.4 fl oz)', () => {
+test('on a stop, a single rate is never rounded under the label (TriStar aphids 0.16 fl oz)', () => {
   render(<TreeShrubFieldGuide guide={monthGuide(0)} mode="tech" />);
-  fireEvent.change(screen.getByLabelText('Mix size'), { target: { value: 'rig' } });
-  expect(document.body.textContent).toContain('4.4 fl oz');
-  expect(document.body.textContent).not.toContain('4¼ fl oz');
+  expect(screen.getByRole('button', { name: /TriStar/ }).textContent).toContain('0.16 fl oz');
+});
+
+test.each(['tech', 'admin'])('the %s guide lists the tools of the visit, with the wand only if it is fitted', (mode) => {
+  render(<TreeShrubFieldGuide guide={{ ...monthGuide(0), visitTools: reference.visitTools }} mode={mode} />);
+  const useOf = (tool) => screen.getByText(tool).nextSibling.textContent;
+  expect(useOf('FlowZone 4 gal, #2 or #3')).toMatch(/Never #1/);
+  expect(useOf('Pulmic 16.4 ft wand (optional)')).toMatch(/if it is fitted to the FlowZone\. Stay clear of power lines/);
+  expect(JSON.stringify(reference.visitTools)).not.toMatch(/110|tank #/i);
 });
 
 // Every product cleared, as on a live card.

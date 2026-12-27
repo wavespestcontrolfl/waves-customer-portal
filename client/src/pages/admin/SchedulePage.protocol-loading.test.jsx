@@ -196,6 +196,18 @@ describe("ProtocolPanel independent request failures", () => {
     expect(screen.queryByRole("button", { name: "110 gal" })).not.toBeInTheDocument();
   });
 
+  it("offers 4 gal and 1 gal, never 110, on a tree and shrub stop", async () => {
+    fetch.mockImplementation((url) => reply(url.includes("/protocols/job-card/") ? {
+      enabled: true, serviceId: service.id, serviceLine: "tree_shrub", strip: { name: "Fixture account", program: "Tree & Shrub Care" },
+      products: [], addons: [], planBlocks: [], sprayCheck: { window: "not_today" }, tank: { calibrated: true, source: "rig", rigs: [] },
+    } : fixture(url)));
+    await act(async () => { render(<ProtocolPanel service={{ ...service, serviceType: "Tree & Shrub Care" }} onClose={() => {}} />); });
+    fireEvent.click(await screen.findByRole("button", { name: "Tank" }));
+    expect(screen.getByRole("button", { name: "4 gal" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "1 gal" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "110 gal" })).not.toBeInTheDocument();
+  });
+
   it("hides Tank and Spray check on non-spray assessments while keeping heat safety visible", async () => {
     fetch.mockImplementation((url) => reply(url.includes("/protocols/job-card/") ? {
       enabled: true, serviceId: service.id, serviceLine: "other",

@@ -23,7 +23,7 @@ test('Talus and Headway are not in the reference; TriStar carries the verified C
   expect(reference.products.talus).toBeUndefined();
   expect(reference.products.headway).toBeUndefined();
   expect(JSON.stringify(reference)).not.toMatch(/talus|headway/i);
-  expect(reference.products.tristar).toMatchObject({ name: 'TriStar 8.5 SL', equipment: ['bg', 'flowzone', 'rig'] });
+  expect(reference.products.tristar).toMatchObject({ name: 'TriStar 8.5 SL', equipment: ['bg', 'flowzone'] });
   // One rate row per label pest group (EPA 8033-106 ornamental table; Codex r3 #6185).
   expect(reference.products.tristar.rates).toEqual([
     ['4.0 fl oz / 100 gal', 'Aphids.'],
