@@ -443,7 +443,7 @@ ${liveIndex}`,
         db('products_catalog').whereIn('id', ids).select('id', 'active', 'tech_selectable', 'label_verified_at'),
         'knowledge product visibility',
       );
-      return new Map((rows || []).filter((r) => r.active !== false && r.tech_selectable !== false).map((r) => [String(r.id), Boolean(r.label_verified_at)]));
+      return new Map((rows || []).filter((r) => r.active === true && r.tech_selectable === true).map((r) => [String(r.id), Boolean(r.label_verified_at)]));
     } catch (err) {
       if (isAbortError(err, execution)) throw err;
       logger.warn(`[wiki-qa] product visibility check failed (fail-closed): ${err.message}`);
@@ -470,19 +470,26 @@ ${liveIndex}`,
       const { filterLiveCompanyFactDocs } = require('../knowledge-index/live-snapshots');
 
       const byDoc = new Map();
-      collectUniqueDocs(byDoc, await runRead(execution, chunkFtsRows(q, allowedSources), 'knowledge direct corpora'));
-      if (byDoc.size < MAX_DIRECT_DOCS) {
+      const techProducts = new Map();
+      // Adds what a search found, less the products hidden from technicians. True: it found one of those.
+      const collect = async (terms, label) => {
+        const found = new Map();
+        collectUniqueDocs(found, await runRead(execution, chunkFtsRows(terms, allowedSources), label));
+        if (scope.technicianOnly) (await this.loadTechProducts([...found.values()], execution)).forEach((verified, id) => techProducts.set(id, verified));
+        const isHidden = (doc) => scope.technicianOnly && doc.source === 'product_catalog' && !techProducts.has(String(doc.sourceId));
+        found.forEach((doc, key) => { if (!isHidden(doc) && !byDoc.has(key)) byDoc.set(key, doc); });
+        return [...found.values()].some(isHidden);
+      };
+      const askedForHidden = await collect(q, 'knowledge direct corpora');
+      // The words named a hidden product: a looser search would answer with another one and its rate.
+      if (byDoc.size < MAX_DIRECT_DOCS && !askedForHidden) {
         const orQuery = directOrQuery(q);
-        if (orQuery) {
-          collectUniqueDocs(byDoc, await runRead(execution, chunkFtsRows(orQuery, allowedSources), 'knowledge direct corpora OR'));
-        }
+        if (orQuery) await collect(orQuery, 'knowledge direct corpora OR');
       }
       if (!byDoc.size) return [];
 
       const live = await filterLiveCompanyFactDocs([...byDoc.values()], { dbi: db });
-      const techProducts = scope.technicianOnly ? await this.loadTechProducts(live, execution) : null;
-      const named = techProducts ? live.filter((doc) => doc.source !== 'product_catalog' || techProducts.has(String(doc.sourceId))) : live;
-      const hydrated = await this.hydrateDirectDocs(named.slice(0, MAX_DIRECT_DOCS), execution);
+      const hydrated = await this.hydrateDirectDocs(live.slice(0, MAX_DIRECT_DOCS), execution);
 
       return hydrated.map((doc) => {
         if (!scope.technicianOnly) {

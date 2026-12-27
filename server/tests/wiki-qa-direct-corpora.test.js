@@ -159,9 +159,9 @@ describe('WikiQA mirror exclusion and direct-corpora retrieval', () => {
 
   test('technician query keeps verified non-mL rate, strips mL rate & vendor prices, and withholds unverified ounce rate', async () => {
     mockProductsCatalog = [
-      { id: 42, label_verified_at: '2026-10-01T00:00:00Z' },
-      { id: 43, label_verified_at: null },
-      { id: 44, label_verified_at: '2026-10-01T00:00:00Z' },
+      { id: 42, active: true, tech_selectable: true, label_verified_at: '2026-10-01T00:00:00Z' },
+      { id: 43, active: true, tech_selectable: true, label_verified_at: null },
+      { id: 44, active: true, tech_selectable: true, label_verified_at: '2026-10-01T00:00:00Z' },
     ];
     mockEmbeddingChunks = [
       {
@@ -221,11 +221,25 @@ describe('WikiQA mirror exclusion and direct-corpora retrieval', () => {
     expect(found).toBeNull();
   });
 
-  test.each([[{ tech_selectable: false }], [{ active: false }]])('a product hidden from technicians or retired never reaches their answer, and still reaches the office: %o', async (state) => {
-    mockProductsCatalog = [{ id: 9, label_verified_at: '2026-10-01T00:00:00Z', ...state }];
+  test.each([[{ tech_selectable: false }], [{ tech_selectable: null }], [{ active: false }], [{ active: null }]])('a product hidden from technicians or retired never reaches their answer, and still reaches the office: %o', async (state) => {
+    mockProductsCatalog = [{ id: 9, active: true, tech_selectable: true, label_verified_at: '2026-10-01T00:00:00Z', ...state }];
     mockEmbeddingChunks = [{ source: 'product_catalog', source_id: '9', chunk_index: 0, title: 'Hidden Bait', content: 'Signal Word: Caution' }];
     expect(await WikiQA.lookup('Hidden Bait', { source: 'tech_field', audience: 'technician' })).toBeNull();
     expect(await WikiQA.lookup('Hidden Bait', { source: 'admin_manual', audience: 'admin' })).toContain('Signal Word: Caution');
+  });
+
+  test('asking for a hidden product never answers with another one and its rate', async () => {
+    mockProductsCatalog = [
+      { id: 9, active: true, tech_selectable: false, label_verified_at: null },
+      { id: 10, active: true, tech_selectable: true, label_verified_at: '2026-10-01T00:00:00Z' },
+    ];
+    mockEmbeddingChunks = [
+      { source: 'product_catalog', source_id: '9', chunk_index: 0, title: 'PT Alpine Fly Bait', content: 'Signal Word: Caution' },
+      { source: 'product_catalog', source_id: '10', chunk_index: 0, title: 'Advion Fire Ant Bait', content: 'Default Rate: 1.5 lb' },
+    ];
+    const tech = { source: 'tech_field', audience: 'technician' };
+    expect(await WikiQA.lookup('PT Alpine Fly Bait', tech)).toBeNull();
+    expect(await WikiQA.lookup('Advion Fire Ant Bait', tech)).toContain('1.5 lb');
   });
 
   test('customer-facing query reads only customer-safe direct corpora (company_facts, service, prep_guide)', async () => {
