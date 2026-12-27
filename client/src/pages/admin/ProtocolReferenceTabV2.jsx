@@ -6,6 +6,7 @@ import { Button, Badge, Card, Input, ScanStrip, Select } from "../../components/
 import { cn } from "../../components/ui/cn";
 import ProtocolTankSheet, { directionLines, itemMixWarnings, mixOrderWarnings, sheetTanks } from "./ProtocolTankSheet";
 import ProtocolMixTable from "../../components/admin/ProtocolMixTable";
+import { moaText } from "../../lib/moa-text";
 import { formatGenericTag, genericForProduct } from "../../lib/approved-product-generics";
 import TreeShrubFieldGuide from "../../components/admin/TreeShrubFieldGuide";
 import { EPA_REG_PATTERN, productLabelLink } from "../../lib/product-label";
@@ -541,7 +542,7 @@ function groupText(groups = {}) {
     groups.frac ? `FRAC ${groups.frac}` : null,
     groups.irac ? `IRAC ${groups.irac}` : null,
     groups.hrac ? `HRAC ${groups.hrac}` : null,
-    groups.moa ? `MOA ${groups.moa}` : null,
+    groups.moa ? `MOA ${moaText(groups.moa)}` : null,
   ]
     .filter(Boolean)
     .join(" · ");

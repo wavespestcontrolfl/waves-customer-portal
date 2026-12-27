@@ -20,7 +20,7 @@ const rows=[
  ['Customers','Add Customer','comfortable','workspace'],
  ['Pipeline','New lead','comfortable','workspace','Create estimate'],
  ['Contracts','New template','comfortable','workspace'],
- ['Inventory','Add Product','comfortable','workspace'],
+ ['Inventory','Product','comfortable','workspace'],
  ['Equipment','Add Equipment','comfortable','workspace'],
  ['Invoices','Invoice','comfortable','workspace'],
  ['Newsletter','New Campaign','comfortable','workspace'],

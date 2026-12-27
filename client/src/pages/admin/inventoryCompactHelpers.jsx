@@ -120,8 +120,8 @@ export function DetailSection({ title, children }) {
 }
 
 const formatStatCount = (value) => (value == null ? "—" : String(value));
-// Units are stored the way the server spells them (fl_oz). People read "fl oz".
-export const unitText = (unit) => String(unit || "").replace(/_/g, " ");
+// Units are stored the way the server spells them (fl_oz, or fl-oz in a unit price). People read "fl oz".
+export const unitText = (unit) => String(unit || "").replace(/[_-]/g, " ");
 // The unit a package size is written in: "2.5 gal" is gal, "400 mL (13.52 fl oz)" is ml, "100 count" is each.
 function sizeUnit(size) {
   const text = String(size || "").toLowerCase();
@@ -138,9 +138,6 @@ export const formatStockText = (p) => {
   if (ounces != null) return `${ounces} oz`;
   return `${amount} ${unitText(p.inventoryUnit || (amount === 0 && sizeUnit(p.containerSize)))}`.trim();
 };
-
-// "Group 28 + 4A" reads "28 + 4A". Only the text changes: the rotation checks read the saved value.
-export const moaText = (moa) => String(moa || "").replace(/\bgroup\s+(?=\d)/gi, "");
 
 export function ProductNameButton({ product, expanded }) {
   const label = product.displayName || product.name;
@@ -207,7 +204,7 @@ export function InventorySectionHeader({ visibleTabs, vendorTabs, tab, leafLabel
     <AdminCommandHeader swipe
       title="Inventory"
       icon={Package}
-      action={tab === "products" && isAdminRole ? { label: "Add Product", icon: Plus, onClick: onAddProduct } : null}
+      action={tab === "products" && isAdminRole ? { label: "Product", icon: Plus, onClick: onAddProduct } : null}
       sections={sections.map((key) => ({ key, label: leafLabel(key) }))}
       activeKey={inVendors ? "vendors" : tab}
       onSectionChange={onSelectTab}

@@ -481,7 +481,7 @@ async function main() {
       assert.equal(await labelReview.getByRole("checkbox").isChecked(), false);
 
       if (!hasTouch) {
-        await page.getByRole("button", { name: "Add Product" }).click();
+        await page.getByRole("button", { name: "Product", exact: true }).click();
         await page.getByLabel("Product name").fill("Synthetic new product");
         await page
           .getByLabel("Category", { exact: true })

@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import InventoryPage from './InventoryPage';
-import { formatStockText, moaText } from './inventoryCompactHelpers';
+import { formatStockText } from './inventoryCompactHelpers';
+import { moaText } from '../../lib/moa-text';
 import { IntelligenceBarPageDataProvider } from '../../hooks/useIntelligenceBarPageData';
 
 vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: () => {} }));
@@ -138,7 +139,7 @@ describe('Inventory compact layout and products controls', () => {
   });
 
   it.each([
-    ['admin', ['Product', 'Active Ingredient', 'MOA', 'Stock', 'Best Price', 'Unit Cost', 'Vendor', 'Status', '']],
+    ['admin', ['Product', 'Active Ingredient', 'MOA', 'Stock', 'Price', 'Unit Cost', 'Vendor', '']],
     ['technician', ['Product', 'Active Ingredient', 'MOA', 'Stock']],
   ])('names a row by its product alone, and opens it across every column with its category and size (%s)', async (role, heads) => {
     mount('tab=products', role);
@@ -151,6 +152,25 @@ describe('Inventory compact layout and products controls', () => {
     expect(details.firstElementChild.colSpan).toBe(heads.length);
     expect(details).toHaveTextContent('Category: Rodent');
     expect(details).toHaveTextContent('Size: 4 lb');
+  });
+
+  it('says a price is needed instead of $0.00, writes unit costs in plain words, and leaves unknown facts blank', async () => {
+    const own = { ...PRODUCTS[1], activeIngredient: '', bestVendor: null };
+    PRODUCTS.push(
+      { ...own, id: 'p-none', name: 'No price', bestPrice: null, costPerUnit: null, costUnit: null },
+      { ...own, id: 'p-list', name: 'Priced list', unitPrices: [{ unit: 'fl-oz', pricePerUnit: 6.44 }, { unit: 'ml', pricePerUnit: 0.0042 }] },
+      { ...own, id: 'p-cost', name: 'Priced cost', costPerUnit: 1.03, costUnit: 'fl_oz' },
+    );
+    try {
+      mount('tab=products', 'admin');
+      await screen.findByText('No price');
+      const cells = (name) => [...screen.getByRole('button', { name }).closest('tr').cells].slice(1, -1).map((cell) => cell.textContent);
+      expect(cells('No price')).toEqual(['', '', '0 lbLow stock', 'Needs price', '', '']);
+      expect(cells('Priced list')).toEqual(['', '', '0 lbLow stock', '$18.00', '$6.44/fl oz · $0.0042/ml', '']);
+      expect(cells('Priced cost')[4]).toBe('$1.03/fl oz');
+    } finally {
+      PRODUCTS.splice(-3);
+    }
   });
 
   it('keeps both queue shortcuts beside Low Stock at zero', async () => {
@@ -278,7 +298,9 @@ describe('Inventory compact layout and products controls', () => {
     expect(screen.queryByText('Manual Adjustment')).not.toBeInTheDocument();
 
     // Delete confirmation works through the single row DOM.
-    fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     expect(screen.getByRole('dialog', { name: 'Delete Synthetic barrier concentrate?' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Delete product' }));
     await waitFor(() =>
@@ -286,7 +308,7 @@ describe('Inventory compact layout and products controls', () => {
     );
   });
 
-  it('uses the shared page header, shows Add Product on Products only, and respects technician role', async () => {
+  it('uses the shared page header, shows + Product on Products only, and respects technician role', async () => {
     const origWidth = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
     try {
@@ -297,20 +319,20 @@ describe('Inventory compact layout and products controls', () => {
       const productsBtn = screen.getByRole('button', { name: 'Products' });
       const vendorsBtn = within(nav).getByRole('button', { name: /^Vendors/ });
       expect(productsBtn).toHaveAttribute('aria-current', 'page');
-      const addProductBtn = screen.getByRole('button', { name: 'Add Product' });
+      const addProductBtn = screen.getByRole('button', { name: 'Product' });
       expect(addProductBtn).toBeInTheDocument();
       expect(addProductBtn.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
       // Selecting Vendors moves aria-current and hides Add Product on non-Products tabs.
       fireEvent.click(vendorsBtn);
       await waitFor(() => expect(vendorsBtn).toHaveAttribute('aria-current', 'page'));
-      expect(screen.queryByRole('button', { name: 'Add Product' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Product' })).not.toBeInTheDocument();
 
       // Technician sees only permitted sections, no Add Product, and no owner-only counts.
       cleanup();
       mount('tab=products', 'technician');
       await screen.findByText('Synthetic barrier concentrate');
-      expect(screen.queryByRole('button', { name: 'Add Product' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Product' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /^Vendors/ })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /4 Vendors/ })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Forecast' })).toBeInTheDocument();

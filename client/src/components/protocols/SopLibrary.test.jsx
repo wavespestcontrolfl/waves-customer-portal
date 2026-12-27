@@ -291,7 +291,7 @@ it("says how to use a product safely before its rates, also without signal", asy
   expect(await product.findByRole("region", { name: "Safety" })).toBeVisible();
   expect(lines(product, "Safety")).toEqual(["Keep off when hot.", "Restricted Use Pesticide (RUP) — check license and label before applying.", "Office only — hidden from residential technician pickers.",
     "Signal word: Caution", "Keep pets off until dry.", "Re-entry: 12 hours", "Rain-free: 1 hour", "Wind: at most 15 mph", "Toxic to bees."]);
-  expect(lines(product, "Active ingredient")).toEqual(["Bifenthrin", "MOA Group 3A"]);
+  expect(lines(product, "Active ingredient")).toEqual(["Bifenthrin", "MOA 3A"]);
   expect(product.getAllByRole("region").map((region) => region.getAttribute("aria-label"))).toEqual(["Safety", "Active ingredient", "Rates", "Label pages"]);
   fireEvent.click(product.getByRole("button", { name: "Close" }));
   answers.facts = () => { throw new TypeError("Failed to fetch"); };

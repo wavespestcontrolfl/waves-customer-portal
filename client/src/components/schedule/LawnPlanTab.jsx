@@ -4,6 +4,7 @@
 // withhold rules (blocked plan, no rig carrier rate, unverified label, spray-check hold). A protocol line
 // shows its server `description` (the Job tab's line-text rule: no rate, no price), never `raw`.
 import { AlertTriangle, Camera, ClipboardList, Leaf, RefreshCw } from 'lucide-react';
+import { moaText } from '../../lib/moa-text';
 import { Button, Badge, cn } from '../ui';
 import { isPlanProblem, useProductWarnings } from '../ProductWarnings';
 
@@ -75,7 +76,7 @@ function ProtocolLine({ item }) {
           {product.groups?.frac && <span>FRAC {product.groups.frac}</span>}
           {product.groups?.irac && <span>IRAC {product.groups.irac}</span>}
           {product.groups?.hrac && <span>HRAC {product.groups.hrac}</span>}
-          {product.groups?.moa && <span>MOA {product.groups.moa}</span>}
+          {product.groups?.moa && <span>MOA {moaText(product.groups.moa)}</span>}
         </div>
       )}
     </div>
