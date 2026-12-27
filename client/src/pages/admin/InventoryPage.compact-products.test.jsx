@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import InventoryPage from './InventoryPage';
 import { formatStockText } from './inventoryCompactHelpers';
+import { moaText } from '../../lib/moa-text';
 import { IntelligenceBarPageDataProvider } from '../../hooks/useIntelligenceBarPageData';
 
 vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: () => {} }));
@@ -117,6 +118,16 @@ describe('Inventory compact layout and products controls', () => {
     expect(formatStockText({ inventoryOnHand: 5, inventoryUnit: null, containerSize: '1 gal' })).toBe('5');
   });
 
+  it.each([
+    ['Group 28 + 4A', '28 + 4A'],
+    ['Group 3 + Group 29', '3 + 29'],
+    ['IRAC 15', 'IRAC 15'],
+    ['3A', '3A'],
+    [null, ''],
+  ])('reads the MOA %s as %s', (saved, text) => {
+    expect(moaText(saved)).toBe(text);
+  });
+
   it.each(['admin', 'technician'])('lists only what is in stock from the In Stock tab between All and Low Stock (%s)', async (role) => {
     mount('tab=products', role);
     const inStock = await screen.findByRole('button', { name: 'In Stock 5' });
@@ -128,16 +139,38 @@ describe('Inventory compact layout and products controls', () => {
   });
 
   it.each([
-    ['admin', ['Product', 'Active Ingredient', 'MOA', 'Stock', 'Best Price', 'Unit Cost', 'Vendor', 'Status', '']],
+    ['admin', ['Product', 'Active Ingredient', 'MOA', 'Stock', 'Price', 'Unit Cost', 'Vendor', '']],
     ['technician', ['Product', 'Active Ingredient', 'MOA', 'Stock']],
-  ])('shows category and size once, under the name, and opens a row across every column (%s)', async (role, heads) => {
+  ])('names a row by its product alone, and opens it across every column with its category and size (%s)', async (role, heads) => {
     mount('tab=products', role);
     const name = await screen.findByRole('button', { name: 'Zero stock bait' });
-    expect(name).toHaveTextContent('Zero stock baitRodent \u00b7 4 lb');
-    expect(screen.getAllByText(/Rodent|4 lb/)).toHaveLength(1);
+    expect(name).toHaveTextContent(/^Zero stock bait$/);
+    expect(screen.queryByText(/Rodent|4 lb/)).not.toBeInTheDocument();
     expect(screen.getAllByRole('columnheader').map((head) => head.textContent)).toEqual(heads);
     fireEvent.click(name);
-    expect(name.closest('tr').nextElementSibling.firstElementChild.colSpan).toBe(heads.length);
+    const details = name.closest('tr').nextElementSibling;
+    expect(details.firstElementChild.colSpan).toBe(heads.length);
+    expect(details).toHaveTextContent('Category: Rodent');
+    expect(details).toHaveTextContent('Size: 4 lb');
+  });
+
+  it('says a price is needed instead of $0.00, writes unit costs in plain words, and leaves unknown facts blank', async () => {
+    const own = { ...PRODUCTS[1], activeIngredient: '', bestVendor: null };
+    PRODUCTS.push(
+      { ...own, id: 'p-none', name: 'No price', bestPrice: null, costPerUnit: null, costUnit: null },
+      { ...own, id: 'p-list', name: 'Priced list', unitPrices: [{ unit: 'fl-oz', pricePerUnit: 6.44 }, { unit: 'ml', pricePerUnit: 0.0042 }] },
+      { ...own, id: 'p-cost', name: 'Priced cost', costPerUnit: 1.03, costUnit: 'fl_oz' },
+    );
+    try {
+      mount('tab=products', 'admin');
+      await screen.findByText('No price');
+      const cells = (name) => [...screen.getByRole('button', { name }).closest('tr').cells].slice(1, -1).map((cell) => cell.textContent);
+      expect(cells('No price')).toEqual(['', '', '0 lbLow stock', 'Needs price', '', '']);
+      expect(cells('Priced list')).toEqual(['', '', '0 lbLow stock', '$18.00', '$6.44/fl oz · $0.0042/ml', '']);
+      expect(cells('Priced cost')[4]).toBe('$1.03/fl oz');
+    } finally {
+      PRODUCTS.splice(-3);
+    }
   });
 
   it('keeps both queue shortcuts beside Low Stock at zero', async () => {
@@ -208,17 +241,17 @@ describe('Inventory compact layout and products controls', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument());
   });
 
-  it('lists the short name and group, keeps the full name in the details, and saves an edited short name', async () => {
+  it('lists the short name, keeps the full name and group in the details, and saves an edited short name', async () => {
     const full = 'Synthetic 24-0-10 75% Coated Turfgrass Granular Fertilizer 50 lb. Bag';
     PRODUCTS.push({ ...PRODUCTS[0], id: 'p-3', name: full, displayName: 'Synthetic 24-0-10', category: 'soil_surfactant', categoryGroup: 'Soil & spray additives' });
     try {
       mount('tab=products', 'admin');
       const toggle = await screen.findByRole('button', { name: 'Synthetic 24-0-10' });
       const row = toggle.closest('tr');
-      expect(row).toHaveTextContent('Soil & spray additives');
-      expect(row).not.toHaveTextContent('soil_surfactant');
       fireEvent.click(toggle);
       expect(await screen.findByText(full)).toBeInTheDocument();
+      expect(row.nextElementSibling).toHaveTextContent('Category: Soil & spray additives');
+      expect(row.nextElementSibling).not.toHaveTextContent('soil_surfactant');
       fireEvent.click(within(row).getByRole('button', { name: 'Edit' }));
       expect(screen.getByLabelText('Category')).toHaveValue('soil_surfactant');
       fireEvent.change(screen.getByLabelText('Short name'), { target: { value: 'Synthetic 24' } });
@@ -265,7 +298,9 @@ describe('Inventory compact layout and products controls', () => {
     expect(screen.queryByText('Manual Adjustment')).not.toBeInTheDocument();
 
     // Delete confirmation works through the single row DOM.
-    fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0]);
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     expect(screen.getByRole('dialog', { name: 'Delete Synthetic barrier concentrate?' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Delete product' }));
     await waitFor(() =>
@@ -273,7 +308,7 @@ describe('Inventory compact layout and products controls', () => {
     );
   });
 
-  it('uses the shared page header, shows Add Product on Products only, and respects technician role', async () => {
+  it('uses the shared page header, shows + Product on Products only, and respects technician role', async () => {
     const origWidth = window.innerWidth;
     Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 });
     try {
@@ -284,20 +319,20 @@ describe('Inventory compact layout and products controls', () => {
       const productsBtn = screen.getByRole('button', { name: 'Products' });
       const vendorsBtn = within(nav).getByRole('button', { name: /^Vendors/ });
       expect(productsBtn).toHaveAttribute('aria-current', 'page');
-      const addProductBtn = screen.getByRole('button', { name: 'Add Product' });
+      const addProductBtn = screen.getByRole('button', { name: 'Product' });
       expect(addProductBtn).toBeInTheDocument();
       expect(addProductBtn.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
       // Selecting Vendors moves aria-current and hides Add Product on non-Products tabs.
       fireEvent.click(vendorsBtn);
       await waitFor(() => expect(vendorsBtn).toHaveAttribute('aria-current', 'page'));
-      expect(screen.queryByRole('button', { name: 'Add Product' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Product' })).not.toBeInTheDocument();
 
       // Technician sees only permitted sections, no Add Product, and no owner-only counts.
       cleanup();
       mount('tab=products', 'technician');
       await screen.findByText('Synthetic barrier concentrate');
-      expect(screen.queryByRole('button', { name: 'Add Product' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Product' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /^Vendors/ })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /4 Vendors/ })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Forecast' })).toBeInTheDocument();

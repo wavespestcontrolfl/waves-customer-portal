@@ -2,6 +2,7 @@
 // One product of the SOP library: its picture, label and SDS, how to use it safely, its reviewed rates in the label's own words, and the
 // label's pages.
 import React, { useState } from "react";
+import { moaText } from "../../lib/moa-text";
 import { EPA_REG_PATTERN } from "../../lib/product-label";
 import { ProductPicture } from "../schedule/SlideParts";
 import { ActionFeedback, Card, CardBody } from "../ui";
@@ -69,7 +70,7 @@ function LabelFacts({ id }) {
       facts.maxWindMph && `Wind: at most ${facts.maxWindMph} mph`,
       facts.pollinatorPrecautions,
     ]} />
-    <SheetRows title="Active ingredient" lines={[facts.activeIngredient, facts.moaGroup && `MOA ${facts.moaGroup}`]} />
+    <SheetRows title="Active ingredient" lines={[facts.activeIngredient, facts.moaGroup && `MOA ${moaText(facts.moaGroup)}`]} />
   </>;
 }
 

@@ -83,38 +83,25 @@ import {
 } from "../../components/ui";
 import useIsMobile from "../../hooks/useIsMobile";
 import { formatETDate, formatETDateOnly } from "../../lib/timezone";
+import { moaText } from "../../lib/moa-text";
 function formatMoney(value, decimals = 2) {
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return "—";
   return `$${numeric.toFixed(decimals)}`;
 }
+// "$6.44/fl oz"; only a price under a cent gets more decimals. Null when there is no price or unit.
 function formatUnitCost(value, unit) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric) || !unit) return "—";
-  const decimals = numeric >= 10 ? 2 : 4;
-  return `${formatMoney(numeric, decimals)}/${unit}`;
-}
-
-// Format a single $/unit value, widening decimals for sub-cent prices.
-function formatPerUnit(value) {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return null;
-  const abs = Math.abs(numeric);
+  if (value == null || !unit || !Number.isFinite(Number(value))) return null;
+  const abs = Math.abs(Number(value));
   let decimals = 2;
-  if (abs < 0.1) decimals = 4;
-  if (abs < 0.001) decimals = 6;
-  return `$${numeric.toFixed(decimals)}`;
+  if (abs > 0 && abs < 0.01) decimals = abs < 0.001 ? 6 : 4;
+  return `${formatMoney(value, decimals)}/${unitText(unit)}`;
 }
 
 // Render a server-provided unitPrices array as "$/g · $/oz · $/lb".
 function formatUnitPriceList(unitPrices) {
   if (!Array.isArray(unitPrices) || unitPrices.length === 0) return null;
-  const parts = unitPrices
-    .map((u) => {
-      const formatted = formatPerUnit(u?.pricePerUnit);
-      return formatted ? `${formatted}/${u.unit}` : null;
-    })
-    .filter(Boolean);
+  const parts = unitPrices.map((u) => formatUnitCost(u?.pricePerUnit, u?.unit)).filter(Boolean);
   return parts.length ? parts.join(" · ") : null;
 }
 
@@ -1779,10 +1766,10 @@ export function ProductsTab({
                 "Active Ingredient",
                 "MOA",
                 "Stock",
-                // Prices, vendor and the priced flag are the owner's: the
+                // Prices and the vendor are the owner's: the
                 // server sends a technician none of them (owner 2026-10-03,
                 // audit A17 / C27), so the columns go too.
-                ...(canAuthor ? ["Best Price", "Unit Cost", "Vendor", "Status", ""] : []),
+                ...(canAuthor ? ["Price", "Unit Cost", "Vendor", ""] : []),
               ].map((h) => (
                 <TH key={h}>{h}</TH>
               ))}
@@ -1792,7 +1779,7 @@ export function ProductsTab({
             {products.map((p) => {
               if (editing === p.id) return (
                 <TR key={p.id} className="inv-expanded-row">
-                  <TD colSpan={9}>
+                  <TD colSpan={8}>
                     <ProductForm title={p.name} form={editForm} setForm={setEditForm} saving={saving}
                       onCancel={() => setEditing(null)} onSave={() => saveEdit(p)} />
                   </TD>
@@ -1807,41 +1794,34 @@ export function ProductsTab({
                   className={cn("inv-product-row cursor-pointer", isExpanded && "bg-zinc-50")}
                 >
                   <TD className="inv-cell-name font-medium text-zinc-900" data-label="Product">
-                    <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />
+                    <ProductNameButton product={p} expanded={isExpanded} />
                   </TD>
                   <TD className="inv-cell-ingredient text-ink-secondary" data-label="Active Ingredient">
-                    {p.activeIngredient || "—"}
+                    {p.activeIngredient}
                   </TD>
                   <TD className="inv-cell-moa text-ink-secondary" data-label="MOA">
-                    {p.moaGroup || "—"}
+                    {moaText(p.moaGroup)}
                   </TD>
                   <TD nums className="inv-cell-stock" data-label="Stock">
                     <ProductStock product={p} />
                   </TD>
                   {canAuthor && (
                     <>
-                      <TD nums className="inv-cell-price" data-label="Best Price">{formatMoney(p.bestPrice)}</TD>
+                      <TD nums className="inv-cell-price" data-label="Price">
+                        {p.bestPrice != null && <div>{formatMoney(p.bestPrice)}</div>}
+                        {(p.needsPricing || p.bestPrice == null) && <div className="font-medium text-warn-fg">Needs price</div>}
+                      </TD>
                       <TD nums className="inv-cell-unit-cost" data-label="Unit Cost">
                         {formatUnitPriceList(p.unitPrices) ||
                           formatUnitCost(p.costPerUnit, p.costUnit)}
                       </TD>
-                      <TD className="inv-cell-vendor" data-label="Vendor">{p.bestVendor ? <BrandName name={p.bestVendor} /> : "—"}</TD>
-                      <TD className="inv-cell-status" data-label="Status">
-                        {/* Main painted these amber vs green; both sides neutral
-                            erased the at-a-glance signal. The kit has no success
-                            tone, so Priced keeps neutral and Needs Price is warn. */}
-                        {p.needsPricing ? (
-                          <Badge tone="warn">Needs Price</Badge>
-                        ) : (
-                          <Badge tone="neutral">Priced</Badge>
-                        )}
-                      </TD>
+                      <TD className="inv-cell-vendor" data-label="Vendor">{p.bestVendor && <BrandName name={p.bestVendor} />}</TD>
                     </>
                   )}
                   {canAuthor && (
                     <TD className="inv-cell-actions min-w-[128px]">
-                      <div onClick={(e) => e.stopPropagation()} className="grid grid-cols-2 gap-2 xl:flex xl:gap-1">
-                        <Button variant="ghost" onClick={() => setDeleting(p)}>Delete</Button>
+                      <div onClick={(e) => e.stopPropagation()} className="grid grid-cols-2 gap-2 xl:flex xl:justify-end xl:gap-1">
+                        {isExpanded && <Button variant="ghost" onClick={() => setDeleting(p)}>Delete</Button>}
                         <Button variant="row" onClick={(e) => startEdit(p, e)}>Edit</Button>
                       </div>
                     </TD>
@@ -1849,7 +1829,7 @@ export function ProductsTab({
                 </TR>,
                 isExpanded && (
                   <TR key={`${p.id}-exp`} className="inv-expanded-row">
-                    <TD colSpan={canAuthor ? 9 : 4}>
+                    <TD colSpan={canAuthor ? 8 : 4}>
                       {" "}
                       <ExpandedProduct
                         product={p}
@@ -2596,7 +2576,7 @@ function AddPriceForm({ vendors, onSave }) {
 function VendorPriceRow({ vp }) {
   const unitCost =
     formatUnitPriceList(vp.unitPrices) ||
-    (vp.normalizedUnitPrice != null && vp.normalizedUnit && formatUnitCost(vp.normalizedUnitPrice, vp.normalizedUnit));
+    formatUnitCost(vp.normalizedUnitPrice, vp.normalizedUnit);
   const href = safeExternalHref(vp.url);
   return (
     <li className="inv-line">
@@ -2626,8 +2606,10 @@ function ProductFacts({ product }) {
   const low = readStock(product, product.lowStockThreshold);
   const facts = [
     ["Full name", product.displayName && product.name],
+    ["Category", product.categoryGroup || product.category],
     ["Formulation", product.formulation],
-    ["Size (oz)", product.unitSizeOz],
+    ["Size", product.containerSize],
+    ["Size (oz)", !product.containerSize && product.unitSizeOz],
     ["SKU", product.sku],
     ["Stock", formatStockText(product)],
     ["Low at", product.lowStockThreshold != null && `${low.amount} ${unitText(low.unit)}`],

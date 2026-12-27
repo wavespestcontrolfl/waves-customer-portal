@@ -44,7 +44,10 @@ describe('staff field checks', () => {
     ]);
     // The staff entry carries them too: the Pest ID list, and a stop's screen.
     const entries = sourceFiles(SERVER).filter((f) => /species-staff-entry'/.test(fs.readFileSync(f, 'utf8')));
-    expect(entries.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/stop-reference.js']);
+    expect(entries.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/diagnose-answers.js', 'services/stop-reference.js']);
+    // The Diagnose answers name problems by the staff entry, for the owner's list only.
+    const answers = sourceFiles(SERVER).filter((f) => /\/diagnose-answers'/.test(fs.readFileSync(f, 'utf8')));
+    expect(answers.map((f) => path.relative(SERVER, f))).toEqual(['routes/admin-protocols.js']);
     // The picture cards carry them, so only signed-in staff routes may use the cards.
     const cards = sourceFiles(SERVER).filter((f) => /services\/pest-id-photos'|'\.\/pest-id-photos'/.test(fs.readFileSync(f, 'utf8')));
     expect(cards.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/admin-protocols.js', 'routes/tech-knowledge.js', 'services/lawn-guides.js']);
