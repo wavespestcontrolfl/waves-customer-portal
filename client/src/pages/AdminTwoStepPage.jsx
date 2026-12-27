@@ -1,7 +1,7 @@
 import { TECHNICIAN_HOME } from '../lib/fieldView';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
-import QRCode from 'qrcode';
+import WavesQr, { makeWavesQr } from '../components/WavesQr';
 import {
   clearStaffDeviceData,
   getAdminAuthToken,
@@ -174,7 +174,7 @@ function ScanCard({ setup, code, setCode, error, busy, onSubmit, onCancel }) {
   const [qr, setQr] = useState('');
   useEffect(() => {
     let cancelled = false;
-    QRCode.toDataURL(setup.otpauthUrl, { errorCorrectionLevel: 'M', margin: 1, width: 220 })
+    makeWavesQr(setup.otpauthUrl)
       .then((url) => { if (!cancelled) setQr(url); })
       .catch(() => { if (!cancelled) setQr(''); });
     return () => { cancelled = true; };
@@ -187,8 +187,8 @@ function ScanCard({ setup, code, setCode, error, busy, onSubmit, onCancel }) {
       </p>
       <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 16 }}>
         {qr
-          ? <img src={qr} alt="QR code for your authenticator app" width={220} height={220} style={{ borderRadius: 8, background: '#fff' }} />
-          : <div style={{ width: 220, height: 220, borderRadius: 8, background: AUTH.sunken }} />}
+          ? <WavesQr src={qr} label="Your authenticator app" />
+          : <div style={{ width: 280, height: 280, borderRadius: 14, background: AUTH.sunken }} />}
       </div>
       <p style={{ fontSize: 14, color: AUTH.muted, margin: '0 0 6px' }}>Can't scan? Enter this key in the app instead:</p>
       <div style={{ ...monoBox, padding: '12px 14px', letterSpacing: 1, wordBreak: 'normal', overflowWrap: 'anywhere', marginBottom: 16, userSelect: 'all' }}>
