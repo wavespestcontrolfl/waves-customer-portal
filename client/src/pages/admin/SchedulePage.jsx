@@ -7965,9 +7965,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
           alignItems: "center",
         }}
       >
-        {" "}
         <div>
-          {" "}
           <h2 style={{ fontSize: 18, fontWeight: 500, color: D.heading, margin: 0 }}>
             {jobCard?.strip?.name || "Service Protocol"}
           </h2>{" "}
@@ -8041,10 +8039,8 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
           );
         })}
       </div>}
-      {/* Content */}
-      <div style={{ padding: "16px 20px" }}>
-        {/* Who lets them in and the codes, as on Details (owner 2026-12-27). */}
-        <OnSiteContactSection service={service} className="mb-3" />
+      {/* Content, led by who lets them in and the codes, as on Details (owner 2026-12-27). */}
+      <div style={{ padding: "16px 20px" }}><OnSiteContactSection service={service} className="mb-3" />
         <div className="mb-4 empty:hidden"><ScheduleAccessSection service={service} variant="panel" /></div>
         {loadErrors.length > 0 && !jobCardEnabled && !jobCardLoading && activeSection !== "lawn_plan" && (
           <div role="alert" style={{ border: `1px solid ${D.border}`, padding: 12, marginBottom: 16, fontSize: 14, color: D.text }}>
