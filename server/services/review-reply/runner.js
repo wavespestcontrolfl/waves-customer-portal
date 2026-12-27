@@ -19,6 +19,9 @@
  *   - Unlinked 4-5★ reviews auto-reply from review-only context.
  *   - Deploy-forward only: only rows inserted by the sync AFTER this ships
  *     are queued; nothing historical is touched.
+ * Owner ruling 2026-12-26: the reply goes out within 6 hours of when OUR sync
+ * first saw the review (created_at), however late Google showed it. Every age
+ * limit here counts from first seen, never from when it was written.
  *
  * Concurrency: rows are claimed with one atomic UPDATE … WHERE (status due,
  * claim expired) so two runner instances can never draft or publish the same
@@ -35,6 +38,7 @@ const { hasRealReply, isDraftReply, asDraft, stripDraftPrefix, removedOwnerReply
 const { buildReplyGrounding, loadActiveTechFirstNames, loadAccountFacts, accountFingerprint, groundingCustomerId } = require('./grounding');
 const { draftReviewReply, loadRecentPostedReplies, classifyReplyMode, verifyReplyText, REPLY_VERSION } = require('./drafter');
 const { publishReviewReply, ReviewReplyError, CODES } = require('./publisher');
+const { HOUR_MS, REPLY_WITHIN_MS, REPLY_DUE_CAP_MS, ms, insideQueueAge, ageCutoffs, arrivedLateAlone } = require('./arrivals');
 
 const STATUS = {
   QUEUED: 'queued',
@@ -65,9 +69,7 @@ const googleMayAcceptLater = (cause) => cause?.timedOut === true || GOOGLE_TEMPO
 const PUBLISH_RETRYABLE_CODES = new Set([CODES.LOCK_BUSY, CODES.GOOGLE_FAILED, CODES.NO_RESOURCE, CODES.RECONCILE_FAILED, 'account_read_failed', 'unexpected']);
 const LAST_RETRY_MARGIN_MS = 60 * 60 * 1000;
 const IDENTITY_BACKOFF_MIN = 60;
-// Deploy-forward is a property of the REVIEW: nothing older than this at
-// first sight ever enters the lane, whichever insert path (GBP, Places, a
-// fresh-sync rebuild that re-imports history) produced the row.
+// How long a review may stay in the lane, from first seen.
 const DEFAULT_MAX_QUEUE_AGE_HOURS = 48;
 // Clamp for reviews already past their jitter window at detection time.
 const OVERDUE_DELAY_MIN = 5;
@@ -109,15 +111,17 @@ function randBetween(min, max, rand = Math.random) {
 }
 
 /**
- * Due time = review creation + rand(delayMin, delayMax) minutes; when that is
+ * Due time = review creation + rand(delayMin, delayMax) minutes, never later
+ * than the first-seen cap whatever the delay settings say; when that is
  * already in the past (the hourly sync found it late) clamp to a short delay
  * from now so the reply still lands soon, not instantly.
  */
-function computeDueAt(reviewCreatedAt, { now = new Date(), cfg = config(), rand = Math.random } = {}) {
+function computeDueAt(reviewCreatedAt, { now = new Date(), cfg = config(), rand = Math.random, firstSeenAt = now } = {}) {
   const created = reviewCreatedAt ? new Date(reviewCreatedAt) : null;
   const anchor = created && !Number.isNaN(created.getTime()) ? created : now;
-  const jittered = new Date(anchor.getTime() + randBetween(cfg.delayMin, cfg.delayMax, rand) * 60000);
-  if (jittered.getTime() > now.getTime()) return jittered;
+  const jittered = anchor.getTime() + randBetween(cfg.delayMin, cfg.delayMax, rand) * 60000;
+  const due = Math.min(jittered, new Date(firstSeenAt).getTime() + REPLY_DUE_CAP_MS);
+  if (due > now.getTime()) return new Date(due);
   return new Date(now.getTime() + randBetween(OVERDUE_DELAY_MIN, OVERDUE_DELAY_MAX, rand) * 60000);
 }
 
@@ -222,28 +226,43 @@ async function sweepLowRatingParks({ limit = 50 } = {}) {
   return n;
 }
 
-function autoReplyInsertFields({ location_id, reviewer_name, owner_reply, review_created_at, dismissed, star_rating } = {}, { now = new Date(), cfg = config() } = {}) {
+// `created_at` is absent on the sync's insert: first seen is now.
+function autoReplyInsertFields({ location_id, reviewer_name, owner_reply, review_created_at, created_at, dismissed, star_rating } = {}, { now = new Date(), cfg = config(), lateOk = false } = {}) {
   if (cfg.mode === 'off') return {};
   if (!ratingEligible(star_rating)) return {};
   if (!reviewer_name || reviewer_name === '_stats') return {};
   if (dismissed) return {};
   if (hasRealReply(owner_reply)) return {};
   if (!locationAllowed(location_id, cfg)) return {};
-  const created = review_created_at ? new Date(review_created_at) : null;
-  if (!created || Number.isNaN(created.getTime())) return {};
-  if (now.getTime() - created.getTime() > cfg.maxQueueAgeHours * 3600000) return {};
+  const firstSeenAt = created_at || now;
+  if (!insideQueueAge(review_created_at, firstSeenAt, { now, cfg, lateOk })) return {};
   return {
     auto_reply_status: STATUS.QUEUED,
-    auto_reply_due_at: computeDueAt(review_created_at, { now, cfg }).toISOString(),
+    auto_reply_due_at: computeDueAt(review_created_at, { now, cfg, firstSeenAt }).toISOString(),
   };
+}
+
+// 4-5★ reviews in scope that still need a real reply. In SQL, so a run of
+// ineligible rows can never occupy a batch and starve eligible ones.
+function unansweredHighStars(cfg) {
+  const q = db('google_reviews')
+    .whereNull('missing_since')
+    .where('reviewer_name', '!=', '_stats')
+    .whereRaw('COALESCE(dismissed, false) = false')
+    // Under 4★ never enters the lane (owner ruling 2026-08-29).
+    .where('star_rating', '>=', 4)
+    .modify(whereNeedsRealReply);
+  if (cfg.locations.length) q.whereRaw('lower(location_id) = ANY(?)', [cfg.locations]);
+  return q;
 }
 
 /**
  * Catch-up enqueue for rows the insert-time gate skipped: reviews synced
  * while the kill switch was off, or while their location was outside
  * REVIEW_AUTO_REPLY_LOCATIONS, stay auto_reply_status = NULL forever
- * otherwise (later syncs take the update path). Bounded by the same max
- * queue age as the insert path (deploy-forward: never re-import history),
+ * otherwise (later syncs take the update path). It is also the only way in
+ * for a review Google showed late (arrivedLateAlone). Bounded by the same max
+ * queue age as the claim (deploy-forward: never re-import history),
  * so a switch that was off for longer than that simply drops the window —
  * the row stays a normal needs-reply item for a person. Runs every cron
  * tick while the mode is not off; compare-and-set on NULL state so a row
@@ -271,30 +290,23 @@ async function enqueueMissedReviews({ now = new Date(), cfg = config(), limit = 
   if (cfg.mode === 'off') return 0;
   const since = rollout !== undefined ? rollout : await rolloutCutoff();
   if (!since) return 0;
-  const cutoff = new Date(now.getTime() - cfg.maxQueueAgeHours * 3600000).toISOString();
-  // Every eligibility predicate is applied in SQL, and the batch is ordered
-  // oldest-first, so a run of ineligible rows (replied / dismissed / out of
-  // scope) can never occupy the batch and starve eligible rows behind it.
-  const q = db('google_reviews')
+  const cutoffs = ageCutoffs(now, cfg);
+  const candidates = await unansweredHighStars(cfg)
     .whereNull('auto_reply_status')
-    .whereNull('missing_since')
-    .where('reviewer_name', '!=', '_stats')
-    .whereRaw('COALESCE(dismissed, false) = false')
-    .where('review_created_at', '>=', cutoff)
-    // Under 4★ never enters the lane (owner ruling 2026-08-29); in SQL so a
-    // run of low-star rows cannot occupy the batch.
-    .where('star_rating', '>=', 4)
-    // Row INSERT time (not the review's Google time) after the rollout: a
-    // review that existed locally before the hook shipped is history.
+    // Row INSERT time (first seen): inside the queue age, and after the
+    // rollout (a review that existed locally before the hook shipped is
+    // history).
+    .where('created_at', '>=', cutoffs.firstSeen)
     .where('created_at', '>=', new Date(since).toISOString())
-    .modify(whereNeedsRealReply)
+    .where('review_created_at', '>=', cutoffs.written)
     .orderBy('review_created_at', 'asc')
-    .limit(limit);
-  if (cfg.locations.length) q.whereRaw('lower(location_id) = ANY(?)', [cfg.locations]);
-  const candidates = await q.select('id', 'location_id', 'reviewer_name', 'review_reply', 'review_created_at', 'dismissed', 'star_rating');
+    .limit(limit)
+    .select('id', 'location_id', 'reviewer_name', 'review_reply', 'review_created_at', 'created_at', 'gbp_review_name', 'dismissed', 'star_rating');
+  const cache = new Map();
   let n = 0;
   for (const c of (candidates || [])) {
-    const fields = autoReplyInsertFields({ ...c, owner_reply: c.review_reply }, { now, cfg });
+    const lateOk = await arrivedLateAlone(c, { now, cfg, cache });
+    const fields = autoReplyInsertFields({ ...c, owner_reply: c.review_reply }, { now, cfg, lateOk });
     if (!Object.keys(fields).length) continue;
     const updated = await db('google_reviews').where({ id: c.id }).whereNull('auto_reply_status')
       // Never under an in-flight publish (see claimDueRows).
@@ -302,7 +314,7 @@ async function enqueueMissedReviews({ now = new Date(), cfg = config(), limit = 
       .update(fields);
     n += Array.isArray(updated) ? updated.length : (updated || 0);
   }
-  if (n) logger.info(`[review-auto-reply] catch-up queued ${n} review(s) synced while the pipeline was off / out of scope`);
+  if (n) logger.info(`[review-auto-reply] catch-up queued ${n} review(s) that arrived late, or synced while the pipeline was off / out of scope`);
   return n;
 }
 
@@ -319,16 +331,16 @@ async function enqueueMissedReviews({ now = new Date(), cfg = config(), limit = 
 // works on them, the catch-up enqueue will not re-queue them (same cutoff),
 // and a person sees them in the needs-reply queue.
 async function expireOverAgeQueued({ now = new Date(), cfg = config() } = {}) {
-  const cutoff = new Date(now.getTime() - cfg.maxQueueAgeHours * 3600000).toISOString();
+  const cutoffs = ageCutoffs(now, cfg);
   const n = await db('google_reviews')
     .whereIn('auto_reply_status', [STATUS.QUEUED, STATUS.FAILED])
-    .where('review_created_at', '<', cutoff)
+    .whereRaw('(created_at < ? OR review_created_at < ?)', [cutoffs.firstSeen, cutoffs.written])
     .whereRaw('(auto_reply_claimed_until IS NULL OR auto_reply_claimed_until < ?)', [now.toISOString()])
     // Never under an in-flight publish (see claimDueRows).
     .whereRaw('(publish_claimed_until IS NULL OR publish_claimed_until < ?)', [now.toISOString()])
     .update({ auto_reply_status: null, auto_reply_reason: 'queue_expired', auto_reply_due_at: null, auto_reply_claimed_until: null, auto_reply_error: null });
   const count = Array.isArray(n) ? n.length : (n || 0);
-  if (count) logger.info(`[review-auto-reply] ${count} queued review(s) older than ${cfg.maxQueueAgeHours}h left the lane unposted (queue_expired)`);
+  if (count) logger.info(`[review-auto-reply] ${count} queued review(s) first seen over ${cfg.maxQueueAgeHours}h ago left the lane unposted (queue_expired)`);
   return count;
 }
 
@@ -336,11 +348,11 @@ async function claimDueRows({ limit = DEFAULT_BATCH, now = new Date(), force = n
   const token = new Date(now.getTime() + CLAIM_MS).toISOString();
   const nowIso = now.toISOString();
   const cfg = config();
-  const cutoff = new Date(now.getTime() - cfg.maxQueueAgeHours * 3600000).toISOString();
+  const cutoffs = ageCutoffs(now, cfg);
   if (!force) await expireOverAgeQueued({ now, cfg });
   // The claim re-checks the age itself (a row can age past the cutoff
   // between the expiry sweep and this statement).
-  const forceClause = force ? "AND id = ? AND COALESCE(auto_reply_status, '') NOT IN ('skipped','retracted')" : `AND auto_reply_status IN ('queued','failed') AND auto_reply_due_at <= ? AND review_created_at >= ?`;
+  const forceClause = force ? "AND id = ? AND COALESCE(auto_reply_status, '') NOT IN ('skipped','retracted')" : `AND auto_reply_status IN ('queued','failed') AND auto_reply_due_at <= ? AND created_at >= ? AND review_created_at >= ?`;
   // Rollout scope is re-applied at claim time (not only at enqueue) so
   // narrowing REVIEW_AUTO_REPLY_LOCATIONS immediately stops already-queued
   // rows outside it. Post-now (force) is an explicit admin action and ignores it.
@@ -352,7 +364,7 @@ async function claimDueRows({ limit = DEFAULT_BATCH, now = new Date(), force = n
   // clears the runner's claim before a manual PUT; this keeps a new one off
   // until the publish ends. Post now gets the publisher's own answer
   // (LOCK_BUSY), before any drafting.
-  const params = force ? [token, force, nowIso, nowIso, limit] : [token, nowIso, cutoff, ...(locClause ? [cfg.locations] : []), nowIso, nowIso, limit];
+  const params = force ? [token, force, nowIso, nowIso, limit] : [token, nowIso, cutoffs.firstSeen, cutoffs.written, ...(locClause ? [cfg.locations] : []), nowIso, nowIso, limit];
   const res = await db.raw(
     `UPDATE google_reviews SET auto_reply_claimed_until = ?
      WHERE id IN (
@@ -469,6 +481,15 @@ async function bell(row, { title, body, reason, action = false, extra = {}, link
   await stampBellFailed(row.id, reason, { action }).catch(() => {});
   return false;
 }
+const NEEDS_YOU = 'Review reply needs you';
+const NO_REPLY_BELL = 'no_reply_6h';
+// Past 6 h from first seen, every "needs you" bell on a review shares one key,
+// so the 6 h bell and a later park ring once between them. A reconciliation
+// park (the reply may be live) is different news and keeps its own key.
+function bellKey(row, title, reason) {
+  const overdue = title === NEEDS_YOU && !RECONCILE_REASONS.has(reason) && Date.now() - ms(row.created_at) >= REPLY_WITHIN_MS;
+  return `review-auto-reply:${row.id}:${overdue ? NO_REPLY_BELL : reason}`;
+}
 const BELL_STAMP_RE = /(?:^| \|\| )bell_failed:([^|]*)$/;
 async function stampBellFailed(reviewId, reason, { action = true, conn = db } = {}) {
   const cur = await conn('google_reviews').where({ id: reviewId }).first('auto_reply_error');
@@ -491,7 +512,7 @@ async function bellOnce(row, { title, body, reason, action = false, extra = {}, 
       // and the specific review.
       link: link || `/admin/reviews?review=${encodeURIComponent(row.id)}`,
       bell: true,
-      dedupeKey: `review-auto-reply:${row.id}:${reason}`,
+      dedupeKey: bellKey(row, title, reason),
       metadata: {
         reason,
         reviewId: row.id,
@@ -979,7 +1000,7 @@ async function processClaimedRow(row, { intent = 'cron', actor = null, cfg = con
     const delayMin = code === CODES.GOOGLE_FAILED && googleMayAcceptLater(err.cause) ? GOOGLE_RETRY_DELAYS_MIN[attempts - 1] : (attempts < MAX_ATTEMPTS ? backoffMin * attempts : undefined);
     const dueMs = Date.now() + delayMin * 60000;
     const windowMs = cfg.maxQueueAgeHours * 3600000;
-    const lastRetryMs = new Date(merged.review_created_at).getTime() + windowMs - Math.min(LAST_RETRY_MARGIN_MS, windowMs / 4);
+    const lastRetryMs = new Date(merged.created_at).getTime() + windowMs - Math.min(LAST_RETRY_MARGIN_MS, windowMs / 4);
     // RECONCILE_FAILED (codex r74): Google shows an owner reply but the
     // local record of it failed — transient, retry; never "already replied".
     if (PUBLISH_RETRYABLE_CODES.has(code) && dueMs < lastRetryMs) {
@@ -1023,9 +1044,69 @@ async function runModeIndependentSweeps() {
 }
 
 /**
- * Cron entry — processes due rows serially. Call under runExclusive.
+ * One bell when no reply is live 6 h after we first saw a 4-5★ review: a row
+ * still waiting or retrying, one the lane never took (imported, or late in a
+ * way arrivedLateAlone refuses), one the queue age cleared, or one held by a
+ * saved draft. Every other park rings its own bell when it parks. The key
+ * (bellKey) keeps it to one per review; the extra day past the queue age
+ * covers rows an outage expired. Auto mode only: shadow never posts.
  */
-async function processDueAutoReplies({ limit = DEFAULT_BATCH } = {}) {
+async function ringOverdueReplies({ now = new Date(), cfg = config() } = {}) {
+  if (cfg.mode !== 'auto') return;
+  const cutoffs = ageCutoffs(now, cfg);
+  const rows = await unansweredHighStars(cfg)
+    .whereRaw("(auto_reply_status IS NULL OR auto_reply_status IN ('queued', 'failed') OR (auto_reply_status = 'parked' AND auto_reply_reason IN ('human_draft', 'human_draft_stale')))")
+    .where('created_at', '<=', new Date(now.getTime() - REPLY_WITHIN_MS).toISOString())
+    .where('created_at', '>=', new Date(ms(cutoffs.firstSeen) - 24 * HOUR_MS).toISOString())
+    .where('review_created_at', '>=', cutoffs.written)
+    .whereRaw('(auto_reply_claimed_until IS NULL OR auto_reply_claimed_until < ?)', [now.toISOString()])
+    .whereRaw('(publish_claimed_until IS NULL OR publish_claimed_until < ?)', [now.toISOString()])
+    .orderBy('created_at', 'asc')
+    .limit(200)
+    .select('id', 'location_id', 'star_rating', 'reviewer_name', 'created_at', 'auto_reply_status', 'auto_reply_due_at');
+  for (const r of rows || []) {
+    // Queued with its time still ahead: the reply is about to go out.
+    if (r.auto_reply_status === STATUS.QUEUED && ms(r.auto_reply_due_at) > now.getTime()) continue;
+    const retrying = [STATUS.QUEUED, STATUS.FAILED].includes(r.auto_reply_status);
+    await bell(r, {
+      title: NEEDS_YOU,
+      body: `${summarize(r)} — no reply is live 6 hours after we first saw it. ${retrying ? 'It is still trying on its own; reply by hand if you would rather not wait.' : 'Open Reviews and reply by hand.'}`,
+      reason: NO_REPLY_BELL,
+      action: true,
+    });
+  }
+}
+
+/**
+ * Cron entry — processes due rows serially, then rings for reviews past the
+ * 6 h promise. Call under runExclusive.
+ */
+async function processDueAutoReplies(opts = {}) {
+  const stats = await runDueReplies(opts);
+  await ringOverdueReplies().catch((err) => logger.warn(`[review-auto-reply] 6 h bell sweep failed: ${err.message}`));
+  return stats;
+}
+
+// A row whose processing threw. Same retry ceiling as the handled paths: park
+// + action bell after it.
+async function retryOrParkCrashed(row, err) {
+  const attempts = (row.auto_reply_attempts || 0) + 1;
+  const exhausted = attempts >= MAX_ATTEMPTS;
+  const owned = await releaseClaim(row, {
+    auto_reply_status: exhausted ? STATUS.PARKED : STATUS.FAILED,
+    auto_reply_reason: 'runner_error',
+    auto_reply_attempts: attempts,
+    ...(exhausted ? {} : { auto_reply_due_at: new Date(Date.now() + RETRY_BACKOFF_MIN * attempts * 60000).toISOString() }),
+    auto_reply_error: String(err.message || err).slice(0, 1000),
+  }).catch(() => false);
+  // A skip/dismiss that cleared the claim meanwhile owns the outcome —
+  // no "needs you" bell over a deliberate cancellation.
+  if (exhausted && owned) {
+    await bell(row, { title: NEEDS_YOU, body: `${summarize(row)} — the auto-reply runner failed ${attempts} times (${String(err.message || err).slice(0, 120)}). Reply by hand.`, reason: 'runner_error', action: true });
+  }
+}
+
+async function runDueReplies({ limit = DEFAULT_BATCH } = {}) {
   const cfg = config();
   const stats = { mode: cfg.mode, enqueued: 0, bellsRetried: 0, claimed: 0, posted: 0, drafted: 0, parked: 0, skipped: 0, retry: 0, errors: 0 };
   const sweeps = await runModeIndependentSweeps();
@@ -1054,21 +1135,7 @@ async function processDueAutoReplies({ limit = DEFAULT_BATCH } = {}) {
     } catch (err) {
       stats.errors++;
       logger.error(`[review-auto-reply] row ${row.id} failed: ${err.message}`);
-      // Same retry ceiling as the handled paths: park + action bell after it.
-      const attempts = (row.auto_reply_attempts || 0) + 1;
-      const exhausted = attempts >= MAX_ATTEMPTS;
-      const owned = await releaseClaim(row, {
-        auto_reply_status: exhausted ? STATUS.PARKED : STATUS.FAILED,
-        auto_reply_reason: 'runner_error',
-        auto_reply_attempts: attempts,
-        ...(exhausted ? {} : { auto_reply_due_at: new Date(Date.now() + RETRY_BACKOFF_MIN * attempts * 60000).toISOString() }),
-        auto_reply_error: String(err.message || err).slice(0, 1000),
-      }).catch(() => false);
-      // A skip/dismiss that cleared the claim meanwhile owns the outcome —
-      // no "needs you" bell over a deliberate cancellation.
-      if (exhausted && owned) {
-        await bell(row, { title: 'Review reply needs you', body: `${summarize(row)} — the auto-reply runner failed ${attempts} times (${String(err.message || err).slice(0, 120)}). Reply by hand.`, reason: 'runner_error', action: true });
-      }
+      await retryOrParkCrashed(row, err);
     }
   }
   return stats;
@@ -1814,7 +1881,7 @@ async function retryFailedEditedBells({ limit = 20 } = {}) {
   const rows = await db('google_reviews')
     .where('auto_reply_error', 'like', `%bell_failed:%`)
     .limit(limit)
-    .select('id', 'location_id', 'star_rating', 'reviewer_name', 'auto_reply_status', 'auto_reply_reason', 'auto_reply_error');
+    .select('id', 'location_id', 'star_rating', 'reviewer_name', 'created_at', 'auto_reply_status', 'auto_reply_reason', 'auto_reply_error');
   let n = 0;
   for (const r of rows || []) {
     const err = String(r.auto_reply_error || '');
@@ -1963,6 +2030,7 @@ module.exports = {
   ratingEligible,
   sweepLowRatingParks,
   enqueueMissedReviews,
+  ringOverdueReplies,
   rolloutCutoff,
   _resetRolloutCutoffCache: () => { rolloutCutoffCache = undefined; },
   claimDueRows,
