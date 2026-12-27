@@ -85,13 +85,15 @@ function waitsForAdam({ slug, section, use: { products } }, visit) {
 
 // How much of each product's yearly limit this stop's property has used, with this amount on top: a warning, never a block (owner
 // 2026-10-30). Off a stop there is no property to count.
+// One product can be on two answers at two rates, so each is counted by its own amount.
+const yearKey = (id, { amount }) => `${id} ${amount}`;
 async function yearUses(parts, visit) {
-  const each = parts.flatMap((part) => part.products.map(({ id }) => ({ id, proposed: lawnRate(part.amount) })));
+  const each = parts.flatMap((part) => part.products.map(({ id }) => ({ id, key: yearKey(id, part), proposed: lawnRate(part.amount) })));
   const read = ({ id, proposed }) => yearUseForProduct(db, visit.row, id, proposed).catch((err) => {
     logger.warn(`[diagnose-answers] yearly use not read: ${err.code || err.name}`);
     return yearUseOf({ blocks: [{}] }); // says it could not be checked
   });
-  return visit.row ? new Map(await Promise.all(each.map(async (one) => [one.id, await read(one)]))) : new Map();
+  return visit.row ? new Map(await Promise.all(each.map(async (one) => [one.key, await read(one)]))) : new Map();
 }
 // "0.22 oz (6.2 g) per 1,000 sq ft" as the limit read takes it.
 function lawnRate(amount) {
@@ -103,7 +105,7 @@ function technicianPart(part, section, visit, { orders, years }) {
   return {
     ...part,
     grass: section === 'Lawn' ? part.products.map(({ name }) => lawnGrassNote(name, lawnOf(visit))).filter(Boolean) : [],
-    products: part.products.map(({ id, name }) => ({ id, name, order: orders.get(String(id)) || null, yearUse: years.get(id) || null })),
+    products: part.products.map(({ id, name }) => ({ id, name, order: orders.get(String(id)) || null, yearUse: years.get(yearKey(id, part)) || null })),
   };
 }
 

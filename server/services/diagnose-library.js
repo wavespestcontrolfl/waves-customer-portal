@@ -21,7 +21,7 @@ function link(from, to, photo) {
 for (const entry of all) {
   const pairs = [
     ...(entry.look_alikes || []).map(({ slug, photo_can_confirm: photo }) => [slug, photo !== false]),
-    ...(entry.condition?.differentials || []).map(({ slug }) => [slug, true]),
+    ...(entry.condition?.differentials || []).map(({ slug, photo_can_confirm: photo }) => [slug, photo !== false]),
   ];
   for (const [slug, photo] of pairs) { link(entry.slug, slug, photo); link(slug, entry.slug, photo); }
 }

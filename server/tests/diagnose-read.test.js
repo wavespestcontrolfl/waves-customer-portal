@@ -112,6 +112,8 @@ describe('opens by itself', () => {
   });
   test('never when a photo cannot settle it', () => {
     expect(photoSettles('bed-bug')).toBe(false);
+    expect(photoSettles('potassium-deficiency-palm')).toBe(false); // lethal bronzing is told apart by hand
+    expect(photoSettles('lethal-bronzing')).toBe(false);
     expect([...PROBLEMS.keys()].filter(photoSettles).length).toBeGreaterThan(20);
   });
   test('never when a look-alike reads any differently on this stop', async () => {
@@ -158,6 +160,13 @@ describe('on a visit', () => {
     expect(yearUseForProduct).toHaveBeenCalledWith(expect.any(Function), { id: 'v1' }, expect.any(String), { ratePer1000: 0.22, unit: 'oz' });
     yearUseForProduct.mockRejectedValue(new Error('down'));
     expect((await answerOn('chinch-bug', 'lawn')).use.products[0].yearUse.alert).toBe('Yearly limit could not be checked.');
+  });
+  test('one product at two rates is counted at each answer\'s own', async () => {
+    yearUseForProduct.mockImplementation(async (_db, _row, _id, proposed) => ({ text: `at ${proposed?.ratePer1000}`, alert: null, details: [] }));
+    for (const slugs of [['mole-cricket', 'american-cockroach'], ['american-cockroach', 'mole-cricket']]) {
+      looks(picked(slugs), best(...slugs.map((slug) => [slug, 'likely'])));
+      expect(rowNamed(await read({ line: 'lawn', visit: { ...visit, line: 'lawn' } }), 'mole-cricket').answer.use.products[0].yearUse.text).toBe('at 3');
+    }
   });
   test('a strong Taurus spray waits unless this home has room for it this year', async () => {
     expect((await answerOn('carpenter-ant', 'pest')).answer).toBe('use');
