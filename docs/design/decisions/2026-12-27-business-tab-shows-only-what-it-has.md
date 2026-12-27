@@ -4,6 +4,6 @@
 
 **Context:** With little data the tab opened on three cards saying there was nothing to show, then rows of dashes. Reading a report on a phone took a tap for each.
 
-**Reasoning:** It follows the no explanatory text, fewer clicks and no clutter rules. Recurring revenue a month and plan revenue kept were each on the tab twice, so each stays once, on the scorecard. This replaces the "What should I do?" line of the 2026-07-04 scorecard entry.
+**Reasoning:** It follows the no explanatory text, fewer clicks and no clutter rules. Recurring revenue a month was on the tab twice, so it stays once, on the scorecard. The Buyer view's "Plan revenue kept" is a different number from the scorecard's (plan work done, a year apart), so it is now "Plan work kept, 12 months". This replaces the "What should I do?" line of the 2026-07-04 scorecard entry.
 
 **Revisit if:** the owner wants advice lines back, or the open reports make the phone page too long.

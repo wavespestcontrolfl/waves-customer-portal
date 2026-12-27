@@ -21,13 +21,24 @@ function revenueGrowthText(revenue) {
   return GROWTH_UNAVAILABLE_COPY[revenue.growthUnavailableReason] || GROWTH_UNAVAILABLE_COPY.needs_24_months;
 }
 
-function tiles({ revenue, ownerProfit }) {
+// Work done for the same plans a year apart. The scorecard's "Plan revenue kept" counts a plan as whole while the customer stays.
+function planWorkTile(kept) {
+  if (kept?.error) return { label: "Plan work kept, 12 months", value: "—", sub: "unavailable" };
+  return kept?.pct != null && {
+    label: "Plan work kept, 12 months",
+    value: `${kept.pct}%`,
+    sub: `${kept.customers} plans from 12 months ago, price rises not counted`,
+  };
+}
+
+function tiles({ revenue, planRevenueKept, ownerProfit }) {
   return [
     revenue.monthsCounted > 0 && {
       label: "Revenue, 12 months",
       value: fmtMoneyCompact(revenue.value),
       sub: `${revenueGrowthText(revenue)}${partial(revenue.monthsCounted)}`,
     },
+    planWorkTile(planRevenueKept),
     ownerProfit.sdeMonthsCounted > 0 && {
       label: "SDE, 12 months",
       value: fmtMoneyCompact(ownerProfit.sde),
@@ -53,7 +64,7 @@ export default function BuyerViewRow({ data, pending, onRetry }) {
       <DashboardFeed value={ready ? data : null} pending={pending} label="buyer view" onRetry={onRetry}>
         {ready && (
           <>
-            <KpiGrid className="grid grid-cols-2 gap-2 sm:gap-3 [&>:only-child]:col-span-2">
+            <KpiGrid className="grid grid-cols-2 gap-2 sm:gap-3 md:grid-flow-col md:auto-cols-fr md:grid-cols-none [&>:last-child:nth-child(odd)]:col-span-2 md:[&>:last-child:nth-child(odd)]:col-span-1">
               {shown.map((tile) => <KpiTile key={tile.label} {...tile} />)}
             </KpiGrid>
             {data.pnlIncompleteMonths?.length > 0 && (

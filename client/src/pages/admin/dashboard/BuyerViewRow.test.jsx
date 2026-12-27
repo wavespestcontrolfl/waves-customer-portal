@@ -19,10 +19,12 @@ const DATA = {
 describe("BuyerViewRow", () => {
   afterEach(cleanup);
 
-  test("two tiles, and none of the numbers the scorecard or the Profit tab already shows", () => {
+  test("three tiles, and none of the numbers the scorecard or the Profit tab already shows", () => {
     render(<BuyerViewRow data={DATA} />);
     expect(screen.getByText("$120.0k")).toBeInTheDocument();
     expect(screen.getByText(/\+12.5% vs the 12 months before/)).toBeInTheDocument();
+    expect(screen.getByText("Plan work kept, 12 months")).toBeInTheDocument();
+    expect(screen.getByText("94.1%")).toBeInTheDocument();
     expect(screen.getByText("SDE, 12 months")).toBeInTheDocument();
     expect(screen.getByText("$31.0k")).toBeInTheDocument();
     for (const label of ["Plan revenue kept", "Recurring share", "Gross margin", "Owner-paid profit", "Office cost per stop"]) {
@@ -50,6 +52,7 @@ describe("BuyerViewRow", () => {
     };
     render(<BuyerViewRow data={data} />);
     expect(screen.getByText(/growth needs 24 stored months · 5 of 12 months/)).toBeInTheDocument();
+    expect(screen.queryByText("Plan work kept, 12 months")).not.toBeInTheDocument();
     expect(screen.queryByText("SDE, 12 months")).not.toBeInTheDocument();
     expect(screen.queryByText("$0")).not.toBeInTheDocument();
     expect(screen.queryByText("0%")).not.toBeInTheDocument();
@@ -70,8 +73,14 @@ describe("BuyerViewRow", () => {
     expect(screen.getByText("Could not load buyer view.")).toBeInTheDocument();
   });
 
+  test("a failed plan work query is that tile only", () => {
+    render(<BuyerViewRow data={{ ...DATA, planRevenueKept: { error: "unavailable" } }} />);
+    expect(screen.getByText("unavailable")).toBeInTheDocument();
+    expect(screen.getByText("$31.0k")).toBeInTheDocument();
+  });
+
   test("with no stored months at all there is no section", () => {
-    const none = { ...DATA, revenue: { ...DATA.revenue, monthsCounted: 0 }, ownerProfit: { ...DATA.ownerProfit, sdeMonthsCounted: 0 } };
+    const none = { ...DATA, planRevenueKept: { pct: null, customers: 0 }, revenue: { ...DATA.revenue, monthsCounted: 0 }, ownerProfit: { ...DATA.ownerProfit, sdeMonthsCounted: 0 } };
     expect(render(<BuyerViewRow data={none} />).container).toBeEmptyDOMElement();
   });
 
