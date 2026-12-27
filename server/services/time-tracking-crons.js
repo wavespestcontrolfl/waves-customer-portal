@@ -154,12 +154,15 @@ async function truckWillStartShift(technicianId, now) {
   return stops.length > 0 && !stops.some(missed);
 }
 
+// A clock-in moved by more than 30 minutes rings the office from truck-start-apply.js.
+const officeAlreadyRang = (tech) => require('./truck-start-apply').needsBell(tech.applied_action, tech.applied_detail);
+
 // Shifts the truck started or moved today: the technician is told once. The pay write itself is truck-start-apply.js.
 function truckStartsToday(now) {
   return db('truck_clock_in_shadow as s').join('technicians as t', 't.id', 's.technician_id')
     .where({ 's.work_date': etDateString(now), 't.role': 'technician', 't.active': true })
     .whereIn('s.applied_action', ['clocked_in', 'moved_earlier'])
-    .select('t.id', 's.event_at', 's.applied_action');
+    .select('t.id', 's.event_at', 's.applied_action', 's.applied_detail');
 }
 
 // A clock card goes by itself when it stops being true: today's reminder once a shift starts, both once their day (the end
@@ -182,6 +185,7 @@ async function sendClockNotices(now = new Date()) {
   // A phone that was off must not say "You are not clocked in" hours later. The card stays.
   const expiresAt = new Date(now.getTime() + 60 * 60000).toISOString();
   for (const tech of await truckStartsToday(now)) {
+    if (!techAlertsOn() && officeAlreadyRang(tech)) continue;
     const at = formatETTime(new Date(tech.event_at));
     await sendStaffNotice({ id: tech.id }, {
       type: CLOCK_CARD_TYPE,
@@ -189,7 +193,7 @@ async function sendClockNotices(now = new Date()) {
       headline: tech.applied_action === 'clocked_in' ? `The truck clocked you in at ${at}` : `Your clock-in is now ${at}`,
       message: 'The time comes from the truck. Tell the office if it is wrong.',
       payload: { kind: 'truck_start' },
-      office: { say: (_who, name) => `the truck clocked ${name} in at ${at}`, why: () => 'The time comes from the truck, so check it if it looks wrong' },
+      office: { say: (_who, name) => (tech.applied_action === 'clocked_in' ? `the truck clocked ${name} in at ${at}` : `${name}'s clock-in is now ${at}`), why: () => 'The time comes from the truck, so check it if it looks wrong' },
       techAlert: 'tech_truck_clock',
       expiresAt,
     });

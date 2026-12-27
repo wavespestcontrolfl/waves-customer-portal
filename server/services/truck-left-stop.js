@@ -148,19 +148,25 @@ async function askOne(card, now) {
   const waiting = db('tech_notifications').where({ id: card.id }).whereRaw(WAITING_SQL);
   if (answer === 'drop') { await waiting.del(); return; }
   const { waiting: _over, ...payload } = card.payload;
-  const asked = await waiting.update({ payload: JSON.stringify({ ...payload, minutes: answer }), created_at: new Date(now), updated_at: new Date(now) });
-  if (asked && !require('./tech-alerts').techAlertsOn()) {
-    const told = await require('./tech-alerts').tellOffice({
-      technicianId: card.technician_id, customerId: visit.customer_id, expiresAt: new Date(Date.now() + BANNER_LIFE_MS).toISOString(),
-      customer: require('./admin-alert-names').fullName(visit) || 'a stop', key: card.dedupe_key, subject: { type: 'visit', id: String(visit.id) },
-      say: (who, tech) => `${tech} left ${who} still open`, why: () => `On site ${answer} min, and the visit is not closed out`,
-      link: closeoutUrl(visit.id, payload.scheduled_date, answer),
-    });
-    // Not on record: the question waits again for the next minute.
-    if (!told) await db('tech_notifications').where({ id: card.id }).update({ payload: JSON.stringify(card.payload), created_at: card.created_at });
-  } else if (asked) {
+  const shown = { payload: JSON.stringify({ ...payload, minutes: answer }), created_at: new Date(now), updated_at: new Date(now) };
+  if (!require('./tech-alerts').techAlertsOn()) return tellOfficeOfLeftStop({ card, visit, waiting, shown, minutes: answer });
+  if (await waiting.update(shown)) {
     await sendPush(card.technician_id, { cardId: card.id, visit, dedupeKey: card.dedupe_key, minutes: answer, date: payload.scheduled_date, headline: card.message });
   }
+}
+
+// Technician alerts are off (tech-alerts.js): the wait ends and the office is told in one write, or the question waits again.
+function tellOfficeOfLeftStop({ card, visit, waiting, shown, minutes }) {
+  return db.transaction(async (trx) => {
+    if (!(await waiting.transacting(trx).update(shown))) return;
+    const told = await require('./tech-alerts').tellOffice({
+      trx, technicianId: card.technician_id, customerId: visit.customer_id, expiresAt: new Date(Date.now() + BANNER_LIFE_MS).toISOString(),
+      customer: require('./admin-alert-names').fullName(visit) || 'a stop', key: card.dedupe_key, subject: { type: 'visit', id: String(visit.id) },
+      say: (who, tech) => `${tech} left ${who} still open`, why: () => `On site ${minutes} min, and the visit is not closed out`,
+      link: closeoutUrl(visit.id, card.payload.scheduled_date, minutes),
+    });
+    if (!told) throw new Error('the admin notification was not saved');
+  });
 }
 
 // The office's notice (tech-alerts.js) goes the way the card does: the stop is closed, moved, arrived at again or someone else's.

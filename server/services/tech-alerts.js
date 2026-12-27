@@ -28,6 +28,7 @@ const technician = (id) => require('../models/db')('technicians').where({ id }).
 /**
  * One admin notification for what a technician would have been told. `say(who, tech)` is the headline after "Schedule — ",
  * `why(tech)` the line under it. `banner: false` for what never rang a phone, `expiresAt` when a banner is too old to show.
+ * `textSid`: about this text, so it is filed with the texts and reading the conversation marks it read (inbound-sms-read.js).
  * `trx`: saved with the caller's own row. True when it is on record; never throws. Most of these happen once, so a write that
  * fails is tried twice more (the caller's transaction is not: it is over).
  */
@@ -39,19 +40,24 @@ async function tellOffice(notice) {
   return false;
 }
 
-async function writeNotice({ technicianId, customer = '', customerId, say, why, detail, link = SCHEDULE_URL, key, subject, banner = true, expiresAt, trx }) {
+async function writeNotice({ technicianId, customer = '', customerId, say, why, detail, link = SCHEDULE_URL, key, subject, banner = true, expiresAt, trx, textSid }) {
   try {
-    const { cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
+    const { cutAtWord, MAX_WHY_CHARS, raiseAdminAlert } = require('./admin-alert-compose');
     const tech = firstName(await technician(technicianId));
-    const row = await require('./admin-alert-compose').raiseAdminAlert('schedule', {
+    const spec = {
       area: 'Schedule', severity: 'fyi', who: 'person', doneWhen: 'admin_reviewed', link,
       action: require('./admin-alert-names').fitAction('Schedule', customer, [(who) => say(who, tech)]),
       why: cutAtWord(why(tech), MAX_WHY_CHARS),
       subject: subject || { type: 'check', id: key },
-    }, {
-      bell: true, fyiRow: true, dedupeKey: key, detail, metadata: { technicianId, choiceKey: OFFICE_KIND, ...(customerId && { customerId }), ...(expiresAt && { bannerExpiresAt: expiresAt }) }, ...(trx && { trx }),
-      ...(banner && { bannerKind: OFFICE_KIND }),
-    });
+    };
+    const opts = {
+      bell: true, fyiRow: true, dedupeKey: key, detail, ...(trx && { trx }), ...(banner && { bannerKind: OFFICE_KIND }),
+      metadata: {
+        technicianId, choiceKey: OFFICE_KIND, ...(customerId && { customerId }), ...(expiresAt && { bannerExpiresAt: expiresAt }),
+        ...(textSid && { payload: { twilioSid: textSid } }),
+      },
+    };
+    const row = textSid ? await raiseAdminAlert('inbound_sms', spec, opts) : await raiseAdminAlert('schedule', spec, opts);
     return Boolean(row);
   } catch (err) {
     logger.warn(`[tech-alerts] admin notification failed for technician ${technicianId} (${err.code || err.name || 'error'})`);

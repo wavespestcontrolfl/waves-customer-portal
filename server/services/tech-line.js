@@ -331,7 +331,7 @@ async function resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from
 async function tellOfficeOfText({ tech, card, matchedCustomer, from, text, snippet, messageSid }) {
   if (matchedCustomer || require('./internal-test-customers').isInternalTestContact({ phone: from })) return true;
   await require('./tech-alerts').tellOffice({
-    technicianId: tech.id, key: `tech-line-text:${messageSid}`, detail: text || snippet, link: `/admin/communications?message=${encodeURIComponent(messageSid)}`,
+    technicianId: tech.id, textSid: messageSid, key: `tech-line-text:${messageSid}`, detail: text || snippet, link: `/admin/communications?message=${encodeURIComponent(messageSid)}`,
     customer: /^(Unknown sender|On-site contact)$/.test(card.senderName) ? displayPhone(from) : card.senderName,
     say: (who, name) => `text from ${who} on ${name}'s number`, why: () => 'The number is not on a customer account, so only this alert says it came',
   });

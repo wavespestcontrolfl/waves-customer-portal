@@ -1012,6 +1012,20 @@ describe('owner banner', () => {
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('Ana Ruiz');
   });
 
+  test('technician alerts off and no phone takes the banner: an admin notification to find it on, and no text', async () => {
+    delete process.env.GATE_TECH_ALERTS;
+    const tell = jest.spyOn(require('../services/tech-alerts'), 'tellOffice').mockResolvedValue(true);
+    triggerNotification.mockResolvedValue({ push: { sent: 0 } });
+    seed();
+    const r = await runTechOpenVisitNudge({ now: NOW });
+    const calls = tell.mock.calls.map(([told]) => told.banner);
+    tell.mockRestore();
+    process.env.GATE_TECH_ALERTS = 'true';
+    expect(r).toMatchObject({ sent: 1 });
+    expect(calls).toEqual([false]);
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+  });
+
   test('no banner and the text is refused: skipped, and not tried again that day', async () => {
     triggerNotification.mockResolvedValue({ push: { sent: 0 } });
     TwilioService.sendSMS.mockResolvedValue({ success: false, error: 'blocked' });

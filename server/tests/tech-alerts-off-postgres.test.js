@@ -239,8 +239,27 @@ describeDb('technician alerts off', () => {
       if (holder) await db('technicians').where({ id: holder.id }).update({ twilio_number: line });
     }
     expect(await told(tech)).toEqual([expect.objectContaining({ title: "Schedule — text from (941) 555-0188 on Terry's number", detail: 'Is anyone coming today?' })]);
+    // Opening the conversation marks it read, like any text's alert.
+    await require('../services/notification-service').markInboundSmsReadAdmin({ twilioSid: sid, role: 'admin' });
+    expect((await told(tech))[0].read_at).toBeTruthy();
     expect(banners(admin)).toHaveLength(1);
     expect(banners(tech)).toEqual([]);
+  });
+
+  test('a clock-in the truck moved: one notification, and none when Billing already rang for a big move', async () => {
+    const at = parseETDateTime('2019-04-02T09:30');
+    const early = parseETDateTime('2019-04-02T08:00');
+    const other = await person('technician', 'Riley Field');
+    const shadow = (technicianId, minutes) => db('truck_clock_in_shadow').insert({
+      technician_id: technicianId, work_date: '2019-04-02', trigger: 'first_arrival', event_at: early, would_clock_in: true, applied_at: at, applied_action: 'moved_earlier',
+      applied_detail: JSON.stringify({ clock_in: early.toISOString(), original_clock_in: new Date(early.getTime() + minutes * 60000).toISOString() }),
+    });
+    await shadow(tech, 10);
+    await shadow(other, 45);
+    await sendClockNotices(at);
+    await db('truck_clock_in_shadow').whereIn('technician_id', [tech, other]).del();
+    expect((await told(tech)).map((row) => row.title)).toContain("Schedule — Terry's clock-in is now 8:00 AM");
+    expect((await told(other)).map((row) => row.title)).not.toContain("Schedule — Riley's clock-in is now 8:00 AM");
   });
 
   test('two runs picked up together are two notifications', async () => {
