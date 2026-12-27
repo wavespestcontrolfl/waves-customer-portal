@@ -27,7 +27,7 @@ const GEAR = {
   milwaukee_batteries: { name: 'Milwaukee batteries', machine: 'Milwaukee M18 battery' },
   // The gun stays on the truck (owner 2026-12-26); its screw-on tip is what to bring. Yellow is LESCO's 2 gpm tip (009510) for this gun
   // (007433), the one the lawn tank's 2 gal per 1,000 sq ft is set for.
-  lawn_gun_tip: { name: 'Yellow 2 gpm tip', machine: 'LESCO yellow 2 gpm lawn gun tip' },
+  lawn_gun_tip: { name: 'Yellow 2 gpm tip, lawn broadcast', machine: 'LESCO yellow 2 gpm lawn gun tip' },
   sprinkler_gauges: { name: 'Sprinkler gauges', machine: 'NYKKOLA sprinkler gauge' },
   push_spreader: { name: 'LESCO spreader', machine: 'LESCO 50 lb broadcast spreader' },
   hand_spreader: { name: 'Hand spreader', machine: 'LESCO 5 lb handheld spreader' },
