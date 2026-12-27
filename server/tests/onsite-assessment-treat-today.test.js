@@ -13,6 +13,9 @@
  * All fixtures use synthetic names and amounts.
  */
 
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 jest.mock('../services/scheduling/catalog-lock', () => ({
   lockCatalogIdentity: jest.fn(async () => {}),
 }));
@@ -472,6 +475,21 @@ describe('onsite-assessment-treat-today (GATE_ESTIMATE_CONVERT_ONSITE_ASSESSMENT
       expect.stringContaining('stayed open'),
       expect.objectContaining({ metadata: expect.objectContaining({ assessmentId: 'visit-assess-1', closeoutReason: 'timer_running' }) }),
     );
+
+    // Technician alerts off: the office hears it once, and a free visit that stayed open has already rung.
+    delete process.env.GATE_TECH_ALERTS;
+    const tell = jest.spyOn(require('../services/tech-alerts'), 'tellOffice').mockResolvedValue(true);
+    pushFieldTechnician.mockClear();
+    const accept = () => svc.finalizeOnsiteAssessmentAfterAccept({ assessment, freshVisit1, estimate: storedEst, customerId: 'cust-jordan', now: NOW });
+    closeAssessment.mockResolvedValueOnce({ closed: true, status: 200 });
+    await accept();
+    closeAssessment.mockResolvedValueOnce({ closed: false, code: 'timer_running', status: 409 });
+    await accept();
+    const calls = tell.mock.calls.map(([told]) => [told.technicianId, told.say(told.customer)]);
+    tell.mockRestore();
+    process.env.GATE_TECH_ALERTS = 'true';
+    expect(calls).toEqual([['tech-1', 'Jordan E. approved Treat today']]);
+    expect(pushFieldTechnician).not.toHaveBeenCalled();
   });
 
   test('acceptOnsiteAssessmentVisit1 refuses 409 ONSITE_ASSESSMENT_UNAVAILABLE when tech left or offer expired', async () => {

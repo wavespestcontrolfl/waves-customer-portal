@@ -39,7 +39,7 @@ export function formatMixAmount(amount, unit, amountMax, gallons = 1) {
   return text;
 }
 
-// `sprayers` defaults to the pest cards' three; a card with its own tanks (Tree & Shrub: its rig is 110 gal) passes them.
+// `sprayers` defaults to the pest cards' three; a card with its own tanks (Tree & Shrub: B&G and FlowZone) passes them.
 export function mixTable(mixRates, sprayers = SPRAYERS) {
   const rows = (Array.isArray(mixRates) ? mixRates : []).filter((row) => row && row.product);
   const used = new Set();

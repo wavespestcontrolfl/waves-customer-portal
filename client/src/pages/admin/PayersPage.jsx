@@ -129,7 +129,7 @@ function PayerList({ payers, loading, loadError, load, search, openStatements, o
               className="max-md:mt-2 md:shrink-0"
               actions={[
                 { key: "statements", label: "Statements", "aria-label": `Statements for ${p.display_name}`, onClick: (event) => openStatements(p, event) },
-                { key: "edit", label: "Edit", "aria-label": `Edit ${p.display_name}`, onClick: (event) => { event.currentTarget.focus({ preventScroll: true }); openEdit(p); } },
+                { key: "edit", label: "Edit", variant: "row", "aria-label": `Edit ${p.display_name}`, onClick: (event) => { event.currentTarget.focus({ preventScroll: true }); openEdit(p); } },
               ]}
             />
           </article>

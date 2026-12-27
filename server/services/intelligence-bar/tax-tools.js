@@ -449,7 +449,7 @@ async function getArAging({ min_amount = 0 }) {
       '61_90_days': Math.round(owed.aging.days_90),
       over_90_days: Math.round(owed.aging.over_90),
     },
-    top_balances: owed.top_balances.slice(0, 10).map(({ customer, tier, amount, status, due_date, phone }) => ({ customer, tier, amount, status, due_date, phone })),
+    top_balances: owed.top_balances.slice(0, 10).map(({ customer, payer, tier, amount, status, due_date, phone }) => ({ customer, payer, tier, amount, status, due_date, phone })),
   };
 }
 

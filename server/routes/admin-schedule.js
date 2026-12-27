@@ -7214,6 +7214,15 @@ router.get('/held-visits', requireAdmin, async (req, res) => {
   }
 });
 
+// GET /api/admin/schedule/unassigned — every upcoming visit nobody has yet, who may take each and the suggested one
+// (owner 2026-12-26). Reads only; PUT /:id/assign gives it to someone.
+router.get('/unassigned', requireAdmin, async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    return res.json({ visits: await require('../services/unassigned-visits').listUnassignedVisits() });
+  } catch (err) { return next(err); }
+});
+
 // POST /api/admin/schedule/held-visits/:callLogId/dismiss — Dismiss on a held row (owner
 // 2026-11-01): the office will not book it. The call stops showing on the strip and its open
 // booking-miss bells close as this person's Done. No visit, card or message changes.

@@ -1,3 +1,6 @@
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 // tech-visit-notifications.js — the assigned field tech's card + one-line
 // push for assignment / removal / move / cancel (Field Team Program Phase 0
 // item 2). Silent rules are the contract: gate off, the actor's own change,

@@ -170,7 +170,7 @@ describe('CreateAppointmentModal 14-day nearby-visit heads-up', () => {
 
     await waitFor(() => {
       expect(screen.queryByTestId('nearby-property-visits-notice')).toBeNull();
-      expect(screen.queryByLabelText(/^Technician$/i)).toBeNull();
+      expect(screen.getByLabelText(/^Technician$/i).value).toBe('');
     });
   });
 

@@ -167,7 +167,7 @@ describe('Admin Scoreboard v2 preview and Waiting-on-you panel', () => {
     expect(screen.queryByText(/Owner ratings/i)).not.toBeInTheDocument();
   });
 
-  it('shows calm empty Waiting-on-you state and lists former technician', async () => {
+  it('leaves Waiting on you out when nothing is waiting, and lists a former technician', async () => {
     adminFetch.mockImplementation(path => {
       if (path === '/admin/tech-rewards-scoreboard') {
         return reply({ technicians: [{ id: 'tech-1', name: 'Sample Alpha' }, { id: 'tech-9', name: 'Sample Former', active: false }] });
@@ -176,8 +176,9 @@ describe('Admin Scoreboard v2 preview and Waiting-on-you panel', () => {
       return reply({ scoreboard: { ...BOARD_V2, technician: { id: 'tech-9', name: 'Sample Former' } } });
     });
     render(<ScoreboardPreview />);
-    expect(await screen.findByText('Nothing waiting on you right now.')).toBeInTheDocument();
     const select = screen.getByLabelText('Technician');
+    await within(select).findByRole('option', { name: 'Sample Alpha' });
+    expect(screen.queryByText('Waiting on you')).toBeNull();
     expect(within(select).getAllByRole('option').map(o => o.textContent)).toEqual([
       'Choose a technician', 'Sample Alpha', 'Sample Former (no longer active)',
     ]);

@@ -58,6 +58,17 @@ describe('get_outstanding_balances aging', () => {
     expect(result).toEqual(expect.objectContaining({ overdue_count: 3, over_60_count: 1, over_60_amount: 996 }));
   });
 
+  test('names the payer that owes a bill, and a customer with no last name by the first name alone', async () => {
+    db.mockImplementation(() => rowsQB([
+      { ...invoice('payer-bill', 620, null), last_name: 'Resident', payer_name: 'Synthetic Property Management' },
+      { ...invoice('own-bill', 80, null), last_name: null, payer_name: null },
+    ]));
+    const result = await executeDashboardTool('get_outstanding_balances', {});
+    expect(result.top_balances.map((row) => [row.customer, row.payer])).toEqual([
+      ['Synthetic Resident', 'Synthetic Property Management'], ['Synthetic', null],
+    ]);
+  });
+
   test('lists the 15 largest, or every bill for the page that shows the whole list', async () => {
     jest.useFakeTimers({ now: new Date('2026-10-24T13:00:00Z') });
     const bills = Array.from({ length: 17 }, (_, i) => invoice(`bill-${i + 1}`, 100 - i, pgDate(2026, 10, 23 - i)));

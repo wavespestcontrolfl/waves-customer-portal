@@ -347,7 +347,7 @@ button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-
 @media (prefers-reduced-motion: reduce) { .ui-talk-bar__spin { animation: none; } .ui-talk-bar__bar { transition: none; } }
 
 /* Waves AI: the box at the top of every admin page (GlobalCommandPalette.jsx). The Schedule search is the same box
-   (ScheduleClientSearch.jsx). At rest Waves AI shows only the Waves face; the search also shows "Search" and its mic. */
+   (ScheduleClientSearch.jsx). Each says its name and shows its mic at rest. */
 .ask-bar {
   box-sizing: border-box; width: 100%; max-width: 1300px; margin: 0 auto 14px;
   border: 1px solid var(--waves-border-strong, var(--border-strong, #bfd2e2)); border-radius: 16px;
@@ -367,7 +367,7 @@ button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-
 }
 .ask-bar__search input::-webkit-search-cancel-button { display: none; }
 .ask-bar__clear { align-self: center; color: var(--text-secondary, #52637a); }
-.ask-bar .ask-bar__input::placeholder, .ask-bar .ask-bar__search input::placeholder { color: var(--text-secondary, #52637a); opacity: 1; }
+.ui-search input::placeholder, .ask-bar .ask-bar__input::placeholder, .ask-bar .ask-bar__search input::placeholder { color: var(--text-secondary, #52637a); opacity: 1; }
 .ask-bar__tools { display: flex; align-self: flex-end; align-items: center; gap: 6px; padding: 9px 9px 9px 0; }
 .ask-bar__mic { display: flex; }
 .ask-bar [hidden], .ask-bar__tools [hidden] { display: none; }

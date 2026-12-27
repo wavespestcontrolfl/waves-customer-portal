@@ -123,6 +123,8 @@ import { visitRateIn } from "../../lib/visit-rates";
 import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
 import { OpenProductContext, OrderProductContext, stockProblem } from "../../components/admin/ProductName";
+import { ProductWarning, isPlanProblem, useProductWarnings, useRateWarning, useQuiet, useWarned } from "../../components/ProductWarnings";
+import { unreadOnly } from "../../lib/quiet-notes";
 import { LawnNitrogen, LawnPlanWarnings } from "../../components/schedule/LawnPlanChecks";
 import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
@@ -397,6 +399,8 @@ function softenApprovalWording(text) {
 // Rig-calibration states worth a closeout advisory line. A missing or
 // ambiguous rig is not one (the plan falls back to the protocol's default
 // carrier); only a calibration that exists but is stale or unverified is.
+// Lawn mix lines about the sprayer or an unmatched line: not product warnings (ProductWarnings.jsx).
+const HOW_TO_MIX = /calibration|sprayer|tank|unmatched/;
 const CALIBRATION_ADVISORY_CODES = new Set([
   "expired_calibration",
   "calibration_not_field_verified",
@@ -7010,11 +7014,13 @@ function RestockRequestButton({ productId, name, order, serviceId, corner = fals
 // grass shows its reason as a warning beside the rate; the rate always shows (owner 2026-11-26). `pending`: the card is being read again, so no rate
 // from the old read shows (the card's header says "Checking the amounts…").
 export function JobCardGoverned({ governed, D, pending = false }) {
+  const noteOf = useQuiet(unreadOnly);
   if (!governed) return null;
+  const rateNote = noteOf(governed.rateNote);
   const rate = (
     <>
       <div>Rate: {governed.rate}</div>
-      {governed.rateNote && <div role="alert" style={{ color: D.red }}>Warning: {governed.rateNote}</div>}
+      {rateNote && <div role="alert" style={{ color: D.red }}>Warning: {rateNote}</div>}
     </>
   );
   return (
@@ -7042,15 +7048,42 @@ function JobCardServiceAmount({ row, gallons, rigName, D }) {
   );
 }
 
+// Beside a planned amount. With product warnings off, only the weather and a number that is not on file.
+function AmountNote({ note, D }) {
+  const said = useQuiet(unreadOnly)(note);
+  return said ? <span role="alert" style={{ color: D.red, maxWidth: 220 }}>Warning: {said}</span> : null;
+}
+
+// The lawn mix's own warnings. With product warnings off, the notes, the sprayer, and what is missing or was not read.
+function LawnMixWarnings({ warnings, D }) {
+  const shown = useProductWarnings();
+  const stays = (w) => w.severity === "note" || HOW_TO_MIX.test(w.code) || isPlanProblem(w);
+  return warnings.filter((w) => shown || stays(w)).map((w, index) => (
+    // A standing sprayer number is a note, not an alert.
+    <div key={`${w.code}-${index}`} style={{ fontSize: 14, color: w.severity === "note" ? D.muted : D.red, marginBottom: 6 }}>
+      {" "}
+      <strong>{w.code.replace(/_/g, " ")}:</strong>
+      {w.message}
+    </div>
+  ));
+}
+
+// Why a searched product has no amount. With product warnings off, a product not for this lawn's grass has none and no reason.
+function NoMix({ mix }) {
+  const why = mix?.reason || "No mix available";
+  return <ProductWarning instead={mix?.grassHold ? "No amount for this lawn." : why}>{why}</ProductWarning>;
+}
+
 // What rides beside a searched product's amount (owner 2026-11-26): every check that used to withhold it as a warning (the dose's own, then
 // any chemical-group repeats), and each booked area add-on's rate under its service name in the same layout as the card's area add-on text.
 function JobCardMixNotes({ mix, D }) {
-  const notes = [mix?.warnings, mix?.rotationWarnings].flat().filter(Boolean);
+  const shown = useProductWarnings();
+  const notes = (shown ? [mix?.warnings, mix?.rotationWarnings] : [mix?.useNotes]).flat().filter(Boolean);
   return (
     <>
       {notes.length > 0 && (
         <div role="alert" style={{ fontSize: 14, color: D.red, display: "grid", gap: 4 }}>
-          {notes.map((warning, i) => <div key={i}>Warning: {warning}</div>)}
+          {notes.map((note, i) => <div key={i}>{shown && "Warning: "}{note}</div>)}
         </div>
       )}
       {mix?.governedRates?.map((row) => (
@@ -7116,6 +7149,7 @@ function JobCardSpreader({ spreader, pending, D }) {
 
 // The protocol's rates for a product no plan has sized for this visit (tree & shrub, pest): one line per place it goes.
 function JobCardRates({ rates, pending, D }) {
+  const warningOf = useRateWarning();
   if (pending || rates.length === 0) return null;
   return (
     <div style={{ display: "grid", gap: 6, padding: "0 14px 12px", fontSize: 16, color: D.text }}>
@@ -7123,7 +7157,7 @@ function JobCardRates({ rates, pending, D }) {
         <div key={i}>
           {rates.length > 1 && <div style={{ color: D.muted }}>{rate.where}</div>}
           {rate.amounts.map((amount) => <div key={amount} style={{ fontWeight: 500 }}>{amount}</div>)}
-          {rate.warning && <div role="alert" style={{ color: D.red }}>Warning: {rate.warning}</div>}
+          {warningOf(rate) && <div role="alert" style={{ color: D.red }}>Warning: {warningOf(rate)}</div>}
         </div>
       ))}
     </div>
@@ -7162,7 +7196,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, F
       {stock && <span style={{ color: lacking ? D.red : D.muted }}>{stock}</span>}
       {amount && <span style={{ color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
       {/* The warning rides beside the amount wherever the amount shows, collapsed card included (owner 2026-11-26). */}
-      {p.amountNote && !pending && <span role="alert" style={{ color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span>}
+      {!pending && <AmountNote note={p.amountNote} D={D} />}
       {pending && <span style={{ color: D.muted }}>Checking the amounts…</span>}
     </>
   );
@@ -7181,7 +7215,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, F
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
         {!pending && p.short && <div style={{ color: D.red }}>{Number(p.onHand) > 0 && `${fmtAmount(p.onHand, p.onHandUnit)} left. `}{need}</div>}
         {p.stockNote && <div style={{ color: D.muted }}>{p.stockNote}</div>}
-        {p.rotation && <div style={{ color: D.muted }}>{p.rotation}</div>}
+        {p.rotation && <ProductWarning of={p.rotation}><div style={{ color: D.muted }}>{p.rotation}</div></ProductWarning>}
         <StopDocuments product={p} D={D} />
       </div>
     </Frame>
@@ -7343,7 +7377,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
                 {mix.serviceAmounts.map((row) => <JobCardServiceAmount key={row.service} row={row} gallons={mix.gallons ?? gallons} rigName={mix.rig?.name} D={D} />)}
               </div>
             ) : (
-              <div style={{ fontSize: 13, color: D.red }}>{mix?.reason || "No mix available"}</div>
+              <div style={{ fontSize: 13, color: D.red }}><NoMix mix={mix} /></div>
             )}
             {/* A card's label rate holds only at its own spray volume (Tekko Pro on cockroaches: 1 gal per 1,000 sq ft). */}
             {!busy && mix?.amount != null && mix.sprayVolumeGalPer1000 > 0 && (
@@ -7417,7 +7451,7 @@ function JobCardWeatherSection({ card, products, D }) {
 function JobCardMixSection({ card, lawn, D }) {
   if (lawn?.pending) return <p role="status">Checking the amounts…</p>;
   const ticks = lawn?.ticks || "";
-  const primaryGallons = !card.serviceLine || card.serviceLine === "lawn" || card.serviceLine === "tree_shrub" ? 110 : 4;
+  const primaryGallons = !card.serviceLine || card.serviceLine === "lawn" ? 110 : 4;
   return (
     <>
       {!card.hideTank && (
@@ -7488,8 +7522,8 @@ function VisitSheetButtons({ card, onOpen, D }) {
 function VisitSheets({ open, onOpen, card, lawn, D }) {
   const onClose = () => onOpen(null);
   const sheet = {
-    mix: () => <MixSheet layer={OVER_VISIT} lawnGrass={card.lawnGrass} ownIds={(card.products || []).map((p) => p.id)} lines={[mixLineOf(card)]} onClose={onClose} />,
-    photo: () => <VisitDiagnose card={card} colors={D} onOther={() => onOpen("mix")} onClose={onClose} />,
+    mix: () => <MixSheet layer={OVER_VISIT} lawnGrass={card.lawnGrass} ownIds={(card.products || []).map((p) => p.id)} lines={[card.serviceLine === "palm" ? "tree_shrub" : mixLineOf(card)]} onClose={onClose} />,
+    photo: () => <VisitDiagnose card={card} onOther={() => onOpen("mix")} onClose={onClose} />,
     tank: () => <StopSheet title="Tank" onClose={onClose} D={D}><JobCardMixSection card={card} lawn={lawn} D={D} /></StopSheet>,
   }[open];
   return sheet ? <VisitRatesContext.Provider value={card.serviceId}>{sheet()}</VisitRatesContext.Provider> : null;
@@ -7628,6 +7662,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
   useLockBodyScroll();
   const adminShellClass = useAdminPortalShellClass();
   const fieldClass = useFieldPortalClass();
+  const productWarnings = useProductWarnings();
   const D = PROTOCOL_THEME;
   const [lawnProtocol, setLawnProtocol] = useState(null);
   const [lawnMix, setLawnMix] = useState(null);
@@ -8002,7 +8037,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
             key={service.id}
             context="dispatch"
             buildPageData={() => ({
-              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pestSize.picked),
+              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pestSize.picked, productWarnings),
               customer_id: service.customerId,
               serviceType: panelServiceType,
               date: service.scheduledDate || service.date || null,
@@ -8268,21 +8303,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                               .map((line) => <div key={line}>{line}</div>)}{" "}
                           </div>{" "}
                         </div>
-                        {(lawnMix.warnings || []).map((w, index) => (
-                          <div
-                            key={`${w.code}-${index}`}
-                            style={{
-                              fontSize: 14,
-                              // A standing sprayer number is a note, not an alert.
-                              color: w.severity === "note" ? D.muted : D.red,
-                              marginBottom: 6,
-                            }}
-                          >
-                            {" "}
-                            <strong>{w.code.replace(/_/g, " ")}:</strong>
-                            {w.message}
-                          </div>
-                        ))}
+                        <LawnMixWarnings warnings={lawnMix.warnings || []} D={D} />
                         {(lawnMix.items || []).map((item, i) => {
                           const areaMix = item.jobMix || item.plannedMix;
                           const tankMix = item.fullTankMix || item.plannedFullTankMix;
@@ -10281,7 +10302,8 @@ export function treeShrubCloseoutBlocksClient({
 }) {
   if (isIncompleteVisit) return [];
   const blocks = [];
-  const push = (message, field) => blocks.push({ message, field });
+  // `limit`: a product warning, not something missing or wrong on the form (ProductWarnings.jsx).
+  const push = (message, field, limit) => blocks.push({ message, field, ...(limit && { limit }) });
   const bedSqft = treeShrubNumber(closeout.bedSqft);
   const palmCount = treeShrubNumber(closeout.palmCount);
   const palmRootZoneSqft = treeShrubNumber(closeout.palmRootZoneSqft);
@@ -10320,7 +10342,7 @@ export function treeShrubCloseoutBlocksClient({
   if (snapshotYtd === null || snapshotYtd < 0 || !Number.isInteger(snapshotYtd)) {
     push("Record Snapshot applications year-to-date.", "snapshotAppliedYtd");
   } else if (snapshotYtd > 4) {
-    push("Snapshot applications YTD cannot exceed the quarterly program limit.", "snapshotAppliedYtd");
+    push("Snapshot applications YTD cannot exceed the quarterly program limit.", "snapshotAppliedYtd", true);
   }
   if (!String(closeout.fertilizerAppliedYtd || "").trim()) {
     push("Record fertilizer applied YTD or none.", "fertilizerAppliedYtd");
@@ -10339,7 +10361,7 @@ export function treeShrubCloseoutBlocksClient({
   }
   if (productFlags.hasNpFertilizer && (treeShrubDateInBlackout(service, closeout.ordinanceZone)
     || (productFlags.hasNutriRoot && treeShrubDateInBlackout(service, fertilizerContext?.ordinanceZone || "other_unknown")))) {
-    push("N/P fertilizer is blocked for this ordinance zone from June 1 through September 30.", "ordinanceZone");
+    push("N/P fertilizer is blocked for this ordinance zone from June 1 through September 30.", "ordinanceZone", true);
   }
 
   if (closeout.injectionPerformed || productFlags.hasInjectionProduct) {
@@ -14425,7 +14447,8 @@ export function CompletionPanel({
   // office/N-budget/manager approval ceremonies are gone — each condition is
   // one quiet line the tech can read and move past. The server records the
   // same conditions on the completion for the audit trail.
-  const closeoutAdvisories = [
+  const warned = useWarned(), productWarnings = useProductWarnings(), quietLimit = useQuiet(unreadOnly);
+  const closeoutAdvisories = [...warned([
     ...(blackoutApprovalRequired ? [blackoutHelpText] : []),
     ...offPlanNpAdvisories,
     ...(nLimitApprovalRequired
@@ -14440,7 +14463,7 @@ export function CompletionPanel({
     // shows both); only the label-ceiling rows step aside for the approval text, which already lists them.
     ...(!isIncompleteVisit
       ? treeShrubRateAdvisories({ selectedProducts, highRateSelectedProducts, primaryIsTreeShrub: serviceLineForCloseout === "tree_shrub" && !managerApprovalRequired, treeShrubWork: hasTreeShrubWork })
-      : []),
+      : [])]),
     ...(calibrationRequired && !isIncompleteVisit
       ? treatmentPlanCalibrationBlocks
           .map((block) => block?.message)
@@ -14490,7 +14513,7 @@ export function CompletionPanel({
         customerRecap,
         notes,
         isIncompleteVisit,
-      })
+      }).filter((block) => productWarnings || !block.limit)
     : [];
   const typedPesticideComplianceWarnings = completionPesticideComplianceWarnings({
     isTypedFindings,
@@ -18749,7 +18772,7 @@ export function CompletionPanel({
     .map((note) => (note.key === "testPatchFirst" ? BERMUDA_TEST_PATCH_LINE : note.text)))];
   // The actions list's own warnings (/completion-actions): why the bermuda removal mix is not
   // offered (an excluded cultivar, a blocked or capped product), one short line each.
-  const protocolActionWarningLines = [...new Set((protocolActionMeta?.warnings || []).map((warning) => warning?.message).filter(Boolean))];
+  const protocolActionWarningLines = [...new Set((protocolActionMeta?.warnings || []).filter((warning) => productWarnings || isPlanProblem(warning)).map((warning) => warning?.message).filter(Boolean))];
   const selectedProtocolActionCount = protocolActionSelectOptions.filter(
     (opt) => opt.selected,
   ).length;
@@ -19294,11 +19317,10 @@ export function CompletionPanel({
   );
   // Taurus SC's yearly label limit at this home, shown in both layouts. Warns only, never blocks the save.
   // Subterranean termite visits are governed by the separate termite label section, not the exterior perimeter pest cap.
-  const mixNotes = [taurusYearlyNote(taurusYearly, selectedProducts, {
+  const mixNotes = [quietLimit(taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
-    countChecked: protocolCompletionDefaultsSettled,
-    service,
-  }), termiteMixNote(service, selectedProducts), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
+    countChecked: protocolCompletionDefaultsSettled, service,
+  })), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";

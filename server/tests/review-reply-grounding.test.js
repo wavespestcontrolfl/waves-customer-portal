@@ -89,7 +89,12 @@ describe('account-derived facts', () => {
   test('tenure buckets count ET calendar days (DATE strings never shift; instants read on the ET clock)', () => {
     expect(G.tenureBucket('2026-08-01', NOW)).toBe('new');
     expect(G.tenureBucket('2026-01-01', NOW)).toBe('established');
-    expect(G.tenureBucket('2024-06-01', NOW)).toBe('long_term');
+    expect(G.tenureBucket('2025-06-01', NOW)).toBe('long_term');
+    expect(G.tenureBucket('2024-06-01', NOW)).toBe('multi_year');
+    // Two FULL calendar years, leap day included: a day short is still long_term.
+    expect(G.tenureBucket('2023-08-29', new Date('2025-08-28T16:00:00Z'))).toBe('long_term');
+    expect(G.tenureBucket('2023-08-28', new Date('2025-08-28T16:00:00Z'))).toBe('multi_year');
+    expect(G.tenureBucket('2024-02-29', new Date('2026-02-28T17:00:00Z'))).toBe('long_term');
     expect(G.tenureBucket(null, NOW)).toBeNull();
     // Anniversary boundary: 2026-08-28 03:00Z is still 08-27 in ET → 364 days.
     expect(G.tenureBucket('2025-08-28', new Date('2026-08-28T03:00:00Z'))).toBe('established');
@@ -177,7 +182,7 @@ describe('buildReplyGrounding', () => {
     mockState.customers = [{ id: 'cust-1', city: 'Sarasota', member_since: '2024-06-01', created_at: '2023-01-15' }];
     mockState.scheduled_services = [{ customer_id: 'cust-1', status: 'completed', service_type: 'pest_control', scheduled_date: '2026-08-10' }];
     g = await G.buildReplyGrounding(review);
-    expect(g.account.tenure).toBe('long_term');
+    expect(g.account.tenure).toBe('multi_year');
   });
 
   test('a click auto-link (unconfirmed) grounds as review-only: no account facts from a probabilistic match', async () => {
@@ -358,5 +363,10 @@ describe('accountFingerprint — servicesPerformed', () => {
     expect(G.accountFingerprint(base)).not.toBe(G.accountFingerprint(changed));
     const reordered = { ...changed, servicesPerformed: ['Quarterly Pest Control', 'Cockroach Treatment'] };
     expect(G.accountFingerprint(changed)).toBe(G.accountFingerprint(reordered));
+  });
+  test('the two-year bucket does not change the hash, so a draft stored before it existed is not "moved"', () => {
+    const base = { relationship: 'recurring', tenure: 'long_term', serviceCategories: ['pest control'], servicesPerformed: ['Pest Control'], city: 'Venice' };
+    expect(G.accountFingerprint({ ...base, tenure: 'multi_year' })).toBe(G.accountFingerprint(base));
+    expect(G.accountFingerprint({ ...base, tenure: 'established' })).not.toBe(G.accountFingerprint(base));
   });
 });

@@ -84,8 +84,8 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     const [first, ...rest] = INTERNAL_TEST_CUSTOMERS[0].split(' ');
     return { first_name: first, last_name: rest.join(' ') };
   };
-  const visit = (customerId, status) => trx('scheduled_services').insert({
-    customer_id: customerId, scheduled_date: today, service_type: 'Quarterly Pest Control Service', status,
+  const visit = (customerId, status, fields = {}) => trx('scheduled_services').insert({
+    customer_id: customerId, scheduled_date: today, service_type: 'Quarterly Pest Control Service', status, ...fields,
   });
   function invoice(customerId, fields) {
     const id = randomUUID();
@@ -95,7 +95,7 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     });
   }
 
-  test("today's completion follows the Schedule: parked and cancelled visits are off the day, skipped and missed stops are not left", async () => {
+  test("today's stops are the ones done or still to do: parked, cancelled, skipped, missed, held and test visits are off the day", async () => {
     const read = async () => {
       const day = await (await fetch(`${base}/dashboard/today-completion`)).json();
       const { service } = await computeCoreKpis('today');
@@ -106,14 +106,27 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     for (const status of ['completed', 'completed', 'pending', 'skipped', 'no_show', 'rescheduled', 'cancelled']) await visit(id, status);
     const after = await read();
     const delta = (key) => after[key] - before[key];
-    expect(delta('total')).toBe(5);
+    expect(delta('total')).toBe(3);
     expect(delta('completed')).toBe(2);
-    // Completed + remaining + skipped + no-show add up to the total.
+    // Completed + remaining add up to the total.
     expect([delta('remaining'), delta('skipped'), delta('noShow')]).toEqual([1, 1, 1]);
     expect(delta('cancelled')).toBe(1);
-    // The Service Completion tile on the same tab counts the same day the same way.
+    // The Service Completion tile is a rate, so a skipped or missed stop still counts against it.
     expect(delta('kpiScheduled')).toBe(5);
     expect(delta('kpiCompleted')).toBe(2);
+    const testId = await customer(testAccount());
+    for (const status of ['pending', 'completed']) await visit(testId, status);
+    const { total, completed, kpiScheduled, kpiCompleted } = after;
+    expect(await read()).toMatchObject({ total, completed, kpiScheduled, kpiCompleted });
+    const gate = process.env.GATE_VISIT_HOLD;
+    process.env.GATE_VISIT_HOLD = 'true';
+    try {
+      await visit(id, 'pending', { held_at: new Date() });
+      expect((await read()).total).toBe(after.total);
+    } finally {
+      if (gate === undefined) delete process.env.GATE_VISIT_HOLD;
+      else process.env.GATE_VISIT_HOLD = gate;
+    }
   });
 
   test('net plan revenue subtracts the rate saved at cancellation and leaves the test account out', async () => {

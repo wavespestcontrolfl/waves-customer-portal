@@ -1198,7 +1198,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     onReplayed: refreshScheduleSilently,
   });
 
-  // "From calls, not on the calendar" strip (GATE_CALL_HELD_VISIT). Fail-soft:
+  // The unbooked callers of the "Needs someone" card (GATE_CALL_HELD_VISIT). Fail-soft:
   // any error or an off gate leaves the list empty and the page unchanged.
   // A new date or view drops any pending Book it lookup with the old rows
   // (a plain refresh of the same day does not).
@@ -1883,7 +1883,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         <div className="flex flex-col">
           <ScheduleStatusBar hidden={isMobile} weather={dayWeather} />
           <SavedCloseouts operatorId={fastCompleteOperatorId} services={services} sheetOpen={fastSheetOpen} onOpen={openSavedCloseout} listed={!isAdminRole} loading={loading} />
-          <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} />
+          <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} page={{ phoneDay, isAdminRole, offlineSnapshotAt, data, refreshKey: scheduleRefreshKey, onAssigned: refreshScheduleSilently }} />
           {!offlineSnapshotAt && (
             <CalendarRemindersStrip
               date={date} isAdmin={isAdminRole} currentUserId={fastCompleteOperatorId} request={adminFetch}

@@ -339,8 +339,8 @@ const ATTACHMENT_MAX_MB = ATTACHMENT_MAX_BYTES / 1024 / 1024;
 const ATTACHMENT_ACCEPT = ".jpg,.jpeg,.png,.gif,.tif,.tiff,.bmp,.pdf";
 const ATTACHMENT_ALLOWED_TYPE_LABEL = "JPG, PNG, GIF, TIFF, BMP, and PDF";
 export const ATTACHMENT_HELP_TEXT = `Attach up to ${ATTACHMENT_MAX_COUNT} files totaling ${ATTACHMENT_MAX_MB} MB. Supported file types: ${ATTACHMENT_ALLOWED_TYPE_LABEL}.`;
-export const ATTACHMENT_VISIBILITY_TEXT =
-  "Customers see these files on the invoice/payment link, not as email attachments.";
+// Names who sees the files and where; they are not attached to the email.
+const ATTACHMENTS_TITLE = "Files on the customer's pay link";
 const ATTACHMENT_ALLOWED_TYPES = new Set([
   "image/jpeg",
   "image/png",
@@ -1113,7 +1113,7 @@ function invoiceHeaderActions({ tab, builderPending, builderDirty, confirm, setE
       },
     }];
   }
-  const actions = [{ label: "Create invoice", icon: Plus, disabled: builderPending, onClick: () => { if (!builderPending) setTab("create"); } }];
+  const actions = [{ label: "Invoice", icon: Plus, disabled: builderPending, onClick: () => { if (!builderPending) setTab("create"); } }];
   if (getAdminUser()?.role === "admin") actions.push({ label: "Record check", icon: Banknote, onClick: openCheckModal });
   return actions;
 }
@@ -1175,9 +1175,9 @@ export default function AdminInvoicesPage() {
         ariaLabel="Invoice sections"
       />
       {tab === "list" && (<>
-        <ZelleNoticesCard showToast={showToast} refreshKey={noticesRefreshKey} onRefresh={handleZelleRefresh} />
+        <ZelleNoticesCard hidden={section !== "all"} showToast={showToast} refreshKey={noticesRefreshKey} onRefresh={handleZelleRefresh} />
         <CheckDepositsSection
-          adminFetch={adminFetch}
+          section={section} adminFetch={adminFetch}
           adminUpload={adminUpload}
           showToast={showToast}
           refreshKey={listRefreshKey}
@@ -1378,7 +1378,7 @@ export function noticeEmptyCandidatesText(n = {}) {
   if (n?.live_match_truncated) return "Too many open invoices at this amount to finish live matching — check invoices before ignoring.";
   return Number(n?.stale_candidates_filtered) > 0
     ? "Saved candidate invoices no longer qualify for Apply — check outstanding balances before ignoring."
-    : "No candidate invoices — record it from the invoice if it exists, or ignore.";
+    : "";
 }
 function noticeOpenBalanceClause(hint) {
   if (hint.open_balance_complete !== true || hint.open_balance_cents == null) return { text: "Open balance: unavailable — check account before ignoring.", alert: true };
@@ -1451,7 +1451,8 @@ function noticeAmount(n) {
     ? "—"
     : fmtMoney(n.amount_cents / 100);
 }
-function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0 }) {
+// Hidden, not unmounted, off the All section: a payment being applied keeps its lock and its result.
+function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0, hidden = false }) {
   const [confirm, confirmDialog] = useConfirmDialog();
   const busyRef = useRef(false);
   const loadRequestRef = useRef(0);
@@ -1484,7 +1485,7 @@ function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0 }) {
   useEffect(() => {
     load();
   }, [load, refreshKey]);
-  if (!notices.length && !error) return null;
+  if (hidden || (!notices.length && !error)) return null;
   const apply = async (n) => {
     if (busyRef.current) return;
     const ordered = orderNoticeCandidates(n.candidates);
@@ -1617,11 +1618,7 @@ function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0 }) {
               </div>
               <ZelleNoticePaidHint notice={n} />
             </div>
-            <div
-              style={{
-                minWidth: 0,
-              }}
-            >
+            <div className="min-w-0">
               {ordered.length ? (
                 <Field
                   className="min-w-0"
@@ -1651,7 +1648,7 @@ function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0 }) {
               )}
               {selectionHint && <div style={{ marginTop: 4 }} className="text-ui-body text-ink-secondary">{selectionHint}</div>}
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid auto-cols-fr grid-flow-col gap-2">
               <TapButton
                 disabled={pending}
                 onClick={() => ignore(n)}
@@ -1660,13 +1657,15 @@ function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0 }) {
               >
                 Ignore
               </TapButton>
-              <TapButton
-                disabled={!selectedExact || pending}
-                onClick={() => apply(n)}
-                loading={busy?.id === n.id && busy.action === "apply"}
-              >
-                Apply &amp; send receipt
-              </TapButton>
+              {ordered.length > 0 && (
+                <TapButton
+                  disabled={!selectedExact || pending}
+                  onClick={() => apply(n)}
+                  loading={busy?.id === n.id && busy.action === "apply"}
+                >
+                  Apply &amp; send receipt
+                </TapButton>
+              )}
             </div>
           </div>
         );
@@ -2505,7 +2504,7 @@ function InvoiceList({
           error
           className="mt-4"
         >
-          Could not load more invoices. Use Load more to retry.
+          Could not load more invoices. Use Load to retry.
         </ActionFeedback>
       )}
       {invoices.length < total && (
@@ -2525,7 +2524,7 @@ function InvoiceList({
             disabled={loadingMore || listLoading}
             loading={loadingMore}
           >
-            {`Load more (${invoices.length} of ${total})`}
+            Load
           </TapButton>{" "}
         </div>
       )}
@@ -2877,7 +2876,6 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast }) {
   const [uploading, setUploading] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
   const fileRef = useRef(null);
-  const helpId = `invoice-attachments-${invoiceId}-help`;
   const statusId = `invoice-attachments-${invoiceId}-status`;
   const load = useCallback(async () => {
     setLoading(true);
@@ -2964,12 +2962,12 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast }) {
     );
   return (
     <RowPanel
-      title="Attachments"
+      title={ATTACHMENTS_TITLE}
       aside={
         <TapButton
           onClick={() => fileRef.current?.click()}
           disabled={!canAdd || uploading}
-          aria-describedby={`${helpId} ${statusId}`}
+          aria-describedby={statusId}
           loading={uploading}
         >
           <Upload size={14} strokeWidth={2.2} />
@@ -2978,9 +2976,6 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast }) {
       }
     >
       {confirmDialog}
-      <div id={helpId} className="text-ui-body text-ink-secondary">
-        {ATTACHMENT_VISIBILITY_TEXT}
-      </div>
       <input
         id={`invoice-attachments-${invoiceId}`}
         name="invoice_attachments"
@@ -2989,7 +2984,7 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast }) {
         multiple
         accept={ATTACHMENT_ACCEPT}
         onChange={handleFiles}
-        aria-describedby={`${helpId} ${statusId}`}
+        aria-describedby={statusId}
         className="hidden"
       />
       {attachments.length > 0 && (
@@ -4658,19 +4653,7 @@ function AnnualPrepayModal({
           Invoice #{invoice.invoice_number} · {invoice.first_name}{" "}
           {invoice.last_name}
         </div>
-        <div
-          style={{
-            padding: "10px 12px",
-            border: "1px solid var(--border-default)",
-            lineHeight: 1.45,
-          }}
-          className="bg-zinc-100 rounded-md text-ui-body text-ink-secondary"
-        >
-          The customer's invoice will show the dates this payment covers. With a
-          service type and visit count, paying it also marks that many scheduled
-          visits prepaid, so they are not billed again.
-        </div>
-        <Field label={<>Coverage start</>} className="min-w-0">
+        <Field label={<>Coverage start, shown on the invoice</>} className="min-w-0">
           <Input
             type="date"
             value={start}
@@ -4688,7 +4671,7 @@ function AnnualPrepayModal({
             disabled={locked}
           />
         </Field>
-        <Field label={<>Service type covered</>} className="min-w-0">
+        <Field label={<>Service name on the schedule (optional)</>} className="min-w-0">
           <Input
             value={serviceType}
             onChange={(e) => setServiceType(e.target.value.slice(0, 100))}
@@ -4696,15 +4679,6 @@ function AnnualPrepayModal({
             disabled={locked}
           />
         </Field>
-        <div
-          style={{
-            marginTop: 4,
-          }}
-          className="text-ui-body text-ink-secondary"
-        >
-          Use the same name as the scheduled visits. Leave blank to mark no
-          visits prepaid.
-        </div>
         <div
           style={{
             display: "flex",
@@ -4735,7 +4709,7 @@ function AnnualPrepayModal({
               flex: 1,
             }}
           >
-            <Field label={<>Visits covered</>} className="min-w-0">
+            <Field label={<>Visits to mark prepaid</>} className="min-w-0">
               <Input
                 type="number"
                 min={1}
@@ -4754,8 +4728,7 @@ function AnnualPrepayModal({
             }}
             className="text-ui-body text-alert-fg"
           >
-            Enter a visit count (1–24) for this service type, or clear the
-            service type.
+            Enter 1 to 24 visits for this service, or clear the service name.
           </div>
         )}
         <Field label={<>Plan label</>} className="min-w-0">
@@ -4990,17 +4963,6 @@ function PaymentPlanModal({
           </div>
         )}
         <NoteField value={notes} onChange={setNotes} max={500} rows={3} disabled={saving} />
-        <div
-          style={{
-            marginTop: 14,
-            padding: "10px 12px",
-            border: "1px solid var(--border-default)",
-            lineHeight: 1.45,
-          }}
-          className="bg-zinc-100 rounded-md text-ui-body text-ink-secondary"
-        >
-          Emails the plan to the customer.
-        </div>
         </DialogBody><DialogFooter>
           <TapButton
             onClick={onClose}
@@ -5014,7 +4976,7 @@ function PaymentPlanModal({
             disabled={createDisabled}
             loading={saving}
           >
-            {"Create plan"}
+            Create &amp; email plan
           </TapButton>
         </DialogFooter>
     </Dialog>
@@ -6688,7 +6650,6 @@ function CreateInvoice({
         ? "Create draft"
         : "Schedule invoice";
   const canAddQueuedAttachments = canAddInvoiceAttachments(queuedAttachments);
-  const queuedAttachmentHelpId = "invoice-create-attachments-help";
   const queuedAttachmentStatusId = "invoice-create-attachments-status";
   const summaryRowStyle = (size = 12, weight = 400) => ({
     display: "grid",
@@ -7517,24 +7478,21 @@ function CreateInvoice({
         </Card>{" "}
         {!editMode && (
           <Card className="p-4">
-            {sectionHeader("Attachments")}
+            {sectionHeader(ATTACHMENTS_TITLE)}
             <input
               ref={attachmentInputRef}
               type="file"
               multiple
               accept={ATTACHMENT_ACCEPT}
               onChange={handleQueuedAttachments}
-              aria-describedby={`${queuedAttachmentHelpId} ${queuedAttachmentStatusId}`}
+              aria-describedby={queuedAttachmentStatusId}
               style={{
                 display: "none",
               }}
             />
-            <div id={queuedAttachmentHelpId} className="mb-3 text-ui-body text-ink-secondary">
-              {ATTACHMENT_VISIBILITY_TEXT}
-            </div>
             <TapButton
               onClick={() => attachmentInputRef.current?.click()}
-              aria-describedby={`${queuedAttachmentHelpId} ${queuedAttachmentStatusId}`}
+              aria-describedby={queuedAttachmentStatusId}
               disabled={builderBusy || !canAddQueuedAttachments}
               className="w-full gap-2 md:w-auto"
             >
@@ -7686,7 +7644,7 @@ function CreateInvoice({
                   size={38}
                 />
               </>}>
-                <Field className="min-w-0" label="Email message (optional)">
+                <Field className="min-w-0" label="Message in the email only (optional)">
                   <Textarea
                     data-own-mic="true"
                     value={emailMessage}
@@ -7696,14 +7654,6 @@ function CreateInvoice({
                   />
                 </Field>
               </BoxWithTools>{" "}
-              <div
-                style={{
-                  marginTop: 4,
-                }}
-                className="text-ui-body text-ink-secondary"
-              >
-                Shown in the email, not on the PDF.
-              </div>{" "}
             </div>
           )}{" "}
           <div
@@ -8136,6 +8086,10 @@ export function combinedReminderControls(customerSchedule) {
   ];
 }
 
+// What the reminders panel calls a stored state. "active" is the normal case, so it has no tag.
+const FOLLOWUP_STATUS_WORDS = { paused: "Paused", stopped: "Stopped", completed: "Finished", autopay_hold: "Waiting on autopay" };
+// A reason the system stored as a code reads as words; one the office typed stays as typed.
+const reminderReason = (reason) => (/^[a-z]+(_[a-z]+)+(:\S+)?$/.test(reason) ? reason.replace(/:.*/, "").replaceAll("_", " ") : reason);
 const ASK_REASON = { input: "Reason (optional)", optional: true };
 function FollowupPanel({ invoiceId, showToast }) {
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -8229,11 +8183,13 @@ function FollowupPanel({ invoiceId, showToast }) {
       </div>
     );
   const seq = data.sequence;
+  const status = seq?.status;
   const steps = data.steps || [];
   const nextStep = seq ? steps[seq.step_index] : null;
   const combinedSummary = combinedReminderSummary(data.customerSchedule);
   const combinedControls = combinedReminderControls(data.customerSchedule);
   const sendNowPlan = followupSendNowPlan(data);
+  if (!seq && !combinedSummary) return null;
   const askThenAct = async (path, message, confirmLabel) => {
     const reason = await confirm(message, { ...ASK_REASON, confirmLabel });
     if (reason !== null) act(path, { reason });
@@ -8249,11 +8205,11 @@ function FollowupPanel({ invoiceId, showToast }) {
   };
   return (
     <RowPanel
-      title="Automated follow-ups"
-      aside={<Badge>{seq ? seq.status.replace("_", " ") : "not scheduled"}</Badge>}
+      title="Reminders"
+      aside={FOLLOWUP_STATUS_WORDS[status] && <Badge>{FOLLOWUP_STATUS_WORDS[status]}</Badge>}
     >
       {confirmDialog}
-      {!seq && combinedSummary && (
+      {!seq && (
         <div
           style={{
             marginBottom: 10,
@@ -8272,9 +8228,8 @@ function FollowupPanel({ invoiceId, showToast }) {
           }}
           className="text-ui-body text-ink-secondary"
         >
-          {" "}
           <div>
-            Touches sent:{" "}
+            Reminders sent:{" "}
             <span className="font-medium">{seq.touches_sent}</span> of{" "}
             {steps.length}
           </div>
@@ -8287,25 +8242,24 @@ function FollowupPanel({ invoiceId, showToast }) {
           )}
           {seq.status === "autopay_hold" && (
             <div>
-              On autopay hold — will release after{" "}
-              {data.autopayFailureThreshold} failed attempts (
+              Starts after {data.autopayFailureThreshold} failed autopay tries (
               {seq.autopay_failures_observed} so far)
             </div>
           )}
           {seq.status === "paused" && seq.paused_reason && (
-            <div>Paused: {seq.paused_reason}</div>
+            <div>Reason: {reminderReason(seq.paused_reason)}</div>
           )}
           {seq.status === "stopped" && seq.stopped_reason && (
-            <div>Stopped: {seq.stopped_reason}</div>
+            <div>Reason: {reminderReason(seq.stopped_reason)}</div>
           )}
           {seq.last_touch_at && (
             <div>
-              Last touch: {formatETDateTime(seq.last_touch_at)} ET
+              Last sent: {formatETDateTime(seq.last_touch_at)} ET
             </div>
           )}
         </div>
       )}
-      {seq?.status === "active" && (
+      {status === "active" && (
         <div className="u-mobile-slider u-action-row flex gap-2">
           <TapButton disabled={busy} onClick={sendNow}>
             Send next now
@@ -8325,7 +8279,7 @@ function FollowupPanel({ invoiceId, showToast }) {
           </TapButton>
         </div>
       )}
-      {(seq?.status === "paused" || seq?.status === "autopay_hold") && (
+      {(status === "paused" || status === "autopay_hold") && (
         <div className="grid grid-cols-2 gap-2 md:max-w-md">
           <TapButton disabled={busy} onClick={() => act("resume")}>
             Resume

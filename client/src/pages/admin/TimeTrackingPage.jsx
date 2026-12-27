@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { Suspense, useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { Navigate, useOutletContext, useSearchParams } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { lazyPanel } from "../../components/LazyPanel";
@@ -38,7 +38,11 @@ const STAFF_SECTIONS = [
   { key: "team", label: "Roster" },
   { key: "documents", label: "Documents" },
   { key: "protocol-audit", label: "Audit" },
-  { key: "payroll", label: "Payroll" },
+  { key: "payroll", label: "Runs" },
+  { key: "payroll-employees", label: "Employees" },
+  { key: "payroll-leave", label: "Leave" },
+  { key: "payroll-share", label: "Share" },
+  { key: "payroll-forms", label: "Forms" },
   { key: "pay-stubs", label: "Paystubs" },
   { key: "scoreboard-preview", label: "Rewards" },
   { key: "recruiting", label: "Recruiting" },
@@ -47,6 +51,15 @@ const STAFF_SECTIONS = [
 // Grouped by operational responsibility so Staff never nests "Team > Staff > Team > Team"
 // and Pay / Rewards tabs live together instead of being split across Time and Team.
 // Every existing ?tab= leaf key stays identical for deep links and bookmarks.
+// The pages of Payroll, by ?tab= key. They are one component, so an open pay run or a half-typed form is
+// still there after a look at another Pay tab. `payroll` is the key older links hold.
+const PAYROLL_VIEWS = {
+  payroll: "runs",
+  "payroll-employees": "employees",
+  "payroll-leave": "leave",
+  "payroll-share": "share",
+  "payroll-forms": "forms",
+};
 const TIMETRACKING_TAB_GROUPS = [
   { key: "dashboard", label: "Dashboard", tabs: ["dashboard"] },
   {
@@ -62,7 +75,7 @@ const TIMETRACKING_TAB_GROUPS = [
   {
     key: "pay-rewards",
     label: "Pay",
-    tabs: ["payroll", "pay-stubs", "protocol-audit", "scoreboard-preview"],
+    tabs: [...Object.keys(PAYROLL_VIEWS), "pay-stubs", "protocol-audit", "scoreboard-preview"],
   },
   { key: "recruiting", label: "Recruiting", tabs: ["recruiting"] },
 ];
@@ -98,19 +111,19 @@ export function resolveStaffTab(rawTab, role, payrollAvailable = false, payStubs
     if (payStubsStatus === "loading") return null;
     return role === "admin" ? "approvals" : "dashboard";
   }
-  if (rawTab === "payroll") {
+  if (PAYROLL_VIEWS[rawTab]) {
     if (role !== "admin" || payrollAvailable === false) return "team";
-    return payrollAvailable === true ? "payroll" : null;
+    return payrollAvailable === true ? rawTab : null;
   }
   return rawTab;
 }
 
 function openStaffLeaves(group, leafOpen, role) {
-  return group.tabs.filter((key) => (leafOpen[key] ?? true) && (role === "admin" || !OFFICE_ONLY_STAFF_TABS.has(key)));
+  return group.tabs.filter((key) => ((PAYROLL_VIEWS[key] ? leafOpen.payroll : leafOpen[key]) ?? true) && (role === "admin" || !OFFICE_ONLY_STAFF_TABS.has(key)));
 }
 
 const AVAILABILITY_WORDS = {
-  payroll: "Checking payroll availability…",
+  ...Object.fromEntries(Object.keys(PAYROLL_VIEWS).map((key) => [key, "Checking payroll availability…"])),
   "pay-stubs": "Checking pay stub availability…",
   documents: "Checking document library…",
 };
@@ -123,7 +136,6 @@ const MODERN_TABS = {
   entries: EntriesTab,
   "protocol-audit": ProtocolAudit,
   "scoreboard-preview": ScoreboardPreview,
-  payroll: PayrollSettings,
   "pay-stubs": TechPayStubs,
   recruiting: RecruitingPage,
 };
@@ -143,12 +155,55 @@ function LegacyTabContent({ tab, showToast, staffProfile, payrollGateOpen, setTa
           showToast={showToast}
           staffProfile={staffProfile}
           payrollAvailable={payrollGateOpen}
-          onOpenPayroll={() => setTab("payroll")}
+          onOpenPayroll={() => setTab("payroll-employees")}
           mobileActionTarget={mobileActionTarget}
         />
       )}
     </>
   );
+}
+
+// Payroll stays loaded, out of sight, while Audit, Rewards or Paystubs is open. It loads on the first visit.
+function PayrollPages({ tab, group }) {
+  const view = PAYROLL_VIEWS[tab];
+  const [visited, setVisited] = useState(false);
+  useEffect(() => {
+    if (view) setVisited(true);
+    else if (group !== "pay-rewards") setVisited(false);
+  }, [view, group]);
+  return (view || visited) ? <div hidden={!view}><PayrollSettings view={view || null} /></div> : null;
+}
+
+// Every section opens at its top, not where the one before it was scrolled to.
+function useTopOfTab(tab) {
+  const shown = useRef(tab);
+  useLayoutEffect(() => {
+    if (shown.current === tab) return;
+    shown.current = tab;
+    document.getElementById("admin-main")?.scrollTo?.({ top: 0, behavior: "instant" });
+  }, [tab]);
+}
+
+// The message on screen, and the call that shows one: an error stays longer.
+function useStaffToast() {
+  const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
+  const showToast = useCallback((m, opts = {}) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    const message = String(m || "");
+    const isError = typeof opts.error === "boolean" ? opts.error : isErrorToastText(message);
+    setToast(message ? { message, isError } : null);
+    if (message) {
+      toastTimerRef.current = setTimeout(() => {
+        setToast(null);
+        toastTimerRef.current = null;
+      }, isError ? 5000 : 3500);
+    }
+  }, []);
+  useEffect(() => () => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+  }, []);
+  return [toast, showToast];
 }
 
 // The page's one toast, clear of the phone tab bar (56 px plus the safe area). It never takes a tap.
@@ -188,6 +243,7 @@ export default function TimeTrackingPage() {
   const office = staffRole === "admin";
   const tab = resolveStaffTab(rawTab, staffRole, payrollAvailable, payStubs.status, controlledDocumentsAvailable);
   const ModernTab = MODERN_TABS[tab];
+  useTopOfTab(tab);
   const leafOpen = { payroll: payrollGateOpen, "pay-stubs": payStubs.status === "ready", documents: office || controlledDocumentsAvailable === true };
   const visibleLeaves = (group) => openStaffLeaves(group, leafOpen, staffRole);
   const setTab = (value, weekStart = null) => {
@@ -201,23 +257,7 @@ export default function TimeTrackingPage() {
   };
   const activeGroup = TIMETRACKING_TAB_GROUPS.find((g) => g.tabs.includes(tab ?? rawTab)) || TIMETRACKING_TAB_GROUPS[0];
   useRenderedTabBeacon("/admin/timetracking", tab, [searchParams]);
-  const [toast, setToast] = useState(null);
-  const toastTimerRef = useRef(null);
-  const showToast = useCallback((m, opts = {}) => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    const message = String(m || "");
-    const isError = typeof opts.error === "boolean" ? opts.error : isErrorToastText(message);
-    setToast(message ? { message, isError } : null);
-    if (message) {
-      toastTimerRef.current = setTimeout(() => {
-        setToast(null);
-        toastTimerRef.current = null;
-      }, isError ? 5000 : 3500);
-    }
-  }, []);
-  useEffect(() => () => {
-    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-  }, []);
+  const [toast, showToast] = useStaffToast();
   const [mobileActionSlot, setMobileActionSlot] = useState(null);
   const groupSections = TIMETRACKING_TAB_GROUPS
     .filter((g) => visibleLeaves(g).length > 0)
@@ -263,6 +303,7 @@ export default function TimeTrackingPage() {
           mobileActionTarget={mobileActionSlot}
         />
       )}
+      <PayrollPages tab={tab} group={activeGroup.key} />
       {ModernTab && <Suspense fallback={<p role="status" className="m-0 text-ui-body text-ink-secondary">Loading…</p>}><ModernTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} stubs={payStubs} weekStartParam={searchParams.get("weekStart")} mobileActionTarget={mobileActionSlot} /></Suspense>}
       {tab === null && <p role="status" className="m-0 text-ui-body text-ink-secondary">{AVAILABILITY_WORDS[rawTab] || "Checking availability…"}</p>}
       <StaffToast toast={toast} />

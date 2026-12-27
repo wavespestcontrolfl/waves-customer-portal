@@ -130,10 +130,10 @@ export function SaveExample({ file, result }) {
   </>;
 }
 
-// On a visit, what it is and what that visit has for it; off one, how to treat it too.
-const Result = ({ result, use }) => (use ? <><Found result={{ ...result, protocol: null }} />{use([result.name])}</> : <Found result={result} />);
+// On a visit, what it is and the way to its other products; off one, how to treat it too.
+const Result = ({ result, use }) => (use ? <><Found result={{ ...result, protocol: null }} />{use()}</> : <Found result={result} />);
 
-/** `line` is the service line of the view it was opened from, and starts a label check. `use(names)`: on a visit, what that visit has for it. */
+/** `line` is the service line of the view it was opened from, and starts a label check. `use()`: on a visit, the way to its other products. */
 export default function IdentifySheet({ title = "Identify", mode = "auto", line = "", canSaveExample = false, use, layer, onClose }) {
   const { busy, error, retry, photo, result, read } = usePhotoReader();
   const [job, setJob] = useState({ serviceType: line, grassType: "" });

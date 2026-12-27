@@ -1,4 +1,6 @@
 import { addOnActualsProblem, addOnRecordMissingProblem, governedRateText, hostAreaAddOns, isChemicalAreaAddOnKey, isGovernedProduct, soldAreaText } from "../../lib/areaAddOns";
+import { withoutGrass } from "../../lib/quiet-notes";
+import { useQuiet } from "../ProductWarnings";
 
 // Said when the feed named no governed product for a chemical add-on (the server sends its own sentence otherwise).
 const PRODUCT_UNAVAILABLE = "The product for this add-on could not be confirmed right now. Reload the visit or ask the office.";
@@ -12,15 +14,16 @@ const PRODUCT_UNAVAILABLE = "The product for this add-on could not be confirmed 
 // recorded in the generic product list (an untagged row is the visit's own) and is not
 // listed here, but when it has no product to choose this block says so.
 // What the estimate sold and the governed rate for one add-on, as plain lines.
-function AddOnFacts({ addOn, chemical, noProduct, colors }) {
+export function AddOnFacts({ addOn, chemical, noProduct, colors }) {
   const sold = soldAreaText(addOn);
   const rate = chemical && governedRateText(addOn.governed);
+  const reasonOf = useQuiet(withoutGrass);
   return (
     <>
       {sold && <div>{sold}</div>}
       {addOn.grassType === "st_augustine" && <div>Grass on the estimate: St. Augustine</div>}
       {rate && <div>Governed rate: {rate}.</div>}
-      {chemical && !noProduct && addOn.governed?.withheld && <div style={{ color: colors.muted }}>Rate not filled in. {addOn.governed.withheld} Enter the rate from the label.</div>}
+      {chemical && !noProduct && addOn.governed?.withheld && <div style={{ color: colors.muted }}>{["Rate not filled in.", reasonOf(addOn.governed.withheld), "Enter the rate from the label."].filter(Boolean).join(" ")}</div>}
       {!chemical && <div style={{ color: colors.muted }}>No product to record for this add-on.</div>}
     </>
   );

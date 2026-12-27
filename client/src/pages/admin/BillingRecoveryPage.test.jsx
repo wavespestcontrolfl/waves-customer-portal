@@ -4,7 +4,7 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import BillingRecoveryPage, { formatMoney, daysSince, formatDateOnly, formatETDate, completionDeepLink } from "./BillingRecoveryPage";
+import BillingRecoveryPage, { formatMoney, formatDateOnly, formatETDate, completionDeepLink } from "./BillingRecoveryPage";
 import { FREE_REASONS } from "./billing-recovery/VisitDialogs";
 
 const visit = { scheduled_service_id: "visit-1", customer: "Queue Customer", service_type: "Pest control", completed_at: "2026-10-20T14:00:00Z", price: 129, billable: true };
@@ -85,23 +85,6 @@ describe("BillingRecoveryPage helpers", () => {
     expect(formatMoney("129")).toBe("$129.00");
   });
 
-  it("daysSince returns null for bad input and counts calendar days in Eastern Time", () => {
-    expect(daysSince(null)).toBeNull();
-    expect(daysSince("not-a-date")).toBeNull();
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
-      vi.setSystemTime(new Date("2026-12-20T15:35:00Z")); // Dec 20, 10:35 AM ET
-      expect(daysSince("2026-12-16T19:00:00Z")).toBe(4); // Dec 16, 2 PM ET: 3 days and 20 hours ago
-      expect(daysSince("2026-12-20T04:30:00Z")).toBe(1); // Dec 19, 11:30 PM ET
-      expect(daysSince("2026-12-20T05:30:00Z")).toBe(0); // Dec 20, 12:30 AM ET
-      expect(daysSince("2026-12-21T05:30:00Z")).toBe(0); // a clock ahead never shows a negative age
-      vi.setSystemTime(new Date("2027-03-15T04:30:00Z")); // Mar 15, 12:30 AM, after the spring clock change
-      expect(daysSince("2027-03-13T05:30:00Z")).toBe(2); // Mar 13, 12:30 AM: 47 hours ago
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("formatDateOnly renders date-only fields without UTC drift", () => {
     expect(formatDateOnly("2026-06-19")).toBe("6/19/2026");
     expect(formatDateOnly("2026-06-19T00:00:00Z")).toBe("6/19/2026");
@@ -155,7 +138,7 @@ describe("BillingRecoveryPage tabs and search", () => {
     mockReads({ review: [{ ...visit, scheduled_service_id: "visit-2", customer: "Review Customer", prepaid: 50, review_reasons: ["partial_prepay", "service_type"] }] });
     renderPage();
     await waitFor(() => expect(tabNames()).toEqual(["Visits 2", "Drafts 2", "Unpaid 1", "Risk 1"]));
-    expect(screen.getByRole("searchbox", { name: "Search" })).not.toHaveAttribute("placeholder");
+    expect(screen.getByRole("searchbox", { name: "Search" })).toHaveAttribute("placeholder", "Search");
     const expected = {
       "queue customer": [1, 0, 0, 0],
       "  10/20 ": [2, 1, 0, 0],
@@ -179,13 +162,13 @@ describe("BillingRecoveryPage tabs and search", () => {
     expect(screen.getByText("Queue Customer")).toBeInTheDocument();
   });
 
-  it("counts a customer once in a list's header, and the header follows the search", async () => {
+  it("counts and totals the visits in a list's header, and the header follows the search", async () => {
     const rows = [["visit-1", "customer-1", "Queue Customer"], ["visit-3", "customer-1", "Queue Customer"], ["visit-4", "customer-4", "Fourth Customer"]];
     mockReads({ leaks: { ...payloads.leaks, needs_review: [], leaks: rows.map(([id, customer_id, customer]) => ({ ...visit, scheduled_service_id: id, customer_id, customer })) } });
     renderPage();
-    expect(await screen.findByText("3 visits · 2 customers · $387.00")).toBeInTheDocument();
+    expect(await screen.findByText("3 visits · $387.00")).toBeInTheDocument();
     search("queue");
-    expect(screen.getByText("2 visits · 1 customer · $258.00")).toBeInTheDocument();
+    expect(screen.getByText("2 visits · $258.00")).toBeInTheDocument();
   });
 
   it("lists every unpaid bill, and counts and totals only the ones a search finds", async () => {
@@ -205,13 +188,13 @@ describe("BillingRecoveryPage tabs and search", () => {
     renderPage();
     await screen.findByText("Queue Customer");
     const days = (path) => fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes(path)).map((url) => new URL(url, "http://local").searchParams.get("days"));
-    fireEvent.click(screen.getByRole("button", { name: "Show older visits" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load older visits" }));
     await waitFor(() => expect(days("/leaks?")).toEqual(["90", "365"]));
     expect(days("/unsent-drafts?")).toEqual(["90", "365"]);
-    fireEvent.click(await screen.findByRole("button", { name: "Show the last 90 days only" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Recent visits only" }));
     await waitFor(() => expect(days("/leaks?")).toEqual(["90", "365", "90"]));
     openTab("Unpaid");
-    expect(screen.queryByRole("button", { name: /Show older/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Load older/ })).not.toBeInTheDocument();
   });
 });
 
@@ -236,7 +219,7 @@ describe("BillingRecoveryPage visit popups", () => {
     fireEvent.change(popup.getByLabelText("Reason"), { target: { value: reason } });
     fireEvent.change(popup.getByLabelText("Optional note"), { target: { value: note } });
     fireEvent.click(popup.getByRole("button", { name: "Mark free" }));
-    expect(await screen.findByText("Visit marked intentionally free. No invoice was created.")).toBeInTheDocument();
+    expect(await screen.findByText("Queue Customer marked free.")).toBeInTheDocument();
     expect(posts(fetchMock).map(([url, { body }]) => [url, JSON.parse(body)])).toEqual([["/api/admin/billing-recovery/visit-1/dismiss", { reason: recorded }]]);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
@@ -300,7 +283,7 @@ describe("BillingRecoveryPage create draft step", () => {
     expect(browserQuestion).not.toHaveBeenCalled();
     await waitFor(() => expect(posts(fetchMock)).toHaveLength(1));
     expect(posts(fetchMock)[0]).toEqual(["/api/admin/billing-recovery/visit-2/bill", expect.objectContaining({ body: "{}" })]);
-    expect(await screen.findByText("Draft invoice created. Review and send it from Invoices.")).toBeInTheDocument();
+    expect(await screen.findByText("Draft made for Review Customer, not sent yet.")).toBeInTheDocument();
   });
 
   it.each([["no reasons", undefined], ["a reason this page does not know", ["new_reason"]]])("still asks staff to check first when a review row has %s", async (_case, review_reasons) => {
@@ -336,14 +319,17 @@ describe("BillingRecoveryPage create draft step", () => {
     renderPage();
     const row = within(await screen.findByRole("table", { name: "Needs review visits" }));
     expect([...row.queryAllByRole("link"), ...row.queryAllByRole("button")].map((step) => step.textContent)).toEqual(steps);
+    // only the next step is yellow
+    expect([...row.queryAllByRole("link"), ...row.queryAllByRole("button")].map((step) => step.classList.contains("ui-btn-primary")))
+      .toEqual(steps.map((_step, i) => i === 0));
     expect(row.queryAllByText(/is already paid/).map((hint) => hint.textContent))
-      .toEqual(extra.prepaid ? ["$50.00 of this visit is already paid — check that its invoice takes it off"] : []);
+      .toEqual(extra.prepaid ? ["$50.00 is already paid. Check that the invoice takes it off."] : []);
     // a note tells staff to do only what the row offers
-    const billIt = steps[0] === "Create draft" && !extra.prepay_invoice_number ? " — bill this visit or mark it free" : "";
-    expect(row.getByText(/^Marked as billed on/).textContent).toBe(`Marked as billed on WPC-TEST-0601, which is now void${billIt}`);
-    const recordIt = steps.includes("Billed elsewhere") ? "mark it billed elsewhere on that bill, " : "";
+    const billIt = steps[0] === "Create draft" && !extra.prepay_invoice_number ? " Bill this visit or mark it free." : "";
+    expect(row.getByText(/^Billed on/).textContent).toBe(`Billed on WPC-TEST-0601, which is now void.${billIt}`);
+    const recordIt = steps.includes("Billed elsewhere") ? "Mark it billed elsewhere, do" : "Do";
     expect(row.queryAllByText(/^Prepay bill/).map((hint) => hint.textContent))
-      .toEqual(extra.prepay_invoice_number ? [`Prepay bill WPC-TEST-0700 covers this visit — ${recordIt}do not bill it again`] : []);
+      .toEqual(extra.prepay_invoice_number ? [`Prepay bill WPC-TEST-0700 covers this visit. ${recordIt} not bill it again.`] : []);
     if (steps[0] === "Open invoices") expect(row.getByRole("link")).toHaveAttribute("href", "/admin/invoices?customerId=customer-2");
     if (steps[0] === "Open customer") expect(row.getByRole("link")).toHaveAttribute("href", "/admin/customers?customerId=customer-2");
   });
@@ -373,12 +359,27 @@ describe("BillingRecoveryPage create draft step", () => {
     });
     renderPage();
     fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
-    fireEvent.click(screen.getByRole("button", { name: "Show older visits" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load older visits" }));
     expect(await screen.findByText("No uninvoiced visits in the last 365 days.")).toBeInTheDocument();
     await act(async () => { refused.resolve(response({ error: "Visit is already invoiced." }, false)); await refused.promise; });
     expect(await screen.findByRole("alert")).toHaveTextContent("Queue Customer: Visit is already invoiced.");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("takes a visit someone else already billed off the list when its draft is refused", async () => {
+    const fetchMock = mockReads({ bill: { error: "An invoice already exists for this visit." } });
+    const answer = fetchMock.getMockImplementation();
+    let refused = false;
+    fetchMock.mockImplementation(async (url, options) => {
+      if (String(url).endsWith("/bill")) refused = true;
+      return refused && String(url).includes("/leaks?") ? response({ ...payloads.leaks, leaks: [] }) : answer(url, options);
+    });
+    renderPage();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Queue Customer: An invoice already exists for this visit.");
+    await waitFor(() => expect(screen.queryByText("Queue Customer")).not.toBeInTheDocument());
+    expect(screen.getByRole("alert")).toBeInTheDocument();
   });
 
   it("opens the draft it just made from the success message", async () => {
@@ -407,6 +408,18 @@ describe("BillingRecoveryPage invoice aging section", () => {
       const bill = screen.getByRole("link", { name: new RegExp(`Customer ${status}`) });
       expect(bill).toHaveAttribute("href", `/admin/invoices?invoice=invoice-${status}`);
       expect(bill).toHaveTextContent(words);
+    }
+  });
+
+  it("names the payer that owes a bill first, with the customer under it, and finds the bill by either name", async () => {
+    mockReads({ aging: { ...payloads.aging, top_balances: [{ ...payloads.aging.top_balances[0], payer: "Synthetic Property Management" }] } });
+    renderPage("unpaid");
+    const bill = await screen.findByRole("link", { name: /Synthetic Property Management/ });
+    expect(bill.querySelector(".money-row-label")).toHaveTextContent("Synthetic Property Management");
+    expect(within(bill).getByText("AR Customer")).toBeInTheDocument();
+    for (const words of ["property management", "ar customer"]) {
+      search(words);
+      expect(tabNames()).toContain("Unpaid 1");
     }
   });
 
@@ -500,7 +513,7 @@ describe("BillingRecoveryPage section reads", () => {
       throw new Error(`Unexpected fetch: ${url}`);
     }));
     renderPage();
-    fireEvent.click(screen.getByRole("button", { name: "Show older visits" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load older visits" }));
     expect(await screen.findByText("Older Customer")).toBeInTheDocument();
     await act(async () => { slow90.resolve(response(leaksFor("Ninety Day Customer"))); await slow90.promise; });
     expect(screen.queryByText("Ninety Day Customer")).not.toBeInTheDocument();
@@ -550,12 +563,12 @@ describe("BillingRecoveryPage section reads", () => {
     renderPage();
     fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
     expect(await screen.findByRole("alert")).toHaveTextContent("Visits couldn't be refreshed. This list may be out of date.");
-    expect(screen.getByText("Draft invoice created. Review and send it from Invoices.")).toBeInTheDocument();
+    expect(screen.getByText("Draft made for Queue Customer, not sent yet.")).toBeInTheDocument();
     expect(screen.getByText("Queue Customer")).toBeInTheDocument();
     const rowActions = () => screen.getAllByRole("button", { name: /^(Create draft|Billed elsewhere|Mark free)$/ });
     rowActions().forEach((button) => expect(button).toBeDisabled());
     // The total still counts the visit just billed, so it is not stated as fact.
-    expect(screen.queryByText("1 visit · 1 customer · $129.00")).not.toBeInTheDocument();
+    expect(screen.queryByText("1 visit · $129.00")).not.toBeInTheDocument();
     expect(tabNames()[0]).toBe("Visits");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(leakCalls).toBe(3));
@@ -563,7 +576,7 @@ describe("BillingRecoveryPage section reads", () => {
     await act(async () => { retry.resolve(response(payloads.leaks)); await retry.promise; });
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     await waitFor(() => rowActions().forEach((button) => expect(button).toBeEnabled()));
-    expect(screen.getAllByText("1 visit · 1 customer · $129.00")).toHaveLength(2);
+    expect(screen.getAllByText("1 visit · $129.00")).toHaveLength(2);
     expect(tabNames()[0]).toBe("Visits 2");
     expect(fetchMock.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
   });
@@ -598,7 +611,7 @@ describe("BillingRecoveryPage section reads", () => {
     });
     renderPage();
     const views = [
-      ["Visits", ["Queue Customer", "Review Customer"], "1 visit · 1 customer · $129.00"],
+      ["Visits", ["Queue Customer", "Review Customer"], "1 visit · $129.00"],
       ["Drafts", ["Draft Customer", "Second Draft"], "2 drafts · $184.30"],
       ["Unpaid", ["AR Customer"], "1 invoice · $80.00"],
       ["Risk", ["Risk Account"], "1 account · $95.00/mo"],
@@ -628,7 +641,7 @@ describe("BillingRecoveryPage section reads", () => {
     const fetchMock = mockReads();
     renderPage();
     fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
-    expect(await screen.findByText("Draft invoice created. Review and send it from Invoices.")).toBeInTheDocument();
+    expect(await screen.findByText("Draft made for Queue Customer, not sent yet.")).toBeInTheDocument();
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/leaks?")).length).toBe(2));
     expect(fetchMock).toHaveBeenCalledWith(
       "/api/admin/billing-recovery/visit-1/bill",
@@ -683,10 +696,10 @@ describe("BillingRecoveryPage section reads", () => {
     vi.stubGlobal("fetch", fetchMock);
     renderPage();
     fireEvent.click((await screen.findAllByRole("button", { name: "Create draft" }))[0]);
-    fireEvent.click(screen.getByRole("button", { name: "Show older visits" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load older visits" }));
     expect(await screen.findByText("Older Customer")).toBeInTheDocument();
     pendingPost.resolve(response({ ok: true }));
-    expect(await screen.findByText("Draft invoice created. Review and send it from Invoices.")).toBeInTheDocument();
+    expect(await screen.findByText("Draft made for Ninety Day Customer, not sent yet.")).toBeInTheDocument();
     await waitFor(() => expect(leakUrls).toHaveLength(3));
     expect(leakUrls.map((url) => new URL(url, "http://local").searchParams.get("days"))).toEqual(["90", "365", "365"]);
     // The window covers visits and drafts only; the other two read on open and after the action.

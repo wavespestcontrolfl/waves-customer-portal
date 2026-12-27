@@ -18,7 +18,7 @@ jest.mock('../services/waveguard-inventory-forecast', () => ({
   buildWaveGuardInventoryForecast: jest.fn(async () => ({ serviceIds: [], serviceCount: 0, products: [], errors: [], skippedNonProgram: [] })),
 }));
 
-const { buildWeeklyBuyList } = require('../services/procurement/weekly-buy-list');
+const { buildWeeklyBuyList, readUpcomingDemand, readFullDemand } = require('../services/procurement/weekly-buy-list');
 const { runWeeklyBuyList } = require('../services/procurement/weekly-buy-alert');
 
 const TABLES = ['scheduled_services', 'technicians', 'products_catalog', 'vendors', 'vendor_pricing', 'notifications', 'services', 'service_completion_profiles', 'product_restock_requests', 'vendor_orders', 'emails'];
@@ -116,6 +116,20 @@ jest.setTimeout(60000);
       'An order is being placed or waiting for review and is not confirmed yet: it is counted as on order for now.',
     ]);
     expect(list.warnings).toEqual(['An order is being placed or waiting for review and is not confirmed yet: it is counted as on order for now.']);
+  });
+
+  test('advice to wait gets no answer when a booked visit has no usable plan, and a product in another unit counts as needed', async () => {
+    const { buildWaveGuardInventoryForecast } = require('../services/waveguard-inventory-forecast');
+    const days = { knex: mockConn, now: NOW, fromDate: '2026-12-09', toDate: '2026-12-12' };
+    const cross = (await mockConn('products_catalog').where({ name: 'LESCO CrossCheck Plus' }).first('id')).id;
+    const visit = (await mockConn('scheduled_services').where({ scheduled_date: '2026-12-10', status: 'confirmed' }).first('id')).id;
+    expect((await readFullDemand(days)).get(cross)).toBeGreaterThan(0);
+    const forecast = { serviceIds: [visit], serviceCount: 1, products: [], errors: [], skippedNonProgram: [] };
+    buildWaveGuardInventoryForecast.mockResolvedValueOnce({ ...forecast, noUsablePlan: [visit] }).mockResolvedValueOnce({ ...forecast, noUsablePlan: [visit] });
+    await expect(readFullDemand(days)).rejects.toThrow('not fully known');
+    expect((await readUpcomingDemand(days)).get(cross).demand).toBeGreaterThan(0);
+    await mockConn('products_catalog').where({ id: cross }).update({ inventory_unit: 'lb' });
+    try { expect((await readFullDemand(days)).get(cross)).toBe(Infinity); } finally { await mockConn('products_catalog').where({ id: cross }).update({ inventory_unit: 'gal' }); }
   });
 
   test('the supply reads work in a snapshot of their own and inside a transaction the caller already holds', async () => {

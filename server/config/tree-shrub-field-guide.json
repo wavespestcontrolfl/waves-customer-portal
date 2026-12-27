@@ -197,8 +197,7 @@
       "name": "Mainspring GNL",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "mix": [
         0.04,
@@ -216,8 +215,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "100-1543",
           "limit": "Label: 2 to 8 fl oz per 100 gal for pests other than aphids. No more than 32 fl oz per acre per year; 7 days between sprays."
@@ -249,8 +247,7 @@
       "generic": "Atticus Asenra SC",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "mix": [
         0.02,
@@ -269,8 +266,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "100-1489",
           "limit": "At 16 fl oz per 100 gal, at most 2.3 gal of mix per 1,000 sq ft (0.37 fl oz of product per 1,000 sq ft per spray)."
@@ -311,8 +307,7 @@
       "generic": "Atticus Defiance 0.86 EC",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "summary": "Whitefly rate; scale on hold",
       "program": "Owner follow-up: ask Valent which yearly limit applies to the scale use.",
@@ -328,11 +323,10 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "59639-96",
-          "limit": "5 gal of mix per 1,000 sq ft (100 gal treats 20,000 sq ft). One spray at 8 fl oz per 100 gal a year, or 6 fl oz followed by 6 fl oz 21 to 28 days later. Scale and mealybug: on hold, call the office."
+          "limit": "5 gal of mix per 1,000 sq ft (100 gal treats 20,000 sq ft). One 4 gal fill covers 800 sq ft. One spray at 8 fl oz per 100 gal a year, or 6 fl oz followed by 6 fl oz 21 to 28 days later. Scale and mealybug: on hold, call the office."
         }
       ]
     },
@@ -385,8 +379,7 @@
       "name": "TriStar 8.5 SL",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "summary": "Choose target rate",
       "mixRates": [
@@ -399,8 +392,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "8033-106-1001",
           "limit": "At most 4 sprays a year, 7 days apart."
@@ -414,8 +406,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "8033-106-1001",
           "limit": "At most 4 sprays a year, 7 days apart."
@@ -430,8 +421,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "8033-106-1001",
           "limit": "At most 4 sprays a year, 7 days apart. At 16.5 fl oz per 100 gal, at most 3.5 gal of mix per 1,000 sq ft."
@@ -464,8 +454,7 @@
       "generic": "SuffOil-X",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "mix": [
         1.28,
@@ -483,8 +472,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "48813-1",
           "limit": "Do not mix with NPK foliar fertilizer, sulfur, captan, carbaryl or dimethoate. Do not spray during drought."
@@ -512,8 +500,7 @@
       "name": "Floramite SC",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "mix": [
         0.04,
@@ -531,8 +518,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "70506-537",
           "limit": "At most 2 sprays a year. At 8 fl oz per 100 gal, at most 4.5 gal of mix per 1,000 sq ft."
@@ -613,8 +599,7 @@
       "generic": "Verdesian Fungi-Phite",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "summary": "",
       "mix": [
@@ -633,8 +618,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "83416-1",
           "limit": "2 to 4 tsp per gal. Repeat at 14 to 21 days as needed."
@@ -667,8 +651,7 @@
       "name": "Conserve SC",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "summary": "Target-specific rate",
       "mixRates": [
@@ -681,8 +664,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "62719-291",
           "limit": "Other targets (thrips, leafminers, mites) use other label rows: check the label. Label maximum 0.2 fl oz per gal."
@@ -715,8 +697,7 @@
       "name": "DiPel PRO DF",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "summary": "Trees by tank · shrubs by area",
       "mixRates": [
@@ -734,8 +715,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "73049-39",
           "limit": "½ to 1 lb per 100 gal (weigh the oz)."
@@ -791,7 +771,6 @@
       "equipment": [
         "bg",
         "flowzone",
-        "rig",
         "soil"
       ],
       "mix": [
@@ -811,11 +790,10 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "2217-937",
-          "limit": "No more than 78.9 fl oz per acre per year; at most 3 applications."
+          "limit": "5 gal of mix per 1,000 sq ft (100 gal treats 20,000 sq ft). One 4 gal fill covers 800 sq ft. No more than 78.9 fl oz per acre per year; at most 3 applications."
         },
         {
           "product": "Zylam Liquid",
@@ -860,8 +838,7 @@
       "generic": "SuffOil-X",
       "equipment": [
         "bg",
-        "flowzone",
-        "rig"
+        "flowzone"
       ],
       "mix": [
         1.92,
@@ -879,8 +856,7 @@
           },
           "sprayers": [
             "bg",
-            "flowzone",
-            "rig"
+            "flowzone"
           ],
           "epa": "48813-1",
           "limit": "Do not mix with NPK foliar fertilizer, sulfur, captan, carbaryl or dimethoate. Do not spray during drought."
@@ -1068,22 +1044,52 @@
     "flowzone": {
       "name": "FlowZone · 4 gal",
       "model": "Typhoon",
-      "detail": "4-gal backpack sprayer"
+      "detail": "4-gal backpack sprayer · use #2 or #3, never #1 (weed killer)"
     },
     "rig": {
-      "name": "Rig · 110 gal",
-      "detail": "110-gal spray rig"
+      "name": "Rig · 110 gal (not on shrubs)",
+      "detail": "Kept only so a screen left open from before still loads"
     },
     "soil": {
       "name": "FlowZone soil injector kit",
       "detail": "Attachment for the FlowZone 4-gal backpack · measure delivery in qt or gal"
     },
     "root_feeder": {
-      "name": "Green Garde root feeder",
+      "name": "Green Garde root feeder (separately quoted jobs only)",
       "model": "38919 + 4-hole tip 38901",
-      "detail": "Deep root probe on Tank #2 for nutrients and root biostimulants only (2–3 ft grid inside drip line, 4–8 in deep, low pressure). Never insecticide DBH dosing; never Sequestar iron in Tank #2."
+      "detail": "Needs Tank #2, so it is not a tool of Tree & Shrub plan visits. Deep root probe on Tank #2 for nutrients and root biostimulants only (2–3 ft grid inside drip line, 4–8 in deep, low pressure). Never insecticide DBH dosing; never Sequestar iron in Tank #2."
     }
   },
+  "visitTools": [
+    {
+      "tool": "LESCO 5 lb handheld spreader",
+      "use": "Weed barrier (Snapshot) and 13-0-13."
+    },
+    {
+      "tool": "1 lb scoop or scale",
+      "use": "Palm food: measure the amount for each palm, spread it by hand."
+    },
+    {
+      "tool": "FlowZone 4 gal, #2 or #3",
+      "use": "Leaf sprays on three or more plants, only the ones with the problem. Never #1, the weed killer backpack."
+    },
+    {
+      "tool": "B&G 1 gal",
+      "use": "Leaf sprays on one or two plants."
+    },
+    {
+      "tool": "FlowZone soil injector kit, or a bucket",
+      "use": "Merit and Zylam drench. Dose by trunk or height, never by the tank."
+    },
+    {
+      "tool": "A bucket of its own",
+      "use": "Sequestar iron. It stains."
+    },
+    {
+      "tool": "Pulmic 16.4 ft wand (optional)",
+      "use": "High leaves and palm crowns, if it is fitted to the FlowZone. Keep the FlowZone at 70 psi or less, never full pressure. Keep the pole well away from power lines: it contains carbon. Stand out of the drip and wear the eye protection on the label."
+    }
+  ],
   "palmChart": [
     {
       "width": 6,

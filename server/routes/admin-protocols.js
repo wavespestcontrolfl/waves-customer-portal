@@ -2178,7 +2178,7 @@ function selectedConditionalIds(raw) {
   return ids.length <= MAX_SELECTED_CONDITIONAL_IDS && ids.every((id) => UUID_RE.test(id)) ? ids : null;
 }
 
-// GET /api/admin/protocols/job-card/mix?serviceId=&productId=&gallons=110|1 —
+// GET /api/admin/protocols/job-card/mix?serviceId=&productId=&gallons=110|4|1 —
 // the Tank section's search helper: amount of one product for that much
 // water on the visit's rig (the appointment's assigned equipment), or with
 // `rig=<equipment system id>` in place of gallons, for a full tank of that
@@ -2214,7 +2214,7 @@ router.get('/job-card/mix', async (req, res, next) => {
     const rig = req.query.rig ? String(req.query.rig) : null;
     if (rig && !UUID_RE.test(rig)) return res.status(400).json({ error: 'rig must be an equipment system id' });
     const gallons = rig ? null : Number(req.query.gallons);
-    if (!rig && ![110, 1].includes(gallons)) return res.status(400).json({ error: 'gallons must be 110 or 1' });
+    if (!rig && ![110, 4, 1].includes(gallons)) return res.status(400).json({ error: 'gallons must be 110, 4 or 1' });
     // The Tank search reads the plan the card shows: the Use ticks ride along.
     const selectedConditionalProductIds = selectedConditionalIds(req.query.selectedConditionalProductIds);
     if (!selectedConditionalProductIds) return res.status(400).json({ error: 'Invalid selectedConditionalProductIds' });

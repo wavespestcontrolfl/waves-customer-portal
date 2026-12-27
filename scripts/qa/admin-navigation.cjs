@@ -172,11 +172,10 @@ async function main() {
       (await scopes.getByRole('button').allTextContents()).join('|') === 'People & pages|Visits|Quotes'
       && await scopes.getByRole('button', { name: 'People & pages', exact: true }).getAttribute('aria-pressed') === 'true');
     await scopes.getByRole('button', { name: 'Visits', exact: true }).click();
-    await finder.getByText('Today and later', { exact: true }).waitFor();
+    check('Visits is the selected scope', await scopes.getByRole('button', { name: 'Visits', exact: true }).getAttribute('aria-pressed') === 'true');
     await scopes.getByRole('button', { name: 'Quotes', exact: true }).click();
-    await finder.getByText('Excludes archived quotes', { exact: true }).waitFor();
     await scopes.getByRole('button', { name: 'People & pages', exact: true }).click();
-    await finder.getByText('0 of 3 pinned', { exact: true }).waitFor();
+    check('No pin count before a page is pinned', await finder.getByText(/of 3 pinned/).count() === 0);
     check('Search scopes switch cleanly', await scopes.getByRole('button', { name: 'People & pages', exact: true }).getAttribute('aria-pressed') === 'true');
 
     for (const alias of ['Reports', 'State Forms']) {

@@ -5,7 +5,7 @@ import ActionSlider from "../../../components/admin/ActionSlider";
 import { AdminMobileAction } from "../../../components/admin/AdminMobileActionSlot";
 import MobileListFilters from "../../../components/admin/MobileListFilters";
 import {
-  Badge, Button, Field, Input, Select, Table, TablePagination, TBody, TD, TH, THead, TR, UiSurface,
+  ActionFeedback, Badge, Button, Field, Input, Select, Table, TablePagination, TBody, TD, TH, THead, TR, UiSurface,
 } from "../../../components/ui";
 import useIsMobile from "../../../hooks/useIsMobile";
 import { AddShiftDialog, EditEntryDialog, ENTRY_TYPES } from "./EntryDialogs";
@@ -69,12 +69,44 @@ function EntryRow({ entry: e, onEdit, onVoid }) {
   );
 }
 
+function EntryFilters({ filters, techs, setFilter }) {
+  return (
+    <>
+      <Field label="Tech">
+        <Select value={filters.technicianId} onChange={setFilter("technicianId")}>
+          <option value="">All techs</option>
+          {techs.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </Select>
+      </Field>
+      <Field label="From">
+        <Input type="date" value={filters.startDate} onChange={setFilter("startDate")} />
+      </Field>
+      <Field label="To">
+        <Input type="date" value={filters.endDate} onChange={setFilter("endDate")} />
+      </Field>
+      <Field label="Type">
+        <Select value={filters.entryType} onChange={setFilter("entryType")}>
+          <option value="">All types</option>
+          {ENTRY_TYPES.map((t) => <option key={t} value={t}>{sentenceCase(t)}</option>)}
+        </Select>
+      </Field>
+      <Field label="Status">
+        <Select value={filters.status} onChange={setFilter("status")}>
+          <option value="">All statuses</option>
+          {ENTRY_STATUSES.map((t) => <option key={t} value={t}>{sentenceCase(t)}</option>)}
+        </Select>
+      </Field>
+    </>
+  );
+}
+
 function EntriesTab({ confirm, showToast, onOpenApprovals, mobileActionTarget = null }) {
   const [entries, setEntries] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
   const [filters, setFilters] = useState(NO_FILTERS);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [editModal, setEditModal] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
   const [techs, setTechs] = useState([]);
@@ -87,6 +119,7 @@ function EntriesTab({ confirm, showToast, onOpenApprovals, mobileActionTarget = 
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
     setLoading(true);
+    setFailed(false);
     try {
       const params = new URLSearchParams();
       params.set("limit", LIMIT);
@@ -105,7 +138,9 @@ function EntriesTab({ confirm, showToast, onOpenApprovals, mobileActionTarget = 
       setTotal(res.total || 0);
     } catch (e) {
       if (sequence !== loadSequence.current) return;
-      showToast("Failed to load entries");
+      setEntries([]);
+      setTotal(0);
+      setFailed(true);
     }
     setLoading(false);
   }, [page, filters]);
@@ -184,34 +219,7 @@ function EntriesTab({ confirm, showToast, onOpenApprovals, mobileActionTarget = 
     setFilters((f) => ({ ...f, [key]: event.target.value }));
     setPage(0);
   };
-  const filterFields = (
-    <>
-      <Field label="Tech">
-        <Select value={filters.technicianId} onChange={setFilter("technicianId")}>
-          <option value="">All techs</option>
-          {techs.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-        </Select>
-      </Field>
-      <Field label="From">
-        <Input type="date" value={filters.startDate} onChange={setFilter("startDate")} />
-      </Field>
-      <Field label="To">
-        <Input type="date" value={filters.endDate} onChange={setFilter("endDate")} />
-      </Field>
-      <Field label="Type">
-        <Select value={filters.entryType} onChange={setFilter("entryType")}>
-          <option value="">All types</option>
-          {ENTRY_TYPES.map((t) => <option key={t} value={t}>{sentenceCase(t)}</option>)}
-        </Select>
-      </Field>
-      <Field label="Status">
-        <Select value={filters.status} onChange={setFilter("status")}>
-          <option value="">All statuses</option>
-          {ENTRY_STATUSES.map((t) => <option key={t} value={t}>{sentenceCase(t)}</option>)}
-        </Select>
-      </Field>
-    </>
-  );
+  const filterFields = <EntryFilters filters={filters} techs={techs} setFilter={setFilter} />;
 
   return (
     <UiSurface density="comfortable" className="grid gap-4">
@@ -231,7 +239,8 @@ function EntriesTab({ confirm, showToast, onOpenApprovals, mobileActionTarget = 
         <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] items-end gap-3">{filterFields}</div>
       )}
       {loading && <p role="status" className="text-ui-body text-ink-secondary">Loading entries…</p>}
-      {!loading && entries.length === 0 && <p className="text-ui-body text-ink-secondary">No entries found</p>}
+      {failed && <ActionFeedback error onRetry={load}>Could not load the entries.</ActionFeedback>}
+      {!loading && !failed && entries.length === 0 && <p className="text-ui-body text-ink-secondary">No entries found</p>}
       {!loading && entries.length > 0 && (
         <Table aria-label="Time entries" layout="records" className="[&_td]:align-middle">
           <THead>

@@ -396,5 +396,6 @@ module.exports = {
   MAX_START_LAG_MS,
   BIG_MOVE_BELL_MS,
   waitForTruckStartWrites,
+  needsBell,
   _test: { skipReason, decideDay, applyRow, autoCloseAt, isDeferred, needsBell },
 };

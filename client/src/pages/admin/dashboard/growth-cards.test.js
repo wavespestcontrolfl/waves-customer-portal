@@ -1,3 +1,4 @@
+import { CHART_ALERT } from "../../../components/dashboard/chartPrimitives";
 import { describe, expect, it } from "vitest";
 import { customerSlides, profitSlides } from "./growth-cards";
 
@@ -66,6 +67,7 @@ describe("profit", () => {
     expect(Costs.note).toBe("Your pay is not fully counted yet");
     expect(rows(Costs).at(-1)[0]).toBe("Profit before your pay");
     expect(profit([month(11, -4)]).Month).toMatchObject({ say: "You lost 4% after your pay", tone: "bad" });
+    expect(profit([{ ...month(11, -4), spend: { ...spend, profit: -400 } }]).Costs.rows.at(-1)).toMatchObject({ value: "−$4", amount: 400, color: CHART_ALERT });
     expect(profit([{ ...month(11, 14), spend: null }]).Costs.say).toBe("Breakdown unavailable");
     expect(profit([]).Month.say).toBe("No data yet");
   });

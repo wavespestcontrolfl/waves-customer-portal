@@ -107,9 +107,6 @@ export function fullTextFor(n, type) {
   return typeof n.detail === 'string' && n.detail.trim() ? n.detail : null;
 }
 
-// "Show full text" / "Hide full text": its own click and key handling, never
-// the row's — the row still navigates to its link and marks itself read only
-// on its own tap. `pre-wrap` keeps a list body's line breaks.
 function isPersistedAdminRow(n, type) {
   return type === 'admin' && n?.id != null && !String(n.id).startsWith('live:');
 }

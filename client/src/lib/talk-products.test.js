@@ -105,3 +105,26 @@ test('"by linear feet" and "the usual" are not left to check; a product in the s
   expect(left('Did the usual and the pink stuff', 'the usual and the pink stuff')).toBe(1);
   expect(left("Didn't do the usual", 'the usual')).toBe(1);
 });
+
+describe('the mix on the sheet', () => {
+  const opened = MIX.map((row) => ({ ...row, active: true, fromMix: true }));
+  const taurus = { productId: 't', heard: 'Taurus', amount: null };
+  const crosscheck = { productId: 'c', heard: 'Crosscheck', amount: null };
+  const kept = (note, more) => rules(note, { rows: opened, ...more }).kept.map((row) => row.productId);
+
+  test.each(['Ants by the door.', 'Did the usual.', "Didn't see the usual spiders.", 'Will not do the usual next visit.'])('"%s" leaves it on', (note) => {
+    expect(kept(note)).toEqual(['t', 'c', 's']);
+  });
+  test.each(["Didn't do the usual.", 'The usual was not used.', 'Skipped the usual spray, it was raining.'])('"%s" takes it off', (note) => {
+    expect(kept(note)).toEqual([]);
+  });
+  test('naming part of it takes the rest off; the surfactant stays with Crosscheck', () => {
+    expect(kept('Sprayed Taurus.', { products: [taurus] })).toEqual(['t']);
+    expect(kept('Sprayed Crosscheck.', { products: [crosscheck] })).toEqual(['c', 's']);
+    expect(kept('Sprayed Crosscheck, no surfactant.', { products: [crosscheck] })).toEqual(['c']);
+  });
+  test('an amount the technician set by hand stays, and so does a product they added', () => {
+    const rows = [opened[0], { ...opened[1], amountPicked: true }, { productId: 'g', name: 'Advion Ant Bait Gel', active: true, added: true }];
+    expect(kept('Sprayed Taurus.', { products: [taurus], rows })).toEqual(['t', 'c', 'g']);
+  });
+});

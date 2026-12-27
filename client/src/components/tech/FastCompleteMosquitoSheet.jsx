@@ -14,6 +14,7 @@ import React, { useCallback, useId, useState } from 'react';
 import { productUnits } from '../../lib/fast-complete-products';
 import { MOSQUITO_SHORT_FORM, isCounted, mosquitoRecord, protocolRows, readMosquitoNote, rowAmount, yardPatches } from '../../lib/mosquito-short-form';
 import { OtherProductButton, useProductPicker } from './FastCompleteParts';
+import { ProductWarning } from '../ProductWarnings';
 import PestProductLines from './PestProductLines';
 import ProductsHead from './ProductsHead';
 import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
@@ -33,7 +34,7 @@ const PHOTO_SLOTS = [
 function mosquitoContext(data) {
   return {
     products: (Array.isArray(data?.products) ? data.products : []).filter(Boolean), typed: data?.typed === true,
-    yardSqft: Number(data?.yardSqft) > 0 ? Number(data.yardSqft) : null, yardEstimated: data?.yardEstimated === true, mix: data?.mix, mixNote: data?.mixNote || '',
+    yardSqft: Number(data?.yardSqft) > 0 ? Number(data.yardSqft) : null, yardEstimated: data?.yardEstimated === true, mix: data?.mix, mixNote: data?.mixNote || '', mixUnread: data?.mixUnread === true,
   };
 }
 
@@ -117,10 +118,12 @@ function YardField({ estimated, value, locked, onChange }) {
 function ProductsSection({ products, ctx, locked, picker }) {
   const { rows, yard, editingId, changeYard, updateRow, scaleRows } = products;
   const estimated = ctx.yardEstimated && yard === String(ctx.yardSqft);
+  // Past sprays that did not load are a failed read, not a product warning.
+  const mixNote = ctx.mixNote && <p className="tech-brief-warning" role="status">{ctx.mixNote}</p>;
   return (
     <section className="tech-visit-choice-section">
       <ProductsHead search={picker.inlineSearch} />
-      {ctx.mixNote && <p className="tech-brief-warning" role="status">{ctx.mixNote}</p>}
+      <ProductWarning instead={ctx.mixUnread && mixNote}>{mixNote}</ProductWarning>
       {rows.some((row) => row.kind === 'tank') && <YardField estimated={estimated} value={yard} locked={locked} onChange={changeYard} />}
       <PestProductLines rows={rows} dosageCtx={NO_HOUSE_MIX} editingId={editingId} locked={locked} methodOf={noMethod} doseOf={noDose} how={noDose} onRow={updateRow} onScale={scaleRows} />
       {!picker.inlineSearch && <OtherProductButton {...picker.button} popover={picker.popover} />}

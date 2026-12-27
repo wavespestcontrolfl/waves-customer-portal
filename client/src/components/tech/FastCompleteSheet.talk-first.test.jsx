@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The talk-first pest sheet (owner 2026-12-26): it opens with no products, reads the note when the technician leaves the box,
+// The talk-first pest sheet (owner 2026-12-26): it opens on the usual mix, reads the note when the technician leaves the box,
 // and lists what was said, sized for the home's linear feet. docs/design/decisions/2026-12-26-talk-first-pest-products.md
 import React from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -66,10 +66,57 @@ function say(box, text) {
 }
 const line = (name) => screen.queryByRole('group', { name });
 
-test('opens with no products, and the words bring them sized for the home, with no tap to confirm each', async () => {
+const MIX_NAMES = ['Taurus SC', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant'];
+const mixOn = () => MIX_NAMES.filter((name) => line(name));
+
+test('opens on the usual mix, sized for the home, with nothing to tap and nothing said', async () => {
+  const request = makeRequest();
+  await open(request);
+  expect(mixOn()).toEqual(MIX_NAMES);
+  expect(line('Taurus SC').textContent).toContain('¾ gal · 0.3 fl oz');
+  expect(screen.queryByRole('button', { name: 'Usual mix' })).toBeNull();
+  expect(screen.queryByText('Select at least one product.')).toBeNull();
+  expect(request.reads()).toHaveLength(0);
+});
+
+test('words that name part of the mix take the rest off, and the usual brings it back', async () => {
+  const box = await open(makeRequest({ products: [said('taurus', 'Taurus')] }));
+  say(box, 'Sprayed Taurus outside.');
+  await waitFor(() => expect(mixOn()).toEqual(['Taurus SC']));
+  say(box, 'Did the usual outside.');
+  await waitFor(() => expect(mixOn()).toEqual(MIX_NAMES));
+});
+
+test('a spot product said on its own goes on beside the mix', async () => {
+  const box = await open(makeRequest({ products: [GEL_FIVE] }));
+  say(box, '5 grams of the Advion gel by the door.');
+  await waitFor(() => expect(line('Advion Ant Bait Gel')).toBeTruthy());
+  expect(mixOn()).toEqual(MIX_NAMES);
+});
+
+test('"didn\'t do the usual" takes the mix off', async () => {
+  const box = await open(makeRequest({ products: [GEL_FIVE] }));
+  say(box, "Didn't do the usual, 5 grams of the Advion gel inside.");
+  await waitFor(() => expect(line('Advion Ant Bait Gel')).toBeTruthy());
+  expect(mixOn()).toEqual([]);
+});
+
+test('a mix the words brought back comes off again when they are corrected', async () => {
+  let products = [said('taurus', 'Taurus')];
+  const base = makeRequest();
+  const box = await open(async (path, options) => (path.includes('/voice-fill/products') ? { enabled: true, available: true, status: 'read', products, unclear: [] } : base(path, options)));
+  say(box, 'Sprayed Taurus.');
+  await waitFor(() => expect(mixOn()).toEqual(['Taurus SC']));
+  products = [];
+  say(box, 'Did the usual.');
+  await waitFor(() => expect(mixOn()).toEqual(MIX_NAMES));
+  say(box, "Didn't do the usual.");
+  await waitFor(() => expect(mixOn()).toEqual([]));
+});
+
+test('the words bring products sized for the home, with no tap to confirm each', async () => {
   const request = makeRequest({ products: [...SPRAYS, GEL_FIVE] });
   const box = await open(request);
-  expect(line('Taurus SC')).toBeNull();
   say(box, 'Sprayed the Taurus and Crosscheck by linear feet, 5 grams of the Advion gel for a spot treatment.');
   await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
   expect(line('Taurus SC').textContent).toContain('¾ gal · 0.3 fl oz');
@@ -83,10 +130,9 @@ test('opens with no products, and the words bring them sized for the home, with 
 test('a one-time visit, which is not on the one-tap report, opens talk-first too', async () => {
   const visit = { ...VISIT, serviceType: 'One-Time Pest Control Service', serviceKey: 'one_time_pest_control', isRecurring: false };
   const box = await open(makeRequest({ products: SPRAYS, visit, context: { oneTap: false } }), { service: { ...SERVICE, serviceType: visit.serviceType } });
-  expect(line('Taurus SC')).toBeNull();
+  expect(mixOn()).toEqual(MIX_NAMES);
   say(box, 'Sprayed Taurus and Crosscheck.');
-  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
-  expect(line('LESCO 90/10 Nonionic Surfactant')).toBeTruthy();
+  await waitFor(() => expect(mixOn()).toEqual(MIX_NAMES));
   expect(screen.queryByRole('region', { name: 'Confirm what I filled' })).toBeNull();
 });
 
@@ -101,19 +147,15 @@ test('the same words are read once, and new words again', async () => {
   await waitFor(() => expect(request.reads()).toHaveLength(2));
 });
 
-test('"the usual" and the Usual mix button bring the whole mix; Taurus at its limit is left out and said', async () => {
+test('Taurus at its yearly limit is not on the mix it opens with, nor brought by "the usual", and the sheet says so', async () => {
   const limit = { taurusYearly: { count: 4, high: 4, low: 0, eligible: false, year: 2026 } };
-  const box = await open(makeRequest({ context: limit }));
-  say(box, 'Did the usual outside.');
-  await waitFor(() => expect(line('LESCO Crosscheck Plus')).toBeTruthy());
-  expect(line('Taurus SC')).toBeNull();
+  const request = makeRequest({ context: limit });
+  const box = await open(request);
+  expect(mixOn()).toEqual(MIX_NAMES.slice(1));
   expect(screen.getByText("Skip Taurus: yearly label limit reached (4 this year).")).toBeTruthy();
-  cleanup();
-  await open(makeRequest());
-  fireEvent.click(screen.getByRole('button', { name: 'Usual mix' }));
-  expect(line('Taurus SC')).toBeTruthy();
-  expect(line('LESCO 90/10 Nonionic Surfactant')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Usual mix' })).toBeNull();
+  say(box, 'Did the usual outside.');
+  await waitFor(() => expect(request.reads()).toHaveLength(1));
+  expect(mixOn()).toEqual(MIX_NAMES.slice(1));
 });
 
 test('a spot product with no amount holds the send until one is entered', async () => {
@@ -127,25 +169,21 @@ test('a product it could not tell is asked about, never guessed', async () => {
   const box = await open(makeRequest({ unclear: [{ heard: 'the pink stuff', reason: 'unknown_product' }] }));
   say(box, 'Sprayed the pink stuff.');
   expect(await screen.findByText(/the pink stuff.*—/)).toBeTruthy();
-  expect(line('Taurus SC')).toBeNull();
 });
 
-test('a described spray is asked about on an empty list, and answered once the products are on it', async () => {
+test('a described spray is answered by the mix on the list; a name it does not know is asked about', async () => {
   const box = await open(makeRequest({ unclear: [{ heard: 'a non-repellent solution', reason: 'unknown_product' }, { heard: 'this surfactant', reason: 'ambiguous_product' }, { heard: 'the pink stuff', reason: 'unknown_product' }] }));
   say(box, 'Sprayed a non-repellent solution with this surfactant, and the pink stuff.');
-  expect(await screen.findByText('3 to look at')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Usual mix' }));
   expect(await screen.findByText('1 to look at')).toBeTruthy();
   expect(screen.getByText(/the pink stuff/, { selector: '.tech-visit-check-text' })).toBeTruthy();
 });
 
-test('a failed read adds nothing, and the mix is still one tap away', async () => {
+test('a failed read leaves the list as it was', async () => {
   const request = makeRequest({ fail: true });
   const box = await open(request);
   say(box, 'Sprayed Taurus.');
-  await waitFor(() => expect(request.reads()).toHaveLength(1));
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Usual mix' })).toBeTruthy());
-  expect(line('Taurus SC')).toBeNull();
+  expect(await screen.findByText('Couldn’t read the note')).toBeTruthy();
+  expect(mixOn()).toEqual(MIX_NAMES);
 });
 
 test('what was said is what is saved', async () => {

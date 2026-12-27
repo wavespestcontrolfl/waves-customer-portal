@@ -232,7 +232,7 @@ describe('the Tank section\'s rig list and rig pick', () => {
       { equipmentSystemId: 'sys-inv', name: 'Invatech Italia Mister Duster', tankCapacityGal: 3.7 },
     ]);
     expect(jobCard._test.rigOptions(systems, { serviceLine: 'lawn' }).map((r) => r.equipmentSystemId)).toEqual(['sys-1', 'sys-fz']);
-    expect(jobCard._test.rigOptions(systems, { serviceLine: 'tree_shrub' }).map((r) => r.equipmentSystemId)).toEqual(['sys-2', 'sys-fz']);
+    expect(jobCard._test.rigOptions([...systems, { id: 'sys-fz2', name: 'FlowZone Typhoon 3.0 #2', system_type: 'backpack', tank_capacity_gal: '4.00' }], { serviceLine: 'tree_shrub' }).map((r) => r.equipmentSystemId)).toEqual(['sys-fz2']);
     expect(jobCard._test.rigOptions(systems, { serviceLine: 'pest' }).map((r) => r.equipmentSystemId)).toEqual(['sys-fz']);
     expect(jobCard._test.rigOptions(systems, { serviceLine: 'pest', assignedSystemId: 'sys-inv' }).map((r) => r.equipmentSystemId)).toEqual(['sys-fz', 'sys-inv']);
   });
@@ -897,7 +897,7 @@ describe('mixForProduct', () => {
     }
     const both = jest.fn().mockResolvedValue({ blocks: [repeat, { code: 'off_protocol_product', message: 'Celsius WG is not part of the current WaveGuard protocol card.' }], warnings: [] });
     expect(await jobCard.mixForProduct('p1', 110, { serviceId: 'svc1', dbh: dbh([product]), deps: { buildPlan, evaluateApprovals: both }, ...at }))
-      .toMatchObject({ amount: 6.215, warnings: ['Celsius WG is not part of the current WaveGuard protocol card.'], rotationWarnings: [repeat.message], planBlocks: [{ code: 'repeat_hrac_group' }, { code: 'off_protocol_product' }] });
+      .toMatchObject({ amount: 6.215, warnings: ['Celsius WG is not part of the current WaveGuard protocol card.'], useNotes: [], rotationWarnings: [repeat.message], planBlocks: [{ code: 'repeat_hrac_group' }, { code: 'off_protocol_product' }] });
     // A product that repeats two groups (Headway: FRAC 3 and FRAC 11) shows both warnings.
     const two = jest.fn().mockResolvedValue({ blocks: [fracRepeat, { ...fracRepeat, message: 'Celsius WG repeats FRAC 3; last matching application was Gravex on 2026-03-01.' }], warnings: [] });
     expect((await jobCard.mixForProduct('p1', 110, { serviceId: 'svc1', dbh: dbh([product]), deps: { buildPlan, evaluateApprovals: two }, ...at })).rotationWarnings)
@@ -1035,6 +1035,7 @@ describe('mixForProduct', () => {
       now: new Date('2026-04-14T14:00:00Z'),
     });
     expect(triOut.warnings.join(' ')).toMatch(/Invatech Italia Mister Duster is not allowed for TriStar 8\.5 SL/i);
+    expect(triOut.useNotes.join(' ')).toMatch(/Invatech Italia Mister Duster is not allowed for TriStar 8\.5 SL/i);
   });
 
   test('a rig pick with no calibration the viewer may use fills the rig\'s volume on the protocol carrier (Codex r1 P1 + P2)', async () => {
@@ -1074,6 +1075,7 @@ describe('mixForProduct', () => {
     const out = await jobCard.mixForProduct('hg', 110, { serviceId: 'svc1', dbh, now: new Date('2026-09-04T12:00:00Z') });
     expect(out).toMatchObject({ amount: null, tankMixable: false, reason: 'Not a tank mix — apply as labeled', ratePer1000: 3, tank: { calibrated: true } });
     expect(out.warnings).toContain('Not a tank mix — apply as labeled');
+    expect(out.useNotes).toContain('Not a tank mix — apply as labeled');
   });
 
   test('an unverified label rate still gets the dose on either basis, with a warning (PR r2 P1, owner 2026-11-26)', async () => {
@@ -1134,6 +1136,7 @@ describe('PR review r4', () => {
     expect(out.amount).toBe(6.215);
     expect(out.planBlocks[0].code).toBe('approvals_unavailable');
     expect(out.warnings).toHaveLength(1);
+    expect(out.useNotes).toEqual(out.warnings);
   });
 
   test('a failed open-requests read fails the card (503), never "nothing open" (P1)', async () => {
@@ -1701,14 +1704,21 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
     expect(assigned.tank).toMatchObject({ calibrated: true, source: 'rig', carrierGalPer1000: 4, tankCapacityGal: 110 });
     expect(assigned.tank.rigs.map((r) => r.equipmentSystemId)).toEqual(['sys-2', 'sys-3']);
 
-    // Tree & Shrub visit: defaults to Tank #2 (4.0 gal/1k), hides Tank #1 (never doubles concentration).
-    const ts = await runCard({ service_type: 'Tree & Shrub Care' });
-    expect(ts.tank).toMatchObject({ calibrated: true, source: 'rig', carrierGalPer1000: 4, tankCapacityGal: 110 });
-    expect(ts.tank.rigs.map((r) => r.equipmentSystemId)).toEqual(['sys-2', 'sys-3']);
+    // Tree & Shrub visit (owner 2026-12-26, "no tank"): FlowZone #2, never a 110-gal tank or the weed killer's #1, still mixed at 4 gal/1k.
+    systems.push({ id: 'sys-5', name: 'FlowZone Typhoon 3.0 #3', system_type: 'backpack', tank_capacity_gal: '4.00' }, { id: 'sys-4', name: 'FlowZone Typhoon 3.0 #2', system_type: 'backpack', tank_capacity_gal: '4.00' });
+    const spare = (id, n) => ({ id: `cal-${id}`, equipment_system_id: `sys-${id}`, system_type: 'backpack', system_name: `FlowZone Typhoon 3.0 #${n}`, carrier_gal_per_1000: 2, calibration_status: 'owner_estimate', tank_capacity_gal: '4.00' });
+    const ts = await runCard({ service_type: 'Tree & Shrub Care' }, [...rigs, spare(5, 3), spare(4, 2)]);
+    expect(ts.tank).toMatchObject({ calibrated: true, source: 'rig', carrierGalPer1000: 4, tankCapacityGal: 4, systemName: 'FlowZone Typhoon 3.0 #2' });
+    expect(ts.tank.rigs.map((r) => r.equipmentSystemId)).toEqual(['sys-5', 'sys-4']);
+    // Two tested backpacks that disagree: neither is guessed, the tech picks the one in hand.
+    const tested = { ...spare(5, 3), calibration_status: 'field_verified' };
+    expect((await runCard({ service_type: 'Tree & Shrub Care' }, [tested, spare(4, 2)])).tank).toMatchObject({ calibrated: false, carrierGalPer1000: null });
+    systems.splice(-2);
 
-    // Tree & Shrub with Tank #2 offline must NEVER silently fall back to Tank #1 (2.0 gal/1k) or backpack.
-    const tsNoTank2 = await runCard({ service_type: 'Tree & Shrub Care' }, rigs.filter((r) => r.id !== 'cal-2'));
-    expect(tsNoTank2.tank).toMatchObject({ calibrated: false, carrierGalPer1000: null, reason: 'No carrier rate on file' });
+    // With #2 and #3 off, a tree & shrub visit never falls back to a tank or to #1.
+    const tsNoSpare = await runCard({ service_type: 'Tree & Shrub Care' });
+    expect(tsNoSpare.tank).toMatchObject({ calibrated: false, carrierGalPer1000: null, reason: 'No carrier rate on file' });
+    expect(tsNoSpare.tank.rigs).toEqual([]);
 
     // Lawn visit: defaults to Tank #1 (2.0 gal/1k), hides Tank #2, keeps FlowZone backpack.
     const lawn = await runCard({ service_type: 'Lawn Care' });
@@ -2414,6 +2424,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     expect(out.context).toEqual({ line: 'Tree & Shrub Care', conditional: true });
     expect(out.amount).toBe(0.5);
     expect(out.warnings).toEqual(['Listed as "if needed" on Tree & Shrub Care — confirm the call before mixing', 'Applies to: Headway only for labeled ornamental disease and only if FRAC history allows']);
+    expect(out.useNotes.join(' ')).toMatch(/Listed as "if needed".*Applies to: Headway/);
     // The same product as a selected primary line doses normally.
     protocols.tree_shrub.visits[0] = { visit: 9, month: 'Sep', primary: 'Headway 0.75 fl oz/gal foliar', secondary: '' };
     const selected = await jobCard.mixForProduct('h', 1, { serviceId: 'svc1', dbh, deps: { buildPlan, protocols }, now: new Date('2026-09-03T14:00:00Z') });
@@ -2443,6 +2454,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     expect(inspection.context).toEqual({ line: null });
     expect(inspection.amount).toBe(0.5);
     expect(inspection.warnings).toEqual(['No treatment protocol for this visit (inspection)']);
+    expect(inspection.useNotes).toEqual(inspection.warnings);
     expect(buildPlan).not.toHaveBeenCalled();
     rows.scheduled_service_addons = [{ service_name: 'Tree & Shrub Care', category: 'tree_shrub' }];
     const viaAddon = await jobCard.mixForProduct('t', 1, { serviceId: 'svc1', dbh, deps: { buildPlan, protocols }, now: new Date('2026-09-03T14:00:00Z') });
@@ -4251,6 +4263,26 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     expect(lawnCard.tank).toMatchObject({ source: 'protocol_default', carrierGalPer1000: 1.5 });
     const lawnCalc = await jobCard.mixForProduct('p1', 100, { serviceId: 'svc3', dbh: lawnDb, deps: { buildPlan: jest.fn().mockResolvedValue(mockPlan) }, now: new Date('2028-05-10T15:00:00Z') });
     expect(lawnCalc.tank).toMatchObject({ source: 'protocol_default', carrierGalPer1000: 1.5 });
+
+    // On shrubs a product rated per 1,000 sq ft is mixed at 4 gal per 1,000 sq ft, picked backpack or not: at the backpack's own 2 gal
+    // lawn estimate every gallon would carry twice as much (2 fl oz / 4 = 0.5 fl oz a gallon, 2 fl oz in 4 gal).
+    const shrubDbFor = (assigned, service_type = 'Tree & Shrub Care') => dbFor({
+      scheduled_services: [{ ...assigned, id: 'svc8', customer_id: 'c1', technician_id: 'tech-a', scheduled_date: '2028-01-10', service_type, service_category: 'tree_shrub', first_name: 'A', last_name: 'B' }],
+      property_preferences: [{}],
+      products_catalog: [{ id: 'fung', name: 'Sample Fungicide', category: 'fungicide', default_rate_per_1000: 2, rate_unit: 'fl_oz', label_verified_at: '2027-12-01', active: true }],
+      product_aliases: [],
+      equipment_calibrations: [{ id: 'cal-t2', equipment_system_id: 'sys-t2', system_type: 'tank', system_name: 'Tank #2', carrier_gal_per_1000: 4, calibration_status: 'owner_estimate', tank_capacity_gal: '110.00' },
+        ...[1, 2].map((n) => ({ id: `cal-fz${n}`, equipment_system_id: `sys-fz${n}`, system_type: 'backpack', system_name: `FlowZone #${n}`, carrier_gal_per_1000: 2, calibration_status: 'owner_estimate', tank_capacity_gal: '4.00' }))],
+      equipment_systems: [{ id: 'sys-fz2', name: 'FlowZone #2', system_type: 'backpack', tank_capacity_gal: '4.00' }],
+      scheduled_service_addons: [],
+    });
+    const pinned = { assigned_equipment_system_id: 'sys-fz2', assigned_calibration_id: 'cal-fz2' };
+    const pickIt = { equipmentSystemId: 'sys-fz2' };
+    for (const [assigned, pick, name] of [[{}, {}], [{}, pickIt], [pinned, {}], [pinned, pickIt], [{}, {}, 'Palm Fertilization'], [{}, pickIt, 'Palm Fertilization']]) {
+      const shrubMix = await jobCard.mixForProduct('fung', 4, { serviceId: 'svc8', ...pick, dbh: shrubDbFor(assigned, name), deps: { buildPlan: jest.fn() }, now: new Date('2028-01-10T15:00:00Z') });
+      expect(shrubMix).toMatchObject({ amount: 2, gallons: 4, coversSqft: 1000 });
+      expect(shrubMix.tank).toMatchObject({ systemName: 'FlowZone #2', carrierGalPer1000: 4, tankCapacityGal: 4 });
+    }
 
     // The tank calculator also checks minimum and maximum spray-volume bounds against the picked or assigned rig.
     const ace = { id: 'ace', name: 'Acelepryn Insecticide', epa_reg_number: '100-1489', default_rate: '0.02-0.16', default_unit: 'fl_oz/gal', label_verified_at: '2027-12-01', active: true };

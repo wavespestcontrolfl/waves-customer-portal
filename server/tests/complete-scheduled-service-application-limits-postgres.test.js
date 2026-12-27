@@ -314,6 +314,123 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
     } finally { await cleanup(f); await cleanup(g); }
   });
 
+  // Owner 2026-12-26: no warning on a technician's screen, so each label limit rings the office from what the visit recorded.
+  const labelBells = (f) => mockPg('notifications').whereRaw("metadata->>'customerId' = ?", [f.customerId]).orderBy('title');
+  const visitOf = (f, service_type) => mockPg('scheduled_services').where({ id: f.serviceId }).update({ service_type });
+  const catalogRow = async (f, row) => (await mockPg('products_catalog').insert({ category: 'insecticide', ...row, name: `${row.name} ${f.serviceKey}` }).returning('*'))[0];
+  const earlier = async (f, productId, service_type, date, row = {}) => {
+    const [past] = await mockPg('scheduled_services').insert({ customer_id: f.customerId, property_id: f.propertyId, scheduled_date: date, service_type, status: 'completed' }).returning('*');
+    const [rec] = await mockPg('service_records').insert({ customer_id: f.customerId, scheduled_service_id: past.id, service_date: date, service_type }).returning('*');
+    await mockPg('property_application_history').insert({ customer_id: f.customerId, property_id: f.propertyId, product_id: productId, application_date: date, service_record_id: rec.id, ...row });
+  };
+  const jan1 = () => `${etDateString().slice(0, 4)}-01-01`;
+
+  test('a pest visit: over the label rate and too soon for a product with a minimum interval, one alert each; a rate in another unit is not judged', async () => {
+    const f = await seedLawnVisit({ priorApplications: 0 });
+    await visitOf(f, 'Quarterly Pest Control');
+    const strong = await catalogRow(f, { name: 'Fixture Perimeter', max_label_rate_per_1000: 1, rate_unit: 'fl_oz' });
+    const exact = await catalogRow(f, { name: 'Fixture Exact', max_label_rate_per_1000: 0.7346, rate_unit: 'fl_oz' });
+    const mix = await catalogRow(f, { name: 'Fixture Mix', use_site_rates: JSON.stringify([
+      { site: 'home', basis: 'per_gallon', unit: 'fl oz', rateMax: 1, serviceLines: ['pest'] }, { site: 'soil', basis: 'per_gallon', unit: 'fl oz', rateMax: 3, serviceLines: ['termite'] }]) });
+    const site = await catalogRow(f, { name: 'Fixture Site', use_site_rates: JSON.stringify([{ site: 'yard', basis: 'per_1000', unit: 'fl oz', rateMax: 1, serviceLines: ['pest'] }]) });
+    const band = await catalogRow(f, { name: 'Fixture Band', default_rate: '0.5-1', default_unit: 'fl_oz/gal', label_verified_at: new Date('2026-01-01'), service_lines: JSON.stringify(['pest']) });
+    const typed = await catalogRow(f, { name: 'Fixture Typed', max_label_rate_per_1000: 1, rate_unit: 'fl_oz' });
+    const tank = await catalogRow(f, { name: 'Fixture Tank', max_label_rate_per_1000: 1, rate_unit: 'fl_oz' });
+    const bait = await catalogRow(f, { name: 'Fixture Bait' });
+    await mockPg('product_limits').insert({ product_id: bait.id, match_type: 'product', limit_type: 'min_interval_days', limit_value: 365, limit_unit: 'days', severity: 'hard_block' });
+    try {
+      await earlier(f, bait.id, 'Quarterly Pest Control', jan1());
+      const input = { serviceId: f.serviceId, idempotencyKey: randomUUID(), actor: { techRole: 'admin', technicianId: f.techId, technician: null }, body: body({ products: [
+        product(f, { productId: strong.id, rate: 1.4, rateUnit: 'fl_oz', totalAmount: 1.4, amountUnit: 'fl_oz' }),
+        product(f, { productId: exact.id, rate: 0.7346, rateUnit: 'fl_oz', totalAmount: 0.7346, amountUnit: 'fl_oz' }),
+        product(f, { productId: mix.id, rate: 2, rateUnit: 'fl_oz/gal', totalAmount: 2, amountUnit: 'fl_oz' }),
+        product(f, { productId: site.id, rate: 2, rateUnit: 'fl_oz', totalAmount: 2, amountUnit: 'fl_oz' }),
+        product(f, { productId: band.id, rate: 1.5, rateUnit: 'fl_oz/gal', totalAmount: 2, amountUnit: 'fl_oz' }),
+        { ...product(f, { productId: typed.id, totalAmount: 4, amountUnit: 'fl_oz', areaValue: 2000, areaUnit: 'sqft' }), rate: null, rateUnit: null },
+        product(f, { productId: tank.id, rate: 4, rateUnit: 'oz', totalAmount: 4, amountUnit: 'oz' }),
+        product(f, { productId: bait.id, rate: 1, rateUnit: 'lb', totalAmount: 1, amountUnit: 'lb' }),
+      ] }) };
+      const { completeScheduledService } = require('../services/complete-scheduled-service');
+      expect((await completeScheduledService(input)).status).toBe(200);
+      const rung = await labelBells(f);
+      expect(rung.map((row) => row.metadata.limitType).sort()).toEqual([...Array(5).fill('label_rate'), 'min_interval_days']);
+      expect(rung.filter((row) => row.metadata.limitType === 'label_rate').map((row) => row.metadata.productId).sort()).toEqual([strong.id, mix.id, site.id, band.id, typed.id].sort());
+      expect(rung.find((row) => row.metadata.productId === mix.id).detail).toMatch(/2 fl oz a gallon is over the label maximum of 1 fl oz a gallon/);
+      await mockPg('service_completion_attempts').where({ service_id: f.serviceId }).update({ status: 'side_effects_pending' });
+      expect((await completeScheduledService(input)).status).toBe(200);
+      expect(await labelBells(f)).toHaveLength(6);
+    } finally {
+      await cleanup(f);
+      await mockPg('product_limits').where({ product_id: bait.id }).del();
+      await mockPg('products_catalog').whereIn('id', [strong.id, exact.id, mix.id, site.id, band.id, typed.id, tank.id, bait.id]).del();
+    }
+  });
+
+  test.each([[3, 0], [4, 1]])('Taurus on a home with %i earlier applications this year: %i alert', async (before, alerts) => {
+    const f = await seedLawnVisit({ priorApplications: 0 });
+    await visitOf(f, 'Quarterly Pest Control');
+    const taurus = await catalogRow(f, { name: 'Taurus SC' });
+    await mockPg('products_catalog').where({ id: taurus.id }).update({ epa_reg_number: '53883-279' });
+    try {
+      for (let i = 0; i < before; i += 1) await earlier(f, taurus.id, 'Quarterly Pest Control', jan1(), { dilution_rate: '0.03%' });
+      expect((await complete(f, { products: [product(f, { productId: taurus.id, rate: 0.4, rateUnit: 'fl_oz/gal', totalAmount: 1.6, amountUnit: 'fl_oz', dilutionRate: '0.03%' })] })).status).toBe(200);
+      expect((await labelBells(f)).map((row) => row.title)).toEqual(alerts ? ['Schedule — review fipronil used at a home this year'] : []);
+    } finally { await cleanup(f); await mockPg('products_catalog').where({ id: taurus.id }).del(); }
+  });
+
+  test('Zylam a fourth time this year on the beds rings; a product not for the grass on file rings on a lawn visit; an ordinary visit rings nothing', async () => {
+    const f = await seedLawnVisit({ priorApplications: 0 });
+    const g = await seedLawnVisit({ priorApplications: 0 });
+    const h = await seedLawnVisit({ priorApplications: 0 });
+    const zylam = await catalogRow(f, { name: 'Zylam Liquid', active_ingredient: 'Dinotefuran 10%' });
+    const drive = await catalogRow(g, { name: 'Drive XLR8', category: 'herbicide' });
+    try {
+      await visitOf(f, 'Tree & Shrub Care');
+      for (let i = 0; i < 3; i += 1) await earlier(f, zylam.id, 'Tree & Shrub Care', jan1(), { quantity_applied: 1, quantity_unit: 'fl_oz' });
+      expect((await complete(f, { products: [product(f, { productId: zylam.id, rate: 1, rateUnit: 'fl_oz', totalAmount: 1, amountUnit: 'fl_oz' })] })).status).toBe(200);
+      const [beds] = await mockPg('notifications').whereRaw("metadata->>'customerId' = ? and metadata->>'limitType' = 'yearly_neonic'", [f.customerId]);
+      expect(beds.metadata.message).toBe('Zylam was applied 4 times this year. The label allows 3.');
+      // No bed area on file: the yearly amount is unknown, and that is said.
+      expect((await labelBells(f)).map((row) => row.metadata.code).sort()).toEqual(['application_limit_check_unavailable', 'yearly_neonic_warning']);
+      for (const [lawn, grass] of [[g, 'st_augustine'], [h, 'bermuda']]) {
+        await mockPg('customer_turf_profiles').insert({ customer_id: lawn.customerId, active: true, lawn_sqft: 1000, grass_type: grass });
+        expect((await complete(lawn, { products: [product(lawn, { productId: drive.id, rate: 1, rateUnit: 'fl_oz' })] })).status).toBe(200);
+      }
+      expect((await labelBells(g)).map((row) => row.metadata.limitType)).toEqual(['wrong_grass']);
+      expect(await labelBells(h)).toEqual([]);
+    } finally {
+      for (const one of [f, g, h]) { await mockPg('customer_turf_profiles').where({ customer_id: one.customerId }).del(); await cleanup(one); }
+      await mockPg('products_catalog').whereIn('id', [zylam.id, drive.id]).del();
+    }
+  });
+
+  test('a lawn visit with no plan and no turf profile: nitrogen during its own city\'s ban rings; a ban that could not be read says so', async () => {
+    delete process.env.GATE_LAWN_V13;
+    const f = await seedLawnVisit({ priorApplications: 0 });
+    const g = await seedLawnVisit({ priorApplications: 0 });
+    const feed = await catalogRow(f, { name: 'Fixture Feed', category: 'fertilizer', analysis_n: 46 });
+    const [rule] = await mockPg('municipality_ordinances').insert({ jurisdiction_name: `Fixture Town ${f.serviceKey}`, jurisdiction_type: 'city', city: `Town ${f.serviceKey}`, restricted_start_month: 1, restricted_start_day: 1,
+      restricted_end_month: 12, restricted_end_day: 31, restricted_nitrogen: true, source_url: 'https://example.invalid', source_name: 'Fixture', source_checked_at: '2026-01-01' }).returning('*');
+    const feeding = (one) => complete(one, { products: [product(one, { productId: feed.id, rate: 1, rateUnit: 'lb', totalAmount: 1, amountUnit: 'lb' })] });
+    try {
+      for (const one of [f, g]) await mockPg('scheduled_services').where({ id: one.serviceId }).update({ service_address_line1: '100 Fixture Street', service_address_city: `Town ${f.serviceKey}`, service_address_zip: '34201' });
+      expect((await feeding(f)).status).toBe(200);
+      expect((await labelBells(f)).map((row) => row.metadata.limitType)).toEqual(['product_ban']);
+      const real = mockPg;
+      const execute = real.client._query;
+      jest.spyOn(real.client, '_query').mockImplementation(function failOrdinances(connection, query) {
+        return query.sql.includes('from "municipality_ordinances"') ? Promise.reject(new Error('synthetic')) : execute.call(this, connection, query);
+      });
+      expect((await feeding(g)).status).toBe(200);
+      jest.restoreAllMocks();
+      expect((await labelBells(g)).map((row) => row.metadata.code)).toEqual(['application_limit_check_unavailable']);
+    } finally {
+      await cleanup(f); await cleanup(g);
+      await mockPg('municipality_ordinances').where({ id: rule.id }).del();
+      await mockPg('products_catalog').where({ id: feed.id }).del();
+    }
+  });
+
   test('nitrogen recorded during a local ban, past the yearly nitrogen: one alert each, and a replay raises none', async () => {
     delete process.env.GATE_LAWN_V13;
     const f = await seedLawnVisit({ priorApplications: 0 });

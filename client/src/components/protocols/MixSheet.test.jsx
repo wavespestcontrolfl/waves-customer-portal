@@ -371,6 +371,21 @@ it("records the water typed on a visit with the rate, and opens with both again"
   expect(visitRate("v1", "a")).toMatchObject({ amount: 1, carrier: 5 });
 });
 
+it.each([[["tree_shrub"]], [[]], [["lawn"]]])("offers no truck tank on shrubs, and forgets one picked for another product (%j)", async (lines) => {
+  const leaf = { id: "u", name: "Leaf U", useSiteRates: [rate("t", "Shrub leaves", "tree_shrub", { basis: "per_1000", defaultRate: 1, carrierGalPer1000: 4 })] };
+  answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: [PRODUCTS[0], leaf] });
+  await open(lines);
+  if (lines[0] !== "tree_shrub") { choose("Product", "Spray A"); choose("Sprayer", "110 gallon rig"); }
+  choose("Product", "Leaf U");
+  if (lines[0] === "lawn") choose("Use", "Shrub leaves");
+  expect(within(select("Sprayer")).getAllByRole("option").map(({ value }) => value)).toEqual(["1", "4", "other"]);
+  expect(select("Sprayer")).toHaveDisplayValue("4 gallon backpack");
+  expect(amount()).toBe("1 fl oz");
+  choose("Sprayer", "Other amount");
+  expect(amount()).toBe("1 fl oz");
+  expect(Boolean(screen.queryByText("This rate is for another service."))).toBe(lines[0] === "lawn");
+});
+
 it("names the one sprayer a product goes in", async () => {
   const gentrol = { id: "q", name: "Gentrol Q", useSiteRates: [rate("r", "Cracks", "pest", { sprayer: "1" })] };
   answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: [...PRODUCTS, gentrol] });

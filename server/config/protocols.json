@@ -867,7 +867,7 @@
       "Account that also has mosquito service: check for scale, sooty mold and mites at every visit; photo any find.",
       "LESCO 13-0-13 bed fertilizer: On the Feb, Mar, Apr, May, Oct, Nov and Dec cards, only when a documented plant or site need supports feeding and the history rule says it is due. Timing alone is not a need. Spring and late fall only, at most twice in 12 months, at least 5 months apart, never June 1 to Sept. 30. Beds 0.75 lb per 100 sq ft; trees and large shrubs ½ lb per inch of trunk diameter, never more than 0.75 lb per 100 sq ft of the area under the canopy. The bag allows 1 to 1½ lb per 100 sq ft, but that is over the county 1 lb nitrogen per 1,000 sq ft limit, so do not raise the rate. Sequestar 6% Fe EDDHA is for iron chlorosis only. Label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear.",
       "NutriRoot is a 2-2-3 liquid fertilizer, not a nutrient-free root stimulant; its nitrogen is all water-soluble. It is not a routine program recommendation. Sarasota/Venice and North Port require at least 50% slow-release nitrogen. In Manatee/Parrish it may be recorded outside June 1-Sept. 30 only when a filed soil test documents phosphorus-deficient soil. An already-applied exception stays on the application record and is routed to the office for review. When office-approved outside restrictions: soil drench 1.25-1.5 fl oz/gal (0.5-1 gal/in DBH or ft canopy); deep root injection 16 fl oz/gal alone or 8 fl oz/gal tank-mixed (6-8 in deep on an 18 in on-center grid).",
-      "Soil drench & deep root equipment rules: use a calibrated bucket or FlowZone soil injector kit for DBH-dosed systemic insecticides (Merit 2F / Zylam Liquid — never the 110-gal tank). Green Garde Heavy Duty Root Feeder (38919 + 4-hole tip 38901) on Tank #2 is for nutrients and root biostimulants only (2-3 ft grid inside drip line, 4-8 in deep, low pressure). Never put Sequestar 6% Fe EDDHA in Tank #2 (stains concrete, pavers, and stucco red — dedicated bucket or watering can only, and irrigate in the same day).",
+      "Soil drench & deep root equipment rules: use a calibrated bucket or FlowZone soil injector kit for DBH-dosed systemic insecticides (Merit 2F / Zylam Liquid — never the 110-gal tank). Tree & Shrub plan visits never use the 110-gal tank. Green Garde Heavy Duty Root Feeder (38919 + 4-hole tip 38901) needs Tank #2, so it is for separately quoted jobs only: nutrients and root biostimulants only (2-3 ft grid inside drip line, 4-8 in deep, low pressure). Never put Sequestar 6% Fe EDDHA in Tank #2 (stains concrete, pavers, and stucco red — dedicated bucket or watering can only, and irrigate in the same day).",
       "Approved same-active generics on the truck (log under the catalog name): Acelepryn Insecticide (or Atticus Asenra SC), Distance IGR (or Atticus Defiance 0.86 EC), Merit 2F (or LESCO Bandit 2F — T&O only), Reliant Systemic Fungicide (or Verdesian Fungi-Phite), TriTek (or SuffOil-X), Avid (or Quali-Pro Abamectin 0.15 EC)."
     ],
     "safety_rules": [
@@ -903,14 +903,13 @@
     ],
     "visit_types": [
       "Granular bed visit: spreader only for Snapshot and legal palm/ornamental fertilizer.",
-      "Foliar PHC visit: spray rig or FlowZone only for oil, IGR, micros, fungicide, insecticide.",
+      "Foliar PHC visit: FlowZone 4 gal (#2 or #3, never #1) or B&G 1 gal only for oil, IGR, micros, fungicide, insecticide.",
       "Soil treatment: FlowZone soil injector kit on the 4-gal backpack, only for a verified soil method and plant-based dose.",
       "Trunk injection is a separate add-on; no owned trunk injector is confirmed.",
       "Scout-only visit: photos, pest ID, palm health notes, and customer report."
     ],
     "production_rule": "Use at most two tools per visit. A sprayer may accompany a spreader when a documented finding needs treatment.",
     "calibration": {
-      "tank_110_gal_formula": "Label amount per 100 gal × 1.10",
       "flowzone_4_gal_formula": "Label amount per 100 gal × 0.04",
       "bg_1_gal_formula": "Label amount per 100 gal ÷ 100",
       "snapshot_rates": [

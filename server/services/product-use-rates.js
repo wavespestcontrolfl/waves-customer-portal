@@ -15,7 +15,7 @@ const ACTIVE_SPRAYER_PRESETS = Object.freeze([
   { id: 'flowzone_4_gal', label: '4-gal FlowZone', gallons: 4 },
   { id: 'rig_100_gal', label: '100-gal Rig', gallons: 100 },
   { id: 'tank_110_1', label: '110-gal Tank #1 (Lawn)', gallons: 110 },
-  { id: 'tank_110_2', label: '110-gal Tank #2 (T&S)', gallons: 110 },
+  { id: 'tank_110_2', label: '110-gal Tank #2', gallons: 110 },
 ]);
 
 const ML_UNIT_RE = /\bml\b|milliliter/i;
@@ -83,7 +83,8 @@ function fallbackPer1000Site(product, lineList) {
   return {
     site: 'catalog_default', siteLabel: 'Verified label rate', serviceLines: lineList,
     basis: 'per_1000', rateMin: min, rateMax: max, defaultRate: r1k, unit,
-    ...(isGran ? {} : { carrierGalPer1000: 2 }), note: null,
+    // Shrub leaves take 4 gal per 1,000 sq ft, as on the job card.
+    ...(isGran ? {} : { carrierGalPer1000: lineList[0] === 'tree_shrub' ? 4 : 2 }), note: null,
   };
 }
 

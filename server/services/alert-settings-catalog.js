@@ -79,6 +79,7 @@ const OFFICE = [
       alert('service_report_token_mint_failed', 'Report link failed'),
       alert('completion_sms_failed', 'Finished text not sent'),
       alert('job_complete', 'Job finished'),
+      alert('tech_alert_office', 'Route and clock changes'),
     ],
     groups: [
       group('schedule', 'Schedule', ['schedule', 'appointment']),

@@ -86,7 +86,7 @@ function costSlide({ spend, revenue, month, ownerPayCounted }) {
   const sub = `Where each $100 went, ${monthName(month)}`;
   if (!spend) return { name: "Costs", say: "Breakdown unavailable", sub };
   if (!(revenue > 0)) return { name: "Costs", say: "No revenue that month", sub };
-  const row = (key, label, color) => ({ key, label, amount: Math.max(0, spend[key]), value: money((spend[key] / revenue) * 100), color });
+  const row = (key, label, color) => ({ key, label, amount: Math.abs(spend[key]), value: money((spend[key] / revenue) * 100), color });
   const costs = SPEND_LABELS.filter(([key]) => spend[key] > 0).map(([key, label]) => row(key, label, CHART_BAR_SOFT)).sort((a, b) => b.amount - a.amount);
   return {
     name: "Costs", sub, say: costs.length ? `${costs[0].label} ${/costs$|and crew$/.test(costs[0].label) ? "take" : "takes"} the most` : "No costs recorded yet",

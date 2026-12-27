@@ -196,7 +196,7 @@ describe('Inventory compact layout and products controls', () => {
     const searches = screen.getAllByRole('searchbox', { name: 'Search' });
     expect(searches).toHaveLength(1);
     const search = searches[0];
-    expect(search).not.toHaveAttribute('placeholder');
+    expect(search).toHaveAttribute('placeholder', 'Search');
     const start = search.closest('.inv-search-sticky').previousElementSibling;
     start.scrollIntoView = vi.fn();
     fireEvent.change(search, { target: { value: 'barrier' } });

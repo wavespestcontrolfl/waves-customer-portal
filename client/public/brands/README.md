@@ -54,13 +54,42 @@ From the company's own website, unaltered. Fetched: 2026-12-22.
 | `staples.ico` | Staples | `https://www.staples.com/favicon.ico` |
 | `t-mobile.ico` | T-Mobile | `https://www.t-mobile.com/favicon.ico` |
 | `wawa.ico` | Wawa | `https://www.wawa.com/favicon.ico` |
+| `aldi.png` | ALDI | `https://d2lnr5mha7bycj.cloudfront.net/store_configuration/favicon/1672/aZIUkmpEQGe0trJdHkAV_favicon_48x48.png` (fetched 2026-12-26) |
+| `ally.png` | Ally | `https://www.ally.com/images/icons/apple-touch-icon.png` (fetched 2026-12-26) |
+| `best-buy.ico` | Best Buy | `https://www.bestbuy.com/favicon.ico` (fetched 2026-12-26) |
+| `canva.png` | Canva | `https://static.canva.com/domain-assets/canva/static/images/android-192x192-2.png` (fetched 2026-12-26) |
+| `culvers.ico` | Culver's | `https://www.culvers.com/favicon.ico` (fetched 2026-12-26) |
+| `etrailer.png` | etrailer | `https://www.etrailer.com/apple-touch-icon.png` (fetched 2026-12-26) |
+| `exxon.ico` | Exxon | `https://www.exxon.com/favicon.ico` (fetched 2026-12-26) |
+| `indeed.ico` | Indeed | `https://www.indeed.com/favicon.ico` (fetched 2026-12-26) |
+| `jiffy.jpg` | Jiffy | `https://jiffyimg.imgix.net/gen/touch-icon-iphone-v1.png?ixlib=rb-0.3.5&auto=format%2Ccompress` (fetched 2026-12-26) |
+| `lovable.png` | Lovable | `https://lovable.dev/apple-touch-icon.png` (fetched 2026-12-26) |
+| `lyft.png` | Lyft | `https://www.lyft.com/favicon.ico` (fetched 2026-12-26) |
+| `manatee-county.png` | Manatee County | `https://www.mymanatee.org/android-icon-192x192.png` (fetched 2026-12-26) |
+| `northern-tool.png` | Northern Tool | `https://www.northerntool.com/favicon.ico` (fetched 2026-12-26) |
+| `paddle.png` | Paddle | `https://www.paddle.com/icon3.png` (fetched 2026-12-26) |
+| `peace-river.png` | Peace River Electric Cooperative | `https://www.preco.coop/wp-content/uploads/cropped-Favicon-192x192.png` (fetched 2026-12-26) |
+| `pirate-ship.png` | Pirate Ship | `https://cdn.prod.website-files.com/6373a03c7d7cb73ba2df4f8e/63cebd814ad20b37f1293666_ARRrrrmoji%20Template%20168.png` (fetched 2026-12-26) |
+| `publix.png` | Publix | `https://images.publixcdn.com/cms/images/publix/favicons/publix196.png` (fetched 2026-12-26) |
+| `rawpixel.png` | rawpixel | `https://www.rawpixel.com/apple-touch-icon.png` (fetched 2026-12-26) |
+| `shutterstock.png` | Shutterstock | `https://www.shutterstock.com/apple-touch-icon.png` (fetched 2026-12-26) |
+| `spectrum.png` | Spectrum | `https://www.spectrum.com/favicon.ico` (fetched 2026-12-26) |
+| `speedway.ico` | Speedway | `https://www.speedway.com/favicon.ico` (fetched 2026-12-26) |
+| `sprayer-depot.png` | Sprayer Depot | `https://www.sprayerdepot.com/cdn/shop/files/logo_symbol.png?crop=center&height=32&v=1644693150&width=32` (fetched 2026-12-26) |
+| `sunoco.png` | Sunoco | `https://www.sunoco.com/img/apple-touch-icon.png` (fetched 2026-12-26) |
+| `sunpass.ico` | SunPass | `https://www.sunpass.com/favicon.ico` (fetched 2026-12-26) |
+| `webflow.png` | Webflow | `https://cdn.prod.website-files.com/686294e263eb7e215bd232f7/686d53d0446d4237b2f38c5f_webclip.png` (fetched 2026-12-26) |
+| `west-marine.png` | West Marine | `https://www.westmarine.com/on/demandware.static/Sites-WestMarine-Site/-/default/dwc983460c/images/favicons/favicon-152x152.png` (fetched 2026-12-26) |
+| `whitespark.png` | Whitespark | `https://whitespark.ca/fav-192x192.png` (fetched 2026-12-26) |
+| `x.png` | X | `https://x.com/apple-touch-icon.png` (fetched 2026-12-26) |
+| `zernio.png` | Zernio | `https://zernio.com/apple-icon.png?v=2` (fetched 2026-12-26) |
 
 From the CC0 icon packages `simple-icons` 16.41.0 (one shape in the brand's listed color) and `@iconify-json/logos` 1.2.21 (`adobe`, `microsoft`, `slack`):
 `adobe`, `american-express`, `att`, `autozone`, `bank-of-america`, `chase`, `cursor`, `dropbox`, `elevenlabs`, `fedex`, `fiverr`, `godaddy`, `mailchimp`, `microsoft`, `namecheap`, `paypal`, `quickbooks`, `sams-club`, `semrush`, `shell`, `slack`, `target`, `thumbtack`, `uber`, `ups`, `upwork`, `usps`, `verizon`, `wells-fargo`, `yelp`, `zoom` (all `.svg`).
 
 # Maker logos (equipment, products, sprinkler timers)
 
-`client/src/lib/makerBrands.js` maps a maker to its file, and `MakerName` shows it. LESCO is SiteOne's own brand and uses `siteone.jpg`.
+`client/src/lib/makerBrands.js` maps a maker to its file, and `MakerName` shows it. LESCO is SiteOne's own brand and uses `siteone.jpg`; Kirkland Signature uses `costco.svg` and Great Value uses `walmart.ico`.
 
 From the maker's own website, or its own YouTube channel where the site could not be read, unaltered unless noted. Fetched: 2026-12-22. A maker without a file here gets its first letter.
 
@@ -94,5 +123,15 @@ From the maker's own website, or its own YouTube channel where the site could no
 | `hydretain.jpg` | Hydretain | `https://www.youtube.com/@Hydretain` (channel picture, resized; fetched 2026-12-23) |
 | `ohp.ico` | OHP | `https://www.ohp.com/ohp_favicon.ico` (fetched 2026-12-23) |
 | `valent.png` | Valent | `https://www.valent.com/wp-content/uploads/2026/04/cropped-favicon-180x180.png` (fetched 2026-12-23) |
+| `albaugh.ico` | Albaugh | `https://www.albaugh.com/img/favicon.ico` (fetched 2026-12-26) |
+| `alligare.png` | Alligare | `https://alligare.com/wp-content/uploads/2022/09/cropped-Adama-Alligare-Logo.horizontal.notagline-192x192.png` (fetched 2026-12-26) |
+| `corteva.ico` | Corteva | `https://www.corteva.com/favicon.ico` (fetched 2026-12-26) |
+| `drexel.png` | Drexel Chemical | `https://drexchem.com/wp-content/uploads/2025/01/cropped-dccicon64-192x192.png` (fetched 2026-12-26) |
+| `gharda.png` | Gharda | `https://www.gharda.com/wp-content/uploads/2023/10/imgpsh_fullsize_anim-1.png` (fetched 2026-12-26) |
+| `jt-eaton.png` | J.T. Eaton | `https://www.jteaton.com/wp-content/uploads/2017/09/JT-Eaton-57.png` (fetched 2026-12-26) |
+| `quest-products.png` | Quest Products | `https://www.questproducts.us/wp-content/uploads/2023/02/cropped-favicon-192x192.png` (fetched 2026-12-26) |
+| `roundup.png` | Roundup | `https://roundup.com/on/demandware.static/Sites-Roundup-Site/-/default/dw09cf0d45/images/favicon-180.png` (fetched 2026-12-26) |
+| `sepro.png` | SePRO | `https://www.seproscientific.com/apple-touch-icon.png` (fetched 2026-12-26) |
+| `sumitomo.png` | Sumitomo Biorational | `https://www.sumitomobiorational.com/wp-content/uploads/2026/02/favicon.png` (fetched 2026-12-26) |
 
 From `simple-icons` 16.41.0 (CC0), in the brand's listed color: `ford.svg`, `honda.svg`.

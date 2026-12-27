@@ -75,7 +75,8 @@ const SKIP = !process.env.DATABASE_URL;
     const found = mine(low.filter((item) => !item.order.onList));
     expect(Object.keys(found)).toEqual(['Empty', 'Low']);
     expect(found.Empty).toMatchObject({ note: 'Out of stock', count: 3 });
-    expect(found.Low).toMatchObject({ note: '1 oz left', count: 3, order: { orderSize: { key: 'pack:10:oz' } } });
+    // Near a sale the note also says it can wait.
+    expect(found.Low).toMatchObject({ note: expect.stringMatching(/^1 oz left(, can wait for .+)?$/), count: 3, order: { orderSize: { key: 'pack:10:oz' } } });
   });
 
   test('a route with no lawn visit leaves an empty lawn product under running low, and the pest mix it uses under visits', async () => {

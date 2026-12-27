@@ -17,7 +17,17 @@ export async function openProductDocument(productId, type, signal) {
     reader(),
   ]);
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const data = new Uint8Array(await response.arrayBuffer());
+  return read(pdfjs, await response.arrayBuffer());
+}
+
+/** A PDF the page already holds. Close it with `.loadingTask.destroy()`. */
+export async function openPdfBlob(blob) {
+  const [bytes, pdfjs] = await Promise.all([blob.arrayBuffer(), reader()]);
+  return read(pdfjs, bytes);
+}
+
+function read(pdfjs, bytes) {
+  const data = new Uint8Array(bytes);
   // Pictures in some scanned formats are read by script files the build puts beside the app (vite.config.js).
   return pdfjs.getDocument({ data, wasmUrl: `/assets/pdfjs-${pdfjs.version}/`, useWasm: false, verbosity: 0 }).promise;
 }
@@ -53,16 +63,16 @@ export async function marksOnPage(pdf, number, words) {
   });
 }
 
-// iPhones show a canvas over about 16 million pixels blank.
-const MAX_PIXELS = 12e6;
+// iOS closes an app that takes too much memory, and the page before stays until the next one is drawn.
+const MAX_PIXELS = 6e6;
 
 /** One page as its own new canvas, `cssWidth` wide: PDF.js refuses two drawings on one canvas. `signal` stops it. */
-export async function drawPage(pdf, number, cssWidth, signal) {
+export async function drawPage(pdf, number, cssWidth, signal, maxPixels = MAX_PIXELS) {
   const page = await pdf.getPage(number);
   signal.throwIfAborted();
   const { width, height } = page.getViewport({ scale: 1 });
   const wanted = (cssWidth * (window.devicePixelRatio || 1)) / width;
-  const viewport = page.getViewport({ scale: Math.min(wanted, Math.sqrt(MAX_PIXELS / (width * height))) });
+  const viewport = page.getViewport({ scale: Math.min(wanted, Math.sqrt(maxPixels / (width * height))) });
   const canvas = document.createElement('canvas');
   canvas.width = Math.floor(viewport.width);
   canvas.height = Math.floor(viewport.height);

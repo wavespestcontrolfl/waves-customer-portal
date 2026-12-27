@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { Link } from "react-router-dom";
 import { Badge } from "../../components/ui";
 
@@ -20,16 +21,15 @@ function KitCoverageRow({ coverage }) {
     return (
       <div className="text-ui-body text-warn-fg">
         Bid kit could not be read right now.{" "}
-        <Link className="underline" to="/admin/bids?tab=kit">Open Bid kit</Link>
+        <Link className="text-[var(--waves-ocean)] underline" to="/admin/bids?tab=kit">Open Bid kit</Link>
       </div>
     );
   }
-  const pct = typeof coverage.percent === "number" ? ` (${coverage.percent}%)` : "";
   return (
     <div className="flex flex-wrap items-center gap-2 text-ui-body">
       <span className="text-ink-secondary">Bid kit:</span>
-      <span>{coverage.ready} of {coverage.total} required papers ready{pct}</span>
-      <Link className="underline" to="/admin/bids?tab=kit">Open Bid kit</Link>
+      <span>{coverage.ready} of {coverage.total} required papers ready</span>
+      <Link className="text-[var(--waves-ocean)] underline" to="/admin/bids?tab=kit">Open Bid kit</Link>
     </div>
   );
 }
@@ -61,7 +61,7 @@ function FindingList({ heading, items, toneClass }) {
   if (!Array.isArray(items) || items.length === 0) return null;
   return (
     <div className="mt-2">
-      <div className={`text-ui-caption font-medium ${toneClass}`}>{heading}</div>
+      <div className={`text-ui-body font-medium ${toneClass}`}>{heading}</div>
       <ul className="mt-1 list-disc space-y-0.5 pl-5 text-ui-body">
         {items.map((item, idx) => (
           <li key={`${item.code || item.key || "item"}-${idx}`} className={toneClass}>
@@ -80,11 +80,10 @@ export default function BidReadinessCard({ readiness }) {
       <section
         aria-label="Packet readiness"
         data-bid-readiness
-        className="mb-4 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2.5"
+        className="mt-4 border-t-hairline border-zinc-200 pt-3"
       >
         <div className="mb-1 flex flex-wrap items-center gap-2">
           <h3 className="text-ui-body font-medium text-zinc-900">Packet readiness</h3>
-          <Badge tone="warn">Unavailable</Badge>
         </div>
         <div className="text-ui-body text-warn-fg">
           Packet readiness could not be refreshed after your last save. Reload this bid to check current blockers.
@@ -97,7 +96,7 @@ export default function BidReadinessCard({ readiness }) {
     <section
       aria-label="Packet readiness"
       data-bid-readiness
-      className="mb-4 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2.5"
+      className="mt-4 border-t-hairline border-zinc-200 pt-3"
     >
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
         <h3 className="text-ui-body font-medium text-zinc-900">Packet readiness</h3>
@@ -107,7 +106,7 @@ export default function BidReadinessCard({ readiness }) {
         <KitCoverageRow coverage={readiness.kit_coverage} />
         <PricingSummaryRow pricing={readiness.pricing} />
       </div>
-      <FindingList heading="Blockers" items={readiness.blockers} toneClass="text-red-700" />
+      <FindingList heading="Blockers" items={readiness.blockers} toneClass="text-alert-fg" />
       <FindingList heading="Warnings" items={readiness.warnings} toneClass="text-warn-fg" />
       <FindingList heading="Fresh copies for this bid" items={readiness.per_bid_actions} toneClass="text-ink-secondary" />
     </section>

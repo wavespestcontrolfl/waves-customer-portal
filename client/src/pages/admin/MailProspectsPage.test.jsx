@@ -8,7 +8,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock("../../lib/adminFetch", () => ({ adminFetch }));
 
-import MailProspectsPage, { factsText, mailedText, priceCountsText, priceText, runText } from "./MailProspectsPage";
+import BidsPage from "./BidsPage";
+import { factsText, mailedText, priceCountsText, priceText, runText } from "./MailProspectsPage";
 
 const reply = (body, { ok = true, status = 200 } = {}) => Promise.resolve({ ok, status, json: async () => body });
 
@@ -57,43 +58,36 @@ function route(handlers) {
     return handler ? handler() : reply({ error: `unexpected ${path}` }, { ok: false, status: 500 });
   });
 }
-const renderPage = () => render(<MemoryRouter><MailProspectsPage embedded /></MemoryRouter>);
+const renderPage = () => render(<MemoryRouter initialEntries={["/admin/bids?tab=mail"]}><BidsPage /></MemoryRouter>);
 const rowOf = (table, text) => within(table).getByText(text).closest("tr");
 
 beforeEach(() => adminFetch.mockReset());
 afterEach(() => cleanup());
 
-it("opens on Homes with the four counts, the run line and one row per home", async () => {
+it("opens on Homes with the counts, the run line and one row per home", async () => {
   route({ "/admin/prospects/mail?view=live": () => reply(LIVE) });
   renderPage();
   expect(await screen.findByText("TESTER ALEX J, TESTER BEA K")).toBeInTheDocument();
-  expect(screen.getByText("Get a card").nextSibling).toHaveTextContent("2");
-  expect(screen.getByText("Held back", { selector: "div" }).nextSibling).toHaveTextContent("1");
-  expect(screen.getByText("No card: the comparison group")).toBeInTheDocument();
-  expect(screen.getByText("Ineligible", { selector: "div" }).nextSibling).toHaveTextContent("3");
-  expect(screen.getByText("Unmatched", { selector: "div" }).nextSibling).toHaveTextContent("1");
+  expect(screen.getByText("2 get a card · 1 held back without a card · 3 ineligible · 1 unmatched")).toBeInTheDocument();
   expect(screen.getByText("Newest deed: Nov 20, 2026 · Last checked: Nov 21, 2026, 4:30 PM")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Homes" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Homes" })).toHaveAttribute("aria-current", "page");
 
   const table = screen.getByRole("table", { name: "Homes" });
-  expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Recorded", "Buyer", "Address", "Subdivision", "Group", "Shadow price"]);
+  expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Buyer", "Address", "Shadow price", "Recorded", "Subdivision"]);
   expect(screen.getByText("Shadow prices: Priced 1 · waiting for a fact 1")).toBeInTheDocument();
   const card = rowOf(table, "TESTER ALEX J, TESTER BEA K");
   expect(within(card).getByText("Nov 20, 2026")).toBeInTheDocument();
   expect(within(card).getByText("101 EXAMPLE TRL, SAMPLETON, 34212")).toBeInTheDocument();
-  expect(within(card).getByText("gowavesfl.com/101-example")).toBeInTheDocument();
   expect(within(card).getByText("SAMPLETON ESTATES")).toBeInTheDocument();
-  expect(within(card).getByText("Card")).toBeInTheDocument();
   expect(within(card).getByText("$37.00 a month + $99.00 setup")).toBeInTheDocument();
   expect(within(card).getByText("2,340 sq ft (permit plan), 2 stories, lot 7,405 sq ft")).toBeInTheDocument();
   const held = rowOf(table, "TESTER CAL D");
-  expect(within(held).getByText("Held back")).toBeInTheDocument();
   expect(within(held).getByText("No card")).toBeInTheDocument();
   expect(within(held).getByText("Not listed")).toBeInTheDocument(); // no subdivision
-  expect(within(held).queryByText(/gowavesfl\.com/)).toBeNull(); // no slug yet: no line
+  expect(within(table).queryByText(/gowavesfl\.com/)).toBeNull(); // a web address never shows under a home
   // Nothing on the screen changes data, and the live view has no reasons list.
   expect(screen.queryByRole("list", { name: "Reasons" })).toBeNull();
-  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Homes", "Ineligible", "Unmatched"]);
+  expect(within(table).queryAllByRole("button")).toHaveLength(0);
 });
 
 it("the Not eligible view refetches with ?view= and shows the lot, a plain reason and the grouped reasons", async () => {
@@ -106,8 +100,8 @@ it("the Not eligible view refetches with ?view= and shows the lot, a plain reaso
   fireEvent.click(screen.getByRole("button", { name: "Ineligible" }));
   const table = await screen.findByRole("table", { name: "Ineligible" });
   expect(adminFetch).toHaveBeenLastCalledWith("/admin/prospects/mail?view=not_eligible");
-  expect(screen.getByRole("button", { name: "Ineligible" })).toHaveAttribute("aria-pressed", "true");
-  expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Recorded", "Buyer", "Lot", "Reason"]);
+  expect(screen.getByRole("button", { name: "Ineligible" })).toHaveAttribute("aria-current", "page");
+  expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Buyer", "Reason", "Lot", "Recorded"]);
   const company = rowOf(table, "SAMPLE HOLDINGS LLC");
   expect(within(company).getByText("LOT 3 SAMPLETON PH 1")).toBeInTheDocument();
   expect(within(company).getByText("Company buyer")).toBeInTheDocument();
@@ -138,19 +132,18 @@ it("says when the list is cut at 300 rows", async () => {
   expect(await screen.findByText("Showing the newest 300.")).toBeInTheDocument();
 });
 
-it("an empty view says nothing is here yet, and counts still show", async () => {
+it("an empty view shows the counts and no table", async () => {
   route({ "/admin/prospects/mail?view=live": () => reply({ ...LIVE, rows: [] }) });
   renderPage();
-  expect(await screen.findByText("Nothing here yet.")).toBeInTheDocument();
+  expect(await screen.findByText(/^2 get a card/)).toBeInTheDocument();
   expect(screen.queryByRole("table")).toBeNull();
-  expect(screen.getByText("Get a card")).toBeInTheDocument();
 });
 
 it("before the first run it says not run yet and shows no counts", async () => {
   route({ "/admin/prospects/mail?view=live": () => reply({ ...LIVE, counts: { eligible: 0, heldBack: 0, notEligible: 0, unmatched: 0 }, reasons: [], newestRecordedDate: null, lastCheckedAt: null, rows: [] }) });
   renderPage();
   expect(await screen.findByText("Not run yet")).toBeInTheDocument();
-  expect(screen.getByText("Nothing here yet.")).toBeInTheDocument();
+  expect(screen.queryByText(/get a card|ineligible|unmatched$/)).toBeNull();
 });
 
 it("shows a plain error with Try again when the list fails, and recovers", async () => {

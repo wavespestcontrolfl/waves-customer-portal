@@ -17,6 +17,7 @@ const { withAlertButtons, runAlertButton } = require('../services/admin-alert-bu
 const { textDraftFor, withTextKinds } = require('../services/alert-text-draft');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { customersForAlerts } = require('../services/admin-alert-customer');
+const { decisionLines } = require('../services/customer-decisions');
 const bellInbox = require('../services/bell-inbox');
 
 router.use(adminAuthenticate);
@@ -704,7 +705,8 @@ router.post('/:id/button-tap', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// Strips any stored explainer column and attaches the customer each admin alert names (a DB read, no AI call).
+// Strips any stored explainer column and attaches the customer each admin alert names and what the owner already decided
+// about them (DB reads, no AI call).
 async function withCustomerLines(rows, { role } = {}) {
   const list = Array.isArray(rows) ? rows : [];
   const bare = list.map(({ explainer: _stored, ...row }) => row);
@@ -715,9 +717,16 @@ async function withCustomerLines(rows, { role } = {}) {
   } catch (err) {
     logger.warn(`[admin-notifications] customer names not read: ${NotificationService.safeErrorSummary(err)}`);
   }
+  let said = new Map();
+  try {
+    said = await decisionLines(db, [...customers.values()].map((customer) => customer.id));
+  } catch (err) {
+    logger.warn(`[admin-notifications] owner decisions not read: ${NotificationService.safeErrorSummary(err)}`);
+  }
   return bare.map((row) => {
     const customer = customers.get(String(row.id));
-    return customer ? { ...row, customer } : row;
+    const ownerSaid = said.get(String(customer?.id));
+    return customer ? { ...row, customer, ...(ownerSaid ? { ownerSaid } : {}) } : row;
   });
 }
 

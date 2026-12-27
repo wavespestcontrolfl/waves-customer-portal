@@ -1,13 +1,28 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
+import { readFileSync } from "node:fs";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { Input, Select, Textarea } from ".";
+import { Input, Select, Switch, Textarea } from ".";
 
 afterEach(cleanup);
 
 describe("shared form-control rendering contract", () => {
+  it("leaves switches out of the 44px rule for phone dialog buttons, which stretched them", () => {
+    const css = readFileSync("src/index.css", "utf8");
+    const rule = css.match(/html\.admin-app (\[role="dialog"\] button[^{]*?) \{/)[1];
+    render(
+      <div role="dialog">
+        <Switch aria-label="Low battery" checked />
+        <button type="button">Done</button>
+      </div>,
+    );
+    expect(screen.getByRole("switch").matches(rule)).toBe(false);
+    expect(screen.getByRole("switch")).toHaveClass("u-touch-hit");
+    expect(screen.getByRole("button", { name: "Done" }).matches(rule)).toBe(true);
+  });
+
   it("keeps inputs inside their containers at both responsive sizes", () => {
     render(
       <>

@@ -5,6 +5,7 @@ const knex = require('knex');
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 const { buildLowStock } = require('../services/procurement/low-stock-list');
+const { addSaleWaits } = require('../services/procurement/sale-days');
 
 jest.setTimeout(60000);
 const SKIP = !process.env.DATABASE_URL;
@@ -20,8 +21,9 @@ const NOTHING = { technicians: [], unassigned: { items: [] } };
     if (used) await trx('product_inventory_movements').insert({ id: randomUUID(), product_id: ids[key], movement_type: 'usage', quantity: -1, unit: 'oz', created_at: new Date(Date.now() - 100 * 86400000) });
   };
   const ask = (key, fields) => trx('product_restock_requests').insert({ id: randomUUID(), product_id: ids[key], status: 'open', requested_quantity: 10, unit: 'oz', ...fields });
-  const read = async (list = NOTHING) => {
-    const { lowStock, missing } = await buildLowStock({ knex: trx, list });
+  const read = async (list = NOTHING, now = new Date()) => {
+    const { lowStock, missing, candidates } = await buildLowStock({ knex: trx, list, now });
+    await addSaleWaits(candidates, { knex: trx, now });
     return {
       items: Object.fromEntries(lowStock.items.filter((i) => i.name.startsWith('Synthetic')).map((i) => [i.name.slice(10), i])),
       missing: Object.fromEntries(missing.filter((m) => m.name.startsWith('Synthetic')).map((m) => [m.name.slice(10), m.lacks])),
@@ -62,6 +64,17 @@ const NOTHING = { technicians: [], unassigned: { items: [] } };
   test('a product the week\'s list names is not listed twice', async () => {
     const { items } = await read({ technicians: [{ items: [{ productId: ids.Spot }] }], unassigned: { items: [] } });
     expect(items.Spot).toBeUndefined();
+  });
+
+  test('a product with no recent use can wait for a sale near; one whose use is unknown cannot', async () => {
+    const near = new Date('2027-02-01T15:00:00Z');
+    const { items } = await read(NOTHING, near);
+    expect(items.Spot.waitFor).toEqual({ name: "Presidents' Day", from: '2027-02-12', to: '2027-02-15' });
+    // One use that converts and one that does not: the use on record is only part of it.
+    const used = (quantity, unit) => trx('product_inventory_movements').insert({ id: randomUUID(), product_id: ids.Spot, movement_type: 'usage', quantity, unit, created_at: new Date() });
+    await used(-0.01, 'oz');
+    await used(-1, 'each');
+    expect((await read(NOTHING, near)).items.Spot.waitFor).toBeUndefined();
   });
 
   test('a used product with no count, unit or container size is named with what it lacks', async () => {

@@ -51,6 +51,7 @@ import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { CustomerContact } from './FastCompleteLawnSheet';
+import { ProductWarning, useProductWarnings, useWarned } from '../ProductWarnings';
 import VisitPhotoReview from './VisitPhotoReview';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
@@ -267,11 +268,15 @@ function warningText(warning) {
   return '';
 }
 
-// The suggestion rows: this month's products the catalog still has (never an
-// injection), each starting off, with last time's amount when the server has one.
+// The month's rows: this month's products the catalog still has (never an injection). One with last time's amount
+// starts on (owner 2026-12-27). One with no amount, a warning, an N/P blackout or no room under the yearly cap starts
+// off, for the tech to tap; so does every one when the history behind those warnings could not be read.
 function monthRows(data, products, lastVisit) {
   const byId = new Map(products.map((product) => [String(product.id), product]));
   const lastAmounts = lastAmountsOf(lastVisit);
+  const warned = new Set(normalizedContextWarnings(data).map((warning) => String(warning.productId)));
+  const startsOn = (row) => row.fromLast && !row.npBlackout && !warned.has(String(row.productId)) && data.warningsUnavailable !== true && data.neonicCap?.available !== false
+    && evaluateNeonicCap(data.neonicCap, [...rows, { ...row, active: true }]).holds.length === 0;
   const seen = new Set();
   const rows = [];
   for (const month of Array.isArray(data?.monthProducts) ? data.monthProducts : []) {
@@ -279,7 +284,8 @@ function monthRows(data, products, lastVisit) {
     const product = byId.get(id);
     if (!product || seen.has(id)) continue;
     seen.add(id);
-    rows.push(productRow(product, { method: monthMethod(month.method, product), last: month.lastAmount || lastAmounts[id] || null, bedSqft: data?.bedSqft, bedSqftEstimated: data?.bedSqftEstimated }));
+    const row = productRow(product, { method: monthMethod(month.method, product), last: month.lastAmount || lastAmounts[id] || null, bedSqft: data?.bedSqft, bedSqftEstimated: data?.bedSqftEstimated });
+    rows.push({ ...row, active: startsOn(row) });
   }
   return rows;
 }
@@ -467,11 +473,12 @@ function missingRequirement({ rows, photos, photoBusy, ctx, dictationPending }) 
   return reason;
 }
 
-function closeoutWarnings({ rows, ctx, pestCheck, neonicCap }) {
+// `warned`: the product warnings to show (ProductWarnings.jsx). The live-insect answer still to give is not one of them.
+function closeoutWarnings({ rows, pestCheck, neonicCap, warned }) {
   const warnings = [];
-  if (rows.some((row) => row.active && row.npBlackout)) warnings.push(NP_BLACKOUT_TEXT);
+  if (rows.some((row) => row.active && row.npBlackout)) warnings.push(...warned([NP_BLACKOUT_TEXT]));
   if (pestCheck.evaluation.blockMessage) warnings.push(pestCheck.evaluation.blockMessage);
-  warnings.push(...(neonicCap.holds || []).filter(Boolean));
+  warnings.push(...warned((neonicCap.holds || []).filter(Boolean)));
   return [...new Set(warnings)];
 }
 
@@ -679,7 +686,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const insect = rows.some((row) => row.active && flagsOf(row.product).insectFamily);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
   const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending })));
-  const advisoryWarnings = closeoutWarnings({ rows, ctx, pestCheck, neonicCap });
+  const advisoryWarnings = closeoutWarnings({ rows, pestCheck, neonicCap, warned: useWarned() });
   // "Update inventory, then tap Check stock": the tech re-reads the stock here
   // instead of closing the sheet and losing the photos and note.
   const { hold: stockRow } = stockState(rows, ctx);
@@ -887,7 +894,8 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
   const { rows, updateRow, removeRow } = products;
   const [openId, setOpenId] = useOpenProduct(rows);
   const phase1 = ctx.fastCompletePhase1 === true;
-  const sectionWarnings = ctx.warnings.filter((warning) => warning.productId == null);
+  const shown = useProductWarnings();
+  const sectionWarnings = shown ? ctx.warnings.filter((warning) => warning.productId == null) : [];
   const eligibleMonthRows = phase1 ? rows.filter((row) => !row.added && !row.active && !row.npBlackout && !row.heldReason) : [];
   const applyMonthMix = () => {
     eligibleMonthRows.forEach((row) => updateRow(row.productId, { active: true }));
@@ -910,7 +918,7 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
         </Button>
       )}
       <ProductList
-        suggested rows={rows} locked={locked} openId={openId} onOpen={setOpenId} detail={tileDetail}
+        suggested rows={rows} locked={locked} openId={openId} onOpen={setOpenId} detail={(row) => tileDetail(row, shown)}
         onActive={(row, active) => updateRow(row.productId, { active })}
         notice={(row) => (
           <ProductNotices
@@ -937,21 +945,22 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
 // A product tile names what goes on the record. A suggestion starts off; a
 // product in the N/P summer blackout displays its warning and can still be
 // selected so the technician is never blocked from recording what was applied.
-function tileDetail(row) {
+function tileDetail(row, warnings) {
   if (row.active && row.gallonRate) return spotAmountText(inUsageUnit(row));
   if (row.active) return hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
-  if (row.npBlackout) return NP_BLACKOUT_TEXT;
-  return row.heldReason ? `Held: ${String(row.heldReason).replace(/\.\s*$/, '')}` : 'Tap if applied';
+  if (warnings && row.npBlackout) return NP_BLACKOUT_TEXT;
+  return warnings && row.heldReason ? `Held: ${String(row.heldReason).replace(/\.\s*$/, '')}` : 'Tap if applied';
 }
 
 // The label, county and held lines for a product on the visit: in sight whether or not its line is open.
 function ProductNotices({ row, neonicLine, heldLine: held, warnings }) {
+  const notes = useWarned()([neonicLine, held]).filter(Boolean);
+  const shown = useProductWarnings();
   return (
     <>
-      {neonicLine && <p className="tech-visit-muted" role="status">{neonicLine}</p>}
-      {held && <p className="tech-visit-muted" role="status">{held}</p>}
-      {row.npBlackout && <p className="tech-visit-warning" role="status"><WarningIcon /> {NP_BLACKOUT_TEXT}</p>}
-      {warnings.map((warning) => (
+      {notes.map((note) => <p key={note} className="tech-visit-muted" role="status">{note}</p>)}
+      {shown && row.npBlackout && <p className="tech-visit-warning" role="status"><WarningIcon /> {NP_BLACKOUT_TEXT}</p>}
+      {shown && warnings.map((warning) => (
         <p key={`${warning.type}-${warning.productId}-${warning.message}`} className="tech-visit-warning" role="status"><WarningIcon /> {warning.message}</p>
       ))}
     </>
@@ -1026,7 +1035,7 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
             onChange={(e) => onChange({ areaValue: e.target.value, areaEstimated: false })}
           />
           <p className="tech-visit-muted">County limit: 0.75 lb per 100 sq ft of bed.</p>
-          {bedFeedLine(row) && <p className="tech-visit-muted" role="status">{bedFeedLine(row)}</p>}
+          {bedFeedLine(row) && <ProductWarning><p className="tech-visit-muted" role="status">{bedFeedLine(row)}</p></ProductWarning>}
         </div>
       )}
       {row.added ? (

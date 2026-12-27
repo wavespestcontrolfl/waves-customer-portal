@@ -24,8 +24,8 @@ const dayOnly = {
 describe('HeldVisitsStrip', () => {
   it('renders each caller with the promised time and service', () => {
     render(<HeldVisitsStrip heldVisits={[timed]} onBook={() => {}} />);
-    expect(screen.getByRole('heading', { name: 'Unbooked' })).toBeInTheDocument();
-    expect(screen.getByText('Promised 11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('Unbooked')).toBeInTheDocument();
+    expect(screen.getByText('Promised 11 AM')).toBeInTheDocument();
     expect(screen.getByText('Pat Sample')).toBeInTheDocument();
     expect(screen.getByText('General Pest Control')).toBeInTheDocument();
   });
@@ -59,7 +59,7 @@ describe('HeldVisitsStrip', () => {
   it('marks a day that passed unbooked as overdue, and Book opens on today with no time picked', () => {
     const late = { ...timed, overdue: true };
     render(<HeldVisitsStrip heldVisits={[late, { ...dayOnly, overdue: true, daypart: 'morning' }]} onBook={() => {}} />);
-    expect(screen.getByText('Overdue, promised Wed, Oct 14, 11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('Overdue, promised Wed, Oct 14, 11 AM')).toBeInTheDocument();
     expect(screen.getByText('Overdue, asked for Wed, Oct 14, morning')).toBeInTheDocument();
     const form = heldVisitFormDefaults(late);
     expect(form).toMatchObject({ date: etDateString(), windowStart: undefined, requireTimeChoice: true });

@@ -2,7 +2,8 @@
 /**
  * The plain words on a bar card (owner 2026-12-23, "ok build steps"): what will happen, who hears about it, and what the
  * tap does. The words come from the server (services/intelligence-bar/plain-card.js), next to the contract and never in
- * place of it: the full contract stays under "Show details", and Confirm still echoes the contract's hash.
+ * place of it: the full contract stays under "Show details" unless the words already say all of it (`plain.who`), and
+ * Confirm still echoes the contract's hash.
  */
 import { Button } from "../ui/Button";
 
@@ -45,7 +46,7 @@ function PlainQuestion({ plain, titleId, position }) {
       <Rows rows={plain.rows} wide />
       {(plain.lines || []).map((line, i) => <div key={i} className={BODY}>{line}</div>)}
       {plain.warnings?.length > 0 && (
-        <div role="note" className="rounded-sm border border-alert-fg px-3 py-2 text-[14px] font-medium text-alert-fg break-words flex flex-col gap-1">
+        <div role="note" className="text-[14px] font-medium text-alert-fg break-words flex flex-col gap-1">
           {plain.warnings.map((line, i) => <div key={i}>{line}</div>)}
         </div>
       )}
@@ -53,11 +54,14 @@ function PlainQuestion({ plain, titleId, position }) {
   );
 }
 
-/** How long the card can still be used. A card with no deadline says nothing. */
+// The clock is news only when time is short; an ended card says so itself.
+const CLOCK_FROM_MS = 120000;
+
+/** How long the card can still be used, once that is under two minutes. */
 export function Countdown({ remaining }) {
-  if (remaining === null) return null;
+  if (remaining === null || remaining > CLOCK_FROM_MS) return null;
   const s = Math.max(0, Math.floor(remaining / 1000));
-  return <div className="text-[14px] text-zinc-600">Expires in {`${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`}</div>;
+  return <div className="text-[14px] text-zinc-600 mt-2">Expires in {`${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`}</div>;
 }
 
 /** The saved record a finished action points at. */
@@ -95,6 +99,7 @@ function PlainResult({ plain, status, detail, receipt, onCheck }) {
   return (
     <div role="status" className="flex flex-col gap-1.5">
       <div className={`${TITLE} ${words.alert ? "text-alert-fg" : "text-zinc-900"}`}>{words.title}</div>
+      {plain.who && <div className="text-[14px] text-zinc-600 break-words">{plain.who}</div>}
       {words.lines.filter(Boolean).map((line, i) => <div key={i} className={BODY}>{line}</div>)}
       <SavedRecord receipt={receipt} />
       {status === "unknown" && <div><Button variant="primary" density="comfortable" type="button" onClick={onCheck}>Check now</Button></div>}
@@ -115,7 +120,8 @@ export function PlainCard({ plain, status, detail, receipt, remaining, number, t
   // "Cancel visit" beside "Cancel" would be a trap.
   const goBack = plain.button.startsWith("Cancel") ? "Go back" : "Cancel";
   return (
-    <div className={`border rounded-xl px-3.5 py-3 bg-white ${status === "failed" ? "border-alert-fg" : "border-zinc-300"}`}>
+    // No box of its own: the bar it sits in is the box. A line parts it from the card above.
+    <div className={number > 1 ? "border-t border-zinc-300 pt-3" : ""}>
       {asking ? (
         <>
           <PlainQuestion plain={plain} titleId={titleId} position={total > 1 ? `Card ${number} of ${total}` : null} />
@@ -128,13 +134,15 @@ export function PlainCard({ plain, status, detail, receipt, remaining, number, t
               {status === "cancelling" ? "Canceling…" : goBack}
             </Button>
           </div>
-          <div className="mt-2"><Countdown remaining={remaining} /></div>
+          <Countdown remaining={remaining} />
         </>
       ) : <PlainResult plain={plain} status={status} detail={detail} receipt={receipt} onCheck={onCheck} />}
-      <details className="mt-1 -mb-2 text-[14px]">
-        <summary className="cursor-pointer py-3 leading-5 text-zinc-600">Show details</summary>
-        {details}
-      </details>
+      {!plain.who && (
+        <details className="mt-1 -mb-2 text-[14px]">
+          <summary className="cursor-pointer py-3 leading-5 text-zinc-600">Show details</summary>
+          {details}
+        </details>
+      )}
     </div>
   );
 }

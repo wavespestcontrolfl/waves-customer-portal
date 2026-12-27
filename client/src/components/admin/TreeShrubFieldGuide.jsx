@@ -5,8 +5,11 @@ import { formatMeasuredAmount, formatMeasuredRange } from '../../lib/mix-amount'
 import ProtocolMixTable, { rowWarningInfo } from './ProtocolMixTable';
 import { formatGenericTag } from '../../lib/approved-product-generics';
 import { shortRate } from '../../lib/visit-product-rates';
+import { unreadOnly } from '../../lib/quiet-notes';
+import { useProductWarnings, useQuiet } from '../ProductWarnings';
 
-const TANKS = [{ id: 'bg', gallons: 1 }, { id: 'flowzone', gallons: 4 }, { id: 'rig', gallons: 110 }];
+// No 110 gal tank on shrubs (owner 2026-12-26).
+const TANKS = [{ id: 'bg', gallons: 1 }, { id: 'flowzone', gallons: 4 }];
 const heading = 'text-14 font-medium text-ink-tertiary';
 const LABEL = { tech: 'text-14 font-medium text-ink-secondary', admin: heading };
 const TEXT = { tech: 'text-16 [&_button]:[font:inherit]', admin: 'text-14' };
@@ -85,7 +88,8 @@ function DoseText({ text }) {
 
 // `warningsOnly`: the Job tab has the amount. Its warnings still show here.
 function TechRates({ product, rows, gallons, products, warningsOnly }) {
-  const all = rows.map(row => rowWarningInfo(row, products)).filter(Boolean);
+  const shown = useProductWarnings();
+  const all = rows.map(row => rowWarningInfo(row, products, shown)).filter(Boolean);
   // The same warning on two rows shows once, in its longest wording. A hold always shows.
   const warnings = all.filter((w, i) => !all.some((o, j) => j !== i && o.isHold === w.isHold && o.text.includes(w.text) && (o.text !== w.text || j < i)));
   return <>
@@ -177,6 +181,9 @@ function MixSize({ guide, tank, setTank, labelClass, className = '' }) {
   </label>;
 }
 
+// What to bring and what each tool is for.
+const VisitTools = ({ tools }) => <dl className="space-y-2">{tools.map(({ tool, use }) => <div key={tool}><dt className="font-medium">{tool}</dt><dd className="text-ink-secondary">{use}</dd></div>)}</dl>;
+
 const ROOT = 'bg-white text-ink-primary leading-relaxed [&_*]:box-border [&_p]:m-0 [&_h2]:mt-0 [&_h3]:mt-0 [&_h4]:m-0 [&_dl]:mb-0 [&_dd]:ml-0 [&_ul]:my-0';
 const gallonsOf = tank => TANKS.find(t => t.id === tank).gallons;
 
@@ -185,13 +192,14 @@ function StopProduct({ guide, row, title, products, tank, setTank, expanded, onT
   const panelId = useId();
   const product = guide.products[row.key];
   const rows = techRows(guide, product, title);
+  const warningOf = useQuiet(unreadOnly);
   return <div className={first ? '' : rule}>
     <button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={onToggle}
       className="appearance-none border-0 bg-transparent px-0 w-full min-h-11 text-left py-3 flex items-start justify-between gap-3 u-focus-ring">
       <span className="min-w-0">
         <span className="font-medium">{product.name}</span>{product.generic && <span className="text-ink-secondary">{formatGenericTag(product.generic)}</span>}
         <span className="block text-ink-secondary">{row.where}</span>
-        {product.mixWarning && <span role="alert" className="block text-alert-fg">Warning: {product.mixWarning}</span>}
+        {warningOf(product.mixWarning) && <span role="alert" className="block text-alert-fg">Warning: {warningOf(product.mixWarning)}</span>}
         <TechRates product={product} rows={rows} gallons={gallonsOf(tank)} products={products} warningsOnly={givenOnJobTab(rows)} />
       </span>
       <ChevronDown size={18} aria-hidden="true" className={`shrink-0 mt-1 text-ink-secondary ${expanded ? 'rotate-180' : ''}`} />
@@ -201,15 +209,16 @@ function StopProduct({ guide, row, title, products, tank, setTank, expanded, onT
 }
 
 // Folded work never hides a warning: a section with one starts open.
-const hasWarning = (guide, section, title, products) => guide[section].some(({ key }) => {
+const hasWarning = (guide, section, title, products, shown) => guide[section].some(({ key }) => {
   const product = guide.products[key];
-  return product.mixWarning || techRows(guide, product, title).some(row => row.labelRateMissing || rowWarningInfo(row, products));
+  return (shown ? product.mixWarning : unreadOnly(product.mixWarning || "")) || techRows(guide, product, title).some(row => row.labelRateMissing || rowWarningInfo(row, products, shown));
 });
 
 // The Protocol tab of a stop, in the same order as every other service (VisitProtocol.jsx ProcedureText): what not to do, the
 // visit's products, safety, then the "if you find" work and the palm reference behind a tap.
 // A mix row marked `onJobTab`: a product the Job tab already gives shows here by name, place and warnings only.
 function StopGuide({ guide, safetyRules, products }) {
+  const shown = useProductWarnings();
   const [open, setOpen] = useState(null);
   const [tank, setTank] = useState('flowzone');
   const list = ([section, title]) => guide[section].map((row, i) => {
@@ -231,7 +240,8 @@ function StopGuide({ guide, safetyRules, products }) {
       <h3 className={`${title} mb-2`}>Safety</h3>
       <ul className="space-y-2 list-disc pl-5">{safetyRules.map(text => <li key={text}>{text}</li>)}</ul>
     </section>}
-    {guide.conditional.length > 0 && <Fold title={conditional[1]} count={guide.conditional.length} open={hasWarning(guide, ...conditional, products)}>{list(conditional)}</Fold>}
+    {guide.conditional.length > 0 && <Fold title={conditional[1]} count={guide.conditional.length} open={hasWarning(guide, ...conditional, products, shown)}>{list(conditional)}</Fold>}
+    {guide.visitTools?.length > 0 && <Fold title="Tools for this visit"><div className="pb-4"><VisitTools tools={guide.visitTools} /></div></Fold>}
     {guide.palmChart.length > 0 && <Fold title="Palm chart"><PalmChart rows={guide.palmChart} labelClass={LABEL.tech} /></Fold>}
     {guide.palmTypes && <Fold title="Palm types"><PalmTypes palmTypes={guide.palmTypes} labelClass={LABEL.tech} /></Fold>}
   </div>;
@@ -253,13 +263,13 @@ function MonthGuide({ guide, safetyRules, products }) {
       {hasMix && <MixSize guide={guide} tank={tank} setTank={setTank} labelClass={labelClass} className="md:hidden" />}
     </header>
     {guide.decision && <p className="mb-5 text-ink-secondary">{guide.decision}</p>}
-    {/* The month's label-rate amounts for each of the card's tanks (the same TANKS as the product grid: rig 110 gal); granular and
+    {/* The month's label-rate amounts for each of the card's tanks (the same TANKS as the product grid); granular and
         per-plant doses as written. */}
     <ProtocolMixTable mixRates={guide.mixRates} sprayers={TANKS.map(t => ({ key: t.id, label: guide.equipment[t.id]?.name || t.id, gallons: t.gallons }))} products={products} />
     {SECTIONS.map(([section, title]) => guide[section].length > 0 && <section key={section} className="mb-6">
       <h3 className={`${labelClass} mb-2`}>{title}</h3>
-      {showDesktopMixGrid && <div className="hidden md:grid grid-cols-[minmax(180px,2fr)_repeat(3,minmax(100px,1fr))] gap-3 py-2 border-b border-hairline border-t-0 border-x-0 border-solid border-zinc-200 text-14 text-ink-tertiary">
-        <span>Product</span><span>B&amp;G 1 gal</span><span>FlowZone 4 gal</span><span>Rig 110 gal</span>
+      {showDesktopMixGrid && <div className="hidden md:grid grid-cols-[minmax(180px,2fr)_repeat(2,minmax(100px,1fr))] gap-3 py-2 border-b border-hairline border-t-0 border-x-0 border-solid border-zinc-200 text-14 text-ink-tertiary">
+        <span>Product</span><span>B&amp;G 1 gal</span><span>FlowZone 4 gal</span>
       </div>}
       {guide[section].map((row, i) => {
         const product = guide.products[row.key];
@@ -269,15 +279,16 @@ function MonthGuide({ guide, safetyRules, products }) {
         const expanded = key === open;
         return <div key={key} className="border-b border-hairline border-t-0 border-x-0 border-solid border-zinc-200">
           <button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={() => setOpen(expanded ? null : key)}
-            className={`appearance-none border-0 bg-transparent px-0 w-full min-h-11 text-left py-3 u-focus-ring ${showDesktopMixGrid ? 'md:grid md:grid-cols-[minmax(180px,2fr)_repeat(3,minmax(100px,1fr))] md:gap-3 md:items-center' : ''}`}>
+            className={`appearance-none border-0 bg-transparent px-0 w-full min-h-11 text-left py-3 u-focus-ring ${showDesktopMixGrid ? 'md:grid md:grid-cols-[minmax(180px,2fr)_repeat(2,minmax(100px,1fr))] md:gap-3 md:items-center' : ''}`}>
             <span className="block"><span className="font-medium">{product.name}</span>{product.generic ? <span className="font-normal text-ink-secondary">{formatGenericTag(product.generic)}</span> : null}<span aria-hidden="true" className="ml-2">{expanded ? '−' : '+'}</span><span className="block text-ink-secondary">{row.where}</span>{product.mixWarning && <span role="alert" className="block text-alert-fg">Warning: {product.mixWarning}</span>}</span>
             <span className="block text-ink-secondary md:hidden">{amountFor(product, gallons)}</span>
-            {showDesktopMixGrid && (product.mix ? TANKS.map(t => <span className="hidden md:block tabular-nums" key={t.id}>{amountFor(product, t.gallons)}</span>) : <span className="hidden md:block md:col-span-3 text-ink-secondary">{product.summary}</span>)}
+            {showDesktopMixGrid && (product.mix ? TANKS.map(t => <span className="hidden md:block tabular-nums" key={t.id}>{amountFor(product, t.gallons)}</span>) : <span className="hidden md:block md:col-span-2 text-ink-secondary">{product.summary}</span>)}
           </button>
           {expanded && <div id={panelId}><ProductDetails key={key} product={product} equipment={guide.equipment} mode={mode} tank={tank} onTankChange={setTank} /></div>}
         </div>;
       })}
     </section>)}
+    {guide.visitTools?.length > 0 && <section className="mb-6"><h3 className={`${labelClass} mb-2`}>Tools for this visit</h3><VisitTools tools={guide.visitTools} /></section>}
     {guide.dont.length > 0 && <section className="mb-6"><h3 className={`${labelClass} mb-2`}><span className="text-alert-fg">Don’t</span></h3><ul className="space-y-1">{guide.dont.map(line => <li key={line}>{line}</li>)}</ul></section>}
     {guide.palmChart.length > 0 && <PalmChart rows={guide.palmChart} labelClass={labelClass} />}
     {guide.palmTypes && <PalmTypes palmTypes={guide.palmTypes} labelClass={labelClass} />}

@@ -127,6 +127,7 @@ const ALSO = {
   'flocked-nitrile-gloves': ['chemical resistant gloves flocked nitrile pair'],
   'evo-express': ['evo express rodent bait station'],
   'jt-eaton-double-jeopardy': ['jt eaton double jeopardy glue board 72 pack'],
+  // Its printed 2.5 gal label (#098213): SiteOne's only photo is the 30 gal drum.
   'lesco-20-0-0-crn-plus-micros': ['lesco 20 0 0 60 crn plus micros turfgrass liquid fertilizer'],
   'lesco-green-flo-6-0-0': ['lesco green flo 6 0 0 10 ca'],
   'lesco-8-0-10-opti45-palm-tropical': ['lesco 8 0 10 50 polyplus opti45 spar tech 1 fe 1 mg 1 mn 0 1 b kmag palm tropical ornamental granular fertilizer'],
@@ -169,6 +170,8 @@ const ALSO = {
   'lesco-chelated-am': ['lesco chelated am micros turf ornamental liquid micronutrient'],
   'kobalt-trenching-spade': ['shovel blue handle orange blade'],
   'sskzchh-trailer-ladder-rack': ['sskzchh trailer ladder rack steel side mount pair 400 lb'],
+  // Its Amazon listing in Inventory is this jug (owner 2026-12-26).
+  'southern-ag-chelated-liquid-iron': ['chelated liquid iron brand tbd'],
   // A look-alike: no shop shows a LENOX pack.
   'oscillating-multi-tool-blades': ['lenox oscillating multi tool blades pack'],
 };

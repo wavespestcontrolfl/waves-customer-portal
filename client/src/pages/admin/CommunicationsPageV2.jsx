@@ -942,7 +942,7 @@ function InboxRowActions({ thread, booking, displayName, children }) {
   const preview = thread.lastMessage.length > 60 ? thread.lastMessage.slice(0, 60) + "…" : thread.lastMessage;
   return (
     <div className={cn("flex items-center gap-2", href && "flex-wrap")}>
-      <div className={cn("min-w-0 text-16 md:text-12 truncate leading-snug", href ? "basis-full" : "flex-1",
+      <div className={cn("min-w-0 text-16 md:text-12 break-words line-clamp-2 md:line-clamp-1 leading-snug", href ? "basis-full" : "flex-1",
         thread.unread ? "text-zinc-900" : "text-ink-secondary")}>
         {preview || <span className="text-ink-tertiary italic">No messages</span>}
       </div>

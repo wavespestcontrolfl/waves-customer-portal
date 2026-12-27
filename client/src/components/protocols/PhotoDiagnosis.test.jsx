@@ -21,7 +21,6 @@ beforeEach(() => {
   result = found([NEEDLES, CHINCH]);
   answers = {
     "/tech/snap-id/diagnose": async () => reply({ ok: true, result }),
-    "/tech/snap-id/lawn-products?grass=st_augustine": async () => reply({ month: "Dec", products: [] }),
   };
   fileToImagePart.mockReset().mockImplementation(async (file) => ({ data: `${file.name}-data`, mediaType: "image/jpeg", previewUrl: "data:image/jpeg;base64,x" }));
   adminFetch.mockReset().mockImplementation((path) => answers[path]());
@@ -46,12 +45,10 @@ it("reads all the photos once, for the line it was opened from, and says what, h
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("asks a visit for its own products by the lawn's problem, or by name when it has none, and makes no report there", async () => {
-  result = found([NEEDLES, { ...CHINCH, name: "Sooty mold", problem: null }]);
-  const use = vi.fn(() => <p>Products</p>);
-  await diagnose({ line: "lawn", use });
-  expect(use).toHaveBeenLastCalledWith(["Weed spots", "Sooty mold"]);
-  expect(screen.getByText("Products")).toBeVisible();
+it("names no product off a visit, and asks for none", async () => {
+  await diagnose({ line: "lawn" });
+  expect(adminFetch.mock.calls.map(([path]) => path)).toEqual(["/tech/snap-id/diagnose"]);
+  expect(screen.queryByRole("heading", { name: /^Use/ })).toBeNull();
 });
 
 it.each([
@@ -101,36 +98,10 @@ it("keeps the photos to try again when the read fails", async () => {
   expect(button("Diagnose")).toBeEnabled();
 });
 
-const DISPATCH = { id: "p1", name: "Dispatch Sprayable Wetting Agent", line: "", conditional: true, lawnDose: { dry: false, rate: { ratePer1000: 0.55, unit: "fl oz", galPer1000: 2 }, reason: "Dry spots only", conditions: [], required: ["Keep it off the walk."], notes: [], skip: null } };
-
-it("shows our own mix for a lawn with no visit, for the grass picked, and never a customer's report", async () => {
-  window.localStorage.clear();
-  result = found([{ ...CHINCH, name: "Drought stress", problem: "dry_spots" }]);
-  answers["/tech/snap-id/lawn-products?grass=st_augustine"] = async () => reply({ month: "Dec", products: [DISPATCH] });
-  answers["/tech/snap-id/lawn-products?grass=zoysia"] = async () => reply({ month: "Dec", products: [] });
-  await diagnose({ line: "lawn" });
-  const mix = within(await screen.findByRole("heading", { name: "Use for dry spots" }).then((title) => title.closest("section")));
-  // 0.55 fl oz in 2 gal is 1.1 fl oz in the 4 gal backpack.
-  expect(mix.getByText(/^Add 1\.1 fl oz/)).toBeVisible();
-  expect(mix.getByRole("alert")).toHaveTextContent("Keep it off the walk.");
-  expect(screen.queryByText("Prospect")).toBeNull();
-  expect(sent("/tech/lawn-diagnostic/analyze")).toEqual([]);
-  fireEvent.change(screen.getByLabelText("Grass"), { target: { value: "zoysia" } });
-  expect(await screen.findByText("Nothing in the Dec lawn program for it.")).toBeVisible();
-  expect(screen.queryByText("Use for dry spots")).toBeNull();
-});
-
 // The label's warnings for a grass need it, and a second read is paid.
 it.each([["the lawn's own grass", { line: "lawn", grass: "zoysia" }, "zoysia"], ["St. Augustine with no visit", { line: "lawn" }, "st_augustine"], ["no grass when the visit's is not known", { line: "lawn", grass: null }, ""]])("sends %s with the first read", async (_when, props, grassType) => {
   await diagnose(props);
   expect(sent("/tech/snap-id/diagnose")).toMatchObject([{ line: "lawn", grassType }]);
-});
-
-it("says when our products cannot be loaded", async () => {
-  window.localStorage.clear();
-  answers["/tech/snap-id/lawn-products?grass=st_augustine"] = async () => reply({}, false);
-  await diagnose({ line: "lawn" });
-  expect(await screen.findByText("Could not load the products.")).toBeVisible();
 });
 
 it("offers one photo as an example to the owner only", async () => {

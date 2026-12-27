@@ -288,7 +288,7 @@ function releasePatchFor(row, now = new Date()) {
 }
 
 // The office list: every held visit, oldest hold first, with what the office needs to call back.
-async function listHeldVisits({ conn = db, limit = 200 } = {}) {
+async function listHeldVisits({ conn = db, limit = 200, technicianId = null } = {}) {
   if (!visitHoldLive()) return [];
   const rows = await conn('scheduled_services as ss')
     .leftJoin('customers as c', 'ss.customer_id', 'c.id')
@@ -296,6 +296,7 @@ async function listHeldVisits({ conn = db, limit = 200 } = {}) {
     .leftJoin('technicians as hb', 'ss.held_by', 'hb.id')
     .whereNotNull('ss.held_at')
     .whereIn('ss.status', HOLDABLE_STATUSES)
+    .modify((q) => { if (technicianId) q.where('ss.technician_id', technicianId); })
     .orderBy('ss.held_at', 'asc')
     .limit(Math.min(Math.max(Number(limit) || 200, 1), 500))
     .select(

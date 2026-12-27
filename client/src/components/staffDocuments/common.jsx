@@ -14,7 +14,7 @@ export async function downloadPdfBlob(blob, filename) {
   link.href = url;
   link.download = filename;
   link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 export async function request(path, body, signal) {

@@ -79,6 +79,8 @@ import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTauru
 import { methodsForProduct } from '@application-method';
 import { listChanged } from '../../lib/talk-products';
 import { useNoteProductRead, useTalkSheet } from './useTalkProducts';
+import { useProductWarnings } from '../ProductWarnings';
+import { unreadOnly } from '../../lib/quiet-notes';
 import { TipAndBlogLines, VisitCustomer, useCustomerFromNote } from './TalkVisitLines';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
@@ -1060,6 +1062,7 @@ const VOICE_SHEET_OPS = {
 };
 
 function FastCompleteForm({ service, request, ctx, submission, locked, photos, dictationPending, onDictationPending, onFullForm, isMobile, voiceFillEnabled, onVoiceBusy, onWrapChecking }) {
+  const productWarnings = useProductWarnings();
   const products = useProductRows(ctx, service?.serviceType);
   const { rows, addProduct, followVisitMethod } = products;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet. Off, it reads and sends nothing.
@@ -1191,13 +1194,12 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
             // picked (never "follows How"), so a dictated How cannot move it. 'how':
             // an unpicked spray still follows the How row here (not the note).
             stickyPicks={voiceFillEnabled === true ? 'how' : false}
-            method={form.method}
-            editAmounts={editAmounts}
+            method={form.method} editAmounts={editAmounts}
             locked={formLocked}
             onToggleEdit={() => setEditAmounts((on) => !on)}
             other={picker.button}
             popover={picker.popover} search={picker.inlineSearch}
-            taurusNote={productNoteFor(ctx, rows.filter((row) => row.active), form.method)}
+            taurusNote={productNoteFor(ctx, rows.filter((row) => row.active), form.method, productWarnings)}
             quickAmounts={ctx.fastCompletePhase1 === true}
             dosageCtx={dosageCtxFor(ctx)}
           />
@@ -1782,7 +1784,8 @@ function writerSources({ productCount, photoCount, rated }) {
 
 // Taurus SC's yearly label limit at this home: the line saying it was left off the house mix, or the warning when it
 // is on the sheet over the limit; then why Crosscheck is mixed weaker (pestBandNote). Warns only; null with nothing to say.
-function productNoteFor(ctx, active, sprayMethod) {
+// With product warnings off (`warnings` false) only why Crosscheck is mixed weaker, and past sprays or a count that did not load.
+function productNoteFor(ctx, active, sprayMethod, warnings = true) {
   // A Taurus row mixed above the house mix (rate or amount, same rule as the ledger) is a 0.06% application:
   // judged on its own label scenario.
   const rows = active.map((row) => ({
@@ -1793,7 +1796,8 @@ function productNoteFor(ctx, active, sprayMethod) {
     amountUnit: row.amountUnit,
     ...rowRate(row, sprayMethod),
   }));
-  return [ctx?.dosageHints?.mixNote, taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx), service: ctx?.visit }), pestBandNote(active, ctx)].filter(Boolean).join(' ') || null;
+  const taurus = taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx), service: ctx?.visit });
+  return [(warnings || ctx?.dosageHints?.mixUnread) && ctx?.dosageHints?.mixNote, warnings ? taurus : taurus && unreadOnly(taurus), pestBandNote(active, ctx)].filter(Boolean).join(' ') || null;
 }
 
 // The products as one line ("Taurus SC 4 fl oz · …"), opened to the full product tiles on Edit: a termite
@@ -2786,11 +2790,11 @@ function VisitStepProducts({
   hidden, talk, productVoice, products, active, sprayMethod, ctx, productsOpen, setProductsOpen,
   editAmounts, setEditAmounts, locked, picker, phase1, stationBaits, classic, areaAddOnOwn, boraCare,
 }) {
+  const productWarnings = useProductWarnings();
   if (hidden) return null;
   return (
     <>
       <VoiceFillReview voice={productVoice} locked={locked} />
-      {talk.on && !products.rows.length && <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={() => products.applyFill(talk.usual(), {})}>Usual mix</Button>}
       {productsOpen || !classic ? (
         <ProductsSection
           products={boraCare.otherProducts}
@@ -2798,11 +2802,11 @@ function VisitStepProducts({
           method={sprayMethod} stickyPicks editAmounts={editAmounts} locked={locked}
           onToggleEdit={() => setEditAmounts((on) => !on)}
           other={picker.button} popover={picker.popover} search={classic ? null : picker.inlineSearch} classic={classic} onCollapse={() => setProductsOpen(false)}
-          taurusNote={productNoteFor(ctx, active, sprayMethod)} quickAmounts={phase1 || talk.on}
+          taurusNote={productNoteFor(ctx, active, sprayMethod, productWarnings)} quickAmounts={phase1 || talk.on}
           dosageCtx={boraCare.otherPicks(dosageCtxFor(ctx, stationBaits))}
         />
       ) : (
-        <ProductsLine active={active} locked={locked} onOpen={() => setProductsOpen(true)} search={picker.inlineSearch} taurusNote={productNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
+        <ProductsLine active={active} locked={locked} onOpen={() => setProductsOpen(true)} search={picker.inlineSearch} taurusNote={productNoteFor(ctx, active, sprayMethod, productWarnings)} sizing={sizingUiFor(ctx, products.rows)} />
       )}
       <AreaAddOnAmounts own={areaAddOnOwn} active={active} rateOf={(row) => rowRate(row, sprayMethod)} locked={locked} onChange={products.updateRow} />
     </>

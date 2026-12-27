@@ -35,7 +35,7 @@ it("lists reports by the day of the visit, newest first, as links to the report"
   expect(link).toHaveTextContent("12 Palm Way, Venice");
   const days = screen.getAllByRole("region").map((day) => [day.getAttribute("aria-label"), within(day).getAllByRole("link").length]);
   expect(days).toEqual([["Today", 2], ["Yesterday", 1], ["Dec 13", 1], ["Dec 30, 2025", 1]]);
-  expect(screen.getByRole("searchbox", { name: "Search reports" })).not.toHaveAttribute("placeholder");
+  expect(screen.getByRole("searchbox", { name: "Search reports" })).toHaveAttribute("placeholder", "Search");
 });
 
 it("searches what is typed, leaves the mic to the shared in-field one, and says when nothing matches", async () => {

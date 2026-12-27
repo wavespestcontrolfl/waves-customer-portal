@@ -1,4 +1,5 @@
 import React from "react";
+import { isPlanProblem, useProductWarnings } from "../ProductWarnings";
 
 // Records for the office to complete, and stock, which the product's row says. Any other code shows, so a new kind of
 // warning is never dropped.
@@ -23,8 +24,9 @@ const box = (D) => ({ border: `1px solid ${D.red}`, borderRadius: 14, padding: "
 // What the lawn plan says to check before spraying: the card's own blocks, then the plan's. `plan`: { data, loading, error,
 // retry }, null on any other visit. A failed read says so: no warnings must mean there are none.
 export function LawnPlanWarnings({ blocks, products, plan, D }) {
+  const shown = useProductWarnings();
   const data = plan && answered(plan);
-  const lines = [...blocks, ...planLines(data, blocks, products)];
+  const lines = [...blocks, ...planLines(data, blocks, products)].filter((line) => shown || isPlanProblem(line));
   return (
     <>
       {lines.length > 0 && (
@@ -35,11 +37,11 @@ export function LawnPlanWarnings({ blocks, products, plan, D }) {
       )}
       {plan?.error && (
         <div role="alert" style={box(D)}>
-          <div>The lawn plan's warnings did not load.</div>
+          <div>{shown ? "The lawn plan's warnings did not load." : "The lawn plan did not load."}</div>
           <button type="button" onClick={plan.retry} style={{ ...D.action, marginTop: 8 }}>Retry</button>
         </div>
       )}
-      {plan && !data && !plan.error && <p role="status" style={{ margin: "14px 0 0", color: D.muted }}>Checking the lawn plan…</p>}
+      {shown && plan && !data && !plan.error && <p role="status" style={{ margin: "14px 0 0", color: D.muted }}>Checking the lawn plan…</p>}
     </>
   );
 }

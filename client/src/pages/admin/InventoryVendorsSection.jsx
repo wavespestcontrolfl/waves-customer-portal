@@ -5,11 +5,13 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import { BrandLogo } from "../../components/admin/BrandLogo";
+import { PasswordBox } from "../../components/admin/PasswordBox";
 import {
   ActionFeedback, Badge, Button, CloseButton, Card, Field, Input, SearchInput, Table, TBody, TD, TH, THead, TR, Textarea, cn, useConfirmDialog,
 } from "../../components/ui";
 import { matchesEquipmentSearch } from "./EquipmentListFilters";
 import { LoadRetry, adminFetch, safeExternalHref } from "./inventoryCompactHelpers";
+import { VendorPassword } from "./VendorPassword";
 import { BesideProductPhoto } from "../../components/ProductPhoto";
 
 const spaced = (value) => String(value || "").replaceAll("_", " ");
@@ -22,7 +24,8 @@ async function readVendors() {
     adminFetch("/admin/inventory/price-sync/vendors"),
   ]);
   const statusById = new Map((prices.vendors || []).map((status) => [status.id, status]));
-  return (logins.vendors || []).map((vendor) => ({ ...vendor, status: statusById.get(vendor.id) }));
+  const { canRevealPassword } = logins;
+  return (logins.vendors || []).map((vendor) => ({ ...vendor, canRevealPassword, status: statusById.get(vendor.id) }));
 }
 
 export function VendorsTab({ showToast }) {
@@ -73,10 +76,10 @@ export function VendorsTab({ showToast }) {
   };
   if (loadError) return <LoadRetry what="vendors" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
   if (loading) return <ActionFeedback>Loading vendors...</ActionFeedback>;
-  // A login being typed stays on screen through a search. Inactive vendors come last.
+  // A login being typed stays on screen through a search. A vendor we stopped using shows only in a search.
   const rows = vendors
-    .filter((v) => v.id === editing || matchesEquipmentSearch({ ...v, type: typeText(v.type) }, search, ["name", "type", "website"]))
-    .sort((a, b) => Number(!a.active) - Number(!b.active));
+    .filter((v) => v.id === editing || ((v.active || search.trim()) && matchesEquipmentSearch({ ...v, type: typeText(v.type) }, search, ["name", "type", "website"])))
+    .sort((a, b) => a.name.localeCompare(b.name));
   return (
     <>
       {confirmDialog}
@@ -91,7 +94,7 @@ export function VendorsTab({ showToast }) {
               <VendorRow key={v.id} vendor={v} open={opened === v.id || editing === v.id} onToggle={() => setOpened(opened === v.id ? null : v.id)}>
                 {editing === v.id
                   ? <VendorEditForm vendor={v} onSave={save} onCancel={() => setEditing(null)} />
-                  : <VendorDetails vendor={v} mapping={mappingIds.has(v.id)} onAutoMap={autoMap} onEdit={() => { setOpened(v.id); setEditing(v.id); }} />}
+                  : <VendorDetails vendor={v} showToast={showToast} mapping={mappingIds.has(v.id)} onAutoMap={autoMap} onEdit={() => { setOpened(v.id); setEditing(v.id); }} />}
               </VendorRow>
             ))}
           </ul>
@@ -129,22 +132,27 @@ function VendorRow({ vendor, open, onToggle, children }) {
   );
 }
 
-const Line = ({ label, children }) => <div className="inv-line items-center"><span className="text-ink-secondary">{label}</span><span className="break-all text-right u-nums">{children}</span></div>;
+// The label keeps its room; a long value wraps beside it.
+const Line = ({ label, children }) => <div className="inv-line items-center" style={{ gridTemplateColumns: "auto minmax(0, 1fr)" }}><span className="text-ink-secondary">{label}</span><span className="break-all text-right u-nums">{children}</span></div>;
 const WebLink = ({ value }) => {
   const href = safeExternalHref(value);
   return href ? <a href={href} target="_blank" rel="noopener noreferrer" className={LINK}>{value}</a> : value;
 };
-// The saved login, in order. A blank one is left out.
-const SAVED = [["Website", "website"], ["Username", "loginUsername"], ["Email", "loginEmail"], ["Account number", "accountNumber"], ["Login page", "loginUrl"]];
+// The saved login, in order. A blank one is left out, except the password: its line says when none is saved.
+const SAVED = [["Website", "website"], ["Username", "loginUsername"], ["Email", "loginEmail"], ["Account number", "accountNumber"], ["Password", "password"], ["Login page", "loginUrl"]];
+function SavedValue({ vendor, name, showToast }) {
+  if (name === "password") return <VendorPassword vendor={vendor} showToast={showToast} />;
+  return ["website", "loginUrl"].includes(name) ? <WebLink value={vendor[name]} /> : vendor[name];
+}
 
-function VendorDetails({ vendor, mapping, onAutoMap, onEdit }) {
+function VendorDetails({ vendor, showToast, mapping, onAutoMap, onEdit }) {
   const { status } = vendor;
   return (
     <>
       {stepLeft(vendor) && vendor.type && <Line label="Type">{typeText(vendor.type)}</Line>}
       {status && <VendorPriceStatus status={status} />}
-      {SAVED.filter(([, key]) => vendor[key]).map(([label, key]) => (
-        <Line key={key} label={label}>{["website", "loginUrl"].includes(key) ? <WebLink value={vendor[key]} /> : vendor[key]}</Line>
+      {SAVED.filter(([, key]) => key === "password" || vendor[key]).map(([label, key]) => (
+        <Line key={key} label={label}><SavedValue vendor={vendor} name={key} showToast={showToast} /></Line>
       ))}
       <div className="mt-3 flex gap-2">
         {["Needs mapping", "Verify mappings"].includes(status?.nextAction) && (
@@ -181,7 +189,7 @@ function VendorPriceStatus({ status }) {
 // A blank password keeps the saved one, so its box asks for a new password.
 const VENDOR_LOGIN_FIELDS = [
   ["loginUsername", "Username"], ["loginEmail", "Email", { inputMode: "email" }],
-  ["loginPassword", "New password", { type: "password", autoComplete: "new-password" }],
+  ["loginPassword", "New password", { as: Input, autoComplete: "new-password" }, PasswordBox],
   ["accountNumber", "Account number"], ["loginUrl", "Login page", { inputMode: "url" }],
 ];
 function VendorEditForm({ vendor, onSave, onCancel }) {
@@ -196,10 +204,10 @@ function VendorEditForm({ vendor, onSave, onCancel }) {
   };
   return (
     <div className="grid gap-3">
-      {VENDOR_LOGIN_FIELDS.map(([key, label, input]) => (
+      {VENDOR_LOGIN_FIELDS.map(([key, label, input, Box = Input]) => (
         <Field key={key} label={label}>
           {/* A phone must not capitalise or correct a login. */}
-          <Input autoCapitalize="none" autoCorrect="off" value={form[key]} onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))} {...input} />
+          <Box autoCapitalize="none" autoCorrect="off" value={form[key]} onChange={(e) => setForm((prev) => ({ ...prev, [key]: e.target.value }))} {...input} />
         </Field>
       ))}
       <div className="grid grid-cols-2 gap-2">

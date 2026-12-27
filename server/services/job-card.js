@@ -50,6 +50,7 @@ const { redactAccessCodes } = contextAggregator;
 const { matchServiceProtocol, followupVisitMatch, monthVisit } = require('./protocol-matcher');
 const { CARD_COLUMNS } = require('./reservice-pest-card');
 const { bookedCard, bookedCardKey } = require('./mosquito-rotation');
+const PLAN_PROBLEMS = require('../../shared/lawn-plan-problem-codes.json');
 const { isLaterPackageVisit } = require('./protocol-package-stage');
 const { stripPriceTokensFromText } = require('./protocol-reader');
 const { isMistingDesignConsultation, isMistingSystemServiceUnconfigured } = require('../utils/mosquito-misting-system');
@@ -1320,10 +1321,18 @@ function viewerRows(rows, technicianId) {
   return rows.filter((row) => !row.technician_id || row.technician_id === technicianId);
 }
 
-const TANK_ONE_RE = /tank\s*#\s*1\b/i;
 const TANK_TWO_RE = /tank\s*#\s*2\b/i;
-const isTankOne = (name) => TANK_ONE_RE.test(String(name || ''));
 const isTankTwo = (name) => TANK_TWO_RE.test(String(name || ''));
+
+// Tree & Shrub never uses a 110 gal tank (owner 2026-12-26: "no tank"): its leaf sprays go in FlowZone #2 or #3. #1 is the weed killer's.
+// A palm visit is on the same protocol.
+const onShrubProtocol = (serviceLine) => serviceLine === 'tree_shrub' || serviceLine === 'palm';
+const isShrubBackpack = (type, name) => type === 'backpack' && !/#\s*1\b/.test(String(name || ''));
+// Leaves are sprayed to wet, 4 gal per 1,000 sq ft, whatever is on the tech's back. A backpack's estimate on file (2 gal) is for walking
+// a lawn: a product rated per 1,000 sq ft would be mixed twice as strong on it. A backpack with a real test keeps it.
+const SHRUB_SPRAY_GAL_PER_1000 = 4;
+const onShrubs = (row) => (row.system_type === 'backpack' && /estimate/.test(String(row.calibration_status || ''))
+  ? { ...row, carrier_gal_per_1000: SHRUB_SPRAY_GAL_PER_1000 } : row);
 
 function rigMatchesServiceLine(row, serviceLine, assignedSystemId = null, { allowCrossLineTanks = false } = {}) {
   if (!serviceLine) return true;
@@ -1331,14 +1340,14 @@ function rigMatchesServiceLine(row, serviceLine, assignedSystemId = null, { allo
   if (row.system_type === 'mist_blower') return serviceLine === 'mosquito';
   if (allowCrossLineTanks) return true;
   if (serviceLine === 'lawn') return !(row.system_type === 'tank' && isTankTwo(row.name));
-  if (serviceLine === 'tree_shrub') return !(row.system_type === 'tank' && isTankOne(row.name));
+  if (onShrubProtocol(serviceLine)) return isShrubBackpack(row.system_type, row.name);
   return row.system_type !== 'tank';
 }
 
 // The Tank section's rig list — every active rig with a tank capacity on
 // file, tanks before backpacks, scoped by service line when provided so
-// pest/mosquito/specialty stops never show 110-gal truck tanks and lawn /
-// tree & shrub stay on their own calibrated tank + backpacks.
+// only lawn stops show a 110-gal truck tank, and tree & shrub shows its
+// own backpacks (#2 and #3).
 function rigOptions(systems, { serviceLine = null, assignedSystemId = null, allowCrossLineTanks = false } = {}) {
   return systems
     .filter((row) => Number(row.tank_capacity_gal) > 0 && rigMatchesServiceLine(row, serviceLine, assignedSystemId, { allowCrossLineTanks }))
@@ -1351,12 +1360,9 @@ function scopeCalibrationsForServiceLine(rows, serviceLine) {
   if (serviceLine === 'lawn') {
     return rows.filter((row) => row.system_type !== 'mist_blower' && !(row.system_type === 'tank' && isTankTwo(row.system_name)));
   }
-  if (serviceLine === 'tree_shrub') {
-    // Tree & Shrub uses Tank #2 (4.0 gal/1,000), never Tank #1 (2.0) or a 2.0 backpack default,
-    // so an offline Tank #2 never silently doubles chemical concentration.
-    return rows.filter((row) => row.system_type === 'tank' && !isTankOne(row.system_name));
-  }
-  const nonTank = rows.filter((row) => row.system_type !== 'tank' && (serviceLine === 'mosquito' || row.system_type !== 'mist_blower'));
+  const nonTank = onShrubProtocol(serviceLine)
+    ? rows.filter((row) => isShrubBackpack(row.system_type, row.system_name)).sort((a, b) => String(a.system_name).localeCompare(String(b.system_name)))
+    : rows.filter((row) => row.system_type !== 'tank' && (serviceLine === 'mosquito' || row.system_type !== 'mist_blower'));
   if (nonTank.length <= 1) return nonTank;
   const carriers = new Set(nonTank.map((row) => Number(row.carrier_gal_per_1000 || 0)));
   if (carriers.size !== 1) return nonTank;
@@ -1668,11 +1674,12 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
 // fogged. Mosquito: the wind limit, the strips from water and storm drains, and no fogger (owner 2026-11-25, D7). Rodent: gloves, the
 // bleach spray before bagging, the P100 fit test, no glue boards, bats before sealing (D9). Palm injection: PPE, no food palms, disinfect the bit between palms (D8).
 const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'];
-// A visit's own note (mosquito-rotation.js: what went down here too recently) comes first.
+// A visit's own note (mosquito-rotation.js: what went down here too recently) comes first, and by itself as `rotationNote`: the visit
+// screens leave it out while product warnings are off (client ProductWarnings.jsx).
 // `rules`: a visit's own safety lines, in place of the program's.
 function mistingSafetyField(program, effectiveProgramKey, note, rules = program?.safety_rules) {
   if (!SAFETY_ON_CARD_PROGRAMS.includes(effectiveProgramKey) || !rules?.length) return {};
-  return { safety: [note, ...rules].filter(Boolean).map(String) };
+  return { safety: [note, ...rules].filter(Boolean).map(String), ...(note && { rotationNote: String(note) }) };
 }
 
 function matchMixRateProduct(row, catalog) {
@@ -2757,7 +2764,7 @@ async function visitDryNeed(serviceId, { dbh = db, deps = {}, now = new Date() }
 
 /**
  * Mix helper for the Tank section's product search: amount of one catalog
- * product for 110 or 1 gallons of water on the visit's rig (the
+ * product for 110, 4 or 1 gallons of water on the visit's rig (the
  * appointment's assigned equipment, else the one active rig), or for a
  * full tank of the rig the section picked (`equipmentSystemId`), on that
  * rig's own volume and — when a calibration the viewer may use is on file
@@ -2812,7 +2819,7 @@ async function withGrassHold(card, { onLawn, visit, dbh }) {
   const { lawnHold } = require('../config/grass-notes');
   if (!onLawn || !lawnHold(card.name)) return card;
   const reason = lawnHold(card.name, await visitGrassProfile(visit, dbh));
-  return reason ? { ...card, ratePer1000: null, amount: null, ratePerGallon: null, serviceAmounts: undefined, reason } : card;
+  return reason ? { ...card, ratePer1000: null, amount: null, ratePerGallon: null, serviceAmounts: undefined, reason, grassHold: true } : card;
 }
 
 async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId = null, technicianId = null, dbh = db, deps = {}, now = new Date(), includePricing = false, selectedConditionalProductIds = [] } = {}) {
@@ -3002,7 +3009,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
     rotationWarnings: productBlocks.filter(isRotationWarning).map((block) => clean(block.message, 200)).filter(Boolean),
     // Every other check that used to withhold the dose (owner 2026-11-26), in guard order. The client shows each
     // beside the amount.
-    warnings,
+    warnings, useNotes: useNotesOf({ warnings, doseWarnings, protocolLine, planBlocks }),
     planBlocks,
     tank,
     // The rig the amount was computed for, so the section labels the dose
@@ -3092,7 +3099,8 @@ function planProtocolDefaultCarrier(plan) {
 }
 
 function procedureCalibrationTank(calibrations, rig, technicianId, fallbackCarrierGalPer1000 = null, serviceLine = null) {
-  const matched = rigRows(calibrations, rig);
+  const found = rigRows(calibrations, rig);
+  const matched = onShrubProtocol(serviceLine) ? found.map(onShrubs) : found;
   // Unless an explicit calibrationId is pinned, only shared calibrations or the assigned
   // technician's own calibration may dose the visit — never another technician's output.
   const viewerScoped = rig?.calibrationId
@@ -3129,10 +3137,12 @@ function resolveDilutionBands(product, { ratePer1000, plannedRate, protocolLine 
   return { dilutionLabel, lineOnlyBand, lineBand, perGallon: lineBand || dilutionLabel };
 }
 
-async function resolveMixTank(dbh, rigs, { pickedRig, equipmentSystemId, technicianId, svc, fallback }) {
+async function resolveMixTank(dbh, allRigs, { pickedRig, equipmentSystemId, technicianId, svc, fallback }) {
   const assigned = rigAssignment(svc);
+  const serviceLine = detectServiceLine(svc.service_type);
+  const rigs = onShrubProtocol(serviceLine) ? allRigs.map(onShrubs) : allRigs;
   if (!pickedRig) {
-    return procedureCalibrationTank(rigs, assigned, svc.technician_id || null, fallback, detectServiceLine(svc.service_type));
+    return procedureCalibrationTank(rigs, assigned, svc.technician_id || null, fallback, serviceLine);
   }
   const assignedSystem = assigned.equipmentSystemId
     || (assigned.calibrationId ? await loadCalibrationSystemId(dbh, assigned.calibrationId, rigs) : null);
@@ -3607,6 +3617,15 @@ const DIRECT_DOSE_NO_TANK = 'No tank amount — follow the protocol dose below';
 const PLANT_SIZE_DOSE_NO_TANK = 'Dose by plant size — follow the protocol dose below; no tank amount';
 const PLANT_SIZE_DOSE_RE = /\b(?:per inch of trunk|per foot of (?:shrub )?height|per plant|per palm)\b/i;
 const NOT_TANK_MIX = 'Not a tank mix — apply as labeled';
+
+// Of a searched product's warnings, the ones that say how to mix it, what it is for, the weather, or that the plan is not there: they show with product warnings
+// off too (client ProductWarnings.jsx). A row's label mismatch does not.
+function useNotesOf({ warnings, doseWarnings, protocolLine, planBlocks }) {
+  const label = [...(protocolLine?.rowLabelWarnings || []), ...(protocolLine?.conflictLines || []).flatMap((line) => (line.rowLabelWarnings || []).map((text) => `${line.name}: ${text}`))];
+  const plan = planBlocks.filter(({ code, message }) => PLAN_PROBLEMS.includes(code) || /could not be read/i.test(message)).flatMap(({ message }) => [clean(message, 160), clean(message, 200)]);
+  return warnings.filter((text) => [NOT_TANK_MIX, AREA_ADDON_NO_TANK, bandWarning(protocolLine?.pestBand), ...plan].includes(text)
+    || /^(Spray check: |Applies to: |Listed as "if needed"|No treatment protocol for this visit)|the lawn plan's checks did not run$/.test(text) || (doseWarnings.includes(text) && !label.includes(text)));
+}
 
 function directDoseReason(protocolLine) {
   const notes = [

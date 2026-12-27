@@ -15,10 +15,12 @@ const { runExclusive } = require('../utils/cron-lock');
 const { shiftCloseReviewLive } = require('../config/feature-gates');
 const { isStaffMaintenanceEnabled } = require('../middleware/staff-maintenance');
 const { usableCell } = require('./tech-line');
+const { techAlertsOn, tellOffice } = require('./tech-alerts');
 const { endOfETDay, etDateString, etParts, formatETTime } = require('../utils/datetime-et');
 
 const REMINDER_CARD_TYPE = 'tech_clock_out_reminder';
 const CLOCK_CARD_TYPE = 'tech_clock_notice';
+const TIMESHEETS_URL = '/admin/timetracking?tab=entries';
 // The truck job may still start the shift in the first minutes of a stop.
 const CLOCK_IN_GRACE_MIN = 10;
 const AUTO_CLOSE_CARD_TYPE = 'tech_auto_clock_out';
@@ -37,14 +39,22 @@ function errTag(err) {
  * kept until "Got it" plus a best-effort push, and no SMS, because sendSMS
  * writes a customer-inbox thread for any number that is not an owner phone.
  * The card row carries a unique dedupe_key, so a re-run never doubles it.
+ * With technician alerts off (tech-alerts.js) everyone's notice, the owner's text too, is one admin notification: `office`.
  * Returns true when something was delivered.
  */
-async function sendStaffNotice(tech, { type, dedupeKey, headline, message, payload = {}, expiresAt, techAlert }) {
-  if (tech.phone && TwilioService.isKnownOwnerPhone(tech.phone)) {
+async function sendStaffNotice(tech, { type, dedupeKey, headline, message, payload = {}, expiresAt, techAlert, office }) {
+  const toOffice = !techAlertsOn();
+  if (!toOffice && tech.phone && TwilioService.isKnownOwnerPhone(tech.phone)) {
     const cell = usableCell(tech) || usableCell({ id: tech.id, phone: process.env.ADAM_PHONE });
     if (!cell) return false;
     await TwilioService.sendSMS(cell, message, { messageType: 'internal_alert', allowOwnerSms: true });
     return true;
+  }
+  // The office first, then the card that says it was told: the notification's own key stops a repeat, so a stop between the
+  // two, or a write that failed, only means the next run does it again.
+  if (toOffice) {
+    if (await db('tech_notifications').where({ dedupe_key: dedupeKey }).first('id')) return false;
+    if (!(await tellOffice({ technicianId: tech.id, key: dedupeKey, link: TIMESHEETS_URL, expiresAt, ...office }))) return false;
   }
   const inserted = await db('tech_notifications')
     .insert({
@@ -57,7 +67,7 @@ async function sendStaffNotice(tech, { type, dedupeKey, headline, message, paylo
     .onConflict('dedupe_key')
     .ignore()
     .returning('id');
-  if (!inserted.length) return false;
+  if (!inserted.length || toOffice) return inserted.length > 0;
   try {
     const PushService = require('./push-notifications');
     await PushService.sendToAdminUser(tech.id, {
@@ -75,12 +85,18 @@ async function sendStaffNotice(tech, { type, dedupeKey, headline, message, paylo
   return true;
 }
 
+// The 11 PM close as the office reads it.
+const closedForOffice = (closed, hours) => ({
+  say: (_who, name) => `${name}'s shift was closed at 11 PM`,
+  why: () => (closed.trimmed ? `Ended at ${formatETTime(new Date(closed.closedAt))}, the last recorded activity, ${hours} hours` : `${hours} hours, so check when the day really ended`),
+});
+
 // The 9 PM reminder with GATE_SHIFT_CLOSE_REVIEW on: owner text or Today card.
 async function remindToClockOut(shift, hoursIn) {
   if (hoursIn < 8) return;
   try {
     // The evening open-visits card already said it: one card, not two (owner 2026-12-24).
-    if (await require('./tech-open-visit-nudge').toldToClockOut(shift.technician_id, etDateString(new Date()))) return;
+    if (techAlertsOn() && await require('./tech-open-visit-nudge').toldToClockOut(shift.technician_id, etDateString(new Date()))) return;
     const delivered = await sendStaffNotice(
       { id: shift.technician_id, name: shift.tech_name, phone: shift.tech_phone },
       {
@@ -90,6 +106,7 @@ async function remindToClockOut(shift, hoursIn) {
         headline: 'Clock out when you are done',
         // The card drops the sentence that is its headline (TechNoticeCards.jsx); the owner's text has no headline.
         message: `You have been clocked in for ${Math.round(hoursIn)} hours. Clock out when you are done. Your shift closes by itself at 11 PM.`,
+        office: { say: (_who, name) => `${name} is still clocked in`, why: () => `Clocked in for ${Math.round(hoursIn)} hours, and the shift closes by itself at 11 PM` },
       },
     );
     if (delivered) logger.info(`[time-tracking-cron] Sent clock-out reminder to technician ${shift.technician_id}`);
@@ -137,20 +154,28 @@ async function truckWillStartShift(technicianId, now) {
   return stops.length > 0 && !stops.some(missed);
 }
 
+// A clock-in moved by more than 30 minutes rings the office from truck-start-apply.js.
+const officeAlreadyRang = (tech) => require('./truck-start-apply').needsBell(tech.applied_action, tech.applied_detail);
+
 // Shifts the truck started or moved today: the technician is told once. The pay write itself is truck-start-apply.js.
 function truckStartsToday(now) {
   return db('truck_clock_in_shadow as s').join('technicians as t', 't.id', 's.technician_id')
     .where({ 's.work_date': etDateString(now), 't.role': 'technician', 't.active': true })
     .whereIn('s.applied_action', ['clocked_in', 'moved_earlier'])
-    .select('t.id', 's.event_at', 's.applied_action');
+    .select('t.id', 's.event_at', 's.applied_action', 's.applied_detail');
 }
 
 // A clock card goes by itself when it stops being true: today's reminder once a shift starts, both once their day (the end
 // of the key) is over.
-function clearOldClockCards(now, day) {
-  return db('tech_notifications as n').where('n.type', CLOCK_CARD_TYPE).whereNull('n.dismissed_at')
-    .whereRaw(`(RIGHT(n.dedupe_key, 10) < ? OR (RIGHT(n.dedupe_key, 10) = ? AND n.dedupe_key LIKE 'tech_clock_in:%' AND ${hasShiftSql('n.technician_id')}))`, [day, day, day])
-    .update({ dismissed_at: now });
+async function clearOldClockCards(now, day) {
+  await db.transaction(async (trx) => {
+    const cleared = await trx('tech_notifications as n').where('n.type', CLOCK_CARD_TYPE).whereNull('n.dismissed_at')
+      .whereRaw(`(RIGHT(n.dedupe_key, 10) < ? OR (RIGHT(n.dedupe_key, 10) = ? AND n.dedupe_key LIKE 'tech_clock_in:%' AND ${hasShiftSql('n.technician_id')}))`, [day, day, day])
+      .update({ dismissed_at: now }, ['n.dedupe_key']);
+    // The office's "is not clocked in" goes the same way.
+    const over = cleared.map((card) => card.dedupe_key).filter((key) => key.startsWith('tech_clock_in:'));
+    await require('./admin-alert-episodes').closeAdminAlertKeys(trx, over, 'clock_in_over', { now, resolution: 'The shift started, or the day is over' });
+  });
 }
 
 // One card and one banner a day for each. The unique dedupe_key makes every later tick a no-op. Silent in staff maintenance,
@@ -162,6 +187,7 @@ async function sendClockNotices(now = new Date()) {
   // A phone that was off must not say "You are not clocked in" hours later. The card stays.
   const expiresAt = new Date(now.getTime() + 60 * 60000).toISOString();
   for (const tech of await truckStartsToday(now)) {
+    if (!techAlertsOn() && officeAlreadyRang(tech)) continue;
     const at = formatETTime(new Date(tech.event_at));
     await sendStaffNotice({ id: tech.id }, {
       type: CLOCK_CARD_TYPE,
@@ -169,6 +195,7 @@ async function sendClockNotices(now = new Date()) {
       headline: tech.applied_action === 'clocked_in' ? `The truck clocked you in at ${at}` : `Your clock-in is now ${at}`,
       message: 'The time comes from the truck. Tell the office if it is wrong.',
       payload: { kind: 'truck_start' },
+      office: { say: (_who, name) => (tech.applied_action === 'clocked_in' ? `the truck clocked ${name} in at ${at}` : `${name}'s clock-in is now ${at}`), why: () => 'The time comes from the truck, so check it if it looks wrong' },
       techAlert: 'tech_truck_clock',
       expiresAt,
     });
@@ -184,6 +211,7 @@ async function sendClockNotices(now = new Date()) {
       headline: 'You are not clocked in',
       message: 'Tap Clock in to start your shift.',
       payload: { kind: 'not_clocked_in' },
+      office: { say: (_who, name) => `${name} is not clocked in`, why: () => 'At a stop, or past the start of the shift, with no shift running' },
       techAlert: 'tech_clock_in',
       expiresAt,
     });
@@ -211,6 +239,8 @@ async function runTruckClockTick() {
   }
   await sendClockNotices().catch((err) => logger.error(`[time-tracking-cron] clock notices failed: ${errTag(err)}`));
   await remindAboutOpenVisits().catch((err) => logger.error(`[time-tracking-cron] open-visit nudge failed: ${errTag(err)}`));
+  // Trucks not started, driven outside work hours, or stopped off the route (owner 2026-12-27). It never throws.
+  await require('./truck-watch').runTruckWatch();
 }
 
 // The evening reminder waits for the truck to park, so it is asked on this tick (owner 2026-12-23). Held during staff
@@ -325,7 +355,7 @@ function initTimeTrackingCrons() {
 
       for (const shift of activeShifts) {
         const hoursIn = (Date.now() - new Date(shift.clock_in).getTime()) / 3600000;
-        if (shiftCloseReviewLive()) {
+        if (shiftCloseReviewLive() || !techAlertsOn()) {
           await remindToClockOut(shift, hoursIn);
           continue;
         }
@@ -380,7 +410,7 @@ function initTimeTrackingCrons() {
           await timeTracking.computeDailySummary(shift.technician_id, closed.workDate);
 
           // Notify tech
-          if (closed.autoClosed) {
+          if (closed.autoClosed || !techAlertsOn()) {
             // Gate on: the close was marked for review, and the notice goes
             // to the staff channel (owner text or Today card), not a customer thread.
             const hours = (closed.duration / 60).toFixed(1);
@@ -398,7 +428,7 @@ function initTimeTrackingCrons() {
                   dedupeKey: `${AUTO_CLOSE_CARD_TYPE}:${shift.id}`,
                   headline: 'Your shift was closed automatically',
                   message,
-                  payload: { shift_id: shift.id, hours, work_date: closed.workDate },
+                  payload: { shift_id: shift.id, hours, work_date: closed.workDate }, office: closedForOffice(closed, hours),
                 },
               );
             } catch (noticeErr) {

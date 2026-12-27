@@ -32,7 +32,7 @@ Try it while it is off: Actions, `merge-batch`, Run workflow, with PR numbers. T
 
 **When `main` goes red.** `.github/workflows/main-red.yml` wakes one Claude thread each time the full `tests` run on `main` fails. The thread says which PR broke it, whether it is a flake, and the likely fix. It only reports: Adam decides there whether to open the fix. PR runs and cancelled runs send nothing.
 
-- Set up once: at claude.ai/code/routines open "Main CI failure alert", add an API trigger, and generate its token. Save it in GitHub (Settings, Secrets and variables, Actions) as `CLAUDE_MAIN_RED_TOKEN`. Without it, the workflow leaves a warning and sends nothing.
+- Set up 2026-12-26 under the contact@wavespestcontrol.com Claude login. A token works only for the task it was made for, so a new task needs both its id in `main-red.yml` and a new token. To replace the token: at claude.ai/code/routines open "Main CI failure alert" and generate a new one on its API trigger. Save it in GitHub (Settings, Secrets and variables, Actions) as `CLAUDE_MAIN_RED_TOKEN`. Without it, the workflow leaves a warning and sends nothing.
 - Undo: pause that task, or delete the secret.
 
 **Adam's exception.** The label `owner-exception` skips the Codex half, never the tests. Only on Adam's word for that PR, quoted in a comment. Adding any label starts a `tests` run, and the check follows when it ends. The label stays in force until removed.

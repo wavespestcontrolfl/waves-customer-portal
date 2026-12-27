@@ -58,6 +58,8 @@ const FULL_ACCESS_TWO_STEP_TOOL_NAMES = new Set([
   'unlink_customer_family',
   // Capture-only owner Field Dev Inbox (Waves Vision Wave 2C): owner login only, always behind a confirmation card.
   'save_field_dev_note',
+  // What the owner decided about a customer (owner 2026-12-26): only his login may write "the owner said", always a card.
+  'remember_customer_decision',
   // Money actions from the bar (owner ruling 2026-12-24): owner login only, always behind a confirmation card.
   'refund_payment',
   'charge_saved_card',
@@ -104,6 +106,7 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'create_customer',
   'update_property_access',
   'add_house_note',
+  'remember_customer_decision',
   'optimize_all_routes',
   'optimize_tech_route',
   'assign_technician',

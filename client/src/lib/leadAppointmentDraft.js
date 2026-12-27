@@ -1,6 +1,7 @@
 // What the lead's Add appointment form opens with: the service the caller asked for, matched to the catalog.
 // A call lead stores a composed label ("Lawn + Tree & Shrub + Mosquito Control Service"), and a catalog row can
 // itself hold a " + " ("Lawn + Tree & Shrub").
+import { etDateString } from "./timezone";
 
 // Services a composed label appends after its main service. Mirror of primaryServiceInterest in
 // server/utils/lead-service-interest: splitting on every " + " would cut "Lawn + Tree & Shrub" down to "Lawn".
@@ -67,6 +68,20 @@ export function withAppointmentService(form, serviceId, services, lead) {
   };
 }
 
+// The time the caller asked for, as the call reader writes it: Eastern wall clock, "2026-12-29T09:00". Anything vaguer, a day
+// gone by, or a start the service cannot take opens blank.
+const ASKED_TIME = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2})?$/;
+function askedTime(lead, serviceId, services) {
+  let extracted = lead.extracted_data || {};
+  if (typeof extracted === "string") {
+    try { extracted = JSON.parse(extracted) || {}; } catch { extracted = {}; }
+  }
+  const [, date, time] = ASKED_TIME.exec(String(extracted.preferred_date_time || "").trim()) || [];
+  if (!date || date < etDateString()) return { date: "", time: "" };
+  const fits = appointmentStartTimes(serviceId, services).some((start) => start.value === time);
+  return { date, time: fits ? time : "" };
+}
+
 // `lead` is the lead as the form opened. The list refreshes behind the popup: if someone else books this lead meanwhile,
 // saving must be refused as a stale view, never sent as a repeat visit.
 export function leadAppointmentDraft(lead, services) {
@@ -75,8 +90,7 @@ export function leadAppointmentDraft(lead, services) {
   return {
     leadId: lead.id,
     lead,
-    date: "",
-    time: "",
+    ...askedTime(lead, row ? row.id : "", services),
     serviceId: row ? row.id : "",
     serviceType: row ? row.name : primaryServiceLabel(interest),
     technicianId: "auto",

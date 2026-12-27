@@ -2,7 +2,7 @@
  * YouTube Data API v3 Auto-Posting + YouTube Analytics Stats service.
  *
  * - Wired to `POST /api/admin/social-media/youtube/upload/:momentId` and
- *   `client/src/components/social/YouTubeShortsCard.jsx` (still gated dark).
+ *   the routes in `server/routes/admin-social-media.js` (still gated dark; no screen since 2026-12-27).
  * - Uploads technician-approved field video clips (`visual_service_moments`
  *   with `media_type = 'video'` and `youtube_ok_at IS NOT NULL`) as YouTube
  *   Shorts via Data API v3 resumable upload.

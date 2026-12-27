@@ -14,7 +14,7 @@ import { uuid } from "../../utils/ibSession";
  * closing and reopening the palette never mints a new key or forgets a
  * locked text: a retry always resends the same text under the same key.
  *
- * Dual-styled like ToolActivityList: `variant="dark"` matches the desktop
+ * Dual-styled: `variant="dark"` matches the desktop
  * palette, `variant="light"` the mobile sheet.
  */
 

@@ -298,3 +298,30 @@ it('a read that fails can be tried again, and one after a change keeps what is k
   expect(await screen.findByRole('alert')).toHaveTextContent('This may be out of date.');
   expect(card('Entrances').getByText('North gate', { exact: false })).toBeInTheDocument();
 });
+
+it('a technician corrects a keypad code by its name and code alone, and sees no homes or office steps', async () => {
+  hood = { ...hood, properties: undefined, entries: [{ ...MAIN, status: 'needs_confirm' }, SOUTH] };
+  const { onChanged } = await open({ own: true });
+  expect(adminFetch.mock.calls).toEqual([[`/admin/neighborhood-access/mine?neighborhood=${ID}`]]);
+  expect(lines('Entrances')).toEqual(['Main gateKeypadNot confirmed#0000', 'South gateGuardSay Waves']);
+  expect(screen.queryByRole('region', { name: 'Properties' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Confirm/ })).toBeNull();
+  tap('Edit');
+  expect(screen.queryByRole('region', { name: 'South gate' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Retire|Merge/ })).toBeNull();
+  expect(card('Main gate').getAllByRole('textbox').map((box) => box.value)).toEqual(['Main gate', '#0000']);
+  type('Main gate', 'Code', '#1111');
+  tap('Save');
+  await waitFor(() => expect(sent()).toEqual([['PATCH', '/admin/neighborhood-access/mine/entries/e1', { gateLabel: 'Main gate', code: '#1111', shown: '#0000' }]]));
+  await waitFor(() => expect(onChanged).toHaveBeenCalled());
+});
+
+it('a technician adds a code where no entrance is a keypad', async () => {
+  hood.entries = [SOUTH];
+  await open({ own: true });
+  tap('Add');
+  type('New entrance', 'Name', 'Back gate');
+  type('New entrance', 'Code', '2468');
+  tap('Save');
+  await waitFor(() => expect(sent()).toEqual([['POST', `/admin/neighborhood-access/mine/${ID}/entries`, { gateLabel: 'Back gate', code: '2468' }]]));
+});

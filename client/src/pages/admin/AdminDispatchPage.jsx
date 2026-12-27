@@ -23,6 +23,7 @@ import React, {
   useState,
   useCallback,
 } from "react";
+import { VisitScreens } from "../../components/ProductWarnings";
 import { lazyPanel } from "../../components/LazyPanel";
 import { Navigate, useOutletContext, useSearchParams } from "react-router-dom";
 import {
@@ -69,13 +70,13 @@ const TAB_LIST = [
   // tab too (codex #5683 r1).
   { key: TABS.BOARD, label: "Board", adminOnly: true },
   { key: TABS.SCHEDULE, label: "Schedule" },
-  // Every list on it is the office's (owner 2026-12-26).
-  { key: TABS.FOLLOW_UPS, label: "Follow-ups", adminOnly: true },
+  // The office's lists (owner 2026-12-26), or a technician's own visits (owner 2026-12-27).
+  { key: TABS.FOLLOW_UPS, label: "Follow-ups" },
   // What each truck needs today: a technician sees their own, the office every one (owner 2026-12-24).
   { key: TABS.TRUCK, label: "Truck" },
   { key: TABS.PROTOCOLS, label: "SOPs" },
-  // The gate code directory (GET /admin/neighborhood-access) is requireAdmin.
-  { key: TABS.GATE_CODES, label: "Gates", adminOnly: true },
+  // The office sees every neighborhood, a technician the ones on their own route now (owner 2026-12-27).
+  { key: TABS.GATE_CODES, label: "Gates" },
   // Past service reports for every customer, for admins and technicians (owner 2026-12-20).
   { key: TABS.REPORTS, label: "Reports" },
   // Scoreboard left the phone header (owner 2026-12-21).
@@ -100,12 +101,14 @@ function DispatchTabContent({ calendarRef, onToday, tab, followUps, setOpenCreat
   if (tab === TABS.FOLLOW_UPS) return <FollowUpsPage followUps={followUps} />;
   if (tab === TABS.REPORTS) return <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6"><ReportArchivePanel /></UiSurface>;
   return (
+    <VisitScreens>
     <DispatchPageV2
       calendarRef={calendarRef}
       setOpenCreateHandler={setOpenCreateHandler}
       onToday={onToday}
-      onCloseoutPutAway={isAdmin ? followUps.refresh : undefined}
+      onCloseoutPutAway={followUps.refresh}
     />
+    </VisitScreens>
   );
 }
 
@@ -116,7 +119,7 @@ function movedTo(params, isAdmin) {
   if (isAdmin && tab === "automation") return <AdminTabRedirect to="/admin/agents" tab="dispatch" />;
   // Follow-ups was a view of Schedule until 2026-12-26. Notifications already sent still link to it there.
   const oldView = ["follow-ups", "on-hold"].includes(params.get("view")) && [null, TABS.SCHEDULE].includes(tab);
-  if (isAdmin && oldView) return <Navigate to={`/admin/dispatch?${TAB_KEY}=${TABS.FOLLOW_UPS}`} replace />;
+  if (oldView) return <Navigate to={`/admin/dispatch?${TAB_KEY}=${TABS.FOLLOW_UPS}`} replace />;
   return null;
 }
 
@@ -134,7 +137,7 @@ function ScheduleHeader({ isAdmin, activeKey, openCreate, actions, ...own }) {
   return (
     <div className="shrink-0">
       <AdminCommandHeader swipe title="Schedule" icon={CalendarDays} activeKey={activeKey} ariaLabel="Schedule section"
-        navGridClassName={isAdmin ? "grid-cols-8" : "grid-cols-5"} {...own}
+        navGridClassName={isAdmin ? "grid-cols-8" : "grid-cols-7"} {...own}
         actions={actions || (activeKey === TABS.SCHEDULE ? [create] : [])} />{" "}
     </div>
   );
@@ -192,7 +195,7 @@ export default function AdminDispatchPage() {
   const verifiedRole = outlet?.user?.role || getAdminUser()?.role;
   const isAdmin = verifiedRole === "admin";
   const { tabList, tab } = useScheduleTabs(isAdmin, searchParams);
-  const followUps = useFollowUps({ enabled: isAdmin, operatorId: fastCompleteOperatorOf(outlet), open: tab === TABS.FOLLOW_UPS });
+  const followUps = useFollowUps({ enabled: isAdmin, own: verifiedRole === "technician", operatorId: fastCompleteOperatorOf(outlet), open: tab === TABS.FOLLOW_UPS });
   const calendarRef = useRef(null);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const [visitMoves, setVisitMoves] = useState(0);

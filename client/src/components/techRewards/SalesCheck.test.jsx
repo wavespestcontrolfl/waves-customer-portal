@@ -32,7 +32,7 @@ async function fillCheck() {
   expect(screen.getByRole('button', { name: 'Review' })).toBeDisabled();
   fireEvent.click(screen.getByLabelText('Taylor Sample brought in this customer'));
   fireEvent.click(screen.getByLabelText('Sold at full price'));
-  type('Service', 'pest'); type('Plan', 'recurring'); type('First-year value ($)', '$1,058.50'); type('Proof', ' call 1042 ');
+  type('Service', 'pest'); type('Plan', 'recurring'); type('First-year value ($)', '$1,058.50'); type('Proof (call, message or invoice number)', ' call 1042 ');
 }
 
 describe('SalesCheck', () => {
@@ -80,7 +80,7 @@ describe('SalesCheck', () => {
     answers = [reply({ error: 'You cannot check your own sale.' }, false)];
     press('Review');
     expect(await screen.findByRole('alert')).toHaveTextContent('You cannot check your own sale.');
-    expect(screen.getByLabelText('Proof')).toHaveValue(' call 1042 ');
+    expect(screen.getByLabelText('Proof (call, message or invoice number)')).toHaveValue(' call 1042 ');
     expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
   });
 
@@ -89,7 +89,7 @@ describe('SalesCheck', () => {
     render(<SalesCheck />);
     fireEvent.click(await screen.findByRole('button', { name: 'Update Morgan Sample' }));
     expect(screen.getByLabelText('Date')).toHaveValue('2027-04-16');
-    type('Proof', 'WPC-7');
+    type('Proof (call, message or invoice number)', 'WPC-7');
     answers = [reply({ rateBps: 500 })];
     press('Review');
     expect(await screen.findByText(/cannot change once saved/)).toBeInTheDocument();

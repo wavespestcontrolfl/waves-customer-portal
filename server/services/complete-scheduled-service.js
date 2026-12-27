@@ -1507,24 +1507,24 @@ function freezeReportProductFacts({ productIds, submitted = [], catalogById, pla
   return facts;
 }
 
-async function actualProductBlackoutBlocks(svc, submittedProducts = [], database = db) {
+// `read`: how a query that fails is answered: with the fallback, or (savepointRead) with the error.
+async function actualProductBlackoutBlocks(svc, submittedProducts = [], database = db, read = failSoftRead) {
   const productIds = [...new Set((submittedProducts || []).map((p) => p.productId).filter(Boolean))];
   if (!productIds.length) return [];
 
   // Sequential: savepoints on one transaction connection cannot interleave.
-  const profile = await failSoftRead(database, (k) => k('customer_turf_profiles')
+  const profile = await read(database, (k) => k('customer_turf_profiles')
     .where({ customer_id: svc.customer_id, active: true })
     .first(), null);
-  const catalogProducts = await failSoftRead(database, (k) => k('products_catalog')
+  const catalogProducts = await read(database, (k) => k('products_catalog')
     .whereIn('id', productIds)
     .select('id', 'name', 'analysis_n', 'analysis_p'), []);
-  if (!profile) return [];
 
   // Same jurisdiction resolution as the plan (stamped visit address outranks
-  // the profile; a county-less profile falls back to the treated address's
+  // the profile, and stands alone for a lawn with none; a county-less profile falls back to the treated address's
   // county via address-county).
   const jurisdiction = resolveOrdinanceJurisdiction(svc, profile);
-  const ordinances = await failSoftRead(database, (k) => getApplicableOrdinances(k, jurisdiction), []);
+  const ordinances = await read(database, (k) => getApplicableOrdinances(k, jurisdiction), []);
   if (!ordinances.length) return [];
 
   const productById = new Map(catalogProducts.map((product) => [String(product.id), product]));
@@ -2482,12 +2482,11 @@ async function productLimitFindings({ svc, productId, productName, serviceDate, 
 }
 
 // Every finding for the products a closeout recorded (ids from its ledger rows or its submitted
-// list). Never throws: a failed batch read is one 'unavailable' finding. A lawn visit under GATE_LAWN_V13 audits every product it
-// is given. Any other visit (a Tree & Shrub or pest host, or a lawn visit with the gate off) is audited ONLY when the caller says
-// a row of the closeout is tagged to an area add-on (`addOnRows: true`), and then for the products it is given, which are the
-// tagged rows' products (recordedProductLimitFindings): a host with no add-on row reads nothing, as before.
+// list). Never throws: a failed batch read is one 'unavailable' finding. Every product it is given is audited, except on a lawn
+// visit with GATE_LAWN_V13 off: that one is audited ONLY when the caller says a row of the closeout is tagged to an area add-on
+// (`addOnRows: true`), for the tagged rows' products (recordedProductLimitFindings).
 async function submittedProductLimitFindings({ svc, productIds = [], serviceDate = null, database = db, places = null, addOnRows } = {}) {
-  if (!svc || (!lawnHostAudited(svc) && addOnRows !== true)) return [];
+  if (!svc || (!hostAudited(svc) && addOnRows !== true)) return [];
   const ids = [...new Set((productIds || []).filter(Boolean).map(String))].filter((id) => UUID_SHAPE.test(id));
   if (!ids.length) return [];
   let limited;
@@ -2505,8 +2504,9 @@ async function submittedProductLimitFindings({ svc, productIds = [], serviceDate
   return findings;
 }
 
-// The hard-limit audit has always covered lawn visits under GATE_LAWN_V13.
-const lawnHostAudited = (svc) => require('../config/feature-gates').lawnV13Live?.() === true && detectServiceLine(svc.service_type) === 'lawn';
+// The hard-limit audit covers every visit's products (owner 2026-12-26: technicians are not warned, so the office is told),
+// a lawn visit's under GATE_LAWN_V13.
+const hostAudited = (svc) => detectServiceLine(svc.service_type) !== 'lawn' || require('../config/feature-gates').lawnV13Live?.() === true;
 
 // Product id -> every place its recorded rows name (a row names a list of places; a row with none is left out: it is judged lawn-wide).
 function placesByProduct(rows) {
@@ -2519,21 +2519,21 @@ function placesByProduct(rows) {
 }
 
 // The findings for the products a committed closeout recorded, read from its ledger rows (so a
-// resume re-derives them). Lawn visits under GATE_LAWN_V13, and, whatever the host's line or the gate, the products of the rows
-// tagged to an area add-on (`addOnRows: true`). Never throws: ANY failure on the
+// resume re-derives them): every visit's, and on a lawn visit with GATE_LAWN_V13 off only the products of the rows tagged to an
+// area add-on (`addOnRows: true`). Never throws: ANY failure on the
 // way (the ledger lookup included) is one 'unavailable' finding, so the closeout still carries the
 // flag and the office still hears about it.
 async function recordedProductLimitFindings({ svc, record, database = db, addOnRows } = {}) {
   if (!svc || !record?.id) return [];
-  const lawnHost = lawnHostAudited(svc);
-  if (!lawnHost && addOnRows !== true) return [];
+  const wholeVisit = hostAudited(svc);
+  if (!wholeVisit && addOnRows !== true) return [];
   try {
     // GATE_LAWN_TROUBLE_AREAS: the place each spot application was recorded at, so the audit judges it there.
     const placed = require('../config/feature-gates').lawnTroubleAreasLive();
     const recorded = await savepointRead(database, (k) => k('property_application_history')
       .where({ service_record_id: record.id }).whereNull('retracted_at').whereNotNull('product_id').distinct(...(placed ? ['product_id', 'treated_place', 'treated_places'] : ['product_id'])));
-    // Not a lawn host under the gate: only the add-on rows' products.
-    const tagged = lawnHost ? null : await savepointRead(database, (k) => areaAddOnGovernedRate.taggedProductIds(k, record.id));
+    // A lawn visit with the gate off: only the add-on rows' products.
+    const tagged = wholeVisit ? null : await savepointRead(database, (k) => areaAddOnGovernedRate.taggedProductIds(k, record.id));
     const rows = (recorded || []).filter((row) => !tagged || tagged.has(String(row.product_id)));
     return await submittedProductLimitFindings({
       svc,
@@ -2792,6 +2792,19 @@ async function notifyOfficeOfLimitFindings({ svc, record, findings }) {
       logger.error(`[dispatch] application-limit finding notification failed (non-blocking): ${err.message}`);
     }
   }
+}
+
+// The yearly amounts, the rule warnings the completion saved, and the label limits of what the visit recorded: one alert each.
+async function notifyOfficeOfRuleFindings({ svc, record, yearlyFindings, saved }) {
+  const approved = officeFindings.approvedHighRates(saved.manager);
+  const labelFindings = (await require('./completion-label-audit').recordedLabelFindings({
+    svc, record, database: db,
+    // A saved check of the plan alone does not say what was put down.
+    bansOn: saved.blackout?.blocks?.some(({ code }) => /^actual_/.test(code)) ? null : (k, visit, ids) => actualProductBlackoutBlocks(visit, ids.map((productId) => ({ productId })), k, savepointRead),
+  }))
+    .filter((finding) => finding.code !== 'high_rate_warning' || !approved.has(String(finding.productId)));
+  const ruleFindings = officeFindings.savedRuleFindings(saved);
+  await notifyOfficeOfLimitFindings({ svc, record, findings: officeFindings.oneEach([...yearlyFindings, ...ruleFindings, ...labelFindings]) });
 }
 
 // What one flagged deduction says it entered: the combined amount and each contributing line when the product's lines are over
@@ -10924,8 +10937,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // (owner 2026-12-26), one alert each for a record. From the ledger and the saved record, so a retry or a resume rings once.
     if (record?.id) {
       await notifyOfficeOfStockShortfalls({ svc, record });
-      const ruleFindings = officeFindings.savedRuleFindings({ blackout: waveguardBlackoutApproval, nLimit: waveguardNLimitApproval, manager: waveguardManagerApproval, treeShrub: treeShrubCloseoutWarnings });
-      await notifyOfficeOfLimitFindings({ svc, record, findings: officeFindings.oneEach([...yearlyFindings, ...ruleFindings]) });
+      await notifyOfficeOfRuleFindings({ svc, record, yearlyFindings, saved: { blackout: waveguardBlackoutApproval, nLimit: waveguardNLimitApproval, manager: waveguardManagerApproval, treeShrub: treeShrubCloseoutWarnings } });
     }
 
     // An area add-on row recorded above the add-on's governed rate (protocols.json area_addon): the same

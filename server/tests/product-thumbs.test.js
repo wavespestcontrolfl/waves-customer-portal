@@ -293,6 +293,7 @@ test.each([
   ['LESCO Chelated AM + Micros Turf & Ornamental Liquid Micronutrient', 'lesco-chelated-am'],
   ['LENOX oscillating multi-tool blades (pack)', 'oscillating-multi-tool-blades'], ['Black+Decker 10 ft tape measure', 'black-decker-10-ft-tape-measure'],
   ['Shovel (blue handle, orange blade)', 'kobalt-trenching-spade'],
+  ['Chelated Liquid Iron (brand TBD)', 'southern-ag-chelated-liquid-iron'], ['LESCO Chelated Iron Plus', 'lesco-chelated-iron-plus'],
   ['Sskzchh trailer ladder rack, steel side mount (pair, 400 lb)', 'sskzchh-trailer-ladder-rack'],
   ['Termite protection notice sticker 5.5x4', 'termite-protection-notice-sticker'],
 ])('%s shows its picture and no other', (name, id) => { expect(productThumb(name)).toBe(link(id)); });

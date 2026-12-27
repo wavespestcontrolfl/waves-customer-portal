@@ -281,6 +281,13 @@ describe('Earnings', () => {
     await waitFor(() => expect(paths()).toContain('/tech/rewards-scoreboard/year-statement'));
   });
 
+  it('names the pay the other rows leave out, so the rows add up to gross', async () => {
+    const check = { ...PAY.latestCheck, grossCents: 173000 };
+    await open('earnings', lean({ fridayPay: { ...PAY, latestCheck: check } }));
+    tap('Show Latest paycheck');
+    expect(within(sheet('Latest paycheck')).getAllByRole('listitem').at(-1).textContent).toBe('Time off, holidays and other pay$280.00');
+  });
+
   it('names a sold plan and its locked rate, never what it was sold for', async () => {
     await open('earnings');
     tap('Show Commission');

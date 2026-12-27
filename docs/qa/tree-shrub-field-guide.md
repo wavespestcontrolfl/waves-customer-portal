@@ -4,8 +4,8 @@ The approved standalone mockup is implemented in the existing admin Protocols
 page and scheduled Job Card → Service Protocol view. Admin structural headings
 use the owner's 11px override; body and phone headings remain 14px or larger.
 Product rows expand in place. Granules offer LESCO 092807 / 1235445; soil delivery
-uses the FlowZone attachment; foliar rows offer B&G 1 gal, FlowZone 4 gal, and
-110 gal rig. No unverified dial settings render.
+uses the FlowZone attachment; foliar rows offer B&G 1 gal and FlowZone 4 gal
+(no 110 gal tank on shrubs, owner 2026-12-26). No unverified dial settings render.
 
 The field guide is always on. Existing `GATE_JOB_CARD` is required for the
 job's procedure view. Published text

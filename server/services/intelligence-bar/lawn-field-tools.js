@@ -3,7 +3,7 @@
  * server/services/intelligence-bar/lawn-field-tools.js
  *
  * Scoped through tech-tools.js (techs see only customers on their own 7-day
- * route, never notes, mL rates, prices, or stored access codes). Strictly
+ * route, never mL rates, prices, or stored access codes). Strictly
  * property-scoped via resolveVisitPropertyScope + PropertyPrefsStore so a
  * secondary or ambiguous visit never leaks primary-home turf, irrigation, or
  * application history.
@@ -238,12 +238,12 @@ async function loadKnownCodesForRedaction(customer, technician) {
   return [...new Set((sources || []).flatMap((s) => collectStoredAccessCodes(s, customer)))];
 }
 
-function formatRecentLawnVisits(records, facts, technician) {
+function formatRecentLawnVisits(records, facts) {
   const lawnRecords = records.filter((r) => /lawn|turf|tree|shrub|palm|fert|weed|ornamental/i.test(String(r.service_type || '')));
   const shown = (lawnRecords.length ? lawnRecords : records).slice(0, 6);
   return shown.map((r) => ({
     date: toDateOnly(r.service_date), type: r.service_type, tech: facts.technicianFor(r),
-    ...(technician ? {} : { notes: facts.notesFor(r) }), products: facts.productsFor(r),
+    notes: facts.notesFor(r), products: facts.productsFor(r),
   }));
 }
 
@@ -265,7 +265,7 @@ async function getLawnStopContext(input, { techId = null, technician = false, fo
     loadKnownCodesForRedaction(customer, technician),
   ]);
   const premisesUnverified = !premise.visitIsPrimary && !premise.targetScope.key;
-  const facts = await loadServiceRecordFacts(records, { hideUnit: forTech ? isMlUnit : null });
+  const facts = await loadServiceRecordFacts(records, { hideUnit: forTech ? isMlUnit : null, technician, customerId: customer.id });
   const irrigationSnap = shapeIrrigationSnapshot(prefs, turf, { redactFreeText: Boolean(technician), knownCodes });
   const productMatch = premisesUnverified && input.product_query
     ? { query: input.product_query, found: false, note: 'Multiple properties or unverified premises on this account. Pass service_id before checking chemical history.' }
@@ -282,7 +282,7 @@ async function getLawnStopContext(input, { techId = null, technician = false, fo
     ...(premise.visitIsPrimary ? {} : { turf_profile_note: 'Primary-home turf profile withheld for secondary or unverified premises.' }),
     fertilizer_blackout: fertilizerBlackoutAdvisory(confirmedBlackoutTurf(turf, prefs), blackoutLocation, todayDate),
     ...(productMatch !== undefined ? { last_matching_application: productMatch } : {}),
-    recent_lawn_visits: formatRecentLawnVisits(records, facts, technician),
+    recent_lawn_visits: formatRecentLawnVisits(records, facts),
   };
 }
 

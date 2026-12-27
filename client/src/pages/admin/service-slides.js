@@ -16,7 +16,7 @@ function margin({ lines }) {
   const color = (l) => (l === best ? CHART_BAR : CHART_BAR_SOFT);
   return {
     say: best && best.margin > 0 ? `${sentence(best.line)} keeps the most of each dollar` : "Too few visits to name the best one", whole: 100,
-    rows: known.map((l) => row(l.line, sentence(l.line), Math.max(0, l.margin), l.margin < 0 ? CHART_ALERT : color(l), `${l.margin < 0 ? "−" : ""}${Math.abs(Math.round(l.margin))}%`)),
+    rows: known.map((l) => row(l.line, sentence(l.line), Math.abs(l.margin), l.margin < 0 ? CHART_ALERT : color(l), `${l.margin < 0 ? "−" : ""}${Math.abs(Math.round(l.margin))}%`)),
   };
 }
 
@@ -55,7 +55,7 @@ function areas({ zips: all }) {
   const color = (z) => (z === best ? CHART_BAR : CHART_BAR_SOFT);
   return {
     say: best ? `ZIP ${best.zip} makes the most profit` : "Too few visits to name the best ZIP",
-    rows: ranked.map((z) => row(z.zip, NOT_A_ZIP[z.zip] || z.zip, Math.max(0, z.profit), z.profit < 0 ? CHART_ALERT : color(z), money(z.profit))),
+    rows: ranked.map((z) => row(z.zip, NOT_A_ZIP[z.zip] || z.zip, Math.abs(z.profit), z.profit < 0 ? CHART_ALERT : color(z), money(z.profit))),
   };
 }
 

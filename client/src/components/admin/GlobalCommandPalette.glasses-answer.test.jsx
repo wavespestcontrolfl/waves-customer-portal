@@ -121,6 +121,14 @@ it('a late answer opens the command it belongs to, not the newest', async () => 
   expect(asked(`/admin/glasses/last?command=${COMMAND}`)).toHaveLength(1);
 });
 
+it("the iPhone's own notification, which knows no command, opens the newest one", async () => {
+  open('/admin/schedule?ask=latest');
+  expect(await screen.findByRole('button', { name: /confirm/i })).toBeInTheDocument();
+  expect(asked('/admin/glasses/last')).toHaveLength(1);
+  expect(asked(LAST)).toHaveLength(0);
+  expect(screen.getByTestId('address').textContent).toBe('/admin/schedule');
+});
+
 it("Inventory's own ?ask=<id> link is left alone", async () => {
   open(`/admin/schedule?ask=${COMMAND}`);
   await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 20); }); });

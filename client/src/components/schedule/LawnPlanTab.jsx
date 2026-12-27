@@ -5,6 +5,7 @@
 // shows its server `description` (the Job tab's line-text rule: no rate, no price), never `raw`.
 import { AlertTriangle, Camera, ClipboardList, Leaf, RefreshCw } from 'lucide-react';
 import { Button, Badge, cn } from '../ui';
+import { isPlanProblem, useProductWarnings } from '../ProductWarnings';
 
 function fmtNumber(value, suffix = '') {
   if (value == null || value === '') return '—';
@@ -128,6 +129,11 @@ const AMOUNTS_NOTE = {
   false: 'The Job tab is off. Mix amounts show on the Lawn tab.',
 };
 
+function PlanNotices({ items, ...props }) {
+  const shown = useProductWarnings();
+  return <NoticeList {...props} items={items.filter((item) => shown || isPlanProblem(item))} />;
+}
+
 export default function LawnPlanTab({ plan, loading, error, onRefresh, jobTab }) {
   if (error) {
     return <NoticeList title="Plan unavailable" tone="alert" items={[{ code: 'load_failed', message: error }]} />;
@@ -149,8 +155,8 @@ export default function LawnPlanTab({ plan, loading, error, onRefresh, jobTab })
     <div className="space-y-4">
       <LawnFacts plan={plan} onRefresh={onRefresh} />
       {/* A NoticeList with no items renders nothing. */}
-      <NoticeList title="Blocks" tone="alert" items={blocks} />
-      <NoticeList title="Warnings" tone="warning" items={warnings} />
+      <PlanNotices title="Blocks" tone="alert" items={blocks} />
+      <PlanNotices title="Warnings" tone="warning" items={warnings} />
       <PlanCard icon={ClipboardList} title="Protocol lines">
         <div className="text-14 text-ink-secondary leading-snug mb-3">{plan.protocol?.objectiveDescription || 'No protocol objective available.'}</div>
         <div className="space-y-2">

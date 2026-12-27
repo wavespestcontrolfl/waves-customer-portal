@@ -112,8 +112,8 @@ export default function SpokenAlertsCard() {
   return (
     <section aria-label="Spoken alerts" className="text-14">
       <div className="flex min-h-11 items-center justify-between gap-3">
-        <div className="text-14 font-medium text-ink-primary">Spoken alerts in the glasses</div>
-        <Switch aria-label="Spoken alerts in the glasses" checked={state.on} disabled={busy}
+        <div className="text-14 font-medium text-ink-primary">Spoken alerts</div>
+        <Switch aria-label="Spoken alerts" checked={state.on} disabled={busy}
           className="aria-checked:!bg-[var(--waves-ocean)] aria-checked:[&>span]:!bg-[var(--surface-primary)]"
           onChange={turn} />
       </div>

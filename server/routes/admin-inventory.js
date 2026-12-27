@@ -16,7 +16,10 @@ const logger = require('../services/logger');
 const MODELS = require('../config/models');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('../services/llm/anthropic-wire');
 const { buildWaveGuardInventoryForecast, forecastForTechnician, DEFAULT_FORECAST_DAYS } = require('../services/waveguard-inventory-forecast');
-const { passwordWriteAction, vendorCredentialKey, encryptedPasswordRaw } = require('../services/vendor-credentials');
+const { passwordWriteAction, vendorCredentialKey, encryptedPasswordRaw, getVendorLoginCredentials } = require('../services/vendor-credentials');
+const { auditVendorPasswordView } = require('../services/audit-log');
+const { ibFullAccess, requireFullAccess } = require('../services/intelligence-bar/ib-access');
+const { noStore } = require('../middleware/no-store');
 const {
   normalizeInventoryUnit,
   productRateUnit,
@@ -1272,6 +1275,7 @@ router.get('/vendors', async (req, res, next) => {
       .orderBy('name');
 
     res.json({
+      canRevealPassword: ibFullAccess(req),
       vendors: vendors.map(v => ({
         id: v.id, name: v.name, type: v.type, website: v.website,
         notes: v.notes, active: v.active,
@@ -1284,6 +1288,7 @@ router.get('/vendors', async (req, res, next) => {
         loginUsername: v.login_username, loginEmail: v.login_email,
         loginUrl: v.login_url, accountNumber: v.account_number,
         hasCredentials: !!(v.login_username || v.login_email),
+        hasPassword: !!v.login_password_encrypted,
         productCount: parseInt(v.product_count || 0),
         bestPriceCount: parseInt(v.best_price_count || 0),
       })),
@@ -1333,6 +1338,31 @@ router.put('/vendors/:id', async (req, res, next) => {
     await db('vendors').where({ id: req.params.id }).update(upd);
     res.json({ success: true });
   } catch (err) { next(err); }
+});
+
+// =========================================================================
+// POST /vendors/:id/reveal-password — one saved password, for the owner login only
+// (owner 2026-12-26). POST, so it is never cached, prefetched or kept in a URL.
+// =========================================================================
+const vendorPasswordLimiter = require('express-rate-limit')({
+  windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: 'draft-7', legacyHeaders: false,
+  keyGenerator: (req) => String(req.technicianId),
+  message: { error: 'Too many password views. Try again in 15 minutes.' },
+});
+router.post('/vendors/:id/reveal-password', requireAdmin, requireFullAccess, noStore, vendorPasswordLimiter, async (req, res) => {
+  const { id } = req.params;
+  if (!UUID_RE.test(id)) return res.status(400).json({ error: 'Invalid vendor id.' });
+  try {
+    const login = await getVendorLoginCredentials(db, id);
+    if (!login?.hasPassword) return res.status(404).json({ error: 'No password saved for this vendor.' });
+    if (!login.password) return res.status(422).json({ error: 'The saved password cannot be read. Type it again in Edit login.' });
+    await auditVendorPasswordView(req, id);
+    return res.json({ password: login.password });
+  } catch (err) {
+    // A database error's text can hold the query and its values, so only its code is logged.
+    logger.error(`[vendor-password] view failed for vendor ${id}: ${err.code || err.name}`);
+    return res.status(500).json({ error: 'The password could not be opened.' });
+  }
 });
 
 // =========================================================================
@@ -3445,8 +3475,6 @@ router.post('/restock-requests/:id/vendor-cancellation', async (req, res, next) 
 });
 
 const SOLE_BUYER_RULE = 'While auto-reorder is on for an approved Sticker Mule item, the robot is the only buyer. Do not order approved items by hand on stickermule.com unless an alert explicitly confirms no vendor order is open and asks you to buy by hand, or you turn auto-reorder off first and confirm no in-flight or open Sticker Mule order exists on the Restock tab.';
-
-const { ibFullAccess, requireFullAccess } = require('../services/intelligence-bar/ib-access');
 
 // GET /auto-order-policy — read the DB-backed switch, approved items, and
 // spend caps for history-total auto-reorder (Sticker Mule). Admin-only:

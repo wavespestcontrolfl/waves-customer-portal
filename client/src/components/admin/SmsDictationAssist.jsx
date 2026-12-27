@@ -411,7 +411,7 @@ export function inOwnDialog(box, target) {
 }
 
 /**
- * The message box, the same as Waves AI and the search bar: only the Waves face
+ * The message box, the same shape as Waves AI: only the Waves face
  * at rest; the gray words and the round yellow buttons inside it once tapped,
  * and for as long as it holds words or one of them is working (`busy`).
  * `children(inUse)` draws the text area. `extra` goes before the plus and mic.

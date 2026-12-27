@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Button, Input, UiSurface } from "../ui";
 import { Line, MUTED, RED, Row, Section, SoldRow, TankPicker, amountText, colorsFrom, poundsBeside, scoopText } from "./MixParts";
 import { IfSeenRow, SeenList } from "./SeenProducts";
+import { ProductWarning } from "../ProductWarnings";
 import ProductName from "./ProductName";
 import { visitProductRates } from "../../lib/visit-product-rates";
 
@@ -107,6 +108,9 @@ function sortProducts(card) {
   };
 }
 
+// The B&G and the FlowZone: no 110 gal tank on shrubs (owner 2026-12-26).
+const SHRUB_TANKS = [1, 4];
+
 export default function TreeShrubMixSheet({ card, colors, request, onSaved, children }) {
   const [gallons, setGallons] = useState(4);
   const plan = card.treeShrubPlan;
@@ -123,14 +127,14 @@ export default function TreeShrubMixSheet({ card, colors, request, onSaved, chil
       )}
       {skip.length > 0 && (
         <Section title="Skip today">
-          {skip.map(({ product, dose }) => <Row key={product.id}><ProductName product={product} /><div style={MUTED}>{dose.skip}</div></Row>)}
+          {skip.map(({ product, dose }) => <Row key={product.id}><ProductName product={product} /><ProductWarning of={dose.skip}><div style={MUTED}>{dose.skip}</div></ProductWarning></Row>)}
         </Section>
       )}
       {added.length > 0 && (
         <Section title="Added services">{added.map(({ product }) => <IfSeenRow key={product.rowId || product.id} product={product} protocol={card.protocol} />)}</Section>
       )}
       {ifSeen.length > 0 && (
-        <Section title="Only if you see it" above={mixes && <TankPicker gallons={gallons} onPick={setGallons} />}>
+        <Section title="Only if you see it" above={mixes && <TankPicker tanks={SHRUB_TANKS} gallons={gallons} onPick={setGallons} />}>
           <SeenList rows={ifSeen} protocol={card.protocol} gallons={gallons} />
         </Section>
       )}

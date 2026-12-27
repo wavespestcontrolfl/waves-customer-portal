@@ -6,7 +6,8 @@
  * plainCard() turns a proposal the server already built into what the operator reads first: a question, the few facts
  * that matter, what the button does, and what to say after. Code makes it from the same preview and contract as the
  * full card, never a model. It adds nothing to what is approved: the contract, its hash and the commit checks do not
- * change, and the full contract stays under "Show details".
+ * change, and the full contract stays under "Show details". `who` drops that fold: set it only where these words
+ * already say everything in the contract. It names the person again once the card shows a result.
  *
  * WARNINGS NEVER FOLD. A customer message, money, something that cannot be undone and a double booking always show
  * above the button. A tool's own words list in `says` what this card really said; whatever is not there is added here
@@ -76,6 +77,7 @@ const COVERED = {
   schedule_sms: /^(It stays in|Queued for)/,
   enter_expense: /^Records |^(For|Category|Paid with): |^Counts in |This adds another$/,
   complete_visit: /^Completes |\. Comes out of stock$/,
+  remember_customer_decision: /^(Remembers for|Forgets for|About: |Replaces: |Holds through|Only saves)/,
   add_house_note: /^(Adds to the house note|Technicians read it)/,
 };
 const RECORD_KEEPING = /\baudit (entry|row)\b|activity history|^Clears stale tracker|^Closes any open running-late/;
@@ -259,7 +261,7 @@ WORDS.send_sms = ({ params, preview }) => {
   const words = params.message ?? params.body;
   return to && words && {
     title: `Text ${to.name}?`, quote: words, lines: [`Goes to the number ending ${to.phone_last4 || 'unknown'}.`],
-    button: 'Send text', done: 'The text is on its way.', not_done: 'Not sent.', says: ['contact', 'undo'],
+    button: 'Send text', done: 'The text is on its way.', not_done: 'Not sent.', who: `${to.name}, number ending ${to.phone_last4 || 'unknown'}`, says: ['contact', 'undo'],
   };
 };
 WORDS.reply_via_sms = WORDS.send_sms;
@@ -295,6 +297,12 @@ WORDS.add_house_note = ({ preview }) => preview.preview === true && {
   title: `Add to the house note of ${preview.customer_name}?`, quote: preview.adds,
   lines: ['Technicians read it at the top of every visit to this customer, at every address. What is in the note stays.'],
   button: 'Add to note', done: 'It is in the house note.', not_done: 'Not saved.', says: [],
+};
+WORDS.remember_customer_decision = ({ preview }) => preview.preview === true && {
+  title: preview.prior_words ? `Forget this decision for ${preview.customer_name}?` : `Remember this for ${preview.customer_name}?`, quote: preview.prior_words || preview.words,
+  rows: [{ label: 'Decision', value: preview.means || null }, { label: 'About', value: preview.about.join('; ') }, { label: 'Replaces', value: preview.replaced_words?.length ? preview.replaced_words.map((words) => `"${words}"`).join('; ') : null }, { label: 'Holds through', value: preview.ends_on ? plainDay(preview.ends_on) : null }],
+  lines: ['Agents read it before they tell you what to do. No charge, reminder, text or visit changes.'],
+  button: preview.prior_words ? 'Forget it' : 'Remember it', done: preview.prior_words ? 'Forgotten.' : 'Remembered.', not_done: 'Nothing was saved.', says: [],
 };
 WORDS.schedule_sms = ({ preview }) => preview.preview === true && {
   title: `Text ${preview.customer_name} later?`, quote: preview.message,

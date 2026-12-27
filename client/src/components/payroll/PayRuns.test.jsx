@@ -72,15 +72,27 @@ afterEach(() => {
 });
 
 const writes = () => calls.filter(c => c.method !== 'GET');
+let page;
+const openForms = () => { page.rerender(<PayrollSettings view="forms" />); page.rerender(<PayrollSettings />); };
 async function startRun(patch) {
   if (patch) current = run(patch);
-  render(<PayrollSettings />);
+  page = render(<PayrollSettings />);
   const section = await screen.findByRole('region', { name: 'Pay runs' });
   fireEvent.click(within(section).getByRole('button', { name: 'New pay run' }));
   return screen.findByLabelText(/Pay run for/);
 }
 
 describe('Pay runs section', () => {
+  it('shows the four newest runs and the rest with Load', async () => {
+    runs = Array.from({ length: 6 }, (_, n) => listItem({ id: `run-${n}`, status: 'finalized' }));
+    render(<PayrollSettings />);
+    const list = await screen.findByRole('table', { name: 'Pay runs list' });
+    expect(within(list).getAllByRole('button')).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button', { name: 'Load more pay runs' }));
+    expect(within(list).getAllByRole('button')).toHaveLength(6);
+    expect(screen.queryByRole('button', { name: 'Load more pay runs' })).toBeNull();
+  });
+
   it('shows the finished weeks and the Friday after as the default pay date', async () => {
     runs = [listItem({ status: 'finalized' }), listItem({ id: 'run-0', weekStart: '2026-10-05', payDate: '2026-10-16', status: 'voided' })];
     render(<PayrollSettings />);
@@ -198,6 +210,8 @@ describe('Pay runs section', () => {
     const formReads = () => calls.filter(c => c.path.startsWith('/admin/payroll/forms')).length;
     const detail = await startRun();
     const view = within(detail);
+    // Forms has been looked at once, so it is loaded and follows the pay runs.
+    openForms();
     await waitFor(() => expect(formReads()).toBe(1));
     fireEvent.click(view.getByRole('button', { name: 'Recompute' }));
     await screen.findByText('Pay run recomputed.');

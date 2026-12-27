@@ -231,8 +231,8 @@ it('keeps the mix size picker for a per-gallon product left on the tab', () => {
   render(<VisitProtocol card={{ ...card, products: [], protocol: { procedure: { ...procedure, fieldGuide: guide }, addons: [] } }} D={D} />);
   openSop();
   expect(screen.getByText('1.6 fl oz')).toBeVisible();
-  fireEvent.change(screen.getByLabelText('Mix size'), { target: { value: 'rig' } });
-  expect(screen.getByText('44 fl oz')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Mix size'), { target: { value: 'bg' } });
+  expect(screen.getByText('2⅜ tsp')).toBeVisible();
 });
 
 it('keeps every service\'s safety lines on the stop itself, each once', () => {

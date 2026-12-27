@@ -15,6 +15,9 @@
  * of reading as undefined in production.
  */
 const db = require('../../models/db');
+const logger = require('../logger');
+const { customerCodeRedactor } = require('../customer-code-redactor');
+const { technicianText } = require('../knowledge/technician-categories');
 
 const SERVICE_RECORD_COLUMNS = ['id', 'service_date', 'service_type', 'technician_id', 'technician_notes', 'labor_hours'];
 const SERVICE_PRODUCT_COLUMNS = [
@@ -41,16 +44,30 @@ function productLine(row, hideUnit) {
   };
 }
 
+// Owner 2026-12-27: a technician reads past visit notes, as on the Schedule and customer pages: every access code filed for
+// the customer is hidden, and prices are left out. If the codes cannot be read, no note is shown.
+const NOTES_UNCHECKED = 'The notes could not be read just now. They are on the customer page.';
+async function technicianNotes(customerId) {
+  try {
+    const hideCodes = await customerCodeRedactor(db, customerId);
+    return (text) => hideCodes(technicianText(text));
+  } catch (err) {
+    logger.warn(`[intelligence-bar] past visit notes withheld, access codes not read: ${err.message}`);
+    return () => NOTES_UNCHECKED;
+  }
+}
+
 // The products and technician name for a set of service records, in two reads.
-// Returns lookups keyed by record id / technician id.
-async function loadServiceRecordFacts(records, { hideUnit = null } = {}) {
+// Returns lookups keyed by record id / technician id. With `technician`, the notes of `customerId` are made safe to show.
+async function loadServiceRecordFacts(records, { hideUnit = null, technician = false, customerId = null } = {}) {
   const ids = [...new Set((records || []).map((r) => r && r.id).filter(Boolean).map(String))];
   const techIds = [...new Set((records || []).map((r) => r && r.technician_id).filter(Boolean).map(String))];
-  const [products, techs] = await Promise.all([
+  const [products, techs, shownNote] = await Promise.all([
     ids.length
       ? db('service_products').whereIn('service_record_id', ids).select(SERVICE_PRODUCT_COLUMNS).orderBy('created_at', 'asc')
       : [],
     techIds.length ? db('technicians').whereIn('id', techIds).select(TECHNICIAN_COLUMNS) : [],
+    technician ? technicianNotes(customerId) : (text) => text,
   ]);
   const productsByRecord = new Map();
   for (const row of products || []) {
@@ -62,7 +79,7 @@ async function loadServiceRecordFacts(records, { hideUnit = null } = {}) {
   return {
     productsFor: (record) => productsByRecord.get(String(record.id)) || [],
     technicianFor: (record) => (record.technician_id ? techNames.get(String(record.technician_id)) || null : null),
-    notesFor: (record) => record.technician_notes || null,
+    notesFor: (record) => (record.technician_notes ? shownNote(record.technician_notes) : null),
   };
 }
 

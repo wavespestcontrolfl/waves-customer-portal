@@ -109,7 +109,7 @@ async function main() {
     });
     assert.equal(result.error, undefined, result.error);
     assert.equal(result.filters, 0, 'search took the place of the filters');
-    assert.equal(result.placeholder, null, 'the search box is blank');
+    assert.equal(result.placeholder, 'Search', 'the search box says Search');
     assert.ok(result.search.size >= 16 && result.search.height >= 44, `search must be easy to tap and must not zoom: ${JSON.stringify(result.search)}`);
     assert.deepEqual(result.hard, [], `small or uppercase list text: ${JSON.stringify(result.hard)}`);
   }

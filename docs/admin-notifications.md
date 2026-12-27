@@ -75,7 +75,7 @@ alert is about a visit or an invoice, the link opens that visit or invoice, not 
   in one query per table for the page. An estimate or lead with no customer keeps its own name. The bell shows
   "Customer: Name" under the title unless the title already carries the whole name. For an admin login the bell
   list always gets this line (owner 2026-11-05): the name read (a database read, no AI call) adds `customer`
-  to each row, and the row keeps "Show full text". Only the bell list gets names; the done list does not.
+  to each row, and the card shows the whole text. Only the bell list gets names; the done list does not.
 
 ### A ninth part: Buttons (optional; owner 2026-10-29)
 
@@ -308,6 +308,12 @@ customer's message by this rule.
    the first verified Bouncie `mil` ON event after an OFF raises ONE row, "Inventory — check engine light is on in <vehicle>"
    (`dedupeKey` `check-engine:<tracker>:<lowest log id of the episode's ON events>`, done-when `check_engine_light_off`). A repeat is
    silent, a new trouble code rings the same row again, and a verified OFF closes it.
+   A technician's truck has three (owner 2026-12-27, `server/services/truck-watch.js`, raised through `tellOffice`, so they follow
+   the "Route and clock changes" setting; the owner's own truck is never judged): `truck-not-started:<technician>:<day>`, once a day
+   when it is time to leave for the first stop and the truck has made no trip (closes itself when the truck moves, a stop starts or no
+   stop is left); `truck-off-hours:<technician>:<first trip of the outing>`, a finished drive on a day off or outside work hours; and
+   `truck-extra-stops:<technician>:<day>`, one list the next morning of stops of 15 minutes or more that were not home, a customer,
+   a supplier or one of our places.
    A standing backlog (overdue promises past five) is a count on its page, never a bell:
    its aggregate row is Activity-only (`metadata.feed = 'activity'`). Engineering work a
    Claude window picks up by itself (an Intelligence Bar gap) goes to the Activity feed
@@ -675,7 +681,7 @@ customers, at most 3 notes about the house, and an earlier report still open. `s
 | Stale-rule check (owner request 2026-11-24, no gate): a hold bell is one that says the system held or skipped an action for a person; staff that keep closing the same one by hand mean its rule may be out of date (the 08-24 first-visit setup-fee hold rang 5 times in 60 days after the 09-30 ruling said to bill it). Tuesdays 9:40 AM ET, `server/services/stale-rule-check.js` reads the last 60 days of admin bells (read only), keeps those whose title, body or detail matches `HOLD_MATCHERS` (the one list to extend; not ops_digest or system rows, payment-failed or job-failure titles, or its own `rule-check:` bells), groups them by a normalized title (text after a colon, digits, money and names removed) and flags a group of 3 or more with at least half handled (done and `done_by` not one of `NON_RESOLUTION_CLOSERS`: quiet-72h, retention, episodes, supersede, promise-age-out; so a person, `claude`, `relevance` (subject moved on) or a subject closer such as `setup-fee-alert` counts; an open row, a NULL closer or a bare read does not). It rings ONE System bell a week (dedupeKey `rule-check:<ISO week>`, detail lists each group with counts and dates) and nothing when no group is flagged. | `runStaleRuleCheck` in `server/services/stale-rule-check.js`; `runExclusive('stale-rule-check')` in `server/services/scheduler.js` | enforced |
 | Catalog (owner 2026-10-29, step D1): every `TRIGGER_REGISTRY` type declares a `rule`: area, severity, who, and either `doneWhen` + `closedBy` (the module that marks its rows done) or `expiryDays` (30 for needs-you and broken, 7 for fyi; only the retention sweep closes it). Severity `fyi` replaces the old `informational` flag. In watch mode a muted alert is countable: when the bell policy silences an admin row, one `audit_log` row per Eastern day per distinct alert records its category, trigger key and digit-free title stem, and for a composer alert its declared area, severity and who, with its kind (the dedupe key's class prefix). Nothing is refused | `server/tests/admin-alert-catalog-contract.test.js` fails a type with no valid rule; `auditBellPolicyMuted` in `server/services/audit-log.js`, called at both silence points (`NotificationService.create`, and `triggerNotification`, which checks the policy itself and returns before create), action `notification.bell_policy.muted` | contract enforced; watch mode behind `GATE_ALERT_CATALOG=watch` (dark by default) |
 | Customer declaration (owner 2026-10-29, "small" E1): a registry `rule` or a composed spec may declare `contact: true` (a customer reached us) or `promise: true` (a follow-up we owe a customer): only `true`, never both, and only on a `needs-you` type for a person. A declared alert rings whatever the bell policy's later steps say (a site's explicit `bell: false` still wins), and a customer's failed invoice payment (`bill_payment_error`) rings beside `payment_failed` | `bellAllowed` in `server/services/notification-bell-policy.js` (step 1b), fed by `triggerNotification` (the type's rule; its bell write then carries `bell: true`) and `NotificationService.create` (the row's metadata); the shape is checked by `server/tests/admin-alert-catalog-contract.test.js` and `composeAdminAlert` | enforced (requires `GATE_ADMIN_BELL_POLICY`, the policy it changes) |
-| Body over 110 chars moves to `detail`, read from the bell's "Show full text" | `notification-service.js`, kill switch `ADMIN_BODY_GUARD_ALL` | enforced, all categories |
+| Body over 110 chars moves to `detail`, which the bell card shows whole in place of the cut body | `notification-service.js`, kill switch `ADMIN_BODY_GUARD_ALL` | enforced, all categories |
 | The bell names the customer a row is about (section 2) | `server/services/admin-alert-customer.js`, admin role only | enforced: the customer line always |
 | Buttons (section 2, part 9): only a button the row carries runs; its handler reads the record again; a tap is admin only, claims the row against the version the bell served (one tap at a time), is recorded on the row, and closes it | `server/services/admin-alert-buttons.js` (`withAlertButtons`, `runAlertButton`) behind `POST /api/admin/notifications/:id/actions/:actionId`; the shape is checked by `composeAdminAlert` | enforced (`referral_inbound` and `call_back` always; `call_back` is the one kind that leaves its row open) |
 
@@ -1255,6 +1261,11 @@ is left out of `total` and `counts`; `unsortedTotal` counts it. The bar tool ret
 
 An item with `derived: true` comes from an older raw `notifyAdmin` call that never stamped
 the eight parts (a dashboard standing condition is not one of these: it is `derived: false`).
+**A technician added or changed a gate code** (owner 2026-12-27; `ringGateChange` in `server/services/technician-gates.js`, raised by the `/mine` writes of
+`server/routes/admin-neighborhood-access.js`). Category `access_codes`, headline "Schedule — check the gate code at Alder Run", why "<technician> changed a gate
+code.", link the neighborhood on Gates, done-when `code_checked`, who `person`, dedupeKey `gate-code-by-tech:<entry id>`. Each change rings, on the same row for the
+same entrance. The office confirming, changing or retiring that entrance closes it. The code is live either way, and the bell never carries it.
+
 **A gate code saved at a home with no neighborhood** (owner 2026-12-20, "save the code to the home, but also let admin know that you
 need to add the neighborhood"; `server/services/visit-home-gate-code.js`, raised by `POST /admin/neighborhood-access/visits/:visitId/entries`
 when the stop is in no active neighborhood). The code is saved as that home's own standing gate code and is live at once on that

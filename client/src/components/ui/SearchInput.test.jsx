@@ -8,7 +8,7 @@ import { SearchInput } from './SearchInput';
 afterEach(cleanup);
 
 describe('SearchInput', () => {
-  it('marks an empty search box with only the Waves face, accessible name, no placeholder, and no visible label', () => {
+  it('marks an empty search box with the Waves face, a gray "Search" whatever the caller passes, an accessible name and no visible label', () => {
     const onChange = vi.fn();
     const { container } = render(
       <SearchInput value="" onChange={onChange} type="text" placeholder="Search invoices" />,
@@ -16,7 +16,7 @@ describe('SearchInput', () => {
     const box = screen.getByRole('searchbox', { name: 'Search' });
     expect(box).toHaveAttribute('type', 'search');
     expect(box).toHaveAttribute('enterkeyhint', 'search');
-    expect(box).not.toHaveAttribute('placeholder');
+    expect(box).toHaveAttribute('placeholder', 'Search');
     expect(container.querySelector('label')).toBeNull();
     expect(container).toHaveTextContent('');
     const icon = container.querySelector('[data-icon="waves-face"]');
@@ -26,7 +26,7 @@ describe('SearchInput', () => {
     expect(onChange).toHaveBeenCalledOnce();
   });
 
-  it('shows a gray "Search" only while the box is tapped, and still tells the screen', () => {
+  it('keeps the gray "Search" while the box is tapped, and still tells the screen', () => {
     const onFocus = vi.fn();
     const onBlur = vi.fn();
     render(<SearchInput value="" onChange={() => {}} onFocus={onFocus} onBlur={onBlur} />);
@@ -34,7 +34,7 @@ describe('SearchInput', () => {
     fireEvent.focus(box);
     expect(box).toHaveAttribute('placeholder', 'Search');
     fireEvent.blur(box);
-    expect(box).not.toHaveAttribute('placeholder');
+    expect(box).toHaveAttribute('placeholder', 'Search');
     expect(onFocus).toHaveBeenCalledOnce();
     expect(onBlur).toHaveBeenCalledOnce();
   });

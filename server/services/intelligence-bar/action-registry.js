@@ -100,6 +100,7 @@ const MODULES = [
   ['new-contract-tools', 'NEW_CONTRACT_TOOLS', 'executeNewContractTool'],
   ['enter-expense-tools', 'ENTER_EXPENSE_TOOLS', 'executeEnterExpenseTool'],
   ['house-note-tools', 'HOUSE_NOTE_TOOLS', 'executeHouseNoteTool'],
+  ['customer-decision-tools', 'CUSTOMER_DECISION_TOOLS', 'executeCustomerDecisionTool'],
   ['prepay-switch-tools', 'PREPAY_SWITCH_TOOLS', 'executePrepaySwitchTool'],
   ['schedule-sms-tools', 'SCHEDULE_SMS_TOOLS', 'executeScheduleSmsTool'],
   ['invoice-edit-tools', 'INVOICE_EDIT_TOOLS', 'executeInvoiceEditTool'],
@@ -247,6 +248,7 @@ const GATED_ACTIONS = {
   find_admin_edits: () => adminWriteLive(),
   propose_admin_edit: () => adminWriteLive(),
   save_field_dev_note: () => gateEnvValue('GATE_IB_PLATFORM'),
+  remember_customer_decision: () => gateEnvValue('GATE_IB_PLATFORM'),
   list_field_dev_notes: () => gateEnvValue('GATE_IB_PLATFORM'),
   // Per person (the dashboard-ai-charts feature), so the route says it for each question (chart-tools.js request()).
   make_chart: scope => scope.charts === true,

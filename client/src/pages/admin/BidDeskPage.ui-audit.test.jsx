@@ -93,7 +93,7 @@ it("keeps a newer note draft when the earlier save's reload lands, and saves it 
   input.focus();
   fireEvent.change(input, { target: { value: "First draft plus a later thought" } });
   await act(async () => { releases[0](); });
-  await waitFor(() => expect(screen.getByRole("button", { name: "Add line" }).closest("form")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Add" }).closest("form")).toBeInTheDocument());
   await waitFor(() => expect(adminFetch.mock.calls.filter(([p]) => p === "/admin/bid-desk/b1").length).toBeGreaterThan(1));
   expect(input).toHaveValue("First draft plus a later thought");
 
@@ -117,7 +117,7 @@ it("shows the unconfirmed message and reloads when a checklist reply is lost, so
   });
   renderPage();
   fireEvent.change(await screen.findByLabelText("New line"), { target: { value: "Bring the lift permit" } });
-  fireEvent.click(screen.getByRole("button", { name: "Add line" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
   expect(await screen.findByText("Could not confirm the save. The list below shows what the server has now.")).toBeInTheDocument();
   expect(screen.queryByText(/Not saved/)).toBeNull();
   expect(await screen.findAllByText("Bring the lift permit")).toHaveLength(1);
@@ -133,7 +133,7 @@ it("keeps 'Not saved: ...' for a refusal the server sent", async () => {
   });
   renderPage();
   fireEvent.change(await screen.findByLabelText("New line"), { target: { value: "Anything" } });
-  fireEvent.click(screen.getByRole("button", { name: "Add line" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
   expect(await screen.findByText("Not saved: Invalid checklist update")).toBeInTheDocument();
   expect(screen.queryByText(/Could not confirm/)).toBeNull();
 });
@@ -161,7 +161,7 @@ it("sends only the details the operator changed, and nothing when nothing change
     throw new Error(`Unexpected ${path}`);
   });
   renderPage();
-  const save = await screen.findByRole("button", { name: "Save bid details" });
+  const save = await screen.findByRole("button", { name: "Save details" });
   fireEvent.click(save);
   expect(await screen.findByText("Nothing changed")).toBeInTheDocument();
   expect(patches).toHaveLength(0);
@@ -185,7 +185,7 @@ it("sends a changed type, judging and mandatory flag together", async () => {
   fireEvent.change(await screen.findByLabelText("Solicitation type"), { target: { value: "rfp" } });
   fireEvent.change(screen.getByLabelText("How it is judged"), { target: { value: "scored" } });
   fireEvent.click(screen.getByLabelText("Mandatory"));
-  fireEvent.click(screen.getByRole("button", { name: "Save bid details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save details" }));
   await waitFor(() => expect(patches).toHaveLength(1));
   expect(patches[0]).toEqual({ solicitationType: "rfp", scored: true, jobWalkMandatory: false, expected_updated_at: "2026-10-29T12:00:00Z" });
 });
@@ -365,7 +365,7 @@ it("keeps an unsaved Decision note when a due-date save loses its reply, and re-
   const note = await screen.findByLabelText("Note");
   fireEvent.change(note, { target: { value: "Ask the prime about the chemical scope" } });
   fireEvent.change(screen.getByLabelText("Due date (Eastern time)"), { target: { value: "2026-11-04T14:00" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save as confirmed" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save date" }));
   expect(await screen.findByText("Could not confirm the save. The list below shows what the server has now.")).toBeInTheDocument();
   await waitFor(() => expect(reads).toBe(2));
   expect(screen.getByLabelText("Note")).toHaveValue("Ask the prime about the chemical scope");
@@ -422,7 +422,7 @@ it("keeps the bid and every unsaved field on screen when the read after a lost r
   fireEvent.change(note, { target: { value: "Ask the prime about the chemical scope" } });
   fireEvent.change(screen.getByLabelText("How it is judged"), { target: { value: "scored" } });
   fireEvent.change(screen.getByLabelText("Due date (Eastern time)"), { target: { value: "2026-11-04T14:00" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save as confirmed" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save date" }));
   await waitFor(() => expect(reads).toBe(2));
   await act(async () => {});
   expect(screen.getByRole("heading", { name: "Fictional audit bid" })).toBeInTheDocument();

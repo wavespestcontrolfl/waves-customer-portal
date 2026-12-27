@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -146,7 +147,7 @@ function SaleDialog({ item, older, today, onClose, onSaved }) {
       {older && <p role="alert" className="m-0 text-alert-fg">Check {older.customerName} first, sold {dayLabel(older.soldOn)}. If you save this one first, the older sale can never be checked.</p>}
       {result ? <Review item={item} form={form} result={result} /> : <>
         {checking ? <CheckFields item={item} form={form} set={set} /> : <StepFields item={item} form={form} set={set} today={today} />}
-        <Field label="Proof" help="The call, message or invoice number that shows it."><Input maxLength={96} autoComplete="off" value={form.proof} onChange={e => set({ proof: e.target.value })} /></Field>
+        <Field label="Proof (call, message or invoice number)"><Input maxLength={96} autoComplete="off" value={form.proof} onChange={e => set({ proof: e.target.value })} /></Field>
       </>}
       {error && <p role="alert" className="m-0 text-alert-fg">{error}</p>}
     </DialogBody>

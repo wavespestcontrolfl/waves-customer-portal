@@ -111,7 +111,10 @@ old list).
 
 - `get_customer_history` (`customer-history-tools.js`, `record`): one customer's calls, texts, emails, visits, bills and
   estimates in date order up to today; with `contact_details`, every email address and phone number their calls and
-  emails give, with a short quote of each. No full transcript.
+  emails give, with a short quote of each. No full transcript. The first page also carries `standing`
+  (`customer-story.js`): homes, each with its visits from 60 days back to 60 ahead and their staff notes with access codes
+  masked, bill status and reminder dates (never a balance), the owner's decisions (`customer_decisions`), open promises, last
+  contact, and records that disagree. `home_notes` is never read. A source that cannot be read is named in `gaps`.
 - `get_customer_invoices` and `get_invoice_detail` (`billing-reader-tools.js`,
   W9) are `record` reads and admin-only (technicians get no billing reads; the
   action registry refuses them for any technician and the route lists them only

@@ -187,14 +187,13 @@ describe("AdminDispatchPage", () => {
     expect(followUps.refresh).toHaveBeenCalledTimes(1);
   });
 
-  it("gives a technician no Follow-ups, reads none of it, and a saved link to it opens their route", async () => {
+  it("gives a technician Follow-ups for their own visits, also from a saved link, and none of the office's lists", async () => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     for (const query of ["tab=schedule&view=follow-ups", "tab=follow-ups"]) {
       renderSchedule(`/admin/dispatch?${query}`);
-      expect(await screen.findByText("Dispatch workspace: calendar")).toBeVisible();
-      expect(screen.queryByText("Office follow-ups")).toBeNull();
-      expect(screen.queryByRole("button", { name: /Follow-ups/ })).toBeNull();
-      expect(followUps.asked.enabled).toBe(false);
+      expect(await screen.findByText("Office follow-ups")).toBeVisible();
+      expect(screen.getByRole("button", { name: "Follow-ups" })).toHaveAttribute("aria-current", "page");
+      expect(followUps.asked).toMatchObject({ enabled: false, own: true });
       cleanup();
     }
   });
@@ -283,14 +282,14 @@ describe("AdminDispatchPage", () => {
     expect(screen.queryByRole("button", { name: "Resources" })).not.toBeInTheDocument();
   });
 
-  it("gives a technician Schedule, SOPs and Reports only and falls retired deep links back to Schedule", async () => {
+  it("gives a technician Schedule, SOPs, Gates and Reports only and falls retired deep links back to Schedule", async () => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     renderSchedule("/admin/dispatch?tab=revenue");
 
-    for (const label of ["Board", "Gates", "Matching", "Booking", "Insights", "Scores", "Capacity", "Scorecard"]) {
+    for (const label of ["Board", "Matching", "Booking", "Insights", "Scores", "Capacity", "Scorecard"]) {
       expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
     }
-    for (const label of ["Schedule", "SOPs", "Reports"]) {
+    for (const label of ["Schedule", "SOPs", "Gates", "Reports"]) {
       expect(screen.getByRole("button", { name: label })).toBeInTheDocument();
     }
     expect(await screen.findByText(/Dispatch workspace:/)).toBeInTheDocument();
@@ -351,11 +350,10 @@ describe("AdminDispatchPage", () => {
     expect(screen.queryByText("Field notices")).toBeNull();
   });
 
-  it("keeps a technician out of the Gate codes tab", async () => {
+  it("opens Gates for a technician (owner 2026-12-27)", async () => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     renderSchedule("/admin/dispatch?tab=gate-codes");
-    expect(await screen.findByText(/Dispatch workspace:/)).toBeInTheDocument();
-    expect(screen.queryByText("Gate code directory")).not.toBeInTheDocument();
+    expect(await screen.findByText("Gate code directory")).toBeInTheDocument();
   });
 
   it("opens the past service reports for a technician", async () => {
@@ -375,10 +373,7 @@ describe("AdminDispatchPage", () => {
   });
 });
 
-it.each([
-  ["admin", "Gate code directory"],
-  ["technician", "Past service reports workspace"], // Gates is the office's, so the swipe goes past it.
-])("swipes from SOPs to the next section this login has (%s)", async (role, next) => {
+it.each(["admin", "technician"])("swipes from SOPs to Gates (%s)", async (role) => {
   vi.stubGlobal("innerWidth", 390);
   localStorage.setItem("waves_admin_user", JSON.stringify({ role }));
   renderSchedule("/admin/dispatch?tab=protocols");
@@ -386,7 +381,7 @@ it.each([
   fireEvent.touchStart(page, { touches: [{ clientX: 300, clientY: 300 }] });
   fireEvent.touchMove(page, { touches: [{ clientX: 100, clientY: 300 }], cancelable: true });
   fireEvent.touchEnd(page, { touches: [] });
-  expect(await screen.findByText(next)).toBeInTheDocument();
+  expect(await screen.findByText("Gate code directory")).toBeInTheDocument();
   vi.unstubAllGlobals();
 });
 

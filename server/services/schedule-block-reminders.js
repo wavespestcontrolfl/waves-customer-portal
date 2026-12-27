@@ -268,6 +268,18 @@ async function claimDueBlocks(conn = db) {
   return result.rows || [];
 }
 
+// A technician's own reminder while technician alerts are off (tech-alerts.js): the office is told instead.
+async function tellOfficeOfBlock(tech, block) {
+  const told = await require('./tech-alerts').tellOffice({
+    technicianId: tech.id, key: `schedule-block-reminder:${block.id}`, detail: block.notes,
+    say: (_who, name) => `${name}, ${block.title} at ${formatTime12(block.start_time)}`,
+    why: (name) => `${name}'s route is blocked ${formatTime12(block.start_time)} to ${formatTime12(block.end_time)}`,
+  });
+  // Thrown, the block's claim is released and the next run tries again.
+  if (!told) throw new Error('the admin notification was not saved');
+  return { delivered: true, role: tech.role };
+}
+
 async function deliverBlockReminder(block, deps = {}) {
   const conn = deps.db || db;
   const PushService = deps.PushService || require('./push-notifications');
@@ -277,6 +289,7 @@ async function deliverBlockReminder(block, deps = {}) {
     .where({ id: block.technician_id, active: true })
     .first('id', 'name', 'role');
   if (!tech) return { skipped: 'inactive_staff' };
+  if (tech.role === 'technician' && !require('./tech-alerts').techAlertsOn()) return tellOfficeOfBlock(tech, block);
 
   const startLabel = formatTime12(block.start_time);
   const endLabel = formatTime12(block.end_time);
@@ -304,7 +317,7 @@ async function deliverBlockReminder(block, deps = {}) {
       dedupeKey: tag,
       metadata: { blockId: block.id },
     });
-    ref = alertRef('bell', bell?.id || []);
+    ref = alertRef('bell', [bell?.id].filter(Boolean));
   } else {
     const cardId = require('node:crypto').randomUUID();
     ref = alertRef('card', cardId);
@@ -330,6 +343,7 @@ async function deliverBlockReminder(block, deps = {}) {
       url: link,
       tag,
       techAlert: 'tech_block',
+      adminAlert: tech.role === 'admin',
       alertRef: ref,
     });
   } catch (pushErr) {

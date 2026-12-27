@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useState, useEffect, useCallback, useId } from "react";
+import { useState, useEffect, useCallback, useId, useRef } from "react";
 import { Badge, Button, Card, CardTitle, UiSurface } from "../../../components/ui";
 import ChartsTab from "../../../components/dashboard/ChartsTab";
 import SliderCard from "../../../components/dashboard/SliderCard";
@@ -121,12 +121,15 @@ function ThisWeek({ data, techs, restricted }) {
 export function DashboardTab({ showToast }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const loaded = useRef(false);
 
   const load = useCallback(async () => {
     try {
       setData(await adminFetch("/admin/timetracking"));
+      loaded.current = true;
     } catch {
-      showToast("Failed to load dashboard");
+      // With nothing on screen yet, the page itself says so.
+      if (loaded.current) showToast("Failed to load dashboard");
     }
     setLoading(false);
   }, [showToast]);

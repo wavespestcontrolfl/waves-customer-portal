@@ -26,6 +26,7 @@ const { searchApprovedSpecies } = require('../species-staff-search');
 const { productRateCard, closeProductNames } = require('./product-rate-card');
 const { PRODUCT_LABEL_COLUMNS, productLabelText } = require('../knowledge-index/connectors');
 const { isEnabled } = require('../../config/feature-gates');
+const { hoursAhead, forecastDay, SPRAY_WIND_MPH, SPRAY_RAIN_PCT } = require('./field-forecast');
 
 const TECH_TOOLS = [
   {
@@ -41,8 +42,9 @@ Use for: "what's my route today?", "how many stops do I have left?", "what's nex
   },
   {
     name: 'get_stop_details',
-    description: `Get full details for a specific stop: customer info, property details, service history at this property, special notes, products used last time, gate codes, pet warnings.
-Use for: "tell me about my next stop", "any notes for the Henderson property?", "what did we do there last time?"`,
+    description: `Get full details for a specific stop: customer info, property details, service history at this property, special notes, products used last time, gate codes, pet warnings. upcoming_visits has the next visits after today with their own address and visit notes; gate codes and pet notes come up on the day of the visit.
+If it returns choices, ask which customer, naming each address.
+Use for: "tell me about my next stop", "what are the notes for tomorrow's Smith visit?", "any notes for the Henderson property?", "what did we do there last time?"`,
     input_schema: {
       type: 'object',
       properties: {
@@ -54,7 +56,7 @@ Use for: "tell me about my next stop", "any notes for the Henderson property?", 
   },
   {
     name: 'get_service_history',
-    description: `Get service history for a customer. Shows past services with dates, types, technician notes, products used.
+    description: `Get service history for a customer. Shows past services with dates, types, technician notes, products used. [redacted] in a note is an access code: the current one comes up on the stop on the day of the visit.
 Use for: "what products did we use on the Henderson property last time?", "service history for this customer", "when was their last pest treatment?"`,
     input_schema: {
       type: 'object',
@@ -89,7 +91,7 @@ Use for: "what's the protocol for quarterly pest?", "lawn care protocol for St. 
     input_schema: {
       type: 'object',
       properties: {
-        service_type: { type: 'string', description: 'pest, lawn, mosquito, termite, tree_shrub, rodent, palm_injection, cockroach, or bed_bug' },
+        service_type: { type: 'string', description: 'pest, lawn, mosquito, mosquito_misting (automatic misting system), termite, tree_shrub, rodent, palm_injection, cockroach, bed_bug, flea, bee_wasp, area_addon (one-time add-on treatment), field_nonchemical (work with no product), or assessment' },
         lawn_track: { type: 'string', description: 'For lawn: st_augustine, bermuda, zoysia, or bahia while the v13 lawn program is off (legacy A/B, C1, C2, D are accepted). Under v13 bahia has no program; the result says so.' },
       },
       required: ['service_type'],
@@ -156,11 +158,12 @@ Use for: "what's on my truck?", "is my truck check due?", "am I missing anything
   },
   {
     name: 'get_weather_conditions',
-    description: `Get current weather at the tech's current stop, else their next stop today, else the Lakewood Ranch service-area point (location_source says which). Shows temp, wind, wind direction, rain probability — relevant for spray decisions.
-Use for: "should I spray today?", "what's the wind like?", "rain probability?"`,
+    description: `Get the weather at the tech's current stop, else their next stop that day, else the Lakewood Ranch service-area point (location_source says which). Shows temp, wind, wind direction, rain probability — relevant for spray decisions.
+when: now is the weather right now; today is each work hour left today; tomorrow is each work hour tomorrow at the first stop.
+Use for: "what's the wind like?" (now), "will it rain at 3?" and "should I spray today?" (today), "how's tomorrow?" (tomorrow). A product label's own wind or rain limit comes first.`,
     input_schema: {
       type: 'object',
-      properties: {},
+      properties: { when: { type: 'string', enum: ['now', 'today', 'tomorrow'], description: 'Default now' } },
     },
   },
   {
@@ -198,7 +201,7 @@ Use for: "what's my morning tank mix plan?", "I have 35 gallons left in Tank 1, 
         target_gal: { type: 'number', description: 'Target total gallons for top_off' },
         rate_per_1000: { type: 'number', description: 'Label product rate per 1,000 sq ft for top_off' },
         rate_unit: { type: 'string', description: 'Rate unit (default fl oz) for top_off' },
-        carrier_gal_per_1000: { type: 'number', description: 'Carrier gallons per 1,000 sq ft (default 2.0 lawn / 4.0 T&S)' },
+        carrier_gal_per_1000: { type: 'number', description: 'Carrier gallons per 1,000 sq ft (default 2.0 lawn / 1.0 pest FlowZone). Tree and shrub or palm: always pass one, whatever the sprayer: the product\'s own label volume or the sprayer\'s tested one if known, else 4.0' },
         tank_capacity_gal: { type: 'number', description: 'Tank capacity in gallons (never 65 — fresh water only)' },
         old_concentration_factor: { type: 'number', description: 'Existing tank concentration multiplier (0 = clean water, 1.0 = full target strength)' },
         total_sqft: { type: 'number', description: 'Total lawn sq ft for spreader' },
@@ -262,19 +265,42 @@ async function resolveAuthorizedCustomer(input, techId) {
   if (input.customer_id) {
     return (await scoped(db('customers').where('id', input.customer_id)).first()) || null;
   }
-  if (input.customer_name) {
-    const s = `%${input.customer_name}%`;
-    return (await scoped(db('customers').where(function () {
-      this.whereILike('first_name', s).orWhereILike('last_name', s)
-        .orWhereRaw("TRIM(first_name || ' ' || COALESCE(last_name, '')) ILIKE ?", [s]);
-    })).first()) || null;
-  }
+  if (input.customer_name) return customerByName(String(input.customer_name).trim(), scoped);
   if (input.service_id) {
     const svc = await db('scheduled_services').where('id', input.service_id).first();
     if (!svc) return null;
     return (await scoped(db('customers').where('id', svc.customer_id)).first()) || null;
   }
   return null;
+}
+
+// The answer when a name fits several customers. Thrown, so no caller of resolveAuthorizedCustomer can go on with a guess.
+class WhichCustomer extends Error {
+  constructor(rows) {
+    super('More than one customer matches.');
+    this.answer = {
+      choices: rows.map((row) => ({ customer_id: row.id, name: `${row.first_name} ${row.last_name || ''}`.trim(), address: formatAddress(effectiveServiceAddress({}, row)) })),
+      message: 'More than one customer matches. Ask which one, naming each address, then call again with that customer_id.',
+    };
+  }
+}
+
+const NAME_CHOICES = 8;
+const FULL_NAME_SQL = "TRIM(first_name || ' ' || COALESCE(last_name, ''))";
+
+// The full name as said beats a first or last name, which beats part of one ("Ann" is not Hannah while there is an Ann).
+async function customerByName(name, scoped) {
+  const part = `%${name}%`;
+  const rows = await scoped(db('customers').whereNull('deleted_at').where(function () {
+    this.whereILike('first_name', part).orWhereILike('last_name', part).orWhereRaw(`${FULL_NAME_SQL} ILIKE ?`, [part]);
+  })).orderByRaw(`(LOWER(${FULL_NAME_SQL}) = LOWER(?)) DESC, (LOWER(?) IN (LOWER(TRIM(first_name)), LOWER(TRIM(last_name)))) DESC NULLS LAST, last_name, first_name`, [name, name])
+    .limit(NAME_CHOICES);
+  const same = (value) => String(value || '').trim().toLowerCase() === name.toLowerCase();
+  const full = rows.filter((row) => same(`${row.first_name} ${row.last_name || ''}`));
+  const oneName = rows.filter((row) => same(row.first_name) || same(row.last_name));
+  const found = [full, oneName, rows].find((matches) => matches.length) || [];
+  if (found.length > 1) throw new WhichCustomer(found);
+  return found[0] || null;
 }
 
 const TECH_TOOL_HANDLERS = {
@@ -287,7 +313,8 @@ const TECH_TOOL_HANDLERS = {
   check_customer_status: (input, { techId, technician }) => checkCustomerStatus(input, techId, { technician }),
   search_knowledge_base: (input, { forTech, technician }) => searchKnowledgeBase(input.query, { forTech, technician }),
   search_staff_documents: (input, { technician }) => require('./staff-document-search').searchStaffDocuments(input, { technician }),
-  get_weather_conditions: (_input, { techId }) => getWeatherConditions(techId),
+  get_weather_conditions: async ({ when }, { techId }) => (when === 'today' || when === 'tomorrow'
+    ? hoursAhead(when, await weatherStopPoint(techId, forecastDay(when)), SERVICE_AREA_DEFAULT_LOCATION) : getWeatherConditions(techId)),
   get_my_truck_kit: (_input, { techContext }) => getMyTruckKit(techContext),
   get_lawn_stop_context: (input, { techId, technician, forTech }) => require('./lawn-field-tools').getLawnStopContext(input, {
     techId, technician, forTech, resolveAuthorizedCustomer, isMlUnit,
@@ -311,6 +338,7 @@ async function executeTechTool(toolName, input, techContext) {
     const handler = Object.hasOwn(TECH_TOOL_HANDLERS, toolName) ? TECH_TOOL_HANDLERS[toolName] : null;
     return handler ? await handler(input, { techContext, techId, technician, forTech }) : { error: `Unknown tech tool: ${toolName}` };
   } catch (err) {
+    if (err instanceof WhichCustomer) return err.answer;
     logger.error(`[intelligence-bar:tech] Tool ${toolName} failed:`, err);
     return { error: err.message };
   }
@@ -318,6 +346,16 @@ async function executeTechTool(toolName, input, techContext) {
 
 
 // ─── IMPLEMENTATIONS ────────────────────────────────────────────
+
+// A technician reads a visit's notes with its access codes only inside the shared window (yesterday through tomorrow).
+function visitNotes(visit, day, { technician, techId }) {
+  const { technicianMayReadVisitAccessCodes, redactFreeTextAccessCodes } = require('../technician-visit-scope');
+  if (!technician || !techId || technicianMayReadVisitAccessCodes(
+    { techRole: 'technician', technicianId: techId },
+    { technician_id: techId, status: visit.status, scheduled_date: day },
+  )) return visit.notes;
+  return redactFreeTextAccessCodes(visit.notes);
+}
 
 async function getMyRoute(techId, techName, date, { technician = false } = {}) {
   const d = date || etDateString();
@@ -351,15 +389,7 @@ async function getMyRoute(techId, techName, date, { technician = false } = {}) {
   }
 
   const stops = await query;
-  const { technicianMayReadVisitAccessCodes, redactFreeTextAccessCodes } = require('../technician-visit-scope');
-  const routeStopNotes = (s) => {
-    if (!technician || !techId) return s.notes;
-    const eligible = technicianMayReadVisitAccessCodes(
-      { techRole: 'technician', technicianId: techId },
-      { technician_id: techId, status: s.status, scheduled_date: d },
-    );
-    return eligible ? s.notes : redactFreeTextAccessCodes(s.notes);
-  };
+  const routeStopNotes = (s) => visitNotes(s, d, { technician, techId });
   const completed = stops.filter(s => s.status === 'completed').length;
   const remainingStops = stops.filter(s => !TERMINAL_APPOINTMENT_STATUSES.includes(s.status));
   const nextStop = remainingStops[0];
@@ -451,6 +481,19 @@ async function resolveStopPropertyAccess({ customer, todayService, techId, today
   return { lostOwnership: false, property: shapeRawPrefsForStop(recheck.sameHome ? prefs : stripAccessCodePrefs(prefs)) };
 }
 
+// The next visits after today, the caller's own when it is a technician's request; one named by id comes alone.
+async function upcomingVisits(customer, { serviceId, todayService }, { techId, technician }) {
+  const named = serviceId && !todayService ? { id: serviceId } : {};
+  const query = db('scheduled_services').where({ customer_id: customer.id, ...(techId ? { technician_id: techId } : {}), ...named })
+    .where('scheduled_date', '>', etDateString())
+    .whereNotIn('status', [...new Set([...TERMINAL_APPOINTMENT_STATUSES, ...TECH_ACCESS_DEAD_STATUSES])]);
+  const rows = await query.orderBy([{ column: 'scheduled_date' }, { column: 'window_start' }]).limit(3).select('*');
+  return rows.map((visit) => ({
+    id: visit.id, date: dateOnlyString(visit.scheduled_date), service_type: visit.service_type, time_window: visit.window_start || null,
+    address: formatAddress(effectiveServiceAddress(visit, customer)), notes: visitNotes(visit, visit.scheduled_date, { technician, techId }),
+  }));
+}
+
 async function getStopDetails(input, techId = null, technician = false, forTech = false) {
   // Resolves only a customer this technician is authorized to read; an
   // unauthorized or missing match both return the generic not-found below so a
@@ -463,7 +506,7 @@ async function getStopDetails(input, techId = null, technician = false, forTech 
     .where({ customer_id: customer.id, status: 'completed' })
     .orderBy('service_date', 'desc').limit(3)
     .select(SERVICE_RECORD_COLUMNS);
-  const historyFacts = await loadServiceRecordFacts(history, { hideUnit: forTech ? isMlUnit : null });
+  const historyFacts = await loadServiceRecordFacts(history, { hideUnit: forTech ? isMlUnit : null, technician, customerId: customer.id });
 
   // Today's scheduled service — tech callers see only THEIR visit for this
   // customer (the same-day row can belong to another technician); admin/
@@ -515,12 +558,11 @@ async function getStopDetails(input, techId = null, technician = false, forTech 
       notes: (techId && !todayServiceLive) ? redactFreeTextAccessCodes(todayService.notes) : todayService.notes,
       time_window: todayService.window_start,
     } : null,
+    upcoming_visits: await upcomingVisits(customer, { serviceId: input.service_id, todayService }, { techId, technician }),
     recent_history: history.map(h => ({
       date: h.service_date,
       type: h.service_type,
-      // A technician login gets no past-visit notes: they can hold gate or
-      // lockbox codes from another visit, outside the visit-facts guard.
-      ...(technician ? {} : { notes: historyFacts.notesFor(h) }),
+      notes: historyFacts.notesFor(h),
       products: historyFacts.productsFor(h),
       tech: historyFacts.technicianFor(h),
     })),
@@ -542,7 +584,7 @@ async function getServiceHistory(input, techId = null, technician = false, forTe
 
   const records = await query.select(SERVICE_RECORD_COLUMNS);
   const totals = await matchingTotals(query, { returned: records.length, limit });
-  const facts = await loadServiceRecordFacts(records, { hideUnit: forTech ? isMlUnit : null });
+  const facts = await loadServiceRecordFacts(records, { hideUnit: forTech ? isMlUnit : null, technician, customerId: customer.id });
 
   return {
     customer: `${customer.first_name} ${customer.last_name}`,
@@ -550,7 +592,7 @@ async function getServiceHistory(input, techId = null, technician = false, forTe
       date: r.service_date,
       type: r.service_type,
       tech: facts.technicianFor(r),
-      ...(technician ? {} : { notes: facts.notesFor(r) }),
+      notes: facts.notesFor(r),
       products: facts.productsFor(r),
       duration: r.labor_hours ? `${(parseFloat(r.labor_hours) * 60).toFixed(0)} min` : null,
     })),
@@ -625,7 +667,7 @@ async function getMixSheet(input, scope) {
   const { stop, choices } = await mixSheetStop(input, scope);
   if (choices) return { choices: choices.map(mixSheetVisit), message: 'More than one visit that day. Ask which one.' };
   if (!stop) return { error: 'No open stop on your route matches that.' };
-  const sheet = await require('../stop-mix-sheet').stopMixSheet(stop.id);
+  const sheet = await require('../stop-mix-sheet').stopMixSheet(stop.id, { productWarnings: require('../tech-alerts').techAlertsOn() });
   return sheet ? { stop: mixSheetVisit(stop), ...sheet } : { error: 'The mix sheet could not be read. Open the stop\'s Job tab.' };
 }
 
@@ -1162,14 +1204,14 @@ const WEATHER_STOP_LOOKUP_MS = 1500;
 // visit's own lat/lng when both are stored, else the customer's pair unless
 // the stamped address diverges), skipping missing and 0,0 points. Null on no
 // usable stop, no tech, a DB error or a slow query (fail open).
-async function weatherStopPoint(techId) {
+async function weatherStopPoint(techId, day = etDateString()) {
   if (!techId) return null;
   let timer;
   try {
     const pin = (v, c) => `CASE WHEN ss.lat IS NOT NULL AND ss.lng IS NOT NULL THEN ss.${v} WHEN NOT ${stampedDivergesSql('ss', 'c')} THEN c.${c} END`;
     const query = db('scheduled_services as ss')
       .join('customers as c', 'ss.customer_id', 'c.id')
-      .where({ 'ss.scheduled_date': etDateString(), 'ss.technician_id': techId })
+      .where({ 'ss.scheduled_date': day, 'ss.technician_id': techId })
       .whereNotIn('ss.status', TERMINAL_APPOINTMENT_STATUSES)
       .orderByRaw("(ss.status = 'on_site') DESC, COALESCE(ss.route_order, 999), ss.window_start")
       .limit(20)
@@ -1218,8 +1260,8 @@ async function getWeatherConditions(techId) {
     const c = forecast.current;
     if (!c) return { error: 'Weather API unavailable' };
 
-    const windOk = (c.wind_mph || 0) < 15;
-    const rainOk = (c.precipitation_probability_pct || 0) < 40;
+    const windOk = (c.wind_mph || 0) < SPRAY_WIND_MPH;
+    const rainOk = (c.precipitation_probability_pct || 0) < SPRAY_RAIN_PCT;
 
     return {
       location_source: stop ? stop.source : 'service_area_default',

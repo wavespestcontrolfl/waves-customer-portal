@@ -35,6 +35,14 @@ it('asks for a library picture, and gives its credit, its license and the relati
   expect(screen.getAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])).toEqual([['CC BY 4.0', LIBRARY.licenseUrl], ['Source', LIBRARY.source]]);
 });
 
+it('says when a picture was made by AI, with no credit or links', async () => {
+  render(<PestPhotoStrip photos={[{ id: 'ai-1', caption: 'Tan stems on a high spot', aiMade: true }]} name="Mower Scalping" />);
+  expect(await screen.findByRole('button', { name: /^Enlarge photo/ })).toBeEnabled();
+  expect(screen.getByText('AI picture, not a real case.')).toBeVisible();
+  expect(screen.queryByText(/Photo:/)).toBeNull();
+  expect(screen.queryAllByRole('link')).toEqual([]);
+});
+
 it('tries a picture again when it is tapped after a failed load', async () => {
   fetch.mockRejectedValueOnce(new Error('offline'));
   render(<PestPhotoStrip photos={[LIBRARY]} name="Ghost Ant" />);

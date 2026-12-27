@@ -8,7 +8,9 @@ import { adminFetch } from "../../lib/adminFetch";
 import { ProductPhotoById } from "../ProductPhoto";
 import { RateSlider } from "../admin/MixParts";
 import { VisitRatesContext } from "../admin/useVisitRate";
-import { yearWords } from "../admin/YearUse";
+import { useShownYear, yearWords } from "../admin/YearUse";
+import { mixingOnly } from "../../lib/quiet-notes";
+import { ProductWarning, useQuiet, useStepNote } from "../ProductWarnings";
 import { keepVisitRates, visitRate } from "../../lib/visit-rates";
 import { ActionFeedback, Button, SearchInput, Select, cn } from "../ui";
 import MixGuides, { NumberField, pickGuides } from "./MixGuides";
@@ -20,20 +22,24 @@ import { productSearch } from "./fieldProductSearch";
 import useProducts from "./useProducts";
 
 const SPRAYERS = [["1", "1 gallon B&G"], ["3.7", "3.7 gallon mist blower"], ["4", "4 gallon backpack"], ["100", "100 gallon rig"], ["110", "110 gallon rig"], ["other", "Other amount"]];
+// Shrubs take the B&G or the backpack, never a truck tank (owner 2026-12-26).
+const sprayersFor = (lines, use) => ([lines[0], use.serviceLines?.[0]].includes("tree_shrub") ? SPRAYERS.filter(([gallons]) => ["1", "4", "other"].includes(gallons)) : SPRAYERS);
+// A sprayer picked for another product that this one does not go in: back to the backpack.
+const sizesFor = (offered, sizes) => (offered.some(([gallons]) => gallons === String(sizes.sprayer)) ? sizes : { ...sizes, sprayer: "4", gallons: "4" });
 const SIZE_NAMES = { sqft: "Lawn (sq ft)", bedSqft: "Beds (sq ft)", dbhIn: "Trunk (inches)", shrubHeightFt: "Height (ft)" };
 const PER = { per_1000: "per 1,000 sq ft", per_100_bed: "per 100 sq ft", per_gallon: "per gallon", per_dbh_in: "per inch", per_shrub_ft: "per foot" };
 
 const cautions = ({ burnOrSiteWarning, compatibilityNotes }) => [burnOrSiteWarning, compatibilityNotes];
 
-function Size({ size, sizes, onSizes }) {
+function Size({ size, sizes, offered, onSizes }) {
   const field = (label, name, help) => <NumberField label={label} help={help} value={sizes[name]} onChange={(value) => onSizes({ [name]: value })} />;
   if (size !== "gallons") return size && field(SIZE_NAMES[size], size);
-  const pick = ({ target: { value } }) => onSizes(value === "other" ? { sprayer: value } : { sprayer: value, gallons: value });
+  const pick = ({ target: { value } }) => onSizes(value === "other" ? { sprayer: value, gallons: sizes.gallons } : { sprayer: value, gallons: value });
   // A size kept from before that is no longer a sprayer's own shows as another amount.
-  const sprayer = SPRAYERS.some(([gallons]) => gallons === String(sizes.sprayer)) ? String(sizes.sprayer) : "other";
+  const sprayer = offered.some(([gallons]) => gallons === String(sizes.sprayer)) ? String(sizes.sprayer) : "other";
   return <>
     <Select aria-label="Sprayer" value={sprayer} onChange={pick}>
-      {SPRAYERS.map(([gallons, name]) => <option key={gallons} value={gallons}>{name}</option>)}
+      {offered.map(([gallons, name]) => <option key={gallons} value={gallons}>{name}</option>)}
     </Select>
     {sprayer === "other" && field("Gallons", "gallons", "To top off a tank, only the water you add")}
   </>;
@@ -91,7 +97,7 @@ const nearestStep = (steps, rate) => steps.reduce((best, step, i) => (Math.abs(s
 
 // How much of its yearly limit this property has used, with the picked rate on top.
 function YearCheck({ visitId, productId, rate, unit }) {
-  const yearUse = useYearUse({ visitId, productId, rate, unit });
+  const yearUse = useShownYear(useYearUse({ visitId, productId, rate, unit }));
   const words = yearUse && yearWords(yearUse);
   return words ? <div role={yearUse.alert ? "alert" : undefined} className={cn("text-14", yearUse.alert && "text-alert-fg")}>{words}</div> : null;
 }
@@ -149,15 +155,16 @@ function AddCard({ product, use, size, mix, rate, onRate, onCarrier, water, whol
 
 function StepSlider({ use, rate, name, onPick }) {
   const step = nearestStep(use.steps, Number(rate));
+  const note = useStepNote()(use.steps[step].note);
   return (
     <div style={PLAIN}>
       <RateSlider steps={use.steps} step={step} onStep={(to) => onPick(use.steps[to])} name={name} />
-      {use.steps[step].note && <div role="alert" className="text-14 text-alert-fg">{use.steps[step].note}</div>}
+      {note && <div role="alert" className="text-14 text-alert-fg">{note}</div>}
     </div>
   );
 }
 
-function UseMix({ product, use, chosen, lines, forVisit, sizes: picked, onSizes }) {
+function UseMix({ product, use, chosen, lines, offered, forVisit, sizes: picked, onSizes }) {
   // Some go in one sprayer only: nothing to pick.
   const sizes = use.sprayer ? { ...picked, gallons: use.sprayer } : picked;
   const { rate, place, setRate, setCarrier } = useMixRate({ product, use, chosen, sizes });
@@ -168,7 +175,7 @@ function UseMix({ product, use, chosen, lines, forVisit, sizes: picked, onSizes 
   const slide = (to) => { setRate(to.rate); if (to.gal) setCarrier(String(to.gal)); };
   return <>
     {place.either && <WayPicker way={place.way} onPick={(way) => onSizes({ way })} />}
-    {!use.sprayer && <Size size={place.whole ? "sqft" : size} sizes={sizes} onSizes={onSizes} />}
+    {!use.sprayer && <Size size={place.whole ? "sqft" : size} sizes={sizes} offered={offered} onSizes={onSizes} />}
     {use.perAcre && <NumberField label="Area covered (sq ft)" value={covers} onChange={(typed) => onSizes({ covers: typed })} />}
     {use.steps && <StepSlider use={use} rate={rate} name={product.name} onPick={slide} />}
     <YearCheck visitId={forVisit} productId={product.id} {...(byArea(use) && { rate, unit: use.unit })} />
@@ -213,7 +220,13 @@ function forThisLawn(siteLabel, lawnGrass) {
   return !lawnGrass || !named.length || named.includes(lawnGrass.grassType);
 }
 
-const Warn = ({ children }) => <div role="alert" className="text-14 text-alert-fg">{children}</div>;
+const Warn = ({ children, instead }) => <ProductWarning instead={instead}><div role="alert" className="text-14 text-alert-fg">{children}</div></ProductWarning>;
+
+// With product warnings off, only what the product may be mixed with.
+function GrassLine({ text }) {
+  const said = useQuiet(mixingOnly)(text);
+  return said ? <div role="alert" className="text-14 text-alert-fg">{said}</div> : null;
+}
 
 function UsePicker({ uses, use, onPick }) {
   return (
@@ -233,6 +246,7 @@ function NoRate({ product, links, forVisit }) {
   </>;
 }
 
+const NO_AMOUNT = <div className="text-14">No amount for this lawn.</div>;
 const onlyWarned = (use) => use.warn && !(use.defaultRate > 0);
 
 function ProductMix({ product, lines, lawnGrass, forVisit, ...sizes }) {
@@ -244,17 +258,19 @@ function ProductMix({ product, lines, lawnGrass, forVisit, ...sizes }) {
   const safety = <SheetRows title="Safety" lines={[...cautions(product), links]} />;
   // Held on this lawn: why, and no amount (owner 2026-12-26).
   const held = onStAugustine(product, lawnGrass);
-  if (held?.hold) return <><Warn>{held.note}</Warn>{safety}</>;
+  if (held?.hold) return <><Warn instead={NO_AMOUNT}>{held.note}</Warn>{safety}</>;
   if (!uses.length) return <NoRate product={product} links={links} forVisit={forVisit} />;
   const mix = () => {
     if (!use) return <SheetRows title="Rate" lines={["No rate on file for this service. Check the label.", ...cautions(product), links]} />;
     if (onlyWarned(use)) return safety;
-    return <UseMix key={JSON.stringify(use)} product={product} use={use} chosen={Boolean(picked)} lines={lines} forVisit={forVisit} {...sizes} />;
+    const offered = sprayersFor(lines, use);
+    return <UseMix key={JSON.stringify(use)} product={product} use={use} chosen={Boolean(picked)} lines={lines} offered={offered} forVisit={forVisit} {...sizes} sizes={sizesFor(offered, sizes.sizes)} />;
   };
   return <>
     {(uses.length > 1 || !use || picked) && <UsePicker uses={uses} use={use} onPick={setPicked} />}
-    {grassLines(product, lines, lawnGrass).map((text) => <Warn key={text}>{text}</Warn>)}
-    {use?.warn && <Warn>{use.warn}</Warn>}
+    {grassLines(product, lines, lawnGrass).map((text) => <GrassLine key={text} text={text} />)}
+    {/* When and where this use may go down (stop at 90°F, spots only): how to use it, always shown. */}
+    {use?.warn && <div role="alert" className="text-14 text-alert-fg">{use.warn}</div>}
     {mix()}
   </>;
 }

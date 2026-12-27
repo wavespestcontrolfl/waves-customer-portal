@@ -1,8 +1,9 @@
 // admin-ui-standard: v1
 // client/src/pages/admin/HeldVisitsStrip.jsx
 //
-// "Unbooked": callers with nothing on the calendar, one slide each, on the admin Dispatch day view
-// (GATE_CALL_HELD_VISIT, owner 2026-10-12). It writes nothing itself: Book and
+// The Schedule card for what still needs someone: "Unbooked" callers with nothing on the calendar, one slide each, on
+// the admin Dispatch day view (GATE_CALL_HELD_VISIT, owner 2026-10-12), then, on a phone, the "Unassigned" visits
+// (UnassignedVisits.jsx, owner 2026-12-26). It writes nothing itself: Book and
 // Dismiss hand the row to the page. Kinds of row:
 //   confirmed - staff and the caller agreed this day and time on a recorded
 //               call, and nothing on the calendar carries it ("Promised").
@@ -26,6 +27,7 @@ import { Button, buttonStyles, cn } from '../../components/ui';
 import '../../components/schedule/phoneSchedule.css';
 import { callViaBridge } from '../../components/admin/CallBridgeLink';
 import HeldBestTime from './HeldBestTime';
+import { SlideHead, UnassignedVisit, shortTime, useUnassignedVisits } from './UnassignedVisits';
 import { etDateString, formatETDate, formatETDateOnly, formatETTime } from '../../lib/timezone';
 
 // Same deep link the notification triggers and the Follow-through cards use.
@@ -46,8 +48,8 @@ export const dismissQuestion = (row) => DISMISS_QUESTION[row.kind] || DISMISS_QU
 // The one fact beside the name: the agreed time ("Promised 11:00 AM"), else that no time is
 // set, with the part of the day asked for. Only a confirmed row is ever called a promise.
 function heldWhen(row) {
-  if (row.overdue) return `Overdue, ${row.kind === 'confirmed' ? 'promised' : 'asked for'} ${[dayLabel(row.date_et), row.time_label || row.daypart].filter(Boolean).join(', ')}`;
-  if (row.kind === 'confirmed') return `Promised ${row.time_label}`;
+  if (row.overdue) return `Overdue, ${row.kind === 'confirmed' ? 'promised' : 'asked for'} ${[dayLabel(row.date_et), shortTime(row.time_label) || row.daypart].filter(Boolean).join(', ')}`;
+  if (row.kind === 'confirmed') return `Promised ${shortTime(row.time_label)}`;
   if (row.kind === 'move_day_only') return row.from_date_et ? `Move from ${fromDayLabel(row)}, no time set` : 'Move, no time set';
   const open = row.kind === 'needs_time' ? 'Needs a time' : 'No time set';
   return row.daypart ? `${open}, asked for the ${row.daypart}` : open;
@@ -168,24 +170,28 @@ function RowActions({ row, opening, onBookRow, onDismiss }) {
 function Caller({ row, ...actions }) {
   return (
     <li className="phone-stock-slide phone-caller">
-      <a href={callHref(row.call_log_id)} title={fromCall(row)} className="phone-caller-name phone-gauge-title u-focus-ring">{row.caller_name}</a>
-      <span className="text-ink-primary">{[row.service, billingChoiceText(row)].filter(Boolean).join(', ')}</span>
+      <SlideHead tag="Unbooked">
+        <a href={callHref(row.call_log_id)} title={fromCall(row)} className="phone-caller-name phone-gauge-title u-focus-ring">{row.caller_name}</a>
+      </SlideHead>
+      <span className="text-ink-secondary">{[row.service, billingChoiceText(row)].filter(Boolean).join(', ')}</span>
       <HeldBestTime row={row}>
-        <span className={cn('block u-nums', row.overdue ? 'text-alert-fg' : 'text-ink-primary')}>{heldWhen(row)}</span>
+        <span className={cn('block u-nums', row.overdue ? 'text-alert-fg' : 'text-ink-secondary')}>{heldWhen(row)}</span>
       </HeldBestTime>
       <RowActions row={row} {...actions} />
     </li>
   );
 }
 
-export default function HeldVisitsStrip({ heldVisits, onBook, onDismiss }) {
+export default function HeldVisitsStrip({ heldVisits, onBook, onDismiss, page = {} }) {
+  const { unassigned, onAssign } = useUnassignedVisits(page);
   // The row whose Book is loading its customer. A newer press on another row takes over
   // (the page opens the form only for the newest press), so only the newest press clears it.
   const [opening, setOpening] = useState(null);
   const latestPress = useRef(null);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  if (!Array.isArray(heldVisits) || heldVisits.length === 0) return null;
+  const callers = Array.isArray(heldVisits) ? heldVisits : [];
+  if (callers.length + unassigned.length === 0) return null;
   const book = async (row) => {
     const press = {};
     latestPress.current = press;
@@ -197,10 +203,10 @@ export default function HeldVisitsStrip({ heldVisits, onBook, onDismiss }) {
     }
   };
   return (
-    <section aria-label="Unbooked" className="ui-card phone-callers mb-3 md:mb-4 bg-white border-hairline border-zinc-200 rounded-md">
-      <h2 className="m-0 text-14 font-medium text-ink-secondary">Unbooked</h2>
+    <section aria-label="Needs someone" className="ui-card phone-callers mb-3 md:mb-4 bg-white border-hairline border-zinc-200 rounded-md">
       <ul className="phone-stock">
-        {heldVisits.map((row) => <Caller key={row.call_log_id} row={row} opening={opening} onBookRow={book} onDismiss={onDismiss} />)}
+        {callers.map((row) => <Caller key={row.call_log_id} row={row} opening={opening} onBookRow={book} onDismiss={onDismiss} />)}
+        {unassigned.map((visit) => <UnassignedVisit key={visit.id} visit={visit} onAssign={onAssign} />)}
       </ul>
     </section>
   );

@@ -7,14 +7,14 @@ const guide = require('../config/tree-shrub-field-guide.json');
 const protocols = require('../config/protocols.json');
 const { treeShrubFieldGuide } = require('../services/tree-shrub-field-guide');
 
-// The card's own tanks (field-guide equipment ids): the table sizes each from the card's TANKS (rig 110 gal).
-const SPRAYERS = ['bg', 'flowzone', 'rig'];
+// The card's own tanks (field-guide equipment ids): the table sizes each from the card's TANKS (no 110 gal tank, owner 2026-12-26).
+const SPRAYERS = ['bg', 'flowzone'];
 const products = Object.entries(guide.products);
 const rowsOf = (key) => guide.products[key].mixRates;
 const perGallon = (key, where) => rowsOf(key).find((row) => row.perGallon && (!where || row.where === where)).perGallon;
 
 describe('tree & shrub mix rates', () => {
-  test('every product has rows; each is a per-gallon rate for all three sprayers, a dose, or no label rate', () => {
+  test('every product has rows; each is a per-gallon rate for both sprayers, a dose, or no label rate', () => {
     for (const [key, product] of products) {
       expect([key, Array.isArray(product.mixRates) && product.mixRates.length > 0]).toEqual([key, true]);
       for (const row of product.mixRates) {
@@ -135,4 +135,10 @@ describe('tree & shrub mix rates', () => {
     const aug = treeShrubFieldGuide(protocols.tree_shrub.visits.find((v) => v.month === 'Aug'));
     expect(aug.mixRates.find((row) => row.product === 'TriTek 1%').condition).toBe('If you find: Live scale crawlers, nymphs or mites, before 9 AM');
   });
+});
+
+test('a shrub product with only a catalog rate is mixed at 4 gal per 1,000 sq ft, any other at 2', () => {
+  const { resolveProductUseSites } = require('../services/product-use-rates');
+  const carrier = (line) => resolveProductUseSites({ name: 'Leaf U', label_verified_at: '2028-01-01', default_rate_per_1000: 2, rate_unit: 'fl oz', service_lines: [line] }).sites[0].carrierGalPer1000;
+  expect([carrier('tree_shrub'), carrier('pest')]).toEqual([4, 2]);
 });

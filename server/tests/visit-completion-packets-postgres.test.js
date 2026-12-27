@@ -305,6 +305,7 @@ postgres('visit completion packet records on PostgreSQL', () => {
   beforeAll(async () => {
     process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
     process.env.GATE_VISIT_CLOSEOUT = 'true';
+    process.env.GATE_TECH_ALERTS = 'true'; // the alerts here go to the fixture technician
     const url = new URL(connection);
     const privateQa = /^\/waves_qa_[a-f0-9]{32}$/.test(url.pathname);
     const ciTest = process.env.CI === 'true' && ['localhost', '127.0.0.1'].includes(url.hostname)

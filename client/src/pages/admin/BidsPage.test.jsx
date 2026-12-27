@@ -1,37 +1,37 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation, useSearchParams } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock("./BidDeskPage", () => ({
-  default: function DeskStub({ embedded }) {
+  default: function DeskStub() {
     const [params] = useSearchParams();
-    return <div data-testid="desk" data-embedded={String(Boolean(embedded))}>desk bid={params.get("bid") || ""}</div>;
+    return <div data-testid="desk">desk bid={params.get("bid") || ""}</div>;
   },
 }));
 vi.mock("./BidKitPage", () => ({
-  default: function KitStub({ embedded }) {
+  default: function KitStub({ view }) {
     const [params] = useSearchParams();
-    return <div data-testid="kit" data-embedded={String(Boolean(embedded))}>kit item={params.get("item") || ""}</div>;
+    return <div data-testid="kit" data-view={view}>kit item={params.get("item") || ""}</div>;
   },
 }));
 
 vi.mock("./BuilderProspectsPage", () => ({
-  default: function BuildersStub({ embedded }) {
-    return <div data-testid="builders" data-embedded={String(Boolean(embedded))}>builders</div>;
+  default: function BuildersStub({ view }) {
+    return <div data-testid="builders" data-view={view}>builders</div>;
   },
 }));
 vi.mock("./RestaurantProspectsPage", () => ({
-  default: function RestaurantsStub({ embedded }) {
-    return <div data-testid="restaurants" data-embedded={String(Boolean(embedded))}>restaurants</div>;
+  default: function RestaurantsStub() {
+    return <div data-testid="restaurants">restaurants</div>;
   },
 }));
 
 vi.mock("./MailProspectsPage", () => ({
-  default: function MailStub({ embedded }) {
-    return <div data-testid="mail" data-embedded={String(Boolean(embedded))}>mail</div>;
+  default: function MailStub({ view }) {
+    return <div data-testid="mail" data-view={view}>mail</div>;
   },
 }));
 
@@ -62,7 +62,7 @@ afterEach(cleanup);
 it("opens on Open bids when there is no tab param", () => {
   renderAt("/admin/bids");
   expect(screen.getByRole("heading", { level: 1, name: "Bids" })).toBeInTheDocument();
-  expect(screen.getByTestId("desk")).toHaveAttribute("data-embedded", "true");
+  expect(screen.getByTestId("desk")).toBeInTheDocument();
   expect(screen.queryByTestId("kit")).toBeNull();
   expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute("aria-current", "page");
   expect(screen.getByRole("button", { name: "Kit" })).not.toHaveAttribute("aria-current");
@@ -70,7 +70,7 @@ it("opens on Open bids when there is no tab param", () => {
 
 it("opens the Bid kit tab for ?tab=kit", () => {
   renderAt("/admin/bids?tab=kit");
-  expect(screen.getByTestId("kit")).toHaveAttribute("data-embedded", "true");
+  expect(screen.getByTestId("kit")).toBeInTheDocument();
   expect(screen.queryByTestId("desk")).toBeNull();
   expect(screen.getByRole("button", { name: "Kit" })).toHaveAttribute("aria-current", "page");
 });
@@ -122,7 +122,7 @@ it("redirects plain /admin/bid-kit to /admin/bids?tab=kit", () => {
 
 it("opens the Builders tab for ?tab=builders", () => {
   renderAt("/admin/bids?tab=builders");
-  expect(screen.getByTestId("builders")).toHaveAttribute("data-embedded", "true");
+  expect(screen.getByTestId("builders")).toBeInTheDocument();
   expect(screen.queryByTestId("desk")).toBeNull();
   expect(screen.queryByTestId("kit")).toBeNull();
   expect(screen.getByRole("button", { name: "Builders" })).toHaveAttribute("aria-current", "page");
@@ -138,7 +138,7 @@ it("switching to Builders sets ?tab=builders, and an unknown tab falls back to O
 
 it("opens the Restaurants tab for ?tab=restaurants; switching to it sets the param", () => {
   renderAt("/admin/bids?tab=restaurants");
-  expect(screen.getByTestId("restaurants")).toHaveAttribute("data-embedded", "true");
+  expect(screen.getByTestId("restaurants")).toBeInTheDocument();
   expect(screen.queryByTestId("builders")).toBeNull();
   expect(screen.getByRole("button", { name: "Restaurants" })).toHaveAttribute("aria-current", "page");
   fireEvent.click(screen.getByRole("button", { name: "Builders" }));
@@ -150,7 +150,7 @@ it("opens the Restaurants tab for ?tab=restaurants; switching to it sets the par
 
 it("opens the Mail tab for ?tab=mail; switching to it sets the param", () => {
   renderAt("/admin/bids?tab=mail");
-  expect(screen.getByTestId("mail")).toHaveAttribute("data-embedded", "true");
+  expect(screen.getByTestId("mail")).toBeInTheDocument();
   expect(screen.queryByTestId("restaurants")).toBeNull();
   expect(screen.getByRole("button", { name: "Mail" })).toHaveAttribute("aria-current", "page");
   fireEvent.click(screen.getByRole("button", { name: "Restaurants" }));
@@ -160,19 +160,36 @@ it("opens the Mail tab for ?tab=mail; switching to it sets the param", () => {
   expect(screen.getByTestId("mail")).toBeInTheDocument();
 });
 
-it("checks the active leave guard before switching Bids workspace tabs", () => {
-  const guard = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
-  const unregister = registerLeaveGuard(guard);
-  try {
-    renderAt("/admin/bids");
-    fireEvent.click(screen.getByRole("button", { name: "Kit" }));
-    expect(guard).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("desk")).toBeInTheDocument();
-    expect(screen.queryByTestId("kit")).toBeNull();
+it("keeps a tab's second row in the URL: the first view needs no param, and another tab drops it", async () => {
+  renderAt("/admin/bids?tab=kit&item=i9");
+  const query = () => new URLSearchParams(screen.getByTestId("where").textContent.split("?")[1]);
+  expect(screen.getByTestId("kit")).toHaveAttribute("data-view", "checklist");
+  fireEvent.click(screen.getByRole("button", { name: "Facts" }));
+  await waitFor(() => expect(screen.getByTestId("kit")).toHaveAttribute("data-view", "facts"));
+  expect(screen.getByRole("button", { name: "Facts" })).toHaveAttribute("aria-current", "page");
+  expect(query().get("view")).toBe("facts");
+  expect(query().get("item")).toBe("i9");
+  fireEvent.click(screen.getByRole("button", { name: "Checklist" }));
+  await waitFor(() => expect(query().has("view")).toBe(false));
+  fireEvent.click(screen.getByRole("button", { name: "Facts" }));
+  await waitFor(() => expect(query().get("view")).toBe("facts"));
+  fireEvent.click(screen.getByRole("button", { name: "Mail" }));
+  await waitFor(() => expect(screen.getByTestId("mail")).toHaveAttribute("data-view", "live"));
+  expect(query().has("view")).toBe(false);
+});
 
-    fireEvent.click(screen.getByRole("button", { name: "Kit" }));
-    expect(guard).toHaveBeenCalledTimes(2);
-    expect(screen.getByTestId("kit")).toBeInTheDocument();
+it("asks before a tab or a view change leaves unsaved work", async () => {
+  const unregister = registerLeaveGuard(() => true);
+  try {
+    renderAt("/admin/bids?tab=kit");
+    fireEvent.click(screen.getByRole("button", { name: "Facts" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByTestId("kit")).toHaveAttribute("data-view", "checklist");
+
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard changes" }));
+    expect(await screen.findByTestId("desk")).toBeInTheDocument();
   } finally {
     unregister();
   }

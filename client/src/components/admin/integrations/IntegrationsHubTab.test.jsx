@@ -179,7 +179,7 @@ describe("IntegrationsHubTab", () => {
     // Search finds by env key name even when key names are hidden on the card.
     fireEvent.click(screen.getByRole("button", { name: "All" }));
     const search = screen.getByRole("searchbox", { name: "Search integrations" });
-    expect(search).not.toHaveAttribute("placeholder");
+    expect(search).toHaveAttribute("placeholder", "Search");
     fireEvent.change(search, { target: { value: "TWILIO_AUTH_TOKEN" } });
     expect(screen.getByText("Twilio")).toBeInTheDocument();
     expect(screen.queryByText("Meta Ads")).not.toBeInTheDocument();

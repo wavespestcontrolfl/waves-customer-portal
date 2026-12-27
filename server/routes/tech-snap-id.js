@@ -17,7 +17,6 @@ const logger = require('../services/logger');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { SNAP_ID_MODE_LIST, analyzeSnapId } = require('../services/tech-snap-id');
 const { diagnosePhotos } = require('../services/tech-diagnose');
-const { lawnSeenProducts } = require('../services/lawn-seen-products');
 
 // Shared express-rate-limit + rateLimitKey identity bucket (matches
 // server/services/dictation-upload.js) so a stuck client cannot bill unbounded
@@ -100,17 +99,6 @@ router.post('/diagnose', requireSnapIdGate, snapIdLimiter, async (req, res) => {
   } catch (err) {
     logger.error(`[tech-snap-id] diagnose failed (${safeErrorCode(err)})`);
     return res.status(500).json({ error: 'Could not read the photos. Try again.' });
-  }
-});
-
-// GET /api/tech/snap-id/lawn-products?grass=: what this month's lawn program uses for what is seen, for Diagnose with no visit.
-router.get('/lawn-products', requireSnapIdGate, async (req, res) => {
-  try {
-    const answer = await lawnSeenProducts(typeof req.query.grass === 'string' ? req.query.grass : undefined);
-    return answer ? res.json(answer) : res.status(404).json({ error: 'No lawn program for that grass.' });
-  } catch (err) {
-    logger.error(`[tech-snap-id] lawn products failed (${safeErrorCode(err)})`);
-    return res.status(500).json({ error: 'Could not load the products. Try again.' });
   }
 });
 

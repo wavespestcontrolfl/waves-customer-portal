@@ -456,9 +456,9 @@ async function priceMonthly(trx, cand, tech, run, { seasonScores, conflict }) {
     sourceId, seasonScores, () => readMonthlySnapshotOrNull(trx, tech.id, cand.key, tech.hire_date),
   );
   if (scored.wait) return conflict || scored;
-  if (scored.complete && scored.bonusCents === 0) return { skip: 'score_below_bonus_line' };
+  if (!scored.complete) return { skip: 'no_measured_work' };
+  if (scored.bonusCents === 0) return { skip: 'score_below_bonus_line' };
   if (conflict) return conflict;
-  if (!scored.complete) return { wait: { reason: 'score_incomplete', week: null } };
   if (!tech.hire_date) return { wait: { reason: tech.hire_date_bad ? 'hire_date_invalid' : 'hire_date_missing', week: null } };
   const span = monthlySpanOf(cand.key, run.week_start, tech.hire_date);
   const lastWeek = staffWeekStartForWorkDate(span.coversTo);
@@ -557,7 +557,6 @@ const WAIT_WORDS = {
   other_monthly_line: () => 'a monthly score bonus line that the pay run did not write is already on file for them, so check that line first',
   other_top_prize_line: () => 'a busy-season top prize line that the pay run did not write is already on file for them, so check that line first',
   other_stay_line: () => 'a stay bonus line that the pay run did not write is already on file for them, so check that line first',
-  score_incomplete: () => 'their monthly score has no scored parts yet, and a bonus is never worked out from an empty score',
   score_read_failed: () => 'the pay run could not read their scorecard because of an error, so report it',
   score_not_read: () => 'their scorecard was not read for this pay run, so recompute it',
   score_changed: () => 'their scorecard changed while this pay run was worked out, so recompute it',

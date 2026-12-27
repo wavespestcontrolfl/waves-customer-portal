@@ -158,7 +158,8 @@ function uninvoicedLeakQuery(days, { perAppAware = false, selfPayAware = false }
   // Effective payer mirrors resolveForInvoice: a per-job self-pay pin blocks
   // inheriting the customer default, so a pinned visit on a default-payer
   // account is genuinely self-pay and must surface here (selfPayAware is
-  // column-guarded by the caller for pre-migration environments).
+  // column-guarded by the caller for pre-migration environments). An inactive
+  // payer bills nobody: the resolver falls back to self-pay, so its visits list too.
   const effectivePayerSql = selfPayAware
     ? 'COALESCE(ss.payer_id, CASE WHEN COALESCE(ss.self_pay_override, false) THEN NULL ELSE c.payer_id END)'
     : 'COALESCE(ss.payer_id, c.payer_id)';
@@ -190,7 +191,7 @@ function uninvoicedLeakQuery(days, { perAppAware = false, selfPayAware = false }
     .whereRaw('COALESCE(ss.is_callback, false) = false') // not a callback (free re-treat)
     .whereRaw('COALESCE(sr.is_callback, false) = false')
     .whereRaw(`COALESCE(ss.prepaid_amount, 0) < ${effectivePriceSql}`) // not FULLY prepaid (partial surfaces in needs-review)
-    .whereRaw(`${effectivePayerSql} IS NULL`) // self-pay only (v1); payer-billed = payer AP flow
+    .whereRaw(`NOT EXISTS (SELECT 1 FROM payers p WHERE p.id = ${effectivePayerSql} AND p.active IS NOT FALSE)`) // self-pay only (v1); payer-billed = payer AP flow
     .whereRaw("COALESCE(ss.service_type, '') !~* ?", [ALWAYS_FREE_SERVICE_TYPE_SQL_REGEX])
     // A consultation (Waves Assessment) never takes the per-application fee
     // (no-cost-visit-types), so one surfaces only on its OWN row price —

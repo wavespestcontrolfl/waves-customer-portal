@@ -60,7 +60,8 @@ function isInfrastructureError(e) {
 
 // Read a vendor's login credentials with the password DECRYPTED (for a login adapter).
 // Returns null if the vendor doesn't exist; password is null when there's none stored, no
-// key is configured, or the stored value can't be decrypted (legacy plaintext / wrong key).
+// key is configured, or the stored value can't be decrypted (legacy plaintext / wrong key);
+// hasPassword tells those apart: true when something is stored, readable or not.
 // A decrypt attempt that fails for an INFRASTRUCTURE reason (isInfrastructureError) is
 // rethrown — the caller must not read a DB hiccup as "no password stored" (Codex #3853 r6 P1).
 async function getVendorLoginCredentials(conn, vendorId) {
@@ -96,6 +97,7 @@ async function getVendorLoginCredentials(conn, vendorId) {
     email: row.login_email || null,
     accountNumber: row.account_number || null,
     loginUrl: row.login_url || null,
+    hasPassword: !!row.login_password_encrypted,
     password,
   };
 }

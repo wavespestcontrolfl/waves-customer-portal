@@ -101,7 +101,7 @@ function MarkForm({ visit, onSaved }) {
       <Radio id={`${id}-match`} name={id} label="Match" checked={result === 'match'} onChange={() => setResult('match')} />
       <Radio id={`${id}-mismatch`} name={id} label="Mismatch" checked={result === 'mismatch'} onChange={() => setResult('mismatch')} />
     </div>
-    <Field label="Note" help={result === 'mismatch' ? 'Required for a mismatch.' : 'Optional.'} error={error}>
+    <Field label="Note" error={error}>
       <Textarea rows={2} maxLength={1000} value={note} onChange={event => setNote(event.target.value)} />
     </Field>
     <div className="flex flex-wrap items-center gap-3">

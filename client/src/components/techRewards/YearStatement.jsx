@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from 'react';
 import { Card } from '../ui/Card';
 import { Field } from '../ui/Field';
@@ -115,10 +116,7 @@ export default function YearStatement({ path, titled = true }) {
   const shown = state.statement ? String(state.statement.year) : year;
   return <Card className="grid gap-3 p-4" aria-label="Pay statement">
     <div className="flex flex-wrap items-end justify-between gap-3">
-      <div>
-        {titled && <h3 className="m-0 text-ui-title font-medium">Pay statement</h3>}
-        <p className="m-0 text-ui-caption text-ink-secondary">Amounts from finalized paychecks, by pay date. Not estimates.</p>
-      </div>
+      {titled && <h3 className="m-0 text-ui-title font-medium">Pay statement</h3>}
       {years.length > 0 && <Field label="Year">
         <Select data-swipe-free value={shown} onChange={event => setYear(event.target.value)}>
           {years.map(option => <option key={option} value={option}>{option}</option>)}

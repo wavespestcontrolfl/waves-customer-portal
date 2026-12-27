@@ -1178,7 +1178,8 @@ app.get('/api/admin/technicians', require('./middleware/admin-auth').adminAuthen
       .orderBy('name');
     // A technician gets its own phone and coworkers' names only (owner
     // 2026-11-04, "Own number only"); an admin response is unchanged.
-    res.json({ technicians: require('./services/technician-picker-rows').technicianPickerRows(techs, req) });
+    const { technicianPickerRows, defaultPickerTechnicianId } = require('./services/technician-picker-rows');
+    res.json({ technicians: technicianPickerRows(techs, req), defaultTechnicianId: await defaultPickerTechnicianId(techs, req) });
   } catch (err) { next(err); }
 });
 app.use('/api/admin/data-hygiene', require('./routes/admin-data-hygiene'));
@@ -1327,6 +1328,7 @@ app.use('/api/tech/services', require('./routes/tech-track'));
 app.use('/api/tech/dictation', require('./routes/tech-dictation'));
 app.use('/api/tech/truck-check', require('./routes/tech-truck-check'));
 app.use('/api/tech/truck-day', require('./routes/tech-truck-day'));
+app.use('/api/tech/follow-ups', require('./routes/tech-follow-ups'));
 app.use('/api/tech/sos', require('./routes/tech-sos'));
 app.use('/api/tech/office-chat', require('./routes/tech-office-chat'));
 app.use('/api/tech/spot-mix', require('./routes/tech-spot-mix'));

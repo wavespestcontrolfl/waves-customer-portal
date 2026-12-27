@@ -1,3 +1,6 @@
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 // tech-open-visit-nudge.js — the evening "you still have open visits from
 // today" reminder (owner ask 2026-09-28). When it may go out is
 // evening-nudge-timing-postgres.test.js. Covers the paid-text gate, the
@@ -385,6 +388,22 @@ describe('recipient, absence, and failure outcomes (Codex r1)', () => {
     expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-b', expect.objectContaining({
       title: '1 visit from today still open', url: '/admin/dispatch?tab=schedule&notices=1',
     }));
+  });
+
+  test('technician alerts off: another technician\'s open visits go to the office, with no push', async () => {
+    delete process.env.GATE_TECH_ALERTS;
+    const tell = jest.spyOn(require('../services/tech-alerts'), 'tellOffice').mockResolvedValue(true);
+    TwilioService.isKnownOwnerPhone.mockReturnValue(false);
+    const rows = [visitRow({ id: 'v1', techId: 'tech-b', techPhone: '941-555-0144' })];
+    db.mockImplementation((table) => (table === 'scheduled_services as s' ? chain({ select: jest.fn().mockResolvedValue(rows) }) : chain()));
+    expect(await runTechOpenVisitNudge({ now: new Date('2026-09-28T23:00:00Z') })).toMatchObject({ sent: 1 });
+    const [[told], ...more] = tell.mock.calls;
+    tell.mockRestore();
+    process.env.GATE_TECH_ALERTS = 'true';
+    expect(PushService.sendToAdminUser).not.toHaveBeenCalled();
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+    expect(more).toEqual([]);
+    expect([told.technicianId, told.banner, told.say('', 'Terry'), told.why('Terry')]).toEqual(['tech-b', true, 'Terry has 1 open visit', '1 visit from today still open']);
   });
 
   test('while their shift runs, the one evening card also says to clock out', async () => {
@@ -991,6 +1010,20 @@ describe('owner banner', () => {
     expect(r).toMatchObject({ sent: 1, skipped: 0 });
     expect(TwilioService.sendSMS).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('Ana Ruiz');
+  });
+
+  test('technician alerts off and no phone takes the banner: an admin notification to find it on, and no text', async () => {
+    delete process.env.GATE_TECH_ALERTS;
+    const tell = jest.spyOn(require('../services/tech-alerts'), 'tellOffice').mockResolvedValue(true);
+    triggerNotification.mockResolvedValue({ push: { sent: 0 } });
+    seed();
+    const r = await runTechOpenVisitNudge({ now: NOW });
+    const calls = tell.mock.calls.map(([told]) => told.banner);
+    tell.mockRestore();
+    process.env.GATE_TECH_ALERTS = 'true';
+    expect(r).toMatchObject({ sent: 1 });
+    expect(calls).toEqual([false]);
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
   });
 
   test('no banner and the text is refused: skipped, and not tried again that day', async () => {
