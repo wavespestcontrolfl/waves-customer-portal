@@ -27,7 +27,7 @@
   "answer": "use",
   "check": "Part the grass at the edge",
   "sign": "Tiny black bugs, white wings",
-  "where": "Over the patch and its edge.",
+  "where": "Over the patch and its edge. St. Augustine only.",
   "use": {
    "products": [
     "Arena 50 WDG"
@@ -121,10 +121,6 @@
    "label": [
     {
      "epa": "100-1658",
-     "ours": [
-      0.045,
-      0.045
-     ],
      "low": 0.045,
      "high": 0.045,
      "unit": "oz per 1,000 sq ft",
@@ -132,10 +128,6 @@
     },
     {
      "epa": "100-1084",
-     "ours": [
-      0.37,
-      0.55
-     ],
      "low": 0.367,
      "high": 0.55,
      "unit": "fl oz per 1,000 sq ft",
@@ -173,8 +165,8 @@
     "unit": "oz/1,000 sq ft",
     "quote": "Weeds controlled at 0.113 oz (3.2 g) of product per 1,000 sq ft ... Doveweed Murdannia nudiflora"
    },
-   "repeat": "2 to 4 weeks later (2nd app usually needed)",
-   "limits": "Max 0.17 oz/1,000 sq ft/yr (7.4 oz/A); safe on Floratam St. Augustine, Zoysia, Bermuda in heat (no adjuvant >90 F); NOT Bahiagrass.",
+   "repeat": "Once more, 2 to 4 weeks later, at the low rate only",
+   "limits": "0.17 oz per 1,000 sq ft a year at most, so after this only one low spray (0.057 oz) is left",
    "notGrass": [
     "bahia"
    ]
@@ -204,7 +196,7 @@
     "unit": "oz/acre",
     "quote": "apply this product at 1.25 ounces (0.9375 ounce active ingredient) per acre after weeds have reached the 3- to 8-leaf stage of growth."
    },
-   "repeat": "Again in 4 to 10 weeks if it comes back",
+   "repeat": "In 4 to 10 weeks if it comes back",
    "limits": "St. Augustine can yellow for a while"
   },
   "sources": [
@@ -343,8 +335,8 @@
     "unit": "lb/1,000 sq ft",
     "quote": "3 pounds per 1,000 sq ft of turf."
    },
-   "repeat": "Once; optional 2nd treatment after 7+ days for large grubs",
-   "limits": "Max 3 apps/yr (395 lb/A/yr); water in same day; safe on St. Augustine; no hand/chest spreaders; keep off water/drains"
+   "repeat": "Not sooner than 7 days",
+   "limits": "2 a year on a lawn at most, for all pests together. Water it in the same day. No hand or chest spreader"
   },
   "sources": [
    "https://www.umass.edu/agriculture-food-environment/turf/fact-sheets/current-insecticide-approaches-for-white-grub-control",
@@ -1312,7 +1304,7 @@
     "unit": "oz/5,000 sq ft",
     "quote": "RF-2012 Bait controls imported and native fire ants and ants, including harvester ants, big-headed ants, and Argentine ants."
    },
-   "repeat": "Again after 30 days",
+   "repeat": "After 30 days",
    "limits": "Dry lawn, no watering for 24 hours",
    "line": "Another choice."
   },
@@ -1653,14 +1645,20 @@
   "answer": "use",
   "check": "Look at the nest",
   "sign": "Open comb, no shell",
-  "where": "Into the nest.",
+  "where": "On the nest, evening or early morning.",
   "never": "Never stand under the nest.",
   "use": {
    "products": [
     "PT Wasp-Freeze II"
    ],
-   "amount": "6 to 8 seconds into the nest, from 6 to 15 ft",
-   "label": null,
+   "amount": "Spray until the nest is wet, from 6 to 15 ft",
+   "label": {
+    "low": 6,
+    "high": 15,
+    "unit": "ft from the nest",
+    "quote": "WASPS AND HORNETS: Stand a safe distance, 6 - 15 ft from the nest, and not directly underneath. ... Treat the nest until thoroughly wet.",
+    "epa": "499-550"
+   },
    "repeat": null,
    "limits": null
   },
@@ -1713,10 +1711,6 @@
    "label": [
     {
      "epa": "91234-401",
-     "ours": [
-      10,
-      10
-     ],
      "low": 10,
      "high": 10,
      "unit": "g per gallon",
@@ -1724,10 +1718,6 @@
     },
     {
      "epa": "53883-335",
-     "ours": [
-      0.66,
-      0.66
-     ],
      "low": null,
      "high": 0.667,
      "unit": "fl oz per 1,000 sq ft",

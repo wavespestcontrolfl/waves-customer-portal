@@ -35,7 +35,16 @@ const amountOf = (text) => { const [, low, high, unit] = /^([\d.]+)(?: to ([\d.]
 const oneProduct = parts.filter(([, part]) => part.label && !Array.isArray(part.label))
   .map(([name, part]) => [name, amountOf(part.amount), part.label.high ? rateOf(part.label.low ?? 0, part.label.high, part.label.unit) : null]);
 const comparable = ([, ours, label]) => ours && label && ours.per === label.per;
-const mixes = parts.filter(([, part]) => Array.isArray(part.label)).flatMap(([name, part]) => part.label.map(({ epa, ours, low, high }) => [`${name} ${epa}`, { low: ours[0], high: ours[1] }, { low: low ?? 0, high }]));
+// A tank mix shows its products' amounts in order, joined by a plus.
+const mixes = parts.filter(([, part]) => Array.isArray(part.label)).flatMap(([name, part]) => part.label.map(({ epa, low, high, unit }, i) => {
+  const [, from, to, ounces] = /^([\d.]+)(?: to ([\d.]+))? (fl oz|oz|g)/.exec(part.amount.replace(/\s*\([^)]*\)/g, '').split(' + ')[i]);
+  return [`${name} ${epa}`, { low: Number(from), high: Number(to || from), unit: ounces }, { low: low ?? 0, high, unit: /^(fl oz|oz|g)/.exec(unit)[0] }];
+}));
+test('reads every tank mix from the words shown', () => { expect(mixes).toHaveLength(4); mixes.forEach(([, ours, label]) => expect(ours.unit).toBe(label.unit)); });
+const NO_EPA = /^(Hydretain|LESCO (0-0-16|8-0-12)|Kieserite|Southern Ag Manganese|Sequestar)/; // plant food and wetting agents
+test('every pesticide has its label rate', () => {
+  expect(parts.filter(([, { products, label }]) => !label && !NO_EPA.test(products[0])).map(([name]) => name)).toEqual([]);
+});
 
 // An acre rate comes to a rounded number of ounces, so an amount may sit 3% under its label, and 1% over.
 test.each([...oneProduct.filter(comparable), ...mixes])('%s stays inside its label', (_name, ours, label) => {
@@ -49,7 +58,7 @@ test('names every amount this test cannot compare by itself', () => {
     'yellow-nutsedge', 'palm-aphid', 'royal-palm-bug', 'palm-leaf-spots', 'tea-scale',
     'florida-wax-scale', 'cycad-aulacaspis-scale', 'ficus-whitefly', 'spiraling-whitefly', 'anthracnose',
     'leaf-spot-fungi', 'oleander-caterpillar', 'ghost-ant', 'white-footed-ant', 'pharaoh-ant',
-    'german-cockroach', 'yellowjacket', 'silverfish',
+    'german-cockroach', 'paper-wasp', 'yellowjacket', 'silverfish',
   ]);
 });
 
@@ -63,4 +72,16 @@ test('keeps products off the lawns and pests their labels leave out', () => {
   expect(ANSWERS.filter(({ slug, answer }) => /termite/.test(slug) && answer !== 'adam')).toEqual([]);
   // Fusilade II alone kills St. Augustine.
   expect(parts.filter(([, { products }]) => products.length === 1 && /Fusilade/.test(products[0]))).toEqual([]);
+});
+
+test('keeps to our own yearly limits where they are tighter than the label', () => {
+  const { rateSteps } = require('../config/label-rate-steps');
+  const lawn = require('../config/lawn-protocol-v13.json').st_augustine.safety_rules.join(' ');
+  const use = (slug) => ANSWERS.find((row) => row.slug === slug).use;
+  const low = rateSteps('Celsius WG')[0].ratePer1000;
+  expect(use('doveweed').limits).toContain(`only one low spray (${low} oz) is left`);
+  expect(use('doveweed').repeat).toContain('at the low rate only');
+  expect(lawn).toContain('Dylox 6.2 G: spreader visits only');
+  expect(lawn).toContain('At most 2 applications per lawn per calendar year');
+  parts.filter(([, { products }]) => products.includes('Dylox 6.2 G Granular Insecticide')).forEach(([, { limits }]) => expect(limits).toContain('2 a year on a lawn at most'));
 });
