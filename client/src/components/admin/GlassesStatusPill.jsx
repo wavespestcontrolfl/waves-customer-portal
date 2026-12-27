@@ -236,7 +236,7 @@ function GlassesControlPopover({ status, busy, notice, onClose, waitingPhotos, r
       <PressRows status={status} />
       {waitingPhotos > 0 && (
         <p role="status" className="m-0 mt-3 font-medium text-ink-primary">
-          {waitingPhotos} {waitingPhotos === 1 ? 'photo' : 'photos'} still on this phone
+          {waitingPhotos} {waitingPhotos === 1 ? 'photo' : 'photos'} still on this phone. Open the visit, then Photos.
         </p>
       )}
       <div className="mt-2">

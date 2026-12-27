@@ -60,18 +60,17 @@ it('shows the two buttons only while Today has a visit on site', async () => {
   expect(screen.queryByRole('button', { name: 'Damage Shield' })).toBeNull();
 });
 
-it('explains the button press only in an app that saves it (1.12 and newer)', async () => {
+it('lists the photo press only in an app that saves it (1.12 and newer)', async () => {
   const { unmount } = render(page(null));
   await openMenu();
-  expect(screen.getByText(/To save a photo: open the visit/)).toBeInTheDocument();
+  expect(screen.queryByText('Press once')).toBeNull();
   unmount();
   delete window.webkit;
   capabilities = ['glasses', 'glassesStopPhotos'];
   installApp();
   render(page(null));
   await openMenu();
-  expect(screen.getByText(/press the glasses’ button once/)).toBeInTheDocument();
-  expect(screen.queryByText(/open the visit, tap Photos/)).toBeNull();
+  expect(screen.getByText('Press once').nextSibling).toHaveTextContent('Visit photo');
 });
 
 it('saves a Damage Shield photo as "before" and flags it to the office with its description', async () => {
