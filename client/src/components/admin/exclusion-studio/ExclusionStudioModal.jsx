@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAdminPortalShellClass } from '../../tech/fieldPortal';
+import SlideRow from '../../tech/SlideRow';
 import { Button, CloseButton, UiSurface, cn } from '../../ui';
 import useExclusionStudioState from './useExclusionStudioState';
 import StudioCanvas from './StudioCanvas';
@@ -65,11 +66,11 @@ export default function ExclusionStudioModal(props) {
     <UiSurface density="comfortable" data-testid="exclusion-studio-modal" role="dialog" aria-modal="true" aria-label="Exclusion Studio" className={cn(shellClass, 'fixed inset-0 z-[120] flex flex-col bg-zinc-50')}>
       <StudioHeader address={address} imageryLabel={st.imagery.meta?.label} syncState={st.syncState} showDiff={showDiff} uploading={st.uploading} onOpenDiff={() => setShowDiff(true)} onClose={onClose} />
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <SlideRow role="group" aria-label="Drawing tools" className="!m-0 flex min-w-0 max-w-full gap-2">
           {TOOLS.map((t) => (
-            <button key={t.key} type="button" aria-pressed={st.activeTool === t.key} onClick={() => { st.setActiveTool(t.key); st.setPendingStart(null); }} className={cn('min-h-11 rounded-sm px-3 text-14 font-medium u-focus-ring', st.activeTool === t.key ? 'waves-pill-selected' : 'waves-seg-btn')}>{t.label}</button>
+            <button key={t.key} type="button" aria-pressed={st.activeTool === t.key} onClick={() => { st.setActiveTool(t.key); st.setPendingStart(null); }} className={cn('min-h-11 shrink-0 whitespace-nowrap rounded-sm px-3 text-14 font-medium u-focus-ring', st.activeTool === t.key ? 'waves-pill-selected' : 'waves-seg-btn')}>{t.label}</button>
           ))}
-        </div>
+        </SlideRow>
         {onOptionalRoofRead ? <Button variant="row" onClick={() => setRoofReadOpen((v) => !v)}>{roofReadOpen ? 'Hide AI helper' : 'Optional RoofRead AI (~2¢)'}</Button> : null}
       </div>
       {roofReadOpen && onOptionalRoofRead ? (

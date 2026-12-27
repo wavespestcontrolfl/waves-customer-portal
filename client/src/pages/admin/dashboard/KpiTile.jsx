@@ -41,6 +41,9 @@ export function KpiStrip({ loading, error, ready, gridClassName, children }) {
   return <KpiGrid className={gridClassName}>{children}</KpiGrid>;
 }
 
+// A tile only when there is a number to show. One that could not be read still gets a KpiTile, with its dash.
+export const KnownTile = ({ known, ...tile }) => (known == null ? null : <KpiTile {...tile} />);
+
 // `metricKey` opts a tile into the target store + sparkline history:
 // targets/history are the metric-keyed maps DashboardPageV2 fetches in wave3
 // (falling back to DEFAULT_KPI_TARGETS / no sparkline while unfetched). The

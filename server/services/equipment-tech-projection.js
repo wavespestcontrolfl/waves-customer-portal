@@ -31,7 +31,9 @@ const TECH_SPEC_KEYS = new Set([
   'connection_size_in', 'connection_type', 'engine', 'fits', 'gauge', 'gun_wand', 'handle_type',
   'hopper_capacity_lb', 'hose', 'hose_length_ft', 'inlet', 'kit', 'length_ft', 'material', 'max_psi',
   'mfr_part', 'nozzles', 'part_number', 'power_cable', 'pressure_rating_psi', 'pump', 'regulator',
-  'swing_deg', 'tank', 'tank_capacity_gal', 'tip', 'tips', 'valve', 'variable_pressure',
+  'swing_deg', 'battery_run_time', 'coarse_fan', 'engine_oil', 'fine_fan', 'flow', 'flow_at_2_psi', 'flow_at_4_psi', 'flow_at_10_psi',
+  'flow_at_20_psi', 'flow_measured_at_psi', 'gas_tank', 'large_pin_stream', 'max_flow', 'power', 'rated_flow', 'small_pin_stream',
+  'tested_on_our_rig', 'tank', 'tank_capacity_gal', 'tip', 'tips', 'valve', 'variable_pressure',
   'wand_length_in', 'water_only', 'water_rating', 'weight_lb', 'wireless_switch',
 ]);
 const DOLLAR_AMOUNT = /\$\s*\d/;

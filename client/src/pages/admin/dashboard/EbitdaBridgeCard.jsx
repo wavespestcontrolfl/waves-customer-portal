@@ -1,12 +1,10 @@
 // admin-ui-standard: v1
 import { cn, UiSurface, buttonStyles } from "../../../components/ui";
 import {
-  BarRow, CHART_ALERT, CHART_INK, CHART_PRIOR, CHART_SUCCESS, EmptyState, fmtMoney,
+  BarRow, CHART_ALERT, CHART_INK, CHART_PRIOR, CHART_SUCCESS, fmtMoney,
 } from "../../../components/dashboard/chartPrimitives";
 import { formatETDate } from "../../../lib/timezone";
-import { ebitdaVerdict } from "./scorecard-metrics";
 import { RowLink } from "./RowLink";
-import Verdict from "./Verdict";
 
 // Company profit this month (/admin/dashboard/ebitda-bridge, services/ebitda-bridge.js). It sits beside the
 // gross-margin tiles and never mixes with them: gross margin judges jobs, this judges the company after marketing
@@ -46,8 +44,11 @@ function CogsParts({ parts }) {
   );
 }
 
+// Costs count before the month's first revenue: that is a loss, not an empty report.
+export const hasBridge = (bridge) => Boolean(bridge.rows?.some((row) => row.amount));
+
 export default function EbitdaBridgeCard({ bridge }) {
-  if (!bridge?.rows?.length || !(bridge.revenue > 0)) return <EmptyState>No completed revenue yet this month</EmptyState>;
+  const longest = Math.max(bridge.revenue, ...bridge.rows.map((row) => Math.abs(row.amount)));
   const entered = bridge.overheadEntered && bridge.overheadBasis === "entered";
   return (
     <UiSurface>
@@ -58,14 +59,16 @@ export default function EbitdaBridgeCard({ bridge }) {
             key={row.key}
             label={row.label}
             value={<Amount row={row} />}
-            share={(Math.abs(row.amount) / bridge.revenue) * 100}
+            share={(Math.abs(row.amount) / longest) * 100}
             color={barColor(row)}
           >
             {row.key === "cogs" && <CogsParts parts={bridge.cogsDetail} />}
           </BarRow>
         ))}
       </ul>
-      <Verdict verdict={ebitdaVerdict(bridge)} />
+      {bridge.uncostedRevenue > bridge.revenue * 0.05 && (
+        <p className="m-0 mt-3 text-14 text-warn-fg">{fmtMoney(bridge.uncostedRevenue)} of revenue has no job cost yet</p>
+      )}
       {entered && bridge.overheadEnteredAt && (
         <div className="mt-3 text-14 text-ink-secondary">
           Operating costs entered {formatETDate(bridge.overheadEnteredAt, { month: "short", day: "numeric", year: "numeric" })}.

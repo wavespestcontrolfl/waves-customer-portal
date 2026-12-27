@@ -139,7 +139,13 @@ describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Present' }));
     expect(screen.getByTestId('driveway-present-modal')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Clear studio' }));
+    // Delete asks first: Cancel keeps the drawing.
+    fireEvent.click(screen.getByRole('button', { name: 'Delete drawing' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull());
+    expect(onStudioChange).not.toHaveBeenCalledWith({ clear: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete drawing' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Delete drawing' }));
     await waitFor(() => expect(onStudioChange).toHaveBeenCalledWith({ clear: true }));
 
     const nextForm = applyStudioPricingToForm({ exclRoofStyle: '' }, { barrelEaveFt: 62.5, meshSoftLF: 14.2, meshConcreteLF: 9.1, standardWireMeshPoints: 3 });

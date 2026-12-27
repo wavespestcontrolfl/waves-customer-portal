@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { UiSurface } from "../../../components/ui";
-import { EmptyState, fmtInt } from "../../../components/dashboard/chartPrimitives";
+import { fmtInt } from "../../../components/dashboard/chartPrimitives";
 
 // Weekly Ops Scoreboard — surfaces the read-only operational metrics already
 // computed by /api/admin/dashboard/ops-scoreboard: voicemail / missed-call
@@ -13,7 +13,7 @@ function pctText(share) {
 
 function MetricCell({ label, value, sub, alert = false }) {
   return (
-    <div className="rounded-[10px] border border-solid border-[var(--border-default)] px-3 py-2">
+    <div>
       <div className="text-ui-caption font-medium text-ink-secondary">{label}</div>
       <div className={`mt-1 text-22 font-medium u-nums ${alert ? "text-alert-fg" : "text-zinc-900"}`}>
         {value}
@@ -26,7 +26,7 @@ function MetricCell({ label, value, sub, alert = false }) {
 function voicemailMetrics(aiCalls) {
   if (!aiCalls || aiCalls.error) return { value: "—", sub: "call data unavailable", alert: false };
   const total = (aiCalls.aiHandled || 0) + (aiCalls.transferred || 0) + (aiCalls.humanAnswered || 0) + (aiCalls.voicemail || 0);
-  if (total === 0) return { value: "—", sub: "no inbound calls", alert: false };
+  if (total === 0) return null;
   const vmPct = Math.round(((aiCalls.voicemail || 0) / total) * 100);
   return {
     value: `${vmPct}%`,
@@ -37,16 +37,17 @@ function voicemailMetrics(aiCalls) {
 
 function driveMetrics(drive) {
   if (!drive || drive.error) return { value: "—", sub: "drive data unavailable" };
-  const val = drive.share != null ? `${(Math.round(drive.share * 10) / 10).toFixed(1)}m` : "—";
+  if (drive.share == null && !(drive.completedStops > 0) && !(drive.vanDrivingMiles > 0)) return null;
   const miles = drive.vanDrivingMiles > 0 ? ` · ${fmtInt(Math.round(drive.vanDrivingMiles))} van mi` : "";
   return {
-    value: val,
+    value: drive.share == null ? "—" : `${(Math.round(drive.share * 10) / 10).toFixed(1)}m`,
     sub: `${fmtInt(drive.timedStops || 0)}/${fmtInt(drive.completedStops || 0)} timed stops${miles}`,
   };
 }
 
 function bookingMetrics(bookings) {
   if (!bookings || bookings.error) return { value: "—", sub: "booking data unavailable" };
+  if (bookings.share == null && !(bookings.aiPendingReview > 0)) return null;
   const pending = bookings.aiPendingReview > 0 ? ` · ${fmtInt(bookings.aiPendingReview)} pending` : "";
   return {
     value: pctText(bookings.share),
@@ -56,31 +57,32 @@ function bookingMetrics(bookings) {
 
 function routeMetrics(routes) {
   if (!routes || routes.error) return { value: "—", sub: "route data unavailable" };
+  if (!(routes.denominator > 0)) return null;
   return {
     value: pctText(routes.share),
-    sub: routes.denominator > 0
-      ? `${fmtInt(routes.daysFollowed || 0)}/${fmtInt(routes.denominator)} tech-days followed`
-      : "no scored route days",
+    sub: `${fmtInt(routes.daysFollowed || 0)}/${fmtInt(routes.denominator)} tech-days followed`,
   };
 }
 
+// The week's numbers, without any that had nothing to count.
+const opsCells = (data) => [
+  ["Voicemail Rate", voicemailMetrics(data.aiCallShare)],
+  ["Drive / Stop", driveMetrics(data.driveMinutesPerStop)],
+  ["Self-Serve & AI Bookings", bookingMetrics(data.bookingsWithoutStaff)],
+  ["AI Route Adherence", routeMetrics(data.aiRouteDays)],
+].filter(([, metric]) => metric);
+const hasPicker = ({ customerPickerConversion: picker }) => Boolean(picker?.error || picker?.denominator > 0);
+export const hasOps = (data) => opsCells(data).length > 0 || hasPicker(data);
+
 export default function OpsScoreboardCard({ data }) {
-  if (!data) return <EmptyState>No weekly ops data available</EmptyState>;
-  const vm = voicemailMetrics(data.aiCallShare);
-  const drive = driveMetrics(data.driveMinutesPerStop);
-  const bookings = bookingMetrics(data.bookingsWithoutStaff);
-  const routes = routeMetrics(data.aiRouteDays);
   const picker = data.customerPickerConversion;
 
   return (
     <UiSurface>
-      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-        <MetricCell label="Voicemail Rate" value={vm.value} sub={vm.sub} alert={vm.alert} />
-        <MetricCell label="Drive / Stop" value={drive.value} sub={drive.sub} />
-        <MetricCell label="Self-Serve & AI Bookings" value={bookings.value} sub={bookings.sub} />
-        <MetricCell label="AI Route Adherence" value={routes.value} sub={routes.sub} />
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {opsCells(data).map(([label, metric]) => <MetricCell key={label} label={label} {...metric} />)}
       </div>
-      {(picker?.error || picker?.denominator > 0) && (
+      {hasPicker(data) && (
         <div className="mt-2.5 text-ui-caption text-ink-secondary u-nums">
           Online time-picker conversion:{" "}
           {picker.error ? "unavailable" : <>

@@ -30,11 +30,13 @@ jest.mock('../services/recurring-series-topup', () => ({ runRecurringSeriesTopUp
 jest.mock('../config', () => ({ ...jest.requireActual('../config'), s3: { bucket: 'private-test' } }));
 jest.mock('../services/consultation-outcomes', () => ({ reconcileOpenConsultationOutcomes: jest.fn() }));
 jest.mock('../services/dictation-pilot-storage', () => ({ deleteExpiredPilotClips: jest.fn(async () => ({ deleted: 2 })) }));
+jest.mock('../services/diagnose-reads', () => ({ purgeOldReads: jest.fn(async () => 0) }));
 
 const cron = require('../utils/scheduled-cron');
 const { runExclusive } = require('../utils/cron-lock');
 const { reconcileOpenConsultationOutcomes } = require('../services/consultation-outcomes');
 const { deleteExpiredPilotClips } = require('../services/dictation-pilot-storage');
+const { purgeOldReads } = require('../services/diagnose-reads');
 const logger = require('../services/logger');
 const { initScheduledJobs } = require('../services/scheduler');
 
@@ -52,6 +54,7 @@ test('every hour, with the pilot gate and cron jobs off, the pilot purge runs ev
   await hourlyTick();
   expect(runExclusive).toHaveBeenCalledWith('dictation-pilot-purge', expect.any(Function));
   expect(deleteExpiredPilotClips).toHaveBeenCalledTimes(1);
+  expect(purgeOldReads).toHaveBeenCalledTimes(1); // the year-old Diagnose photos, in the same tick
 });
 
 test('a refused delete is logged and never thrown out of the tick', async () => {

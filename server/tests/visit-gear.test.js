@@ -2,7 +2,7 @@
 // The equipment a visit calls for: its checklist, its products and the protocol's own steps. Synthetic products.
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-const { gearFor, gearForCard, gearForVisit, gearPhotos, GEAR, VISIT_GEAR } = require('../services/visit-gear');
+const { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, GEAR, VISIT_GEAR } = require('../services/visit-gear');
 const { withoutBaitGun } = require('../models/migrations/20261224200000_no_bait_gun');
 const { withSoilToolsOptional } = require('../models/migrations/20261226234000_lawn_sprinkler_gauges_not_soil_tools');
 const protocols = require('../config/protocols.json');
@@ -84,6 +84,14 @@ describe('visit gear', () => {
     const photos = gearPhotos();
     for (const key of ['flowzone_battery', 'glue_boards', 'mist_blower', 'injector', 'lawn_gun_tip', 'sprinkler_gauges', 'weed_backpack']) expect(photos[key]).toMatch(/^data:image\/webp;base64,/);
     expect(photos.flowzone_battery).not.toBe(photos.backpack_sprayer);
+  });
+
+  test('a sprayer says its flow on Truck and on a screen with pictures, and other gear says none', () => {
+    const gear = gearFor({ services: [{ name: 'Cockroach Control' }], required: [[]], products: [] });
+    const flows = (items) => items.map((item) => [item.key, item.flow]);
+    expect(flows(gear)).toContainEqual(['bg_sprayer', 'Large pin 8.9 oz/min, coarse fan 14.1']);
+    expect(flows(gear)).toContainEqual(['flashlight', undefined]);
+    expect(flows(withGearPhotos(gear.map(({ key, name }) => ({ key, name }))))).toEqual(flows(gear));
   });
 
   test('every gear has a picture, and two tools that look alike have their own', () => {

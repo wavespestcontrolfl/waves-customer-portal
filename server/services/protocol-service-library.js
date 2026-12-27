@@ -214,7 +214,7 @@ async function sopGear(db, service, sources, catalog) {
   });
   const gear = await gearForVisit({ conn: db, products, facts: { serviceId: service.id, serviceType: service.name, serviceKey: service.serviceKey,
     serviceCategory: service.category, isLawn: service.isLawn, protocolVisit: service.checklist ? null : `${service.programKey}/${service.visitNumber}` } });
-  return (gear || []).map(({ checklist, ...item }) => item);
+  return (gear || []).map(({ checklist, flow, ...item }) => item);
 }
 
 async function fieldService(db, protocols, id, options) {

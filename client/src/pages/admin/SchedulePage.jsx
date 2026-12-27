@@ -121,7 +121,7 @@ import { OnSiteContactSection } from "../../components/schedule/OnSiteContactRow
 import { ScheduleAccessSection } from "../../components/schedule/ScheduleAccess";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
 import { VisitRatesContext } from "../../components/admin/useVisitRate";
-import { visitRateIn } from "../../lib/visit-rates";
+import { missedPicksNote, visitRateIn } from "../../lib/visit-rates";
 import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
 import { OpenProductContext, OrderProductContext, stockProblem } from "../../components/admin/ProductName";
@@ -7486,7 +7486,7 @@ function VisitSheets({ open, onOpen, card, lawn, D }) {
   const onClose = () => onOpen(null);
   const sheet = {
     mix: () => <MixSheet layer={OVER_VISIT} lawnGrass={card.lawnGrass} ownIds={(card.products || []).map((p) => p.id)} lines={[card.serviceLine === "palm" ? "tree_shrub" : mixLineOf(card)]} onClose={onClose} />,
-    photo: () => <VisitDiagnose card={card} onOther={() => onOpen("mix")} onClose={onClose} />,
+    photo: () => <VisitDiagnose card={card} isAdmin={isAdminLogin()} onOther={() => onOpen("mix")} onClose={onClose} />,
     tank: () => <StopSheet title="Tank" onClose={onClose} D={D}><JobCardMixSection card={card} lawn={lawn} D={D} /></StopSheet>,
   }[open];
   return sheet ? <VisitRatesContext.Provider value={card.serviceId}>{sheet()}</VisitRatesContext.Provider> : null;
@@ -19201,7 +19201,7 @@ export function CompletionPanel({
   const mixNotes = [quietLimit(taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
     countChecked: protocolCompletionDefaultsSettled, service,
-  })), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
+  })), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults }), missedPicksNote(service.id, service.serviceType, products, selectedProducts)].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";

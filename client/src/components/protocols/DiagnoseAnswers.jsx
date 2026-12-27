@@ -5,22 +5,10 @@ import React, { useCallback, useEffect, useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
 import { PestPhotoThumb } from "../tech/PestPhotos";
 import { ActionFeedback, Button, Card } from "../ui";
-import DiagnoseAnswer from "./DiagnoseAnswer";
+import DiagnoseAnswer, { Limits } from "./DiagnoseAnswer";
 import { InfoSheet, OpenRow, RowCard } from "./SheetRows";
 
 const PATH = "/admin/protocols/diagnose-answers";
-// The rest of what he approves: when it may go on again, and the label's limits.
-function Limits({ part }) {
-  const grass = part?.grass || [];
-  if (!part?.repeat && !part?.limits && !grass.length) return null;
-  return <div className="text-14 text-ink-secondary">
-    <div className="font-medium">{part.products.map(({ name }) => name).join(" + ")}</div>
-    {part.repeat && <div>{`Again: ${part.repeat}`}</div>}
-    {part.limits && <div>{`Limits: ${part.limits}`}</div>}
-    {grass.map((text) => <div key={text}>{text}</div>)}
-  </div>;
-}
-
 const productsOf = ({ use, better }) => [use, better].flatMap((part) => part?.products || []);
 
 function Line({ answer, busy, onDecide }) {
@@ -34,8 +22,8 @@ function Line({ answer, busy, onDecide }) {
       </div>
     </div>
     <DiagnoseAnswer answer={answer} />
-    <Limits part={answer.use} />
-    <Limits part={answer.better} />
+    <Limits named part={answer.use} />
+    <Limits named part={answer.better} />
     {productsOf(answer).filter(({ ready }) => !ready).map(({ name }) => <div key={name} className="text-14 text-ink-secondary">{`Technicians cannot see ${name} yet.`}</div>)}
     {answer.approved
       ? <div className="flex items-center justify-between gap-3"><span className="font-medium">Approved</span><Button variant="ghost" disabled={busy} onClick={() => onDecide(answer, false)}>Undo</Button></div>

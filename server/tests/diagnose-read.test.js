@@ -121,6 +121,10 @@ describe('opens by itself', () => {
     await approve('white-footed-ant');
     expect(await openOf(['white-footed-ant', 'yes'])).toBeNull(); // ghost ant is not approved yet
   });
+  test('never when something else it could be, linked or not, reads differently', async () => {
+    expect(await openOf(['white-footed-ant', 'yes'], ['pharaoh-ant', 'likely'])).toBeNull();
+    expect(await openOf(['white-footed-ant', 'yes'], ['pharaoh-ant', 'no'])).toBe('white-footed-ant');
+  });
   test('what is shown and what opens come from one read of the approvals', async () => {
     mockReads.length = 0;
     await openOf(['white-footed-ant', 'yes']);
@@ -154,6 +158,10 @@ describe('on a visit', () => {
     const saysOnly = ANSWERS.filter(({ use, where }) => use && /(Augustine|bermuda|zoysia|bahia)\w* only\b/i.test(where || '')).map(({ slug }) => slug);
     expect(saysOnly).toEqual(['chinch-bug']);
   });
+  test('a variety the answer stays off waits, however it is written', async () => {
+    const on = async (cultivar) => (await answerOn('crabgrass', 'lawn', { grassType: 'bermuda', cultivar })).answer;
+    expect([await on('Tifway 419'), await on('Tifgreen 328'), await on('tifgreen_328'), await on('328')]).toEqual(['use', 'adam', 'adam', 'adam']);
+  });
   test('the yearly limit comes with the product, counted with this amount on top, and one that cannot be read says so', async () => {
     yearUseForProduct.mockResolvedValue({ text: '1 of 1 used', alert: 'Yearly limit reached.', details: [] });
     expect((await answerOn('chinch-bug', 'lawn')).use.products[0].yearUse.alert).toBe('Yearly limit reached.');
@@ -171,6 +179,11 @@ describe('on a visit', () => {
   test('a strong Taurus spray waits unless this home has room for it this year', async () => {
     expect((await answerOn('carpenter-ant', 'pest')).answer).toBe('use');
     expect((await answerOn('carpenter-ant', 'pest', { taurusHigh: false })).answer).toBe('adam');
+  });
+  test('a flea follow-up is Ask Adam: the answer is the first treatment\'s mix', async () => {
+    expect((await answerOn('cat-flea', 'pest')).answer).toBe('use');
+    expect((await answerOn('cat-flea', 'pest', { fleaFollowup: true })).answer).toBe('adam');
+    expect((await answerOn('ghost-ant', 'pest', { fleaFollowup: true })).answer).toBe('use');
   });
   test('off a visit the grass picked counts, and none picked is St. Augustine', async () => {
     const off = async (grassType) => { looks(picked(['doveweed']), best(['doveweed', 'likely'])); return rowNamed(await read({ line: 'lawn', grassType }), 'doveweed').answer.answer; };
@@ -197,6 +210,16 @@ describe('photos that may be kept', () => {
 test('termites are never a product, whatever is approved', async () => {
   looks(picked(['drywood-termite']), best(['drywood-termite', 'yes']));
   expect(rowNamed(await read(), 'drywood-termite').answer).toMatchObject({ answer: 'adam' });
+});
+
+test('the read says which grass its lawn answers are for: the stop\'s own, the one picked, or St. Augustine', async () => {
+  await approve('doveweed');
+  const grassFor = async (over, slug = 'doveweed') => { looks(picked([slug]), best([slug, 'likely'])); return (await read(over)).result.lawnGrass; };
+  const stop = { id: 'v1', row: { id: 'v1' }, line: 'lawn', otherGrasses: [], cultivar: null, taurusHigh: true };
+  expect(await grassFor({ line: 'lawn', grassType: 'st_augustine', visit: { ...stop, grassType: 'zoysia' } })).toBe('zoysia');
+  expect(await grassFor({ line: '', visit: { ...stop, grassType: null } })).toBeNull();
+  expect(await grassFor({ line: '' })).toBe('st_augustine');
+  expect(await grassFor({ line: 'pest', grassType: '' }, 'ghost-ant')).toBeNull();
 });
 
 test('something that stings carries its safety line', async () => {

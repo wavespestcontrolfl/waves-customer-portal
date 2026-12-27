@@ -28,8 +28,7 @@ describe("MonthlyDuesCards", () => {
     render(<MonthlyDuesCards mrrTrend={{ trend: [{ month: "2026-11", mrr: 1100, customers: 14 }], avg_growth_pct: 4 }} mrrBridge={{ months: [] }} />);
     expect(screen.getByText("Monthly dues grow 4% a month on average")).toBeInTheDocument();
     expect(screen.getByText("Monthly dues trend · last 12 months")).toBeInTheDocument();
-    expect(screen.getByText("Monthly dues movement")).toBeInTheDocument();
-    expect(screen.getByText("No recurring-plan movement yet")).toBeInTheDocument();
+    expect(screen.queryByText("Monthly dues movement")).not.toBeInTheDocument();
   });
 
   it("opens on the newest month, and its headline follows the month picked", () => {
@@ -55,12 +54,12 @@ describe("MrrBridgeCard", () => {
     const rebuilt = { ...month, degraded: true };
     render(<MrrBridgeCard bridge={{ months: [rebuilt] }} month={rebuilt} />);
     expect(rowsText()).toEqual(["Added (approx.) (1)+$50", "Lost (approx.) (1)−$25"]);
-    expect(screen.getByText(/Approximate: rebuilt from customer records .* no\s+customer snapshots to compare\./)).toBeInTheDocument();
+    expect(screen.getByText("Approximate, at today’s rates")).toBeInTheDocument();
   });
 });
 
 describe("BillingHealthPanel", () => {
-  it("shows coverage for all recurring plans and for monthly dues, what needs attention, and the recovery link", () => {
+  it("shows coverage for monthly dues, what needs attention, and the recovery link", () => {
     render(
       <MemoryRouter>
         <BillingHealthPanel
@@ -82,9 +81,7 @@ describe("BillingHealthPanel", () => {
       </MemoryRouter>,
     );
 
-    expect(screen.getByText("All recurring plans autopay")).toBeInTheDocument();
-    expect(screen.getByText("Monthly dues autopay (MRR lane)")).toBeInTheDocument();
-    expect(screen.getByText("175 of 249 · 70%")).toBeInTheDocument();
+    expect(screen.getByText("Monthly dues on autopay")).toBeInTheDocument();
     expect(screen.getByText("10 of 14 · 71%")).toBeInTheDocument();
     expect(screen.getByText("No card").parentElement).toHaveTextContent("No card3");
     expect(screen.getByText("Cards expiring (60d)")).toBeInTheDocument();

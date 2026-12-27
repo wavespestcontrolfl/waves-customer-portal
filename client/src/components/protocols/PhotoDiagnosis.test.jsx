@@ -4,113 +4,261 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { adminFetch } from "../../lib/adminFetch";
+import { visitPicks, visitRate } from "../../lib/visit-rates";
 import { fileToImagePart } from "../../utils/ibImages";
 import PhotoDiagnosis from "./PhotoDiagnosis";
 
+const setCount = vi.fn();
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
 vi.mock("../../utils/ibImages", () => ({ fileToImagePart: vi.fn() }));
+vi.mock("../schedule/StockOrders", () => ({ useStockOrders: () => ({ isAdmin: true, setCount, stateOf: ({ order }) => ({ order, busy: false, error: "" }) }) }));
 
-const NEEDLES = { name: "Spanish needles", problem: "weed_spots", confidence: "high", check: "Look for barbed seeds.", inspect: false };
-const CHINCH = { name: "Chinch bugs", problem: "chinch_bugs", confidence: "medium", check: "Part the thatch at the edge.", inspect: false };
-const found = (findings, more) => ({ shows: "problem", grass: "unknown", findings, text: null, ...more });
+const ORDER = { orderSize: { key: "k", label: "1 tube" }, onList: null, request: null };
+const GHOST = { slug: "ghost-ant", name: "Ghost Ant", note: "Dark head, pale body and legs", photo: null, safety: null, answer: {
+  answer: "use", where: "Along the trail.", never: "Never spray on or near the bait.", better: null,
+  use: { products: [{ id: "GEL", name: "Advion Ant Bait Gel", order: ORDER }], amount: "0.5 g per spot along the trail", repeat: null, limits: "Not on food surfaces", grass: [] },
+} };
+const FIRE = { slug: "fire-ant", name: "Fire Ant", note: "Fluffy mound", photo: null, safety: "Stings burn.", answer: {
+  answer: "use", where: "Around the mound.", never: null, better: null,
+  use: { products: [{ id: "BAIT", name: "Advion Fire Ant Bait", order: null }], amount: "0.55 oz (15.5 g) per 1,000 sq ft", repeat: null, limits: null, grass: [] },
+} };
+const PHARAOH = { slug: "pharaoh-ant", name: "Pharaoh Ant", note: "Yellow all over", photo: null, safety: null, answer: { answer: "adam" } };
 const reply = (body, ok = true) => ({ ok, json: async () => body });
 
 let result;
 let answers;
 beforeEach(() => {
-  result = found([NEEDLES, CHINCH]);
+  localStorage.clear();
+  setCount.mockReset();
+  result = { shows: "problem", grass: "unknown", lawnGrass: null, text: null, check: "Look at the body color", open: null, rows: [GHOST, PHARAOH] };
   answers = {
-    "/tech/snap-id/diagnose": async () => reply({ ok: true, result }),
+    "/tech/snap-id/read": async () => reply({ id: "r1", readAt: "2026-12-27T12:00:00Z", result }),
+    "/tech/snap-id/read/r1": async () => reply({ ok: true }),
+    "/tech/office-chat": async () => reply({ message: {} }),
   };
   fileToImagePart.mockReset().mockImplementation(async (file) => ({ data: `${file.name}-data`, mediaType: "image/jpeg", previewUrl: "data:image/jpeg;base64,x" }));
-  adminFetch.mockReset().mockImplementation((path) => answers[path]());
+  adminFetch.mockReset().mockImplementation(async (path) => (answers[path] ? answers[path]() : reply({}, false)));
 });
 afterEach(cleanup);
 
 const button = (name) => screen.getByRole("button", { name });
+const tap = (name) => act(async () => { fireEvent.click(button(name)); });
 const sent = (path) => adminFetch.mock.calls.filter(([url]) => url === path).map(([, options]) => options.body);
-const rows = (name) => within(screen.getByRole("region", { name })).getAllByRole("listitem").map((row) => row.textContent);
 async function diagnose(props, ...names) {
   render(<PhotoDiagnosis onClose={vi.fn()} {...props} />);
   fireEvent.change(screen.getByLabelText("Photos to diagnose"), { target: { files: (names.length ? names : ["a"]).map((name) => new File(["x"], name, { type: "image/jpeg" })) } });
   await act(async () => {});
-  await act(async () => { fireEvent.click(button("Diagnose")); });
+  await tap("Diagnose");
 }
 
-it("reads all the photos once, for the line it was opened from, and says what, how sure and what to check", async () => {
-  await diagnose({ line: "tree_shrub" }, "a", "b");
-  expect(sent("/tech/snap-id/diagnose")).toEqual([{ line: "tree_shrub", grassType: "", images: [{ data: "a-data", mediaType: "image/jpeg" }, { data: "b-data", mediaType: "image/jpeg" }] }]);
-  expect(rows("Likely")).toEqual(["Spanish needlesHigh", "Chinch bugsMedium"]);
-  expect(rows("Check next")).toEqual(["Look for barbed seeds.", "Part the thatch at the edge."]);
-  expect(screen.queryByRole("alert")).toBeNull();
+it("reads all the photos once, then shows one thing to check and the names, with Not sure last", async () => {
+  await diagnose({ line: "pest", visitId: "v1" }, "a", "b");
+  expect(sent("/tech/snap-id/read")).toEqual([{ line: "pest", grassType: "", visitId: "v1", images: [{ data: "a-data", mediaType: "image/jpeg" }, { data: "b-data", mediaType: "image/jpeg" }] }]);
+  expect(screen.getByRole("heading", { name: "Look at the body color" })).toBeVisible();
+  expect(screen.getAllByRole("listitem").map((row) => row.textContent).filter(Boolean)).toEqual(["Ghost AntDark head, pale body and legs", "Pharaoh AntYellow all over", "Not sure"]);
+  expect(screen.queryByText(/Advion/)).toBeNull();
 });
 
-it("names no product off a visit, and asks for none", async () => {
-  await diagnose({ line: "lawn" });
-  expect(adminFetch.mock.calls.map(([path]) => path)).toEqual(["/tech/snap-id/diagnose"]);
-  expect(screen.queryByRole("heading", { name: /^Use/ })).toBeNull();
+it("a tapped name opens what to do, and the first tap is timed", async () => {
+  await diagnose({ line: "pest", visitId: "v1" });
+  await tap(/^Ghost Ant/);
+  for (const words of ["0.5 g per spot along the trail", "Along the trail.", "Never spray on or near the bait.", "Limits: Not on food surfaces"]) expect(screen.getByText(words)).toBeVisible();
+  await tap(/^Pharaoh Ant/);
+  expect(screen.queryByText("Along the trail.")).toBeNull();
+  expect(sent("/tech/snap-id/read/r1")).toEqual([{ tapped: "ghost-ant", seconds: expect.any(Number) }, { tapped: "pharaoh-ant" }]);
+});
+
+it("opens by itself only the one the server says", async () => {
+  result.open = "ghost-ant";
+  await diagnose({ line: "pest", visitId: "v1" });
+  expect(screen.getByText("Along the trail.")).toBeVisible();
+  expect(sent("/tech/snap-id/read/r1")).toEqual([]);
+});
+
+it("Use puts the product on the visit's finish screen, and a second tap takes it back", async () => {
+  await diagnose({ line: "pest", visitId: "v1" });
+  await tap(/^Ghost Ant/);
+  await tap("Use");
+  expect(visitPicks("v1", "pest")).toEqual(["gel"]);
+  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ used: ["ghost-ant"] });
+  await tap("Added");
+  expect(visitPicks("v1", "pest")).toEqual([]);
+  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ used: [] });
+});
+
+it("Use never changes the strength the visit was mixed at", async () => {
+  result.rows = [FIRE];
+  await diagnose({ line: "pest", visitId: "v1" });
+  await tap(/^Fire Ant/);
+  await tap("Use");
+  expect(visitPicks("v1", "pest")).toEqual(["bait"]);
+  expect(visitRate("v1", "BAIT")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Order/ })).toBeNull(); // nothing to order it with
+});
+
+it("off a visit there is Order and no Use", async () => {
+  await diagnose({ line: "pest" });
+  await tap(/^Ghost Ant/);
+  expect(screen.queryByRole("button", { name: "Use" })).toBeNull();
+  await tap("Order Advion Ant Bait Gel");
+  expect(setCount).toHaveBeenCalledWith(expect.objectContaining({ productId: "GEL", ordersReadAt: "2026-12-27T12:00:00Z" }), ORDER, 1);
+});
+
+it("a yearly limit reached is said beside the product, and Use stays", async () => {
+  result.rows = [{ ...FIRE, answer: { ...FIRE.answer, use: { ...FIRE.answer.use, products: [{ ...FIRE.answer.use.products[0], yearUse: { text: "1 of 1 used", alert: "Yearly limit reached.", details: [] } }] } } }];
+  await diagnose({ line: "pest", visitId: "v1" });
+  await tap(/^Fire Ant/);
+  expect(screen.getByText("1 of 1 used. Yearly limit reached.")).toBeVisible();
+  expect(button("Use")).toBeEnabled();
+});
+
+it("any other warning in the library shows once its row is opened", async () => {
+  result.rows = [{ ...PHARAOH, caution: "It can bite." }];
+  await diagnose({ line: "pest" });
+  expect(screen.queryByText("It can bite.")).toBeNull();
+  await tap(/^Pharaoh Ant/);
+  expect(screen.getByText("It can bite.")).toBeVisible();
+});
+
+it("Ask Adam sends a technician's photos and the name to Message office", async () => {
+  await diagnose({ line: "pest", visitId: "v1" });
+  await tap(/^Pharaoh Ant/);
+  expect(screen.getByText("Do not treat or quote it. Finish the visit.")).toBeVisible();
+  await tap("Ask Adam");
+  const [form] = sent("/tech/office-chat");
+  expect([form.get("body"), form.get("stopKey"), form.getAll("photos").length]).toEqual(["Diagnose: Pharaoh Ant", "row:v1", 1]);
+  expect(screen.getByRole("status")).toHaveTextContent("Sent to Adam");
+});
+
+it("Ask Adam that does not go says so and can be sent again", async () => {
+  answers["/tech/office-chat"] = async () => reply({}, false);
+  await diagnose({ line: "pest" });
+  await tap("Not sure");
+  await tap("Ask Adam");
+  expect(screen.getByRole("alert")).toHaveTextContent("Not sent. Try again.");
+  expect(button("Ask Adam")).toBeEnabled();
+});
+
+it("on the owner's login it reads Save, and sends no message", async () => {
+  await diagnose({ line: "pest", isAdmin: true });
+  await tap("Not sure");
+  await tap("Save");
+  expect(screen.getByRole("status")).toHaveTextContent("Saved");
+  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ ownerSlug: "not-sure" });
+  expect(sent("/tech/office-chat")).toEqual([]);
+});
+
+it("a read that was not kept says so to the owner, with nothing to tap that cannot work", async () => {
+  answers["/tech/snap-id/read"] = async () => reply({ id: null, readAt: "2026-12-27T12:00:00Z", result });
+  await diagnose({ line: "pest", isAdmin: true });
+  await tap("Not sure");
+  expect(screen.getByRole("alert")).toHaveTextContent("This read was not saved.");
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+});
+
+it("something that stings shows its warning by name whatever is tapped", async () => {
+  result.rows = [FIRE, GHOST];
+  await diagnose({ line: "pest" });
+  expect(screen.getByRole("alert")).toHaveTextContent("Fire Ant: Stings burn.");
 });
 
 it.each([
-  ["another grass than this lawn's", { line: "lawn" }, "bahia", "Check the grass. It looks like Bahia."],
+  ["another grass than the answers are for", { line: "lawn" }, "bahia", "Check the grass. It looks like Bahia."],
+  ["more than one grass", { line: "lawn" }, "mixed", "Check the grass. It looks like more than one kind."],
   ["the same grass", { line: "lawn" }, "st_augustine", null],
-  ["a visit with that grass", { line: "lawn", grass: "bahia" }, "bahia", null],
   ["a grass that cannot be told", { line: "lawn" }, "unknown", null],
   ["a lawn behind a pest", { line: "pest" }, "bahia", null],
 ])("warns about the grass only when it is another one: %s", async (_name, props, grass, words) => {
-  result = found([NEEDLES], { grass });
+  Object.assign(result, { grass, lawnGrass: props.line === "lawn" ? "st_augustine" : null });
   await diagnose(props);
   if (words) expect(screen.getByRole("alert")).toHaveTextContent(words);
   else expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("sends termites and wood damage to an inspection", async () => {
-  result = found([{ ...CHINCH, name: "Termite tubes", inspect: true }]);
+it("with five photos there is no room for another, so one can still come off, and nothing is read again by itself", async () => {
+  await diagnose({ line: "pest" }, "a", "b", "c", "d", "e");
+  expect(screen.queryByRole("button", { name: "Add photo" })).toBeNull();
+  await tap("Remove photo 2");
+  expect(button("Add photo")).toBeEnabled();
+  expect(button("Diagnose")).toBeEnabled();
+  expect(sent("/tech/snap-id/read")).toHaveLength(1);
+});
+
+it("a wrong photo comes off after a read, and nothing is read again by itself", async () => {
+  await diagnose({ line: "pest" }, "a", "b");
+  await tap("Remove photo 2");
+  expect(screen.queryByRole("button", { name: "Not sure" })).toBeNull();
+  expect(button("Diagnose")).toBeEnabled();
+  expect(sent("/tech/snap-id/read")).toHaveLength(1);
+});
+
+it("the only photo comes off after a read too", async () => {
   await diagnose({ line: "pest" });
-  expect(screen.getByRole("alert")).toHaveTextContent("Confirm before treating or quoting.");
+  await tap("Remove photo 1");
+  expect(screen.queryByRole("img")).toBeNull();
+  expect(button("Add photo")).toBeEnabled();
 });
 
-it.each([["nothing_wrong", "Nothing wrong in these photos."], ["unreadable", "Could not see enough. Take closer photos."]])("says when there is no finding: %s", async (shows, words) => {
-  result = found([], { shows });
-  await diagnose({ line: "lawn" });
-  expect(screen.getByText(words)).toBeVisible();
+it("two names with one product: taking it back under either takes it off both", async () => {
+  result.rows = [GHOST, { ...GHOST, slug: "white-footed-ant", name: "White-footed Ant" }];
+  await diagnose({ line: "pest", visitId: "v1" });
+  await tap(/^Ghost Ant/);
+  await tap("Use");
+  await tap(/^White-footed Ant/);
+  await tap("Added");
+  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ used: [] });
 });
 
-it("reads a label and checks it for the job, and a gate code to copy", async () => {
-  const text = { category: "label", name: "Weed Killer C", confidence: "medium", summary: "Look.", extractedText: "EPA Reg. No. 1-2", protocol: null, fieldGuidance: [], safetyNotes: ["Not on St. Augustine."] };
-  result = found([], { shows: "label", text });
-  await diagnose({ line: "lawn" });
-  expect(rows("Likely")).toEqual(["Weed Killer CMedium"]);
-  expect(rows("Safety")).toEqual(["Not on St. Augustine."]);
-  await act(async () => { fireEvent.click(button("Check")); });
-  expect(sent("/tech/snap-id/diagnose")[1]).toMatchObject({ line: "lawn", grassType: "st_augustine" });
+it("notes go one at a time, so an undo never lands before its Use", async () => {
+  let land;
+  await diagnose({ line: "pest", visitId: "v1" });
+  await tap(/^Ghost Ant/);
+  answers["/tech/snap-id/read/r1"] = () => new Promise((resolve) => { land = () => resolve(reply({ ok: true })); });
+  await tap("Use");
+  await tap("Added");
+  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ used: ["ghost-ant"] });
+  answers["/tech/snap-id/read/r1"] = async () => reply({ ok: true });
+  await act(async () => { land(); });
+  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ used: [] });
+});
+
+it("nothing on the list, nothing wrong and too dark each still end in Not sure", async () => {
+  Object.assign(result, { rows: [], check: null });
+  await diagnose({ line: "pest" });
+  expect(screen.getByRole("heading", { name: "Nothing on the list fits" })).toBeVisible();
   cleanup();
-  result = found([], { shows: "gate_code", text: { ...text, category: "gate_code", name: "Gate code", extractedText: "4471#", safetyNotes: [] } });
-  await diagnose({});
-  expect(screen.getByText("4471#")).toBeVisible();
+  result.shows = "nothing_wrong";
+  await diagnose({ line: "pest" });
+  expect(screen.getByText("Nothing wrong in these photos.")).toBeVisible();
+  cleanup();
+  result.shows = "unreadable";
+  await diagnose({ line: "pest" });
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not see enough. Take closer photos.");
+  expect(button("Not sure")).toBeVisible();
+});
+
+it("a label is read with its text and can be checked for a job", async () => {
+  Object.assign(result, { shows: "label", rows: [], text: { category: "label", name: "LESCO Crosscheck Plus", confidence: "medium", extractedText: "EPA Reg. No. 10404-120", safetyNotes: [], fieldGuidance: [] } });
+  await diagnose({ line: "pest" });
+  expect(screen.getByText("LESCO Crosscheck Plus")).toBeVisible();
+  expect(within(screen.getByRole("region", { name: "Check for" })).getByRole("button", { name: "Check" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Not sure" })).toBeNull();
+});
+
+it("on a visit a label is read for that visit, with no other job to pick", async () => {
+  Object.assign(result, { shows: "label", rows: [], text: { category: "label", name: "LESCO Crosscheck Plus", confidence: "medium", extractedText: "EPA Reg. No. 10404-120", safetyNotes: [], fieldGuidance: [] } });
+  await diagnose({ line: "pest", visitId: "v1" });
+  expect(screen.getByText("LESCO Crosscheck Plus")).toBeVisible();
   expect(screen.queryByRole("region", { name: "Check for" })).toBeNull();
 });
 
-it("keeps the photos to try again when the read fails", async () => {
-  answers["/tech/snap-id/diagnose"] = async () => reply({ error: "Could not read the photos. Try again." }, false);
+it("another photo drops the answer; a read that failed keeps the photos", async () => {
   await diagnose({ line: "pest" });
+  fireEvent.change(screen.getByLabelText("Photos to diagnose"), { target: { files: [new File(["x"], "b")] } });
+  await act(async () => {});
+  expect(screen.queryByRole("button", { name: "Not sure" })).toBeNull();
+  answers["/tech/snap-id/read"] = async () => reply({ error: "Could not read the photos. Try again." }, false);
+  await tap("Diagnose");
   expect(screen.getByRole("alert")).toHaveTextContent("Could not read the photos. Try again.");
-  expect(button("Diagnose")).toBeEnabled();
-});
-
-// The label's warnings for a grass need it, and a second read is paid.
-it.each([["the lawn's own grass", { line: "lawn", grass: "zoysia" }, "zoysia"], ["St. Augustine with no visit", { line: "lawn" }, "st_augustine"], ["no grass when the visit's is not known", { line: "lawn", grass: null }, ""]])("sends %s with the first read", async (_when, props, grassType) => {
-  await diagnose(props);
-  expect(sent("/tech/snap-id/diagnose")).toMatchObject([{ line: "lawn", grassType }]);
-});
-
-it("offers one photo as an example to the owner only", async () => {
-  await diagnose({ line: "pest", canSaveExample: true });
-  expect(button("Save example")).toBeVisible();
-  cleanup();
-  await diagnose({ line: "pest", canSaveExample: true }, "a", "b");
-  expect(screen.queryByRole("button", { name: "Save example" })).toBeNull();
-  cleanup();
-  await diagnose({ line: "pest" });
-  expect(screen.queryByRole("button", { name: "Save example" })).toBeNull();
+  expect(screen.getAllByRole("img")).toHaveLength(2);
 });

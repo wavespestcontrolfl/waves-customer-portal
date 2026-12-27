@@ -18,11 +18,12 @@ const { productThumb } = require('./product-thumbs');
 // A name equal to a product's in Inventory also lists that product under these services (product-services.js), so gloves and the spray
 // bottle go by their picture's name: every service uses them.
 // The names in small letters with dashes are picture files, most of them a plain example of the tool and not the brand we own.
+// `flow`: the maker's own number, as on its Equipment row (20261227220000), shown under the name on Truck and the SOPs. No mix reads it.
 const GEAR = {
-  bg_sprayer: { name: 'B&G sprayer', machine: 'B&G 1 gal sprayer N124-S' },
-  backpack_sprayer: { name: 'FlowZone backpack', machine: 'FlowZone Typhoon 2.5 #1' },
+  bg_sprayer: { name: 'B&G sprayer', machine: 'B&G 1 gal sprayer N124-S', flow: 'Large pin 8.9 oz/min, coarse fan 14.1' },
+  backpack_sprayer: { name: 'FlowZone backpack', machine: 'FlowZone Typhoon 2.5 #1', flow: 'Up to 1.12 gal/min' },
   // Weed killers have their own backpack, so a day with lawn and pest takes two.
-  weed_backpack: { name: 'FlowZone #1, weeds', machine: 'FlowZone Typhoon 3.0 #1' },
+  weed_backpack: { name: 'FlowZone #1, weeds', machine: 'FlowZone Typhoon 3.0 #1', flow: 'Up to 1.12 gal/min' },
   flowzone_battery: { name: 'FlowZone battery', machine: 'FlowZone 18V battery' },
   milwaukee_batteries: { name: 'Milwaukee batteries', machine: 'Milwaukee M18 battery' },
   // The gun stays on the truck (owner 2026-12-26); its screw-on tip is what to bring. Yellow is LESCO's 2 gpm tip (009510) for this gun
@@ -164,7 +165,7 @@ function gearFor({ services, required, products, isLawn = false }) {
   gearOfProducts(products.filter((use) => use.selected), keys, isLawn).forEach((key) => keys.add(key));
   pairedWith(keys, isLawn).forEach((key) => keys.add(key));
   return [...keys].sort((a, b) => notes.has(a) - notes.has(b))
-    .map((key) => ({ key, name: GEAR[key]?.name || labels.get(key), checklist: labels.get(key) || null, ...(notes.has(key) && { note: notes.get(key) }) }));
+    .map((key) => ({ key, name: GEAR[key]?.name || labels.get(key), checklist: labels.get(key) || null, flow: GEAR[key]?.flow, ...(notes.has(key) && { note: notes.get(key) }) }));
 }
 
 /** The gear of a booked visit, read for its job card facts. Never fatal: a failed read leaves it out (null). */
@@ -188,8 +189,8 @@ async function gearForVisit({ facts, products, conn = db }) {
 /** Gear key -> its stock picture, where there is one. */
 const gearPhotos = () => Object.fromEntries(Object.entries(GEAR).map(([key, { machine }]) => [key, productThumb(machine)]).filter(([, url]) => url));
 
-/** The same gear, each with its stock picture or null, for a screen. */
-const withGearPhotos = (gear) => { const photos = gearPhotos(); return gear.map((item) => ({ ...item, photo: photos[item.key] || null })); };
+/** The same gear, each with its stock picture or null and its flow, for a screen. */
+const withGearPhotos = (gear) => { const photos = gearPhotos(); return gear.map((item) => ({ ...item, photo: photos[item.key] || null, flow: GEAR[item.key]?.flow })); };
 
 /** A cockroach visit's gear with its pictures, for the stop's Products screen (owner 2026-12-27); every other program's is on Truck alone. */
 async function gearForCard({ facts, procedure, products, conn = db }) {

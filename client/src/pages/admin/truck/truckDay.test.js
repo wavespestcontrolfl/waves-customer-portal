@@ -18,11 +18,11 @@ describe('truck day', () => {
   });
 
   it('names each tool to bring once, and leaves one the truck is known to lack under Missing', () => {
-    const sprayer = { key: 'bg_sprayer', name: 'B&G sprayer', checklist: 'B&G 1 gal sprayer' };
+    const sprayer = { key: 'bg_sprayer', name: 'B&G sprayer', checklist: 'B&G 1 gal sprayer', flow: '8.9 oz/min' };
     const light = { key: 'flashlight', name: 'Flashlight', checklist: 'Flashlight' };
     const sam = row([visit('a'), visit('b')], { a: check({ gear: [sprayer, light] }), b: check({ gear: [sprayer] }) },
       { trucks: [truck({ missingTools: [{ serviceId: 'a', tools: ['Flashlight'] }] })], gearPhotos: { bg_sprayer: 'photo' } });
-    expect(sam.bring).toEqual([{ key: 'bg_sprayer', name: 'B&G sprayer', photo: 'photo' }]);
+    expect(sam.bring).toEqual([{ key: 'bg_sprayer', name: 'B&G sprayer', flow: '8.9 oz/min', photo: 'photo' }]);
     expect(sam.tools).toEqual(['Flashlight']);
     expect(row([visit('a')], { a: check({ gear: null }) }).bring).toEqual([]);
   });

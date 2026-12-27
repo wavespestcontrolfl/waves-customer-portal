@@ -350,6 +350,28 @@ async function visitsThatRan(conn, voiceIdents) {
   return ran;
 }
 
+// The customer's own visit moved after an event, on the same Eastern day: a technician pressed En route, arrived or
+// completed it (owner 2026-12-27: "they can ask, hey, how long do you get here? We can press en route, and then that
+// could count"). The missed-call bell's own rule (missed-call-bell.js VISIT_UNDERWAY_SQL) for a batch, by customer id
+// only. Items: { id, customerId, anchor }; answers Map(item id -> the first such time).
+const VISIT_MOVED_COLUMNS = ['en_route_at', 'arrived_at', 'completed_at'];
+async function visitsMovedAfter(conn, items) {
+  const moved = new Map();
+  const owners = items.filter((i) => i.customerId && i.anchor);
+  if (!owners.length) return moved;
+  const since = new Date(Math.min(...owners.map((i) => i.anchor.getTime())));
+  const rows = await conn('scheduled_services').whereIn('customer_id', unique(owners.map((i) => String(i.customerId))))
+    .where((w) => VISIT_MOVED_COLUMNS.forEach((col) => w.orWhere(col, '>', since)))
+    .select('customer_id', ...VISIT_MOVED_COLUMNS);
+  for (const { id, customerId, anchor } of owners) {
+    const times = rows.filter((r) => String(r.customer_id) === String(customerId))
+      .flatMap((r) => VISIT_MOVED_COLUMNS.map((col) => asDate(r[col])))
+      .filter((at) => at && at > anchor && etDateString(at) === etDateString(anchor));
+    if (times.length) moved.set(id, new Date(Math.min(...times)));
+  }
+  return moved;
+}
+
 // The visits that ran (completed_at set, a status that is not one that never ran) for these
 // items' customers, completed after the earliest anchor: one query for the batch.
 async function completedVisitRows(conn, withCustomer) {
@@ -602,6 +624,7 @@ async function attachPersonEmails(conn, idents, bundles) {
  * @returns {Promise<Map<string, object>>} notification id -> bundle
  *   { anchor, shared (sms), pending (sms), textAt, backAt, inAt, aiInAt (voice: a call in the AI answered),
  *     voicemailDoneAt (voice: Mark done in the Voicemail tab), visitAt, quote, replyAt, visitRanAt,
+ *     visitMovedAt (refs.visitMoves only: visitsMovedAfter),
  *     staffActionAt, staffActionKind (sms) };
  *   an item whose subject cannot be identified is absent (never judged).
  */
@@ -647,6 +670,9 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
   const replyRows = shared.size ? await ownReplyRows(conn, { customerIds, peers, since }) : [];
   const visits = await bookedVisits(customerIds);
   const ranVisits = await visitsThatRan(conn, idents.filter((i) => i.item.kind === 'voice'));
+  // Only for an item whose class counts it (refs.visitMoves: the "called back, we still owe" bell).
+  const movedVisits = await visitsMovedAfter(conn, idents.filter((i) => i.item.refs.visitMoves)
+    .map((i) => ({ id: String(i.item.id), customerId: i.customerId, anchor: i.since })));
   const staffActed = await staffActionsAfterTexts(conn, smsIdents);
   for (const ident of idents) {
     const { item, customerId } = ident;
@@ -666,6 +692,7 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
       quote: false,
       replyAt: null,
       visitRanAt: ranVisits.get(String(item.id)) || null,
+      visitMovedAt: movedVisits.get(String(item.id)),
       ...staffActionFields(staffActed, item),
     };
     bundle.quote = await quoteHandedOff(conn, ident, bundle);
@@ -676,4 +703,4 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
   return bundles;
 }
 
-module.exports = { loadContactBundles, personEmailsAfter, loadAutoSentGmailIds, visitsCompletedAfterBell, HOLD_VOICEMAIL_AT_SQL, sharedPhoneItems };
+module.exports = { loadContactBundles, personEmailsAfter, visitsMovedAfter, loadAutoSentGmailIds, visitsCompletedAfterBell, HOLD_VOICEMAIL_AT_SQL, sharedPhoneItems };
