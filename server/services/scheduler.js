@@ -1067,10 +1067,9 @@ async function runNightlyRetentionSweeps() {
   }
   // Diagnose photos and reads are kept one year (owner 2026-12-27).
   try {
-    const gone = await require('./diagnose-reads').purgeOldReads();
-    if (gone > 0) logger.info(`[diagnose-reads-purge] Removed ${gone} read(s) older than a year`);
+    await require('./diagnose-reads').purgeOldReads();
   } catch (err) {
-    logger.error(`diagnose_reads purge failed: ${err.code || err.name}`);
+    logger.error(`diagnose_reads purge failed: ${err.code}`);
   }
   try {
     const deleted = require('../config/feature-gates').emailFileCleanupLive() ? await require('./email/email-files').deleteOldFiles() : 0;

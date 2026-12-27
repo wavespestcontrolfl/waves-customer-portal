@@ -2,9 +2,10 @@
  * /api/tech/snap-id — Waves Vision "Snap-to-ID" Button (Pest / Weed / Label / Gate Code).
  *
  * Behind GATE_TECH_SNAP_ID (strict opt-in, ships dark).
- * Stateless: validates JPEG/PNG/WebP photo bytes, calls server/services/tech-snap-id.js,
- * and returns deterministic Waves protocol data from protocols.json. Never stores photos,
- * never reads/writes customer records, and never sends customer messages.
+ * /analyze and /diagnose are stateless: they validate JPEG/PNG/WebP photo bytes, return deterministic Waves
+ * protocol data from protocols.json, never store photos and never read or write customer records.
+ * /read (Diagnose from the approved library) reads the stop's grass and product history and keeps its photos
+ * one year for staff (services/diagnose-reads.js). None of them sends a customer message.
  */
 const express = require('express');
 const rateLimit = require('express-rate-limit');

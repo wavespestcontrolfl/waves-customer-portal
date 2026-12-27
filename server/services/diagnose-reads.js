@@ -53,6 +53,7 @@ async function purgeOldReads({ limit = 200 } = {}) {
     const results = await Promise.allSettled(keys.map((key) => PhotoService.deletePhoto(key)));
     if (results.every(({ status }) => status === 'fulfilled')) gone += await reads().where({ id }).del();
   }
+  if (gone) logger.info(`[diagnose-reads] removed ${gone} read(s) older than a year`);
   return gone;
 }
 
