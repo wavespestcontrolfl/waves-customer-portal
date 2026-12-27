@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { cn, UiSurface, buttonStyles } from "../../../components/ui";
 import {
-  BarRow, CHART_ALERT, CHART_INK, CHART_PRIOR, CHART_SUCCESS, EmptyState, fmtMoney,
+  BarRow, CHART_ALERT, CHART_INK, CHART_PRIOR, CHART_SUCCESS, fmtMoney,
 } from "../../../components/dashboard/chartPrimitives";
 import { formatETDate } from "../../../lib/timezone";
 import { RowLink } from "./RowLink";
@@ -44,8 +44,11 @@ function CogsParts({ parts }) {
   );
 }
 
+// Costs count before the month's first revenue: that is a loss, not an empty report.
+export const hasBridge = (bridge) => Boolean(bridge.rows?.some((row) => row.amount));
+
 export default function EbitdaBridgeCard({ bridge }) {
-  if (!bridge?.rows?.length || !(bridge.revenue > 0)) return <EmptyState>No completed revenue yet this month</EmptyState>;
+  const longest = Math.max(bridge.revenue, ...bridge.rows.map((row) => Math.abs(row.amount)));
   const entered = bridge.overheadEntered && bridge.overheadBasis === "entered";
   return (
     <UiSurface>
@@ -56,7 +59,7 @@ export default function EbitdaBridgeCard({ bridge }) {
             key={row.key}
             label={row.label}
             value={<Amount row={row} />}
-            share={(Math.abs(row.amount) / bridge.revenue) * 100}
+            share={(Math.abs(row.amount) / longest) * 100}
             color={barColor(row)}
           >
             {row.key === "cogs" && <CogsParts parts={bridge.cogsDetail} />}

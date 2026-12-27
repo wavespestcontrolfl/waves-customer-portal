@@ -65,12 +65,14 @@ function routeMetrics(routes) {
 }
 
 // The week's numbers, without any that had nothing to count.
-export const opsCells = (data) => [
+const opsCells = (data) => [
   ["Voicemail Rate", voicemailMetrics(data.aiCallShare)],
   ["Drive / Stop", driveMetrics(data.driveMinutesPerStop)],
   ["Self-Serve & AI Bookings", bookingMetrics(data.bookingsWithoutStaff)],
   ["AI Route Adherence", routeMetrics(data.aiRouteDays)],
 ].filter(([, metric]) => metric);
+const hasPicker = ({ customerPickerConversion: picker }) => Boolean(picker?.error || picker?.denominator > 0);
+export const hasOps = (data) => opsCells(data).length > 0 || hasPicker(data);
 
 export default function OpsScoreboardCard({ data }) {
   const picker = data.customerPickerConversion;
@@ -80,7 +82,7 @@ export default function OpsScoreboardCard({ data }) {
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {opsCells(data).map(([label, metric]) => <MetricCell key={label} label={label} {...metric} />)}
       </div>
-      {(picker?.error || picker?.denominator > 0) && (
+      {hasPicker(data) && (
         <div className="mt-2.5 text-ui-caption text-ink-secondary u-nums">
           Online time-picker conversion:{" "}
           {picker.error ? "unavailable" : <>

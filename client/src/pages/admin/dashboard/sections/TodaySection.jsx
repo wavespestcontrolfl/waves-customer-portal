@@ -4,7 +4,7 @@ import DashboardSection from "../DashboardSection";
 import DashboardFeed from "../DashboardFeed";
 import WorkdayOverview from "../WorkdayOverview";
 import BuyerViewRow from "../BuyerViewRow";
-import OpsScoreboardCard, { opsCells } from "../OpsScoreboardCard";
+import OpsScoreboardCard, { hasOps } from "../OpsScoreboardCard";
 import PaidCallbacksCard from "../PaidCallbacksCard";
 import OwnerScorecard from "../OwnerScorecard";
 import PaceCard from "../PaceCard";
@@ -18,7 +18,7 @@ function TodayExtraReports({ buyerView, opsScoreboard, pending, onRetry }) {
   return (
     <>
       <BuyerViewRow data={buyerView} pending={pending.buyerView} onRetry={onRetry} />
-      {(!opsScoreboard || opsCells(opsScoreboard).length > 0) && (
+      {(!opsScoreboard || hasOps(opsScoreboard)) && (
         <ChartCard {...opsHead(opsScoreboard, opsSub)} className="mb-4">
           <DashboardFeed value={opsScoreboard} pending={pending.opsScoreboard} label="weekly ops scoreboard" onRetry={onRetry}>
             <OpsScoreboardCard data={opsScoreboard} />

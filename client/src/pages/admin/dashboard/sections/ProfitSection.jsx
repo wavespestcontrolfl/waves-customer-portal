@@ -8,7 +8,7 @@ import {
 import DashboardSection from "../DashboardSection";
 import RouteCalculators from "../RouteCalculators";
 import { KnownTile, KpiStrip, KpiTile } from "../KpiTile";
-import EbitdaBridgeCard from "../EbitdaBridgeCard";
+import EbitdaBridgeCard, { hasBridge } from "../EbitdaBridgeCard";
 import { ebitdaHead, techHead } from "../section-headlines";
 
 // Hidden until the time clock has shifts.
@@ -115,7 +115,7 @@ export default function ProfitSection({
         </KpiStrip>
       </div>
 
-      {(!ebitda || ebitda.revenue > 0) && (
+      {(!ebitda || hasBridge(ebitda)) && (
         <ChartCard {...ebitdaHead(ebitda)} className="mb-4 md:mb-5">
           <DashboardFeed {...feed("ebitda", ebitda, "profitability")}>
             <EbitdaBridgeCard bridge={ebitda} />
