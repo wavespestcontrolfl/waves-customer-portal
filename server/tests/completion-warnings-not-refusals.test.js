@@ -114,3 +114,62 @@ describe('a name the alert rules refuse still alerts, in plain words', () => {
     expect(() => compose.composeAdminAlert(spec)).not.toThrow();
   });
 });
+
+// Owner 2026-12-26, about a finished visit's product warnings: "i just want an admin notification, thats it".
+describe('the findings only the office hears of', () => {
+  const office = require('../services/completion-office-findings');
+  const line = (over, message) => ({ code: 'application_limit_yearly_chemical_sum', family: 'celsius_lawn_amount', productName: 'Celsius WG', over, message });
+  const YEAR = "Celsius WG: 114 g recorded on this lawn in the last 365 days. The label allows 12.2 g a year on 2,537 sq ft, so it is over the yearly limit. Check 4 oz on Sep 26, 2026: more than a full year's amount in one entry. Warning only.";
+
+  test('each kind is one alert in words the alert rules accept, linked to the customer', async () => {
+    const findings = [
+      ...office.yearlySumFindings([line(true, YEAR), line(false, 'at the maximum')], 'p-cel'),
+      ...office.bermudaRateFindings([{ message: 'm', current: 0.15, max: 0.1437 }, { message: 'at 95%', current: 0.14, max: 0.1437 }]),
+      ...office.savedRuleFindings({
+        blackout: { advisory: true, blocks: [{ code: 'nitrogen_blackout', message: 'the plan' }, { code: 'actual_nitrogen_blackout', message: 'Fixture County restricts nitrogen; actual completion products include nitrogen.' }, { code: 'actual_north_port_product_window', message: 'Fixture TECH is recorded as applied, but North Port holds this product; the plan held it back.' }] },
+        nLimit: { advisory: true, blocks: [{ code: 'unquantified_liquid_nitrogen', message: 'Fixture Feed was applied in an amount the nutrient ledger cannot convert' }, { code: 'actual_annual_n_budget_exceeded', message: 'y', pounds: { added: '0.50', total: '4.50', limit: 4 } }] },
+        manager: { advisory: true, blocks: [{ code: 'off_protocol_product', message: 'plan' }, { code: 'high_rate_application', productId: 'p-1', productName: 'Fixture SC', message: 'Fixture SC rate 5 oz/1k exceeds label max 3 oz/1k.' }, { code: 'successive_application_limit', productId: 'p-2', productName: 'Fixture WG', message: 'x', evidence: { limit: 2 } }] },
+        treeShrub: [{ code: 'tree_shrub_np_blackout', message: 'x' }, { code: 'tree_shrub_pollinator_block', message: 'x' }, { code: 'tree_shrub_photos_required', message: 'x' }],
+      }),
+    ];
+    await notifyOfficeOfLimitFindings({ svc, record, findings });
+    const calls = compose.raiseAdminAlert.mock.calls;
+    for (const [, spec] of calls) {
+      expect(() => compose.composeAdminAlert(spec)).not.toThrow();
+      expect(spec.link).toBe('/admin/customers?customerId=customer-1');
+    }
+    expect(calls.map(([, spec]) => spec.action)).toEqual(['review Celsius WG yearly amount', 'review Recognition yearly amount', 'review a product used during a ban', 'review an insect product used near bees', 'review yearly nitrogen on a lawn', 'review nitrogen not counted on a lawn', 'review Fixture SC label rate', 'review Fixture WG uses in a row']);
+    // A shared total: the product took part in it, and may be under its own maximum.
+    expect(calls[0][1].why).toBe('With Celsius WG, this property is over a yearly maximum.');
+    const details = calls.map(([, , opts]) => opts.detail);
+    expect(details[0]).toContain('Check 4 oz on Sep 26, 2026');
+    expect(details[0]).not.toContain('Warning only');
+    expect(details[2]).toContain('Fixture County restricts nitrogen on this date, and a product with nitrogen was recorded.');
+    expect(details[2]).toContain('Fixture TECH was recorded, and North Port holds that product from June to September.');
+    expect(details[2]).toContain('Nitrogen and phosphorus are banned on trees and shrubs here from June 1 through September 30');
+    expect(details[4]).toContain('which makes 4.50 for the year. The limit is 4.');
+    expect(details[5]).toMatch(/^Fixture Feed was recorded in an amount/);
+    expect(details[6]).toContain('Fixture SC rate 5 oz per 1,000 sq ft is over the label maximum of 3 oz per 1,000 sq ft.');
+    expect(details[7]).toContain('no more than 2 in a row');
+    expect(calls[0][2].dedupeKey).toBe('application-limit-finding:record-1:application_limit_yearly_chemical_sum:celsius_lawn_amount:yearly_chemical_sum');
+  });
+
+  test('two products of one shared total ring once, and not at all when either already rings for its own yearly rate', () => {
+    const pair = ['a', 'b'].flatMap((id) => office.yearlySumFindings([line(true, YEAR)], id));
+    expect(office.oneEach(pair)).toHaveLength(1);
+    for (const productId of ['a', 'b']) expect(office.notAlreadyRung(pair, [{ limitType: 'annual_max_rate', productId }])).toEqual([]);
+    expect(office.notAlreadyRung(pair, [{ limitType: 'annual_max_apps', productId: 'a' }])).toHaveLength(2);
+  });
+
+  test('a long catalog name still fits the headline', async () => {
+    await notifyOfficeOfLimitFindings({ svc, record, findings: office.yearlySumFindings([{ ...line(true, YEAR), productName: 'Nufarm Arena 0.25G Clothianidin 0.25 Systemic Granular Insecticide' }], 'p-a') });
+    expect(() => compose.composeAdminAlert(compose.raiseAdminAlert.mock.calls[0][1])).not.toThrow();
+  });
+
+  test('nothing banned, a plan-only line, or one an admin approved at the closeout: no alert', () => {
+    const blocks = [{ code: 'actual_nitrogen_blackout', message: 'a; b' }];
+    expect(office.savedRuleFindings({ blackout: null, nLimit: null })).toEqual([]);
+    expect(office.savedRuleFindings({ blackout: { advisory: true, blocks: [{ code: 'nitrogen_blackout', message: 'plan' }] }, nLimit: null })).toEqual([]);
+    expect(office.savedRuleFindings({ blackout: { blocks, approvedByRole: 'admin' }, nLimit: null })).toEqual([]);
+  });
+});

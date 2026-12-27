@@ -279,7 +279,7 @@ test.each([
   [{ completionSmsStatus: 'no_phone' }, /no phone number/],
   [{ invoiceId: null }, /No invoice was made/],
   [{ invoiceStatus: 'paid', invoiceTotal: 0 }, /The invoice is paid\.$/],
-  [{ completionAdvisories: ['Suspend SC: stock is now below zero.'] }, /stock is now below zero/],
+  [{ completionAdvisories: ['Suspend SC: stock is now below zero.'] }, /^(?!.*below zero)/],
 ])('the answer says what the completion itself reported: %j', async (body, words) => {
   complete.mockResolvedValue({ status: 200, body: { ...DONE, ...body } });
   expect(await confirm(await preview())).toMatchObject({ success: true, note: expect.stringMatching(words) });

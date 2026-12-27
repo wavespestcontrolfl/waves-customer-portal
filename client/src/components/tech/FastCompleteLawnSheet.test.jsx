@@ -4138,16 +4138,16 @@ describe('a visit already invoiced from the payment flow', () => {
   });
 });
 
-// Owner 2026-11-26: the server only warns. Its completionAdvisories show on the finished screen.
+// Owner 2026-12-26: product warnings after a visit are the office's notifications, never this screen.
 describe('the finished screen', () => {
-  test('lists the server\'s completion advisories, and nothing extra without them', async () => {
-    const advisory = 'Oxadiazon (Ronstar) is not meant for a home lawn. It was recorded and the office will review it.';
-    completeAnswer = { success: true, invoiceId: null, completionAdvisories: [advisory, '', advisory, 'Stock shortfall: Celsius WG was recorded, not taken from stock.'] };
-    await openSheet();
+  test('a product warning shows no line and holds nothing: straight to the next stop', async () => {
+    const warning = 'Celsius WG: 114 g recorded on this lawn in the last 365 days.';
+    completeAnswer = { success: true, invoiceId: null, completionAdvisories: [warning] };
+    const { onCompleted } = await openSheet();
     await analyzeAndComplete();
-    expect(await screen.findByRole('button', { name: 'Next stop' })).toBeTruthy();
-    expect(screen.getAllByText(advisory)).toHaveLength(1);
-    expect(screen.getByText('Stock shortfall: Celsius WG was recorded, not taken from stock.')).toBeTruthy();
+    await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(warning)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Next stop' })).toBeNull();
   });
 
   test('a completion with none shows no warning lines', async () => {
