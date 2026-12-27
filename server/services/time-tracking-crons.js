@@ -239,6 +239,8 @@ async function runTruckClockTick() {
   }
   await sendClockNotices().catch((err) => logger.error(`[time-tracking-cron] clock notices failed: ${errTag(err)}`));
   await remindAboutOpenVisits().catch((err) => logger.error(`[time-tracking-cron] open-visit nudge failed: ${errTag(err)}`));
+  // Trucks not started, driven outside work hours, or stopped off the route (owner 2026-12-27). It never throws.
+  await require('./truck-watch').runTruckWatch();
 }
 
 // The evening reminder waits for the truck to park, so it is asked on this tick (owner 2026-12-23). Held during staff

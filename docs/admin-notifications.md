@@ -308,6 +308,12 @@ customer's message by this rule.
    the first verified Bouncie `mil` ON event after an OFF raises ONE row, "Inventory — check engine light is on in <vehicle>"
    (`dedupeKey` `check-engine:<tracker>:<lowest log id of the episode's ON events>`, done-when `check_engine_light_off`). A repeat is
    silent, a new trouble code rings the same row again, and a verified OFF closes it.
+   A technician's truck has three (owner 2026-12-27, `server/services/truck-watch.js`, raised through `tellOffice`, so they follow
+   the "Route and clock changes" setting; the owner's own truck is never judged): `truck-not-started:<technician>:<day>`, once a day
+   when it is time to leave for the first stop and the truck has made no trip (closes itself when the truck moves, a stop starts or no
+   stop is left); `truck-off-hours:<technician>:<first trip of the outing>`, a finished drive on a day off or outside work hours; and
+   `truck-extra-stops:<technician>:<day>`, one list the next morning of stops of 15 minutes or more that were not home, a customer,
+   a supplier or one of our places.
    A standing backlog (overdue promises past five) is a count on its page, never a bell:
    its aggregate row is Activity-only (`metadata.feed = 'activity'`). Engineering work a
    Claude window picks up by itself (an Intelligence Bar gap) goes to the Activity feed

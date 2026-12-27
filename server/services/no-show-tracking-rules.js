@@ -58,7 +58,7 @@ function hasHistoricalArrival({ arrivalTimestamps = [], floorMs, nowMs }) {
 // Drive minutes from each visit's assigned truck, where it is now, to the
 // visit: the schedule's own straight-line estimate, no paid routing call. A
 // visit without a recent truck position or a pin is left out (unknown).
-async function loadDriveMinutes(conn, visitIds, { now = new Date() } = {}) {
+async function loadDriveMinutes(conn, visitIds, { now = new Date(), maxAgeMs = TRUCK_POSITION_MAX_AGE_MS } = {}) {
   const map = new Map();
   if (!visitIds.length) return map;
   const { resolveLiveEtaDestination } = require('./live-eta-destination');
@@ -68,7 +68,7 @@ async function loadDriveMinutes(conn, visitIds, { now = new Date() } = {}) {
     .join('technicians as t', 't.id', 's.technician_id')
     .join('tech_status as ts', 'ts.tech_id', 't.id')
     .whereIn('s.id', visitIds)
-    .whereBetween('ts.location_updated_at', [new Date(now.getTime() - TRUCK_POSITION_MAX_AGE_MS), now])
+    .whereBetween('ts.location_updated_at', [new Date(now.getTime() - maxAgeMs), now])
     // A position from before the tech's tracker was changed is another truck's.
     .whereRaw('(t.bouncie_imei_changed_at IS NULL OR ts.location_updated_at >= t.bouncie_imei_changed_at)')
     .select('s.id', 's.lat as service_lat', 's.lng as service_lng', 's.service_address_line1', 's.service_address_city', 's.service_address_zip',
