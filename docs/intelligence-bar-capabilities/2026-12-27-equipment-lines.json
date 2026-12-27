@@ -1,0 +1,182 @@
+[
+  {
+    "id": "2b73a52acec95b478549ce07",
+    "module": "EquipmentCalibrationPanel.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentCalibrationPanel.jsx",
+      "line": 249,
+      "handler": "read"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "1xxoJH3vCuR9TWEy58mH24yU4bUaEcuW7_jTU9I-P58",
+    "exception": {
+      "review": "client/src/pages/admin/EquipmentCalibrationPanel.owner-estimate.test.jsx; docs/design/decisions/2026-12-27-equipment-one-line-per-item.md",
+      "reason": "Reads the sprayers and their active calibrations for the list on Equipment > Calibrations. Changes nothing."
+    }
+  },
+  {
+    "id": "4b999d5cf72fb8e53d492b09",
+    "module": "EquipmentCalibrationPanel.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentCalibrationPanel.jsx",
+      "line": 187,
+      "handler": "SystemDetail"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/equipment-systems/:param",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "k51zN2Zf2Gv6KGYJZOa2EFrazGYbdofOqoAdnsh6_xE",
+    "exception": {
+      "review": "client/src/pages/admin/EquipmentCalibrationPanel.owner-estimate.test.jsx; docs/design/decisions/2026-12-27-equipment-one-line-per-item.md",
+      "reason": "Reads the sprayers and their active calibrations for the list on Equipment > Calibrations. Changes nothing."
+    }
+  },
+  {
+    "id": "78f0625de9b61c92ef41479d",
+    "module": "EquipmentCalibrationPanel.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentCalibrationPanel.jsx",
+      "line": 87,
+      "handler": "save"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/equipment-systems/calibrations/:param/verify",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "2KPXrIGri1aYIECe4CCJC8ktN24K4zwUyYjqLWlXO1E",
+    "exception": {
+      "review": "client/src/pages/admin/EquipmentDates.test.jsx; docs/design/decisions/2026-12-27-equipment-one-line-per-item.md",
+      "reason": "The same verification save the calibration panel made before, moved into its form. A measured field test is entered by hand on Equipment > Calibrations; Waves AI has no tool for it."
+    }
+  },
+  {
+    "id": "8c7e8e6d835ba06a6eea91f4",
+    "module": "EquipmentCalibrationPanel.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentCalibrationPanel.jsx",
+      "line": 256,
+      "handler": "useSystems"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/equipment-systems/calibrations",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "QfhLSjjUvr09rYKdA4E2JdtRCHo5DNNwZCNQ49VNqrU",
+    "exception": {
+      "review": "client/src/pages/admin/EquipmentCalibrationPanel.owner-estimate.test.jsx; docs/design/decisions/2026-12-27-equipment-one-line-per-item.md",
+      "reason": "Reads the sprayers and their active calibrations for the list on Equipment > Calibrations. Changes nothing."
+    }
+  },
+  {
+    "id": "a33e0d7f8bed5ba03638dc06",
+    "module": "EquipmentCalibrationPanel.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentCalibrationPanel.jsx",
+      "line": 279,
+      "handler": "useReport"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/equipment-systems/reconciliation",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "Ra6nWHbbjW9-LrGt7p01eaVWmLJczSxcsbUYPge18sI",
+    "exception": {
+      "review": "client/src/pages/admin/EquipmentPage.technician-money.test.jsx; docs/design/decisions/2026-12-27-equipment-one-line-per-item.md",
+      "reason": "The same admin-only read of equipment links the panel made before. Changes nothing."
+    }
+  },
+  {
+    "id": "f17ffc6fec6d2f524e1e36d6",
+    "module": "EquipmentCalibrationPanel.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentCalibrationPanel.jsx",
+      "line": 125,
+      "handler": "save"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/equipment-systems/:param/calibrations",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "Y7RG-ZET5Sw_pQSK-me9XWAoELaX4JNQoZZinCl_QN4",
+    "exception": {
+      "review": "client/src/pages/admin/EquipmentCalibrationPanel.owner-estimate.test.jsx; docs/design/decisions/2026-12-27-equipment-one-line-per-item.md",
+      "reason": "The same new calibration save the panel made before, moved into its form. A measured field test is entered by hand on Equipment > Calibrations; Waves AI has no tool for it."
+    }
+  },
+  {
+    "id": "fd7b0d319adc66df300844ff",
+    "module": "EquipmentCalibrationPanel.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentCalibrationPanel.jsx",
+      "line": 255,
+      "handler": "useSystems"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/equipment-systems",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "cCVLY18rZiELKSG41KOtu6frlbrBuHqFHDqkTo04KNk",
+    "exception": {
+      "review": "client/src/pages/admin/EquipmentCalibrationPanel.owner-estimate.test.jsx; docs/design/decisions/2026-12-27-equipment-one-line-per-item.md",
+      "reason": "Reads the sprayers and their active calibrations for the list on Equipment > Calibrations. Changes nothing."
+    }
+  },
+  {
+    "id": "30b1b9b3df4bff25680a7e3d",
+    "module": "EquipmentMaintenancePage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentMaintenancePage.jsx",
+      "line": 629,
+      "handler": "EquipmentRow"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/equipment-maintenance/:param",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "bhiIrfeGSOESonzCDgb1fdDLP4LhyocchGOifgtAe4s",
+    "exception": {
+      "review": "client/src/pages/admin/EquipmentMaintenancePage.detail-load.test.jsx; docs/design/decisions/2026-12-27-equipment-one-line-per-item.md",
+      "reason": "The same read of one item its card made before. Changes nothing."
+    }
+  },
+  {
+    "id": "5008f2b74bf67962986001df",
+    "module": "EquipmentMaintenancePage.jsx",
+    "ui": {
+      "file": "client/src/pages/admin/EquipmentMaintenancePage.jsx",
+      "line": 631,
+      "handler": "EquipmentRow"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/equipment-maintenance/:param/mileage",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "O5CxPVkLhVjMlLvIPJSBHTPkRVAaop36l8UzYGhpJJs",
+    "exception": {
+      "review": "client/src/pages/admin/EquipmentPage.technician-money.test.jsx; docs/design/decisions/2026-12-27-equipment-one-line-per-item.md",
+      "reason": "The same admin-only read of a vehicle's mileage log its card made before. Changes nothing."
+    }
+  }
+]
