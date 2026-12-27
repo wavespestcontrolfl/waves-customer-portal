@@ -15,7 +15,7 @@
     "status": "reviewed_unmapped",
     "reviewedFingerprint": "vYl5pLb5kpx7hHucGq5Y0p7n684BVNjTgRNqFGfAics",
     "exception": {
-      "review": "client/src/pages/admin/SocialMediaPage.rss-analytics.test.jsx",
+      "review": "client/src/pages/admin/social/SocialAnalytics.test.jsx",
       "reason": "Read-only: social post analytics (platform results, posts each week, top posts). Moved here from SocialMediaPage.jsx. Changes nothing."
     }
   }

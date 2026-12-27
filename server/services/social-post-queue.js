@@ -78,6 +78,8 @@ function present(post) {
     title: headlineOf(post),
     at: post.scheduled_for || post.published_at || post.created_at,
     sites: sitesOf(entries),
+    // Google is four profiles. The ones it missed, when it is up on another.
+    failedPlaces: posted.includes('gbp') ? entries.filter((entry) => entry.platform === 'gbp' && entry.success === false && entry.location).map((entry) => entry.location) : [],
     failedSites: posted.length ? sitesOf(entries.filter((entry) => entry.success === false)) : [],
     reasons: reasonsOf(entries),
     sending: post.publish_status === 'publishing',

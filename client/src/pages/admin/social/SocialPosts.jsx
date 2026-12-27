@@ -6,7 +6,7 @@ import useVisiblePageRefresh from "../../../hooks/useVisiblePageRefresh";
 import { etParts, formatETDateTime } from "../../../lib/timezone";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { FixDialog, NewPostDialog } from "./PostDialogs";
-import { platformLabel } from "./labels";
+import { missedLabel, platformLabel } from "./labels";
 
 function dayOf(at, time = {}) {
   const thisYear = etParts(new Date(at)).year === etParts().year;
@@ -46,11 +46,15 @@ function NoList({ loading, empty }) {
   return <p role="status" className="m-0 py-8 text-center text-14 text-ink-secondary">{loading ? "Loading posts..." : "No posts yet"}</p>;
 }
 
+const without = (posts, others) => posts.filter(({ id }) => !others.some((post) => post.id === id));
+
 function usePosts() {
   const [list, setList] = useState(null);
   const [failed, setFailed] = useState("");
-  // Posted loads more on demand; the newest page is what a refresh reads again.
-  const [older, setOlder] = useState({ posts: [], more: null });
+  // Every posted row read so far: a refresh puts new ones on top and keeps the rest,
+  // so the count stays the place where Load goes on.
+  const [posted, setPosted] = useState([]);
+  const [more, setMore] = useState(null);
   const latest = useRef(0);
   const load = useCallback(async () => {
     const mine = ++latest.current;
@@ -58,6 +62,7 @@ function usePosts() {
       const fresh = await adminFetch("/admin/social-media/posts");
       if (mine !== latest.current) return;
       setList(fresh);
+      setPosted((was) => [...fresh.posted, ...without(was, fresh.posted)]);
       setFailed("");
     } catch {
       if (mine === latest.current) setFailed("Posts did not load.");
@@ -65,13 +70,12 @@ function usePosts() {
   }, []);
   useEffect(() => { load(); }, [load]);
   useVisiblePageRefresh(load, { intervalMs: 120_000 });
-  const newest = list?.posted || [];
-  const posted = [...newest, ...older.posts.filter(({ id }) => !newest.some((post) => post.id === id))];
   const loadOlder = async () => {
     const page = await adminFetch(`/admin/social-media/posts?offset=${posted.length}`);
-    setOlder((was) => ({ posts: [...was.posts, ...page.posted.filter(({ id }) => !was.posts.some((post) => post.id === id))], more: page.more }));
+    setPosted((was) => [...was, ...without(page.posted, was)]);
+    setMore(page.more);
   };
-  return { list, notPosted: list?.notPosted || [], next: list?.next || [], failed, load, posted, more: older.more ?? list?.more, loadOlder };
+  return { list, notPosted: list?.notPosted || [], next: list?.next || [], failed, load, posted, more: more ?? list?.more, loadOlder };
 }
 
 export default function SocialPosts({ sites, posting, writing, onWritingDone }) {
@@ -118,7 +122,7 @@ export default function SocialPosts({ sites, posting, writing, onWritingDone }) 
       )} />
       <Block title="Posted" posts={posted} render={(post) => (
         <PostRow key={post.id} post={post} when={dayOf(post.at)}
-          wrong={post.failedSites.length > 0 && `Not on ${post.failedSites.map((site) => platformLabel(site)).join(" or ")}: ${post.reasons.join(". ")}`} />
+          wrong={post.failedSites.length > 0 && `Not on ${post.failedSites.map((site) => missedLabel(site, post.failedPlaces)).join(" or ")}: ${post.reasons.join(". ")}`} />
       )} />
       {more && <Button className="justify-self-center" loading={busy === "older"} disabled={Boolean(busy)} onClick={() => run("older", loadOlder)}>Load</Button>}
       {fixing && <FixDialog post={fixing} onClose={() => setFixing(null)} onSaved={saved} />}

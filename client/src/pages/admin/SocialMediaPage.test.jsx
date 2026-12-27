@@ -55,6 +55,30 @@ describe("the list", () => {
     expect(screen.getByText("Not on Instagram: Reel refused")).toBeInTheDocument();
   });
 
+  it("names the Google profile a post missed when it is up on another", async () => {
+    answers["GET /social-media/posts"] = () => ({ notPosted: [], next: [], more: false, posted: [row({ id: "g", failedSites: ["gbp"], failedPlaces: ["bradenton"], reasons: ["Signed out"] })] });
+    open();
+    expect(await screen.findByText("Not on Google Business (Lakewood Ranch): Signed out")).toBeInTheDocument();
+  });
+
+  it("keeps every older post when a new one arrives, and loads on from the right place", async () => {
+    const page = (from, to) => Array.from({ length: to - from + 1 }, (_, index) => row({ id: `d${from + index}`, title: `Sent ${from + index}` }));
+    let first = page(1, 30);
+    answers["GET /social-media/posts"] = () => ({ notPosted: [], next: [row({ id: "n1", title: "Up next" })], posted: first, more: true });
+    answers["GET /social-media/posts?offset=30"] = () => ({ posted: page(31, 60), more: true });
+    answers["GET /social-media/posts?offset=61"] = () => ({ posted: page(61, 61), more: false });
+    open();
+    fireEvent.click(await screen.findByRole("button", { name: "Load" }));
+    await screen.findByText("Sent 60");
+    first = [row({ id: "new", title: "Brand new" }), ...page(1, 29)];
+    press("Unschedule");
+    press("Unschedule", within(await screen.findByRole("dialog")));
+    await screen.findByText("Brand new");
+    expect(screen.getByText("Sent 30")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Load" }));
+    expect(await screen.findByText("Sent 61")).toBeInTheDocument();
+  });
+
   it("offers Retry after a failed read, and never calls it empty", async () => {
     const good = answers["GET /social-media/posts"];
     answers["GET /social-media/posts"] = () => ({ fail: 503 });

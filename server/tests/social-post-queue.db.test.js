@@ -167,6 +167,12 @@ postgres('the Social page list of posts', () => {
     expect((await listPosts()).posted.find((post) => post.id === id)).toMatchObject({ failedSites: ['instagram'], reasons: ['Reel refused'], canFix: false });
   });
 
+  test('a post up on one Google profile names the one it missed', async () => {
+    answer({ success: true, platforms: [{ platform: 'gbp', location: 'venice', success: true }, { platform: 'gbp', location: 'bradenton', success: false, error: 'Signed out' }] });
+    await scheduler.processScheduledPosts();
+    expect((await listPosts()).posted.find((post) => post.id === id)).toMatchObject({ failedSites: ['gbp'], failedPlaces: ['bradenton'] });
+  });
+
   test('an unscheduled Autopilot draft that failed is never offered a Fix', async () => {
     const draft = await add({ source_type: 'campaign_builder', status: 'failed', publish_status: 'failed', scheduled_for: null });
     expect((await listPosts()).notPosted.some((post) => post.id === draft)).toBe(false);

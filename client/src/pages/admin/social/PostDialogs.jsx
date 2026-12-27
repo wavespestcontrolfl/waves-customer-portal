@@ -9,7 +9,7 @@ import {
 import { addETDays, etDateString } from "../../../lib/timezone";
 import { adminFetch } from "../../../utils/admin-fetch";
 import PickSites from "./PickSites";
-import { platformLabel } from "./labels";
+import { missedLabel, platformLabel } from "./labels";
 
 const send = (path, body) => adminFetch(path, { method: "POST", body: JSON.stringify(body) });
 // + Post goes to all four Google profiles.
@@ -122,7 +122,9 @@ function unposted(sites, { platforms = [] }) {
     const said = platforms.filter(({ platform }) => platform === site);
     const no = said.find(({ success }) => !success);
     if (said.length && !no) return null;
-    return { site, posted: said.some(({ success }) => success), why: no?.error || no?.skipped || whole?.skipped || "did not post" };
+    const posted = said.some(({ success }) => success);
+    const places = posted ? said.filter(({ success, location }) => !success && location).map(({ location }) => location) : [];
+    return { site, places, posted, why: no?.error || no?.skipped || whole?.skipped || "did not post" };
   }).filter(Boolean);
 }
 
@@ -146,7 +148,7 @@ export function NewPostDialog({ sites: allSites, onClose, onSaved }) {
     if (!left.length) return onSaved();
     // Only a site with nothing up yet stays picked, so Post again never doubles one.
     setPicked(left.filter(({ posted }) => !posted).map(({ site }) => site));
-    throw new Error(left.map(({ site, why }) => `${platformLabel(site)}: ${why}`).join(". "));
+    throw new Error(left.map(({ site, places, why }) => `${missedLabel(site, places)}: ${why}`).join(". "));
   };
   const blocked = !sites.length || sites.some((site) => !(captions?.[site] || "").trim());
   return (
