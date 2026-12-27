@@ -1313,7 +1313,7 @@ describe('model vocabulary slips are normalized before schema validation (audit 
     expect(prompt).toMatch(/did the promised thing before the call ended and the call itself shows it was done/);
     expect(prompt).toMatch(/does not cancel a DIFFERENT promise the agent still owes/);
     expect(prompt).toMatch(/When it is unclear whether a later statement cancels a promise, keep the promise\./);
-    expect(require('../services/call-commitments').EXTRACTOR_VERSION).toBe('commitments-v10');
+    expect(require('../services/call-commitments').EXTRACTOR_VERSION).toBe('commitments-v11');
   });
   test('the prompt names the channel vocabulary', () => {
     const prompt = buildCommitmentsPrompt({ transcript, callStartedAt: '2026-09-01T14:00:00Z' });

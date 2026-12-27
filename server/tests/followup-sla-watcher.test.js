@@ -719,9 +719,9 @@ test('the re-check under the lock is batched — three queries however many prom
   mockDb();
   listOpenCommitments.mockResolvedValue(Array.from({ length: 12 }, (_, i) => row(`r${i}`)));
   await runFollowUpSlaWatcher({ now: NOW });
-  // Scan + re-check: two passes, each one query per evidence table.
+  // Scan + re-check: two passes, each one query per kind of evidence (visits: one booked, one that moved).
   expect(queriesOn('sms_log')).toHaveLength(2);
-  expect(queriesOn('scheduled_services')).toHaveLength(2);
+  expect(queriesOn('scheduled_services')).toHaveLength(4);
 });
 
 test('after a callback-card rollback a stored snooze postpones nothing', () => {

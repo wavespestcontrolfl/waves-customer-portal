@@ -30,7 +30,7 @@ const OUR_NUMBER = '+19415550100';
 (SKIP ? describe.skip : describe)('promise-chaser bell — stateless sweep, on PostgreSQL', () => {
   let database;
   const schema = `promise_chaser_${randomUUID().replaceAll('-', '')}`;
-  const tables = ['call_log', 'call_commitments', 'scheduled_services', 'customers', 'notifications', 'blocked_numbers', 'blocked_call_attempts', 'audit_log', 'estimates'];
+  const tables = ['call_log', 'call_commitments', 'scheduled_services', 'customers', 'notifications', 'blocked_numbers', 'blocked_call_attempts', 'audit_log', 'estimates', 'emails'];
   // promise_chaser_deliveries is cloned separately, WITH its real primary
   // key (LIKE ... INCLUDING ALL, unlike every other table's plain WITH NO
   // DATA copy above): the delivery-fact insert needs an actual unique
@@ -203,6 +203,64 @@ const OUR_NUMBER = '+19415550100';
       await mockConn('customers').insert(['Martin', 'Paula'].map((first_name) => ({ id: randomUUID(), first_name, last_name: 'Fixtureson', phone: PHONE, created_at: new Date(now) })));
       await seed('schedule_visit', callRow(9, TALK));
       expect(await sweepPromiseChasers()).toBe(1);
+    });
+  });
+
+  // Owner 2026-12-27: "this should include emails, text messages, whatever ... en route needs to count".
+  describe('an email or En route is contact too', () => {
+    const customerId = randomUUID();
+    const seed = async (backMinsAgo = 9) => {
+      await mockConn('customers').insert({ id: customerId, first_name: 'Paula', last_name: 'Fixtureson', phone: PHONE, email: 'paula@example.com', created_at: new Date(now) });
+      const earlier = callRow(60 * 24 * 3, { customer_id: customerId });
+      const back = callRow(backMinsAgo, { customer_id: customerId, answered_by: 'missed', status: 'no-answer' });
+      await mockConn('call_log').insert([earlier, back]);
+      const commitment = commitmentRow(earlier.id, { kind: 'schedule_visit', description: 'Set a time to come out' });
+      await mockConn('call_commitments').insert(commitment);
+      return { back, commitment };
+    };
+    const visit = (extra) => mockConn('scheduled_services').insert({
+      id: randomUUID(), customer_id: customerId, status: 'confirmed', scheduled_date: etDateString(new Date(now)),
+      created_at: new Date(now - 60 * 24 * 3600000), ...extra,
+    });
+    const openBells = () => mockConn('notifications').whereNull('done_at').whereRaw("metadata->>'triggerKey' = 'promise_chaser'");
+    // Fixtures sit minutes before now: at midday Eastern, so "the same day" never crosses midnight.
+    beforeEach(() => {
+      const noon = new Date(`${etDateString(new Date())}T17:00:00Z`).getTime();
+      now = noon > Date.now() ? noon - 24 * 3600000 : noon;
+    });
+    const ring = (back) => mockConn('call_log').where({ id: back.id }).first().then((row) => ringForCall(row, new Date(now)));
+
+    test.each(['en_route_at', 'arrived_at'])('%s after the call back: no bell, and one already showing closes', async (column) => {
+      const { back, commitment } = await seed();
+      expect(await ring(back)).toBe(true);
+      await mockConn('notifications').update({ metadata: mockConn.raw("jsonb_set(metadata, '{payload,callLogId}', to_jsonb(?::text))", [back.id]) });
+      expect(await openBells()).toHaveLength(1);
+      await visit({ [column]: new Date(now - 60000) });
+      expect(await ring(back)).toBe(false);
+      expect(await openBells()).toHaveLength(0);
+      // Only the alert is quieted: the promise itself stays open.
+      expect((await mockConn('call_commitments').where({ id: commitment.id }).first()).status).toBe('open');
+    });
+
+    test('En route pressed BEFORE the call back does not stop it', async () => {
+      const { back } = await seed();
+      await visit({ en_route_at: new Date(now - 30 * 60000) });
+      expect(await ring(back)).toBe(true);
+    });
+
+    test('a person\'s email after the promise stops it; one before it, or to someone else, does not', async () => {
+      const { back } = await seed();
+      const email = (minsAgo, to) => database.raw(
+        `INSERT INTO emails (id, gmail_id, gmail_thread_id, from_address, to_address, cc_address, bcc_address, label_ids, received_at)
+         VALUES (?, ?, ?, 'office@waves.example.invalid', ?, '', '', ?, ?)`,
+        [randomUUID(), randomUUID(), randomUUID(), to, JSON.stringify(['SENT']), new Date(now - minsAgo * 60000)]);
+      await email(60 * 24 * 4, 'paula@example.com');
+      await email(5, 'someone-else@example.com');
+      expect(await ring(back)).toBe(true);
+      await mockConn('notifications').del();
+      await mockConn('promise_chaser_deliveries').del();
+      await email(5, 'paula@example.com');
+      expect(await ring(back)).toBe(false);
     });
   });
 

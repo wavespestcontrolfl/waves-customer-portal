@@ -183,7 +183,7 @@ function normalizeModelOutput(parsed, transcript = '') {
 
 // Bumped when the derivation rules or the model prompt change, so a row can
 // say which extractor produced it.
-const EXTRACTOR_VERSION = 'commitments-v10';
+const EXTRACTOR_VERSION = 'commitments-v11';
 // The prompt asks for at most twelve, most consequential first; the cap is
 // enforced on the grounded, confidence-filtered results so that ordering
 // is what decides which twelve survive.
@@ -595,6 +595,8 @@ const MODEL_OUTPUT_SCHEMA = {
           due_at: { type: ['string', 'null'] },
           due_type: { type: ['string', 'null'], enum: ['floor', 'deadline', null] },
           confidence: { type: 'number', minimum: 0, maximum: 1 },
+          // Rule 1c: the caller has to act before the agent can. Such a Waves promise is not recorded.
+          waits_on_caller: { type: ['boolean', 'null'] },
           subject: {
             type: ['object', 'null'], additionalProperties: false,
             properties: {
@@ -661,6 +663,7 @@ A commitment is something one party explicitly said they would do after the call
 Rules — these are strict:
 1. Only list what was actually SAID. Do not infer a promise from context, tone, or what a good agent would normally do. If nobody committed to anything, return {"commitments": []}. List at most twelve commitments, the most consequential first.
 1b. List only what still stood when the call ended. A promise is gone ONLY when the same call later withdrew, replaced or already completed THAT SAME action: the caller declined or put off the very thing the agent had promised to do ("we'll call the resident to schedule the inspection", then the caller declines the inspection: "let me call you back if we want to move forward"), the agent took the promise back, a later plan for the same action replaced it (then list the later plan only), or the agent did the promised thing before the call ended and the call itself shows it was done ("I'll email the report now" ... "okay, I got it"). The caller's "I'll call you back" that replaced it is the commitment. A caller who puts off or declines ONE thing does not cancel a DIFFERENT promise the agent still owes: an estimate, a report, paperwork or a callback the agent promised stays listed even when the caller says they will think about the service. When it is unclear whether a later statement cancels a promise, keep the promise.
+1c. "waits_on_caller" is true ONLY on a "waves" commitment that cannot start until the CALLER does something first, and both sides left it there when the call ended: the caller will check with their tenant, spouse or landlord and call back before a visit is set, or will send photos, an address or a document before the agent prepares the quote. List what the caller will do as its own "customer" commitment when they said it. It is false when the agent will act either way (a stated time to call, "I'll check in with you Friday"), when only part of the promise waits, when the agent is waiting on anyone at Waves or on a visit, and whenever it is unclear.
 2. Every commitment needs at least one VERBATIM quote copied exactly from the transcript (same words, same spelling), with the speaker who said it — at most three quotes per commitment. Do not paraphrase the quote.
 3. "due_text" is the timing of THIS promised action as spoken ("by tomorrow morning", "later today", "after the inspection") or null. "due_at" is an ISO 8601 timestamp with the -04:00/-05:00 Eastern offset ONLY when that timing names a specific day/time relative to the call date (${when} Eastern); otherwise null. Never use the existing or requested appointment date as the delivery time. "due_type" is "deadline" ONLY when the agent explicitly promises this action BY, BEFORE, or NO LATER THAN due_at; it is "floor" when the agent says to send it AT or AFTER due_at, and null when due_at is null or timing is unclear. A deadline on another action (such as a callback) does not make the link delivery a deadline.
 4. "confidence" is how sure you are that the quoted words constitute a real commitment (0 to 1).
@@ -669,7 +672,7 @@ Rules — these are strict:
    Use send_reschedule_link ONLY when the AGENT promises to send a link for changing an existing appointment. A caller asking for one, a generic website link, a booking link for new service, or a link already sent is not this promise. For EVERY such row supply a subject object with date_claims, even if it has no visit identity. subject.visit_date is ONLY the CURRENT appointment's date (YYYY-MM-DD), never the requested NEW date. Include service, street address, and a verbatim subject.quote only when actually discussed; omit unknown values and never guess the soonest visit.
    date_claims is a COMPLETE list of every spoken calendar claim relevant to this link and its appointment, including the agent's and caller's words. Use [] ONLY when no such calendar claim was spoken. For each claim copy a verbatim quote from the transcript and classify binding: "appointment" when the date names the EXISTING appointment, "requested" when it clearly names the desired NEW appointment date, "delivery" when it times sending the LINK, or "unresolved" when it could be current or new or its attachment is unclear. A sentence mentioning both dates needs two claims. Include ONLY calendar components the words establish: year (four digits), month (1-12), day (1-31), weekday (0=Sunday through 6=Saturday). Resolve an unambiguous relative date such as "tomorrow" using the call date; a bare weekday with no clear week gets weekday only. "September 20" gets month and day, not an invented year. A date for another action such as a callback is unresolved unless clearly irrelevant to this link. Never omit an ambiguous claim just because subject.visit_date is present.
 6. Output ONLY a JSON object, no prose:
-{"commitments":[{"party":"waves","kind":"send_estimate","description":"...","channel":"email","due_text":"...","due_at":null,"due_type":null,"confidence":0.9,"evidence":[{"quote":"...","speaker":"agent"}]}]}
+{"commitments":[{"party":"waves","kind":"send_estimate","description":"...","channel":"email","due_text":"...","due_at":null,"due_type":null,"confidence":0.9,"waits_on_caller":false,"evidence":[{"quote":"...","speaker":"agent"}]}]}
 
 Transcript:
 ${transcript}`;
@@ -811,6 +814,7 @@ function groundModelCommitments(items, transcript, reference = null) {
       evidence: grounded.map((e) => ({ quote: String(e.quote).trim(), speaker: turns && speaker ? speaker : e.speaker })),
       origin: 'model',
       subject,
+      waitsOnCaller: item.waits_on_caller,
     });
   }
   return { kept, droppedUngrounded, droppedLowConfidence, droppedMismatched, malformedDueAt };
@@ -910,7 +914,14 @@ async function extractCommitmentsWithModel(transcript, { callStartedAt = null, c
 }
 
 function commitmentsResult(grounded, model, startedAt) {
-  return { items: grounded.kept.slice(0, MAX_COMMITMENTS), droppedUngrounded: grounded.droppedUngrounded, droppedLowConfidence: grounded.droppedLowConfidence, droppedMismatched: grounded.droppedMismatched, malformedDueAt: grounded.malformedDueAt, model, ms: Date.now() - startedAt };
+  // A promise that waits on the caller is not ours to keep yet (owner 2026-12-27: "the customer has to act first. We
+  // should definitely stop counting it"). Its kind is reported so the same promise read from the V2 extraction goes
+  // too, unless another promise of that kind still stands.
+  const waits = (item) => item.party === 'waves' && item.waitsOnCaller === true;
+  const items = grounded.kept.filter((item) => !waits(item));
+  const waitingKinds = [...new Set(grounded.kept.filter(waits).map((item) => item.kind))]
+    .filter((kind) => !items.some((item) => item.party === 'waves' && item.kind === kind));
+  return { items: items.slice(0, MAX_COMMITMENTS), waitingKinds, droppedUngrounded: grounded.droppedUngrounded, droppedLowConfidence: grounded.droppedLowConfidence, droppedMismatched: grounded.droppedMismatched, malformedDueAt: grounded.malformedDueAt, model, ms: Date.now() - startedAt };
 }
 
 // ── Persistence ────────────────────────────────────────────────────────────
@@ -1222,7 +1233,7 @@ async function recordCallCommitments({
   const summary = { seeds: 0, model: 0, written: 0, dropped: 0, ownershipLost: false, skipped: null };
   try {
     const segments = parseSegments(call?.transcript_structured);
-    const seeds = deriveCommitmentsFromExtraction({ v2, transcript, callStartedAt: call?.created_at });
+    let seeds = deriveCommitmentsFromExtraction({ v2, transcript, callStartedAt: call?.created_at });
     summary.seeds = seeds.length;
     let modelItems = [];
     if (runModel) {
@@ -1242,6 +1253,8 @@ async function recordCallCommitments({
       summary.modelMs = model.ms || null;
       if (model.malformedDueAt) summary.malformedDueAt = model.malformedDueAt;
       modelItems = model.items || [];
+      summary.waitingOnCaller = model.waitingKinds;
+      seeds = seeds.filter((seed) => !(model.waitingKinds || []).includes(seed.kind));
       summary.model = modelItems.length;
     }
     // A historical replay (the commitments backfill) never records a promise

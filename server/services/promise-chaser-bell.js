@@ -24,10 +24,13 @@
  * booked since, a call that reached the caller, a call in that a person here
  * answered and talked on (this very call back included: whoever took it has
  * the conversation, and what it left owed is that call's own promise), or a
- * staff-typed text. So it rings for a call back nobody really talked on: a
+ * staff-typed text, an email a person sent, or the customer's visit moving
+ * the same day (En route pressed, arrived, done). So it rings for a call back nobody really talked on: a
  * missed call, a voicemail, one the AI took, or a pickup under a minute.
  * Nothing here is reimplemented — a promise the pager would already count
- * as followed up never rings this bell either.
+ * as followed up never rings this bell either. The same contact AFTER the
+ * bell rang closes it (admin-alert-relevance.js chasedCallerReached), and a
+ * visit that moves right after the call back stops it (promiseOwedNow).
  *
  * STATELESS, IDEMPOTENT SWEEP — the ONE path (no per-call claim, no lease,
  * and no promise-chaser-owned STATE MACHINE of its own ever written to
@@ -371,12 +374,23 @@ async function resolveCallerName(call) {
   return null;
 }
 
+// findPromiseToRing, unless the customer's visit moved after this call back the same day (a technician pressed En route,
+// arrived or finished): then nothing is owed on it.
+async function promiseOwedNow(call, now) {
+  const found = await findPromiseToRing(call, now);
+  if (!found?.promise) return found;
+  const customerId = call.customer_id || found.promise.customer_id;
+  const moved = await require('./admin-alert-contact-witnesses')
+    .visitsMovedAfter(db, [{ id: call.id, customerId, anchor: new Date(call.created_at) }]);
+  return moved.has(call.id) ? null : found;
+}
+
 // Dispatches the alert for one eligible call, if any open Waves promise
 // still applies and hasn't already rung today. This file owns no claim,
 // lease, or tracking state of its own — the bell row itself (checked by
 // dedupeKey before dispatch) is the only durable state IT produces.
 async function ringForCall(call, now = new Date()) {
-  const found = await findPromiseToRing(call, now);
+  const found = await promiseOwedNow(call, now);
   if (found === FIND_FAILED) return false;
   if (!found) {
     // Verified: nothing is owed on this callback any more. Retire any bell
