@@ -1,4 +1,4 @@
-// Migrations 20261227234000, 20261227235000, 20261227235500, 20261227235700 and 20261227235800 on real PostgreSQL, one rolled-back transaction per test.
+// Migrations 20261227234000, 20261227235000, 20261227235500, 20261227235700, 20261227235800 and 20261227235900 on real PostgreSQL, one rolled-back transaction per test.
 // CI runs a DB suite only when it carries this exact line (tests.yml greps for it).
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
@@ -8,6 +8,7 @@ const gentrol = require('../models/migrations/20261227235000_gentrol_igr_concent
 const equipment = require('../models/migrations/20261227235500_second_station_key_one_big_battery');
 const noEc3 = require('../models/migrations/20261227235700_gentrol_ec3_none_on_hand');
 const msm = require('../models/migrations/20261227235800_msm_turf_current_epa_number');
+const msmCount = require('../models/migrations/20261227235900_msm_turf_owner_count');
 const { resolveCatalogProductForName } = require('../services/completion-product-defaults');
 
 postgres('December 27 owner list fixes (live Postgres)', () => {
@@ -87,5 +88,11 @@ postgres('December 27 owner list fixes (live Postgres)', () => {
     const rows = await trx('products_catalog').whereIn('id', [old.id, other.id]).select('name', 'epa_reg_number', 'container_size');
     expect(Object.fromEntries(rows.map((row) => [row.name, [row.epa_reg_number, row.container_size]])))
       .toEqual({ 'QP MSM 60DF Turf Herbicide': ['53883-430', '8 oz'], 'MSM from another maker': ['228-373', null] });
+  });
+
+  test.each([['oz', 7], [null, 7], ['lb', 0.4375], ['fl_oz', 2]])('MSM Turf stocked in %s is counted by weight: %s', async (unit, expected) => {
+    const row = await product('QP MSM 60DF Turf Herbicide', { inventory_unit: unit, inventory_on_hand: 2 });
+    await msmCount.up(trx);
+    expect(Number((await trx('products_catalog').where({ id: row.id }).first()).inventory_on_hand)).toBe(expected);
   });
 });
