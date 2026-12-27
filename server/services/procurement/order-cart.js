@@ -12,6 +12,7 @@ const { orderAmountText, unitLabel } = require('../inventory-order-sizes');
 const { orderStateFor } = require('../inventory-restock-queue');
 const { buildWeeklyBuyList, lowItem, readPlanProducts } = require('./weekly-buy-list');
 const { buildLowStock } = require('./low-stock-list');
+const { waitText } = require('./sale-days');
 const { DISPATCHABLE_SOURCES } = require('./order-dispatch');
 const { LOOKAHEAD_DAYS, stockChangeMark } = require('./stock-outlook');
 const { heldSnapshot } = require('./held-snapshot');
@@ -97,11 +98,13 @@ const amount = (n, unit) => `${Number(Number(n).toFixed(2))} ${unitLabel(unit)}`
 const visitGap = (item) => (item.reasons?.includes('low_stock') ? Math.max(0, item.needQty - item.onHand - (item.onOrder || 0)) : item.shortQty);
 // Booked visits take more than there is and what is on its way. Anything else is only running low.
 const forVisits = (item) => item.visitShort > 0;
-const noteOf = (item) => {
+const stockNote = (item) => {
   const left = item.onHand > 0 ? `${amount(item.onHand, item.unit)} left` : 'Out of stock';
   // The visits have taken all there is and is coming, so what they need is that and the gap: a list with enough is not in `needQty`.
   return forVisits(item) ? `${left}, booked visits need ${amount(item.onHand + (item.onOrder || 0) + item.visitShort, item.unit)}` : left;
 };
+
+const noteOf = (item) => [stockNote(item), waitText(item.waitFor)].filter(Boolean).join(', ');
 
 // The week's lists are per technician; the cart buys once, so what each list buys of a product adds up.
 function suggestedItems(groups) {

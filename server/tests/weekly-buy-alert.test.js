@@ -519,6 +519,18 @@ describe('one alert with what else is low and what cannot be judged', () => {
     expect(whyFor(wholeOf(list))).toBe('1 product to buy, about $214.00.');
   });
 
+  test('a low item that can wait says for which sale, a real deal wins over it, and the list names the sale near', () => {
+    const waitFor = { name: "Presidents' Day", from: '2026-02-13', to: '2026-02-16' };
+    const deal = { kind: 'deal_email', vendorName: 'Synthetic Supply', subject: 'Sale', endsAt: null };
+    const text = (items, over) => { const list = listOf([], { lowStock: lowStock(items), missing: [], ...over }); return detailFor(wholeOf(list), list); };
+    expect(text([lowItem({ waitFor })])).toContain("(0.11 oz left, low at 2.5 oz) — can wait for Presidents' Day sales, about Feb 13");
+    expect(text([lowItem({ waitFor, activeDeal: deal })])).not.toContain('can wait');
+    const near = { saleDay: '2026-02-09T12:00:00Z' };
+    expect(text([lowItem()], near)).toContain("\n\nPresidents' Day sales usually start about Feb 13. Check the store's price before you buy.");
+    expect(text([lowItem()], { saleDay: '2026-03-09T12:00:00Z' })).not.toContain('sales usually');
+    expect(text([lowItem({ packs: 0 })], near)).not.toContain('sales usually');
+  });
+
   test('the per-technician alerts of this week close when the one alert replaces them; a long missing list is cut', async () => {
     const many = Array.from({ length: 15 }, (_, i) => ({ name: `P${i}`, lacks: ['count'] }));
     const { io, notify } = await run(listOf([entry()], { missing: many }), fakeIo({ open: ['weekly-buy:tech-a:2026-12-07', 'weekly-buy:all:2026-12-07'] }));

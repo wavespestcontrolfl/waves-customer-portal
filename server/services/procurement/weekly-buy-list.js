@@ -837,9 +837,11 @@ async function readWeek(conn, { now, fromDate, weekEnd }) {
 /**
  * What the visits booked from `fromDate` to `toDate` take, company-wide: Map(product id -> { demand, onHand, onOrder }) in the
  * product's stock unit (stock-outlook.js), all from one database snapshot. A demand that does not convert to it is left out, never guessed.
+ * `whole`: throws rather than answer for a range with more lawn visits than one read plans.
  */
-async function readUpcomingDemand({ knex = db, now = new Date(), fromDate, toDate }) {
-  const { groups, products } = await inSnapshot(knex, (conn) => readWeek(conn, { now, fromDate, weekEnd: toDate }));
+async function readUpcomingDemand({ knex = db, now = new Date(), fromDate, toDate, whole = false }) {
+  const { groups, products, lawnCapped } = await inSnapshot(knex, (conn) => readWeek(conn, { now, fromDate, weekEnd: toDate }));
+  if (whole && lawnCapped) throw new Error(LAWN_CAPPED);
   const out = new Map();
   for (const { demand } of groups.values()) {
     for (const [id, { qty, unit }] of demand) {

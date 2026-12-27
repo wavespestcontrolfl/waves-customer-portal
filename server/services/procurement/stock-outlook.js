@@ -40,7 +40,7 @@ function containerLevel(product, packSize, everyday) {
 }
 
 // `onHand` is the count read together with `demand`: a visit finishing between two reads would leave its stock in and its need out.
-function outlookEntry({ product, packSize, everyday, demand, onHand, onOrder, useLimit }) {
+function outlookEntry({ product, packSize, everyday, demand, onHand, onOrder, useLimit, dailyUse = null }) {
   const held = numberOrNull(product.low_stock_threshold) ?? containerLevel(product, packSize, everyday);
   const limits = [held, numberOrNull(useLimit)].filter((n) => n != null);
   return {
@@ -49,6 +49,7 @@ function outlookEntry({ product, packSize, everyday, demand, onHand, onOrder, us
     onOrder: onOrder || 0,
     need: demand || 0,
     lowAt: limits.length ? Math.max(...limits) : null,
+    dailyUse,
   };
 }
 
@@ -65,6 +66,11 @@ function lowReason(entry, onHand, unit) {
   return entry.lowAt != null && onHand <= entry.lowAt ? 'level' : null;
 }
 
+// Recent use a day: 0 when none was recorded in 8 weeks, null when it cannot be told.
+function useOf(row) {
+  return { useLimit: row?.suggestedThreshold, dailyUse: row?.dailyUse ?? (row?.status === 'no_usage' ? 0 : null) };
+}
+
 async function buildStockOutlook({ knex = db, now = new Date() } = {}) {
   const products = await knex('products_catalog').where('active', true).orderBy('category').orderBy('name').orderBy('id')
     .select('id', 'name', 'inventory_on_hand', 'inventory_unit', 'container_size', 'low_stock_threshold');
@@ -75,11 +81,11 @@ async function buildStockOutlook({ knex = db, now = new Date() } = {}) {
     buildReorderLimitSuggestions({ knex, forecast: [] }),
   ]);
   const everyday = new Set(resolveHouseMix(products).matched.filter((m) => m.entry.floor).map((m) => String(m.product.id)));
-  const useLimits = new Map(limits.products.map((row) => [String(row.productId), row.suggestedThreshold]));
+  const useLimits = new Map(limits.products.map((row) => [String(row.productId), row]));
   return new Map(products.map((product) => {
     const id = String(product.id);
     const { demand, onHand, onOrder } = upcoming.get(id) || {};
-    return [id, outlookEntry({ product, packSize: packSizes[product.id] || null, everyday: everyday.has(id), demand, onHand, onOrder, useLimit: useLimits.get(id) })];
+    return [id, outlookEntry({ product, packSize: packSizes[product.id] || null, everyday: everyday.has(id), demand, onHand, onOrder, ...useOf(useLimits.get(id)) })];
   }));
 }
 

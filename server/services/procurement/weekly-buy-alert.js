@@ -20,6 +20,7 @@ const { createHash } = require('crypto');
 const { composeAdminAlert, breaksAlertRules, cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
 const { buildWeeklyBuyList, totalsOf } = require('./weekly-buy-list');
 const { buildLowStock } = require('./low-stock-list');
+const { saleToWatch, waitText, watchText } = require('./sale-days');
 
 const CATEGORY = 'system';
 const KEY_PREFIX = 'weekly-buy:';
@@ -54,7 +55,7 @@ function itemLine(item) {
   const ordered = item.onOrder > 0 ? `, already ordered ${num(item.onOrder)} ${item.unit}` : '';
   const stock = item.why || `need ${num(item.needQty)} ${item.unit}, on hand ${num(item.onHand)} ${item.unit}${ordered}`;
   const from = item.vendorName ? ` from ${item.vendorName}` : '';
-  const deal = dealSuffix(item.activeDeal);
+  const deal = dealSuffix(item.activeDeal) || (item.waitFor ? ` — ${waitText(item.waitFor)}` : '');
   if (item.packs === 0) return `HOLD ${item.name}: short ${num(item.shortQty)} ${item.unit} (${stock}); N/P fertilizer blackout, not bought${deal}`;
   const branch = item.otherBranch ? ', price not from the store\'s branch' : '';
   if (item.packs == null) return `${item.name}: buy about ${num(item.shortQty)} ${item.unit}, no pack or price on file${from}${branch} (${stock})${deal}`;
@@ -103,10 +104,18 @@ function missingLines(missing) {
     ...missing.slice(0, MISSING_SHOWN).map((m) => `- ${m.name}: no ${m.lacks.join(', no ')}`), ...(more > 0 ? [`and ${more} more`] : [])];
 }
 
+// A sale about a week off or on now, said once, when there is something to buy.
+function saleLines(whole, list) {
+  const toBuy = buyLines(whole);
+  const sale = toBuy.length && list.saleDay ? saleToWatch(new Date(list.saleDay), toBuy.map((item) => item.vendorName)) : null;
+  return sale ? ['', watchText(sale)] : [];
+}
+
 function detailFor(whole, list) {
   return [
     `Week: ${monthDay(list.weekStart)} to ${monthDay(list.weekEnd)}${list.fromDate > list.weekStart ? `, counted from ${monthDay(list.fromDate)}` : ''}`,
     ...whole.parts.flatMap((part) => ['', part.heading, ...partLines(part)]),
+    ...saleLines(whole, list),
     ...missingLines(whole.missing),
   ].join('\n');
 }
@@ -270,7 +279,7 @@ function raiseOn(knex) {
 // The week's list with what else is low and what cannot be judged.
 async function buildBuyList({ knex, now }) {
   const list = await buildWeeklyBuyList({ knex, now });
-  return { ...list, ...(await buildLowStock({ knex, now, list })) };
+  return { ...list, ...(await buildLowStock({ knex, now, list })), saleDay: now.toISOString() };
 }
 
 /**
