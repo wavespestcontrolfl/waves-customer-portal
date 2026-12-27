@@ -6,12 +6,13 @@ import React, { useId } from 'react';
 import { Input } from '../ui';
 import AmountTile, { useAmountTap } from './AmountTile';
 import { ProductNote } from './ProductList';
+import { ProductWarning } from '../ProductWarnings';
 
 /**
  * `state`: 'on', 'off' (taken off, crossed out) or 'waiting' (offered, not used yet). `children` may be a function of whether the amount
- * was tapped; `onAmountTap`: what that tap does besides. `notes`: what must stay in sight, open or not.
+ * was tapped; `onAmountTap`: what that tap does besides. `notes` and `warning` (a label limit): what must stay in sight, open or not.
  */
-export default function LawnProductLine({ row, state, detail, locked, onTap, onAmountTap, notes = [], children }) {
+export default function LawnProductLine({ row, state, detail, locked, onTap, onAmountTap, notes = [], warning = null, children }) {
   const off = state === 'off';
   const { groupRef, open, editing, tap, shut } = useAmountTap(row.productId);
   return (
@@ -24,6 +25,7 @@ export default function LawnProductLine({ row, state, detail, locked, onTap, onA
       />
       {!off && open && children && <div className="tech-product-line-editor">{typeof children === 'function' ? children(editing) : children}</div>}
       {!off && notes.map((note) => <ProductNote key={note} name={row.name}>{note}</ProductNote>)}
+      {warning && <ProductWarning><ProductNote name={row.name} warning>{warning}</ProductNote></ProductWarning>}
     </div>
   );
 }

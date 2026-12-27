@@ -117,10 +117,10 @@ function PestProductLine({ row, rows, method, waits, locked, warning, how, onRow
         <div className="tech-product-line-editor">
           {!each && row.rateNote && <p className="tech-visit-muted">{row.rateNote}</p>}
           {each ? <SprayLine row={row} rows={rows} each={each} editing={editing} locked={locked} onChange={change} onScale={onScale} /> : <OneAmount row={row} locked={locked} onChange={change} {...amount} />}
-          {!each && needsLabel(row, method) && <p className="tech-visit-warning">Check the label for the amount.</p>}
           {how}
         </div>
       )}
+      {measured && !each && needsLabel(row, method) && <ProductNote name={row.name} warning>Check the label for the amount.</ProductNote>}
       {measured && warning && <ProductWarning><ProductNote name={row.name} warning>{warning}</ProductNote></ProductWarning>}
     </div>
   );

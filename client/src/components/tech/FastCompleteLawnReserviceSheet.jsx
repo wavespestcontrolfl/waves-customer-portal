@@ -37,7 +37,7 @@
 import { atVisitRate, visitRateIn } from '../../lib/visit-rates';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
-import { ProductWarning, useQuiet } from '../ProductWarnings';
+import { useQuiet } from '../ProductWarnings';
 import { mixingOnly, withoutLimit } from '../../lib/quiet-notes';
 import { customerMessagesFromContext } from './CustomerMessages';
 import VisitPhotoReview from './VisitPhotoReview';
@@ -675,6 +675,7 @@ function ProductsSection({ ctx, products, locked, fullForm, other, popover, sear
     <LawnProductLine
       key={row.productId} row={row} state={row.active ? 'on' : 'waiting'} detail={activeText(row)} locked={locked}
       onTap={() => (row.active ? updateRow(row.productId, { active: false }) : activate(row.productId))} notes={row.active ? warningsOf(row) : []}
+      warning={row.active && !row.gallonRate ? overLabelText(rateOf(row, ctx.visit)) : null}
     >
       {row.active && <ProductEditor row={row} methods={ctx.methods} sqft={needsSqft(ctx, row)} rate={rateOf(row, ctx.visit)} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} fullForm={fullForm} />}
     </LawnProductLine>
@@ -732,16 +733,12 @@ function ProductEditor({ row, methods, sqft, rate, locked, onChange, fullForm })
   );
 }
 
+const overLabelText = (rate) => (rate.rateUnit && rate.max != null && parseFloat(rate.rate) > rate.max ? `> label max ${rate.max}` : null);
+
 // The rate that goes on the record, when one is known.
 function RateLine({ rate }) {
   if (!rate.rateUnit || !(Number(rate.rate) > 0)) return null;
-  const overLabel = rate.max != null && parseFloat(rate.rate) > rate.max;
-  return (
-    <>
-      <p className="tech-visit-muted">{`${rate.rate} ${String(rate.rateUnit).replace(/_/g, ' ')}${rate.from ? `, ${rate.from}` : ''}`}</p>
-      {overLabel && <ProductWarning><p className="tech-visit-warning" role="status">&gt; label max {rate.max}</p></ProductWarning>}
-    </>
-  );
+  return <p className="tech-visit-muted">{`${rate.rate} ${String(rate.rateUnit).replace(/_/g, ' ')}${rate.from ? `, ${rate.from}` : ''}`}</p>;
 }
 
 function SqftSection({ row, locked, onChange }) {

@@ -396,6 +396,17 @@ describe('rate (mirrors the pest sheet)', () => {
     expect(body.products[0]).toMatchObject({ productId: 'celsius', rate: 0.25, rateUnit: 'oz/1000sf' });
   });
 
+  test('on a phone a rate over the label maximum stays in sight with its card shut', async () => {
+    window.innerWidth = 390;
+    try {
+      const last = { totalAmount: 1.5, amountUnit: 'oz', method: 'spot_treatment', areaValue: null, areaUnit: null, applicationRate: 0.25, rateUnit: 'oz/1000sf' };
+      await readyVisit(makeRequest({ context: withLast([{ ...last, productId: 'celsius', name: 'Celsius WG' }, { ...last, productId: 'talak', name: 'Talak 7.9%' }]) }));
+      fireEvent.click(tile('Talak 7.9%'));
+      expect(tile('Celsius WG').getAttribute('aria-expanded')).toBe('false');
+      expect(screen.getByText('Celsius WG: > label max 0.1')).toBeTruthy();
+    } finally { window.innerWidth = 1024; }
+  });
+
   test('the last rate applies only at the method it was recorded at; changing the method drops it', async () => {
     const request = makeRequest({ context: withLast([
       { productId: 'celsius', name: 'Celsius WG', totalAmount: 1.5, amountUnit: 'oz', method: 'spot_treatment', areaValue: null, areaUnit: null, applicationRate: 0.25, rateUnit: 'oz/1000sf' },
