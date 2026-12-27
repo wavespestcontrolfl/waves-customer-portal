@@ -18,6 +18,7 @@ const LICENSES = Object.freeze({
   'cc-by-2.0': { label: 'CC BY 2.0', url: 'https://creativecommons.org/licenses/by/2.0/' },
   'cc-by-sa-2.0': { label: 'CC BY-SA 2.0', url: 'https://creativecommons.org/licenses/by-sa/2.0/' },
   'cc-by-3.0-us': { label: 'CC BY 3.0 US', url: 'https://creativecommons.org/licenses/by/3.0/us/' },
+  'cc-by-sa-3.0': { label: 'CC BY-SA 3.0', url: 'https://creativecommons.org/licenses/by-sa/3.0/' },
   'cc-by-4.0': { label: 'CC BY 4.0', url: 'https://creativecommons.org/licenses/by/4.0/' },
   'cc-by-sa-4.0': { label: 'CC BY-SA 4.0', url: 'https://creativecommons.org/licenses/by-sa/4.0/' },
   'pd-csiro': { label: 'Public domain', url: 'https://commons.wikimedia.org/wiki/Template:PD-CSIRO/en' },
