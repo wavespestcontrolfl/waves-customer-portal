@@ -7478,7 +7478,7 @@ function VisitSheetButtons({ card, onOpen, D }) {
     ["mix", "Other products"],
     ["lawn", "tree_shrub", "pest"].includes(mixLineOf(card)) && ["photo", "Diagnose"],
   ].filter(Boolean);
-  return sheets.map(([sheet, label]) => <button key={sheet} type="button" onClick={() => onOpen(sheet)} style={{ ...D.action, flex: "1 1 40%" }}>{label}</button>);
+  return sheets.map(([sheet, label]) => <button key={sheet} type="button" onClick={() => onOpen(sheet)} style={{ ...D.action, flex: "1 0 auto", whiteSpace: "nowrap" }}>{label}</button>);
 }
 
 // What those buttons open, over the visit. The rates set in them are kept for its finish screen.
@@ -7552,7 +7552,7 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
       </OpenProductContext.Provider>
       </VisitRatesContext.Provider>
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
-      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={sheetButtons} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}>{sheetButtons}</div>}
+      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={sheetButtons} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : <div className="u-scroll-strip" style={{ display: "flex", gap: 8, marginBottom: 20 }}>{sheetButtons}</div>}
       {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}
       <VisitSheets open={openSheet} onOpen={setOpenSheet} card={card} lawn={lawn} D={D} />
     </div>
@@ -8041,7 +8041,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
       </div>}
       {/* Content, led by who lets them in and the codes, as on Details (owner 2026-12-27). */}
       <div style={{ padding: "16px 20px" }}><OnSiteContactSection service={service} className="mb-3" />
-        <div className="mb-4 empty:hidden"><ScheduleAccessSection service={service} variant="panel" /></div>
+        <ScheduleAccessSection service={service} variant="card" />
         {loadErrors.length > 0 && !jobCardEnabled && !jobCardLoading && activeSection !== "lawn_plan" && (
           <div role="alert" style={{ border: `1px solid ${D.border}`, padding: 12, marginBottom: 16, fontSize: 14, color: D.text }}>
             <div>Could not load: {loadErrors.join(", ")}.</div>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button, buttonStyles } from '../ui/Button';
 import CallBridgeLink from '../admin/CallBridgeLink';
+import { PhoneMark } from '../admin/brandMarks';
 import CustomerSmsPanel from '../admin/customer360/CustomerSmsPanel';
 import BeforeYouGoBox from './BeforeYouGoBox';
 
@@ -40,19 +41,15 @@ export default function OnSiteContactRow({ contact, visitId, onMessage, nameButt
         <span className="text-14 font-medium text-ink-secondary">
           On-site contact
         </span>
-        {contact.roleLabel && (
-          <span className="text-14 px-2 py-0.5 rounded-md bg-[var(--waves-ice)] text-[color:var(--waves-ocean)] break-words">
-            {contact.roleLabel}
-          </span>
-        )}
+        {contact.roleLabel && <span className="text-14 text-ink-secondary break-words">{contact.roleLabel}</span>}
       </div>
 
-      <div className="text-16 font-medium text-ink-primary break-words">
+      <div className="text-16 font-medium text-[color:var(--text-primary)] break-words">
         {contact.name}
       </div>
       {displayPhone && (
-        <div className="text-14 text-ink-secondary u-nums mt-0.5">
-          {displayPhone}
+        <div className="flex items-center gap-2 text-14 text-ink-secondary u-nums mt-1">
+          <PhoneMark size={20} />{displayPhone}
         </div>
       )}
 
