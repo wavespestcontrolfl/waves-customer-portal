@@ -11,7 +11,17 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../services/apns', () => ({ ...jest.requireActual('../services/apns'), send: jest.fn(async () => ({ ok: true })) }));
 jest.mock('../services/twilio', () => ({ sendSMS: jest.fn(), isKnownOwnerPhone: jest.fn(() => true) }));
 
+jest.mock('web-push', () => ({ ...jest.requireActual('web-push'), sendNotification: jest.fn(async () => ({ statusCode: 201 })) }));
+
 const { randomUUID } = require('node:crypto');
+
+// A private clone or CI's own database only: it books visits and signs in fixture phones.
+if (!SKIP) {
+  const { hostname, pathname } = new URL(process.env.DATABASE_URL);
+  if (!['localhost', '127.0.0.1'].includes(hostname) || !(pathname.startsWith('/waves_qa_') || (process.env.CI === 'true' && pathname === '/waves_test'))) {
+    throw new Error('Use a private waves_qa_ database or the isolated CI database');
+  }
+}
 const db = require('../models/db');
 const apns = require('../services/apns');
 const logger = require('../services/logger');
@@ -244,6 +254,20 @@ describeDb('technician alerts off', () => {
     expect((await told(tech))[0].read_at).toBeTruthy();
     expect(banners(admin)).toHaveLength(1);
     expect(banners(tech)).toEqual([]);
+  });
+
+  test('a late stop that could not be saved gives its card back, so the next check writes both again', async () => {
+    const access = jest.spyOn(require('../services/intelligence-bar/ib-access'), 'isFullAccessEmail').mockReturnValue(true);
+    const cardId = randomUUID();
+    const visitId = await visit(admin, 'Alpha');
+    await db('tech_notifications').insert({ id: cardId, technician_id: admin, type: 'follow_through_tracking', message: 'Leave now', dedupe_key: `qa:${cardId}` });
+    const save = jest.spyOn(require('../services/notification-service'), 'notifyAdmin').mockRejectedValue(new Error('synthetic'));
+    const notice = { technicianId: admin, visitId, stage: 1, promisedWindow: {}, cardId, pushTitle: 'Leave now', pushBody: 'Fixture Pest', customer: 'Fixture Alpha', url: '/admin/dispatch?tab=schedule' };
+    await visits.pushTrackingNotice(notice);
+    save.mockRestore();
+    access.mockRestore();
+    expect(await cards(admin).where({ id: cardId })).toEqual([]);
+    expect(await told(admin)).toEqual([]);
   });
 
   test('a clock-in the truck moved: one notification, and none when Billing already rang for a big move', async () => {

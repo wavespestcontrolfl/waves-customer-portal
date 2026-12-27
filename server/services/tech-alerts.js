@@ -129,12 +129,19 @@ async function closeOfficeLateStop(conn, cardId, now = new Date()) {
 /**
  * The "leave now" notice. For the owner's own stop only: another technician's late stop rings the office by itself, at
  * most once a morning or afternoon, and the owner's own rings no second one (owner 2026-12-18, no-show-tracking-rules.js).
+ * Not on record: the card goes too, so the next check of the stop writes both again.
  */
 async function tellOfficeOfLateStop(notice) {
+  const settled = await tellLateStop(notice).catch(() => false);
+  if (!settled) await require('../models/db')('tech_notifications').where({ id: notice.cardId }).del();
+}
+
+// False = it could not be saved. A stop nobody is to hear of is settled.
+async function tellLateStop(notice) {
   const { technicianId, visitId, cardId, revivedAt, customer, pushBody, promisedWindow, url } = notice;
-  if (!require('./no-show-tracking-rules').isOwnerTechnician(await technician(technicianId))) return false;
+  if (!require('./no-show-tracking-rules').isOwnerTechnician(await technician(technicianId))) return true;
   const [stop] = await realVisits([notice]);
-  if (!stop) return false;
+  if (!stop) return true;
   return tellOffice({
     technicianId, customerId: stop.customerId, customer: customer || 'the next visit', say: (who) => (Date.parse(promisedWindow?.end_at) > Date.now() ? `leave now for ${who}` : `arrival window passed for ${who}`),
     why: () => pushBody || 'The arrival window is almost over',

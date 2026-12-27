@@ -1348,8 +1348,13 @@ async function tellOfficeOfBundle(technicianId, bundle) {
 async function sendBundle(technicianId, rows, token, { pastLongestWait }) {
   const plan = await bundlePlan(technicianId, rows, db);
   if (!plan.length) return false;
-  if (!require('./tech-alerts').techAlertsOn()) return tellOfficeOfBundle(technicianId, plan);
   const ids = rows.map((row) => row.id);
+  if (!require('./tech-alerts').techAlertsOn()) {
+    // The banner's own rules: only the sweep that holds the cards tells, and a change that landed meanwhile goes with them.
+    if (!(await renewHeld(ids, token))) throw new BundleLost('a later sweep took the cards over');
+    if (!pastLongestWait && await heldOutsideBundle(technicianId, ids)) throw new BundleChanged('the bundle changed before the office was told');
+    return tellOfficeOfBundle(technicianId, plan);
+  }
   // A mixed bundle is a change to the route: its soonest-written card's kind stands for it, one that touches today or tomorrow first.
   const push = { ...bundlePush(plan), techAlert: sharedAlert(plan.map((notice) => notice.alert)), alertRef: require('./shown-alerts').alertRef('card', plan.flatMap((notice) => notice.cardIds)) };
   const copy = pushCopy(plan);

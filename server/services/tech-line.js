@@ -330,11 +330,15 @@ async function resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from
 // no customer's (an on-site contact, a new person) rang only this technician, so the office is told.
 async function tellOfficeOfText({ tech, card, matchedCustomer, from, text, snippet, messageSid }) {
   if (matchedCustomer || require('./internal-test-customers').isInternalTestContact({ phone: from })) return true;
+  const read = async () => (await db('messages').where({ channel: 'sms', twilio_sid: messageSid }).first('is_read').catch(() => null))?.is_read === true;
+  if (await read()) return true;
   await require('./tech-alerts').tellOffice({
     technicianId: tech.id, textSid: messageSid, key: `tech-line-text:${messageSid}`, detail: text || snippet, link: `/admin/communications?message=${encodeURIComponent(messageSid)}`,
     customer: /^(Unknown sender|On-site contact)$/.test(card.senderName) ? displayPhone(from) : card.senderName,
     say: (who, name) => `text from ${who} on ${name}'s number`, why: () => 'The number is not on a customer account, so only this alert says it came',
   });
+  // The conversation was opened while this was being written.
+  if (await read()) await require('./notification-service').markInboundSmsReadAdmin({ twilioSid: messageSid });
   return true;
 }
 
