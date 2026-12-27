@@ -1819,6 +1819,7 @@ async function cleanupAfterDisable(conn) {
   for (const alert of open) await dispatch.resolveAlert({ id: alert.id, auto: true });
   await reconcileStretchBells(conn, { allowReopen: false });
   const dismissedAt = new Date();
+  await require('./tech-alerts').closeOfficeLateStop(conn, '', dismissedAt);
   const dismissed = await conn('tech_notifications').where({ type: 'follow_through_tracking' })
     .whereNull('dismissed_at')
     .update({ dismissed_at: dismissedAt, read: true, updated_at: dismissedAt,

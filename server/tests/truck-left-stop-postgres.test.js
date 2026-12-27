@@ -121,6 +121,10 @@ describeDb('the truck left a stop still marked On site', () => {
         title: 'Schedule — QA left Dana Placeholder still open', body: 'On site 34 min, and the visit is not closed out', link: expect.stringContaining(`completeService=${visit}`),
       })]);
       expect(await cards(tech.id)).toHaveLength(1);
+      // Closed out: the notice goes by itself.
+      await db('scheduled_services').where({ id: visit }).update({ status: 'completed' });
+      await ask(2);
+      expect((await told())[0].done_at).toBeTruthy();
       await told().del();
     } finally {
       process.env.GATE_TECH_ALERTS = 'true';

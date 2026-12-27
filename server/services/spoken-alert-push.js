@@ -20,9 +20,7 @@ const SPEECH_DELAY_MAX_S = 600;
 
 // The iPhones that said at sign-up that they can speak, under a sign-in that nobody has ended (tech-win-alerts.js).
 async function phonesThatSpeak(technicianId) {
-  const rows = await require('./tech-visit-notifications').namedDeviceRows(technicianId, db)
-    .whereRaw("ps.subscription_data::jsonb->>'session_jti' IS NOT NULL")
-    .whereRaw("NOT EXISTS (SELECT 1 FROM staff_revoked_tokens WHERE jti IN (ps.subscription_data::jsonb->>'session_jti', ps.subscription_data::jsonb->>'session_sid'))");
+  const rows = await require('./tech-visit-notifications').signedInDeviceRows(technicianId, db);
   const data = (row) => (typeof row.subscription_data === 'string' ? JSON.parse(row.subscription_data) : row.subscription_data);
   return rows.filter((row) => data(row)?.speaks === true).map((row) => ({ ...row, platform: 'ios' }));
 }

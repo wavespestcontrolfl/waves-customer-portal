@@ -377,10 +377,15 @@ const isNamed = (devices, sub) => {
 const forDevice = (push, verifiedNow, fallback = null) => (_adminUserId, sub) => (
   isNamed(verifiedNow(), sub) ? push : fallback || { ...push, body: '' });
 
+/** The devices above whose sign-in nobody has ended: signing out revokes the session, not the token version. */
+const signedInDeviceRows = (technicianId, conn) => namedDeviceRows(technicianId, conn)
+  .whereRaw("ps.subscription_data::jsonb->>'session_jti' IS NOT NULL")
+  .whereRaw("NOT EXISTS (SELECT 1 FROM staff_revoked_tokens WHERE jti IN (ps.subscription_data::jsonb->>'session_jti', ps.subscription_data::jsonb->>'session_sid'))");
+
 /** May this device show a visit's details, read right now? A read that fails is a no. */
 async function onNamedDevice(sub) {
   try {
-    return isNamed(await namedDevices(sub.admin_user_id, db), sub);
+    return isNamed(deviceMap(await signedInDeviceRows(sub.admin_user_id, db)), sub);
   } catch (err) {
     logger.warn(`[tech-visit-notifications] device check failed (${errorTag(err)}); details left out`);
     return false;
@@ -1821,7 +1826,7 @@ async function refreshVisitCards(rows, conn = db) {
 }
 
 module.exports = {
-  namedDeviceRows, deviceMap, forDevice, onNamedDevice,
+  namedDeviceRows, signedInDeviceRows, deviceMap, forDevice, onNamedDevice,
   // The per-visit ordering chain, shared with visit-prep-tech-alert.js so a
   // photo alert and a move/cancel notice for the same visit deliver in
   // commit order (one queue, not two).

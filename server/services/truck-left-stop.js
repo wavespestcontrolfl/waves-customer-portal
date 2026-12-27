@@ -163,10 +163,20 @@ async function askOne(card, now) {
   }
 }
 
+// The office's notice (tech-alerts.js) goes the way the card does: the stop is closed, moved, arrived at again or someone else's.
+async function closeAnsweredOfficeNotices() {
+  const { LEFT_STOP_CLOSED_SQL } = require('./tech-notice-scope');
+  const over = await db('tech_notifications').where({ type: TYPE }).whereRaw(LEFT_STOP_CLOSED_SQL).whereRaw("created_at > now() - interval '7 days'")
+    .whereRaw(`EXISTS (SELECT 1 FROM notifications o WHERE o.recipient_type = 'admin' AND o.done_at IS NULL AND o.metadata->>'dedupeKey' = tech_notifications.dedupe_key)`)
+    .pluck('dedupe_key');
+  await require('./admin-alert-episodes').closeAdminAlertKeys(db, over, 'left_stop_over', { resolution: 'The stop was closed out, moved or arrived at again' });
+}
+
 /** Every minute (scheduler.js): shows and sends each question whose truck has been gone ASK_AFTER_MS. Never throws. */
 async function askAboutLeftStops({ now = Date.now() } = {}) {
   if (isStaffMaintenanceEnabled()) return;
   try {
+    await closeAnsweredOfficeNotices();
     const cards = await db('tech_notifications').where({ type: TYPE }).whereNull('dismissed_at').whereRaw(WAITING_SQL);
     for (const card of cards) {
       await askOne(card, now).catch((err) => logger.warn(`[truck-left-stop] ask failed for card ${card.id}: ${err.code || err.name || 'error'}`));

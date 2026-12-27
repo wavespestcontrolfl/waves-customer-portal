@@ -28,9 +28,18 @@ const technician = (id) => require('../models/db')('technicians').where({ id }).
 /**
  * One admin notification for what a technician would have been told. `say(who, tech)` is the headline after "Schedule — ",
  * `why(tech)` the line under it. `banner: false` for what never rang a phone, `expiresAt` when a banner is too old to show.
- * `trx`: saved with the caller's own row. True when it is on record; never throws.
+ * `trx`: saved with the caller's own row. True when it is on record; never throws. Most of these happen once, so a write that
+ * fails is tried twice more (the caller's transaction is not: it is over).
  */
-async function tellOffice({ technicianId, customer = '', customerId, say, why, detail, link = SCHEDULE_URL, key, subject, banner = true, expiresAt, trx }) {
+async function tellOffice(notice) {
+  for (const wait of notice.trx ? [0] : [0, 300, 1500]) {
+    if (wait) await new Promise((resolve) => { setTimeout(resolve, wait); });
+    if (await writeNotice(notice)) return true;
+  }
+  return false;
+}
+
+async function writeNotice({ technicianId, customer = '', customerId, say, why, detail, link = SCHEDULE_URL, key, subject, banner = true, expiresAt, trx }) {
   try {
     const { cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
     const tech = firstName(await technician(technicianId));
@@ -105,8 +114,8 @@ const lateStopKey = (cardId) => `tech-late-stop:${cardId}`;
 // A phone that was off must not say "leave now" long after he left.
 const LATE_STOP_LIFE_MS = 30 * 60000;
 
-/** He arrived, or the visit is done or no longer his: the office's notice for this card goes with the card. */
-async function closeOfficeLateStop(conn, cardId, now) {
+/** He arrived, or the visit is done or no longer his: the office's notice for this card (''= every card) goes with it. */
+async function closeOfficeLateStop(conn, cardId, now = new Date()) {
   const { openAdminAlertKeys, closeAdminAlertKeys } = require('./admin-alert-episodes');
   await closeAdminAlertKeys(conn, await openAdminAlertKeys(conn, lateStopKey(cardId)), 'late_stop_over', { now, resolution: 'Arrived, or no longer on this route' });
 }

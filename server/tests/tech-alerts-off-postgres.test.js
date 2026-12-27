@@ -25,7 +25,7 @@ const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-
 
 const TOMORROW = etDateString(addETDays(new Date(), 1));
 const NEXT_WEEK = etDateString(addETDays(new Date(), 8));
-const SIGNED_IN = { topic: require('../services/apns').STAFF_APP_BUNDLE_ID, session_exp: Math.floor(Date.now() / 1000) + 86400 };
+const SIGNED_IN = { topic: require('../services/apns').STAFF_APP_BUNDLE_ID, session_exp: Math.floor(Date.now() / 1000) + 86400, session_jti: 'qa-signed-in' };
 const LATER = () => new Date(Date.now() + 10 * 60000);
 
 describeDb('technician alerts off', () => {
@@ -183,11 +183,13 @@ describeDb('technician alerts off', () => {
     expect(banners(tech)).toEqual([]);
   });
 
-  test('an old sign-in or a shared browser shows that something changed, never whose visit', async () => {
-    await db('push_subscriptions').where({ admin_user_id: admin }).update({ subscription_data: JSON.stringify({ ...SIGNED_IN, session_exp: 1 }) });
+  test.each([['old', { session_exp: 1 }], ['ended', { session_jti: 'qa-signed-out' }]])('a phone whose sign-in is %s shows that something changed, never whose visit', async (_name, session) => {
+    await db('staff_revoked_tokens').insert({ jti: 'qa-signed-out', technician_id: admin, expires_at: LATER() });
+    await db('push_subscriptions').where({ admin_user_id: admin }).update({ subscription_data: JSON.stringify({ ...SIGNED_IN, ...session }) });
     await moved(await visit(tech, 'Alpha'), tech);
     await visits.flushBundledPushes({ now: LATER() });
     await settle();
+    await db('staff_revoked_tokens').where({ jti: 'qa-signed-out' }).del();
     expect(banners(admin).map(({ title, body }) => ({ title, body }))).toEqual([{ title: 'Schedule — a route or clock change', body: 'Open Waves Admin to see it.' }]);
     expect((await told(tech))[0].title).toBe("Schedule — Fixture Alpha's visit moved");
   });
@@ -229,10 +231,13 @@ describeDb('technician alerts off', () => {
     if (holder) await db('technicians').where({ id: holder.id }).update({ twilio_number: null });
     await db('technicians').where({ id: tech }).update({ twilio_number: line });
     const sid = `SM${randomUUID().replace(/-/g, '')}`;
-    await require('../services/tech-line').notifyTechLineText({ lineNumber: line, from: '+19415550188', body: 'Is anyone coming today?', messageSid: sid });
-    await settle();
-    await db('technicians').where({ id: tech }).update({ twilio_number: null });
-    if (holder) await db('technicians').where({ id: holder.id }).update({ twilio_number: line });
+    try {
+      await require('../services/tech-line').notifyTechLineText({ lineNumber: line, from: '+19415550188', body: 'Is anyone coming today?', messageSid: sid });
+      await settle();
+    } finally {
+      await db('technicians').where({ id: tech }).update({ twilio_number: null });
+      if (holder) await db('technicians').where({ id: holder.id }).update({ twilio_number: line });
+    }
     expect(await told(tech)).toEqual([expect.objectContaining({ title: "Schedule — text from (941) 555-0188 on Terry's number", detail: 'Is anyone coming today?' })]);
     expect(banners(admin)).toHaveLength(1);
     expect(banners(tech)).toEqual([]);
@@ -274,7 +279,7 @@ describeDb('technician alerts off', () => {
 
   test('a notification that was not saved leaves the change waiting for the next minute', async () => {
     await moved(await visit(tech, 'Alpha'), tech);
-    const create = jest.spyOn(require('../services/notification-service'), 'notifyAdmin').mockResolvedValueOnce(null);
+    const create = jest.spyOn(require('../services/notification-service'), 'notifyAdmin').mockResolvedValue(null);
     await visits.flushBundledPushes({ now: LATER() });
     create.mockRestore();
     expect(await told(tech)).toEqual([]);
