@@ -502,6 +502,18 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     expect(result.methodsByName['atticus antapex wsg']).toBe('spot_treatment');
   });
 
+  test('the ant re-service leaves the mound drench strength blank, because the mound size decides it', async () => {
+    const tables = {
+      products_catalog: [{ id: 'cc', name: 'LESCO Crosscheck Plus', category: 'insecticide', active: true, default_rate: '0.33-1', default_unit: 'fl_oz/gal', epa_reg_number: '10404-120' }],
+      product_aliases: [], scheduled_service_addons: [],
+      scheduled_services: [{ id: 'svc-ants', service_id: null, service_type: 'Pest Control Re-Service', service_key_snapshot: 'pest_re_service_ants', scheduled_date: '2026-10-01' }],
+    };
+    const res = await resolveCompletionProductDefaults({ db: fakeDb(tables), serviceId: 'svc-ants', protocols: realProtocols });
+    expect(res.matchedVisit.reason).toBe('reservice_ants');
+    expect(res.cardRates).toEqual([{ id: 'cc', cardStartRate: '', completionApplicationMethod: 'spot_treatment' }]);
+    expect(res.pickerProducts).toEqual([expect.objectContaining({ id: 'cc', cardStartRate: '' })]);
+  });
+
   test('bee_wasp keeps products empty and resolves mixRates into pickerProducts in orchestrator', async () => {
     const tables = {
       products_catalog: [

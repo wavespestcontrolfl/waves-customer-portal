@@ -200,6 +200,29 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     expect(screen.getByRole('button', { name: '+ LESCO Crosscheck Plus' })).toBeTruthy();
   });
 
+  test('a mound drench is never recorded at the mix for around the home: blank until the mix sheet says which mound', async () => {
+    const drench = { id: 'cc', name: 'LESCO Crosscheck Plus', cardStartRate: '', completionApplicationMethod: 'spot_treatment' };
+    const openAnts = async (id) => {
+      const svc = { id, customerName: 'Pat Jones', serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', status: 'confirmed' };
+      const request = mockSheetRequest({
+        service: svc,
+        defaultProducts: { programKey: 'pest', matchedVisit: { visit: 8, reason: 'reservice_ants' }, source: 'none', products: [], cardRates: [drench], pickerProducts: [drench] },
+      });
+      render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+      fireEvent.click(await screen.findByRole('button', { name: '+ LESCO Crosscheck Plus' }));
+      return screen.getByRole('group', { name: 'LESCO Crosscheck Plus' });
+    };
+    const blank = await openAnts('svc-mound-1');
+    expect(within(blank).queryByText(/per gallon/)).toBeNull();
+    expect(within(blank).getByLabelText('How much?').value).toBe('');
+    cleanup();
+
+    keepVisitRates('svc-mound-2', { cc: { label: 'Over 12 in', amount: 0.5, unit: 'fl_oz', per: 'gallon' } }, true);
+    const big = await openAnts('svc-mound-2');
+    fireEvent.click(within(big).getByRole('button', { name: /^2( gal)?$/ }));
+    expect(screen.getByRole('group', { name: 'LESCO Crosscheck Plus' }).textContent).toContain('2 gal · 1 fl oz');
+  });
+
   test('explicitly blank cardStartRate leaves seeded and picker tank rate blank instead of catalog band floor', async () => {
     const svc = {
       id: 'svc-bb', customerName: 'Pat Jones', serviceType: 'Bed Bug Treatment', serviceKey: 'bed_bug_treatment',

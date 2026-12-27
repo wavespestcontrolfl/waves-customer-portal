@@ -2273,7 +2273,9 @@
             "catalogProductHints": [
               "LESCO Crosscheck Plus"
             ],
-            "completionApplicationMethod": "spot_treatment"
+            "completionApplicationMethod": "spot_treatment",
+            "tankRatePerGallon": { "amount": 1, "unit": "fl_oz" },
+            "sharedRate": true
           }
         },
         "material_cost": "inventory",
