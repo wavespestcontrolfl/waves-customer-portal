@@ -123,6 +123,27 @@ postgres('Inventory products (live Postgres)', () => {
     expect(await exists(product)).toBe(true);
   });
 
+  test('Missing Documents lists exactly the products whose row says one is missing, and a saved link takes it off', async () => {
+    const url = 'https://maker.example/label.pdf';
+    const names = ['meal', 'blank', 'full', 'sign', 'retired'];
+    const facts = [{}, { label_url: ' ', sds_url: url }, { label_url: url, sds_url: url }, { category: 'supplies' }, { active: false }];
+    const added = [];
+    for (const [i, fields] of facts.entries()) added.push(await addProduct({ name: `Zqsynthetic ${names[i]}`, ...fields }));
+    const list = async (stock) => (await call('get', '/', { query: { search: 'Zqsynthetic', stock } })).body.products;
+    const said = Object.fromEntries((await list()).map((p) => [p.name.split(' ')[1], p.missingDocuments]));
+    expect(said).toEqual({ meal: ['No label', 'No safety sheet'], blank: ['No label'], full: [], sign: [], retired: [] });
+    expect((await list('missing_documents')).map((p) => p.name)).toEqual(['Zqsynthetic blank', 'Zqsynthetic meal']);
+
+    const count = async () => (await call('get', '/stats')).body.products.missingDocuments;
+    const before = await count();
+    const save = router.stack.filter((l) => l.route?.path === '/:id' && l.route.methods.put).pop().route.stack[0].handle;
+    const res = { status: () => res, json: jest.fn() };
+    await save({ params: { id: added[1].id }, query: {}, body: { labelUrl: url }, techRole: 'admin' }, res, (err) => { throw err; });
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+    expect((await list('missing_documents')).map((p) => p.name)).toEqual(['Zqsynthetic meal']);
+    expect(await count()).toBe(before - 1);
+  });
+
   test.each([[0, 0], [7, 7], [14.25, 14.25]])('a counted total of %p leaves exactly that on hand', async (setTotal, expected) => {
     const product = await addProduct();
     const res = await call('post', '/:productId/adjust', { params: { productId: product.id }, body: { movementType: 'correction', setTotal, unit: 'oz', reason: 'Count' } });

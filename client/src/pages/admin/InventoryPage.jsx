@@ -1514,9 +1514,9 @@ function UnitReviewTab({ showToast }) {
 // ══════════════════════════════════════════════════════════════
 // PRODUCTS TAB
 // ══════════════════════════════════════════════════════════════
-const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low" };
+const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low", missing_documents: "&stock=missing_documents" };
 const EDIT_FIELDS = ["name", "displayName", "category", "activeIngredient", "moaGroup", "containerSize", "formulation", "sku",
-  "inventoryOnHand", "inventoryUnit", "lowStockThreshold"];
+  "inventoryOnHand", "inventoryUnit", "lowStockThreshold", "labelUrl", "sdsUrl"];
 const STOCK_AMOUNTS = ["inventoryOnHand", "lowStockThreshold"];
 const NEW_PRODUCT = {
   name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "",
