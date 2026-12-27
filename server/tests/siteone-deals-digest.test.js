@@ -198,6 +198,15 @@ describe('matchProducts', () => {
     expect(matchProducts('Taurus SC', null)).toEqual([]);
   });
 
+  test('with the whole catalog, two first words that another product shares name neither; the full name still does', () => {
+    const catalog = ['LESCO T-Storm 2G Fungicide', 'LESCO T-Storm Flowable', 'Talstar P', 'Talstar XTRA Granular Insecticide', 'Taurus SC 1 gal'];
+    const named = (text) => matchProducts(text, catalog, { catalog });
+    expect(named('10% off LESCO T-Storm Flowable')).toEqual(['LESCO T-Storm Flowable']);
+    expect(named('10% off LESCO T-Storm')).toEqual([]);
+    expect(named('10% off Talstar P Professional')).toEqual(['Talstar P']);
+    expect(named('10% off Taurus SC and Talstar XTRA')).toEqual(['Talstar XTRA Granular Insecticide', 'Taurus SC 1 gal']);
+  });
+
   test('at most six', () => {
     const many = ['Alpha One', 'Bravo Two', 'Charlie Three', 'Delta Four', 'Echo Five', 'Foxtrot Six', 'Golf Seven'];
     expect(matchProducts(many.join(' '), many)).toEqual(many.slice(0, 6));

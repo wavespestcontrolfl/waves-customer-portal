@@ -951,36 +951,8 @@ describe('buildWeeklyBuyList read wiring', () => {
     });
   });
 
-  test('readRecentDealEmails passes the complete email row object to isDealEmail', async () => {
-    const { readRecentDealEmails } = require('../services/procurement/weekly-buy-list');
-    const digest = require('../services/procurement/siteone-deals-digest');
-    const row = {
-      id: 'em-1',
-      from_address: 'deals@siteone.com',
-      from_name: 'SiteOne',
-      subject: 'Fall Promo on Synthetic Liquid',
-      body_text: 'Save 15% through Dec 15, 2026',
-      authentication_results: 'mx.google.com; dkim=pass header.i=@siteone.com',
-      received_at: '2026-12-01T12:00:00Z',
-    };
-    const qSpy = jest.spyOn(digest, 'candidateEmailQuery').mockResolvedValueOnce([row]);
-    const dealSpy = jest.spyOn(digest, 'isDealEmail').mockReturnValueOnce(true);
-    const fakeKnex = { schema: { hasTable: async () => true } };
-
-    const out = await readRecentDealEmails(fakeKnex, ['Synthetic Liquid'], new Date('2026-12-07T12:00:00Z'));
-    expect(dealSpy).toHaveBeenCalledWith(row);
-    expect(out.get('Synthetic Liquid')).toEqual({
-      vendorName: 'SiteOne',
-      subject: 'Fall Promo on Synthetic Liquid',
-      endsAt: '2026-12-15',
-    });
-    qSpy.mockRestore();
-    dealSpy.mockRestore();
-  });
-
-  test('stored promo unit prices convert from unit_normalized to inventory unit, and deal email matching covers 7+ products', async () => {
-    const { findActiveDeal, readRecentDealEmails } = require('../services/procurement/weekly-buy-list');
-    const digest = require('../services/procurement/siteone-deals-digest');
+  test('stored promo unit prices convert from unit_normalized to inventory unit', () => {
+    const { findActiveDeal } = require('../services/procurement/weekly-buy-list');
     const lbPromo = {
       vendor_name: 'SiteOne', quantity: 'bulk tote', source_type: 'promo_flyer',
       landed_unit_price: 16, unit_normalized: 'lb', expires_at: '2026-12-15T23:59:59Z',
@@ -1008,63 +980,66 @@ describe('buildWeeklyBuyList read wiring', () => {
       deliveredPerUnit: 0.9,
       unit: 'fl_oz',
     });
+  });
+});
 
-    const eightProducts = Array.from({ length: 8 }, (_, i) => `Product${i + 1}`);
-    const bigRow = {
-      id: 'em-8',
-      from_address: 'deals@siteone.com',
-      from_name: 'SiteOne',
-      subject: 'Big Fall Promo',
-      body_text: `${eightProducts.join(', ')} on sale through Dec 15, 2026`,
-      received_at: '2026-12-01T12:00:00Z',
+// Deal emails beside an item, through the real reader (siteone-deals-digest.js); only the database is a fake.
+describe('readRecentDealEmails', () => {
+  const { readRecentDealEmails } = require('../services/procurement/weekly-buy-list');
+  const now = new Date('2026-12-07T12:00:00Z');
+  const mail = (over = {}) => {
+    const from_address = over.from_address || 'deals@siteone.com';
+    const domain = from_address.split('@')[1];
+    return {
+      id: 'em-1', from_address, from_name: 'Sam Rep', subject: 'Fall Promo on Synthetic Liquid', body_text: 'Save 15% through Dec 15, 2026', body_html: null,
+      has_attachments: false, classification: null, label_ids: ['INBOX'], quarantined_at: null, received_at: new Date('2026-12-01T12:00:00Z'),
+      authentication_results: `mx.google.com; dkim=pass header.i=@${domain} header.s=s1 header.b=abc; spf=pass smtp.mailfrom=bounce@${domain}; dmarc=pass header.from=${domain}`,
+      ...over,
     };
-    const qSpy = jest.spyOn(digest, 'candidateEmailQuery').mockResolvedValueOnce([bigRow]);
-    const dealSpy = jest.spyOn(digest, 'isDealEmail').mockReturnValueOnce(true);
-    const out = await readRecentDealEmails({ schema: { hasTable: async () => true } }, eightProducts, new Date('2026-12-07T12:00:00Z'));
-    expect(out.size).toBe(8);
-    expect(out.has('Product8')).toBe(true);
-    qSpy.mockRestore();
-    dealSpy.mockRestore();
+  };
+  const store = (over = {}) => mail({ from_address: 'domyown@e.domyown.com', from_name: 'DoMyOwn', subject: 'Winter sale', body_text: '10% off Synthetic Liquid through Dec 20, 2026', ...over });
+  // Both email reads get every row; the reader keeps the senders each one may use.
+  const conn = (emails, catalog = []) => Object.assign((table) => {
+    const chain = { then: (ok, no) => Promise.resolve(table === 'emails' ? emails : catalog.map((name) => ({ name }))).then(ok, no) };
+    for (const m of ['select', 'where', 'whereNull', 'whereRaw', 'orderBy', 'limit']) chain[m] = () => chain;
+    return chain;
+  }, { raw: () => null });
+  const item = (name, stores = [], id = name) => ({ id, name, stores });
+  const read = (emails, items = [item('Synthetic Liquid')], catalog = []) => readRecentDealEmails(conn(emails, catalog), items, now);
+
+  test('a SiteOne promo and a store sale that name the item, with the end date', async () => {
+    expect((await read([mail()])).get('Synthetic Liquid')).toEqual({ vendorName: 'SiteOne', subject: 'Fall Promo on Synthetic Liquid', endsAt: '2026-12-15' });
+    expect((await read([store()])).get('Synthetic Liquid')).toEqual({ vendorName: 'DoMyOwn', subject: 'Winter sale', endsAt: '2026-12-20' });
   });
 
-  test('deal email expiry filter uses promotion end date rather than start date in a range', async () => {
-    const { readRecentDealEmails } = require('../services/procurement/weekly-buy-list');
-    const digest = require('../services/procurement/siteone-deals-digest');
-    const activeRange = {
-      id: 'em-range',
-      from_address: 'deals@siteone.com',
-      from_name: 'SiteOne',
-      subject: 'Synthetic Liquid sale',
-      body_text: 'Synthetic Liquid sale runs Nov 23 through Dec 15, 2026',
-      received_at: '2026-11-23T12:00:00Z',
-    };
-    const expiredRange = {
-      id: 'em-old',
-      from_address: 'deals@siteone.com',
-      from_name: 'SiteOne',
-      subject: 'Old Promo',
-      body_text: 'Synthetic Liquid sale ran Nov 20 through Nov 25, 2026',
-      received_at: '2026-11-20T12:00:00Z',
-    };
-    const qSpy = jest.spyOn(digest, 'candidateEmailQuery').mockResolvedValueOnce([expiredRange, activeRange]);
-    const dealSpy = jest.spyOn(digest, 'isDealEmail').mockReturnValue(true);
+  test("a store's offer on any order shows only for an item that store sells, after an email that names the item", async () => {
+    const order = store({ subject: 'Welcome', body_text: '$5 OFF your next purchase, code SAVE5', received_at: new Date('2026-12-06T12:00:00Z') });
+    const items = [item('Synthetic Liquid', ['SiteOne', 'DoMyOwn']), item('Synthetic Gel', ['DoMyOwn']), item('Synthetic Bait', ['SiteOne'])];
+    const out = await read([order, mail()], items);
+    expect([...out].map(([id, deal]) => [id, deal.vendorName])).toEqual([['Synthetic Liquid', 'SiteOne'], ['Synthetic Gel', 'DoMyOwn']]);
+    expect(JSON.stringify([...out])).not.toContain('SAVE5'); // an untested code is never on the line
+  });
 
-    const out = await readRecentDealEmails({ schema: { hasTable: async () => true } }, ['Synthetic Liquid'], new Date('2026-11-29T12:00:00Z'));
-    expect(out.get('Synthetic Liquid')).toMatchObject({ vendorName: 'SiteOne', endsAt: '2026-12-15' });
+  test('a sale on a product that only starts alike is not shown', async () => {
+    const catalog = ['Synthetic Storm 2G Granule', 'Synthetic Storm Flowable'];
+    const out = await read([store({ body_text: '10% off Synthetic Storm Flowable' })], [item(catalog[0]), item(catalog[1])], catalog);
+    expect([...out.keys()]).toEqual(['Synthetic Storm Flowable']);
+  });
 
-    const receivedAfterExpiry = {
-      id: 'em-past-explicit',
-      from_address: 'deals@siteone.com',
-      from_name: 'SiteOne',
-      subject: 'Late promo arrival',
-      body_text: 'Synthetic Liquid sale ends Nov 22, 2026',
-      received_at: '2026-11-23T12:00:00Z',
-    };
-    qSpy.mockResolvedValueOnce([receivedAfterExpiry]);
-    const pastOut = await readRecentDealEmails({ schema: { hasTable: async () => true } }, ['Synthetic Liquid'], new Date('2026-11-29T12:00:00Z'));
-    expect(pastOut.has('Synthetic Liquid')).toBe(false);
+  test('the end of a range decides, and a sale that ended is not shown', async () => {
+    const range = mail({ body_text: 'Synthetic Liquid sale runs Nov 23 through Dec 15, 2026', received_at: new Date('2026-11-23T12:00:00Z') });
+    expect((await read([range])).get('Synthetic Liquid').endsAt).toBe('2026-12-15');
+    expect((await read([mail({ body_text: 'Synthetic Liquid sale ran Nov 20 through Nov 25, 2026' })])).size).toBe(0);
+    expect((await read([store({ body_text: '10% off Synthetic Liquid, ends Dec 4, 2026' })])).size).toBe(0);
+  });
 
-    qSpy.mockRestore();
-    dealSpy.mockRestore();
+  test('one email covers more than six items', async () => {
+    const names = Array.from({ length: 8 }, (_, i) => `Product${i + 1}`);
+    expect((await read([mail({ body_text: `${names.join(', ')} on sale through Dec 15, 2026` })], names.map((name) => item(name)))).size).toBe(8);
+  });
+
+  test('no items, or a read that fails: no deals and no error', async () => {
+    expect((await read([mail()], [])).size).toBe(0);
+    expect((await readRecentDealEmails(() => { throw new Error('down'); }, [item('Synthetic Liquid')], now)).size).toBe(0);
   });
 });

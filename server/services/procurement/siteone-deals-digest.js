@@ -9,9 +9,10 @@
  * it names. Zero deals = no bell, one info line.
  *
  * Stores that email sales (STORE_SENDERS) are read by a stricter rule, isStoreDeal: their
- * newsletters say "deals" and "offers" in every footer. Price Match asks dealsForProduct for
- * the live deals on one product. Store mail never gets the paid end-date read below, and is
- * not in SENDER_DOMAINS, which also decides who the inbox robot may block or unsubscribe.
+ * newsletters say "deals" and "offers" in every footer. Price Match (dealsForProduct) and the
+ * weekly buy list (readLiveDeals, dealsOn) show the live deals on a product. Store mail never
+ * gets the paid end-date read below, and is not in SENDER_DOMAINS, which also decides who the
+ * inbox robot may block or unsubscribe.
  *
  * A sender must also pass Gmail's SPF/DKIM check for its own domain (a typed From
  * header proves nothing), and quarantined, SPAM, TRASH or spam rows are skipped.
@@ -271,22 +272,29 @@ function wholeWord(phrase) {
   return new RegExp(`(?<![A-Za-z0-9])${body}(?![A-Za-z0-9])`, 'i');
 }
 
+const firstTwoWords = (name) => String(name || '').trim().split(/\s+/).slice(0, 2).join(' ');
+function sharesFirstTwo(name, catalog) {
+  const own = firstTwoWords(name).toLowerCase();
+  return catalog.some((other) => String(other || '').trim() !== name && firstTwoWords(other).toLowerCase() === own);
+}
+function phrasesFor(name, catalog) {
+  const firstTwo = firstTwoWords(name);
+  return firstTwo.length >= 6 && firstTwo.length < name.length && !sharesFirstTwo(name, catalog) ? [name, firstTwo] : [name];
+}
+
 /**
  * Catalog product names that `text` names: whole-word, case-insensitive, by full
  * name (4+ chars) or by its first two words (6+ chars together, "Taurus SC 1 gal"
- * -> "Taurus SC"). Unique original names, at most six.
+ * -> "Taurus SC"). Unique original names, at most six. With `catalog` (every product name),
+ * two first words that another product shares ("LESCO T-Storm") name neither of them.
  */
-function matchProducts(text, productNames, { limit = MAX_PRODUCTS } = {}) {
+function matchProducts(text, productNames, { limit = MAX_PRODUCTS, catalog = [] } = {}) {
   const haystack = String(text || '');
   const found = [];
   for (const raw of productNames || []) {
     const name = String(raw || '').trim();
     if (name.length < 4 || found.includes(name)) continue;
-    const words = name.split(/\s+/);
-    const firstTwo = words.slice(0, 2).join(' ');
-    const phrases = [name];
-    if (words.length > 2 && firstTwo.length >= 6) phrases.push(firstTwo);
-    if (phrases.some((p) => wholeWord(p).test(haystack))) {
+    if (phrasesFor(name, catalog).some((p) => wholeWord(p).test(haystack))) {
       found.push(name);
       if (limit && found.length >= limit) break;
     }
@@ -366,40 +374,48 @@ function candidateEmailQuery(conn, since, now, { domains = SENDER_DOMAINS, htmlC
     .limit(MAX_CANDIDATE_ROWS);
 }
 
-// ---- live deals for one product (Price Match) --------------------------------
+// ---- live deals for a product (Price Match, the weekly buy list) ---------------
 
 const DEAL_DAYS = 30;
 const NO_END_DAYS = 14; // a deal that states no end counts this long
 const PRICE_MATCH_SUBJECT = /\bprice[\s-]match/i; // Mark's own answers: the owner's list has those
 
-function toProductDeal(email, names) {
+function toLiveDeal(email) {
   const text = dealText(email);
   const store = STORE_SENDERS[listedDomain(email.from_address, STORE_DOMAINS)];
   return {
+    text,
     store: store || (listedDomain(email.from_address, [SITEONE_DOMAIN]) ? 'SiteOne' : clip(email.from_name, 60) || senderDomain(email.from_address)),
     subject: clip(email.subject, SUBJECT_CLIP), receivedOn: etDateString(new Date(email.received_at)), endsOn: extractOfferEndDate(text, email.received_at),
-    codes: [...new Set([...text.matchAll(PROMO_CODE)].map((m) => m[1]))],
-    namesItem: matchProducts(text, names).length > 0, wholeOrder: Boolean(store) && WHOLE_ORDER_OFF.test(text),
+    codes: [...new Set([...text.matchAll(PROMO_CODE)].map((m) => m[1]))], wholeOrder: Boolean(store) && WHOLE_ORDER_OFF.test(text),
   };
 }
 
-/**
- * The live deal emails about a product, newest first: one that names it (any of `names`), or a
- * store's offer on a whole order when that store is one of `stores`. An email can name a product
- * that is not itself on sale, and its codes are untested: this says what to look at, never a saving.
- */
-async function dealsForProduct({ names, stores }, { conn, now = new Date() }) {
+/** Every deal email that is live now, newest first. Read once, then ask dealsOn about each product. */
+async function readLiveDeals({ conn, now = new Date() }) {
   const since = addETDays(now, -DEAL_DAYS);
-  const [suppliers, shops] = await Promise.all([candidateEmailQuery(conn, since, now), readStoreDeals(conn, since, now)]);
+  const suppliers = await candidateEmailQuery(conn, since, now); // one after the other: the buy list reads inside a savepoint
+  const shops = await readStoreDeals(conn, since, now);
   const states = (email) => dealWordsIn(String(email.subject || '')) > 0 || AMOUNT_OFF.test(dealText(email));
   const offered = suppliers.filter((email) => isDealEmail(email) && !PRICE_MATCH_SUBJECT.test(email.subject || '') && states(email));
   const [today, noEndSince] = [etDateString(now), etDateString(addETDays(now, -NO_END_DAYS))];
   const isLive = ({ endsOn, receivedOn }) => (endsOn ? endsOn >= today : receivedOn >= noEndSince);
-  const sold = new Set(stores.map((store) => store.toLowerCase()));
-  return [...offered, ...shops].sort((a, b) => new Date(b.received_at) - new Date(a.received_at))
-    .map((email) => toProductDeal(email, names))
-    .filter((deal) => isLive(deal) && (deal.namesItem || (deal.wholeOrder && sold.has(deal.store.toLowerCase()))));
+  return [...offered, ...shops].sort((a, b) => new Date(b.received_at) - new Date(a.received_at)).map(toLiveDeal).filter(isLive);
 }
+
+/**
+ * The live deals about a product: an email that names it (any of `names`), or a store's offer on
+ * a whole order when that store is one of `stores`. An email can name a product that is not
+ * itself on sale, and its codes are untested: this says what to look at, never a saving.
+ */
+function dealsOn(liveDeals, { names, stores, catalog }) {
+  const sold = new Set(stores.map((store) => store.toLowerCase()));
+  return liveDeals
+    .map(({ text, ...deal }) => ({ ...deal, namesItem: matchProducts(text, names, { catalog }).length > 0 }))
+    .filter((deal) => deal.namesItem || (deal.wholeOrder && sold.has(deal.store.toLowerCase())));
+}
+
+const dealsForProduct = async (item, opts) => dealsOn(await readLiveDeals(opts), item);
 
 // ---- the week's paid AI pass -----------------------------------------------
 // With the gate on, the Monday run claims the ET week's AI pass before the first model call:
@@ -557,6 +573,6 @@ async function runSiteOneDealsCatchUp({ now = new Date(), db, notify } = {}) {
 
 module.exports = {
   weekIsMissing, runSiteOneDealsCatchUp, scheduledTickFor,
-  runSiteOneDealsDigest, isDealEmail, extractDeadline, extractOfferEndDate, matchProducts, isDealSenderDomain, isStoreDeal, dealsForProduct,
+  runSiteOneDealsDigest, isDealEmail, extractDeadline, extractOfferEndDate, matchProducts, isDealSenderDomain, isStoreDeal, dealsForProduct, readLiveDeals, dealsOn,
   candidateEmailQuery, MAX_CANDIDATE_ROWS, BODY_CHARS, HTML_CHARS, claimAiPass, AI_PASS_KEY,
 };
