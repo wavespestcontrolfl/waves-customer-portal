@@ -1,16 +1,9 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { adminFetch } from "../../lib/adminFetch";
-import { savePdfBlob } from "../../lib/savePdfBlob";
 import ProtocolTankSheet from "./ProtocolTankSheet";
-
-vi.mock("../../lib/savePdfBlob", () => ({ savePdfBlob: vi.fn() }));
-vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn(async (path) => (path.includes("pdf=1")
-  ? new Response(new Blob(["%PDF-"]), { headers: { "Content-Type": "application/pdf", "Content-Disposition": 'attachment; filename="waves-lawn-mix-sep.pdf"' } })
-  : new Response("{}"))) }));
 
 // The server's per-fill amounts (lawn-tank-reference.js): 100 gal, the full 110 gal tank, the 4 gal FlowZone.
 const tankAmounts = () => ({
@@ -41,7 +34,7 @@ describe("110-gallon tank reference", () => {
     Object.assign(plan.items[0].product, { reiHours: 0, reentryText: 'Keep off until dry', rainfastMinutes: 180, doNotTankMixWith: ['Synthetic fertilizer restriction'], irrigationNotes: 'Synthetic irrigation restriction' });
     plan.items.push({ ...plan.items[0], product: { ...plan.items[0].product, id: 'second', name: 'Synthetic fertilizer' } });
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector('.protocol-print-sheet')]) {
       expect(within(surface).getAllByText('Mixing: follow this card and the label')).toHaveLength(2);
       expect(within(surface).getByText('Products are not approved to be combined in one tank unless their card says so.')).toBeInTheDocument();
       expect(within(surface).getAllByText('180 minutes')).toHaveLength(2);
@@ -52,21 +45,21 @@ describe("110-gallon tank reference", () => {
       expect(within(surface).queryByText(/0 hours/)).not.toBeInTheDocument();
     }
   });
-  it("retains the EPA label fallback when only registration is stored", () => {
+  it("retains the EPA label fallback on screen and in print when only registration is stored", () => {
     const plan = fixture();
     Object.assign(plan.items[0].product, { labelUrl: null, epaRegNumber: "123-456-789" });
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getByText("Product label")).toHaveAttribute("href", "https://ordspub.epa.gov/ords/pesticides/f?p=PPLS:102::::::P102_REG_NUM:123-456-789");
       expect(within(surface).queryByText("Product label document not on file")).not.toBeInTheDocument();
     }
   });
 
-  it("preserves product-specific triggers and application scope", () => {
+  it("preserves product-specific triggers and application scope on screen and in print", () => {
     const plan = fixture();
     Object.assign(plan.items[0], { conditional: true, raw: "Spot treat only if the synthetic threshold is met", scope: "spot" });
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getByText("Spot treat only if the synthetic threshold is met")).toBeInTheDocument();
       expect(within(surface).getByText("Application scope")).toBeInTheDocument();
       expect(within(surface).getByText("spot")).toBeInTheDocument();
@@ -74,28 +67,36 @@ describe("110-gallon tank reference", () => {
     }
   });
 
-  it("uses the server tank amount and includes safety documents", () => {
+  it("uses the server tank amount and includes safety documents in the printable sheet", () => {
     const { container } = render(<ProtocolTankSheet plan={fixture()} safetyRules={["Test seasonal restriction"]} />);
+    const screenDocument = container.querySelector(".waves-field-document-body");
+    const printDocument = document.querySelector(".protocol-print-sheet .waves-field-document");
+    for (const surface of [screenDocument, printDocument]) {
+      expect(within(surface).getByRole("heading", { level: 1, name: "110-gallon tank mixing reference" })).toBeInTheDocument();
+      expect(within(surface).getByText("Controlled staff document")).toBeInTheDocument();
+      expect(surface.querySelector('img[alt="Waves Pest Control"]')).not.toBeNull();
+      expect(surface.querySelector('a[href^="tel:"], a[href^="mailto:"]')).toBeNull();
+    }
     expect(within(container).getByText("12.5 oz / 110 gal")).toBeInTheDocument();
-    expect(within(container).getByText("chemical gloves")).toBeInTheDocument();
-    expect(within(container).getByText("Test compatibility restriction")).toBeInTheDocument();
-    expect(within(container).getByText("Test seasonal restriction")).toBeInTheDocument();
-    expect(within(container).getByText("Product label")).toHaveAttribute("href", "https://example.com/label.pdf");
-  });
-
-  it("opens and downloads the PDF of the request its plan came from", async () => {
-    render(<ProtocolTankSheet plan={{ ...fixture(), pdfUrl: "/api/admin/protocols/lawn-mix?month=9&pdf=1" }} />);
-    fireEvent.click(screen.getByRole("button", { name: "Download" }));
-    await waitFor(() => expect(savePdfBlob).toHaveBeenCalledWith(expect.any(Blob), "waves-lawn-mix-sep.pdf"));
-    expect(adminFetch).toHaveBeenCalledWith("/admin/protocols/lawn-mix?month=9&pdf=1");
-    expect(screen.getByRole("button", { name: "Open" })).toBeEnabled();
+    const printed = within(document.querySelector(".protocol-print-sheet"));
+    expect(printed.getByText("12.5 oz / 110 gal")).toBeInTheDocument();
+    expect(printed.getByText("chemical gloves")).toBeInTheDocument();
+    expect(printed.getByText("Test compatibility restriction")).toBeInTheDocument();
+    expect(printed.getByText("Test seasonal restriction")).toBeInTheDocument();
+    expect(printed.getByText("Product label")).toHaveAttribute("href", "https://example.com/label.pdf");
+    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    const printButton = screen.getByRole("button", { name: "Print mixing reference" });
+    expect(screenDocument).not.toContainElement(printButton);
+    expect(printButton.closest(".waves-field-no-print")).not.toBeNull();
+    fireEvent.click(printButton);
+    expect(print).toHaveBeenCalledOnce();
   });
 
   it("lists every fill: 100 gal, the full tank, the FlowZone with a small amount also in grams, and a line's own spray volume", () => {
     const plan = fixture();
     Object.assign(plan.items[0].tankAmounts, { fixedCarrierGalPer1000: 4, fixedCarrierSource: "line" });
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getByText("0.227 oz per 1,000 sq ft")).toBeInTheDocument();
       expect(within(surface).getByText("100 gal tank").nextSibling).toHaveTextContent("11.364 oz");
       expect(within(surface).getByText("Full 110 gal tank").nextSibling).toHaveTextContent("12.5 oz");
@@ -116,7 +117,7 @@ describe("110-gallon tank reference", () => {
     expect(within(container).queryByText("Tank mixing not set in the app. Check the label.")).not.toBeInTheDocument();
   });
 
-  it("a spreader card shows the server's LESCO spreader number, beside its rate", () => {
+  it("a spreader card shows the server's LESCO spreader number, on screen and in print, beside its rate", () => {
     const plan = fixture();
     const bag = (id, spreader) => ({ selected: true, product: { id, name: `Synthetic granular ${id}`, labelVerifiedAt: "2026-01-01" }, spreader,
       tankAmounts: { application: "spreader", applicator: "spreader", ratePer1000: 3.125, rateUnit: "lb", per100Gal: null, fullTank: null, backpack4Gal: null } });
@@ -126,7 +127,7 @@ describe("110-gallon tank reference", () => {
       bag("c", null),
     ];
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getByText("Spreader: LESCO #9½, start number. Weigh test at first use.")).toBeInTheDocument();
       expect(within(surface).getByText("No spreader number for this rate: weigh test.")).toBeInTheDocument();
       expect(within(surface).getAllByText("3.125 lb / 1,000 sq ft")).toHaveLength(3);
@@ -143,12 +144,12 @@ describe("110-gallon tank reference", () => {
     expect(within(container).queryByText(/Tank quantities are unavailable/)).not.toBeInTheDocument();
   });
 
-  it("a granular product is a spreader card: no single-product tank, and the tank sentence names sprayed products", () => {
+  it("a granular product is a spreader card, on screen and in print: no single-product tank, and the tank sentence names sprayed products", () => {
     const plan = fixture();
     plan.items = [{ selected: true, product: { id: "bag", name: "Synthetic granular", labelVerifiedAt: "2026-01-01" },
       tankAmounts: { application: "spreader", ratePer1000: 3.125, rateUnit: "lb", per100Gal: null, fullTank: null, backpack4Gal: null } }];
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getByText("Spreader")).toBeInTheDocument();
       expect(within(surface).queryByText("Separate single-product tank")).not.toBeInTheDocument();
       expect(within(surface).queryByText(/Apply alone|Mixing: follow/)).not.toBeInTheDocument();
@@ -162,7 +163,7 @@ describe("110-gallon tank reference", () => {
       tankAmounts: { application: "spray", concentrationPercent: 0.25, mixWith: "Celsius WG", mixWithProductIds: ["cel"], per100Gal: null, fullTank: null,
         backpack4Gal: { gallons: 4, amount: 1.28, amountUnit: "fl oz", carrierSource: "concentration" } } }];
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getByText("Mixing: follow this card and the label")).toBeInTheDocument();
       expect(within(surface).queryByText(/Add to the/)).not.toBeInTheDocument();
       expect(within(surface).queryByText("Separate single-product tank")).not.toBeInTheDocument();
@@ -192,7 +193,7 @@ describe("110-gallon tank reference", () => {
       { ...spray("step", "Synthetic removal step", {}), gateNotes: [{ key: "x", severity: "required", text: "Keep the synthetic 2(ee) sheet on hand." }, { key: "y", severity: "note", text: "Synthetic note only." }] },
     ];
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getByText("Tank with: Certainty Turf Herbicide")).toBeInTheDocument();
       // Only the selected, uncapped partner is told to add itself; the others get neutral wording.
       expect(within(surface).getAllByText("Add to the Celsius WG mix")).toHaveLength(1);
@@ -206,7 +207,7 @@ describe("110-gallon tank reference", () => {
     const plan = fixture();
     plan.items.push({ ...plan.items[0], selected: false, conditional: true, product: { ...plan.items[0].product, id: "opt", name: "Synthetic optional" } });
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getAllByText("Not selected: yearly and visit limits are not checked here.")).toHaveLength(1);
       expect(within(surface).getAllByText("12.5 oz / 110 gal")).toHaveLength(2);
     }
@@ -216,7 +217,7 @@ describe("110-gallon tank reference", () => {
     const plan = fixture();
     plan.items[0].tankAmounts.backpack4Gal.sprayerName = "FlowZone Typhoon Backpack #2";
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getByText("FlowZone 4 gal").nextSibling).toHaveTextContent(/^0\.12 oz \(3\.4 g\) · FlowZone Typhoon Backpack #2$/);
     }
   });
@@ -233,9 +234,9 @@ describe("110-gallon tank reference", () => {
     }
   });
 
-  it("says once, that limits are checked on the job card", () => {
+  it("says once, on screen and in print, that limits are checked on the job card", () => {
     const { container } = render(<ProtocolTankSheet plan={fixture()} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getAllByText("Reference amounts. Yearly and visit limits are checked on the job card, not here.")).toHaveLength(1);
     }
   });
@@ -254,7 +255,7 @@ describe("110-gallon tank reference", () => {
     Object.assign(plan.items[0].tankAmounts, { per100Gal: null, fullTank: null, backpack4Gal: null, backpackMissing: true, useFills: [{ use: "mapped large patch", carrierGalPer1000: 2, per100Gal: null,
       backpack4Gal: { gallons: 4, amount: 0.454, amountUnit: "oz", carrierGalPer1000: 2, carrierSource: "line" } }] });
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getAllByText("0.454 oz / 4 gal FlowZone, mapped large patch").length).toBeGreaterThan(0);
       expect(within(surface).queryByText("No amount")).not.toBeInTheDocument();
     }
@@ -269,7 +270,7 @@ describe("110-gallon tank reference", () => {
       { use: "mapped large patch", sprayerName: "Fixture tank", labelGalPer1000: 4, sprayerGalPer1000: 2 },
     ];
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getAllByText("Label volume 4 gal per 1,000 sq ft: mix one 1,000 sq ft dose in 4 gal and spray all of it on 1,000 sq ft, in crossing passes until the tank is used. (Fixture tank, FlowZone fixture)")).toHaveLength(1);
       expect(within(surface).getByText("Mapped large patch: Label volume 4 gal per 1,000 sq ft: mix one 1,000 sq ft dose in 4 gal and spray all of it on 1,000 sq ft, in crossing passes until the tank is used. (Fixture tank)")).toBeInTheDocument();
       expect(within(surface).queryByText(/passes, or|Speed up|Slow down|tested at/)).not.toBeInTheDocument();
@@ -307,7 +308,7 @@ describe("110-gallon tank reference", () => {
       { systemName: "Udor tank #2", carrierGalPer1000: 4, tankCoverageSqft: 27500 },
     ] };
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getByText("Full 110 gal tank · 110-Gallon Spray Tank #1").nextSibling).toHaveTextContent(/^12\.5 oz$/);
       expect(within(surface).getByText("Full 110 gal tank · Udor tank #2").nextSibling).toHaveTextContent(/^6\.25 oz$/);
       expect(within(surface).getByText("100 gal tank · Udor tank #2").nextSibling).toHaveTextContent(/^5\.7 oz$/);
@@ -330,7 +331,7 @@ describe("110-gallon tank reference", () => {
     const plan = fixture();
     plan.items[0].tankAmounts.backpack4Gal = { gallons: 4, amount: 8, amountUnit: "fl_oz", carrierSource: "label_per_gallon", carrierGalPer1000: 1, sprayerName: null };
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getByText("FlowZone 4 gal").nextSibling).toHaveTextContent(/ · label spot rate per gallon, sprayed at 1 gal per 1,000 sq ft$/);
     }
   });
@@ -358,12 +359,14 @@ describe("110-gallon tank reference", () => {
     plan.items = [item("cel", "Celsius WG", {}, true), item("nis", "Synthetic surfactant", { mixWith: "Celsius WG", mixWithProductIds: ["cel"], surfactantNote: rule }, true)];
     const { container, unmount } = render(<ProtocolTankSheet plan={plan} />);
     expect(within(container).getAllByText(rule)).toHaveLength(2);
+    expect(within(document.querySelector(".protocol-print-sheet")).getAllByText(rule)).toHaveLength(2);
     unmount();
     // Neither selected: the surfactant card still carries it; the Celsius card does not.
     plan.items[0].selected = false;
     plan.items[1].selected = false;
     const again = render(<ProtocolTankSheet plan={plan} />);
     expect(within(again.container).getAllByText(rule)).toHaveLength(1);
+    expect(within(document.querySelector(".protocol-print-sheet")).getAllByText(rule)).toHaveLength(1);
   });
 
   // The Bermuda removal step (lawn-bermuda-removal.js): the server's step order, by product id; no order for a blocked step.
@@ -384,7 +387,7 @@ describe("110-gallon tank reference", () => {
 
   it("Bermuda removal: every card names the one shared tank by product id, the surfactant last, never the herbicides pointing at each other", () => {
     const { container } = render(<ProtocolTankSheet plan={bermudaPlan()} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getAllByText("Same tank: Recognition + Fusilade II + Synthetic surfactant")).toHaveLength(3);
       expect(within(surface).queryByText(/Add to the|Tank with/)).not.toBeInTheDocument();
     }
@@ -405,9 +408,9 @@ describe("110-gallon tank reference", () => {
     ["caution", "Approved weed mix.", "Caution: Approved weed mix."],
     // Unknown keeps the service's own words: read both labels, jar test first.
     ["unknown", "No rule on file. Read both labels; jar test first.", "No rule on file. Read both labels; jar test first."],
-  ])("a %s pair shows its line under both cards' tank lines, and the amounts stay", (verdict, reason, text) => {
+  ])("a %s pair shows its line under both cards' tank lines, on screen and in print, and the amounts stay", (verdict, reason, text) => {
     const { container } = render(<ProtocolTankSheet plan={weedMixPlan([pair(verdict, reason)])} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getByText("Tank with: Synthetic surfactant")).toBeInTheDocument();
       expect(within(surface).getByText("Add to the Celsius WG mix")).toBeInTheDocument();
       expect(within(surface).getAllByText(text)).toHaveLength(2);
@@ -416,11 +419,11 @@ describe("110-gallon tank reference", () => {
     }
   });
 
-  it("a Never pair replaces both cards' mix line with Do not mix; products and amounts stay", () => {
+  it("a Never pair replaces both cards' mix line with Do not mix, on screen and in print; products and amounts stay", () => {
     const plan = weedMixPlan([pair("never", "Label: no surfactant.")]);
     plan.items[1].raw = "Synthetic surfactant in the Celsius weed mix";
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       // The protocol's own line stays as written, with the pair's line under it (it names its partner, Celsius).
       expect(within(surface).getByText("Synthetic surfactant in the Celsius weed mix")).toBeInTheDocument();
       expect(within(surface).getAllByText("Do not mix: Celsius WG + Synthetic surfactant. Label: no surfactant. Ask the office before you mix this tank.")).toHaveLength(3);
@@ -432,14 +435,14 @@ describe("110-gallon tank reference", () => {
     }
   });
 
-  it("in a tank of three, a Never pair replaces the mix line on all three cards; amounts stay", () => {
+  it("in a tank of three, a Never pair replaces the mix line on all three cards, on screen and in print; amounts stay", () => {
     const plan = bermudaPlan();
     plan.mixCheck = { pairs: [
       { productAId: "rec", productAName: "Recognition", productBId: "nis", productBName: "Synthetic surfactant", verdict: "never", reason: "Label bars it." },
       { productAId: "rec", productAName: "Recognition", productBId: "fus", productBName: "Fusilade II", verdict: "caution", reason: "Jar test first." },
     ] };
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getAllByText("Do not mix: Recognition + Synthetic surfactant. Label bars it. Ask the office before you mix this tank.")).toHaveLength(3);
       // Fusilade II is not in the Never pair, and its card still never tells staff to combine the three.
       expect(within(surface).queryByText(/^Same tank:/)).not.toBeInTheDocument();
@@ -454,7 +457,7 @@ describe("110-gallon tank reference", () => {
     const plan = weedMixPlan([pair("never", "Label: no surfactant.")]);
     plan.items[0].product.mixingInstructions = "Mix Celsius WG first, then add Synthetic surfactant.";
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getAllByText("Do not mix: Celsius WG + Synthetic surfactant. Label: no surfactant. Ask the office before you mix this tank.")).toHaveLength(3);
       expect(within(surface).getByText("Mix Celsius WG first, then add Synthetic surfactant.")).toBeInTheDocument();
       expect(within(surface).getAllByText("0.12 oz (3.4 g) / 4 gal FlowZone")).toHaveLength(2);
@@ -473,7 +476,7 @@ describe("110-gallon tank reference", () => {
       other("mys", "Synthetic additive", "Synthetic additive", { mixWith: "Unknown blend", mixWithProductIds: [] }),
     );
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       const line = "Do not mix: Celsius WG + LESCO 90/10 Nonionic Surfactant. Fixture rule. Ask the office before you mix this tank.";
       // The two mix lines and the Celsius protocol line ("NIS"), all by id.
       expect(within(surface).getAllByText(line)).toHaveLength(3);
@@ -491,7 +494,7 @@ describe("110-gallon tank reference", () => {
     plan.items.push(backpack("rec", "Recognition"), backpack("nis", "Synthetic surfactant"));
     plan.bermudaMixingOrder = [{ step: 1, productId: "rec", productName: "Recognition" }, { step: 2, productId: "nis", productName: "Synthetic surfactant" }];
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       // The two backpack cards only.
       expect(within(surface).getAllByText("Do not mix: Recognition + Synthetic surfactant. Fixture rule. Ask the office before you mix this tank.")).toHaveLength(2);
       expect(within(surface).getByText("Add to the Celsius WG mix")).toBeInTheDocument();
@@ -508,17 +511,17 @@ describe("110-gallon tank reference", () => {
     plan.mixingOrder = [{ step: 1, productId: "cel", productName: "Celsius WG" }, { step: 2, productId: "nis", productName: "Synthetic surfactant" }];
     plan.bermudaMixingOrder = [{ step: 1, productId: "nis", productName: "Synthetic surfactant" }, { step: 2, productId: "rec", productName: "Recognition" }];
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).queryByText(/^Do not mix: /)).not.toBeInTheDocument();
       expect(within(surface).getByText("Same tank: Synthetic surfactant + Recognition")).toBeInTheDocument();
     }
   });
 
-  it("a failed mix check shows one Mix check unavailable line; products and amounts stay", () => {
+  it("a failed mix check shows one Mix check unavailable line, on screen and in print; products and amounts stay", () => {
     const plan = weedMixPlan([]);
     plan.mixCheck = { status: "unavailable", pairs: [] };
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getAllByText("Mix check unavailable. Check the labels.")).toHaveLength(1);
       expect(within(surface).getByText("Tank with: Synthetic surfactant")).toBeInTheDocument();
       expect(within(surface).getAllByText("0.12 oz (3.4 g) / 4 gal FlowZone")).toHaveLength(2);
@@ -539,10 +542,10 @@ describe("110-gallon tank reference", () => {
     expect(within(container).queryByText(/^Do not mix: /)).not.toBeInTheDocument();
   });
 
-  it("a pair that asks for a jar test says so, a Yes pair included", () => {
+  it("a pair that asks for a jar test says so on screen and in print, a Yes pair included", () => {
     for (const verdict of ["ok", "caution"]) {
       const { container, unmount } = render(<ProtocolTankSheet plan={weedMixPlan([{ ...pair(verdict, "Owner checked."), jarTestRequired: true }])} />);
-      for (const surface of [container]) {
+      for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
         expect(within(surface).getAllByText("Jar test first")).toHaveLength(2);
       }
       expect(within(container).queryAllByText("Caution: Owner checked.")).toHaveLength(verdict === "caution" ? 2 : 0);
@@ -568,7 +571,7 @@ describe("110-gallon tank reference", () => {
     // A step the server marks unavailable, a capped member, or an unselected member: never a partial "Same tank".
     for (const plan of [blocked, bermudaPlan({ rec: { selected: false } }), bermudaPlan({ fus: { tankAmounts: { ...tankAmounts(), planState: "capped" } } })]) {
       const { container, unmount } = render(<ProtocolTankSheet plan={plan} />);
-      for (const surface of [container]) {
+      for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
         expect(within(surface).queryByText(/Same tank|Add to the|Tank with/)).not.toBeInTheDocument();
         expect(within(surface).getAllByText("Mixing: follow this card and the label")).toHaveLength(3);
       }
@@ -581,18 +584,18 @@ describe("110-gallon tank reference", () => {
     const plan = fixture();
     plan.items[0].tankAmounts = { ...tankAmounts(), skipped: true, per100Gal: null, fullTank: null, backpack4Gal: null };
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getAllByText("Skipped this round").length).toBeGreaterThan(0);
       expect(within(surface).queryByText(/100 gal tank|FlowZone 4 gal|No amount/)).not.toBeInTheDocument();
     }
   });
 
-  it("a hand-shaker bait says Hand shaker", () => {
+  it("a hand-shaker bait says Hand shaker, on screen and in print", () => {
     const plan = fixture();
     plan.items = [{ selected: false, conditional: true, product: { id: "adv", name: "Synthetic bait granule", labelVerifiedAt: "2026-01-01" },
       tankAmounts: { application: "spreader", applicator: "hand_shaker", ratePer1000: 3, rateUnit: "lb", per100Gal: null, fullTank: null, backpack4Gal: null } }];
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getByText("Hand shaker")).toBeInTheDocument();
       expect(within(surface).queryByText("Spreader")).not.toBeInTheDocument();
     }
@@ -629,7 +632,7 @@ describe("110-gallon tank reference", () => {
     const plan = fixture();
     change(plan);
     const { container } = render(<ProtocolTankSheet plan={plan} />);
-    for (const surface of [container]) {
+    for (const surface of [container, document.querySelector(".protocol-print-sheet")]) {
       expect(within(surface).getByText("12.5 oz / 110 gal")).toBeInTheDocument();
       expect(within(surface).queryByText("Quantity withheld")).not.toBeInTheDocument();
       if (caution) expect(within(surface).getByText(caution)).toHaveClass("text-alert-fg");
@@ -655,8 +658,9 @@ describe("110-gallon tank reference", () => {
     const { container, unmount } = render(
       <ProtocolTankSheet plan={fixture()} safetyRules={[productRuleA, productRuleB, mixedFertRule, seasonalRuleA, seasonalRuleB]} />,
     );
-    const screenSurface = container;
-    for (const [surface, expectOpen] of [[screenSurface, false]]) {
+    const screenSurface = container.querySelector(".waves-field-document-body");
+    const printSurface = document.querySelector(".protocol-print-sheet .waves-field-document");
+    for (const [surface, expectOpen] of [[screenSurface, false], [printSurface, true]]) {
       const details = surface.querySelector("details");
       expect(details).not.toBeNull();
       expect(details.open).toBe(expectOpen);

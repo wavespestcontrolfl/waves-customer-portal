@@ -7,9 +7,7 @@ import SheetRows, { OpenRow, RowCard } from '../protocols/SheetRows';
 import { ActionFeedback, Button, Checkbox, Field, Input, Select, Switch, cn } from '../ui';
 import DocumentRecord from './DocumentRecord';
 import { FormCard, SignatureName } from './FormParts';
-import { savePdfBlob } from '../../lib/savePdfBlob';
-import PdfActions from '../PdfActions';
-import { dateLabel, request, reviewLabel, signedNameValid } from './common';
+import { dateLabel, downloadPdfBlob, request, reviewLabel, signedNameValid } from './common';
 import './document-reader.css';
 
 const inFiveMinutes = () => etDatetimeLocalValue(new Date(Date.now() + 5 * 60000));
@@ -67,6 +65,15 @@ function useAct() {
     finally { setBusy(false); }
   };
   return { busy, failed, act };
+}
+
+function TopActions({ manage, busy, unready, onDownload, onEdit }) {
+  return (
+    <div className="flex gap-2 md:justify-end">
+      <Button className="flex-1 md:flex-none" disabled={busy || unready} onClick={onDownload}>PDF</Button>
+      {manage && <Button className="flex-1 md:flex-none" disabled={busy} onClick={onEdit}>Revise</Button>}
+    </div>
+  );
 }
 
 function ReadOnly({ inForce, onVersion }) {
@@ -215,7 +222,7 @@ function IssuedActions({ detail, open, people, selfId, manage, busy, act, downlo
 export default function DocumentReader({ detail, people, selfId, manage, onVersion, onEdit, onSaved }) {
   const { document, version, versions, current_version_id: inForce } = detail;
   const issued = Boolean(version.content_hash);
-  const open = inForce === version.id;
+  const open = issued && inForce === version.id;
   const { busy, failed, act } = useAct();
   const draft = manage && !issued;
   const issue = useIssuePreview(document.id, version.id, draft);
@@ -225,22 +232,20 @@ export default function DocumentReader({ detail, people, selfId, manage, onVersi
 
   const actBelow = (fn) => act('below', fn);
   const setRequired = (required) => act('above', async () => { await request(`/${document.id}/onboarding-required`, { required }); onSaved(required ? 'Required at onboarding.' : 'No longer required at onboarding.'); });
-  async function pdfOf(signature) {
+  async function download(signature) {
     const query = new URLSearchParams({ version: version.id });
     if (signature) query.set('acknowledgment', signature.id);
     if (draft) { query.set('effective_at', issue.effective); query.set('preview_hash', issue.preview.preview_hash); }
     const blob = await request(`/${document.id}/pdf?${query}`);
     const signed = signature ? `-acknowledged-${String(signature.id).replace(/[^a-z0-9-]+/gi, '').slice(0, 8)}` : '';
-    return { blob, filename: `${document.template_key}-v${version.version_number}${signed}.pdf` };
+    await downloadPdfBlob(blob, `${document.template_key}-v${version.version_number}${signed}.pdf`);
   }
-  const download = async (signature) => { const { blob, filename } = await pdfOf(signature); await savePdfBlob(blob, filename); };
   const publish = (preview) => actBelow(async () => { await request(`/${document.id}/issue`, { version_id: version.id, effective_at: issue.effective, preview_hash: preview.preview_hash }); onSaved('Document issued.'); });
 
   return (
     <article className="staff-document-reader">
       <div className="waves-field-no-print space-y-5">
-        <PdfActions key={issue.effective} title={rendered.title} disabled={busy || (draft && !issue.preview)} getPdf={() => pdfOf()}
-          more={manage ? [{ key: 'revise', label: 'Revise', disabled: busy, onClick: onEdit }] : []} />
+        <TopActions {...{ manage, busy, onEdit }} unready={draft && !issue.preview} onDownload={() => act('above', () => download())} />
         {failed.above && <ActionFeedback error>{failed.above}</ActionFeedback>}
         {issued && !open && <ReadOnly {...{ inForce, onVersion }} />}
         <DocumentRows {...{ document, version, versions, manage, busy, onVersion }} sections={rendered.sections} onRequired={setRequired} />

@@ -5,8 +5,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import AcceptedEstimateDialog from "./AcceptedEstimateDialog";
 
-const { savePdfBlob } = vi.hoisted(() => ({ savePdfBlob: vi.fn() }));
-vi.mock("../../lib/savePdfBlob", () => ({ savePdfBlob }));
+const { downloadPdfBlob } = vi.hoisted(() => ({ downloadPdfBlob: vi.fn() }));
+vi.mock("../staffDocuments/common", () => ({ downloadPdfBlob }));
 
 const ESTIMATE = { id: "estimate-1", customerId: "customer-1", customerName: "Ada Lovelace" };
 const VIEW = {
@@ -24,7 +24,7 @@ const VIEW = {
 const reply = (body, ok = true, status = 200) => ({ ok, status, json: async () => body, blob: async () => new Blob(["%PDF"]) });
 const show = (props) => render(<AcceptedEstimateDialog estimate={ESTIMATE} onClose={vi.fn()} onAudit={vi.fn()} onOpenCustomer={vi.fn()} {...props} />);
 
-beforeEach(() => { savePdfBlob.mockReset(); vi.stubGlobal("fetch", vi.fn(async () => reply(VIEW))); });
+beforeEach(() => { downloadPdfBlob.mockReset(); vi.stubGlobal("fetch", vi.fn(async () => reply(VIEW))); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it("shows the agreed price, the bill, and the difference between them", async () => {
@@ -81,7 +81,7 @@ it("saves the PDF as a file, opens no window, and shows a failed one", async () 
   show();
   await screen.findByText("$94 per application, 4 a year");
   fireEvent.click(screen.getByRole("button", { name: "PDF" }));
-  await waitFor(() => expect(savePdfBlob).toHaveBeenCalledWith(expect.any(Blob), "Waves-Estimate-estimate.pdf"));
+  await waitFor(() => expect(downloadPdfBlob).toHaveBeenCalledWith(expect.any(Blob), "Waves-Estimate-estimate.pdf"));
   expect(open).not.toHaveBeenCalled();
   fetch.mockResolvedValue(reply({}, false, 500));
   await waitFor(() => expect(screen.getByRole("button", { name: "PDF" })).toBeEnabled());

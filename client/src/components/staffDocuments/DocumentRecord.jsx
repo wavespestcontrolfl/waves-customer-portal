@@ -5,8 +5,7 @@ import { etDatetimeLocalValue } from '../../lib/timezone';
 import { OpenRow, RowCard } from '../protocols/SheetRows';
 import { ActionFeedback, Button, Checkbox, Field, Input, Select, Textarea } from '../ui';
 import { FormCard, SignatureName } from './FormParts';
-import { savePdfBlob } from '../../lib/savePdfBlob';
-import { request, dateLabel, signedNameValid } from './common';
+import { request, dateLabel, signedNameValid, downloadPdfBlob } from './common';
 
 // Prefill a NEW record from the staff record (GATE_STAFF_DOC_PREFILL, flag on the detail). It fills only
 // fields that are still empty, or that still hold the value the last prefill put there (owner change).
@@ -213,7 +212,7 @@ export default function DocumentRecord({ detail, people, selfId, manage, canWrit
       const slug = detail.document.template_key || 'staff-record';
       const isSigned = Boolean(record.completed_at && state.isSignatureForm && signedNameValid(record.answers?.['signed-name']));
       const shortId = String(record.id || '').replace(/[^a-z0-9-]+/gi, '').slice(0, 8);
-      await savePdfBlob(blob, `${slug}-v${version.version_number || 1}-${isSigned ? 'signed' : 'record'}${shortId ? `-${shortId}` : ''}.pdf`);
+      await downloadPdfBlob(blob, `${slug}-v${version.version_number || 1}-${isSigned ? 'signed' : 'record'}${shortId ? `-${shortId}` : ''}.pdf`);
     } catch (failure) { setError(failure.message); }
     finally { setBusy(false); }
   }

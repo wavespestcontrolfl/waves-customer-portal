@@ -1,4 +1,5 @@
 const { createHash } = require('node:crypto');
+const PDFDocument = require('pdfkit');
 const { MATCH_RULES, matchServiceProtocol, monthVisit, followupVisitMatch } = require('./protocol-matcher');
 const { addonProgramKey, procedureOnlySpec, noProtocolNote, isTankMixable, normalizeSprayerKey, BILLING_ONLY_KEYS: billing } = require('./job-card');
 const { gearForVisit } = require('./visit-gear');
@@ -8,7 +9,8 @@ const { matchFieldChecklist } = require('./protocol-field-checklists');
 const { stripPriceTokensFromText: clean } = require('./protocol-reader');
 const { checkReviewedRateSources, reviewedRates } = require('./product-label-rates');
 const { etParts, etDateString } = require('../utils/datetime-et');
-const { renderRowsPdf } = require('./pdf/rows-pdf');
+const { drawFieldMasthead, drawFieldContinuationMasthead, drawFieldFooter } = require('./pdf/field-pdf');
+const { PDF_COLORS: ink, PDF_TYPE } = require('./pdf/pdf-tokens');
 
 const { labelSections, searchAliases, referenceFor, catalogLabel, archivedReference } = require('./protocol-product-documents');
 const { asInstruction } = require('../config/protocol-step-instructions');
@@ -263,30 +265,55 @@ function pdfLabels(service, revision) {
     notice: 'Check the booked scope before starting.' };
 }
 
-function productDocumentLines(product) {
-  return [
-    { text: [product.product, product.epa && product.epa !== 'N/A' && 'EPA ' + product.epa].filter(Boolean).join(' · ') },
-    product.documentNote && { text: product.documentNote },
-    product.labelUrl ? { text: product.archived ? 'Archived label' : 'Product label', url: product.labelUrl } : { text: 'Label unavailable' },
-    product.sdsUrl && { text: 'Safety data sheet', url: product.sdsUrl },
-  ].filter(Boolean);
-}
-
 function renderServiceSopPdf(detail) {
-  const { service, revision, generatedDate, labels } = detail;
-  const [safety, steps, ifNeeded, notes] = labels.sections;
-  const textLines = entries => entries.map(text => ({ text }));
-  const about = [detail.grass, service.month, service.visitTitle !== service.name && service.visitTitle, detail.mainGoal].filter(Boolean).join(' · ');
-  return renderRowsPdf({
-    title: service.name, eyebrow: labels.eyebrow, reference: generatedDate, tagline: labels.tagline, footer: `Rev ${revision}  /  ${generatedDate}`,
-    sections: [
-      { lines: textLines([detail.effectiveDate && 'Effective ' + detail.effectiveDate, about || 'Service procedure', labels.notice].filter(Boolean)) },
-      { title: safety, lines: textLines(detail.safetyRules) },
-      { title: steps, lines: textLines(detail.primaryLines) },
-      { title: ifNeeded, lines: textLines(detail.secondaryLines) },
-      { title: notes, lines: textLines(detail.notes) },
-      { title: 'Product documents', lines: detail.products.flatMap(productDocumentLines) },
-    ],
+  return new Promise((resolve, reject) => {
+    const { service, revision, generatedDate, labels } = detail;
+    const doc = new PDFDocument({ size: 'LETTER', margins: { left: 40, right: 40, top: 46, bottom: 65 }, bufferPages: true });
+    const chunks = [];
+    doc.on('data', chunk => chunks.push(chunk));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+    drawFieldMasthead(doc, { title: service.name, eyebrow: labels.eyebrow, reference: generatedDate });
+    // A page added mid-paragraph redraws the header, then puts the paragraph's type back.
+    let bodyColor = ink.body;
+    doc.on('pageAdded', () => {
+      drawFieldContinuationMasthead(doc, { title: `${service.name} · continued` });
+      doc.font('Helvetica').fontSize(PDF_TYPE.body).fillColor(bodyColor);
+      doc.x = 40;
+    });
+    const heading = text => {
+      if (doc.y > 659) doc.addPage();
+      doc.font('Helvetica-Bold').fontSize(PDF_TYPE.h2).fillColor(ink.navy).text(text).moveDown(0.3);
+    };
+    const line = (text, url) => {
+      bodyColor = url ? ink.blue : ink.body;
+      doc.font('Helvetica').fontSize(PDF_TYPE.body).fillColor(bodyColor)
+        .text(text, 40, doc.y, { width: 532, lineGap: 2, ...(url ? { link: url, underline: true } : {}) }).moveDown(0.45);
+    };
+    doc.x = 40;
+    if (detail.effectiveDate) line('Effective ' + detail.effectiveDate);
+    line([detail.grass, service.month, service.visitTitle !== service.name && service.visitTitle, detail.mainGoal].filter(Boolean).join(' · ') || 'Service procedure');
+    line(labels.notice);
+    for (const [title, entries] of [[labels.sections[0], detail.safetyRules], [labels.sections[1], detail.primaryLines],
+      [labels.sections[2], detail.secondaryLines], [labels.sections[3], detail.notes]]) {
+      if (!entries.length) continue;
+      heading(title);
+      entries.forEach(text => line(text));
+    }
+    if (detail.products.length) heading('Product documents');
+    for (const product of detail.products) {
+      line([product.product, product.epa && product.epa !== 'N/A' && 'EPA ' + product.epa].filter(Boolean).join(' · '));
+      if (product.documentNote) line(product.documentNote);
+      if (product.labelUrl) line(product.archived ? 'Archived label' : 'Product label', product.labelUrl);
+      else line('Label unavailable');
+      if (product.sdsUrl) line('Safety data sheet', product.sdsUrl);
+    }
+    const { count } = doc.bufferedPageRange();
+    for (let i = 0; i < count; i++) {
+      doc.switchToPage(i);
+      drawFieldFooter(doc, { tagline: labels.tagline, detail: `Rev ${revision}  /  ${generatedDate}  /  ${i + 1} of ${count}` });
+    }
+    doc.end();
   });
 }
 

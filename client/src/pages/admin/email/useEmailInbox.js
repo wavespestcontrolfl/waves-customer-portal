@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { savePdfBlob as downloadBlob } from "../../../lib/savePdfBlob";
+import { downloadPdfBlob as downloadBlob } from "../../../components/staffDocuments/common";
 import { adminFetch } from "./emailApi";
 import useEmailResource from "./useEmailResource";
 
