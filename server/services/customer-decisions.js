@@ -43,12 +43,12 @@ async function codeMasker(conn, customerId) {
 }
 
 /** Every target, in the order asked, with its label, only when it is this customer's own. Two that read the same also carry their id. */
-async function namedTargets(conn, customerId, targets) {
+async function namedTargets(conn, customerId, targets, mask) {
   const named = [];
   for (const [type, { rows: read, label }] of Object.entries(TARGETS)) {
     const ids = [...new Set(targets.filter((t) => t.type === type).map((t) => t.id))];
     if (!ids.length) continue;
-    named.push(...(await read(conn).where('t.customer_id', customerId).whereIn('t.id', ids)).map((row) => ({ type, id: row.id, label: label(row) })));
+    named.push(...(await read(conn).where('t.customer_id', customerId).whereIn('t.id', ids)).map((row) => ({ type, id: row.id, label: mask(label(row)) })));
   }
   const place = (target) => targets.findIndex((t) => t.type === target.type && t.id === target.id);
   named.sort((a, b) => place(a) - place(b));
@@ -56,9 +56,11 @@ async function namedTargets(conn, customerId, targets) {
   return named.map((target) => (twice(target.label) ? { ...target, label: `${target.label} (${target.id.slice(0, 8)})` } : target));
 }
 
-/** The open decisions a new one would end: the same action on the same things. */
+// Two answers to one question: the later one ends the earlier.
+const SAME_QUESTION = [['keep_visit', 'no_visit']];
+/** The open decisions a new one would end: the same action, or its opposite, on the same things. */
 async function wouldReplace(conn, customerId, action, targets) {
-  const open = await conn('customer_decisions').where({ customer_id: customerId, action }).whereNull('ended_at').orderBy('recorded_at').select('id', 'targets', 'words');
+  const open = await conn('customer_decisions').where({ customer_id: customerId }).whereIn('action', SAME_QUESTION.find((pair) => pair.includes(action)) || [action]).whereNull('ended_at').orderBy('recorded_at').select('id', 'targets', 'words');
   return open.filter((old) => keyOf(listOf(old.targets)) === keyOf(targets)).map(({ id, words }) => ({ id, words }));
 }
 
@@ -75,7 +77,7 @@ async function planDecision(conn, input) {
   const endsOn = input.ends_on || null;
   if (endsOn && (!validDateOnly(endsOn) || endsOn < today)) return refusal('The end day must be today or later.', 'ends_on');
   const asked = [...new Map((input.targets || []).map((t) => [`${t.type}:${t.id}`, { type: t.type, id: t.id }])).values()];
-  const targets = await namedTargets(conn, customer.id, asked);
+  const targets = await namedTargets(conn, customer.id, asked, mask);
   if (targets.length !== asked.length) return refusal('One of those bills, visits or homes is not this customer\'s. Nothing was saved.', 'not_theirs');
   // An older decision can hold a code that was filed after it was saved.
   const replaces = (await wouldReplace(conn, customer.id, input.action, targets)).map((old) => ({ id: old.id, words: mask(old.words) }));
@@ -91,7 +93,7 @@ async function saveDecision(conn, plan, { recordedBy = null, source = 'bar' } = 
   return conn.transaction(async (trx) => {
     if (!await trx('customers').where({ id: plan.customer.id }).whereNull('deleted_at').forUpdate().first('id')) return null;
     const targets = plan.targets.map(({ type, id }) => ({ type, id }));
-    if (JSON.stringify(await namedTargets(trx, plan.customer.id, targets)) !== JSON.stringify(plan.targets)) return null;
+    if (JSON.stringify(await namedTargets(trx, plan.customer.id, targets, await codeMasker(trx, plan.customer.id))) !== JSON.stringify(plan.targets)) return null;
     const same = (await wouldReplace(trx, plan.customer.id, plan.action, targets)).map((old) => old.id);
     if (same.join() !== plan.replaces.map((old) => old.id).join()) return null;
     const [row] = await trx('customer_decisions').insert({
@@ -113,7 +115,8 @@ async function listDecisions(conn, customerId, { asOf = null } = {}) {
     .where((open) => open.whereNull('ends_on').orWhere('ends_on', '>=', etDateString(asOf || new Date())))
     .orderBy([{ column: 'decided_on', order: 'desc' }, { column: 'recorded_at', order: 'desc' }]);
   if (!rows.length) return [];
-  const [named, mask] = await Promise.all([namedTargets(conn, customerId, rows.flatMap((row) => listOf(row.targets))), codeMasker(conn, customerId)]);
+  const mask = await codeMasker(conn, customerId);
+  const named = await namedTargets(conn, customerId, rows.flatMap((row) => listOf(row.targets)), mask);
   return rows.map((row) => {
     const targets = listOf(row.targets);
     return {

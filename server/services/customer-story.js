@@ -58,7 +58,7 @@ async function readBills(conn, customerId, now, masker) {
   // A collections hold stops every reminder to this customer.
   const hold = await require('./collections/collection-hold').messagingHeldByCollectionHold(customerId, conn);
   if (hold.reason === 'lookup_failed') throw hold.error;
-  const { isTerminalInvoice, sequenceAnchor, liveNextTouchAt, firstEligibleFireAt } = require('./invoice-followups');
+  const { isTerminalInvoice, sequenceAnchor, liveNextTouchAt, firstEligibleFireAt, isStaleTouch } = require('./invoice-followups');
   const [mask, rows, combined] = await Promise.all([masker, billRows(conn, customerId), require('./customer-dunning/schedule').openScheduleFor(customerId, { database: conn })]);
   const set = combined && await require('./customer-dunning/balance-set').resolveDunnableSet(customerId, { database: conn, now });
   if (set?.reason === 'balance_incomplete') throw new Error('combined reminder set unreadable');
@@ -71,13 +71,15 @@ async function readBills(conn, customerId, now, masker) {
     // The stored date can belong to another cadence, and a finished one can be resumed: ask for the date it will really use.
     return ['active', 'completed'].includes(row.reminder_status) ? liveNextTouchAt(row.id, { ...row, status: row.reminder_status, anchor_at: sequenceAnchor(row), created_at: row.reminder_created_at }, now) : null;
   };
-  // Reminders go out only on some weekdays: the day shown is the first one it can go.
-  const goesOut = (due) => (due ? firstEligibleFireAt(due) : null);
+  // Reminders go out only on some weekdays: the day shown is the first one it can go. One too late to send is skipped.
+  const goesOut = (due) => (due && !isStaleTouch(new Date(due), now) ? firstEligibleFireAt(due) : null);
   return Promise.all(rows.map(async (row) => ({ ...row, title: note(mask, row.title), next_reminder: goesOut(await next(row)) })));
 }
+// The billed visit's own home and stamp come along: that visit can be older than the visits shown.
 const billRows = (conn, customerId) => conn('invoices as i').leftJoin('invoice_followup_sequences as f', 'f.invoice_id', 'i.id')
+  .leftJoin('scheduled_services as v', { 'v.id': 'i.scheduled_service_id', 'v.customer_id': 'i.customer_id' })
   .where('i.customer_id', customerId).orderBy('i.created_at', 'desc').limit(MAX_BILLS + 1)
-  .select('i.id', 'i.invoice_number', 'i.title', 'i.total', 'i.status', 'i.service_date', 'i.scheduled_service_id', 'i.payer_id', 'i.scheduled_send_error', 'f.status as reminder_status', 'f.next_touch_at',
+  .select('i.id', 'i.invoice_number', 'i.title', 'i.total', 'i.status', 'i.service_date', 'i.scheduled_service_id', 'v.property_id', 'v.service_address_line1', 'v.service_address_line2', 'v.service_address_city', 'v.service_address_zip', 'i.payer_id', 'i.scheduled_send_error', 'f.status as reminder_status', 'f.next_touch_at',
     'f.step_index', 'f.anchor_at', 'f.created_at as reminder_created_at', 'i.sent_at as invoice_sent_at', 'i.sms_sent_at as invoice_sms_sent_at', 'i.created_at as invoice_created_at');
 
 async function readPromises(conn, customerId, now, masker) {
@@ -106,7 +108,7 @@ function findConflicts({ visits, bills, decisions, today }) {
   const found = [];
   for (const bill of bills) {
     // A decision about the visit it bills, or that visit's home, is about the bill too.
-    const ids = [bill.id, bill.visit, visits.find((visit) => visit.id === bill.visit)?.home].filter(Boolean);
+    const ids = [bill.id, bill.visit, bill.home].filter(Boolean);
     const held = bill.reminders_start && (said('no_charge', bill.reminders_start, ...ids) || said('no_reminders', bill.reminders_start, ...ids));
     if (held) found.push(`Invoice ${bill.number}: on ${held.decided_on} the owner said "${held.words}", and its next payment reminder is scheduled for ${bill.reminders_start}.`);
   }
@@ -156,7 +158,7 @@ async function loadCustomerStory(conn, customerId, { now = new Date() } = {}) {
     visit_note: row.notes, office_note: row.internal_notes,
   }));
   const bills = billsRead.slice(0, MAX_BILLS).map((row) => ({
-    id: row.id, visit: row.scheduled_service_id, number: row.invoice_number, title: row.title, total: row.total, status: row.status, service_date: row.service_date ? etCalendarDayOf(row.service_date) : null,
+    id: row.id, visit: row.scheduled_service_id, home: homeOf(row), number: row.invoice_number, title: row.title, total: row.total, status: row.status, service_date: row.service_date ? etCalendarDayOf(row.service_date) : null,
     billed_to_someone_else: row.payer_id ? true : null,
     reminders_start: row.next_reminder ? etDateString(new Date(row.next_reminder)) : null,
   }));

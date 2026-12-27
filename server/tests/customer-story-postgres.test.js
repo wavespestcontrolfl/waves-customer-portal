@@ -160,7 +160,7 @@ jest.setTimeout(30000);
   });
 
   test('a decision about a visit or its home also covers its bill, whose reminder is shown on a day reminders go out', async () => {
-    const seen = await visit({ property_id: oak, scheduled_date: dayAt(-2), status: 'completed' });
+    const seen = await visit({ property_id: oak, scheduled_date: dayAt(-95), status: 'completed' }); // older than the visits shown
     const invoice_id = await bill({ invoice_number: 'OAK-1', scheduled_service_id: seen });
     const saturday = addETDays(lately(6), 7);
     await one('invoice_followup_sequences', { customer_id: jane, invoice_id, status: 'active', next_touch_at: saturday });
@@ -171,10 +171,23 @@ jest.setTimeout(30000);
       expect((await story()).conflicts).toEqual([expect.stringContaining(`scheduled for ${etDateString(addETDays(saturday, 3))}`)]);
     }
     await one('customer_access_codes', { customer_id: jane, code: '90210' });
+    await db('scheduled_services').where({ id: seen }).update({ service_type: 'Lockbox 90210' });
+    await confirm({ targets: [{ type: 'visit', id: seen }] });
     await db('customer_properties').where({ id: oak }).update({ label: 'Rental 90210' });
     await db('invoices').where({ id: invoice_id }).update({ title: 'Gate 90210 visit' });
     expect(JSON.stringify(await story())).not.toContain('90210');
     expect(recordKeys('remember_customer_decision', { customer_id: jane, targets: [{ type: 'visit', id: seen }, { type: 'home', id: oak }] })).toEqual([`customer:${jane}`, `visit:${seen}`, `property:${oak}`]);
+  });
+
+  test('"do not go" ends an earlier "keep it" on the same visit, and a reminder too late to send is not shown', async () => {
+    const id = await visit({});
+    const targets = [{ type: 'visit', id }];
+    await confirm({ action: 'keep_visit', words: 'Keep it', targets });
+    expect((await decide({ action: 'no_visit', words: 'Do not go', targets })).replaces).toEqual(['Keep it']);
+    expect(await confirm({ action: 'no_visit', words: 'Do not go', targets })).toMatchObject({ replaced: 1 });
+    expect((await listDecisions(db, jane)).map((d) => d.words)).toEqual(['Do not go']);
+    await one('invoice_followup_sequences', { customer_id: jane, invoice_id: await bill({}), status: 'active', next_touch_at: addETDays(new Date(), -12) });
+    expect((await story()).bills[0].reminders_start).toBeUndefined();
   });
 
   test('nothing is saved when the customer or a named record changed after the plan', async () => {
