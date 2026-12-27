@@ -101,6 +101,7 @@ const TECH = { techId: '00000000-0000-4000-8000-000000000001', techName: 'Pat', 
     expect(field.snippet).toContain('bat maternity blackout (Apr 15 to Aug 15: never seal occupied bat roosts)');
     const [tree] = await ask('declining palms photo diagnosis');
     expect(tree.snippet).toContain(step);
+    expect(tree.snippet.length).toBeLessThanOrEqual(2500);
     expect(tree.snippet).not.toMatch(/\$\d/);
   });
 

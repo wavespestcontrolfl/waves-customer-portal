@@ -770,7 +770,7 @@ function withoutMlLabelRate(content) {
 // Long enough to carry every non-lawn program page whole (the longest,
 // termite, renders about 2,000 characters).
 const PROTOCOL_SNIPPET_CHARS = 2500;
-const PROTOCOL_DETAIL_CHARS = 1500;
+const PROTOCOL_DETAIL_CHARS = 1000; // of the same 2,500
 const ARTICLE_SNIPPET_CHARS = 1500;
 
 const PROTOCOL_STOP_WORDS = new Set([
@@ -924,13 +924,13 @@ function formatLiveProtocolSnippet(safe, fullKey, query, { forTech, maxChars = P
 const wordsToFind = (text, query, passage) => (passage && !scoreSection(text, extractQueryTokens(query)) ? passage : query);
 
 // Safety rules, then each visit's second steps and notes: the lines the question matches first, then as many as fit.
-function protocolDetail(safe, query, passage) {
+function protocolDetail(safe, query, found) {
   const lines = [
     ...(Array.isArray(safe.safety_rules) ? safe.safety_rules : []).map((rule) => `Safety: ${rule}`),
     ...safe.visits.flatMap((v) => [v.secondary, v.notes].filter(Boolean)
       .flatMap((text) => String(text).split('\n')).map((line) => `Visit ${v.visit}: ${line}`)),
   ];
-  return selectLinesWithinBudget(lines, extractQueryTokens(wordsToFind(lines.join('\n'), query, passage)), PROTOCOL_DETAIL_CHARS);
+  return `\n${selectLinesWithinBudget(lines, extractQueryTokens(wordsToFind(lines.join('\n'), query, found.snippet)), PROTOCOL_DETAIL_CHARS)}`;
 }
 
 function formatLiveProductSnippet(product, { forTech, technician }) {
@@ -1001,10 +1001,11 @@ function searchLiveProtocols(query, { forTech, technician }, found = null) {
         const label = String(value.name || fullKey);
         if (found ? fullKey !== found.sourceId : ![label, fullKey].some((text) => text.toLowerCase().includes(needle))) continue;
         const safe = technician ? deepStripPriceTokens(stripOwnerOnlyProtocolCostFields(value)) : value;
+        const detail = found ? protocolDetail(safe, query, found) : ''; // by its own name, nothing more was asked
         hits.push({
           title: technician ? technicianText(label) : label,
           category: 'protocols',
-          snippet: [formatLiveProtocolSnippet(safe, fullKey, query, { forTech }), protocolDetail(safe, query, found?.snippet)].filter(Boolean).join('\n'),
+          snippet: `${formatLiveProtocolSnippet(safe, fullKey, query, { forTech, maxChars: PROTOCOL_SNIPPET_CHARS - detail.length })}${detail}`,
         });
       }
     };
@@ -1034,8 +1035,7 @@ function articlesFor({ technician }) {
 }
 
 function productsFor({ forTech }) {
-  const active = db('products_catalog').where({ active: true });
-  return forTech ? active.whereRaw('tech_selectable IS NOT FALSE') : active;
+  return db('products_catalog').where({ active: true }).whereRaw(forTech ? 'tech_selectable IS NOT FALSE' : 'TRUE');
 }
 
 // The office's meaning search, over only what this tool already reads. It finds the record; the words always come from
