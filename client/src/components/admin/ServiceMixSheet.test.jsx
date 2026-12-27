@@ -38,10 +38,10 @@ it("products the program puts in one tank stay one mix", () => {
   }
 });
 
-it("a roach tank gives one wait, the longer of its two products", () => {
+it("a roach tank says how long the mix keeps, and no wait of Complete EC3 (owner 2026-12-27)", () => {
   show("cockroach", 1);
-  expect(screen.getByText("Wait 21 days before using this mix again")).toBeInTheDocument();
-  expect(screen.queryByText(/3 days/)).toBeNull();
+  expect(screen.getByText(/Use the mix within 48 hours/)).toBeInTheDocument();
+  expect(screen.queryByText(/21 days/)).toBeNull();
 });
 
 it("a wasp nest, its residual and carpenter bee wood are never one tank, nor are a roach job's inside and outside sprays", () => {

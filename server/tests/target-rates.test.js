@@ -87,14 +87,14 @@ test('Crosscheck keeps its house mix around the home beside its lawn rates, and 
   expect([notUsed('Atticus Talak'), notUsed('Atticus Talak 7.9 F'), notUsed('LESCO Crosscheck Plus')]).toEqual([true, true, false]);
 });
 
-test('Gentrol Complete has the label\'s three rates and matches the roach visit; regular Gentrol is one fixed rate', () => {
+test('Gentrol Complete has the label\'s three rates; regular Gentrol is one fixed rate and matches the roach visit', () => {
   const complete = usesOf('Gentrol Complete EC3');
   expect(complete['German roaches']).toMatchObject({ basis: 'per_gallon', unit: 'fl oz', defaultRate: 2.6 });
   expect(complete['German roaches'].steps.map(({ rate }) => rate)).toEqual([1.3, 2.6, 5.2]);
   expect(complete['Pantry and carpet beetles'].steps.map(({ rate }) => rate)).toEqual([2.6, 5.2]);
-  const rows = JSON.stringify(require('../config/protocols.json')).match(/"product":"Gentrol Complete EC3"[^}]*"perGallon":\{"amount":[\d.]+(,"amountMax":[\d.]+)?/g);
+  const rows = JSON.stringify(require('../config/protocols.json')).match(/"product":"Gentrol IGR"[^}]*"perGallon":\{"amount":[\d.]+(,"amountMax":[\d.]+)?/g);
   expect(rows.length).toBeGreaterThan(0);
-  for (const row of rows) expect(row).toMatch(/"amount":1\.3,"amountMax":5\.2$/);
+  for (const row of rows) expect(row).toMatch(/"amount":1$/);
   const regular = usesOf('Gentrol IGR')['German roaches'];
   expect(regular.steps).toBeUndefined();
   expect(regular).toMatchObject({ rateMin: 1, defaultRate: 1, rateMax: 1, unit: 'fl oz' });
