@@ -397,6 +397,7 @@ function LawnAssessmentCompletionBlock({
       setResult(null);
       setConfirmedId(null);
       onConfirmed?.(null);
+      return true;
     } catch (err) {
       setError(err.message || "Photo read failed");
     } finally {
@@ -514,7 +515,7 @@ function LawnAssessmentCompletionBlock({
     confirm: () => { if (can.confirm) confirm(); },
     openPhotoPicker: () => { if (can.addPhoto) openPhotoPicker(); },
     // A picture found in the visit's video or photos, for a named photo that is still empty; false when not taken.
-    takePhoto: (zone, file) => can.addPhoto && photosRef.current.every((photo) => photo.zone !== zone) && !!addPhotos({ target: { files: [file] } }, zone),
+    takePhoto: (zone, file) => can.addPhoto && photosRef.current.every((photo) => photo.zone !== zone) && addPhotos({ target: { files: [file] } }, zone),
   }));
   useEffect(() => {
     onProgress?.({ photos: photos.length + readsInFlight, assessed: hasResult, photosReady, missingPhotoLabel, canAddPhoto: can.addPhoto, canAnalyze: false, canConfirm: can.confirm, analyzing: false, confirming });

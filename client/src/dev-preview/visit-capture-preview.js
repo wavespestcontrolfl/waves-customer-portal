@@ -25,6 +25,6 @@ export function withVisitCapture(request, { note, slots = [], map = null }) {
       if (MODE === 'limit') throw Object.assign(new Error('This month’s limit for AI reading is used up. Fill in the form by hand.'), { status: 409 });
       return { capture: path.endsWith('/photos') ? read : { id: 'read-1', status: 'waiting' } };
     }
-    return MODE ? { enabled: true, video: MODE !== 'photos', pictures: PICTURES } : { enabled: false };
+    return MODE ? { enabled: true, video: MODE !== 'photos', pictures: Object.fromEntries(Object.values(PICTURES).map((picture, i) => [`t${i + 1}`, picture])) } : { enabled: false };
   };
 }

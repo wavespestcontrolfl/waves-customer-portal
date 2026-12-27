@@ -33,7 +33,7 @@ export function stationMapEntries(edits, image = {}, now = new Date()) {
   return [
     ...edits.retired.map((id) => ({ id, retire: true })),
     ...Object.entries(edits.moves).map(([id, shape]) => ({ id, shape: { ...shape, ref } })),
-    ...edits.added.map((station) => ({ shape: { ...station.shape, ref }, ...(station.label ? { label: station.label } : {}) })),
+    ...edits.added.map((station) => ({ shape: { ...station.shape, ref }, ...(station.label ? { label: station.label } : {}), ...(station.from ? { from: station.from } : {}) })),
   ];
 }
 
@@ -46,7 +46,7 @@ function foundStations({ places, map }, registry, edits) {
   const onMap = registry.stations.length + edits.added.length;
   const usesPins = !!map && !onMap;
   const found = places.slice(0, Math.max(0, registry.cap - onMap))
-    .map(({ name, pin, picture }) => ({ label: name || null, picture, shape: usesPins && pin ? pinAt(pin) : null }));
+    .map(({ name, pin, picture, from }) => ({ label: name || null, picture, from, shape: usesPins && pin ? pinAt(pin) : null }));
   return [found, usesPins ? { ...registry.image, ...map } : edits.image];
 }
 

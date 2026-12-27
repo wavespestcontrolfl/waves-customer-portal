@@ -33,6 +33,7 @@ const MAX_PHOTOS = 10;
 const MAX_PHOTO_CHARS = 3 * 1024 * 1024;
 const MAX_ATTEMPTS = 2;
 const STALE = '6 minutes';
+const CAPTURE_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 // The month's stop answers 409, not 429: the staff request helper resends a 429 and replaces its message.
 const PROBLEMS = {
   month_cap: 'This month’s limit for AI reading is used up. Fill in the form by hand.',
@@ -193,7 +194,7 @@ async function decoded(photo) {
   }
 }
 
-// The picture of each place, for its card on the next visit (placePictures).
+// The picture of each place, for its card on the next visit (offerFor).
 async function keepPlacePhotos(row, result, pictures) {
   const frames = [...new Set(result.places.map((place) => place.frame))];
   if (!frames.length) return;
@@ -244,15 +245,24 @@ async function withPictures(row) {
   return { id, status, ...found, map, stills: Object.fromEntries(stills) };
 }
 
-/** What the sheet starts with: whether this work can be filmed, and the last picture of each place, by its name. */
+/** Notes which saved station each place found on this visit became. `stations` are the entries the map save took, `idOf` their ids by position. */
+async function keepStations({ visitId, stations, idOf }) {
+  const found = stations.map(({ from }, i) => ({ ...from, station: idOf.get(i) })).filter(({ capture, station }) => station && CAPTURE_ID.test(capture));
+  for (const row of await db(TABLE).whereIn('id', found.map(({ capture }) => capture)).where({ scheduled_service_id: visitId, status: 'ready' }).select('id', 'result')) {
+    const stationOf = new Map(found.filter(({ capture }) => capture === row.id).map(({ place, station }) => [place, station]));
+    const places = row.result.places.map((place, i) => (stationOf.has(i) ? { ...place, station: stationOf.get(i) } : place));
+    await db(TABLE).where({ id: row.id }).update({ result: JSON.stringify({ ...row.result, places }) });
+  }
+}
+
+/** What the sheet starts with: whether this work can be filmed, and the picture of each station on record, by its id. */
 async function offerFor({ visit, workName }) {
   const work = workFor(workName, { video: false });
   if (!work.program) return { video: Boolean(work.video), pictures: {} };
   const reads = await db(`${TABLE} as vc`).join('scheduled_services as ss', 'ss.id', 'vc.scheduled_service_id')
     .where({ 'ss.customer_id': visit.customer_id, 'vc.work': workName, 'vc.status': 'ready' }).orderBy('vc.created_at').select('vc.id', 'vc.result');
-  // A later read of the same place wins.
-  const keys = Object.fromEntries(reads.flatMap((read) => read.result.places.filter((place) => place.name).map((place) => [place.name, stillKey(read.id, place.frame)])));
-  const pictures = await Promise.all(Object.entries(keys).map(async ([name, key]) => [name, await PhotoService.getViewUrl(key, PhotoService.CUSTOMER_DWELL_TTL_SECONDS)]));
+  const kept = reads.flatMap((read) => read.result.places.filter((place) => place.station).map((place) => [place.station, stillKey(read.id, place.frame)]));
+  const pictures = await Promise.all(kept.map(async ([station, key]) => [station, await PhotoService.getViewUrl(key, PhotoService.CUSTOMER_DWELL_TTL_SECONDS)]));
   return { video: Boolean(work.video), pictures: Object.fromEntries(pictures) };
 }
 
@@ -270,4 +280,4 @@ async function captureOf({ visitId, id }) {
   return withPictures(row);
 }
 
-module.exports = { CaptureError, addVideo, readPhotos, captureOf, offerFor, startRead, checkVideo, MAX_BYTES };
+module.exports = { CaptureError, addVideo, readPhotos, captureOf, keepStations, offerFor, startRead, checkVideo, MAX_BYTES };

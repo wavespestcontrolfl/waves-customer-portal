@@ -45,7 +45,7 @@ async function framesOf(video, dir) {
 /** What was said, with times, and whether it could be heard. A video with no sound (glasses) is not a failure. */
 async function wordsOf(video, dir) {
   const sound = path.join(dir, 'sound.mp3');
-  try { await extractSound(video, sound); } catch { return { words: [], heard: true }; }
+  try { await extractSound(video, sound, MAX_SECONDS); } catch { return { words: [], heard: true }; }
   try {
     const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
     const heard = await transcribeGeminiClip({ buffer: await fs.promises.readFile(sound), mimeType: 'audio/mpeg', customVocabulary: STT_HINTS, apiKey, wordTimes: true, timeoutMs: 90000 });

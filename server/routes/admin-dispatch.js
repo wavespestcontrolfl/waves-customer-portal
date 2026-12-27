@@ -100,6 +100,7 @@ const CompletionAttempts = require('../services/completion-attempts');
 const PropertyZones = require('../services/property-zones');
 const TermiteStations = require('../services/termite-stations');
 const { saveStationMap, sendStationMapRefusal } = require('../services/station-map-save');
+const { keepStations } = require('../services/visit-capture');
 const { resolveZoneRowsImageDrift } = require('../services/service-report/zone-drift');
 
 const { assignDispatchJob, emitDispatchJobUpdate, flushDispatchQualityDates } = require('../services/dispatch-assignment');
@@ -1583,7 +1584,9 @@ router.put('/:serviceId/stations', async (req, res, next) => {
       .modify((q) => { if (isTechnicianRequest(req)) technicianCurrentVisitFilter(req, q); })
       .first('id', 'customer_id');
     if (!visit?.customer_id) return res.status(404).json({ error: 'Service not found' });
-    const summary = await saveStationMap(db, { customerId: visit.customer_id, body: req.body, strict: true });
+    const summary = await saveStationMap(db, { customerId: visit.customer_id, body: req.body, strict: true,
+      // The pictures of stations found in the visit's video or photos. The map is saved either way.
+      onSaved: (idOf) => keepStations({ visitId: visit.id, stations: req.body.stations, idOf }).catch((err) => logger.warn('[dispatch] station pictures not kept', { serviceId: visit.id, error: err.message })) });
     logger.info('[dispatch] station map saved from a visit', { serviceId: visit.id, technicianId: req.technicianId, ...summary });
     return res.json({ ok: true, summary });
   } catch (err) {

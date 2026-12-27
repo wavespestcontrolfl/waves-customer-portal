@@ -82,7 +82,8 @@ describe('trapping', () => {
     fireEvent.click(footer());
     await screen.findByText('Rodent trapping complete');
     expect(server.sent('/stations').stations).toMatchObject([
-      { label: 'Attic', shape: { cx: 0.5, cy: 0.25, ref: { photo: COUNTY.photo } } }, { label: 'Garage door', shape: { cx: 0.9, cy: 0.9 } },
+      { label: 'Attic', shape: { cx: 0.5, cy: 0.25, ref: { photo: COUNTY.photo } }, from: { capture: 'c1', place: 0 } },
+      { label: 'Garage door', shape: { cx: 0.9, cy: 0.9 }, from: { capture: 'c1', place: 1 } },
     ]);
     expect(server.order().filter((step) => ['stations', 'complete'].includes(step))).toEqual(['stations', 'complete']);
     const body = server.sent('/complete');
@@ -91,7 +92,7 @@ describe('trapping', () => {
   });
 
   test('a check shows each trap with its last picture and marks it with a tap', async () => {
-    openTraps({ maps: [mapWith(pin(1, 'Attic'), pin(2, 'Garage'))], offer: { enabled: true, video: true, pictures: { Attic: 'attic.jpg' } } });
+    openTraps({ maps: [mapWith(pin(1, 'Attic'), pin(2, 'Garage'))], offer: { enabled: true, video: true, pictures: { t1: 'attic.jpg' } } });
     const attic = await screen.findByRole('button', { name: '1. Attic' });
     await waitFor(() => expect(button('1. Attic').querySelector('img').getAttribute('src')).toBe('attic.jpg'));
     expect(screen.queryByRole('button', { name: 'Video' })).toBeNull();
@@ -151,8 +152,12 @@ describe('the buttons', () => {
     await waitFor(() => expect(answer).toBeTruthy());
     first.unmount();
     answer();
+    // The trapping sheet holds a second capture, with no work of its own: it leaves the read alone.
+    const idle = vi.fn();
+    show(server, { onNote: idle, work: undefined });
     const onNote = vi.fn();
     show(server, { onNote });
     await waitFor(() => expect(onNote).toHaveBeenCalledExactlyOnceWith('Droppings in the attic.'));
+    expect(idle).not.toHaveBeenCalled();
   });
 });

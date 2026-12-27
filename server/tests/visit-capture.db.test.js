@@ -49,7 +49,9 @@ postgres('video and photos on Complete service', () => {
   const MODELS = require('../config/models');
   const { normalizeModelId } = require('../services/llm-cost');
   const { etDateString } = require('../utils/datetime-et');
-  const { MAX_BYTES, checkVideo } = require('../services/visit-capture');
+  const { MAX_BYTES, checkVideo, keepStations } = require('../services/visit-capture');
+  const { saveStationMap } = require('../services/station-map-save');
+  const { wordsOf } = require('../services/visit-capture/media');
   const app = express();
   app.use(express.json({ limit: '20mb' }), require('../routes/admin-visit-captures'));
   const [mine, other] = [randomUUID(), randomUUID()];
@@ -142,13 +144,27 @@ postgres('video and photos on Complete service', () => {
     expect(capture.stills[2]).toMatch(/^data:image\/jpeg;base64,\/9j/);
     const [, asked] = mockAsk.mock.calls[0];
     expect(asked.images.map((image) => image.label)).toEqual(['Aerial', ...Array.from({ length: 8 }, (_, i) => `Frame ${i + 1}`)]);
-    // The next visit shows each place with its picture.
+    // The next visit shows each saved trap with its picture, whatever the technician named it.
+    const shape = (cx) => ({ type: 'circle', cx, cy: 0.5, r: 0.03 });
+    const stations = [{ label: 'Garage door', shape: shape(0.2), from: { capture: id, place: 1 } }, { label: 'Shed', shape: shape(0.4) }, { label: 'Attic', shape: shape(0.6), from: { capture: id, place: 0 } }];
+    await saveStationMap(db, { customerId, body: { program: 'trapping', stations }, onSaved: (idOf) => keepStations({ visitId, stations, idOf }) });
+    const saved = Object.fromEntries((await db('termite_stations').where({ customer_id: customerId })).map((trap) => [trap.label, trap.id]));
     expect((await call('GET', `/visits/${visitId}?work=trapping`)).body).toEqual({
       enabled: true, video: true,
-      pictures: { Attic: `https://storage.test/visit-captures/${id}/still-2.jpg`, Garage: `https://storage.test/visit-captures/${id}/still-5.jpg` },
+      pictures: { [saved.Attic]: `https://storage.test/visit-captures/${id}/still-2.jpg`, [saved['Garage door']]: `https://storage.test/visit-captures/${id}/still-5.jpg` },
     });
     // Said at 1.1 s, over the picture taken at 1.0 s.
     expect(asked.text).toContain('Frame 3: attic');
+  });
+
+  it('listens only to the five minutes it looks at', async () => {
+    const long = path.join(dir, 'long.wav');
+    execFileSync('ffmpeg', ['-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=sample_rate=16000:duration=330', long]);
+    await wordsOf(long, dir);
+    const heard = path.join(dir, 'heard.mp3');
+    fs.writeFileSync(heard, mockHear.mock.calls[0][0].buffer);
+    const seconds = Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', heard]));
+    expect(Math.round(seconds)).toBe(300);
   });
 
   it('places no pins once the home has traps on its map', async () => {

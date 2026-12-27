@@ -56,7 +56,7 @@ function MarkCards({ traps, pictures, locked }) {
       {traps.pinned.map((trap) => {
         const status = traps.statuses[trap.id];
         return (
-          <TrapCard key={trap.id} trap={trap} picture={pictures[trap.label]} status={status && stationStatusLabel(status, traps.program)} pressed={!!status} locked={locked} onClick={() => traps.tap(trap.id)} />
+          <TrapCard key={trap.id} trap={trap} picture={pictures[trap.id]} status={status && stationStatusLabel(status, traps.program)} pressed={!!status} locked={locked} onClick={() => traps.tap(trap.id)} />
         );
       })}
     </SlideRow>

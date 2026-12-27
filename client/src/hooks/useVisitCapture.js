@@ -35,7 +35,7 @@ export function foundIn(capture, taken) {
     || (capture.stills?.[frame] ? { data: capture.stills[frame], name: `visit-video-${frame}.jpg`, capturedAt: new Date().toISOString() } : null);
   return {
     note: capture.note, heard: capture.heard !== false, map: capture.map,
-    places: capture.places.map(({ name, frame, pin }) => ({ name, pin, picture: pictureOf(frame)?.data || '' })),
+    places: capture.places.map(({ name, frame, pin }, place) => ({ name, pin, from: { capture: capture.id, place }, picture: pictureOf(frame)?.data || '' })),
     pictures: capture.pictures.filter(({ frame }) => pictureOf(frame)).map(({ frame, caption, slot }) => ({ ...pictureOf(frame), caption, slot })),
   };
 }
@@ -47,17 +47,19 @@ async function keepPictures(serviceId, pictures, onSlot) {
   const rest = [];
   for (const picture of pictures) {
     const file = await fileOf(picture);
-    if (!(picture.slot && onSlot?.(picture.slot, file))) rest.push({ file, caption: picture.caption, capturedAt: picture.capturedAt });
+    if (!(picture.slot && await onSlot?.(picture.slot, file))) rest.push({ file, caption: picture.caption, capturedAt: picture.capturedAt });
   }
   return saveVisitPhotos(serviceId, rest);
 }
 
 /**
  * `work` is the server's name for what is filmed (visit-capture/work.js), or null for none. `onNote(text)`, `onPlaces({ places, map })`
- * and `onSlot(slot, file)`, which answers whether the sheet took it, get what was found.
+ * and `onSlot(slot, file)`, which answers (or resolves to) whether the sheet took it, get what was found.
  */
 export default function useVisitCapture({ serviceId, request, work, onNote, onPlaces, onSlot }) {
   const path = `/admin/visit-captures/visits/${serviceId}`;
+  // A run belongs to its work: only the same capture picks it up again.
+  const runKey = `${path}?work=${work}`;
   const [offer, setOffer] = useState(OFF);
   const [state, setState] = useState({ busy: '', error: '', retry: null });
   const live = useRef(false);
@@ -73,14 +75,14 @@ export default function useVisitCapture({ serviceId, request, work, onNote, onPl
   const follow = async (run) => {
     setState({ busy: run.kind, error: '', retry: null });
     const { found, error, retry } = await run.work;
-    if (!live.current || runs.get(path) !== run) return;
-    runs.delete(path);
+    if (!live.current || runs.get(runKey) !== run) return;
+    runs.delete(runKey);
     const trouble = found ? await deliver(found).catch(() => 'Some of what was found could not be added.') : '';
     if (live.current) setState({ busy: '', error: [error, trouble].filter(Boolean).join(' '), retry: retry || null });
   };
   const start = (kind, working) => {
     const run = { kind, work: working };
-    runs.set(path, run);
+    runs.set(runKey, run);
     return follow(run);
   };
 
@@ -115,17 +117,17 @@ export default function useVisitCapture({ serviceId, request, work, onNote, onPl
   useEffect(() => {
     if (!serviceId || !work) { setOffer(OFF); return undefined; }
     let current = true;
-    Promise.resolve(request(`${path}?work=${work}`))
+    Promise.resolve(request(runKey))
       .then((data) => { if (current && data?.enabled === true) setOffer({ enabled: true, video: data.video === true, pictures: data.pictures || {} }); })
       .catch(() => {});
     return () => { current = false; };
   }, [path, work]);
   useEffect(() => {
     live.current = true;
-    if (runs.has(path)) follow(runs.get(path));
+    if (runs.has(runKey)) follow(runs.get(runKey));
     return () => { live.current = false; };
-    // Only another visit follows another run.
-  }, [path]);
+    // Only another visit or work follows another run.
+  }, [runKey]);
 
   return { ...offer, ...state, addVideo, addPhotos };
 }
