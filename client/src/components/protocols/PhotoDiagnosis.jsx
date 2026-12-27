@@ -1,15 +1,12 @@
 // admin-ui-standard: v1
 // One to five photos of one problem, read in one look: a pest, a lawn, a tree or shrub, a product label or a gate code (owner
-// 2026-12-26). It is for staff only, never for a customer. The read says what it is; on a lawn, what to use for it comes from our own
-// program. Photos are never kept, and a read is paid, so it starts only with Diagnose. Only the owner's login has it for now; it takes
+// 2026-12-26). It is for staff only, never for a customer. The read says what it is, never what to use. Photos are never kept, and a read is paid, so it starts only with Diagnose. Only the owner's login has it for now; it takes
 // the place of DiagnoseSheet and IdentifySheet.
 import React, { useRef, useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
-import { problemName } from "../../lib/lawn-problems";
 import { ActionFeedback, Button } from "../ui";
 import { Photos, useDiagnosis } from "./DiagnoseSheet";
 import { Found, GRASSES, LEVELS, LabelJob, SaveExample } from "./IdentifySheet";
-import LawnProducts from "./LawnProducts";
 import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
 
 const MAX = 5;
@@ -30,17 +27,15 @@ function Findings({ findings }) {
   </>;
 }
 
-// `grass`: the one this lawn is taken to be. Another one in the photo comes before any product.
-function Answer({ result: { shows, findings, text, grass: seen }, line, grass, use }) {
+// `grass`: the one this lawn is taken to be. Another one in the photo is said.
+function Answer({ result: { shows, findings, text, grass: seen }, grass, use }) {
   if (shows === "unreadable") return <ActionFeedback error>Could not see enough. Take closer photos.</ActionFeedback>;
   if (text) return <Found result={{ ...text, summary: null }} />;
   if (!findings.length) return <ActionFeedback>Nothing wrong in these photos.</ActionFeedback>;
-  const names = findings.map(({ name, problem }) => problemName(problem) || name);
-  const products = use || (line === "lawn" && ((found) => <LawnProducts names={found} />));
   return <>
     <Findings findings={findings} />
     {grass && GRASSES[seen] && seen !== grass && <ActionFeedback error>{`Check the grass. It looks like ${GRASSES[seen]}.`}</ActionFeedback>}
-    {products && products(names)}
+    {use?.()}
   </>;
 }
 
@@ -61,7 +56,7 @@ function PhotoPicker({ photos, busy, waiting, onAdd, onRemove, onRead }) {
   </>;
 }
 
-/** `line`: the service line it was opened from. `grass`: a visit's own. `use(names)`: on a visit, what that visit has for the findings. */
+/** `line`: the service line it was opened from. `grass`: a visit's own. `use()`: on a visit, the way to its other products. */
 export default function PhotoDiagnosis({ line = "", grass = "st_augustine", canSaveExample, use, layer, onClose }) {
   const lawnGrass = (line === "lawn" && grass) || "";
   const { photos, busy, error, answer: result, add, remove, diagnose } = useDiagnosis(readPhotos);
@@ -73,7 +68,7 @@ export default function PhotoDiagnosis({ line = "", grass = "st_augustine", canS
     <InfoSheet title="Diagnose" layer={layer} onClose={onClose}>
       <PhotoPicker photos={photos} busy={busy} waiting={photos.length > 0 && !result} onAdd={add} onRemove={remove} onRead={() => diagnose({ line, grassType: lawnGrass })} />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div aria-live="polite" className="space-y-5 empty:hidden">{result && <Answer result={result} line={line} grass={lawnGrass} use={use} />}</div>
+      <div aria-live="polite" className="space-y-5 empty:hidden">{result && <Answer result={result} grass={lawnGrass} use={use} />}</div>
       {result?.shows === "label" && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} onJob={setJob} onCheck={() => diagnose({ line: job.serviceType, grassType: job.grassType })} />]} />}
       {example && <SaveExample file={photos[0].file} result={{ category: "pest", name: finding.name }} />}
     </InfoSheet>

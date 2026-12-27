@@ -7523,7 +7523,7 @@ function VisitSheets({ open, onOpen, card, lawn, D }) {
   const onClose = () => onOpen(null);
   const sheet = {
     mix: () => <MixSheet layer={OVER_VISIT} lawnGrass={card.lawnGrass} ownIds={(card.products || []).map((p) => p.id)} lines={[card.serviceLine === "palm" ? "tree_shrub" : mixLineOf(card)]} onClose={onClose} />,
-    photo: () => <VisitDiagnose card={card} colors={D} onOther={() => onOpen("mix")} onClose={onClose} />,
+    photo: () => <VisitDiagnose card={card} onOther={() => onOpen("mix")} onClose={onClose} />,
     tank: () => <StopSheet title="Tank" onClose={onClose} D={D}><JobCardMixSection card={card} lawn={lawn} D={D} /></StopSheet>,
   }[open];
   return sheet ? <VisitRatesContext.Provider value={card.serviceId}>{sheet()}</VisitRatesContext.Provider> : null;

@@ -76,7 +76,6 @@ const MIGRATED_ADMIN_FILES = [
   'components/protocols/FieldSheets.jsx',
   'components/protocols/GuideSheet.jsx',
   'components/protocols/IdentifySheet.jsx',
-  'components/protocols/LawnProducts.jsx',
   'components/protocols/MixGuides.jsx',
   'components/protocols/MixSheet.jsx',
   'components/protocols/MixWith.jsx',

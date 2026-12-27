@@ -6,7 +6,6 @@ jest.mock('../middleware/admin-auth', () => ({
   requireTechOrAdmin: (_req, _res, next) => next(),
 }));
 jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
-jest.mock('../services/lawn-seen-products', () => ({ lawnSeenProducts: jest.fn(async (grass = 'st_augustine') => (grass === 'bahia' ? null : { grass, month: 'Dec', products: [] })) }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const MODELS = require('../config/models');
@@ -133,16 +132,6 @@ describe('POST /api/tech/snap-id/diagnose', () => {
   test('a technician may use it', () => {
     expect(technicianMayReach('POST', '/api/tech/snap-id/diagnose')).toBeTruthy();
     expect(technicianMayReach('POST', '/api/tech/snap-id/other')).toBeFalsy();
-  });
-
-  test('gives a technician the lawn program\'s products for a grass, without a read, and is off with the gate', async () => {
-    expect(technicianMayReach('GET', '/api/tech/snap-id/lawn-products')).toBeTruthy();
-    expect(await (await fetch(`${url}/lawn-products?grass=zoysia`)).json()).toMatchObject({ grass: 'zoysia' });
-    expect(await (await fetch(`${url}/lawn-products?grass=a&grass=b`)).json()).toMatchObject({ grass: 'st_augustine' });
-    expect((await fetch(`${url}/lawn-products?grass=bahia`)).status).toBe(404);
-    delete process.env.GATE_TECH_SNAP_ID;
-    expect((await fetch(`${url}/lawn-products`)).status).toBe(404);
-    expect(dispatchWithFallback).not.toHaveBeenCalled();
   });
 
   test('answers, and is off with the gate', async () => {
