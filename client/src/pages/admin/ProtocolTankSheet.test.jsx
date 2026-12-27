@@ -80,7 +80,7 @@ describe("110-gallon tank reference", () => {
     expect(within(container).getByText("chemical gloves")).toBeInTheDocument();
     expect(within(container).getByText("Test compatibility restriction")).toBeInTheDocument();
     expect(within(container).getByText("Test seasonal restriction")).toBeInTheDocument();
-    expect(within(container).getByText("Product label")).toHaveAttribute("href", "https://example.com/label.pdf");
+    expect(within(container).getByRole("button", { name: "Product label" })).toBeInTheDocument();
   });
 
   it("opens and downloads the PDF of the request its plan came from", async () => {

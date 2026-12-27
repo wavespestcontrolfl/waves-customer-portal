@@ -10,7 +10,7 @@ const { checkReviewedRateSources, reviewedRates } = require('./product-label-rat
 const { etParts, etDateString } = require('../utils/datetime-et');
 const { renderRowsPdf } = require('./pdf/rows-pdf');
 
-const { labelSections, searchAliases, referenceFor, catalogLabel, archivedReference } = require('./protocol-product-documents');
+const { labelSections, searchAliases, referenceFor, catalogLabel, archivedReference, safeLink, documentLink } = require('./protocol-product-documents');
 const { asInstruction } = require('../config/protocol-step-instructions');
 
 const columns = ['id', 'service_key', 'name', 'category'];
@@ -25,9 +25,6 @@ const knownKeys = new Set([
   ...require('../config/one-time-lawn-names').GENERAL_LAWN_KEYS,
 ]);
 const lines = value => (clean(value) || '').split('\n').map(s => s.trim()).filter(Boolean);
-const safeLink = url => typeof url === 'string' && /^https?:\/\/[^\s]+$/i.test(url) ? url : null;
-const documentLink = url => typeof url === 'string' && /^\/labels\/[a-z0-9_-]+\.pdf$/i.test(url)
-  ? 'https://portal.wavespestcontrol.com' + url : safeLink(url);
 
 // `planned`: the lawn program and step the planner picked for a booked visit. The library itself shows the month's step.
 function matchedProgram(protocols, service, key, { month, grass, visit, planned }) {
@@ -149,7 +146,8 @@ const namedBy = row => p => p.name.trim().toLowerCase() === row.product.trim().t
 
 async function productSources(db, rows, isTree, labelCheck) {
   if (!rows.length) return { products: [], catalog: [] };
-  const catalog = await db('products_catalog').where({ active: true }).select([...documents, ...gearColumns]);
+  // A product hidden from technicians is as good as not on the list, so its row never stands in for the checked label and safety sheet.
+  const catalog = await db('products_catalog').where(selectable).select([...documents, ...gearColumns]);
   const refs = [];
   const matched = rows.map((row, i) => {
     const candidates = catalog.filter(namedBy(row));

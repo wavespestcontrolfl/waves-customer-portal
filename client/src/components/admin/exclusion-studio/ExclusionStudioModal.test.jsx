@@ -132,11 +132,11 @@ describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
       />,
     );
 
-    expect(screen.getByTestId('exclusion-studio-launcher').textContent).toContain('1 run · 0 pins (shown on customer quote)');
-    fireEvent.click(screen.getByRole('button', { name: 'Hide diagram on customer quote' }));
+    expect(screen.getByTestId('exclusion-studio-launcher').textContent).toContain('1 run · shown on customer quote');
+    fireEvent.click(screen.getByRole('button', { name: 'Hide diagram' }));
     expect(onStudioChange).toHaveBeenCalledWith(expect.objectContaining({ hideOnEstimate: true }));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Driveway Present Mode' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Present' }));
     expect(screen.getByTestId('driveway-present-modal')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear studio' }));
@@ -202,7 +202,7 @@ describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
         savedViewUrl="https://portal.wavespestcontrol.com/estimate/tok_draft"
       />,
     );
-    expect(screen.getByRole('button', { name: 'Publish to Present' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send quote to present' }).disabled).toBe(true);
   });
 
   it('splits >29-vertex starter outlines without dropping perimeter and refreshes default pin captions on category change', async () => {
@@ -321,5 +321,16 @@ describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
     // Persisting the matching applied studio version clears the offline draft
     await markStudioDraftsSynced(true, 'est-r3', '101 Beach Rd', appliedStudio);
     expect(localStorage.getItem('waves_exclusion_studio_v1:est-r3')).toBeNull();
+  });
+});
+
+describe('roof picture labels in dark mode', () => {
+  it('never uses the ink admin-dark.css turns white, which hid run lengths and pin numbers', async () => {
+    adminFetchMock.mockResolvedValue(IMAGERY_RESPONSE);
+    const initialStudio = { runs: [{ id: 'r1', kind: 'barrel_eave', confirmed: true, points: [{ x: 0.1, y: 0.1 }, { x: 0.5, y: 0.1 }], measuredFeet: 40 }], pins: [{ id: 'p1', n: 1, x: 0.2, y: 0.2, category: 'standard_point', confirmed: true, label: 'Gap' }] };
+    render(<ExclusionStudioModal open estimateId="est-dark" address="4120 Palm Breeze Ln" lat={27.38} lng={-82.45} initialStudio={initialStudio} onApply={() => {}} onClose={() => {}} />);
+    const run = await screen.findByTestId('studio-run-line');
+    const inks = [run, screen.getByTestId('studio-pin-marker')].flatMap((g) => [...g.querySelectorAll('[fill]')].map((n) => n.getAttribute('fill').toUpperCase()));
+    expect(inks).not.toContain('#18181B');
   });
 });

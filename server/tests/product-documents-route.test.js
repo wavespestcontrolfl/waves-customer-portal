@@ -9,7 +9,7 @@ jest.mock('../middleware/admin-auth', () => ({
   requireTechOrAdmin: (_req, _res, next) => next(),
 }));
 jest.mock('../models/db', () => jest.fn(() => ({
-  where: ({ id }) => ({ first: async (column) => { if (id.startsWith('e')) throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); const row = mockCatalog.get(id); return row && { [column]: row[column] }; } }),
+  where: ({ id }) => ({ first: async () => { if (id.startsWith('e')) throw Object.assign(new Error('down'), { code: 'ECONNREFUSED' }); return mockCatalog.get(id); } }),
 })));
 jest.mock('../services/estimate-product-docs', () => ({ readProductDocument: jest.fn() }));
 jest.mock('../services/photos', () => ({ getPhotoBuffer: jest.fn() }));
@@ -141,4 +141,37 @@ test('cancelling a storage read stops the download itself', async () => {
     expect(body.destroyed).toBe(true);
     expect(send.mock.calls[0][1]).toEqual({ abortSignal: stop.signal });
   } finally { send.mockRestore(); }
+});
+
+describe('the document the screen names', () => {
+  const named = (productId, type, url) => get(`${productId}/documents/${type}?${new URLSearchParams({ url })}`);
+
+  test('is the one that opens, and an edition the portal no longer holds opens nothing', async () => {
+    mockCatalog.set(id(30), { name: 'Fixture', label_url: 'https://maker.example/new.pdf', sds_url: 'https://maker.example/sds.pdf' });
+    expect((await named(id(30), 'label', 'https://maker.example/new.pdf')).status).toBe(200);
+    // The link of a label page names the file and the page.
+    expect((await named(id(30), 'label', 'https://maker.example/new.pdf#page=5')).status).toBe(200);
+    readProductDocument.mockClear();
+    // An SOP saved with a finished visit names the label of that day.
+    for (const url of ['https://maker.example/old.pdf', 'https://maker.example/sds.pdf', 'http://169.254.169.254/']) {
+      expect((await named(id(30), 'label', url)).status).toBe(404);
+    }
+    expect(readProductDocument).not.toHaveBeenCalled();
+  });
+
+  test('a label the portal carries itself is known by its full address', async () => {
+    mockCatalog.set(id(31), { label_url: '/labels/fixture.pdf' });
+    expect((await named(id(31), 'label', 'https://portal.wavespestcontrol.com/labels/fixture.pdf')).status).toBe(200);
+    expect(readProductDocument).toHaveBeenCalledWith('/labels/fixture.pdf', undefined);
+  });
+
+  test('a label kept for reading, of a product the catalog does not have, opens by its own id', async () => {
+    const { referenceList } = require('../services/protocol-product-documents');
+    const dust = referenceList([]).find((reference) => reference.epa === '73079-12');
+    expect((await named(dust.id, 'label', dust.labelUrl)).status).toBe(200);
+    expect((await named(dust.id, 'sds', dust.sdsUrl)).status).toBe(200);
+    const archived = referenceList([]).find((reference) => reference.archived);
+    expect((await get(`${archived.id}/documents/sds`)).status).toBe(404);
+    expect((await get('document-0-0/documents/label')).status).toBe(404);
+  });
 });

@@ -21,7 +21,11 @@
  * hours later, which is this alert's whole scope.
  *
  * "Kept" reuses the SLA pager's own evidence check (followedUpIds): a visit
- * booked since, a call that reached the caller, or a staff-typed text.
+ * booked since, a call that reached the caller, a call in that a person here
+ * answered and talked on (this very call back included: whoever took it has
+ * the conversation, and what it left owed is that call's own promise), or a
+ * staff-typed text. So it rings for a call back nobody really talked on: a
+ * missed call, a voicemail, one the AI took, or a pickup under a minute.
  * Nothing here is reimplemented — a promise the pager would already count
  * as followed up never rings this bell either.
  *

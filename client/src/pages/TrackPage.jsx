@@ -419,7 +419,9 @@ function ClientMeta({ data }) {
   const c = data.customer || {};
   const contactNames = (c.serviceContactNames || []).filter((name) => name && name !== c.name);
   const addrLines = fullAddressLines(data.property);
-  const serviceLabel = data.service?.type || null;
+  // One text spoke for all of the day's jobs (runHomes): the list below names each one.
+  const jobs = ['en_route', 'on_property'].includes(data.state) && data.runHomes?.length > 1 ? data.runHomes.length : 0;
+  const serviceLabel = jobs ? `${jobs} services today` : data.service?.type;
   if (!c.name && contactNames.length === 0 && addrLines.length === 0 && !serviceLabel) return null;
   return (
     <div style={{ marginTop: 20, paddingTop: 16, borderTop: `1px solid ${TRACK_SURFACE.border}` }}>

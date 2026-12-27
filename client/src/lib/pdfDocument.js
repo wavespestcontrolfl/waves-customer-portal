@@ -10,10 +10,11 @@ async function reader() {
   return pdfjs;
 }
 
-/** A catalog product's label or safety sheet (`type`: label | sds), read through the portal. Close it with `.loadingTask.destroy()`. */
-export async function openProductDocument(productId, type, signal) {
+/** A catalog product's label or safety sheet (`type`: label | sds), read through the portal. `url` is the one the screen names:
+ *  the server answers that file or none, so an older SOP never opens a newer label as its own. Close it with `.loadingTask.destroy()`. */
+export async function openProductDocument(productId, type, url, signal) {
   const [response, pdfjs] = await Promise.all([
-    adminFetch(`/tech/knowledge/products/${encodeURIComponent(productId)}/documents/${type}`, { signal }),
+    adminFetch(`/tech/knowledge/products/${encodeURIComponent(productId)}/documents/${type}?${new URLSearchParams({ url })}`, { signal }),
     reader(),
   ]);
   if (!response.ok) throw new Error(`HTTP ${response.status}`);

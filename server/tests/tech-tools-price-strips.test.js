@@ -208,6 +208,7 @@ describe('B3 search_knowledge_base', () => {
     state.products_catalog = [
       {
         id: 'p-live',
+        tech_selectable: true,
         name: 'Sample Fungicide ($48.00 per bag)',
         category: 'fungicide',
         active_ingredient: 'Azoxystrobin',

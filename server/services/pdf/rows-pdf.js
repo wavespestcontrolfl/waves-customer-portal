@@ -2,8 +2,10 @@ const PDFDocument = require('pdfkit');
 const { drawFieldMasthead, drawFieldContinuationMasthead, drawFieldFooter } = require('./field-pdf');
 const { PDF_COLORS: ink, PDF_TYPE } = require('./pdf-tokens');
 
-// Helvetica's own letters have no sign for these two.
-const printable = text => String(text).replace(/≥/g, '>=').replace(/≤/g, '<=');
+// Helvetica's own letters have no sign for these. A fraction it lacks is written out, apart from a whole number before it: 1⅓ is 1 1/3.
+const SIGNS = { '≥': '>=', '≤': '<=', '→': '->', '★': '*', '⚠': '!', '\ufe0f': '' };
+const printable = text => String(text).replace(/[≥≤→★⚠\ufe0f]/g, sign => SIGNS[sign])
+  .replace(/(\d)?([⅐-⅞])/g, (_match, whole, part) => (whole ? `${whole} ` : '') + part.normalize('NFKD').replace('\u2044', '/'));
 
 /** A field document (an SOP, the mixing sheet) as a PDF buffer. `sections` are { title, lines }; a line is { text, url, alert, bold }, and a
  *  section with no title has no heading. */
@@ -46,4 +48,4 @@ function renderRowsPdf({ title, eyebrow, reference, tagline, footer, sections })
   });
 }
 
-module.exports = { renderRowsPdf };
+module.exports = { printable, renderRowsPdf };

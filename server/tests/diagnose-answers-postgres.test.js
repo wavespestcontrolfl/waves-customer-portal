@@ -58,6 +58,26 @@ describeDb('Diagnose answers (PostgreSQL)', () => {
     expect((await ghost()).approved).toBe(false);
   });
 
+  test('the closeout suggests CimeXa for bed bugs only when technicians may use it', async () => {
+    const row = { name: 'CimeXa Insecticide Dust', category: 'insecticide', active: true, epa_reg_number: '73079-12' };
+    const suggested = async () => {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/p/completion-actions?serviceType=${encodeURIComponent('Bed Bug Treatment')}`);
+      return JSON.stringify(await res.json()).includes(id);
+    };
+    await mockPg('products_catalog').where({ name: row.name }).update({ active: false });
+    const [{ id }] = await mockPg('products_catalog').insert({ ...row, tech_selectable: false }).returning('id');
+    expect(await suggested()).toBe(false);
+    await mockPg('products_catalog').where({ id }).update({ tech_selectable: true });
+    expect(await suggested()).toBe(true);
+  });
+
+  test('the tank picker leaves out a product hidden from technicians for them, and the office has it', async () => {
+    const { listProducts } = require('../services/product-mix-rules');
+    const [{ id }] = await mockPg('products_catalog').insert({ name: 'Zz hidden bait', category: 'insecticide', active: true, tech_selectable: false }).returning('id');
+    const has = async (isAdmin) => (await listProducts({ isAdmin })).some((product) => product.id === id);
+    expect([await has(false), await has(true)]).toEqual([false, true]);
+  });
+
   test('of two rows with one name, the one with the checked label counts; two of those, neither', async () => {
     await mockPg('products_catalog').where({ name: 'Advion Ant Bait Gel' }).update({ active: false });
     const add = (epa) => mockPg('products_catalog').insert({ name: 'Advion Ant Bait Gel', category: 'insecticide', active: true, tech_selectable: true, epa_reg_number: epa }).returning('id');

@@ -78,7 +78,8 @@ maybeDescribe('technician follow-ups (live Postgres)', () => {
   test('a visit that was booked since is settled', async () => {
     const source = await visit(me, 5, { status: 'completed' });
     const id = await card(source, 'visit_incomplete', {});
-    await visit(me, -3, { followup_source_service_id: source });
+    // Booked a minute after the alert: made back to back, the two can share a millisecond, and then neither is later.
+    await visit(me, -3, { followup_source_service_id: source, created_at: new Date(Date.now() + 60000) });
     const row = (await follow(me)).alerts.find((alert) => alert.id === id);
     expect(row.followup_settled).toBe('booked');
   });

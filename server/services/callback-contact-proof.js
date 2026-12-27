@@ -74,4 +74,4 @@ async function lapsedContactCloses(conn, since) {
   return rows.map((r) => r.call_log_id);
 }
 
-module.exports = { contactKeepingCallback, lapsedContactCloses, answeredTalkSql, settledCallSql, CONTACT_BASES };
+module.exports = { contactKeepingCallback, lapsedContactCloses, answeredTalkSql, numberIsOnePerson, settledCallSql, CONTACT_BASES };

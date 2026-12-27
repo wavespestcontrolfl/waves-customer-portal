@@ -39,7 +39,8 @@ describe("SOP on the visit", () => {
     const [bait, dust] = within(await screen.findByRole("list", { name: "Products" })).getAllByRole("listitem");
     await waitFor(() => expect(bait.querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,bait"));
     expect(bait).toHaveTextContent("Fixture BaitEPA 123-456LabelSDS");
-    expect(within(bait).getByRole("link", { name: "Label" })).toHaveAttribute("href", "https://example.test/label.pdf");
+    fireEvent.click(within(bait).getByRole("button", { name: "Label" }));
+    expect(screen.getByRole("dialog", { name: "Fixture Bait: label" })).toBeVisible();
     expect(dust.querySelector("img")).toBeNull();
     expect(dust).toHaveTextContent("Fixture DustNo label on fileNo SDS on file");
     const [sprayer, light] = within(screen.getByRole("list", { name: "Equipment" })).getAllByRole("listitem");

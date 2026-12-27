@@ -157,6 +157,55 @@ const OUR_NUMBER = '+19415550100';
     expect(triggerNotification).toHaveBeenCalledTimes(1);
   });
 
+  // 2026-12-27: a caller waiting on a tenant rang back, a person took the call for eight minutes, and the bell still
+  // said we owed a time to come out. A fixture call has no recorded talk time unless a test gives it one.
+  describe('a call back that a person answered and talked on', () => {
+    const TALK = { answered_by: 'human', duration_seconds: 480, recording_duration_seconds: 470 };
+    const seed = async (kind, back, { customerId = null, more = [] } = {}) => {
+      const earlier = callRow(240, { customer_id: customerId });
+      await mockConn('call_log').insert(earlier);
+      for (const row of [...more, back]) await mockConn('call_log').insert(row);
+      await mockConn('call_commitments').insert(commitmentRow(earlier.id, { kind, description: 'Get back to the caller' }));
+    };
+
+    test.each(['schedule_visit', 'send_estimate', 'callback'])('never rings for a %s promise, linked or not', async (kind) => {
+      await seed(kind, callRow(9, TALK));
+      expect(await sweepPromiseChasers()).toBe(0);
+      const customerId = randomUUID();
+      await mockConn('call_log').del();
+      await mockConn('call_commitments').del();
+      await seed(kind, callRow(9, { ...TALK, customer_id: customerId }), { customerId });
+      expect(await sweepPromiseChasers()).toBe(0);
+      expect(triggerNotification).not.toHaveBeenCalled();
+    });
+
+    test.each([
+      ['went to voicemail', { answered_by: 'voicemail', call_outcome: 'voicemail', processing_status: 'voicemail' }],
+      ['was missed', { answered_by: 'missed', status: 'no-answer', recording_duration_seconds: null }],
+      ['the AI answered', { answered_by: 'ai_agent' }],
+      ['was picked up for under a minute', { duration_seconds: 70, recording_duration_seconds: 20 }],
+    ])('a call back that %s still rings', async (_label, extra) => {
+      await seed('schedule_visit', callRow(9, { ...TALK, ...extra }));
+      expect(await sweepPromiseChasers()).toBe(1);
+    });
+
+    test('a missed call after that talk does not ring for the promise made before it', async () => {
+      await seed('schedule_visit', callRow(1, { answered_by: 'missed', status: 'no-answer' }), { more: [callRow(60, TALK)] });
+      expect(await sweepPromiseChasers()).toBe(0);
+    });
+
+    test('a talk BEFORE the promise was made proves nothing', async () => {
+      await seed('schedule_visit', callRow(1, { answered_by: 'missed', status: 'no-answer' }), { more: [callRow(300, TALK)] });
+      expect(await sweepPromiseChasers()).toBe(1);
+    });
+
+    test('on a number two customers share, a talk with an unlinked caller does not settle it', async () => {
+      await mockConn('customers').insert(['Martin', 'Paula'].map((first_name) => ({ id: randomUUID(), first_name, last_name: 'Fixtureson', phone: PHONE, created_at: new Date(now) })));
+      await seed('schedule_visit', callRow(9, TALK));
+      expect(await sweepPromiseChasers()).toBe(1);
+    });
+  });
+
   describe('a stated floor time still ahead of the callback is not owed yet (10-23 audit)', () => {
     test('a visit promised for a later day does not ring when the caller calls before it', async () => {
       const earlier = callRow(240);

@@ -10,20 +10,20 @@ const MOST = ZOOMS[ZOOMS.length - 1];
 const row = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 };
 const asLink = (D) => ({ ...D.action, flex: 1, boxSizing: 'border-box', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' });
 
-function useProductDocument(productId, type) {
+function useProductDocument(productId, type, url) {
   const [state, setState] = useState({ pdf: null, failed: false });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
     let opened = null;
     setState({ pdf: null, failed: false });
-    openProductDocument(productId, type, controller.signal).then((pdf) => {
+    openProductDocument(productId, type, url, controller.signal).then((pdf) => {
       if (controller.signal.aborted) { pdf.loadingTask.destroy(); return; }
       opened = pdf;
       setState({ pdf, failed: false });
     }, () => { if (!controller.signal.aborted) setState({ pdf: null, failed: true }); });
     return () => { controller.abort(); opened?.loadingTask.destroy(); };
-  }, [productId, type, attempt]);
+  }, [productId, type, url, attempt]);
   return { ...state, retry: () => setAttempt((count) => count + 1) };
 }
 
@@ -148,12 +148,12 @@ function OwnSite({ url, D }) {
   return <a href={url} target="_blank" rel="noreferrer" style={asLink(D)}>Open on its own site</a>;
 }
 
-// A product's label or safety sheet, over the stop. It opens at the page on file when there is exactly one; with more, each is a
-// button, since the portal cannot tell which one the technician needs.
-function DocumentSheet({ product, type, title, url, onClose, D }) {
+/** A product's label or safety sheet, over the screen. It opens at `start` when one page was asked for, or at the page on file when
+ *  there is exactly one; with more, each is a button, since the portal cannot tell which one the technician needs. */
+export function DocumentSheet({ product, type, title, url, page: start, onClose, D }) {
   const sections = (type === 'label' && product.labelSections) || [];
-  const { pdf, failed, retry } = useProductDocument(product.id, type);
-  const [page, setPage] = useState(sections.length === 1 ? sections[0].page : 1);
+  const { pdf, failed, retry } = useProductDocument(product.id, type, url);
+  const [page, setPage] = useState(start || (sections.length === 1 ? sections[0].page : 1));
   const [zoom, setZoom] = useState(1);
   const [found, setFound] = useState(null);
   const total = pdf?.numPages || 0;
@@ -170,8 +170,8 @@ function DocumentSheet({ product, type, title, url, onClose, D }) {
           <Step label="Larger" blocked={zoom >= MOST} onClick={() => setZoom(ZOOMS.find((size) => size > zoom))} D={D} />
           <Step label="Smaller" blocked={zoom <= 1} onClick={() => setZoom(ZOOMS.findLast((size) => size < zoom))} D={D} />
         </div>
+        <Download pdf={pdf} name={`${title.replace(/[\\/:*?"<>|]+/g, '')}.pdf`} D={D} />
       </>}
-      {pdf && <Download pdf={pdf} name={`${title.replace(/[\\/:*?"<>|]+/g, '')}.pdf`} D={D} />}
       <OwnSite url={url} D={D} />
     </div>
   </StopSheet>;

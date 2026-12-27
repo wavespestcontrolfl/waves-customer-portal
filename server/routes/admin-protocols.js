@@ -79,6 +79,8 @@ const { tankSheetPdf } = require('../services/pdf/tank-sheet-pdf');
 const TRACK_SAFETY_RULES = require('../../shared/lawn-track-safety-rules.json');
 const { spreaderForLine } = require('../services/spreader-settings');
 const { buildTruckCardsPayload } = require('../services/truck-cards-data');
+const { SHEETS } = require('../../shared/truck-cards.cjs');
+const { truckCardsPdf } = require('../services/pdf/truck-cards-pdf');
 const {
   listFieldProducts,
   loadFieldProduct,
@@ -754,6 +756,8 @@ async function getProtocolProducts() {
     .where(function () {
       this.where({ active: true }).orWhereNull('active');
     })
+    // As the closeout form's own list: it refuses a product hidden from technicians, so none is suggested.
+    .where(function selectableOrUnknown() { this.where('tech_selectable', true).orWhereNull('tech_selectable'); })
     .select(
       'id', 'name', 'category', 'active_ingredient', 'moa_group',
       'frac_group', 'irac_group', 'hrac_group',
@@ -1343,15 +1347,18 @@ async function settleSheetCatchUp(items, { v13Active, scheduled, v13Rows, nutrie
   return { items: items.filter((item) => !roundsCatchUp.isCatchUpItem(item)), warnings: [] };
 }
 
-// The sheet, with the address of its PDF: the same request with pdf=1, which answers that same sheet as a PDF. A track with no safety rules of its own has the ones the screen shows for it.
-async function sendLawnMix(req, res, plan) {
-  if (req.query.pdf !== '1') return res.json({ ...plan, pdfUrl: `/api/admin/protocols/lawn-mix?${new URLSearchParams({ ...req.query, pdf: '1' })}` });
-  const { key } = plan.track;
-  const { buffer, filename } = await tankSheetPdf(plan, lawnProtocols()[key].safety_rules || TRACK_SAFETY_RULES[key] || []);
+function sendPdf(res, { buffer, filename }) {
   res.setHeader('Cache-Control', 'private, no-store');
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   return res.send(buffer);
+}
+
+// The sheet, with the address of its PDF: the same request with pdf=1, which answers that same sheet as a PDF. A track with no safety rules of its own has the ones the screen shows for it.
+async function sendLawnMix(req, res, plan) {
+  if (req.query.pdf !== '1') return res.json({ ...plan, pdfUrl: `/api/admin/protocols/lawn-mix?${new URLSearchParams({ ...req.query, pdf: '1' })}` });
+  const { key } = plan.track;
+  return sendPdf(res, await tankSheetPdf(plan, lawnProtocols()[key].safety_rules || TRACK_SAFETY_RULES[key] || []));
 }
 
 router.get('/lawn-mix', async (req, res, next) => {
@@ -2383,12 +2390,15 @@ router.post('/step-reports/:id/close', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/protocols/truck-cards — Live printable truck cards from catalog + spreader + protocols (zero pricing)
+// GET /api/admin/protocols/truck-cards — live truck cards from catalog + spreader + protocols (zero pricing). pdf=1 answers them as a
+// PDF: one `sheet` or all, and with inStock=1 only what is on hand, as the screen shows them.
 router.get('/truck-cards', async (req, res, next) => {
   try {
-    const payload = await buildTruckCardsPayload();
-    res.json(payload);
-  } catch (err) { next(err); }
+    const { pdf, sheet = 'all', inStock } = req.query;
+    if (pdf !== '1') return res.json(await buildTruckCardsPayload());
+    if (!SHEETS.some(({ key }) => key === sheet)) return res.status(400).json({ error: 'Unknown truck card.' });
+    return sendPdf(res, await truckCardsPdf(await buildTruckCardsPayload(), { sheet, inStockOnly: inStock === '1' }));
+  } catch (err) { return next(err); }
 });
 
 function catalogLinksForRow(row) {

@@ -14,6 +14,11 @@ vi.mock("../tech/PestPhotos", () => ({
   PestPhotoStrip: ({ photos }) => <div data-testid="pictures">{photos.map(({ id }) => id).join(", ")}</div>,
 }));
 
+// The viewer has its own test (admin/StopDocument.test.jsx): here it says what it was asked to open.
+vi.mock("../admin/StopDocument", () => ({
+  DocumentSheet: ({ title, url, page, onClose }) => <div><p data-testid="label">{title} {url} {page}</p><button type="button" onClick={onClose}>Close the label</button></div>,
+}));
+
 const SERVICES = [
   { id: "one", serviceKey: "mosquito_monthly", name: "Monthly Mosquito Service", category: "mosquito", programKey: "mosquito", available: true },
   { id: "two", serviceKey: "german_roach", name: "German Roach Service", category: "pest_control", programKey: "cockroach", available: true },
@@ -192,10 +197,11 @@ it("opens a product over its SOP, and Escape closes only the product", async () 
   expect(within(product).queryByText("Reviewed passage")).toBeNull();
   fireEvent.click(within(product).getByRole("button", { name: "Turf · Ants · Backpack" }));
   // The label's own table heading, the rate, then what limits it, each with its page.
-  expect(within(product).getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual(expect.arrayContaining([
-    ["Table heading · Page 1", `${URL_A}#page=1`], ["Label · Page 2", `${URL_A}#page=2`], ["Restriction · Page 8", `${URL_A}#page=8`],
-    ["ApplicationsPage 5", `${URL_A}#page=5`],
-  ]));
+  for (const [name, page] of [["Table heading · Page 1", 1], ["Label · Page 2", 2], ["Restriction · Page 8", 8], [/^Applications/, 5]]) {
+    fireEvent.click(within(product).getByRole("button", { name }));
+    expect(screen.getByTestId("label")).toHaveTextContent(new RegExp(`^Training A: label ${URL_A}(#page=${page})? ${page}$`));
+    fireEvent.click(screen.getByRole("button", { name: "Close the label" }));
+  }
   expect(within(product).queryByText("Other use")).toBeNull();
   expect(asked("productId")).toHaveLength(0);
   fireEvent.keyDown(document, { key: "Escape" });
@@ -312,8 +318,9 @@ it("opens a label on file from its EPA number with no product lookup", async () 
   type("EPA 99-1");
   fireEvent.click(await row(/Example Dust/));
   const product = screen.getByRole("dialog", { name: "Example Dust" });
-  expect(within(product).getByRole("link", { name: "Archived label" })).toHaveAttribute("href", REFERENCE.labelUrl);
-  expect(within(product).getByRole("link", { name: "SDS" })).toHaveAttribute("href", REFERENCE.sdsUrl);
+  fireEvent.click(within(product).getByRole("button", { name: "Archived label" }));
+  expect(screen.getByTestId("label")).toHaveTextContent(`Example Dust: label ${REFERENCE.labelUrl}`);
+  expect(within(product).getByRole("button", { name: "SDS" })).toBeVisible();
   expect(asked("productId")).toHaveLength(0);
 });
 

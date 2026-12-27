@@ -20,7 +20,8 @@
  * proof closes it (estimate sent, a returned call that reached the customer,
  * handoff, staff marked done), when staff dismissed or snoozed it, or when
  * the customer shows later activity the proof does not model: a visit
- * booked, a connected call about a quote or scheduling promise, an estimate
+ * booked, a connected call about a quote or scheduling promise (ours to them,
+ * or theirs that a person here answered and talked on), an estimate
  * sent to the customer (a quote promise; a callback only by its own call's
  * quote), or a text a staff
  * member sent by hand.
@@ -46,6 +47,8 @@ const { raiseAdminAlert, composeAdminAlert, breaksAlertRules, cutAtWord, MAX_WHY
 const { fitAction, tidyName, shortDateET, redactedWords, listWords, nameOnFileForPhone } = require('./admin-alert-names');
 const { stripEmoji } = require('../utils/strip-emoji');
 const { agreedTimes } = require('./schedule-visit-proof');
+const { answeredTalkSql, numberIsOnePerson } = require('./callback-contact-proof');
+const { callStartedAtSql } = require('./sms-pending-conversations');
 const { withoutOwnAlerts } = require('./promise-own-alert');
 const {
   STAFF_APPROVED_SMS_TYPES, STAFF_CALL_SOURCES, operatorReply, personCallBack, smsDelivered,
@@ -187,9 +190,9 @@ function contactPhone(row) {
 // a text sent mid-call is not a follow-up. Pager rows are untouched, so no
 // staff renewal can move this boundary.
 // Which of these promises show follow-up the proof does not close on its
-// own, in five queries however many rows (the check also runs under the publishing
-// lock): a booking someone made, a call that reached the customer, or a text
-// a staff member typed. Evidence counts only after the promise's call ENDED
+// own, in a few queries however many rows (the check also runs under the publishing
+// lock): a booking someone made, a call that reached the customer, a call in a
+// person answered, or a text a staff member typed. Evidence counts only after the promise's call ENDED
 // (promisedAt) and is matched by customer — or, for a caller with no
 // customer record yet, by the number the promise was made on.
 // Evidence for a promise counts from when it became actionable: the call's
@@ -344,6 +347,31 @@ async function staffCalls(conn, contact, floor) {
       });
     })
     .select('id', 'customer_id', 'to_phone', 'created_at', ...callContactSelects(conn))).filter(personCallBack);
+}
+
+// A call IN on which a person here talked with the caller, by the same bar as a returned callback's
+// (callback-contact-proof.js answeredTalkSql: a minute of recorded talk; never a voicemail, a missed call or one
+// the AI answered). It counts for every SLA kind, as our own call out does (Dec 27: a caller waiting on a tenant
+// rang back, talked to us for eight minutes, and the bell still said we owed a time to come out). What is still
+// owed after that talk is a promise of THAT call. Dated by when the call started. A caller with no customer record
+// is matched by number only when the number is one person's.
+async function answeredTalks(conn, { customerIds, phones }, floor) {
+  const started = callStartedAtSql();
+  const talks = await conn('call_log')
+    .modify((b) => require('./voice-agent/relay-protocol').whereNotSandboxCall(b))
+    .where(function caller() {
+      if (customerIds.length) this.whereIn('customer_id', customerIds);
+      if (phones.length) commitments.phoneWhereAny(this, 'from_phone', phones, { or: true });
+    })
+    .whereRaw(answeredTalkSql()).where('created_at', '>', floor)
+    .select('id', 'customer_id', 'from_phone', conn.raw(`${started} as created_at`));
+  const onePerson = new Set();
+  for (const phone of new Set(talks.map((t) => phoneKey(t.from_phone)))) {
+    if (phones.includes(phone) && await numberIsOnePerson(conn, phone)) onePerson.add(phone);
+  }
+  return (x) => talks.some((t) => t.id !== x.r.call_log_id && createdAfter(t, x.since)
+    && (x.r.customer_id ? String(t.customer_id) === String(x.r.customer_id)
+      : phoneKey(t.from_phone) === x.phone && onePerson.has(x.phone)));
 }
 
 // The delivered texts that can keep a promise, in one read: a text a person
@@ -530,6 +558,7 @@ async function followedUpIds(conn, rows, { renewed: preloaded } = {}) {
   };
   const visitBooked = await bookedVisits(conn, scoped, contact, bookedFloor);
   const calls = await staffCalls(conn, contact, floor);
+  const talkedIn = await answeredTalks(conn, contact, floor);
   const { personTexts, estimateTexts } = await deliveredTexts(conn, scoped, contact, floor);
   const asks = await quoteAsks(conn, scoped);
   const hinted = await quoteHintIds(conn, scoped);
@@ -541,7 +570,7 @@ async function followedUpIds(conn, rows, { renewed: preloaded } = {}) {
   const quoteTextKept = (x) => x.r.kind === 'send_estimate' && !(asks.get(String(x.r.id)) || []).length && estimateTexts.some((t) => (belongsTo(t, x)
     || (!t.customer_id && !!x.callerPhone && phoneKey(t.to_phone) === x.callerPhone)) && createdAfter(t, x.since));
   for (const x of scoped) {
-    if (visitBooked(x)
+    if (visitBooked(x) || talkedIn(x)
       || calls.some((c) => c.id !== x.r.call_log_id && belongsTo(c, x) && createdAfter(c, x.since))
       || personTexts.some((t) => belongsTo(t, x) && createdAfter(t, x.since))
       || quoteKept.has(x.r.id) || quoteTextKept(x)) done.add(x.r.id);
