@@ -1298,6 +1298,8 @@ const VERIFIED_VERSION_PARAMS = {
   unlink_customer_family: '_verified_family_link_version',
   // save_field_dev_note binds the category, lane, title, notes, and strict context IDs the card showed.
   save_field_dev_note: '_verified_field_dev_note_version',
+  // remember_customer_decision binds the earlier decisions the card said it replaces.
+  remember_customer_decision: '_verified_customer_decision_version',
   // compose_email binds the recipient, customer link, From, subject and a digest of the exact body the card showed.
   compose_email: '_verified_compose_email_version',
   cancel_queued_message: '_verified_message_version',

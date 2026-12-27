@@ -76,7 +76,7 @@ const COVERED = {
   schedule_sms: /^(It stays in|Queued for)/,
   enter_expense: /^Records |^(For|Category|Paid with): |^Counts in |This adds another$/,
   complete_visit: /^Completes |\. Comes out of stock$/,
-  remember_customer_decision: /^(Remembers for|Forgets the decision|About: |Holds through|Only saves)/,
+  remember_customer_decision: /^(Remembers for|Forgets the decision|About: |Replaces: |Holds through|Only saves)/,
   add_house_note: /^(Adds to the house note|Technicians read it)/,
 };
 const RECORD_KEEPING = /\baudit (entry|row)\b|activity history|^Clears stale tracker|^Closes any open running-late/;
@@ -299,7 +299,7 @@ WORDS.add_house_note = ({ preview }) => preview.preview === true && {
 };
 WORDS.remember_customer_decision = ({ preview }) => preview.preview === true && {
   title: preview.ends ? `Forget this decision for ${preview.customer_name}?` : `Remember this for ${preview.customer_name}?`, quote: preview.ends || preview.words,
-  rows: [{ label: 'Decision', value: preview.means || null }, { label: 'About', value: preview.about.join('; ') }, { label: 'Holds through', value: preview.ends_on ? plainDay(preview.ends_on) : null }],
+  rows: [{ label: 'Decision', value: preview.means || null }, { label: 'About', value: preview.about.join('; ') }, { label: 'Replaces', value: preview.replaces?.length ? preview.replaces.map((words) => `"${words}"`).join('; ') : null }, { label: 'Holds through', value: preview.ends_on ? plainDay(preview.ends_on) : null }],
   lines: ['Agents read it before they tell you what to do. No charge, reminder, text or visit changes.'],
   button: preview.ends ? 'Forget it' : 'Remember it', done: preview.ends ? 'Forgotten.' : 'Remembered.', not_done: 'Nothing was saved.', says: [],
 };

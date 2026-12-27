@@ -30,6 +30,7 @@ Use for: "remember, hold these five bills", "remember to keep her Sunday visit",
   },
 }];
 
+const CHANGED = { error: 'Another decision on the same thing was saved after this card was shown. Nothing was saved. Try again.', code: 'preview_changed', failed: true, preview_changed: true };
 const nameOf = (customer) => [customer.first_name, customer.last_name].filter(Boolean).join(' ');
 
 async function takeBack(input) {
@@ -37,7 +38,7 @@ async function takeBack(input) {
   const decision = customer && (await Decisions.listDecisions(db, customer.id)).find((row) => row.id === input.end_decision_id);
   if (!decision) return { error: 'That decision was not found, or it has already ended.', code: 'not_found' };
   const about = { tool: 'remember_customer_decision', customer_id: customer.id, customer_name: nameOf(customer), ends: decision.words, about: decision.about };
-  if (input.confirmed !== true) return { preview: true, ...about, note: 'PREVIEW ONLY: nothing was saved.' };
+  if (input.confirmed !== true) return { preview: true, ...about, _version: { ends: decision.id }, note: 'PREVIEW ONLY: nothing was saved.' };
   const ended = await Decisions.endDecision(db, customer.id, decision.id);
   return ended ? { success: true, ...about } : { error: 'That decision has already ended.', code: 'not_found', failed: true };
 }
@@ -49,9 +50,13 @@ async function executeCustomerDecisionTool(toolName, input = {}, actionContext =
   const plan = await Decisions.planDecision(db, input);
   if (plan.error) return plan;
   const about = { tool: toolName, customer_id: plan.customer.id, customer_name: nameOf(plan.customer), means: ACTIONS[plan.action], words: plan.words,
-    about: plan.targets.length ? plan.targets.map((t) => t.label) : ['the whole customer'], ends_on: plan.endsOn };
-  if (input.confirmed !== true) return { preview: true, ...about, note: 'PREVIEW ONLY: nothing was saved.' };
-  const saved = await Decisions.saveDecision(db, plan, { recordedBy: actionContext.technicianId || null });
+    about: plan.targets.length ? plan.targets.map((t) => t.label) : ['the whole customer'], ends_on: plan.endsOn, replaces: plan.replaces.map((old) => old.words) };
+  // What the card showed: Confirm saves only while it would still end exactly these decisions.
+  const version = { replaces: plan.replaces.map((old) => old.id) };
+  if (input.confirmed !== true) return { preview: true, ...about, _version: version, note: 'PREVIEW ONLY: nothing was saved.' };
+  const pinned = JSON.stringify(input._verified_customer_decision_version) === JSON.stringify(version);
+  const saved = pinned && await Decisions.saveDecision(db, plan, { recordedBy: actionContext.technicianId || null });
+  if (!saved) return CHANGED;
   return { success: true, decision_id: saved.id, replaced: saved.replaced, ...about };
 }
 
@@ -63,6 +68,7 @@ function cardLines(preview) {
   return [
     { kind: 'customer', text: said },
     { kind: 'operational', text: `About: ${about}` },
+    ...(preview.replaces || []).map((words) => ({ kind: 'operational', text: `Replaces: "${words}"` })),
     ...(preview.ends_on ? [{ kind: 'operational', text: `Holds through ${preview.ends_on}` }] : []),
     { kind: 'operational', text: 'Only saves the words. No charge, reminder, text or visit changes' },
   ];

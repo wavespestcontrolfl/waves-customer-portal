@@ -6,6 +6,8 @@ const { randomUUID } = require('crypto');
 const mockHolder = {};
 jest.mock('../models/db', () => new Proxy(function db() {}, { apply: (_t, _this, args) => mockHolder.db(...args), get: (_t, prop) => mockHolder.db[prop] }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+let mockHoldLive = false;
+jest.mock('../services/visit-hold', () => ({ heldColumn: () => (mockHoldLive ? ['held_at'] : []), rowIsHeld: (row) => mockHoldLive && Boolean(row.held_at) }));
 const mockPromises = jest.fn();
 jest.mock('../services/visit-loops-facts', () => ({ loadCommitments: (...args) => mockPromises(...args) }));
 
@@ -26,6 +28,8 @@ jest.setTimeout(30000);
   const story = () => loadCustomerStory(db, jane);
   const owner = { fullAccess: true, isAdmin: true };
   const decide = (input, context = owner) => executeCustomerDecisionTool('remember_customer_decision', { customer_id: jane, action: 'no_charge', words: 'Hold these for now', ...input }, context);
+  // As the route does it: the card's preview, then Confirm with what the card showed.
+  const confirm = async (input) => decide({ ...input, confirmed: true, _verified_customer_decision_version: (await decide(input))._version });
 
   beforeAll(async () => {
     db = knex({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [schema], pool: { min: 0, max: 8 } });
@@ -34,18 +38,21 @@ jest.setTimeout(30000);
     const owned = `${id}, customer_id uuid REFERENCES customers(id) ON DELETE CASCADE, created_at timestamptz DEFAULT now()`;
     await db.raw('CREATE SCHEMA ??', [schema]);
     for (const table of [
-      `customers (${id}, first_name text, last_name text, deleted_at timestamptz)`,
+      `customers (${id}, first_name text, last_name text, gate_code text, deleted_at timestamptz)`,
       `customer_properties (${owned}, active boolean DEFAULT true, is_primary boolean DEFAULT false, label text, address_line1 text, address_line2 text, city text)`,
-      `scheduled_services (${owned}, property_id uuid, scheduled_date date, window_start time, service_type text, status text, estimated_price numeric, notes text, internal_notes text, arrived_at timestamptz, check_in_time timestamptz, customer_confirmed boolean)`,
+      `scheduled_services (${owned}, property_id uuid, scheduled_date date, window_start time, service_type text, status text, estimated_price numeric, notes text, internal_notes text, arrived_at timestamptz, check_in_time timestamptz, customer_confirmed boolean, held_at timestamptz)`,
       `invoices (${owned}, invoice_number text, title text, total numeric, status text, service_date date, payer_id uuid)`,
       `invoice_followup_sequences (${owned}, invoice_id uuid, status text, next_touch_at timestamptz)`,
       `sms_log (${owned}, direction text, status text, message_type text, metadata jsonb, admin_user_id uuid, from_phone text)`,
       `call_log (${owned}, direction text, duration_seconds int)`,
       `home_notes (${owned}, body text)`,
+      `customer_dunning_schedules (${owned}, status text, next_touch_at timestamptz)`,
+      `property_preferences (${owned}, neighborhood_gate_code text, property_gate_code text, garage_code text, lockbox_code text)`,
     ]) await db.raw(`CREATE TABLE ${table}`);
     await migration.up(db);
   });
   beforeEach(async () => {
+    mockHoldLive = false;
     mockPromises.mockReset().mockResolvedValue({ weOwe: [], customerWaiting: [] });
     jane = await one('customers', { first_name: 'Jane', last_name: 'Doe' });
     bob = await one('customers', { first_name: 'Bob', last_name: 'Roe' });
@@ -67,10 +74,11 @@ jest.setTimeout(30000);
   test('another customer, the house note and an access code never come through; office notes do', async () => {
     await one('home_notes', { customer_id: jane, body: 'CANARY-HOME' });
     await bill({ customer_id: bob, invoice_number: 'BOB-1' });
-    await visit({ internal_notes: 'Sells the house in May. Gate code 4471.' });
+    await one('property_preferences', { customer_id: jane, garage_code: 'BLUE77' });
+    await visit({ internal_notes: 'Sells the house in May. Gate code 4471. Press #5582 to get in. The word is blue77.' });
     const told = JSON.stringify(await story());
     expect(told).toContain('Sells the house in May');
-    for (const secret of ['CANARY-HOME', 'BOB-1', '4471']) expect(told).not.toContain(secret);
+    for (const secret of ['CANARY-HOME', 'BOB-1', '4471', '5582', 'blue77']) expect(told).not.toContain(secret);
   });
 
   test('a source that cannot be read is a gap, never an empty answer', async () => {
@@ -93,10 +101,34 @@ jest.setTimeout(30000);
     expect(preview).toMatchObject({ preview: true, customer_name: 'Jane Doe' });
     expect(cardLines(preview).map((line) => line.text)).toEqual(['Remembers for Jane Doe: Do not charge. "Hold these for now"', 'About: invoice A-1; invoice A-2', 'Only saves the words. No charge, reminder, text or visit changes']);
     expect(await db('customer_decisions')).toHaveLength(0);
-    expect(await decide({ targets, confirmed: true })).toMatchObject({ success: true, replaced: 0 });
+    expect(await decide({ targets, confirmed: true })).toMatchObject({ code: 'preview_changed' }); // never without its card
+    expect(await confirm({ targets })).toMatchObject({ success: true, replaced: 0 });
     const { decisions, conflicts } = await story();
     expect(decisions).toEqual([expect.objectContaining({ words: 'Hold these for now', about: ['invoice A-1', 'invoice A-2'], decided_on: dayAt(0) })]);
-    expect(conflicts).toEqual([expect.stringMatching(/^Invoice A-1: .*"Hold these for now", and payment reminders are set to go out/)]);
+    expect(conflicts).toEqual([expect.stringMatching(/^Invoice A-1: .*"Hold these for now", and its next payment reminder is scheduled for/)]);
+    // One combined schedule, paused: nothing is about to go out.
+    await one('customer_dunning_schedules', { customer_id: jane, status: 'paused', next_touch_at: addETDays(new Date(), 3) });
+    expect((await story()).conflicts).toEqual([]);
+  });
+
+  test('a decision past its last day is no conflict, and a visit on hold is neither booked nor missed', async () => {
+    const soon = await visit({ scheduled_date: dayAt(2) });
+    const later = await visit({ scheduled_date: dayAt(9), service_type: 'Lawn' });
+    await confirm({ action: 'no_visit', words: 'Not this week', ends_on: dayAt(5), targets: [soon, later].map((id) => ({ type: 'visit', id })) });
+    expect((await story()).conflicts).toEqual([expect.stringMatching(/^Pest Control .*"Not this week", and it is still booked/)]);
+    mockHoldLive = true;
+    await db('scheduled_services').where({ id: soon }).update({ held_at: new Date(), scheduled_date: dayAt(-1) });
+    const { conflicts, homes } = await story();
+    expect(conflicts).toEqual([]);
+    expect(homes[0].visits.find((v) => v.id === soon).on_hold).toBe(true);
+  });
+
+  test('the card tells two like visits apart by home, and by id when even that is the same', async () => {
+    const [a, b, c] = [await visit({}), await visit({ property_id: oak }), await visit({})];
+    const { about } = await decide({ action: 'keep_visit', targets: [a, b, c].map((id) => ({ type: 'visit', id })) });
+    expect(new Set(about).size).toBe(3);
+    expect(about.filter((label) => label.includes('2 Oak St'))).toHaveLength(1);
+    expect(about.some((label) => label.includes(a.slice(0, 8)))).toBe(true);
   });
 
   test('only the owner login saves one, and never on a record that is not this customer\'s, or a code', async () => {
@@ -109,9 +141,13 @@ jest.setTimeout(30000);
 
   test('the same decision again replaces the first; another scope stays; taking one back ends it', async () => {
     const held = await bill({});
-    await decide({ confirmed: true });
-    await decide({ confirmed: true, targets: [{ type: 'invoice', id: held }] });
-    expect(await decide({ confirmed: true, words: 'Hold until May' })).toMatchObject({ replaced: 1 });
+    await confirm({});
+    await confirm({ targets: [{ type: 'invoice', id: held }] });
+    const card = await decide({ words: 'Hold until May' });
+    expect(cardLines(card).map((line) => line.text)).toContain('Replaces: "Hold these for now"');
+    expect(await confirm({ words: 'Hold until May' })).toMatchObject({ replaced: 1 });
+    // The first card is now stale: it named another decision.
+    expect(await decide({ words: 'Hold until May', confirmed: true, _verified_customer_decision_version: card._version })).toMatchObject({ code: 'preview_changed' });
     const now = await listDecisions(db, jane);
     expect(now.map((d) => d.words).sort()).toEqual(['Hold these for now', 'Hold until May']);
     expect(await db('customer_decisions')).toHaveLength(3);
