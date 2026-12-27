@@ -17,6 +17,7 @@ const { UPCOMING_SERVICE_STATUSES: OPEN } = require('./visit-context/statuses');
 const { listDecisions, codeMasker } = require('./customer-decisions');
 const { visitStampMatchesHome } = require('./technician-visit-scope');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
+const { invoiceWithdrawnFromCustomer } = require('./invoice-helpers');
 const { heldColumn, rowIsHeld } = require('./visit-hold');
 const { operatorReplySql, smsDeliveredSql } = require('./staff-contact');
 
@@ -58,21 +59,27 @@ async function readBills(conn, customerId, now, masker) {
   // A collections hold stops every reminder to this customer.
   const hold = await require('./collections/collection-hold').messagingHeldByCollectionHold(customerId, conn);
   if (hold.reason === 'lookup_failed') throw hold.error;
-  const { isTerminalInvoice, sequenceAnchor, liveNextTouchAt, firstEligibleFireAt, isStaleTouch } = require('./invoice-followups');
+  const { isTerminalInvoice, sequenceAnchor, liveNextTouchAt, firstEligibleFireAt, isStaleTouch, computeNextTouchAt } = require('./invoice-followups');
   const [mask, rows, combined] = await Promise.all([masker, billRows(conn, customerId), require('./customer-dunning/schedule').openScheduleFor(customerId, { database: conn })]);
   const set = combined && await require('./customer-dunning/balance-set').resolveDunnableSet(customerId, { database: conn, now });
   if (set?.reason === 'balance_incomplete') throw new Error('combined reminder set unreadable');
   // As its runner decides (customer-dunning/runner.js sendable): a set on hold, or with nothing active in it, sends nothing.
   const sends = combined?.status === 'active' && ['multi', 'single'].includes(set.kind) && set.activeCount > 0;
   const covered = new Set(sends ? set.members.map((member) => String(member.invoice_id)) : []);
-  const next = (row) => {
+  const next = async (row) => {
     if (hold.held || isTerminalInvoice(row) || row.payer_id || REMINDER_HOLD.test(row.scheduled_send_error || '')) return null;
     if (combined) return covered.has(String(row.id)) ? combined.next_touch_at : null;
     // The stored date can belong to another cadence, and a finished one can be resumed: ask for the date it will really use.
-    return ['active', 'completed'].includes(row.reminder_status) ? liveNextTouchAt(row.id, { ...row, status: row.reminder_status, anchor_at: sequenceAnchor(row), created_at: row.reminder_created_at }, now) : null;
+    return ['active', 'completed'].includes(row.reminder_status) ? notStale(row, await liveNextTouchAt(row.id, { ...row, status: row.reminder_status, anchor_at: sequenceAnchor(row), created_at: row.reminder_created_at }, now)) : null;
   };
-  // Reminders go out only on some weekdays: the day shown is the first one it can go. One too late to send is skipped.
-  const goesOut = (due) => (due && !isStaleTouch(new Date(due), now) ? firstEligibleFireAt(due) : null);
+  // Reminders go out only on some weekdays: the day shown is the first one it can go, never a day gone by.
+  const goesOut = (due) => (due ? firstEligibleFireAt(Math.max(new Date(due), now)) : null);
+  // A step too late to send is skipped for the next one, as the sender does.
+  const notStale = (row, due) => {
+    let [step, day] = [row.step_index, due];
+    while (day && isStaleTouch(new Date(day), now)) { step += 1; day = computeNextTouchAt(sequenceAnchor(row), step); }
+    return day;
+  };
   return Promise.all(rows.map(async (row) => ({ ...row, title: note(mask, row.title), next_reminder: goesOut(await next(row)) })));
 }
 // The billed visit's own home and stamp come along: that visit can be older than the visits shown.
@@ -104,7 +111,9 @@ async function readLastContact(conn, customerId) {
 /** Facts that disagree. Each says what is on record, never what to do. */
 function findConflicts({ visits, bills, decisions, today }) {
   const covers = (decision, ids) => !decision.targets.length || decision.targets.some((t) => ids.includes(t.id));
-  const said = (action, onDay, ...ids) => decisions.find((d) => d.action === action && (!d.ends_on || onDay <= d.ends_on) && covers(d, ids));
+  // Newest first, so the first match is the last word on it.
+  const latest = (actions, onDay, ...ids) => decisions.find((d) => actions.includes(d.action) && (!d.ends_on || onDay <= d.ends_on) && covers(d, ids));
+  const said = (action, ...rest) => latest([action], ...rest);
   const found = [];
   for (const bill of bills) {
     // A decision about the visit it bills, or that visit's home, is about the bill too.
@@ -118,8 +127,8 @@ function findConflicts({ visits, bills, decisions, today }) {
     const arrived = visit.date < today && visit.arrived;
     if (arrived) found.push(`${visit.service} on ${visit.date}: we arrived, and the visit was never closed.`);
     else if (visit.date < today) found.push(`${visit.service} on ${visit.date}: the day passed, nobody marked an arrival, and it is still open. The truck may have been there, so check before calling it missed.`);
-    const stopped = visit.date >= today && said('no_visit', visit.date, visit.id, visit.home);
-    if (stopped) found.push(`${visit.service} on ${visit.date}: on ${stopped.decided_on} the owner said "${stopped.words}", and it is still booked.`);
+    const stopped = visit.date >= today && latest(['no_visit', 'keep_visit'], visit.date, visit.id, visit.home);
+    if (stopped?.action === 'no_visit') found.push(`${visit.service} on ${visit.date}: on ${stopped.decided_on} the owner said "${stopped.words}", and it is still booked.`);
   }
   return found;
 }
@@ -159,7 +168,7 @@ async function loadCustomerStory(conn, customerId, { now = new Date() } = {}) {
   }));
   const bills = billsRead.slice(0, MAX_BILLS).map((row) => ({
     id: row.id, visit: row.scheduled_service_id, home: homeOf(row), number: row.invoice_number, title: row.title, total: row.total, status: row.status, service_date: row.service_date ? etCalendarDayOf(row.service_date) : null,
-    billed_to_someone_else: row.payer_id ? true : null,
+    billed_to_someone_else: row.payer_id || invoiceWithdrawnFromCustomer(row) ? true : null,
     reminders_start: row.next_reminder ? etDateString(new Date(row.next_reminder)) : null,
   }));
   const shown = ({ home: _home, ...visit }) => compact(visit);

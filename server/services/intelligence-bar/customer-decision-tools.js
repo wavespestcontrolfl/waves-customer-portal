@@ -31,13 +31,14 @@ Use for: "remember, hold these five bills", "remember to keep her Sunday visit",
 }];
 
 const CHANGED = { error: 'Something this card named has changed since it was shown. Nothing was saved. Try again.', code: 'preview_changed', failed: true, preview_changed: true };
+// Saved words are read back under `prior_words` and `replaced_words`: owner-direct.js knows such keys as text somebody typed earlier.
 const nameOf = (customer) => [customer.first_name, customer.last_name].filter(Boolean).join(' ');
 
 async function takeBack(input) {
   const customer = await db('customers').where({ id: input.customer_id }).whereNull('deleted_at').first('id', 'first_name', 'last_name');
   const decision = customer && (await Decisions.listDecisions(db, customer.id)).find((row) => row.id === input.end_decision_id);
   if (!decision) return { error: 'That decision was not found, or it has already ended.', code: 'not_found' };
-  const about = { tool: 'remember_customer_decision', customer_id: customer.id, customer_name: nameOf(customer), ends: decision.words, about: decision.about };
+  const about = { tool: 'remember_customer_decision', customer_id: customer.id, customer_name: nameOf(customer), prior_words: decision.words, means: decision.means, decided_on: decision.decided_on, ends_on: decision.ends_on, about: decision.about };
   if (input.confirmed !== true) return { preview: true, ...about, _version: { ends: decision.id }, note: 'PREVIEW ONLY: nothing was saved.' };
   const ended = await Decisions.endDecision(db, customer.id, decision.id);
   return ended ? { success: true, ...about } : { error: 'That decision has already ended.', code: 'not_found', failed: true };
@@ -50,7 +51,7 @@ async function executeCustomerDecisionTool(toolName, input = {}, actionContext =
   const plan = await Decisions.planDecision(db, input);
   if (plan.error) return plan;
   const about = { tool: toolName, customer_id: plan.customer.id, customer_name: nameOf(plan.customer), means: ACTIONS[plan.action], words: plan.words,
-    about: plan.targets.length ? plan.targets.map((t) => t.label) : ['the whole customer'], ends_on: plan.endsOn, replaces: plan.replaces.map((old) => old.words) };
+    about: plan.targets.length ? plan.targets.map((t) => t.label) : ['the whole customer'], ends_on: plan.endsOn, replaced_words: plan.replaces.map((old) => old.words) };
   // What the card showed: Confirm saves only while it still names the same records, in the same words, and ends the same decisions.
   const version = { replaces: plan.replaces.map((old) => old.id), about: plan.targets.map((t) => `${t.type}:${t.id}:${t.label}`) };
   const pin = (value) => JSON.stringify([value?.replaces, value?.about]);
@@ -65,11 +66,11 @@ async function executeCustomerDecisionTool(toolName, input = {}, actionContext =
 function cardLines(preview) {
   if (preview?.tool !== 'remember_customer_decision') return [];
   const about = preview.about.join('; ');
-  const said = preview.ends ? `Forgets the decision for ${preview.customer_name}: "${preview.ends}"` : `Remembers for ${preview.customer_name}: ${preview.means}. "${preview.words}"`;
+  const said = preview.prior_words ? `Forgets for ${preview.customer_name}: ${preview.means}. "${preview.prior_words}", said ${preview.decided_on}` : `Remembers for ${preview.customer_name}: ${preview.means}. "${preview.words}"`;
   return [
     { kind: 'customer', text: said },
     { kind: 'operational', text: `About: ${about}` },
-    ...(preview.replaces || []).map((words) => ({ kind: 'operational', text: `Replaces: "${words}"` })),
+    ...(preview.replaced_words || []).map((words) => ({ kind: 'operational', text: `Replaces: "${words}"` })),
     ...(preview.ends_on ? [{ kind: 'operational', text: `Holds through ${preview.ends_on}` }] : []),
     { kind: 'operational', text: 'Only saves the words. No charge, reminder, text or visit changes' },
   ];
