@@ -265,6 +265,10 @@ describeDb('technician alerts off', () => {
     const notice = { technicianId: admin, visitId, stage: 1, promisedWindow: {}, cardId, pushTitle: 'Leave now', pushBody: 'Fixture Pest', customer: 'Fixture Alpha', url: '/admin/dispatch?tab=schedule' };
     await visits.pushTrackingNotice(notice);
     save.mockRestore();
+    expect(await cards(admin).where({ id: cardId })).toEqual([]);
+    // A stop that could not be rechecked is not told either: he may have arrived.
+    await db('tech_notifications').insert({ id: cardId, technician_id: admin, type: 'follow_through_tracking', message: 'Leave now', dedupe_key: `qa:${cardId}` });
+    await visits.pushTrackingNotice(notice, { checkCurrent: async () => { throw new Error('synthetic'); } });
     access.mockRestore();
     expect(await cards(admin).where({ id: cardId })).toEqual([]);
     expect(await told(admin)).toEqual([]);

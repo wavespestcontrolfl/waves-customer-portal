@@ -205,6 +205,13 @@ postgres('automatic truck GPS clock-out on PostgreSQL (GATE_TRUCK_CLOCK_OUT)', (
     const told = await db('notifications').whereRaw("metadata->>'technicianId' = ?", [techId]);
     expect(told.map((row) => row.title)).toEqual([expect.stringMatching(/^Schedule — the truck clocked \S+ out$/)]);
     expect(told[0].body).toBe('Clocked out at 5:09 PM, after the last stop');
+    // One that could not be saved with the clock-out is written by the next tick, once.
+    await db('notifications').where({ id: told[0].id }).del();
+    for (const [at, rung] of [['17:32', 1], ['17:34', 0]]) {
+      expect((await apply.applyTruckClockOuts({ now: et(at), technicianIds: [techId], raise })).bells).toBe(rung);
+    }
+    const again = await db('notifications').whereRaw("metadata->>'technicianId' = ?", [techId]);
+    expect(again.map((row) => [row.title, row.body])).toEqual([[told[0].title, told[0].body]]);
   });
 
   test('live Case C trims to departure, sets payroll review hold, and retries failed review bell on next tick', async () => {

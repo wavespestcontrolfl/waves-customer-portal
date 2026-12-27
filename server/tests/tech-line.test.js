@@ -223,8 +223,8 @@ describe('notifyTechLineText', () => {
     tell.mockRestore();
     expect(PushService.sendToAdminUser).not.toHaveBeenCalled();
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ technicianId: 'tech-1', key: 'tech-line-text:SM1', customer: '(941) 555-0188', detail: 'Is anyone coming today?', link: '/admin/communications?message=SM1' });
-    expect(calls[0].say('(941) 555-0188', 'Tech')).toBe("text from (941) 555-0188 on Tech's number");
+    expect(calls[0]).toMatchObject({ technicianId: 'tech-1', key: 'tech-line-text:SM1', customer: '***0188', detail: 'Is anyone coming today?', link: '/admin/communications?message=SM1' });
+    expect(calls[0].say(calls[0].customer, 'Tech')).toBe("text from ***0188 on Tech's number");
   });
 
   test('two texts from one sender are two banners', async () => {

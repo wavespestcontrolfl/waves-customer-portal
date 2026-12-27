@@ -588,6 +588,12 @@ async function applyShiftTransaction({ candidate, mode, workDate, clock }) {
   return committed;
 }
 
+// Technician alerts are off (tech-alerts.js): the office hears of an ordinary automatic clock-out.
+const tellOfficeOfClockOut = (technicianId, key, clockOutLabel) => require('./tech-alerts').tellOffice({
+  technicianId, key, link: ALERT_LINK,
+  say: (_who, tech) => `the truck clocked ${tech} out`, why: () => `Clocked out at ${clockOutLabel}, after the last stop`,
+});
+
 async function evaluateAndApplyShift(candidate, { mode, workDate, clock, raise, notifyTech }) {
   const preState = await loadDayVisitState(db, candidate.technician_id, workDate);
   if (preState.hasOpen || !preState.completedVisits.length) return { outcome: 'waiting' };
@@ -613,10 +619,7 @@ async function evaluateAndApplyShift(candidate, { mode, workDate, clock, raise, 
   if (committed.cardInserted && !require('./tech-alerts').techAlertsOn()) {
     // A clock-out to review rings the office below.
     if (committed.decision.action !== 'clocked_out_review') {
-      await require('./tech-alerts').tellOffice({
-        technicianId: candidate.technician_id, key: committed.dedupeKey, link: ALERT_LINK,
-        say: (_who, tech) => `the truck clocked ${tech} out`, why: () => `Clocked out at ${committed.clockOutLabel}, after the last stop`,
-      });
+      await tellOfficeOfClockOut(candidate.technician_id, committed.dedupeKey, committed.clockOutLabel);
     }
   } else if (committed.cardInserted) {
     if (notifyTech) await notifyTech(candidate.technician_id, { dedupeKey: committed.dedupeKey, headline: committed.headline });
@@ -638,9 +641,11 @@ async function evaluateAndApplyShift(candidate, { mode, workDate, clock, raise, 
   return committed;
 }
 
+// The office's notice of a clock-out that could not be saved with it.
 async function retryReviewBellIfMissing({ techId, shiftId, workDate, meta, raise }) {
-  if (meta?.mark_review !== true) return 0;
-  const dedupeKey = `truck-end-review:${shiftId}`;
+  const review = meta?.mark_review === true;
+  if (!review && require('./tech-alerts').techAlertsOn()) return 0;
+  const dedupeKey = review ? `truck-end-review:${shiftId}` : `${AUTO_CLOSE_CARD_TYPE}:${shiftId}`;
   const existing = await db('notifications')
     .where({ recipient_type: 'admin' })
     .whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey])
@@ -649,6 +654,7 @@ async function retryReviewBellIfMissing({ techId, shiftId, workDate, meta, raise
   const tech = await db('technicians').where({ id: techId }).first('id', 'name');
   if (!tech) return 0;
   const clockOutLabel = meta.clock_out ? formatETTime(new Date(meta.clock_out)) : 'truck departure';
+  if (!review) return (await tellOfficeOfClockOut(techId, dedupeKey, clockOutLabel)) ? 1 : 0;
   const mins = meta.minutes_after_departure ?? '?';
   const sent = await raiseClockOutBell({
     technicianId: techId,
