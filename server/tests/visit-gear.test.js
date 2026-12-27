@@ -41,7 +41,7 @@ describe('visit gear', () => {
 
   test('a roach treatment brings the B&G and its own tools, not the rest of the pest checklist', () => {
     expect(keys('Cockroach Control', { required: [tool('bg_sprayer'), tool('backpack_sprayer'), tool('cobweb_duster')], products: [use({ name: 'Sample' }, { sprayers: ['bg_1_gal', 'flowzone_4_gal'] })] }))
-      .toEqual(['bg_sprayer', 'vacuum', 'glue_boards', 'flashlight']);
+      .toEqual(['bg_sprayer', 'vacuum', 'glue_boards', 'flashlight', 'antapex_cup', 'respirator', 'chemical_gloves', 'safety_glasses']);
   });
 
   test('a sprayer the mix names is added only when none brought fits it', () => {
@@ -113,7 +113,7 @@ describe('visit gear', () => {
     const conn = () => { const q = { where: () => q, whereIn: () => q, whereNull: () => q, andWhere: () => q, orderBy: () => q, select: async () => [], first: async () => null, then: (ok) => Promise.resolve([]).then(ok) }; return q; };
     const facts = { serviceId: 'v', serviceType: 'Cockroach Treatment Service' };
     const gear = await gearForCard({ facts, procedure: { programKey: 'cockroach', visitNumber: 1 }, products: [], conn });
-    expect(gear.map(({ name }) => name)).toEqual(['B&G sprayer', 'Hoover vacuum', 'Glue boards (optional)', 'Flashlight']);
+    expect(gear.map(({ name }) => name)).toEqual(['B&G sprayer', 'Hoover vacuum', 'Glue boards (optional)', 'Flashlight', 'Antapex cup (10, 20, 30 g)', 'P100 respirator', 'Chemical gloves', 'Safety glasses']);
     expect(gear.every(({ photo }) => /^data:image\/webp/.test(photo))).toBe(true);
     const unread = () => { throw new Error('read'); };
     expect(await gearForCard({ facts, procedure: { programKey: 'pest', visitNumber: 1 }, products: [], conn: unread })).toBeNull();

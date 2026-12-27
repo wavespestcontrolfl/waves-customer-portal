@@ -55,6 +55,10 @@ const GEAR = {
   safety_glasses: { name: 'Safety glasses', machine: 'safety-goggles' },
   bleach: { name: 'Bleach spray and contractor bags', machine: 'trigger-spray-bottle' },
   respirator: { name: 'P100 respirator', machine: '3M half-face respirator with pink/yellow cartridges' },
+  // The mixing label (Gentrol) wants nitrile of 14 mils or more, so these are the heavy pair and not the thin blue ones.
+  chemical_gloves: { name: 'Chemical gloves', machine: 'flocked-nitrile-gloves' },
+  // The cup the Antapex jar comes with, marked at 10, 20 and 30 g. No shop shows it, so the picture is the owner's own (2026-12-27).
+  antapex_cup: { name: 'Antapex cup (10, 20, 30 g)', machine: 'antapex-measuring-cup' },
   station_key: { name: 'EVO station key and stakes', machine: 'evo-bait-station-key' },
   ladder: { name: 'Ladder', machine: 'Little Giant Multi ladder 14 ft reach' },
   scraper: { name: 'Pole scraper', machine: 'pole-scraper' },
@@ -71,13 +75,16 @@ const LIGHT_AND_GLOVES = ['headlamp', 'gloves'];
 const TRAPS = ['rat_traps', 'peanut_butter', ...LIGHT_AND_GLOVES];
 const EXCLUDE = ['exclusion', 'driver', 'marker', 'safety_glasses', ...LIGHT_AND_GLOVES];
 const CLEAN = ['bleach', 'respirator', 'safety_glasses', ...LIGHT_AND_GLOVES];
-const INDOOR_ROACH = ['bg_sprayer', 'vacuum', 'glue_boards', 'flashlight'];
+// Every roach visit mixes Antapex or may (owner 2026-12-27: the cup, the gloves and the respirator). The labels ask for the gloves and
+// the eye protection; the respirator inside is our own rule.
+const ROACH_MIXING = ['antapex_cup', 'respirator', 'chemical_gloves', 'safety_glasses'];
+const INDOOR_ROACH = ['bg_sprayer', 'vacuum', 'glue_boards', 'flashlight', ...ROACH_MIXING];
 
 // Program and protocol visit number -> gear. `only`: the job is all indoors with the B&G, so the rest of the pest checklist (the
 // backpack, the web duster) stays on the shelf.
 const only = (keys) => ({ keys, only: true });
 const VISIT_GEAR = {
-  'cockroach/1': only(INDOOR_ROACH), 'cockroach/3': only(INDOOR_ROACH), 'cockroach/4': only(INDOOR_ROACH), 'cockroach/5': only(INDOOR_ROACH),
+  'cockroach/1': only(INDOOR_ROACH), 'cockroach/2': { keys: ROACH_MIXING }, 'cockroach/3': only(INDOOR_ROACH), 'cockroach/4': only(INDOOR_ROACH), 'cockroach/5': only(INDOOR_ROACH),
   'bed_bug/1': { keys: ['flashlight'] }, 'bed_bug/2': { keys: ['vacuum', 'flashlight'] }, 'bed_bug/3': { keys: ['flashlight'] },
   'bee_wasp/1': { keys: ['scraper', 'bags', 'ladder'] }, 'bee_wasp/2': { keys: ['scraper', 'bags', 'ladder'] },
   'mosquito/1': { keys: ['eye_ear_protection'] }, 'mosquito/3': { keys: ['eye_ear_protection'] },
