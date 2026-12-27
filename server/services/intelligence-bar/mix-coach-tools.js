@@ -159,12 +159,13 @@ function runTopOff(input) {
   };
   const out = mixPlan.calculatePartialTopOff(params);
   if (out.error) return { calc: 'top_off', error: out.error, speak: out.error };
-  // The FlowZone's own figure is the pest one; a shrub mix worked out at it would be four times too strong.
-  if (rig?.role === 'pest_exterior' && input.carrier_gal_per_1000 == null) out.warnings.push('This is the pest mix, 1 gallon per 1,000 sq ft. For tree and shrub, ask again at 4 gallons per 1,000 sq ft.');
+  // A small sprayer's own figure is the pest one; a shrub mix worked out at it would be four times too strong. Said before the amount.
+  const pestOnly = /^pest_/.test(rig?.role) && input.carrier_gal_per_1000 == null
+    ? 'Pest mix only, 1 gallon per 1,000 sq ft. For tree and shrub, ask again at 4 gallons per 1,000 sq ft. ' : '';
   const warnText = out.warnings.length ? ` Warning: ${out.warnings.join(' ')}` : '';
   const speak = out.targetUnreachable
     ? `Stop. Target dilution is unreachable at ${out.targetGal} gallons because the existing mix is hotter than target.${warnText}`
-    : `Top off from ${out.currentGal} to ${out.targetGal} gallons: add ${out.waterToAddGal} gallons of clean water and ${out.productToAdd} ${out.rateUnit} of product. Covers ${out.coverageSqft} sq ft.${warnText}`;
+    : `${pestOnly}Top off from ${out.currentGal} to ${out.targetGal} gallons: add ${out.waterToAddGal} gallons of clean water and ${out.productToAdd} ${out.rateUnit} of product. Covers ${out.coverageSqft} sq ft.${warnText}`;
   return { calc: 'top_off', inputs: { rig_id: rig ? rig.id : null, ...params }, speak, result: out };
 }
 

@@ -20,20 +20,24 @@ import { productSearch } from "./fieldProductSearch";
 import useProducts from "./useProducts";
 
 const SPRAYERS = [["1", "1 gallon B&G"], ["3.7", "3.7 gallon mist blower"], ["4", "4 gallon backpack"], ["100", "100 gallon rig"], ["110", "110 gallon rig"], ["other", "Other amount"]];
+// Shrubs are never sprayed from a truck tank (owner 2026-12-26), and a leaf spray goes on at 4 gallons per 1,000 sq ft.
+const onShrubs = (lines) => lines[0] === "tree_shrub";
+const sprayersFor = (lines) => (onShrubs(lines) ? SPRAYERS.filter(([gallons]) => !["100", "110"].includes(gallons)) : SPRAYERS);
 const SIZE_NAMES = { sqft: "Lawn (sq ft)", bedSqft: "Beds (sq ft)", dbhIn: "Trunk (inches)", shrubHeightFt: "Height (ft)" };
 const PER = { per_1000: "per 1,000 sq ft", per_100_bed: "per 100 sq ft", per_gallon: "per gallon", per_dbh_in: "per inch", per_shrub_ft: "per foot" };
 
 const cautions = ({ burnOrSiteWarning, compatibilityNotes }) => [burnOrSiteWarning, compatibilityNotes];
 
-function Size({ size, sizes, onSizes }) {
+function Size({ size, sizes, lines, onSizes }) {
   const field = (label, name, help) => <NumberField label={label} help={help} value={sizes[name]} onChange={(value) => onSizes({ [name]: value })} />;
   if (size !== "gallons") return size && field(SIZE_NAMES[size], size);
   const pick = ({ target: { value } }) => onSizes(value === "other" ? { sprayer: value } : { sprayer: value, gallons: value });
   // A size kept from before that is no longer a sprayer's own shows as another amount.
-  const sprayer = SPRAYERS.some(([gallons]) => gallons === String(sizes.sprayer)) ? String(sizes.sprayer) : "other";
+  const offered = sprayersFor(lines);
+  const sprayer = offered.some(([gallons]) => gallons === String(sizes.sprayer)) ? String(sizes.sprayer) : "other";
   return <>
     <Select aria-label="Sprayer" value={sprayer} onChange={pick}>
-      {SPRAYERS.map(([gallons, name]) => <option key={gallons} value={gallons}>{name}</option>)}
+      {offered.map(([gallons, name]) => <option key={gallons} value={gallons}>{name}</option>)}
     </Select>
     {sprayer === "other" && field("Gallons", "gallons", "To top off a tank, only the water you add")}
   </>;
@@ -99,24 +103,24 @@ function YearCheck({ visitId, productId, rate, unit }) {
 const byArea = (use) => use.basis === "per_1000" && !use.perAcre;
 const recorded = (use) => PER_MIX[use.basis] && !use.perAcre;
 // Where it goes and in how much water. From a backpack some labels take more water than from the rig.
-function waterOf({ use, sizes, typedWater }) {
+function waterOf({ use, sizes, typedWater, lines }) {
   const either = byWater(use) && use.serviceLines?.includes("lawn");
   const way = sizes.way || use.way || "spots";
   const whole = either && way === "lawn";
-  const labelWater = (!whole && use.spotGalPer1000) || use.carrierGalPer1000 || 2;
+  const labelWater = (!whole && use.spotGalPer1000) || use.carrierGalPer1000 || (onShrubs(lines) ? 4 : 2);
   const carrier = typedWater ?? String(labelWater);
   return { either, way, whole, labelWater, carrier, water: whole ? lawnWater(sizes.sqft, carrier) : null };
 }
 
 // The rate and its water start at the catalog's, and start again when the catalog's own numbers have changed. On a visit, the ones set
 // here are the ones its finish screen records.
-function useMixRate({ product, use, chosen, sizes }) {
+function useMixRate({ product, use, chosen, sizes, lines }) {
   const visitId = useContext(VisitRatesContext);
   const found = visitRate(visitId, product.id);
   const kept = found?.site === use.site ? found : null;
   const [rate, setRate] = useState(String(kept?.amount || use.defaultRate || ""));
-  const [typedWater, setCarrier] = useState(kept?.carrier > 0 && kept.carrier !== waterOf({ use, sizes }).labelWater ? String(kept.carrier) : null);
-  const place = waterOf({ use, sizes, typedWater });
+  const [typedWater, setCarrier] = useState(kept?.carrier > 0 && kept.carrier !== waterOf({ use, sizes, lines }).labelWater ? String(kept.carrier) : null);
+  const place = waterOf({ use, sizes, typedWater, lines });
   const carrier = use.carrierGalPer1000 && Number(place.carrier);
   const opened = useRef({ rate, carrier, moved: chosen });
   useEffect(() => {
@@ -160,7 +164,7 @@ function StepSlider({ use, rate, name, onPick }) {
 function UseMix({ product, use, chosen, lines, forVisit, sizes: picked, onSizes }) {
   // Some go in one sprayer only: nothing to pick.
   const sizes = use.sprayer ? { ...picked, gallons: use.sprayer } : picked;
-  const { rate, place, setRate, setCarrier } = useMixRate({ product, use, chosen, sizes });
+  const { rate, place, setRate, setCarrier } = useMixRate({ product, use, chosen, sizes, lines });
   const size = sizeOf(use);
   const covers = sizes.covers ?? String(Number(sizes.gallons) * use.coversPerGallon || "");
   const mixSizes = place.whole ? { ...sizes, gallons: place.water?.gallons } : sizes;
@@ -168,7 +172,7 @@ function UseMix({ product, use, chosen, lines, forVisit, sizes: picked, onSizes 
   const slide = (to) => { setRate(to.rate); if (to.gal) setCarrier(String(to.gal)); };
   return <>
     {place.either && <WayPicker way={place.way} onPick={(way) => onSizes({ way })} />}
-    {!use.sprayer && <Size size={place.whole ? "sqft" : size} sizes={sizes} onSizes={onSizes} />}
+    {!use.sprayer && <Size size={place.whole ? "sqft" : size} sizes={sizes} lines={lines} onSizes={onSizes} />}
     {use.perAcre && <NumberField label="Area covered (sq ft)" value={covers} onChange={(typed) => onSizes({ covers: typed })} />}
     {use.steps && <StepSlider use={use} rate={rate} name={product.name} onPick={slide} />}
     <YearCheck visitId={forVisit} productId={product.id} {...(byArea(use) && { rate, unit: use.unit })} />

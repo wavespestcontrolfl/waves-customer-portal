@@ -1046,6 +1046,10 @@
       "model": "Typhoon",
       "detail": "4-gal backpack sprayer · use #2 or #3, never #1 (weed killer)"
     },
+    "rig": {
+      "name": "Rig · 110 gal (not on shrubs)",
+      "detail": "Kept only so a screen left open from before still loads"
+    },
     "soil": {
       "name": "FlowZone soil injector kit",
       "detail": "Attachment for the FlowZone 4-gal backpack · measure delivery in qt or gal"
