@@ -290,7 +290,7 @@ async function failureWorkflows(page,server,state,report,name) {
   await dialog.getByLabel('Start date',{exact:true}).fill('2099-01-01');
   await dialog.getByLabel('Next payment',{exact:true}).fill('2099-02-01');
   await dialog.getByLabel('Note (optional)').fill('Three synthetic payments.');
-  submit=dialog.getByRole('button',{name:'Create plan',exact:true});key=`POST /api/admin/invoices/${invoice.id}/payment-plan`;
+  submit=dialog.getByRole('button',{name:'Create & email plan',exact:true});key=`POST /api/admin/invoices/${invoice.id}/payment-plan`;
   await pendingFailure(page,state,submit,key);assert.equal(await dialog.getByLabel('Next payment').inputValue(),'2099-02-01');
   await submit.click();await dialog.waitFor({state:'hidden'});
   writes=state.requests.filter(request=>`${request.method} ${request.path}`===key);assert.deepEqual(writes[0].body,writes[1].body);
@@ -360,7 +360,7 @@ async function initialWorkflow(page, server, state, report, name) {
   await page.getByRole('button', { name: /Avery Example.*WPC-QA-001/ }).click();
   await page.getByRole('button', { name: 'Payment', exact: true }).waitFor();
   await page.getByText(attachment.file_name, { exact: true }).waitFor();
-  await page.getByText('Automated follow-ups', { exact: true }).waitFor();
+  await page.getByText('Reminders', { exact: true }).waitFor();
   await screenshot(page, report, `${name}-expanded`);
   await geometry(page, state, 'Expanded invoice');
   await widths(page,state,'Expanded invoice');
@@ -399,7 +399,7 @@ async function initialWorkflow(page, server, state, report, name) {
   await screenshot(page, report, `${name}-receipt`); await geometry(page, state, 'Send receipt');
   await widths(page,state,'Send receipt');
   await page.keyboard.press('Escape');
-  await page.getByRole('button', { name: 'Create invoice', exact: true }).click();
+  await page.getByRole('button', { name: 'Invoice', exact: true }).click();
   await page.getByLabel('Find customer').fill('Avery');
   await page.getByRole('button', { name: /Avery Example/ }).click();
   await page.getByLabel('Service', { exact: true }).fill('Quarterly pest control');

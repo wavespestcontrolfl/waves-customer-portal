@@ -19,7 +19,7 @@ const addDays = (ymd, days) => {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 };
-const createButton = () => screen.getByRole('button', { name: 'Create plan', exact: true });
+const createButton = () => screen.getByRole('button', { name: 'Create & email plan', exact: true });
 
 beforeEach(async () => {
   localStorage.setItem('waves_admin_token', 'synthetic-token');

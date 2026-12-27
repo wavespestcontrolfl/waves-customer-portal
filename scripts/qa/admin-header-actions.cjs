@@ -22,7 +22,7 @@ const rows=[
  ['Contracts','New template','comfortable','workspace'],
  ['Inventory','Add Product','comfortable','workspace'],
  ['Equipment','Add Equipment','comfortable','workspace'],
- ['Invoices','Create invoice','comfortable','workspace'],
+ ['Invoices','Invoice','comfortable','workspace'],
  ['Newsletter','New Campaign','comfortable','workspace'],
  ['Payers','New payer','comfortable','workspace','AR aging'],
  ['Services','Add Service','comfortable','workspace'],

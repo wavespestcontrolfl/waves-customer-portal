@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { useState, useEffect, useCallback, useRef } from "react";
-import { ChevronDown, ChevronUp, Image as ImageIcon } from "lucide-react";
+import { Image as ImageIcon } from "lucide-react";
 import { ActionFeedback, Badge, Button, DialogHeader, Card, Dialog, DialogBody, DialogTitle, Select, useConfirmDialog } from "../ui";
 import { getAdminUser } from "../../lib/adminAuth";
 import { fmtMoney } from "../../lib/money";
@@ -67,39 +67,40 @@ function OrphanCheckDepositsCard({ orphans, busyId, choice, setChoice, onStartRe
     </Card>
   );
 }
-function RecentCheckDepositsCard({ checks, expanded, onToggle, onViewPhoto, isMobile }) {
+// The newest few, and every check the bank has not reported yet.
+const CHECKS_SHOWN = 3;
+function RecentCheckDepositsCard({ checks, onViewPhoto, isMobile }) {
+  const [showAll, setShowAll] = useState(false);
   if (!checks.length) return null;
-  const awaiting = checks.filter((c) => c.status === "received").length; const Chevron = expanded ? ChevronUp : ChevronDown;
+  const shown = checks.filter((c, i) => showAll || i < CHECKS_SHOWN || c.status === "received");
+  const awaiting = checks.filter((c) => c.status === "received").length;
   return (
     <Card data-testid="recent-check-deposits-card" className="px-4 py-1 mb-5">
-      <button type="button" aria-expanded={expanded} onClick={onToggle} className="flex min-h-11 w-full items-center justify-between gap-2 text-left u-focus-ring">
-        <span className="flex flex-wrap items-center gap-2 min-w-0"><span className="text-ui-field font-medium text-zinc-900">Paper checks ({checks.length})</span>{awaiting > 0 && <Badge tone="warn">{awaiting} awaiting deposit</Badge>}</span>
-        <Chevron size={18} strokeWidth={1.8} className="shrink-0 text-ink-secondary" aria-hidden />
-      </button>
-      {expanded && (
-        <div className="divide-y divide-zinc-200 border-t border-zinc-200">
-          {checks.map((c) => {
-            const invNums = (c.invoices || []).map((i) => i.invoice_number).filter(Boolean).join(", "); const badge = checkStatusBadge(c.status);
-            return (
-              <div key={c.id} className={`grid gap-2.5 items-center py-3 ${isMobile ? "grid-cols-1" : "grid-cols-[minmax(0,1.5fr)_minmax(0,1.2fr)_auto]"}`}>
-                <div className="min-w-0"><div className="font-medium text-zinc-900 break-words">{c.customer_name || "Paper check"}{c.check_number ? ` · #${c.check_number}` : ""} · <span className="u-nums">{fmtCents(c.amount_cents)}</span></div><div className="text-ui-meta text-ink-secondary break-words">{invNums || "Linked invoice"} · Received {shortDate(c.received_date)}{c.status === "deposited" && c.deposit_txn_date ? ` · Deposited ${shortDate(c.deposit_txn_date)}` : ""}</div></div>
-                <div className="flex flex-wrap items-center gap-2"><Badge tone={badge.tone}>{badge.label}</Badge>{c.notes && <span className="text-ui-meta text-ink-secondary break-words">{c.notes}</span>}</div>
-                {c.has_photo && <Button className="w-full gap-2 md:w-auto" onClick={() => onViewPhoto(c)}><ImageIcon size={18} strokeWidth={1.8} aria-hidden />View photo</Button>}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      <div className="flex min-h-11 flex-wrap items-center gap-2"><span className="text-ui-field font-medium text-zinc-900">Paper checks ({checks.length})</span>{awaiting > 0 && <Badge tone="warn">{awaiting} awaiting deposit</Badge>}</div>
+      <div className="divide-y divide-zinc-200 border-t border-zinc-200">
+        {shown.map((c) => {
+          const invNums = (c.invoices || []).map((i) => i.invoice_number).filter(Boolean).join(", "); const badge = checkStatusBadge(c.status);
+          return (
+            <div key={c.id} className={`grid gap-2.5 items-center py-3 ${isMobile ? "grid-cols-1" : "grid-cols-[minmax(0,1.5fr)_minmax(0,1.2fr)_auto]"}`}>
+              <div className="min-w-0"><div className="font-medium text-zinc-900 break-words">{c.customer_name || "Paper check"}{c.check_number ? ` · #${c.check_number}` : ""} · <span className="u-nums">{fmtCents(c.amount_cents)}</span></div><div className="text-ui-meta text-ink-secondary break-words">{invNums || "Linked invoice"} · Received {shortDate(c.received_date)}{c.status === "deposited" && c.deposit_txn_date ? ` · Deposited ${shortDate(c.deposit_txn_date)}` : ""}</div></div>
+              <div className="flex flex-wrap items-center gap-2"><Badge tone={badge.tone}>{badge.label}</Badge>{c.notes && <span className="text-ui-meta text-ink-secondary break-words">{c.notes}</span>}</div>
+              {c.has_photo && <Button className="w-full gap-2 md:w-auto" onClick={() => onViewPhoto(c)}><ImageIcon size={18} strokeWidth={1.8} aria-hidden />View photo</Button>}
+            </div>
+          );
+        })}
+      </div>
+      {shown.length < checks.length && <div className="py-2 text-center"><Button variant="ghost" onClick={() => setShowAll(true)}>Load</Button></div>}
     </Card>
   );
 }
-export default function CheckDepositsSection({ adminFetch, adminUpload, showToast, onRefresh, modalOpen = false, onCloseModal, refreshKey = 0, isMobile }) {
+// Deposits waiting for a person show on All, recorded checks on Paid. It stays mounted on every section, because it holds the Record check window.
+export default function CheckDepositsSection({ section, adminFetch, adminUpload, showToast, onRefresh, modalOpen = false, onCloseModal, refreshKey = 0, isMobile }) {
   const isAdmin = getAdminUser()?.role === "admin";
   const [confirm, confirmDialog] = useConfirmDialog();
   const busyRef = useRef(false);
   const [checks, setChecks] = useState([]); const [orphans, setOrphans] = useState([]);
   const [error, setError] = useState(""); const [choice, setChoice] = useState({});
-  const [busyId, setBusyId] = useState(null); const [expanded, setExpanded] = useState(false);
+  const [busyId, setBusyId] = useState(null);
   const [photoCheck, setPhotoCheck] = useState(null); const [orphanPrefill, setOrphanPrefill] = useState(null);
   const load = useCallback(async () => {
     if (!isAdmin) return;
@@ -139,9 +140,9 @@ export default function CheckDepositsSection({ adminFetch, adminUpload, showToas
   return (
     <>
       {confirmDialog}
-      {error && <ActionFeedback error onRetry={load} className="mb-5">{error}</ActionFeedback>}
-      <OrphanCheckDepositsCard orphans={orphans} busyId={busyId} choice={choice} setChoice={setChoice} onStartRecord={setOrphanPrefill} onMatch={matchOrphan} onDismiss={dismissOrphan} isMobile={isMobile} />
-      <RecentCheckDepositsCard checks={checks} expanded={expanded} onToggle={() => setExpanded((e) => !e)} onViewPhoto={setPhotoCheck} isMobile={isMobile} />
+      {error && (section === "all" || section === "paid") && <ActionFeedback error onRetry={load} className="mb-5">{error}</ActionFeedback>}
+      {section === "all" && <OrphanCheckDepositsCard orphans={orphans} busyId={busyId} choice={choice} setChoice={setChoice} onStartRecord={setOrphanPrefill} onMatch={matchOrphan} onDismiss={dismissOrphan} isMobile={isMobile} />}
+      {section === "paid" && <RecentCheckDepositsCard checks={checks} onViewPhoto={setPhotoCheck} isMobile={isMobile} />}
       <CheckPhotoDialog check={photoCheck} adminFetch={adminFetch} onClose={() => setPhotoCheck(null)} />
       <RecordCheckDepositModal open={Boolean(modalOpen || orphanPrefill)} initialPrefill={orphanPrefill} adminFetch={adminFetch} adminUpload={adminUpload} onClose={closeDialog} onRecorded={(check) => { const count = check?.invoices?.length || 1; showToast?.(`Paper check recorded (${count} invoice${count === 1 ? "" : "s"} marked paid; no customer message sent).`); load(); onRefresh?.(); }} />
     </>
