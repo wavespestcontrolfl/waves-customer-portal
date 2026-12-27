@@ -30,6 +30,6 @@
 @media (min-width: 1024px) {
   .slide-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); overflow: visible; }
   .slide-picture { flex-basis: 72px; height: 72px; }
-  .slide-picture > * { max-width: 60px; max-height: 60px; }
+  .slide-picture > *, .slide-picture > button > img { max-width: 60px; max-height: 60px; }
   .slide-count { display: none; }
 }
