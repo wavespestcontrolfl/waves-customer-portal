@@ -46,6 +46,12 @@ const SKIP = !process.env.DATABASE_URL;
     expect(rows.map((row) => [Number(row.inventory_on_hand), row.inventory_unit])).toEqual([expected]);
   });
 
+  test('sets the level on a can listed as "Tru-Fuel"', async () => {
+    await trx('products_catalog').insert({ name: 'Tru-Fuel 50:1', active: true, inventory_unit: 'each', inventory_on_hand: 1 });
+    for (const step of [migration, level]) await step.up(trx);
+    expect((await cans()).map((row) => [row.name, Number(row.inventory_on_hand)])).toEqual([['Tru-Fuel 50:1', 0.5]]);
+  });
+
   test('keeps a count made after the owner spoke', async () => {
     const [{ id }] = await trx('products_catalog').insert({ name: 'TruFuel 50:1', active: true, inventory_unit: 'fl_oz', inventory_on_hand: 10 }).returning('id');
     await trx('product_inventory_movements').insert({ product_id: id, movement_type: 'usage', quantity: -6, unit: 'fl_oz', stock_before: 16, stock_after: 10, created_at: '2026-12-28T12:00:00Z' });

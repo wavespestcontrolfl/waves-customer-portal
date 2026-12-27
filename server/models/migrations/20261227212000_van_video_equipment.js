@@ -11,11 +11,11 @@ const MIGRATION = '20261227212000_van_video_equipment';
 // The wording the yellow tip's row already uses (owner 2026-12-27: the tips "come with the gun itself").
 const GUN_TIP = 'Screw-on tip for the LESCO Lawn Spray Gun (007433). Came with the gun.';
 
-// `like`: every pattern must match a name for that row to count as the same item.
+// `like`: every pattern must match a name for that row to count as the same item. `unless`: a name matching this is another item.
 const ITEMS = [
   { name: 'NOCO battery box (truck)', make: 'NOCO', like: ['%battery%box%'] },
   { name: 'Battery disconnect switch, red (truck)', like: ['%battery%', '%switch%'] },
-  { name: 'Wireless UP/DOWN remotes, blue (set of 2)', like: ['%remote%'] },
+  { name: 'Wireless UP/DOWN remotes, blue (set of 2)', like: ['%remote%'], unless: '%(hold|mount)%' },
   { name: 'TotalMount remote holders, white (set of 2)', make: 'TotalMount', like: ['%total%mount%'] },
   { name: 'LESCO green 3 gpm lawn gun tip', make: 'LESCO', model: '007668', category: 'tool', notes: GUN_TIP, like: ['%green%', '%tip%'] },
   { name: 'LESCO gray lawn gun tip', make: 'LESCO', category: 'tool', notes: GUN_TIP, like: ['%gray%', '%tip%'] },
@@ -27,10 +27,11 @@ exports.up = async function up(knex) {
   }
   // Read once, before any insert, so one new row never hides the next (the holders' name says "remote").
   const listed = [];
-  for (const { like } of ITEMS) {
-    listed.push(await like.reduce((query, pattern) => query.whereILike('name', pattern), knex('equipment')).first('name'));
+  for (const { like, unless = '' } of ITEMS) {
+    const others = knex('equipment').whereRaw('lower(name) NOT SIMILAR TO ?', [unless]);
+    listed.push(await like.reduce((query, pattern) => query.whereILike('name', pattern), others).first('name'));
   }
-  for (const [index, { like: _like, ...item }] of ITEMS.entries()) {
+  for (const [index, { like: _like, unless: _unless, ...item }] of ITEMS.entries()) {
     if (listed[index]) {
       console.log(`[${MIGRATION}] ${item.name}: already listed as "${listed[index].name}"`);
       continue;

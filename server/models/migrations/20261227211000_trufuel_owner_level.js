@@ -13,7 +13,7 @@ exports.up = async function up(knex) {
   for (const table of ['products_catalog', 'product_inventory_movements', 'audit_log']) {
     if (!(await knex.schema.hasTable(table))) return;
   }
-  const rows = await knex('products_catalog').whereILike('name', '%trufuel%50:1%').where({ active: true }).forUpdate();
+  const rows = await knex('products_catalog').whereILike('name', '%tru%fuel%50:1%').where({ active: true }).forUpdate();
   const [can] = rows;
   const unit = can?.inventory_unit ?? 'fl_oz';
   const full = FULL_CAN[unit];

@@ -31,4 +31,14 @@ const SKIP = !process.env.DATABASE_URL;
     const boxes = (await found()).filter((row) => /box/i.test(row.name));
     expect(boxes.map((row) => [row.name, row.status])).toEqual([['NOCO Group 31 battery box', 'retired']]);
   });
+
+  test.each([
+    ['TotalMount remote holders, white (set of 2)', 'Wireless UP/DOWN remotes, blue (set of 2)'],
+    ['Wireless UP/DOWN remotes, blue (set of 2)', 'TotalMount remote holders, white (set of 2)'],
+  ])('with only "%s" listed, still adds "%s"', async (listed, missing) => {
+    await trx('equipment').insert({ name: listed, category: 'other', status: 'active' });
+    await migration.up(trx);
+    const remotes = (await found()).map((row) => row.name).filter((name) => /remote/i.test(name));
+    expect(remotes.sort()).toEqual([listed, missing].sort());
+  });
 });
