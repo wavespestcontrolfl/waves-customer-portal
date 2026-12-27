@@ -388,7 +388,7 @@ async function vehicleForTracker(imei) {
 async function truckForOdometer({ imei, vin }) {
   const trackerVin = String(vin || '').toUpperCase();
   const byVin = trackerVin
-    ? await db('equipment').where({ category: 'vehicle' }).whereRaw('upper(vin) = ?', [trackerVin]).first('id')
+    ? await db('equipment').where({ category: 'vehicle' }).whereRaw('upper(vin) = ?', [trackerVin]).first('id', 'name')
     : null;
   if (byVin) return byVin;
   const { assignedVehicle } = await vehicleForTracker(imei);
@@ -1250,6 +1250,7 @@ module.exports = {
   resolveWebhookJobClassification,
   classifyTrip,
   processTripWebhook,
+  truckForOdometer,
   saveTruckMiles,
   autoMatchUnclassifiedTrips,
   loadWorkedNonTestJob,

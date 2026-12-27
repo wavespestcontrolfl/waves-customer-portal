@@ -159,8 +159,9 @@ const CATEGORY_BELL_ALLOWLIST = new Set([
 // review_low_rating: a new 1-4 star Google review (services/review-low-rating-alert.js,
 // owner CW-D4 2026-10-02). Same treatment.
 // truck_kit: one bell per truck when a technician's truck check finds a tool
-// missing or damaged (services/truck-kit.js). The item must reach the
-// office, who can still silence it.
+// missing or damaged (services/truck-kit.js), and one when a vehicle's check
+// engine light comes on (services/check-engine-alert.js, owner 2026-12-26).
+// Both must reach the office, who can still silence them.
 // payroll: a Mercury paycheck that failed, was rejected, was returned or is stuck (services/payroll-mercury-alerts.js,
 // owner plan A 2026-10-30). The dark GATE_PAYROLL_MERCURY_STATUS is the switch; once on, the item must reach the owner,
 // who can still silence the category here.
