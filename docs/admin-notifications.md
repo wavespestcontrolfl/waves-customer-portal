@@ -306,7 +306,7 @@ customer's message by this rule.
    number and was sent after its last failure, or the number is no longer their phone or secondary phone.
    A vehicle's check engine light is one subject per episode (owner 2026-12-26, `server/services/check-engine-alert.js`):
    the first verified Bouncie `mil` ON event after an OFF raises ONE row, "Inventory — check engine light is on in <vehicle>"
-   (`dedupeKey` `check-engine:<tracker>:<log id of the episode's first ON>`, done-when `check_engine_light_off`). A repeat is
+   (`dedupeKey` `check-engine:<tracker>:<lowest log id of the episode's ON events>`, done-when `check_engine_light_off`). A repeat is
    silent, a new trouble code rings the same row again, and a verified OFF closes it.
    A standing backlog (overdue promises past five) is a count on its page, never a bell:
    its aggregate row is Activity-only (`metadata.feed = 'activity'`). Engineering work a

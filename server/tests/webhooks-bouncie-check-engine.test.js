@@ -22,7 +22,7 @@ beforeEach(() => {
 test('a verified event is passed on, also when no technician has the vehicle', async () => {
   tech = null;
   await processTrackingEvent({ logId: 7, eventType: 'mil', payload: MIL, verified: true });
-  expect(noteCheckEngineLight.mock.calls).toEqual([[{ eventType: 'mil', payload: MIL, logId: 7 }]]);
+  expect(noteCheckEngineLight.mock.calls).toEqual([[{ eventType: 'mil', payload: MIL }]]);
 });
 
 test('an unverified event is not', async () => {

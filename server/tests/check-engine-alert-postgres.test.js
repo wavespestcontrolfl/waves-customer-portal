@@ -17,6 +17,7 @@ postgres('check engine light on PostgreSQL', () => {
   let server;
   let truckId;
   let compose;
+  let note;
   let minute = 0;
 
   beforeAll(async () => {
@@ -32,7 +33,7 @@ postgres('check engine light on PostgreSQL', () => {
     await db('notifications').whereRaw("starts_with(metadata->>'dedupeKey', ?)", [`check-engine:${IMEI}`]).del();
     await db('bouncie_webhook_log').where('vehicle_imei', 'like', `${IMEI}%`).del();
   };
-  beforeEach(async () => { process.env.BOUNCIE_WEBHOOK_VERIFICATION = 'enforce'; await clean(); });
+  beforeEach(async () => { process.env.BOUNCIE_WEBHOOK_VERIFICATION = 'enforce'; note = jest.spyOn(require('../services/check-engine-alert'), 'noteCheckEngineLight'); await clean(); });
   afterEach(() => jest.restoreAllMocks());
   afterAll(async () => {
     await new Promise((resolve) => { server.close(resolve); });
@@ -44,22 +45,19 @@ postgres('check engine light on PostgreSQL', () => {
     await db.destroy();
   });
 
-  // One post, then the work it started: the alert is never waited for by the receiver, so the test waits for it here.
-  async function post(value, codes, { secret = SECRET, imei = IMEI, vin = VIN } = {}) {
-    const alert = require('../services/check-engine-alert');
+  // One post, then the work the receiver itself started (it answers without waiting for it).
+  async function post(value, codes, { secret = SECRET, imei = IMEI, vin = VIN, at } = {}) {
     minute += 1;
-    const mil = { value, timestamp: new Date(Date.UTC(2026, 11, 26, 12, minute)).toISOString(), ...(codes === undefined ? {} : { codes }) };
-    const payload = { mil, vin, imei, eventType: 'mil' };
+    const timestamp = at === undefined ? new Date(Date.UTC(2026, 11, 26, 12, minute)).toISOString() : at;
+    const payload = { mil: { value, timestamp, ...(codes === undefined ? {} : { codes }) }, vin, imei, eventType: 'mil' };
     const res = await fetch(`http://127.0.0.1:${server.address().port}/hook`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: secret, connection: 'close' }, body: JSON.stringify(payload),
     });
-    let row;
-    for (let i = 0; i < 100 && !row; i += 1) {
-      row = await db('bouncie_webhook_log').where({ vehicle_imei: imei, processed: true }).whereRaw("payload->'mil'->>'timestamp' = ?", [mil.timestamp]).first('id', 'webhook_verified');
-      if (!row) await new Promise((resolve) => { setTimeout(resolve, 10); });
+    for (let i = 0; i < 200; i += 1) {
+      if (await db('bouncie_webhook_log').where({ processed: true }).whereRaw('payload = ?::jsonb', [JSON.stringify(payload)]).first('id')) break;
+      await new Promise((resolve) => { setTimeout(resolve, 10); });
     }
-    // The same call again settles after the first one (both take the key's lock) and must change nothing.
-    if (row.webhook_verified) await alert.noteCheckEngineLight({ eventType: 'mil', payload, logId: row.id });
+    await Promise.all(note.mock.results.map((call) => call.value));
     return res;
   }
   const bells = (imei = IMEI) => db('notifications').where({ recipient_type: 'admin' })
@@ -137,6 +135,50 @@ postgres('check engine light on PostgreSQL', () => {
     raise.mockRestore();
     await post('ON', 'P0420');
     expect(await bells()).toHaveLength(1);
+  });
+
+  const T = (hhmm) => `2026-12-26T${hhmm}:00.000Z`;
+  const open = async () => (await bells()).filter((row) => !row.done_at);
+
+  test('events that arrive late never undo newer ones', async () => {
+    await post('ON', 'P0420', { at: T('10:00') });
+    await post('OFF', '', { at: T('09:00') });
+    await post('ON', 'P0420', { at: T('08:00') });
+    expect(await bells()).toHaveLength(1);
+    expect(await open()).toHaveLength(1);
+    await post('OFF', '', { at: T('11:00') });
+    await post('ON', 'P0420', { at: T('10:30') });
+    expect(await bells()).toHaveLength(1);
+    expect(await open()).toHaveLength(0);
+  });
+
+  test('a time that is missing, unreadable or in the future falls back to the receipt', async () => {
+    await post('ON', 'P0420', { at: null });
+    await post('OFF', '', { at: '2099-99-99T99:99:99Z' });
+    expect(await open()).toHaveLength(0);
+    await post('ON', 'P0420', { at: 'soon' });
+    expect(await open()).toHaveLength(1);
+  });
+
+  test('overlapping events end where the newest one says', async () => {
+    await Promise.all([post('ON', 'P0420', { at: T('10:00') }), post('ON', ['P0420', 'P0301'], { at: T('10:01') }), post('ON', 'P0420', { at: T('10:02') })]);
+    expect(await bells()).toHaveLength(1);
+    expect((await open())[0].body).toBe('The tracker sent codes P0301, P0420');
+    await Promise.all([post('ON', 'P0420', { at: T('10:03') }), post('OFF', '', { at: T('10:04') })]);
+    expect(await open()).toHaveLength(0);
+  });
+
+  test('with no tracker number, each VIN is its own vehicle', async () => {
+    const [one, two] = [`${VIN}A`, `${VIN}B`];
+    try {
+      await post('ON', '', { imei: '', vin: one });
+      await post('OFF', '', { imei: '', vin: two });
+      expect((await bells(one)).map((row) => row.done_at)).toEqual([null]);
+      expect(await bells(two)).toHaveLength(0);
+    } finally {
+      await db('notifications').whereRaw("starts_with(metadata->>'dedupeKey', ?)", [`check-engine:${VIN}`]).del();
+      await db('bouncie_webhook_log').where({ vehicle_imei: '' }).whereRaw("payload->>'vin' IN (?, ?)", [one, two]).del();
+    }
   });
 
   test('an unverified post rings nothing, closes nothing and starts no episode', async () => {
