@@ -23,6 +23,7 @@ const {
   checkDeclinedCards,
   checkAiSpend,
   checkReviewWaits,
+  checkReviewReplyWording,
   checkPaidLeadWaits,
   fridayAdLine,
 } = require('./morning-ops-audit-list-checks');
@@ -913,6 +914,7 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
     await runCheck('ads_and_leads', 'Ad Filler & lead silence', () => checkAdsAndLeads(conn, nowDate)),
     await runCheck('paid_lead_waits', 'Paid ad leads waiting for a call back', () => checkPaidLeadWaits(conn, nowDate)),
     await runCheck('review_waits', 'Google reviews with no reply', () => checkReviewWaits(conn, nowDate)),
+    await runCheck('review_reply_wording', 'Automatic Google reply wording', () => checkReviewReplyWording(conn, nowDate)),
     await runCheck('ai_spend_total', 'AI spend for the day', () => checkAiSpend(conn, nowDate)),
     await runCheck('spend_and_crons', 'AI spend & cron health', () => checkSpendAndCrons(conn, nowDate)),
     await runCheck('code_not_live', 'Finished code not live', () => checkCodeNotLive(nowDate)),

@@ -28,13 +28,17 @@ const { dispatchWithFallback } = require('../llm/call');
 const { SERVED_CITIES } = require('./grounding');
 const { whereHasRealReply } = require('./draft-prefix');
 const { wavesApp, offAppName } = require('./app-name');
+const {
+  publicServicePhrases, spokenServices, serviceWordingViolation, tenureTerms, continuingTermAllowed, TENURE_LINES,
+} = require('./wording');
 
 // reply-v2 (2026-09-24, #4713): the safe-copy template rung is gone, so a
 // reply-v1 draft stored on a failed publish may be that canned text — the
 // runner's publish-retry reuse only takes drafts of the CURRENT version.
 // reply-v3 (2026-11-19): the app is always "the Waves app" (owner), so a
 // stored v2 draft that says "the app" is never reused on a publish retry.
-const REPLY_VERSION = 'reply-v3';
+// reply-v4 (2026-12-26): service names in everyday words, "years" only after two.
+const REPLY_VERSION = 'reply-v4';
 const DRAFT_TIMEOUT_MS = 45 * 1000;
 const RECENT_REPLIES_LIMIT = 10;
 
@@ -63,7 +67,7 @@ const MODE_RULES = {
   },
   loyalty: {
     maxWords: 80,
-    guidance: 'A long-standing customer. Thank them for sticking with us over time; say it plainly, no gushing.',
+    guidance: 'The reviewer wrote about staying with us. Thank them for staying with us; say it plainly, no gushing. Say how long only in their own words.',
   },
   detailed_testimonial: {
     maxWords: 110,
@@ -418,7 +422,7 @@ function relationshipAllowedTerms(account) {
   return [
     ...(rel === 'recurring' ? ['recurring', 'regular', 'ongoing', 'again', 'coming back', 'come back', 'back again', 'returning', 'repeat', 'once again', 'as always', 'welcome back', 'have you back'] : []),
     ...(rel === 'first_visit' ? ['first visit', 'first time', 'new customer'] : []),
-    ...(tenure === 'long_term' ? ['years', 'year', 'loyal', 'loyalty', 'long-time', 'longtime', 'since', 'over the years', 'through the years', 'all these years'] : []),
+    ...tenureTerms(tenure),
   ];
 }
 
@@ -671,6 +675,14 @@ function sentenceHasSourcedSubject(sentenceText, reviewWords, reviewLower, revie
 // share across all three (2026-09-25 round-4 complexity fix).
 function reject(code, span) {
   return { code, span: span == null ? null : String(span).trim().slice(0, 120) };
+}
+
+// Where the service came from, then how it is written.
+function checkServices(ctx) {
+  const claim = checkServiceClaims(ctx);
+  if (claim) return claim;
+  const canned = serviceWordingViolation(ctx.body, servicePhraseSpans(ctx.body, publicServicePhrases()));
+  return canned ? reject('service_wording', canned) : null;
 }
 
 // Service / treatment claim provenance (SERVICE_CLAIM_RE): the reviewer's
@@ -1100,24 +1112,19 @@ function verifyReplyDetailed(text, grounding, { recentReplies = [], mode } = {})
     body, grounding, reviewWords, reviewLower, canonReview, reviewNeg, canonNeg,
     bodyLower, bodyNeg, categoryWords, genericServiceWords, spans,
   };
-  const serviceClaimReject = checkServiceClaims(claimCtx);
+  const serviceClaimReject = checkServices(claimCtx);
   if (serviceClaimReject) return serviceClaimReject;
 
   // Provenance for relationship / tenure claims: the reviewer's words or the
-  // account's derived facts (recurring → "again"/"regular"; long_term → "years").
-  const rel = grounding.account?.relationship;
+  // account's derived facts (recurring → "again"/"regular"; multi_year → "years").
   const relAllowed = new Set(relationshipAllowedTerms(grounding.account));
-  // Continuing-relationship wrappers ("continuing to count on us", "keep
-  // choosing us", "still trust us", "sticking with us") are licensed only by
-  // a recurring account (codex r45).
-  const relAllowedRe = rel === 'recurring' ? /^(?:continu\w*|keeps? \w+|still \w+|stick\w* with|stuck with|renew\w*|another (?:year|season|visit))$/ : null;
   for (const term of body.match(QUANTIFIED_TENURE_RE) || []) {
     const t = term.toLowerCase().replace(/\s+/g, ' ');
     if (!hasPhrase(reviewLower.replace(/\s+/g, ' '), t)) return reject('unlisted_relationship_claim', t);
   }
   for (const term of body.match(RELATIONSHIP_CLAIM_RE) || []) {
     const t = term.toLowerCase().replace(/\s+/g, ' ');
-    if (relAllowed.has(t) || (relAllowedRe && relAllowedRe.test(t)) || hasPhrase(reviewLower, t) || reviewWords.has(t)) continue;
+    if (relAllowed.has(t) || continuingTermAllowed(t, grounding.account) || hasPhrase(reviewLower, t) || reviewWords.has(t)) continue;
     return reject('unlisted_relationship_claim', t);
   }
   // Staff credentials / awards: the reviewer's words only.
@@ -1185,7 +1192,8 @@ HARD RULES (a reply breaking any of these is discarded):
 - Never state an address, date, dollar amount, phone number, email, or link.
 - Never add praise adjectives or visit actions the reviewer did not write (no unmentioned "great", "wonderful", "amazing", "helpful", "friendly", "professional", "thorough", "quick", "fast", "efficient", "on time", "came out", "stopped by", or "cleaned up").
 - Never use the word "kind" (including "that kind of" or "any kind of", or about our team) except in "thank you for the kind words/review/note" or "that was kind of you".
-- Never add standalone service words ("treatment", "spray", "inspection", "plan", "program") unless the reviewer wrote them (completed account services may only be referenced by their exact full listed name, never as a bare word).
+- Never add standalone service words ("treatment", "spray", "inspection", "plan", "program") unless the reviewer wrote them (completed account services may only be referenced by their full listed name, never as a bare word).
+- Write a service the way a person says it: lowercase and without "the" ("Thanks for choosing us for pest control."). Never "the Pest Control".
 - No incentives of any kind (discount, free, credit, gift, reward). Never ask for stars or for the review to be changed.
 - No safety claims ("safe", "non-toxic", "EPA"), no re-entry or drying times, no guarantees or warranties, no "best"/"#1" claims, no competitor names.
 - No emoji in the body. No em dashes. No stock phrases: "means the world", "thrilled", "delighted to hear", "made our day", "taking the time to", "pest and lawn team", "down here", "here in the neighborhood".
@@ -1195,6 +1203,19 @@ HARD RULES (a reply breaking any of these is discarded):
 
 FORMAT: plain text. Greeting on the first line ("Hi <First name>," if a name is given, otherwise "Hello there,"), then one short paragraph (two at most), then a blank line, then this exact final line and nothing after it:
 ${signOffFor(loc)}`;
+}
+
+function accountFactLines(a) {
+  const lines = [];
+  lines.push('', 'PUBLIC-SAFE ACCOUNT FACTS (tone only; never turn these into specific claims):');
+  if (a.relationship) lines.push(`Relationship: ${a.relationship === 'recurring' ? 'recurring customer' : 'first visit'}`);
+  if (a.tenure) lines.push(TENURE_LINES[a.tenure]);
+  if (a.serviceCategories?.length) lines.push(`Service categories: ${a.serviceCategories.join(', ')}`);
+  const services = spokenServices(a.servicesPerformed);
+  if (services.length) lines.push(`Services we have completed for them (public names; you may refer to the service by this name as context, never dates, visit counts, products or prices — refer to a service by its full name exactly as listed, in lowercase, and ONLY in one short sentence of the form "Thanks for choosing us for <service>." or "Glad we could help with <service>." — never say how it went): ${services.join(', ')}`);
+  if (a.city) lines.push(`City: ${a.city}`);
+  lines.push('Do not call them a member or mention a plan, program or membership unless the reviewer used that word.');
+  return lines;
 }
 
 function buildUserText(grounding, recentReplies, feedback, { reviewOnly = false } = {}) {
@@ -1212,14 +1233,7 @@ function buildUserText(grounding, recentReplies, feedback, { reviewOnly = false 
   }
   const account = !reviewOnly && grounding.account ? grounding.account : null;
   if (account) {
-    const a = account;
-    lines.push('', 'PUBLIC-SAFE ACCOUNT FACTS (tone only; never turn these into specific claims):');
-    if (a.relationship) lines.push(`Relationship: ${a.relationship === 'recurring' ? 'recurring customer' : 'first visit'}`);
-    if (a.tenure) lines.push(`Tenure: ${a.tenure.replace('_', ' ')}`);
-    if (a.serviceCategories?.length) lines.push(`Service categories: ${a.serviceCategories.join(', ')}`);
-    if (a.servicesPerformed?.length) lines.push(`Services we have completed for them (public names; you may refer to the service by this name as context, never dates, visit counts, products or prices — refer to a service by its full name exactly as listed, and ONLY in one short sentence of the form "Thanks for choosing us for the <service>." or "Glad we could help with the <service>." — never say how it went): ${a.servicesPerformed.join(', ')}`);
-    if (a.city) lines.push(`City: ${a.city}`);
-    lines.push('Do not call them a member or mention a plan, program or membership unless the reviewer used that word.');
+    lines.push(...accountFactLines(account));
   } else {
     lines.push('', 'ACCOUNT FACTS: none available. Use only the review.');
   }
@@ -1255,7 +1269,7 @@ function buildUserText(grounding, recentReplies, feedback, { reviewOnly = false 
 // opening (which starts with the greeting name), a date phrase, and a banned
 // phrase — BANNED_RE spans intervening words ("give ... stars", "take ...
 // off"), so its match can absorb any name the reviewer wrote.
-const STORED_SPAN_CODES = new Set(['too_long', 'app_name', 'dispute_words', 'stock_phrase', 'private_channel', 'unlisted_digits', 'unlisted_city', 'unlisted_service_claim', 'negated_review_claim', 'unlisted_relationship_claim', 'unlisted_credential_claim', 'unlisted_experience_claim']);
+const STORED_SPAN_CODES = new Set(['too_long', 'app_name', 'dispute_words', 'stock_phrase', 'private_channel', 'unlisted_digits', 'unlisted_city', 'unlisted_service_claim', 'negated_review_claim', 'unlisted_relationship_claim', 'unlisted_credential_claim', 'unlisted_experience_claim', 'service_wording']);
 
 const FEEDBACK_FOR = {
   too_long: 'too many words',
@@ -1278,6 +1292,7 @@ const FEEDBACK_FOR = {
   unlisted_name: 'introduced a name or proper noun that is not in the review',
   date_claim: 'stated a date or time the reviewer did not write',
   unlisted_service_claim: 'claimed a service, pest, or treatment the reviewer did not mention',
+  service_wording: 'wrote a service name like a label: use lowercase and no "the" ("for pest control", not "for the Pest Control")',
   unlisted_relationship_claim: 'claimed a relationship or tenure fact that is not in the review or account facts',
   unlisted_experience_claim: 'described the visit (timing, speed, communication) in terms the reviewer did not use',
   repetitive_opening: 'opened the same way as a recent reply',
@@ -1376,6 +1391,7 @@ const stored = (details) => details.map(({ attempt, code, span }) => ({ attempt,
 
 module.exports = {
   REPLY_VERSION,
+  FEEDBACK_FOR,
   MODE_RULES,
   signOffFor,
   classifyReplyMode,

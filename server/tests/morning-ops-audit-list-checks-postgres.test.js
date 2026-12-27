@@ -7,7 +7,7 @@ const { randomUUID } = require('node:crypto');
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
-const { checkDeclinedCards, checkReviewWaits } = require('../services/morning-ops-audit-list-checks');
+const { checkDeclinedCards, checkReviewWaits, checkReviewReplyWording } = require('../services/morning-ops-audit-list-checks');
 const { checkAutopayNeverTried, checkAgreedNotBooked } = require('../services/morning-ops-audit-gap-checks');
 const { _private: { checkYesterdayCloseout, checkUpcomingPrices } } = require('../services/morning-ops-audit-checks');
 const { etDateString, addETDays } = require('../utils/datetime-et');
@@ -265,5 +265,46 @@ postgres('morning email checks on real tables', () => {
     expect((await checkReviewWaits(trx, NOW)).items).toEqual([expect.objectContaining({
       title: '4 Google reviews with no reply for over 7 days', detail: 'Lowest: 2 stars', alwaysOpen: true,
     })]);
+  });
+
+  describe('automatic Google replies that break the wording rules', () => {
+    const signed = (body) => `Hi Dana,\n\n${body}\n\nThe 🌊 Waves Pest Control Sarasota Team`;
+    const BAD = signed('Thanks for choosing us for the Pest Control. We appreciate the rating.');
+    const posted = async (text, extra = {}) => {
+      const id = randomUUID();
+      await trx('google_reviews').insert({
+        id, google_review_id: randomUUID(), location_id: 'sarasota', reviewer_name: 'Dana Synthetic', star_rating: 5,
+        review_text: 'Great pest control.', review_created_at: daysAgo(3), created_at: daysAgo(3), dismissed: false,
+        review_reply: text, auto_reply_draft: text, auto_reply_status: 'posted', auto_reply_published_at: daysAgo(2), ...extra,
+      });
+      return id;
+    };
+
+    test('silent when every reply reads right, was reworded by a person, is older, or is gone from Google', async () => {
+      await posted(signed('Thanks for choosing us for pest control. We appreciate the rating.'));
+      await posted(BAD, { review_reply: signed('Thanks for choosing us for the Pest Control, from the office.') });
+      await posted(BAD, { auto_reply_published_at: daysAgo(8) });
+      await posted(BAD, { missing_since: daysAgo(1) });
+      await posted(signed('Thanks for choosing us for pest control. Good to hear from you.'), { reviewer_name: 'Renamed Synthetic' });
+      expect((await checkReviewReplyWording(trx, NOW)).items).toEqual([]);
+    });
+
+    test('lists a label-style service name and "years" for a 14-month customer, also after a renamed profile', async () => {
+      const label = await posted(BAD);
+      await trx('customers').where({ id: customerId }).update({ member_since: etDateString(addETDays(NOW, -425)) });
+      await trx('scheduled_services').insert([400, 200].map((d) => ({
+        customer_id: customerId, status: 'completed', service_type: 'Pest Control', scheduled_date: etDateString(addETDays(NOW, -d)),
+      })));
+      const years = await posted(signed('Thanks for sticking with us over the years.'), { customer_id: customerId, reviewer_name: 'Renamed Synthetic' });
+      const { items } = await checkReviewReplyWording(trx, NOW);
+      expect(items).toEqual([expect.objectContaining({ title: '2 automatic Google replies break our wording rules (last 7 days)', bucket: 'adam' })]);
+      expect(items[0].ids.sort()).toEqual([label, years].sort());
+    });
+
+    test('a customer record that cannot be read is "did not report", never clean and never a false flag', async () => {
+      await posted(signed('Thanks for choosing us for pest control.'), { customer_id: customerId });
+      const broken = Object.assign((table) => { if (table === 'customers') throw new Error('down'); return trx(table); }, { raw: trx.raw.bind(trx) });
+      await expect(checkReviewReplyWording(broken, NOW)).rejects.toMatchObject({ code: 'did not report' });
+    });
   });
 });
