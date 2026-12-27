@@ -12,7 +12,7 @@ const TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const reads = () => db('diagnose_reads');
 const codeOf = (err) => err?.code || err?.name || 'Error';
 
-// Takes a read and its photos away. A photo that would not delete keeps its row, so the nightly sweep can still find it.
+// Takes a read and its photos away. A photo that would not delete keeps its row, so the hourly sweep can still find it.
 async function removeRead(id, keys) {
   const results = await Promise.allSettled(keys.map((key) => PhotoService.deletePhoto(key)));
   return results.every(({ status }) => status === 'fulfilled') ? reads().where({ id }).del() : 0;
@@ -50,7 +50,7 @@ async function noteRead({ id, technicianId, tapped, seconds, usedProductId }) {
   return (await reads().where({ id, technician_id: technicianId }).update(change)) === 1;
 }
 
-/** Photos and reads over a year old go. A photo that would not delete keeps its read, so the next night tries again. */
+/** Photos and reads over a year old go. A photo that would not delete keeps its read, so the next run tries again. */
 async function purgeOldReads({ limit = 200 } = {}) {
   const old = await reads().whereRaw("created_at < now() - interval '1 year'").orderBy('created_at').limit(limit).select('id', 'photo_keys');
   let gone = 0;

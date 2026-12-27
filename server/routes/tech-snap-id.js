@@ -2,10 +2,10 @@
  * /api/tech/snap-id — Waves Vision "Snap-to-ID" Button (Pest / Weed / Label / Gate Code).
  *
  * Behind GATE_TECH_SNAP_ID (strict opt-in, ships dark).
- * /analyze and /diagnose are stateless: they validate JPEG/PNG/WebP photo bytes, return deterministic Waves
- * protocol data from protocols.json, never store photos and never read or write customer records.
+ * /analyze is stateless: it validates JPEG/PNG/WebP photo bytes, returns deterministic Waves
+ * protocol data from protocols.json, never stores photos and never reads or writes customer records.
  * /read (Diagnose from the approved library) reads the stop's grass and product history and keeps its photos
- * one year for staff (services/diagnose-reads.js). None of them sends a customer message.
+ * one year for staff (services/diagnose-reads.js). Neither sends a customer message.
  */
 const express = require('express');
 const rateLimit = require('express-rate-limit');
@@ -17,7 +17,6 @@ const featureGates = require('../config/feature-gates');
 const logger = require('../services/logger');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { SNAP_ID_MODE_LIST, analyzeSnapId } = require('../services/tech-snap-id');
-const { diagnosePhotos } = require('../services/tech-diagnose');
 const { readDiagnosis } = require('../services/diagnose-read');
 const { noteRead, saveRead } = require('../services/diagnose-reads');
 const { diagnoseVisit } = require('../services/diagnose-visit');
@@ -90,19 +89,6 @@ router.post('/analyze', requireSnapIdGate, snapIdLimiter, async (req, res) => {
     return res.status(500).json({
       error: 'Could not analyze that photo right now. Try again or text Adam.',
     });
-  }
-});
-
-// POST /api/tech/snap-id/diagnose: one to five photos of one problem, read together. It counts as one read.
-router.post('/diagnose', requireSnapIdGate, snapIdLimiter, async (req, res) => {
-  try {
-    const { images, line, grassType } = req.body || {};
-    const outcome = await diagnosePhotos({ images, line: typeof line === 'string' ? line : '', grassType: typeof grassType === 'string' ? grassType.slice(0, 60) : '' });
-    if (!outcome.ok) return res.status(outcome.status).json({ error: outcome.error });
-    return res.json({ ok: true, result: outcome.result, meta: outcome.meta });
-  } catch (err) {
-    logger.error(`[tech-snap-id] diagnose failed (${safeErrorCode(err)})`);
-    return res.status(500).json({ error: 'Could not read the photos. Try again.' });
   }
 });
 

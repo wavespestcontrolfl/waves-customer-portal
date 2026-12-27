@@ -93,6 +93,7 @@
 // form button only when the server refused a saved attempt's retry there
 // (HandoffHeldView).
 import { atVisitRate, visitRate, visitRateIn } from '../../lib/visit-rates';
+import useVisitPicks from './useVisitPicks';
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import AdminLink from '../admin/AdminLink';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -1187,6 +1188,7 @@ function useProductRows(ctx, catalog, initialDraft = null) {
   // Searched for or said aloud: a product with a line this month starts as if that line were tapped (gallons, not grams).
   const lineFor = useCallback((product) => ({ planned: (spotRules && programItemOf(ctx, product)) || null }), [ctx, spotRules]);
   const pickProduct = useCallback((product) => addProduct(product, lineFor(product)), [addProduct, lineFor]);
+  const takeOff = useVisitPicks(visitId, catalog, pickProduct, removeRow);
   const makeRow = useCallback((product) => productRow(product, { added: true, spotRules, visitId, ...lineFor(product) }), [lineFor, spotRules, visitId]);
   const applyVoiceFill = useCallback((added, patches) => {
     setRows((prev) => {
@@ -1196,7 +1198,7 @@ function useProductRows(ctx, catalog, initialDraft = null) {
     });
   }, []);
   const productEdits = serializeLawnProductEdits(rows, baselineIds.current, touched.current);
-  return { rows, productEdits, updateRow, addProduct, pickProduct, removeRow, putBack, removeRows, applyStock, reconcilePlanned, applyScoutPlan, makeRow, applyVoiceFill };
+  return { rows, productEdits, updateRow, addProduct, pickProduct, removeRow: takeOff, putBack, removeRows, applyStock, reconcilePlanned, applyScoutPlan, makeRow, applyVoiceFill };
 }
 
 // ── what is missing, and the body ───────────────────────────────────────────

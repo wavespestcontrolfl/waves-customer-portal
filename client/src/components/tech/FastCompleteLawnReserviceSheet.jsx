@@ -37,6 +37,7 @@
 import { atVisitRate, visitRateIn } from '../../lib/visit-rates';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
+import useVisitPicks from './useVisitPicks';
 import { ProductWarning, useQuiet } from '../ProductWarnings';
 import { mixingOnly, withoutLimit } from '../../lib/quiet-notes';
 import { customerMessagesFromContext } from './CustomerMessages';
@@ -376,7 +377,8 @@ function useProductRows(ctx) {
       },
     ]));
   }, [lastAmounts, ctx]);
-  const removeRow = useCallback((productId) => setRows((prev) => prev.filter((row) => row.productId !== productId)), []);
+  const takeOff = useCallback((productId) => setRows((prev) => prev.filter((row) => row.productId !== productId)), []);
+  const removeRow = useVisitPicks(ctx.visit?.id, ctx.products, addProduct, takeOff);
   const addMix = useCallback((mix, patch) => setRows((prev) => [...prev, ...mix.items.map((item) => ({ ...mixRow(item, mix, ctx), ...patch }))]), [ctx]);
   // Voice fill: a row built the way "+ Other product" builds it, and the read's
   // rows and patches landed the way the tech's own taps land (a way

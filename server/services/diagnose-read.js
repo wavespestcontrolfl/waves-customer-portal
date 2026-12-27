@@ -67,9 +67,9 @@ const look = (images, { system, text, schema, timeoutMs, validate }) => dispatch
 async function compare(images, picks) {
   const slugs = withLookAlikes(picks, MAX_COMPARED);
   const answer = await look(images, { system: comparePrompt(slugs), text: 'Compare the photos above with each one.', schema: COMPARE_SCHEMA, timeoutMs: 30 * 1000, validate: rejectCompare(slugs) });
-  if (!answer?.ok) return picks.slice(0, MAX_ROWS).map((slug) => ({ slug, sure: false }));
+  if (!answer?.ok) return picks.slice(0, MAX_ROWS).map((slug) => ({ slug, sure: 'likely' }));
   const known = answer.json.best.filter(({ slug }, i, list) => slugs.includes(slug) && list.findIndex((one) => one.slug === slug) === i);
-  return known.slice(0, MAX_ROWS).map(({ slug, sure }) => ({ slug, sure: sure === 'yes' }));
+  return known.slice(0, MAX_ROWS).map(({ slug, sure }) => ({ slug, sure }));
 }
 
 // What one row shows. `safety`, for what stings, is venomous or protected, shows whatever is tapped; `caution`, once it is opened. A sign that is not the owner's own approved words is the library's.
@@ -82,13 +82,15 @@ function rowOf(slug, answer) {
   };
 }
 
-// Opens by itself only when the photo settles it and no look-alike reads any differently on this stop. What goes on a lawn waits for one
+// Opens by itself only when the photo settles it and nothing it is mistaken for, nor anything else this photo could be, reads any
+// differently on this stop. What goes on a lawn waits for one
 // check by hand (owner 2026-12-08).
 function openedBy([first, ...rest], answers) {
-  if (!first?.sure || BROWN_PATCH.includes(first.slug) || rest.some(({ sure }) => sure) || !photoSettles(first.slug)) return null;
+  if (first?.sure !== 'yes' || BROWN_PATCH.includes(first.slug) || rest.some(({ sure }) => sure === 'yes') || !photoSettles(first.slug)) return null;
   const answer = answers.get(first.slug);
   if (answer.answer === 'use' && answer.section === 'Lawn') return null;
-  return lookAlikesOf(first.slug).every(([slug]) => sameAct(answers.get(slug), answer)) ? first.slug : null;
+  const others = [...lookAlikesOf(first.slug).map(([slug]) => slug), ...rest.filter(({ sure }) => sure !== 'no').map(({ slug }) => slug)];
+  return others.every((slug) => sameAct(answers.get(slug), answer)) ? first.slug : null;
 }
 
 // A photo may be kept only when the look is sure that every one shows no label and no access code.

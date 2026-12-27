@@ -121,6 +121,10 @@ describe('opens by itself', () => {
     await approve('white-footed-ant');
     expect(await openOf(['white-footed-ant', 'yes'])).toBeNull(); // ghost ant is not approved yet
   });
+  test('never when something else it could be, linked or not, reads differently', async () => {
+    expect(await openOf(['white-footed-ant', 'yes'], ['pharaoh-ant', 'likely'])).toBeNull();
+    expect(await openOf(['white-footed-ant', 'yes'], ['pharaoh-ant', 'no'])).toBe('white-footed-ant');
+  });
   test('what is shown and what opens come from one read of the approvals', async () => {
     mockReads.length = 0;
     await openOf(['white-footed-ant', 'yes']);
@@ -153,6 +157,10 @@ describe('on a visit', () => {
     for (const grassType of ['bermuda', 'zoysia', 'bahia']) expect((await answerOn('chinch-bug', 'lawn', { grassType })).answer).toBe('adam');
     const saysOnly = ANSWERS.filter(({ use, where }) => use && /(Augustine|bermuda|zoysia|bahia)\w* only\b/i.test(where || '')).map(({ slug }) => slug);
     expect(saysOnly).toEqual(['chinch-bug']);
+  });
+  test('a variety the answer stays off waits, however it is written', async () => {
+    const on = async (cultivar) => (await answerOn('crabgrass', 'lawn', { grassType: 'bermuda', cultivar })).answer;
+    expect([await on('Tifway 419'), await on('Tifgreen 328'), await on('tifgreen_328'), await on('328')]).toEqual(['use', 'adam', 'adam', 'adam']);
   });
   test('the yearly limit comes with the product, counted with this amount on top, and one that cannot be read says so', async () => {
     yearUseForProduct.mockResolvedValue({ text: '1 of 1 used', alert: 'Yearly limit reached.', details: [] });

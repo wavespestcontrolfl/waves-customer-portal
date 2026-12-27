@@ -41,7 +41,7 @@ export function keepVisitRates(visitId, rates, moved) {
   const had = all[visitId]?.rates || {};
   const fresh = found.filter(([id]) => moved || !had[idKey(id)]);
   if (!fresh.length) return;
-  writeAll({ ...all, [visitId]: { at: Date.now(), rates: { ...had, ...Object.fromEntries(fresh.map(([id, rate]) => [idKey(id), { ...rate, unit: unitKey(rate.unit) }])) } } });
+  writeAll({ ...all, [visitId]: { ...all[visitId], at: Date.now(), rates: { ...had, ...Object.fromEntries(fresh.map(([id, rate]) => [idKey(id), { ...rate, unit: unitKey(rate.unit) }])) } } });
   watchers.forEach((tell) => tell());
 }
 
@@ -50,6 +50,20 @@ export function visitRate(visitId, productId) {
   const kept = visitId && productId ? readAll()[visitId] : null;
   const rate = kept && Date.now() - kept.at < KEEP_MS ? kept.rates?.[idKey(productId)] : null;
   return isRate(rate) ? rate : null;
+}
+
+/** Diagnose's Use: the product starts on the visit's finish screen. `on` false takes it back. */
+export function keepVisitPick(visitId, productId, on = true) {
+  if (!visitId || !productId) return;
+  const all = readAll();
+  const others = (all[visitId]?.picks || []).filter((id) => id !== idKey(productId));
+  writeAll({ ...all, [visitId]: { ...all[visitId], at: Date.now(), picks: on ? [...others, idKey(productId)] : others } });
+}
+
+/** The ids of the products picked with Use for the visit. */
+export function visitPicks(visitId) {
+  const kept = visitId ? readAll()[visitId] : null;
+  return kept && Date.now() - kept.at < KEEP_MS ? kept.picks || [] : [];
 }
 
 const DRY = { g: 1, oz: 28.3495, lb: 453.592 };

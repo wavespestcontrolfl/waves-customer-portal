@@ -97,6 +97,7 @@ import {
 } from './FastCompleteProductSizing';
 import { listsProducts, onPestLines, protocolRows } from '../../lib/protocol-sheet-rows';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
+import useVisitPicks from './useVisitPicks';
 import {
   categoryLabel, hasAmount, productUnits, rowAmount, stockHolds,
 } from '../../lib/fast-complete-products';
@@ -1016,11 +1017,12 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
   const scaleRows = useCallback((patches) => {
     setRows((prev) => prev.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row)));
   }, []);
-  const removeRow = useCallback((productId) => {
+  const takeOff = useCallback((productId) => {
     removedIdsRef.current.add(String(productId));
     setRows((prev) => prev.filter((row) => row.productId !== productId));
     setEditingId(null);
   }, []);
+  const removeRow = useVisitPicks(ctx.visit?.id, ctx.products, addProduct, takeOff);
   // A rate typed for one spray method doesn't carry to another; keep auto-sized tank concentration (0.4 fl oz/gal Taurus).
   const followVisitMethod = useCallback((visitMethod) => {
     setRows((prev) => prev.map((row) => {

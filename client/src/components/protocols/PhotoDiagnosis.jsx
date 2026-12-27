@@ -1,76 +1,185 @@
 // admin-ui-standard: v1
-// One to five photos of one problem, read in one look: a pest, a lawn, a tree or shrub, a product label or a gate code (owner
-// 2026-12-26). It is for staff only, never for a customer. The read says what it is, never what to use. Photos are never kept, and a read is paid, so it starts only with Diagnose. Only the owner's login has it for now; it takes
-// the place of DiagnoseSheet and IdentifySheet.
-import React, { useRef, useState } from "react";
+// Diagnose (owner 2026-12-27): photos of one problem become a short list to check by hand, and each name opens what to do about it.
+// Names, signs and amounts are the approved library's and the approved answers' own, never the model's. A read is paid, so it starts
+// only with Diagnose. Staff only; for now only the owner's login has it.
+import React, { useEffect, useRef, useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
+import { keepVisitPick, keepVisitRates, visitPicks } from "../../lib/visit-rates";
+import { uuid } from "../../utils/ibSession";
+import { OrderControl } from "../schedule/StockOrderRow";
+import { useStockOrders } from "../schedule/StockOrders";
+import YearUse from "../admin/YearUse";
+import { PestPhotoThumb } from "../tech/PestPhotos";
 import { ActionFeedback, Button } from "../ui";
+import DiagnoseAnswer from "./DiagnoseAnswer";
 import { Photos, useDiagnosis } from "./DiagnoseSheet";
-import { Found, GRASSES, LEVELS, LabelJob, SaveExample } from "./IdentifySheet";
+import { Found, GRASSES, LabelJob } from "./IdentifySheet";
 import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
 
 const MAX = 5;
+const NOT_SURE = "not-sure";
+const RED = { color: "var(--waves-ring-alert)" };
 
 async function readPhotos(photos, ask) {
   const body = { ...ask, images: photos.map(({ data, mediaType }) => ({ data, mediaType })) };
-  const res = await adminFetch("/tech/snap-id/diagnose", { method: "POST", body }).catch(() => { throw new Error("Check your connection and try again."); });
+  const res = await adminFetch("/tech/snap-id/read", { method: "POST", body }).catch(() => { throw new Error("Check your connection and try again."); });
   const answer = await res.json().catch(() => ({}));
   if (!res.ok || !answer.result) throw new Error(answer.error || "Could not read the photos. Try again.");
-  return answer.result;
+  return { ...answer, shownAt: Date.now() };
 }
 
-function Findings({ findings }) {
+// Kept beside the read: what was tapped, how fast, and what was used. A note that does not land never stops the work.
+const noteRead = ({ id }, body) => (id ? adminFetch(`/tech/snap-id/read/${id}`, { method: "PATCH", body }).then((res) => res.ok, () => false) : Promise.resolve(false));
+
+// "0.55 oz (15.5 g) per 1,000 sq ft" is a strength the finish screen can record. "0.5 g per spot" is not one.
+function rateOf(amount) {
+  const [, size, unit, per] = /^([\d.]+) (fl oz|oz|g|lb)(?: \([^)]*\))? per (gallon|1,000 sq ft)\b/.exec(amount || "") || [];
+  return size ? { label: "Diagnose", amount: Number(size), unit, per: per === "gallon" ? "gallon" : "1000" } : null;
+}
+
+// Use: the products start on the visit's finish screen, where the technician sets what really went down.
+function UseButton({ visitId, use, onUse }) {
+  const ids = use.products.map(({ id }) => id);
+  const [used, setUsed] = useState(() => ids.every((id) => visitPicks(visitId).includes(String(id).toLowerCase())));
+  const tap = () => {
+    ids.forEach((id) => keepVisitPick(visitId, id, !used));
+    const rate = ids.length === 1 && rateOf(use.amount);
+    if (!used && rate) keepVisitRates(visitId, { [ids[0]]: rate }, true);
+    if (!used) onUse(ids[0]);
+    setUsed(!used);
+  };
+  return <Button className="min-h-11 flex-1" variant={used ? "row" : "primary"} onClick={tap}>{used ? "Added" : "Use"}</Button>;
+}
+
+function OrderButton({ product, ordersReadAt, named }) {
+  const stockOrders = useStockOrders();
+  if (!stockOrders || !product.order) return null;
+  const item = { productId: product.id, name: product.name, order: product.order, ordersReadAt };
+  const state = stockOrders.stateOf(item);
+  const said = state.error || (!state.order?.request && state.order?.onList);
+  return (
+    <div className="flex flex-1 items-center justify-center gap-2">
+      {named && <span className="min-w-0 flex-1">{product.name}</span>}
+      {said && <span role={state.error ? "alert" : undefined} style={state.error ? RED : undefined}>{said}</span>}
+      <OrderControl item={item} state={state} stockOrders={stockOrders} variant="row" className={named ? undefined : "w-full flex-1"} />
+    </div>
+  );
+}
+
+function Actions({ part, better, visitId, readAt, onUse }) {
+  const single = part.products.length === 1;
   return <>
-    {findings.some(({ inspect }) => inspect) && <ActionFeedback error>Needs Adam&apos;s look. Confirm before treating or quoting.</ActionFeedback>}
-    <RowCard title="Likely">{findings.map(({ name, confidence }) => <OpenRow key={name} name={name} value={LEVELS[confidence]} />)}</RowCard>
-    <SheetRows title="Check next" lines={[...new Set(findings.map(({ check }) => check))]} />
+    {part.products.map(({ id, yearUse }) => <YearUse key={id} yearUse={yearUse} red="var(--waves-ring-alert)" muted="inherit" />)}
+    <div className={single ? "mt-3 flex items-center gap-2" : "mt-3 space-y-2"}>
+      {!better && visitId && <UseButton visitId={visitId} use={part} onUse={onUse} />}
+      {part.products.map((product) => <OrderButton key={product.id} product={product} ordersReadAt={readAt} named={!single} />)}
+    </div>
   </>;
 }
 
-// `grass`: the one this lawn is taken to be. Another one in the photo is said.
-function Answer({ result: { shows, findings, text, grass: seen }, grass, use }) {
-  if (shows === "unreadable") return <ActionFeedback error>Could not see enough. Take closer photos.</ActionFeedback>;
+// A technician's question goes to Message office with the photos and the names. The owner's own is only kept.
+function AskAdam({ read, photos, about, stopKey, isAdmin }) {
+  const [state, setState] = useState("");
+  const clientId = useRef(uuid());
+  const send = async () => {
+    const form = new FormData();
+    form.append("clientId", clientId.current);
+    form.append("body", `Diagnose: ${about}`);
+    if (stopKey) form.append("stopKey", stopKey);
+    photos.slice(0, 4).forEach(({ file }) => form.append("photos", file));
+    return adminFetch("/tech/office-chat", { method: "POST", body: form }).then((res) => res.ok, () => false);
+  };
+  const ask = async () => {
+    setState("busy");
+    setState(await (isAdmin ? noteRead(read, { tapped: read.tapped }) : send()) ? "done" : "failed");
+  };
+  if (state === "done") return <div role="status" className="mt-3 font-medium">{isAdmin ? "Saved" : "Sent to Adam"}</div>;
+  return <>
+    {state === "failed" && <div role="alert" className="mt-3" style={RED}>{isAdmin ? "Not saved. Try again." : "Not sent. Try again."}</div>}
+    <Button className="mt-3 min-h-11 w-full" loading={state === "busy"} disabled={state === "busy"} onClick={ask}>{isAdmin ? "Save" : "Ask Adam"}</Button>
+  </>;
+}
+
+function Rows({ read, photos, visitId, isAdmin }) {
+  const { result: { rows, open: opened }, readAt, shownAt } = read;
+  const [open, setOpen] = useState(opened);
+  const timed = useRef(false);
+  const tap = (slug) => {
+    setOpen(open === slug ? null : slug);
+    if (open === slug) return;
+    noteRead(read, { tapped: slug, ...(!timed.current && { seconds: (Date.now() - shownAt) / 1000 }) });
+    timed.current = true;
+  };
+  const names = rows.map(({ name }) => name).join(", ") || "nothing on the list fits";
+  const ask = (slug, about) => <AskAdam read={{ ...read, tapped: slug }} photos={photos} about={about} stopKey={visitId && `row:${visitId}`} isAdmin={isAdmin} />;
+  return (
+    <RowCard>
+      {rows.map(({ slug, name, note, photo, caution, answer }) => (
+        <OpenRow key={slug} picture={photo && <PestPhotoThumb photo={photo} large />} name={name} note={note} expanded={open === slug} onOpen={() => tap(slug)}>
+          <div className="px-4 pb-4">
+            {caution && <div className="mb-3">{caution}</div>}
+            <DiagnoseAnswer answer={answer} actions={(part, better) => <Actions part={part} better={better} visitId={visitId} readAt={readAt} onUse={(usedProductId) => noteRead(read, { usedProductId })} />} />
+            {answer.answer === "adam" && ask(slug, name)}
+          </div>
+        </OpenRow>
+      ))}
+      <OpenRow name="Not sure" expanded={open === NOT_SURE} onOpen={() => tap(NOT_SURE)}><div className="px-4 pb-4">{ask(NOT_SURE, `not sure. ${names}`)}</div></OpenRow>
+    </RowCard>
+  );
+}
+
+// What the photos show, under the photo and the one thing to check by hand. `grass`: the one this lawn is taken to be.
+function Answer({ read, photos, grass, visitId, isAdmin }) {
+  const { shows, rows, text, grass: seen } = read.result;
   if (text) return <Found result={{ ...text, summary: null }} />;
-  if (!findings.length) return <ActionFeedback>Nothing wrong in these photos.</ActionFeedback>;
+  const safety = [...new Set(rows.map((row) => row.safety).filter(Boolean))];
   return <>
-    <Findings findings={findings} />
+    {shows === "unreadable" && <ActionFeedback error>Could not see enough. Take closer photos.</ActionFeedback>}
+    {shows === "nothing_wrong" && <ActionFeedback>Nothing wrong in these photos.</ActionFeedback>}
+    {safety.map((line) => <div key={line} role="alert" style={RED}>{line}</div>)}
     {grass && GRASSES[seen] && seen !== grass && <ActionFeedback error>{`Check the grass. It looks like ${GRASSES[seen]}.`}</ActionFeedback>}
-    {use?.()}
+    <Rows read={read} photos={photos} visitId={visitId} isAdmin={isAdmin} />
   </>;
 }
 
-// The photos, and the two buttons a read takes.
-function PhotoPicker({ photos, busy, waiting, onAdd, onRemove, onRead }) {
+const headingOf = ({ check, rows }) => check || (rows.length ? "Compare the pictures" : "Nothing on the list fits");
+
+// Before a read: the photos and its two buttons. After one: the photo beside what to check by hand.
+function PhotoPicker({ photos, busy, read, onAdd, onRemove, onRead }) {
   const input = useRef(null);
   const onFiles = (event) => {
     const files = [...event.target.files];
     event.target.value = "";
     if (files.length) onAdd(files);
   };
+  const beside = read?.result.shows === "problem";
+  const add = photos.length < MAX && <Button variant={beside ? "row" : "primary"} className="min-h-11 w-full" loading={busy === "add"} disabled={Boolean(busy)} onClick={() => input.current.click()}>Add photo</Button>;
   return <>
     {/* No capture on the input, so a phone offers its camera and its photos. */}
     <input ref={input} type="file" accept="image/*" multiple aria-label="Photos to diagnose" hidden onChange={onFiles} />
-    {photos.length < MAX && <Button className="w-full" loading={busy === "add"} disabled={Boolean(busy)} onClick={() => input.current.click()}>Add photo</Button>}
-    {photos.length > 0 && <Photos photos={photos} onRemove={!busy && onRemove} />}
-    {waiting && <Button className="w-full" loading={busy === "read"} disabled={Boolean(busy)} onClick={onRead}>{busy === "read" ? "Reading" : "Diagnose"}</Button>}
+    {beside ? <div className="grid grid-cols-3 gap-3">
+      <img src={photos[0].previewUrl} alt="Photo 1" className="block aspect-square w-full rounded-[14px] object-cover" />
+      <div className="col-span-2 flex flex-col justify-between gap-2"><h3 className="m-0 text-18 font-medium">{headingOf(read.result)}</h3>{add}</div>
+    </div> : <>{add}{photos.length > 0 && <Photos photos={photos} onRemove={!busy && onRemove} />}</>}
+    {photos.length > 0 && !read && <Button className="w-full" loading={busy === "read"} disabled={Boolean(busy)} onClick={onRead}>{busy === "read" ? "Reading" : "Diagnose"}</Button>}
   </>;
 }
 
-/** `line`: the service line it was opened from. `grass`: a visit's own. `use()`: on a visit, the way to its other products. */
-export default function PhotoDiagnosis({ line = "", grass = "st_augustine", canSaveExample, use, layer, onClose }) {
+/** `line`: the service line it was opened from. `visitId` and `grass`: the stop's own; off a stop there is no Use. */
+export default function PhotoDiagnosis({ line = "", grass = "st_augustine", visitId = null, isAdmin = false, other, layer, onClose }) {
   const lawnGrass = (line === "lawn" && grass) || "";
-  const { photos, busy, error, answer: result, add, remove, diagnose } = useDiagnosis(readPhotos);
+  const { photos, busy, error, answer: read, add, remove, diagnose } = useDiagnosis(readPhotos);
   const [job, setJob] = useState({ serviceType: line, grassType: lawnGrass });
-  const [finding] = result?.findings || [];
-  // Which of several photos shows the finding is not known.
-  const example = canSaveExample && photos.length === 1 && finding;
+  const ask = { line, grassType: lawnGrass, ...(visitId && { visitId }) };
+  const answers = useRef(null);
+  useEffect(() => { if (read) answers.current?.focus({ preventScroll: true }); }, [read]);
   return (
     <InfoSheet title="Diagnose" layer={layer} onClose={onClose}>
-      <PhotoPicker photos={photos} busy={busy} waiting={photos.length > 0 && !result} onAdd={add} onRemove={remove} onRead={() => diagnose({ line, grassType: lawnGrass })} />
+      <PhotoPicker photos={photos} busy={busy} read={read} onAdd={add} onRemove={remove} onRead={() => diagnose(ask)} />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div aria-live="polite" className="space-y-5 empty:hidden">{result && <Answer result={result} grass={lawnGrass} use={use} />}</div>
-      {result?.shows === "label" && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} onJob={setJob} onCheck={() => diagnose({ line: job.serviceType, grassType: job.grassType })} />]} />}
-      {example && <SaveExample file={photos[0].file} result={{ category: "pest", name: finding.name }} />}
+      <div ref={answers} tabIndex={-1} aria-live="polite" className="space-y-5 outline-none empty:hidden">{read && <Answer key={read.shownAt} read={read} photos={photos} grass={lawnGrass} visitId={visitId} isAdmin={isAdmin} />}</div>
+      {read?.result.shows === "label" && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} onJob={setJob} onCheck={() => diagnose({ ...ask, line: job.serviceType, grassType: job.grassType })} />]} />}
+      {read && other}
     </InfoSheet>
   );
 }
