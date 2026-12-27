@@ -119,7 +119,7 @@ import VisitDiagnose, { OVER_VISIT } from "../../components/admin/VisitDiagnose"
 import ServiceMixSheet from "../../components/admin/ServiceMixSheet";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
 import { VisitRatesContext } from "../../components/admin/useVisitRate";
-import { visitRateIn } from "../../lib/visit-rates";
+import { missedPicksNote, visitRateIn } from "../../lib/visit-rates";
 import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
 import { OpenProductContext, OrderProductContext, stockProblem } from "../../components/admin/ProductName";
@@ -19240,7 +19240,7 @@ export function CompletionPanel({
   const mixNotes = [quietLimit(taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
     countChecked: protocolCompletionDefaultsSettled, service,
-  })), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
+  })), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults }), missedPicksNote(service.id, products, selectedProducts)].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";

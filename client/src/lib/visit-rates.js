@@ -57,29 +57,39 @@ export function visitRate(visitId, productId) {
   return isRate(rate) ? rate : null;
 }
 
+// Kept beside the rates, with a time of their own: a pick, or a finish screen opening, never keeps an old rate alive.
+const picksOf = (visitId) => visitId && `picks:${visitId}`;
+
 /** Diagnose's Use: the product starts on the visit's finish screen. `on` false takes it back. */
 export function keepVisitPick(visitId, productId, on = true) {
   if (!visitId || !productId) return;
   const others = visitPicks(visitId).filter((id) => id !== idKey(productId));
-  writeVisit(visitId, { picks: on ? [...others, idKey(productId)] : others });
+  writeVisit(picksOf(visitId), { picks: on ? [...others, idKey(productId)] : others });
 }
 
 /** The ids of the products picked with Use for the visit. */
-export const visitPicks = (visitId) => keptFor(visitId).picks || [];
+export const visitPicks = (visitId) => keptFor(picksOf(visitId)).picks || [];
 
 /** A finish screen opening with `here`, the ids it holds: what is picked, and what a pick put on it that was since taken back. */
 export function settleVisitPicks(visitId, here) {
-  const { picks = [], added = [] } = keptFor(visitId);
+  const { picks = [], added = [] } = keptFor(picksOf(visitId));
   const had = new Set(here.map(idKey));
-  if (picks.length || added.length) writeVisit(visitId, { added: picks.filter((id) => added.includes(id) || !had.has(id)) });
+  if (picks.length || added.length) writeVisit(picksOf(visitId), { added: picks.filter((id) => added.includes(id) || !had.has(id)) });
   return { picked: picks, takenBack: added.filter((id) => !picks.includes(id)) };
+}
+
+/** The full form fills in its own products, so it only names what was picked in Diagnose and is not on it yet. Null when nothing is. */
+export function missedPicksNote(visitId, products, onForm) {
+  const has = new Set((onForm || []).map((row) => idKey(row.productId)));
+  const names = (products || []).filter(({ id }) => visitPicks(visitId).includes(idKey(id)) && !has.has(idKey(id))).map(({ name }) => name);
+  return names.length ? `Picked in Diagnose and not added yet: ${names.join(", ")}.` : null;
 }
 
 /** The technician took a picked product off the finish screen. */
 export function forgetVisitPick(visitId, productId) {
   const without = (ids = []) => ids.filter((id) => id !== idKey(productId));
-  const { picks, added } = keptFor(visitId);
-  writeVisit(visitId, { picks: without(picks), added: without(added) });
+  const { picks, added } = keptFor(picksOf(visitId));
+  writeVisit(picksOf(visitId), { picks: without(picks), added: without(added) });
 }
 
 const DRY = { g: 1, oz: 28.3495, lb: 453.592 };

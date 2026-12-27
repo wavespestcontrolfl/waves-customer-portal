@@ -165,6 +165,22 @@ it.each([
   else expect(screen.queryByRole("alert")).toBeNull();
 });
 
+it("with five photos there is no room for another, so one can still come off, and nothing is read again by itself", async () => {
+  await diagnose({ line: "pest" }, "a", "b", "c", "d", "e");
+  expect(screen.queryByRole("button", { name: "Add photo" })).toBeNull();
+  await tap("Remove photo 2");
+  expect(button("Add photo")).toBeEnabled();
+  expect(button("Diagnose")).toBeEnabled();
+  expect(sent("/tech/snap-id/read")).toHaveLength(1);
+});
+
+it("a lawn product offered with no grass picked is for St. Augustine, so another grass in the photo warns", async () => {
+  const lawn = { ...FIRE, safety: null, answer: { ...FIRE.answer, section: "Lawn" } };
+  Object.assign(result, { grass: "bahia", rows: [lawn] });
+  await diagnose({ line: "" });
+  expect(screen.getByRole("alert")).toHaveTextContent("Check the grass. It looks like Bahia.");
+});
+
 it("nothing on the list, nothing wrong and too dark each still end in Not sure", async () => {
   Object.assign(result, { rows: [], check: null });
   await diagnose({ line: "pest" });

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
-import { atVisitRate, keepVisitPick, keepVisitRates, visitGallonRate, visitPicks, visitRate, visitRateIn } from "./visit-rates";
+import { atVisitRate, keepVisitPick, keepVisitRates, missedPicksNote, settleVisitPicks, visitGallonRate, visitPicks, visitRate, visitRateIn } from "./visit-rates";
 import { VISIT_RATES_KEY } from "./visit-rates-key";
 import { atMixedRate, gallonsPatch, perGallonOf } from "./spray-gallons";
 import { applyPropertySizedPestRows, pestFeetInUse, pestGallonsPatches } from "./fast-complete-dosage";
@@ -22,11 +22,28 @@ it("drops a visit's rates after two days, and reads nothing from a broken store"
   expect(visitRate("v1", "g")).toBeNull();
   keepVisitPick("v1", "p");
   expect(visitRate("v1", "g")).toBeNull(); // a new pick never brings an old rate back
-  localStorage.setItem(VISIT_RATES_KEY, JSON.stringify({ v1: { at: Date.now() - 49 * 3600000, rates: { g: high }, picks: ["old"] } }));
+  const old = Date.now() - 49 * 3600000;
+  localStorage.setItem(VISIT_RATES_KEY, JSON.stringify({ v1: { at: old, rates: { g: high } }, "picks:v1": { at: old, picks: ["p"] } }));
   keepVisitRates("v1", { h: high }, true);
   expect([visitRate("v1", "g"), visitPicks("v1")]).toEqual([null, []]);
   localStorage.setItem(VISIT_RATES_KEY, "{");
   expect(visitRate("v1", "g")).toBeNull();
+});
+
+it("a pick, or a finish screen opening, never keeps an old rate going longer", () => {
+  const nearly = Date.now() - 47 * 3600000;
+  localStorage.setItem(VISIT_RATES_KEY, JSON.stringify({ v9: { at: nearly, rates: { g: high } }, "picks:v9": { at: nearly, picks: ["p"] } }));
+  settleVisitPicks("v9", []);
+  keepVisitPick("v9", "q");
+  expect(JSON.parse(localStorage.getItem(VISIT_RATES_KEY)).v9.at).toBe(nearly);
+});
+
+it("names what was picked in Diagnose and is not on the full form", () => {
+  const products = [{ id: "G", name: "Gel" }, { id: "B", name: "Bait" }];
+  expect(missedPicksNote("v1", products, [])).toBeNull();
+  keepVisitPick("v1", "G");
+  expect(missedPicksNote("v1", products, [{ productId: "B" }])).toBe("Picked in Diagnose and not added yet: Gel.");
+  expect(missedPicksNote("v1", products, [{ productId: "G" }])).toBeNull();
 });
 
 it("records the gallons sprayed at the strength on the slider", () => {

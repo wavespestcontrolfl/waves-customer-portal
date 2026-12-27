@@ -121,16 +121,20 @@ function Rows({ read, photos, visitId, isAdmin }) {
   );
 }
 
+// The grass the lawn answers are for. Off a visit with none picked, the server takes a lawn to be St. Augustine (owner 2026-12-26).
+const grassOf = ({ rows, grass, visitId }) => grass || (!visitId && rows.some(({ answer }) => answer.section === "Lawn" && answer.answer === "use") && "st_augustine");
+
 // What the photos show, under the photo and the one thing to check by hand. `grass`: the one this lawn is taken to be.
 function Answer({ read, photos, grass, visitId, isAdmin }) {
   const { shows, rows, text, grass: seen } = read.result;
   if (text) return <Found result={{ ...text, summary: null }} />;
   const safety = rows.filter((row) => row.safety);
+  const taken = grassOf({ rows, grass, visitId });
   return <>
     {shows === "unreadable" && <ActionFeedback error>Could not see enough. Take closer photos.</ActionFeedback>}
     {shows === "nothing_wrong" && <ActionFeedback>Nothing wrong in these photos.</ActionFeedback>}
     {safety.length > 0 && <div role="alert" className="space-y-2 text-14" style={RED}>{safety.map((row) => <div key={row.slug}><strong>{row.name}:</strong> {row.safety}</div>)}</div>}
-    {grass && GRASSES[seen] && seen !== grass && <ActionFeedback error>{`Check the grass. It looks like ${GRASSES[seen]}.`}</ActionFeedback>}
+    {taken && GRASSES[seen] && seen !== taken && <ActionFeedback error>{`Check the grass. It looks like ${GRASSES[seen]}.`}</ActionFeedback>}
     <Rows read={read} photos={photos} visitId={visitId} isAdmin={isAdmin} />
   </>;
 }
@@ -153,6 +157,8 @@ function PhotoPicker({ photos, busy, read, onAdd, onRemove, onRead }) {
     {beside ? <div className="grid grid-cols-3 gap-3">
       <img src={photos[0].previewUrl} alt="Photo 1" className="block aspect-square w-full rounded-[14px] object-cover" />
       <div className="col-span-2 flex flex-col justify-between gap-2"><h3 className="m-0 text-18 font-medium">{headingOf(read.result)}</h3>{add}</div>
+      {/* No room for another: one comes off first. */}
+      {!add && <div className="col-span-3"><Photos photos={photos} onRemove={!busy && onRemove} /></div>}
     </div> : <>{add}{photos.length > 0 && <Photos photos={photos} onRemove={!busy && onRemove} />}</>}
     {photos.length > 0 && !read && <Button className="w-full" loading={busy === "read"} disabled={Boolean(busy)} onClick={onRead}>{busy === "read" ? "Reading" : "Diagnose"}</Button>}
   </>;
