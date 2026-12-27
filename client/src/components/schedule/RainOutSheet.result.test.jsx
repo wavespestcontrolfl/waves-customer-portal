@@ -56,6 +56,13 @@ async function move(onDone, onClose = vi.fn()) {
 }
 
 describe('RainOutSheet commit result', () => {
+  it('closes with the X before anything is moved', async () => {
+    const onClose = vi.fn();
+    render(<RainOutSheet service={{ id: 'visit-1', customerName: 'Fixture Customer' }} onClose={onClose} onDone={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('keeps a not-texted result on screen and locks a second Move', async () => {
     commitBody = { movedCount: 1, failedCount: 0, results: [{ id: 'visit-1', ok: true, smsSent: false }] };
     const onDone = vi.fn();

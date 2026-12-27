@@ -855,7 +855,7 @@ export default function RainOutSheet({ service, initialReason, onClose, onDone, 
   return (
     <UiSurface density="comfortable">
       <Dialog open className="admin-shell-v2 staff-visit-move" onClose={closeIfIdle} layer={110} aria-label="Quick Move Appointment">
-        <DialogHeader onClose={committed ? closeIfIdle : undefined}><DialogTitle>Quick Move</DialogTitle></DialogHeader>
+        <DialogHeader onClose={closeIfIdle} closeDisabled={busy}><DialogTitle>Quick Move</DialogTitle></DialogHeader>
         <DialogBody className="space-y-4">
           <MoveHeading service={service} options={options} />
           {!options && !error && <p className="py-4 text-center text-14 text-ink-secondary">Loading…</p>}
