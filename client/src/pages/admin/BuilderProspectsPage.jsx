@@ -1,8 +1,7 @@
+// admin-ui-standard: v1
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { Hammer } from "lucide-react";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
-  ActionFeedback, Badge, Button, Card, CardBody, Table, THead, TBody, TR, TH, TD, UiSurface,
+  ActionFeedback, Badge, Card, CardBody, Table, THead, TBody, TR, TH, TD, UiSurface,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETDateOnly } from "../../lib/timezone";
@@ -11,8 +10,8 @@ import { formatETDateOnly } from "../../lib/timezone";
 // pre-slab termite treatment. Pool builders come first. Nothing here is sent to anyone and no AI is used.
 
 const KINDS = [
-  { key: "pool", label: "Pool builders", noun: "pool permit", empty: "No pool builders pulled a permit in the last 12 months." },
-  { key: "home", label: "Home builders", noun: "new-home permit", empty: "No home builders pulled a new-home permit in the last 12 months." },
+  { key: "pool", noun: "pool permit", empty: "No pool builders pulled a permit in the last 12 months." },
+  { key: "home", noun: "new-home permit", empty: "No home builders pulled a new-home permit in the last 12 months." },
 ];
 
 // An error answer may carry no JSON body. A success whose body cannot be read (cut off on the way) is an error
@@ -37,7 +36,7 @@ const plural = (count, word) => `${countText(count)} ${word}${count === 1 ? "" :
 export function summaryText(data, noun) {
   const { permits, builders, through } = data.week;
   const span = through ? `in the 7 days to ${shortDay(through)}` : "in the newest 7 days on file";
-  return `${plural(permits, noun)} ${span}, from ${plural(builders, "builder")}.`;
+  return `${plural(permits, noun)} in unincorporated Manatee ${span}, from ${plural(builders, "builder")}.`;
 }
 
 // One request per kind. A late answer for a kind the owner already left is dropped.
@@ -136,9 +135,9 @@ function BuilderRow({ builder, kind, isOpen, sites, onToggle, onRetry }) {
             </span>
           )}
         </TD>
-        <TD data-label="License" className="whitespace-nowrap align-middle">{builder.license || "Not listed"}</TD>
+        <TD data-label="License" className="max-md:!hidden whitespace-nowrap align-middle">{builder.license || "Not listed"}</TD>
         <TD data-label="30 days" nums align="right" className={COUNT_CELL}>{countText(builder.permits30)}</TD>
-        <TD data-label="90 days" nums align="right" className={COUNT_CELL}>{countText(builder.permits90)}</TD>
+        <TD data-label="90 days" nums align="right" className={`max-md:!hidden ${COUNT_CELL}`}>{countText(builder.permits90)}</TD>
         <TD data-label="12 months" nums align="right" className={COUNT_CELL}>{countText(builder.permits365)}</TD>
         <TD data-label="Newest permit" nums className="whitespace-nowrap align-middle">{dayText(builder.lastPermit)}</TD>
       </TR>
@@ -187,26 +186,13 @@ function BuilderTable({ data, kind, jobSites }) {
   );
 }
 
-export default function BuilderProspectsPage({ embedded = false }) {
-  const [kind, setKind] = useState("pool");
+export default function BuilderProspectsPage({ view: kind }) {
   const active = KINDS.find((entry) => entry.key === kind);
   const { loading, error, data, load } = useBuilders(kind);
   const jobSites = useJobSites(kind);
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
-      {!embedded && <AdminCommandHeader variant="workspace" title="Builders" icon={Hammer} />}
-
-      <p className="m-0 mb-3 text-ui-body text-ink-secondary">Unincorporated Manatee only</p>
-
-      <div className="mb-3 flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Kind of builder">
-        {KINDS.map((entry) => (
-          <Button key={entry.key} size="sm" aria-pressed={kind === entry.key} onClick={() => setKind(entry.key)}>
-            {entry.label}
-          </Button>
-        ))}
-      </div>
-
       {loading && <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Loading builders…</div>}
       {error && <ActionFeedback error onRetry={load} className="mb-3">{error}</ActionFeedback>}
       {/* No permit on file yet (before the first county sync): no week and no 12-month claim to make. */}

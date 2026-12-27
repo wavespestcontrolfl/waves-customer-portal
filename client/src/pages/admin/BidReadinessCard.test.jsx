@@ -38,7 +38,7 @@ it("shows blocked status, kit coverage link, blockers, warnings, and per-bid act
   );
 
   expect(screen.getByText("Blocked")).toBeInTheDocument();
-  expect(screen.getByText(/2 of 6 required papers ready \(33%\)/)).toBeInTheDocument();
+  expect(screen.getByText(/2 of 6 required papers ready/)).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Open Bid kit" })).toHaveAttribute("href", "/admin/bids?tab=kit");
   expect(screen.getByText("Revenue $8,000.00")).toBeInTheDocument();
   expect(screen.getByText("Cost $6,000.00")).toBeInTheDocument();
@@ -72,7 +72,7 @@ it("shows ready status and healthy margin without blockers or warnings", () => {
   );
 
   expect(screen.getByText("Ready to submit")).toBeInTheDocument();
-  expect(screen.getByText(/5 of 5 required papers ready \(100%\)/)).toBeInTheDocument();
+  expect(screen.getByText(/5 of 5 required papers ready/)).toBeInTheDocument();
   expect(screen.getByText("55% gross margin")).toBeInTheDocument();
   expect(screen.queryByText("Blockers")).toBeNull();
   expect(screen.queryByText("Warnings")).toBeNull();

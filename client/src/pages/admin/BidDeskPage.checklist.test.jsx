@@ -43,7 +43,7 @@ afterEach(() => cleanup());
 it("shows a progress chip in the list", async () => {
   route({ "GET /admin/bid-desk/": LIST_ON });
   renderPage("/");
-  expect(await screen.findByText("7/12")).toBeInTheDocument();
+  expect(await screen.findByText("7 of 12 checked")).toBeInTheDocument();
 });
 
 it("starts a checklist from the bid's type, then ticks a line", async () => {
@@ -57,18 +57,18 @@ it("starts a checklist from the bid's type, then ticks a line", async () => {
     "PATCH /admin/bid-desk/b1/checklist/i1": tick,
   });
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Start checklist" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Start" }));
   await waitFor(() => expect(start).toHaveBeenCalled());
   expect(start.mock.calls[0][0].body).toEqual({});
   expect(await screen.findByText("Line 1")).toBeInTheDocument();
   expect(screen.getByText(/Section 3.2, page 4/)).toBeInTheDocument();
   const panel = () => within(screen.getByTestId("bid-checklist-panel"));
-  expect(panel().getByText("0/2")).toBeInTheDocument();
+  expect(panel().getByText("0 of 2 required lines checked")).toBeInTheDocument();
 
   fireEvent.click(screen.getByLabelText("Line 1"));
   await waitFor(() => expect(tick).toHaveBeenCalled());
   expect(tick.mock.calls[0][0].body).toEqual({ checked: true });
-  await waitFor(() => expect(panel().getByText("1/2")).toBeInTheDocument());
+  await waitFor(() => expect(panel().getByText("1 of 2 required lines checked")).toBeInTheDocument());
 });
 
 it("adds a custom line with its source text", async () => {
@@ -82,7 +82,7 @@ it("adds a custom line with its source text", async () => {
   await screen.findByText("Line 1");
   fireEvent.change(screen.getByLabelText("New line"), { target: { value: "Bring the lift permit" } });
   fireEvent.change(screen.getByLabelText("Quote or page from the solicitation"), { target: { value: "Page 9, item 4" } });
-  fireEvent.click(screen.getByRole("button", { name: "Add line" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
   await waitFor(() => expect(add).toHaveBeenCalled());
   expect(add.mock.calls[0][0].body).toEqual({ label: "Bring the lift permit", sourceText: "Page 9, item 4" });
 });
@@ -96,7 +96,7 @@ it("saves the type, the dates and the mandatory walk in one request", async () =
   fireEvent.change(screen.getByLabelText(/Questions due/), { target: { value: "2026-10-10T17:00" } });
   fireEvent.change(screen.getByLabelText(/Site visit or job walk/), { target: { value: "2026-10-12T09:30" } });
   fireEvent.click(screen.getByLabelText("Mandatory"));
-  fireEvent.click(screen.getByRole("button", { name: "Save bid details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save details" }));
   await waitFor(() => expect(patch).toHaveBeenCalled());
   expect(patch.mock.calls[0][0].body).toEqual({
     solicitationType: "rfp", scored: true, questionsDueAt: "2026-10-10T17:00", jobWalkAt: "2026-10-12T09:30", jobWalkMandatory: true,
@@ -123,7 +123,7 @@ it("lists the documents and links an estimate to its proposal", async () => {
   expect(screen.getByRole("button", { name: "Download bid-form.pdf" })).toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText("Estimate number or customer"), { target: { value: "EST-1001" } });
-  fireEvent.click(screen.getByRole("button", { name: "Search estimates" }));
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
   fireEvent.click(await screen.findByRole("button", { name: "Link" }));
   await waitFor(() => expect(link).toHaveBeenCalled());
   expect(link.mock.calls[0][0].body).toEqual({ estimateId: "e1", expected_updated_at: "2026-10-02T12:00:00.000Z" });
@@ -136,10 +136,9 @@ it("invites the submission record when Submitted is chosen, and saves it without
   route({ "GET /admin/bid-desk/": LIST_ON, "GET /admin/bid-desk/b1": () => reply(detail({ checklist: [item(1)], checklist_progress: { checked: 0, required: 1, total: 1 } })), "PATCH /admin/bid-desk/b1": patch });
   renderPage();
   await screen.findByText("Line 1");
-  expect(screen.queryByText(/Record when the bid was handed in/)).toBeNull();
+  expect(screen.queryByText(/not checked$/)).toBeNull();
   fireEvent.change(screen.getByLabelText("Decision"), { target: { value: "submitted" } });
-  expect(screen.getByText(/Record when the bid was handed in/)).toBeInTheDocument();
-  expect(screen.getByText(/1 required lines are not checked yet/)).toBeInTheDocument();
+  expect(screen.getByText("1 required line is not checked")).toBeInTheDocument();
   // Submitting with nothing typed is allowed.
   fireEvent.click(screen.getByRole("button", { name: "Save decision" }));
   await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
@@ -159,10 +158,10 @@ it("shows a template-read site visit date as unconfirmed and confirms it without
     "PATCH /admin/bid-desk/b1": confirm,
   });
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Confirm site visit date" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm visit" }));
   await waitFor(() => expect(confirm).toHaveBeenCalled());
   expect(confirm.mock.calls[0][0].body).toEqual({ jobWalkConfirmed: true, expected_updated_at: "2026-10-02T12:00:00.000Z" });
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm site visit date" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm visit" })).toBeNull());
 });
 
 it("shows no confirm button for a confirmed site visit date or when there is none", async () => {
@@ -172,7 +171,7 @@ it("shows no confirm button for a confirmed site visit date or when there is non
   });
   renderPage();
   await screen.findByLabelText(/Site visit or job walk/);
-  expect(screen.queryByRole("button", { name: "Confirm site visit date" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Confirm visit" })).toBeNull();
 });
 
 it("lists the stop checks first and marks them apart from the other lines", async () => {
@@ -195,7 +194,7 @@ it("saving only the type does not send the prefilled site visit or questions dat
   });
   renderPage();
   fireEvent.change(await screen.findByLabelText("Solicitation type"), { target: { value: "itb" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save bid details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save details" }));
   await waitFor(() => expect(patch).toHaveBeenCalled());
   const body = patch.mock.calls[0][0].body;
   expect(body).toEqual({ solicitationType: "itb", expected_updated_at: "2026-10-02T12:00:00.000Z" });
@@ -212,7 +211,7 @@ it("sends a date only after the operator edits that field", async () => {
   });
   renderPage();
   fireEvent.change(await screen.findByLabelText(/Site visit or job walk/), { target: { value: "2026-10-10T10:00" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save bid details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save details" }));
   await waitFor(() => expect(patch).toHaveBeenCalled());
   expect(patch.mock.calls[0][0].body).toEqual({ jobWalkAt: "2026-10-10T10:00", expected_updated_at: "2026-10-02T12:00:00.000Z" });
 });
@@ -226,12 +225,12 @@ it("ticking a checklist line moves the chip in the list row at once", async () =
     "PATCH /admin/bid-desk/b1/checklist/i1": tick,
   });
   renderPage();
-  const row = (await screen.findByRole("table"));
-  expect(within(row).getByText("0/2")).toBeInTheDocument();
   fireEvent.click(await screen.findByLabelText("Line 1"));
   await waitFor(() => expect(tick).toHaveBeenCalled());
-  await waitFor(() => expect(within(screen.getByRole("table")).getByText("1/2")).toBeInTheDocument());
-  expect(within(screen.getByRole("table")).queryByText("0/2")).toBeNull();
+  await screen.findByText("1 of 2 required lines checked");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(within(await screen.findByRole("table")).getByText("1 of 2 checked")).toBeInTheDocument();
+  expect(within(screen.getByRole("table")).queryByText("0 of 2 checked")).toBeNull();
 });
 
 it("with no live lines left, still offers Add missing lines for the bid's type and starts from it", async () => {
@@ -242,8 +241,8 @@ it("with no live lines left, still offers Add missing lines for the bid's type a
     "POST /admin/bid-desk/b1/checklist/start?add=missing": add,
   });
   renderPage();
-  expect(await screen.findByRole("button", { name: "Start checklist" })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Add missing lines for this type" }));
+  expect(await screen.findByRole("button", { name: "Start" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Add missing" }));
   await waitFor(() => expect(add).toHaveBeenCalled());
   expect(add.mock.calls[0][0].body).toEqual({});
 });
@@ -256,11 +255,11 @@ it("offers no Add missing lines when nothing is missing, and shows the server's 
     "POST /admin/bid-desk/b1/checklist/start": start,
   });
   renderPage();
-  const startButton = await screen.findByRole("button", { name: "Start checklist" });
-  expect(screen.queryByRole("button", { name: "Add missing lines for this type" })).toBeNull();
+  const startButton = await screen.findByRole("button", { name: "Start" });
+  expect(screen.queryByRole("button", { name: "Add missing" })).toBeNull();
   fireEvent.click(startButton);
   expect(await screen.findByText("All template lines for this type were removed. Add lines by hand.")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Add line" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Add" })).toBeInTheDocument();
 });
 
 it("downloads a document through the email attachment route, built by the page from the email id and the Gmail attachment id", async () => {
@@ -295,10 +294,10 @@ it("offers Add missing lines once the type changes on a checklist that is alread
   });
   renderPage();
   await screen.findByLabelText("Line 1");
-  expect(screen.queryByRole("button", { name: "Add missing lines for this type" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add missing" })).toBeNull();
   fireEvent.change(screen.getByLabelText("Solicitation type"), { target: { value: "itb" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save bid details" }));
-  expect(await screen.findByRole("button", { name: "Add missing lines for this type" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Save details" }));
+  expect(await screen.findByRole("button", { name: "Add missing" })).toBeInTheDocument();
 });
 
 it("edits a line's wording, source text and required flag", async () => {
@@ -342,7 +341,7 @@ it("offers Add missing lines for a bid with no solicitation type when template l
     "POST /admin/bid-desk/b1/checklist/start?add=missing": add,
   });
   renderPage();
-  fireEvent.click(await screen.findByRole("button", { name: "Add missing lines for this type" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add missing" }));
   await waitFor(() => expect(add).toHaveBeenCalled());
   expect(add.mock.calls[0][0].body).toEqual({});
 });
@@ -391,7 +390,7 @@ it("preserves pending bid-detail and submission drafts when a 409 reload updates
   const walk = await screen.findByLabelText("Site visit or job walk (Eastern time)");
   fireEvent.change(walk, { target: { value: "2026-10-18T10:30" } });
   fireEvent.change(screen.getByLabelText("Confirmation number or receipt"), { target: { value: "RCPT-77" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save bid details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save details" }));
   expect(await screen.findByText(/Not saved: This bid changed/)).toBeInTheDocument();
   await waitFor(() => expect(screen.getByLabelText("Solicitation type")).toHaveValue("itb"));
   expect(screen.getByLabelText("Site visit or job walk (Eastern time)")).toHaveValue("2026-10-18T10:30");
@@ -417,7 +416,7 @@ it("shows both competing server and draft values in Details and Submission on a 
   renderPage();
   fireEvent.change(await screen.findByLabelText("Solicitation type"), { target: { value: "rfq" } });
   fireEvent.change(screen.getByLabelText("Confirmation number or receipt"), { target: { value: "LOCAL-11" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save bid details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save details" }));
   expect(await screen.findByText(/Solicitation type is now "Invitation to bid \(ITB\)" on the server \(your draft: "Request for quote \(RFQ\)"\)/)).toBeInTheDocument();
   expect(screen.getByText(/Confirmation number is now "SERVER-99" on the server \(your draft: "LOCAL-11"\)/)).toBeInTheDocument();
 });

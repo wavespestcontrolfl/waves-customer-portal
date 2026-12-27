@@ -1,8 +1,7 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Mail } from "lucide-react";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
-  ActionFeedback, Button, Card, CardBody, Table, THead, TBody, TR, TH, TD, UiSurface,
+  ActionFeedback, Card, CardBody, Table, THead, TBody, TR, TH, TD, UiSurface,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETDate, formatETDateOnly } from "../../lib/timezone";
@@ -11,12 +10,6 @@ import { formatETDate, formatETDateOnly } from "../../lib/timezone";
 // get a postcard in a later step, with each home's shadow price. Nothing here is sent to anyone, no AI is used and no row
 // is written.
 
-const VIEWS = [
-  { key: "live", label: "Homes" },
-  { key: "not_eligible", label: "Ineligible" },
-  { key: "unmatched", label: "Unmatched" },
-];
-const GROUP_LABELS = { eligible: "Card", held_back: "Held back" };
 // One plain label for each reason the run writes (services/mail/new-home-list.js). An unknown code shows as it is.
 const REASON_LABELS = {
   company_buyer: "Company buyer",
@@ -148,16 +141,10 @@ function useMail(view) {
   return { ...state, load };
 }
 
-function CountCard({ label, value, note }) {
-  return (
-    <Card>
-      <CardBody>
-        <div className="text-ui-body text-ink-secondary">{label}</div>
-        <div className="text-2xl font-semibold text-zinc-900">{countText(value)}</div>
-        {note && <div className="text-ui-body text-ink-secondary">{note}</div>}
-      </CardBody>
-    </Card>
-  );
+// How many homes sit in each group, only the groups that hold any.
+export function countsText({ eligible, heldBack, notEligible, unmatched }) {
+  return [[eligible, "get a card"], [heldBack, "held back without a card"], [notEligible, "ineligible"], [unmatched, "unmatched"]]
+    .filter(([count]) => count > 0).map(([count, label]) => `${countText(count)} ${label}`).join(" · ");
 }
 
 const buyerText = (row) => (row.recipientNames.length ? row.recipientNames.join(", ") : "Not listed");
@@ -169,25 +156,20 @@ function HomesTable({ rows }) {
         <Table aria-label="Homes" layout="records" className="min-[1101px]:min-w-[760px]">
           <THead>
             <TR>
-              <TH>Recorded</TH>
               <TH>Buyer</TH>
               <TH>Address</TH>
-              <TH>Subdivision</TH>
-              <TH>Group</TH>
               <TH>Shadow price</TH>
+              <TH>Recorded</TH>
+              <TH>Subdivision</TH>
             </TR>
           </THead>
           <TBody>
             {rows.map((row) => (
               <TR key={row.id}>
-                <TD data-label="Recorded" nums className="whitespace-nowrap align-top">{dayText(row.recordedDate)}</TD>
-                <TD data-label="Buyer" className="align-top"><span className="text-ui-body font-medium text-zinc-900">{buyerText(row)}</span></TD>
+                <TD className="align-top"><span className="text-ui-body font-medium text-zinc-900">{buyerText(row)}</span></TD>
                 <TD data-label="Address" className="align-top">
                   {[row.addressLine1, row.city, row.zip].filter(Boolean).join(", ") || "Not listed"}
-                  {row.pageSlug && <div className="text-ui-body text-ink-secondary">{`gowavesfl.com/${row.pageSlug}`}</div>}
                 </TD>
-                <TD data-label="Subdivision" className="align-top">{row.subdivision || "Not listed"}</TD>
-                <TD data-label="Group" className="align-top">{GROUP_LABELS[row.status] || row.status}</TD>
                 <TD data-label="Shadow price" className="align-top">
                   {row.status === "eligible" ? (
                     <>
@@ -197,6 +179,8 @@ function HomesTable({ rows }) {
                     </>
                   ) : <span className="text-ui-body text-ink-secondary">No card</span>}
                 </TD>
+                <TD data-label="Recorded" nums className="whitespace-nowrap align-top">{dayText(row.recordedDate)}</TD>
+                <TD data-label="Subdivision" className="max-md:!hidden align-top">{row.subdivision || "Not listed"}</TD>
               </TR>
             ))}
           </TBody>
@@ -213,23 +197,23 @@ function MissedTable({ rows, label }) {
         <Table aria-label={label} layout="records" className="min-[1101px]:min-w-[760px]">
           <THead>
             <TR>
-              <TH>Recorded</TH>
               <TH>Buyer</TH>
-              <TH>Lot</TH>
               <TH>Reason</TH>
+              <TH>Lot</TH>
+              <TH>Recorded</TH>
             </TR>
           </THead>
           <TBody>
             {rows.map((row) => (
               <TR key={row.id}>
-                <TD data-label="Recorded" nums className="whitespace-nowrap align-top">{dayText(row.recordedDate)}</TD>
-                <TD data-label="Buyer" className="align-top"><span className="text-ui-body font-medium text-zinc-900">{buyerText(row)}</span></TD>
-                <TD data-label="Lot" className="align-top">{row.legalDescription || "Not listed"}</TD>
+                <TD className="align-top"><span className="text-ui-body font-medium text-zinc-900">{buyerText(row)}</span></TD>
                 <TD data-label="Reason" className="align-top">
                   {reasonLabel(row.reason)}
                   {/* A home mailed earlier can become not eligible later: staff still see that its card went out. */}
                   {mailedText(row) && <div className="text-ui-body text-ink-secondary">{mailedText(row)}</div>}
                 </TD>
+                <TD data-label="Lot" className="align-top">{row.legalDescription || "Not listed"}</TD>
+                <TD data-label="Recorded" nums className="whitespace-nowrap align-top">{dayText(row.recordedDate)}</TD>
               </TR>
             ))}
           </TBody>
@@ -239,50 +223,28 @@ function MissedTable({ rows, label }) {
   );
 }
 
-export default function MailProspectsPage({ embedded = false }) {
-  const [view, setView] = useState(VIEWS[0].key);
+export default function MailProspectsPage({ view }) {
   const { loading, error, data, load } = useMail(view);
   const reasons = data ? data.reasons.filter((entry) => entry.status === view) : [];
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
-      {!embedded && <AdminCommandHeader variant="workspace" title="Mail" icon={Mail} />}
-
       {loading && <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Loading the mail list…</div>}
       {error && <ActionFeedback error onRetry={load} className="mb-3">{error}</ActionFeedback>}
 
       {data && (
         <>
-          {hasRun(data) && <div className="mb-3 grid grid-cols-2 gap-2 lg:grid-cols-4">
-            <CountCard label="Get a card" value={data.counts.eligible} />
-            <CountCard label="Held back" value={data.counts.heldBack} note="No card: the comparison group" />
-            <CountCard label="Ineligible" value={data.counts.notEligible} />
-            <CountCard label="Unmatched" value={data.counts.unmatched} />
-          </div>}
-          <p className="mb-1 text-ui-body text-zinc-900">{runText(data)}</p>
-          {hasRun(data) && data.priceCounts && <p className="mb-3 text-ui-body text-zinc-900">{priceCountsText(data.priceCounts)}</p>}
-        </>
-      )}
-
-      <div className="mb-3 flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="View">
-        {VIEWS.map((entry) => (
-          <Button key={entry.key} size="sm" aria-pressed={view === entry.key} onClick={() => setView(entry.key)}>
-            {entry.label}
-          </Button>
-        ))}
-      </div>
-
-      {data && (
-        <>
+          {countsText(data.counts) && <p className="mb-1 text-ui-body font-medium text-zinc-900">{countsText(data.counts)}</p>}
+          <p className="mb-1 text-ui-body text-ink-secondary">{runText(data)}</p>
+          {hasRun(data) && data.priceCounts && <p className="mb-3 text-ui-body text-ink-secondary">{priceCountsText(data.priceCounts)}</p>}
           {reasons.length > 0 && (
             <ul className="m-0 mb-3 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-ui-body text-zinc-900" aria-label="Reasons">
               {reasons.map((entry) => <li key={`${entry.status}-${entry.reason}`}>{reasonLabel(entry.reason)}: {countText(entry.count)}</li>)}
             </ul>
           )}
-          {data.rows.length === 0 && <div className="px-3 py-8 text-center text-ui-body text-ink-secondary">Nothing here yet.</div>}
           {data.rows.length > 0 && (view === "live"
             ? <HomesTable rows={data.rows} />
-            : <MissedTable rows={data.rows} label={VIEWS.find((entry) => entry.key === view).label} />)}
+            : <MissedTable rows={data.rows} label={view === "unmatched" ? "Unmatched" : "Ineligible"} />)}
           {data.truncated && <p className="mt-3 text-ui-body text-ink-secondary">Showing the newest 300.</p>}
         </>
       )}
