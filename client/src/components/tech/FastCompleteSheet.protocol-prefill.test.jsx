@@ -138,10 +138,10 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     expect(topInput.value).toBe('');
     fireEvent.click(screen.getByRole('button', { name: 'Use 10 lb · 2 lb/1k · 5,000 sq ft' }));
     expect(amountBox('Topchoice Granular Insecticide').value).toBe('10');
-    expect(unitBox('Topchoice Granular Insecticide').value).toBe('lb');
+    expect(within(screen.getByRole('group', { name: 'Topchoice Granular Insecticide' })).getByText('lb')).toBeTruthy();
   });
 
-  test('Bee/Wasp shows 1-tap protocol picker pills with blank seeded products', async () => {
+  test('Bee/Wasp lists the products on its card, off until they are tapped', async () => {
     const svc = {
       id: 'svc-bw', customerName: 'Pat Jones', serviceType: 'Bee / Wasp Nest Removal', serviceKey: 'bee_wasp_removal',
       reportFlow: true, laneFlow: true, laneKey: 'bee_wasp', typedFlow: false, status: 'confirmed',
@@ -164,12 +164,12 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    const deltaPill = await screen.findByRole('button', { name: '+ Delta Dust' });
-    fireEvent.click(deltaPill);
-
-    const dialog = screen.getByRole('group', { name: 'Delta Dust' });
-    expect(within(dialog).getByLabelText('How much?').value).toBe('');
-    expect(within(dialog).getByRole('button', { name: 'Spot treatment' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(await screen.findByRole('button', { name: 'Delta Dust — not used' }));
+    const line = screen.getByRole('group', { name: 'Delta Dust' });
+    expect(within(line).getByLabelText('How much?').value).toBe('');
+    expect(within(line).getByText('2 to 3 g per sq yd')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Atticus Antapex WSG — not used' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^\+ (Delta Dust|Atticus)/ })).toBeNull();
   });
 
   test('a spider re-service opens with nothing recorded, and a tapped product is recorded alone at the strength mixed', async () => {
