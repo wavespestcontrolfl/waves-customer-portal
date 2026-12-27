@@ -256,6 +256,21 @@ describeDb('truck watch', () => {
     expect(await titles(tech)).toEqual([]);
   });
 
+  test('home is home, even inside a personal fence', async () => {
+    const [fence] = await db('geo_fences').insert({ name: 'QA home', fence_type: 'personal', ...HOME }).returning('id');
+    try {
+      const tech = await makeTech();
+      await makeVisit(tech, { status: 'completed' });
+      await drive(tech, HOME, CUSTOMER, at('08:30'), at('09:00'));
+      await drive(tech, CUSTOMER, HOME, at('10:00'), at('10:30'));
+      await drive(tech, HOME, CUSTOMER, at('11:30'), at('12:00'));
+      await run(at('07:01', NEXT));
+      expect(await titles(tech)).toEqual([]);
+    } finally {
+      await db('geo_fences').where({ id: fence.id }).del();
+    }
+  });
+
   test('the morning list names only the long stops that were nowhere we work, once', async () => {
     const tech = await makeTech();
     await makeVisit(tech, { status: 'completed' });

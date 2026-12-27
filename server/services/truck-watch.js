@@ -208,7 +208,9 @@ async function nearestCustomer({ lat, lng }) {
 const visitPins = async (day) => (await db('scheduled_services').where({ scheduled_date: day }).whereNotNull('lat').select('lat', 'lng'))
   .map((row) => ctx.usablePin(row.lat, row.lng)).filter(Boolean);
 
-const PLACE_WORDS = { home: 'at home', business: 'at a Waves location', supplier: 'at a supplier' };
+const PLACE_WORDS = { business: 'at a Waves location', supplier: 'at a supplier' };
+/** The words for a place we know, else undefined. Home comes first: a personal fence can be drawn around it. */
+const knownPlace = (point, places, home) => (ctx.within(home, point, places.radius) ? 'at home' : PLACE_WORDS[kindOfPoint(point, { ...places, home })]);
 const nearWords = (near) => (near?.city ? `near ${near.city}` : 'at an unknown place');
 const mapLink = ({ lat, lng }) => `https://www.google.com/maps?q=${lat.toFixed(5)},${lng.toFixed(5)}`;
 
@@ -266,7 +268,7 @@ async function watchDrives(tech, now, places) {
     // On a work day, the way home is the way home however late it is; with no home known yet, nobody can tell.
     const wayHome = !work.off && (!home || (isHome(end) && !isHome({ lat: trip.startLat, lng: trip.startLng })));
     if (wayHome || !outsideWork(work, trip.startMs)) continue;
-    const place = PLACE_WORDS[kindOfPoint(end, { ...places, home })] || nearWords(await nearestCustomer(end));
+    const place = knownPlace(end, places, home) || nearWords(await nearestCustomer(end));
     const start = new Date(trip.startMs);
     await tellOffice({
       technicianId: tech.id, key: `truck-off-hours:${tech.id}:${outings.get(trip.tripId)}`, link: dayLink(day),
@@ -291,7 +293,7 @@ async function extraStops(tech, day, now, places) {
   const extra = [];
   for (const stop of long) {
     // Outside work hours the drive itself was already told.
-    if (outsideWork(work, stop.startMs) || PLACE_WORDS[kindOfPoint(stop, { ...places, home })]) continue;
+    if (outsideWork(work, stop.startMs) || knownPlace(stop, places, home)) continue;
     if (booked.some((pin) => ctx.within(pin, stop, places.radius))) continue;
     const near = await nearestCustomer(stop);
     if (!near || !ctx.isWithin(near.meters, places.radius)) extra.push({ ...stop, place: nearWords(near) });
