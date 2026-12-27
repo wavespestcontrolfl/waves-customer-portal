@@ -329,7 +329,7 @@ async function resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from
 // Technician alerts are off (tech-alerts.js). A customer's text already rang the office (sms_reply); one from a number that is
 // no customer's (an on-site contact, a new person) rang only this technician, so the office is told.
 async function tellOfficeOfText({ tech, card, matchedCustomer, from, text, snippet, messageSid }) {
-  if (matchedCustomer) return true;
+  if (matchedCustomer || require('./internal-test-customers').isInternalTestContact({ phone: from })) return true;
   await require('./tech-alerts').tellOffice({
     technicianId: tech.id, key: `tech-line-text:${messageSid}`, detail: text || snippet, link: `/admin/communications?message=${encodeURIComponent(messageSid)}`,
     customer: /^(Unknown sender|On-site contact)$/.test(card.senderName) ? displayPhone(from) : card.senderName,

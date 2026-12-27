@@ -228,10 +228,10 @@ describeDb('technician alerts off', () => {
   test('a text to a technician\'s number from a stranger reaches the admin, words and all', async () => {
     const line = '+19413529161';
     const holder = await db('technicians').where({ twilio_number: line }).first('id');
-    if (holder) await db('technicians').where({ id: holder.id }).update({ twilio_number: null });
-    await db('technicians').where({ id: tech }).update({ twilio_number: line });
     const sid = `SM${randomUUID().replace(/-/g, '')}`;
     try {
+      if (holder) await db('technicians').where({ id: holder.id }).update({ twilio_number: null });
+      await db('technicians').where({ id: tech }).update({ twilio_number: line });
       await require('../services/tech-line').notifyTechLineText({ lineNumber: line, from: '+19415550188', body: 'Is anyone coming today?', messageSid: sid });
       await settle();
     } finally {

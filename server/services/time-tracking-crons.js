@@ -50,6 +50,12 @@ async function sendStaffNotice(tech, { type, dedupeKey, headline, message, paylo
     await TwilioService.sendSMS(cell, message, { messageType: 'internal_alert', allowOwnerSms: true });
     return true;
   }
+  // The office first, then the card that says it was told: the notification's own key stops a repeat, so a stop between the
+  // two, or a write that failed, only means the next run does it again.
+  if (toOffice) {
+    if (await db('tech_notifications').where({ dedupe_key: dedupeKey }).first('id')) return false;
+    if (!(await tellOffice({ technicianId: tech.id, key: dedupeKey, link: TIMESHEETS_URL, expiresAt, ...office }))) return false;
+  }
   const inserted = await db('tech_notifications')
     .insert({
       technician_id: tech.id,
@@ -61,13 +67,7 @@ async function sendStaffNotice(tech, { type, dedupeKey, headline, message, paylo
     .onConflict('dedupe_key')
     .ignore()
     .returning('id');
-  if (!inserted.length) return false;
-  if (toOffice) {
-    const told = await tellOffice({ technicianId: tech.id, key: dedupeKey, link: TIMESHEETS_URL, expiresAt, ...office });
-    // Not on record: the once-a-day row goes too, so the next run tries again.
-    if (!told) await db('tech_notifications').where({ dedupe_key: dedupeKey }).del();
-    return told;
-  }
+  if (!inserted.length || toOffice) return inserted.length > 0;
   try {
     const PushService = require('./push-notifications');
     await PushService.sendToAdminUser(tech.id, {
