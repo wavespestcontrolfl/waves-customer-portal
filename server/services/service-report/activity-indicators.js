@@ -1756,6 +1756,7 @@ const WORK_PHRASE_FIELDS = {
     phrases: {
       'Sealed entry point': 'sealed the noted entry points',
       'Installed hardware cloth / mesh': 'installed rodent-resistant mesh',
+      'Installed sealant': 'sealed gaps with sealant',
       'Installed sealant / foam / backer': 'installed sealant with mesh backing',
       'Repaired screen / vent': 'repaired the damaged screen and vent areas',
       'Installed door sweep / seal': 'installed door sweeps and seals',
