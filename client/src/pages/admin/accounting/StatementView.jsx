@@ -19,7 +19,7 @@ function RevenueSplit({ parts, revenue }) {
       <ul className="m-0 mt-2 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-14">
         {parts.map((part) => (
           <li key={part.name} className="flex items-center gap-1.5 text-[var(--text-secondary)]">
-            <span aria-hidden className={cn("h-2.5 w-2.5 rounded-xs", part.tone)} />
+            <span aria-hidden className={cn("h-2.5 w-2.5 rounded-[3px]", part.tone)} />
             {part.name} <span className="font-medium text-[var(--text-primary)] u-nums">{percentOf(part.cents, revenue)}</span>
           </li>
         ))}

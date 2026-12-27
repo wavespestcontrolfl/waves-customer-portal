@@ -1,6 +1,6 @@
 // Check out appointment — mobile-only, full-screen sheet opened from
-// MobileAppointmentDetailSheet's "Review & checkout" CTA. Square-style
-// layout per IMG_3729: Charge button up top, service line items below,
+// MobileAppointmentDetailSheet's "Review & checkout" CTA.
+// Layout: Charge button up top, service line items below,
 // Add Service / Add Item or Discount buttons at the bottom.
 //
 // "Charge" mints an invoice via POST /admin/schedule/:id/invoice and hands

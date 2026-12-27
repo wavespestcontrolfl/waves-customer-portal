@@ -97,11 +97,14 @@ export default {
         normal: '0',
         label: '0.06em',
       },
+      // Admin screens set the --corner-* values (admin-waves.css): 10px controls,
+      // 14px panels. Everywhere else the variable is not set and the size after it applies.
       borderRadius: {
-        xs: '3px',
-        sm: '4px',
-        md: '6px',
-        lg: '8px',
+        DEFAULT: 'var(--corner-control, 0.25rem)',
+        xs: 'var(--corner-control, 3px)',
+        sm: 'var(--corner-control, 4px)',
+        md: 'var(--corner-panel, 6px)',
+        lg: 'var(--corner-panel, 8px)',
       },
       borderWidth: {
         hairline: '0.5px',

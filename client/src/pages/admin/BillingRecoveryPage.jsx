@@ -416,7 +416,7 @@ const searchLists = (query, { leaks, drafts, aging, atRisk }) => ({
   accounts: found(query, atRisk.data?.accounts, accountText),
 });
 
-// A tab has no count until its read has finished well.
+// A tab has no count until its read has finished well, and none when nothing is there (no row of zeros).
 function tabSections({ leaks, drafts, aging, atRisk }, lists) {
   const counts = {
     visits: leaks.current && lists.visits.length + lists.review.length,
@@ -424,7 +424,7 @@ function tabSections({ leaks, drafts, aging, atRisk }, lists) {
     unpaid: aging.current && lists.balances.length,
     "at-risk": atRisk.current && lists.accounts.length,
   };
-  return Object.entries(TABS).map(([key, label]) => ({ key, label: counts[key] === false ? label : `${label} ${counts[key]}` }));
+  return Object.entries(TABS).map(([key, label]) => ({ key, label: counts[key] ? `${label} ${counts[key]}` : label }));
 }
 
 export default function BillingRecoveryPage() {

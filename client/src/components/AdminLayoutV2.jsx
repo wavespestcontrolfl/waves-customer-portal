@@ -5,12 +5,11 @@ import { clearStaffDeviceData, getStaffDeviceDataEpoch, isSameStaffSessionRenewa
 import { IntelligenceBarPageDataProvider } from '../hooks/useIntelligenceBarPageData';
 import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/ScheduleSaveNotice';
 /*
- * AdminLayoutV2 — Square Dashboard-inspired light admin shell.
+ * AdminLayoutV2 — the Waves admin shell (light and dark).
  *
  * The default admin shell for all users (V1 AdminLayout + AdminLayoutGate
- * were deleted in the V1→V2 migration). See DECISIONS.md entry dated
- * 2026-04-18 for the palette/typography rationale (warm stone, not
- * clinical zinc). The `admin-shell-v2` className below is kept as a
+ * were deleted in the V1→V2 migration). Colors come from admin-waves.css and
+ * admin-dark.css. The `admin-shell-v2` className below is kept as a
  * stable selector for the shared admin theme and layout rules.
  */
 import { Fragment, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react";
@@ -193,7 +192,7 @@ function WorkspaceStatus({ status }) {
 }
 
 // Pages with no menu entry still name themselves in the phone top bar.
-const UNLISTED_PAGE_TITLES = { "/admin/agent-estimate": "Agent estimate", "/admin/tool-health": "Tool health", "/admin/mic-test": "Mic test" };
+const UNLISTED_PAGE_TITLES = { "/admin/accounting": "Ledger", "/admin/agent-estimate": "Agent estimate", "/admin/tool-health": "Tool health", "/admin/mic-test": "Mic test" };
 
 function useWorkspaceViewport(location) {
   const isMobile = useIsMobile();

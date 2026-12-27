@@ -2,10 +2,14 @@
 // office's Dispatch and the technician's Today). A held visit leaves the route and gets no reminders until the office
 // releases it. Hidden while the server's day feed says visitHold is off. Sends nothing to a customer.
 import { useEffect, useState } from 'react';
+import { buttonStyles } from '../ui';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const HOLDABLE = ['pending', 'confirmed'];
 const NOTE_MAX = 280;
+// The same buttons as the rest of the visit sheet.
+const HOLD_BTN = buttonStyles({ density: 'comfortable', className: 'w-full' });
+const HOLD_BTN_STYLE = { padding: '14px 12px', fontSize: 15 };
 
 async function holdFetch(path, body) {
   const r = await fetch(`${API_BASE}${path}`, {
@@ -55,8 +59,8 @@ function HoldConfirmPanel({ service, note, busy, error, onNoteChange, onConfirm,
           type="button"
           onClick={onConfirm}
           disabled={busy}
-          className="w-full rounded-full border-0 bg-zinc-900 text-white font-medium u-focus-ring disabled:opacity-50"
-          style={{ padding: '14px 20px', fontSize: 16 }}
+          className={HOLD_BTN}
+          style={HOLD_BTN_STYLE}
         >
           {busy ? 'Saving…' : 'Confirm hold'}
         </button>
@@ -64,8 +68,8 @@ function HoldConfirmPanel({ service, note, busy, error, onNoteChange, onConfirm,
           type="button"
           onClick={onCancel}
           disabled={busy}
-          className="w-full rounded-full bg-white border border-hairline border-solid border-zinc-200 text-zinc-900 font-medium u-focus-ring disabled:opacity-50"
-          style={{ padding: '14px 20px', fontSize: 16 }}
+          className={buttonStyles({ density: 'comfortable', variant: 'ghost', className: 'w-full' })}
+          style={HOLD_BTN_STYLE}
         >
           Keep on route
         </button>
@@ -87,8 +91,8 @@ function ReleaseHoldPanel({ busy, error, onRelease }) {
         type="button"
         onClick={onRelease}
         disabled={busy}
-        className="w-full rounded-full bg-white border border-hairline border-solid border-zinc-200 text-zinc-900 font-medium u-focus-ring disabled:opacity-50"
-        style={{ padding: '14px 20px', fontSize: 16 }}
+        className={HOLD_BTN}
+        style={HOLD_BTN_STYLE}
       >
         {busy ? 'Releasing…' : 'Release hold'}
       </button>
@@ -130,8 +134,8 @@ export default function VisitHoldControls({ service, enabled = false, adminActio
       <button
         type="button"
         onClick={() => setConfirming(true)}
-        className="w-full rounded-full bg-white border border-hairline border-solid border-zinc-200 text-zinc-900 font-medium u-focus-ring"
-        style={{ padding: '14px 20px', fontSize: 16 }}
+        className={HOLD_BTN}
+        style={HOLD_BTN_STYLE}
       >
         Customer will call - put on hold
       </button>

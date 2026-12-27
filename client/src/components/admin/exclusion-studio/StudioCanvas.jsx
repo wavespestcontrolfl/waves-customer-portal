@@ -114,7 +114,7 @@ export default function StudioCanvas({ imageUrl, frame, runs, pins, starterPoint
   return (
     <div className="relative flex-1 min-h-[260px] overflow-hidden bg-zinc-100 select-none" style={{ touchAction: 'none' }}>
       <div className="absolute top-2 right-2 z-10 flex items-center gap-1 rounded-xs bg-white/95 border-hairline border-zinc-200 p-1 shadow-xs">
-        {ZOOM_STEPS.map((step) => <button key={step} type="button" onClick={() => { g.setZoom(step); if (step === 1) g.setPan({ x: 0, y: 0 }); }} className={`px-2 py-1 text-14 rounded-xs font-medium ${g.zoom === step ? 'bg-zinc-900 text-white' : 'text-zinc-700 hover:bg-zinc-100'}`}>{step}x</button>)}
+        {ZOOM_STEPS.map((step) => <button key={step} type="button" onClick={() => { g.setZoom(step); if (step === 1) g.setPan({ x: 0, y: 0 }); }} className={`px-2 py-1 text-14 rounded-xs font-medium ${g.zoom === step ? 'bg-[var(--waves-ocean)] text-[var(--surface-primary)]' : 'text-zinc-700 hover:bg-zinc-100'}`}>{step}x</button>)}
       </div>
       <div ref={stageRef} data-testid="studio-canvas-stage" onPointerDown={g.onPointerDown} onPointerMove={g.onPointerMove} onPointerUp={g.onPointerUp} onPointerCancel={g.onPointerUp} className="relative mx-auto h-full max-w-[680px] aspect-square overflow-hidden bg-[#FCFBF8]">
         <div style={{ position: 'absolute', inset: 0, transform: `translate(${g.pan.x}px, ${g.pan.y}px) scale(${g.zoom})`, transformOrigin: 'center center' }}>

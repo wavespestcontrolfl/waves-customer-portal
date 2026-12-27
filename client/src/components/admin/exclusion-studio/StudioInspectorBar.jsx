@@ -1,5 +1,6 @@
 // Exclusion Studio bottom inspector: active run/pin editor (tape/laser override, 1-tap camera
 // photo upload, $0 homeowner caption), $0 Street View & Look Around links, and private Route-Profit Bar.
+import { Button } from '../../ui';
 import { PIN_CATEGORIES, RUN_KINDS, pinPriceLabel, computeRouteProfit, effectiveRunFeet } from '../../../lib/exclusionStudioModel';
 
 function RunEditor({ run, frame, onUpdateRun, onDeleteRun }) {
@@ -9,7 +10,7 @@ function RunEditor({ run, frame, onUpdateRun, onDeleteRun }) {
     <div data-testid="studio-run-editor" className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-14 font-medium text-zinc-900">{meta.label} · {feet > 0 ? `${feet} ft (${source === 'tape_laser' ? 'Tape / Laser' : 'Aerial'})` : 'Enter tape / laser ft to price'}</span>
-        <button type="button" onClick={() => onDeleteRun(run.id)} className="px-2.5 py-1 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700 hover:bg-zinc-100">Delete</button>
+        <Button variant="ghost" density="comfortable" onClick={() => onDeleteRun(run.id)}>Delete</Button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <label className="text-14 text-zinc-700 flex items-center gap-2">Tape / laser override (ft)<input type="number" min="0" step="0.5" value={run.manualFeet ?? ''} placeholder={String(run.measuredFeet || feet)} onChange={(e) => onUpdateRun(run.id, { manualFeet: e.target.value === '' ? null : Number(e.target.value) })} className="w-24 px-2 py-1.5 text-14 rounded-xs border-hairline border-zinc-300 bg-white text-zinc-900" /></label>
@@ -24,7 +25,7 @@ function PinEditor({ spotPrice, pin, uploading, onUpdatePin, onDeletePin, onUplo
     <div data-testid="studio-pin-editor" className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <span className="text-14 font-medium text-zinc-900">Pin #{pin.n}</span>
-        <button type="button" onClick={() => onDeletePin(pin.id)} className="px-2.5 py-1 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700 hover:bg-zinc-100">Delete</button>
+        <Button variant="ghost" density="comfortable" onClick={() => onDeletePin(pin.id)}>Delete</Button>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <select aria-label="Entry point category" value={pin.category} onChange={(e) => onUpdatePin(pin.id, { category: e.target.value })} className="px-2.5 py-1.5 text-14 rounded-xs border-hairline border-zinc-300 bg-white text-zinc-900">
@@ -51,7 +52,7 @@ export default function StudioInspectorBar({ spotPrice = null, selectedRun, sele
       {!selectedRun && !selectedPin && starterOutline ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xs border-hairline border-amber-300 bg-amber-50 px-2.5 py-1.5">
           <span className="text-14 text-zinc-800">Starter wall outline ({starterOutline.perimeterFt} ft) — drag corners to eave; not priced until confirmed.</span>
-          <button type="button" onClick={onConfirmStarterAsRun} className="px-2.5 py-1 text-14 font-medium rounded-xs bg-zinc-900 text-white">Use Outline as Barrel Eave</button>
+          <Button density="comfortable" onClick={onConfirmStarterAsRun}>Use Outline as Barrel Eave</Button>
         </div>
       ) : null}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-100">

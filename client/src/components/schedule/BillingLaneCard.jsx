@@ -155,7 +155,7 @@ export default function BillingLaneCard({ billingLane, linkedJobs, style, onSend
 
   return (
     <div style={style}>
-      <div style={{ background: NEUTRAL.bg, border: `1px solid ${NEUTRAL.border}`, borderRadius: 4, padding: '10px 12px' }}>
+      <div style={{ background: NEUTRAL.bg, border: `1px solid ${NEUTRAL.border}`, borderRadius: 'var(--corner-control, 4px)', padding: '10px 12px' }}>
         {onHold && (
           <div
             role="alert"
@@ -163,7 +163,7 @@ export default function BillingLaneCard({ billingLane, linkedJobs, style, onSend
               marginBottom: 8,
               background: HOLD.bg,
               border: `1px solid ${HOLD.border}`,
-              borderRadius: 4,
+              borderRadius: 'var(--corner-control, 4px)',
               padding: '8px 10px',
               fontSize: 14,
               fontWeight: 500,
@@ -180,7 +180,7 @@ export default function BillingLaneCard({ billingLane, linkedJobs, style, onSend
               marginBottom: 8,
               background: WARN.bg,
               border: `1px solid ${WARN.border}`,
-              borderRadius: 4,
+              borderRadius: 'var(--corner-control, 4px)',
               padding: '8px 10px',
               color: WARN.ink,
             }}
@@ -211,7 +211,7 @@ export default function BillingLaneCard({ billingLane, linkedJobs, style, onSend
                   color: WARN.ink,
                   background: 'var(--surface-primary, #FFFFFF)',
                   border: `1px solid ${WARN.border}`,
-                  borderRadius: 4,
+                  borderRadius: 'var(--corner-control, 4px)',
                   opacity: sendingCardLink ? 0.6 : 1,
                 }}
               >
@@ -268,7 +268,7 @@ export default function BillingLaneCard({ billingLane, linkedJobs, style, onSend
               marginTop: 8,
               background: WARN.bg,
               border: `1px solid ${WARN.border}`,
-              borderRadius: 4,
+              borderRadius: 'var(--corner-control, 4px)',
               padding: '8px 10px',
               fontSize: 14,
               color: WARN.ink,
@@ -284,7 +284,7 @@ export default function BillingLaneCard({ billingLane, linkedJobs, style, onSend
               marginTop: 8,
               background: WARN.bg,
               border: `1px solid ${WARN.border}`,
-              borderRadius: 4,
+              borderRadius: 'var(--corner-control, 4px)',
               padding: '8px 10px',
               fontSize: 14,
               color: WARN.ink,

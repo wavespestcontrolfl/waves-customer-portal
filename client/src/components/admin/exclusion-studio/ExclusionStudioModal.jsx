@@ -1,10 +1,9 @@
 // Full-screen mobile-first Exclusion Studio modal: $0 aerial + non-billable starter wall outline,
 // tap-2-endpoints work runs & numbered pins with S3 photos, offline autosave, and Apply diff preview.
-import { X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAdminPortalShellClass } from '../../tech/fieldPortal';
-import { cn } from '../../ui/cn';
+import { Button, CloseButton, cn } from '../../ui';
 import useExclusionStudioState from './useExclusionStudioState';
 import StudioCanvas from './StudioCanvas';
 import StudioInspectorBar from './StudioInspectorBar';
@@ -34,7 +33,7 @@ function ApplyDiffPreview({ nextInputs, currentInputs, onConfirm, onCancel }) {
             <div key={label} className="flex items-center justify-between py-1.5 text-14"><span className="text-zinc-700">{label}</span><span className="font-medium text-zinc-900">{prev} &rarr; {next}</span></div>
           )) : <p className="py-2 text-14 text-zinc-500">No billable work items yet (advisory pins/notes only).</p>}
         </div>
-        <div className="flex justify-end gap-2"><button type="button" onClick={onCancel} className="px-3 py-1.5 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700">Back</button><button type="button" onClick={onConfirm} className="px-3.5 py-1.5 text-14 font-semibold rounded-xs bg-zinc-900 text-white">Apply to Quote</button></div>
+        <div className="flex justify-end gap-2"><Button variant="ghost" density="comfortable" onClick={onCancel}>Back</Button><Button density="comfortable" onClick={onConfirm}>Apply to Quote</Button></div>
       </div>
     </div>
   );
@@ -50,7 +49,7 @@ function StudioHeader({ address, imageryLabel, syncState, showDiff, uploading, o
         </div>
         <p className="text-14 text-zinc-600 truncate">{address || 'Current property'}{imageryLabel ? ` · ${imageryLabel}` : ''}</p>
       </div>
-      <div className="flex items-center gap-2"><button type="button" onClick={onClose} aria-label="Close" className="grid h-11 w-11 place-items-center rounded-xs border-hairline border-zinc-300 text-zinc-700"><X size={20} aria-hidden /></button><button type="button" disabled={showDiff || uploading} onClick={onOpenDiff} className="px-3.5 py-1.5 text-14 font-semibold rounded-xs bg-zinc-900 text-white disabled:opacity-50">{uploading ? 'Uploading photo...' : 'Apply to Quote'}</button></div>
+      <div className="flex items-center gap-2"><Button density="comfortable" disabled={showDiff || uploading} onClick={onOpenDiff}>{uploading ? 'Uploading photo...' : 'Apply to Quote'}</Button><CloseButton density="comfortable" onClick={onClose} /></div>
     </header>
   );
 }
@@ -70,15 +69,15 @@ export default function ExclusionStudioModal(props) {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 bg-white px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-1.5">
           {TOOLS.map((t) => (
-            <button key={t.key} type="button" onClick={() => { st.setActiveTool(t.key); st.setPendingStart(null); }} className={`px-2.5 py-1 text-14 rounded-xs font-medium ${st.activeTool === t.key ? 'bg-zinc-900 text-white' : 'border-hairline border-zinc-300 text-zinc-700 hover:bg-zinc-100'}`}>{t.label}</button>
+            <button key={t.key} type="button" onClick={() => { st.setActiveTool(t.key); st.setPendingStart(null); }} className={`px-2.5 py-1 text-14 rounded-xs font-medium ${st.activeTool === t.key ? 'bg-[var(--waves-ocean)] text-[var(--surface-primary)]' : 'border-hairline border-zinc-300 text-zinc-700 hover:bg-zinc-100'}`}>{t.label}</button>
           ))}
         </div>
-        {onOptionalRoofRead ? <button type="button" onClick={() => setRoofReadOpen((v) => !v)} className="px-2.5 py-1 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700 hover:bg-zinc-100">{roofReadOpen ? 'Hide AI helper' : 'Optional RoofRead AI (~2¢)'}</button> : null}
+        {onOptionalRoofRead ? <Button density="comfortable" onClick={() => setRoofReadOpen((v) => !v)}>{roofReadOpen ? 'Hide AI helper' : 'Optional RoofRead AI (~2¢)'}</Button> : null}
       </div>
       {roofReadOpen && onOptionalRoofRead ? (
         <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 border-b border-amber-200 px-3 py-1.5 text-14 text-zinc-800">
           <span>Optional AI helper scans roof returns (~2¢ API call). Suggestions never bill until you confirm each pin.</span>
-          <button type="button" onClick={onOptionalRoofRead} className="px-2.5 py-1 rounded-xs bg-zinc-900 text-white font-medium">Run RoofRead Helper</button>
+          <Button density="comfortable" onClick={onOptionalRoofRead}>Run RoofRead Helper</Button>
         </div>
       ) : null}
       {st.imagery.error || st.uploadError ? <div className="bg-amber-50 border-b border-amber-200 px-3 py-1.5 text-14 text-amber-900">{st.uploadError || st.imagery.error}</div> : null}

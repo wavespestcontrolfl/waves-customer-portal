@@ -1,5 +1,6 @@
 // Launcher bar inside EstimateToolViewV2's Rodent Exclusion section: opens Exclusion Studio,
 // summarizes confirmed runs/pins, lets staff hide or clear the customer diagram, and launches Driveway Present Mode.
+import { Button } from '../../ui';
 import { useState } from 'react';
 import ExclusionStudioModal from './ExclusionStudioModal';
 import DrivewayPresentModal from './DrivewayPresentModal';
@@ -73,8 +74,8 @@ export default function ExclusionStudioLauncher({ spotPrice = null, form, estima
           <p className="text-14 text-zinc-600">{text}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => setStudioOpen(true)} className="px-3 py-1.5 text-14 font-semibold rounded-xs bg-zinc-900 text-white">{hasWork ? 'Edit Exclusion Studio' : 'Open Exclusion Studio'}</button>
-          {ctx.token ? <button type="button" disabled={!ctx.canPresent} title={ctx.canPresent ? 'Hand device to homeowner to review and sign' : 'Send or publish this estimate first to present and sign in Driveway Mode'} onClick={() => setPresentOpen(true)} className="px-3 py-1.5 text-14 font-medium rounded-xs border-hairline border-zinc-300 text-zinc-800 hover:bg-zinc-50 disabled:opacity-50 disabled:cursor-not-allowed">{ctx.canPresent ? 'Driveway Present Mode' : 'Publish to Present'}</button> : null}
+          <Button density="comfortable" onClick={() => setStudioOpen(true)}>{hasWork ? 'Edit Exclusion Studio' : 'Open Exclusion Studio'}</Button>
+          {ctx.token ? <Button density="comfortable" disabled={!ctx.canPresent} title={ctx.canPresent ? 'Hand device to homeowner to review and sign' : 'Send or publish this estimate first to present and sign in Driveway Mode'} onClick={() => setPresentOpen(true)}>{ctx.canPresent ? 'Driveway Present Mode' : 'Publish to Present'}</Button> : null}
         </div>
       </div>
       {hasWork ? (

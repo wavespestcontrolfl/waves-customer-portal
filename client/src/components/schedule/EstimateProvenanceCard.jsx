@@ -454,7 +454,7 @@ export default function EstimateProvenanceCard({ quotedTotal, currentPrice, onet
 
   return (
     <div style={style}>
-      <div style={{ background: BLUE.bg, border: `1px solid ${BLUE.border}`, borderRadius: 4, padding: '10px 12px' }}>
+      <div style={{ background: BLUE.bg, border: `1px solid ${BLUE.border}`, borderRadius: 'var(--corner-control, 4px)', padding: '10px 12px' }}>
         {/* Header: FROM ESTIMATE EST-2026-NNNN · Quoted $X */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <span style={{ fontSize: 14, fontWeight: 500, letterSpacing: '0.06em', textTransform: 'uppercase', color: BLUE.ink, whiteSpace: 'nowrap' }}>
@@ -483,7 +483,7 @@ export default function EstimateProvenanceCard({ quotedTotal, currentPrice, onet
               marginTop: 8,
               background: WARN.bg,
               border: `1px solid ${WARN.border}`,
-              borderRadius: 4,
+              borderRadius: 'var(--corner-control, 4px)',
               padding: '8px 10px',
               display: 'flex',
               gap: 8,

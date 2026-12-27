@@ -4626,7 +4626,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 style={{
                   minHeight: 44,
                   padding: "6px 10px",
-                  borderRadius: 4,
+                  borderRadius: 'var(--corner-control, 4px)',
                   background: "transparent",
                   color: D.red,
                   border: `1px solid ${D.alertBorder}`,
@@ -4678,7 +4678,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   maxHeight: 260,
                   overflowY: "auto",
                   border: `1px solid ${D.inputBorder}`,
-                  borderRadius: 4,
+                  borderRadius: 'var(--corner-control, 4px)',
                   padding: 6,
                   background: D.card,
                 }}
@@ -4708,7 +4708,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                           width: "100%",
                           textAlign: "left",
                           padding: "8px 10px",
-                          borderRadius: 4,
+                          borderRadius: 'var(--corner-control, 4px)',
                           background: isOpen ? D.ice : D.card,
                           border: `1px solid ${isOpen ? D.iceBorder : D.border}`,
                           color: D.text,
@@ -4780,7 +4780,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                                 padding: "8px 10px",
                                 background: D.card,
                                 border: `1px solid ${D.border}`,
-                                borderRadius: 4,
+                                borderRadius: 'var(--corner-control, 4px)',
                                 color: D.text,
                                 fontSize: 14,
                                 cursor: "pointer",
@@ -4936,7 +4936,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     className="font-medium"
                     style={{
                       padding: "8px 10px",
-                      borderRadius: 4,
+                      borderRadius: 'var(--corner-control, 4px)',
                       background: "transparent",
                       color: D.red,
                       border: `1px solid ${D.alertBorder}`,
@@ -5047,7 +5047,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   style={{
                     width: 44,
                     height: 44,
-                    borderRadius: 4,
+                    borderRadius: 'var(--corner-control, 4px)',
                     background: "transparent",
                     color: D.text,
                     border: "none",
@@ -5123,7 +5123,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   style={{
                     minHeight: 44,
                     padding: "10px 14px",
-                    borderRadius: 4,
+                    borderRadius: 'var(--corner-control, 4px)',
                     background: "transparent",
                     color: D.red,
                     border: `1px solid ${D.alertBorder}`,
@@ -5169,7 +5169,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 style={{
                   width: 44,
                   height: 44,
-                  borderRadius: 4,
+                  borderRadius: 'var(--corner-control, 4px)',
                   background: "transparent",
                   color: D.muted,
                   border: "none",
@@ -6085,7 +6085,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                         style={{
                           minHeight: 44,
                           padding: "0 12px",
-                          borderRadius: 4,
+                          borderRadius: 'var(--corner-control, 4px)',
                           border: "none",
                           background: "transparent",
                           color: D.muted,
@@ -6571,7 +6571,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       padding: 12,
                       background: D.subtle,
                       border: `1px solid ${D.border}`,
-                      borderRadius: 4,
+                      borderRadius: 'var(--corner-control, 4px)',
                     }}
                   >
                     <div style={{ fontSize: 14, color: D.heading, fontWeight: 600, marginBottom: 8 }}>
@@ -6650,7 +6650,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                           background: "transparent",
                           color: D.muted,
                           border: "none",
-                          borderRadius: 4,
+                          borderRadius: 'var(--corner-control, 4px)',
                           fontSize: 14,
                           cursor: "pointer",
                           minHeight: 44,
@@ -6725,7 +6725,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       width: "100%",
                       minHeight: 44,
                       padding: "0 14px",
-                      borderRadius: 4,
+                      borderRadius: 'var(--corner-control, 4px)',
                       background: "transparent",
                       color: D.red,
                       border: `1px solid ${D.alertBorder}`,

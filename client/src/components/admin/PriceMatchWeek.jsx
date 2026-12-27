@@ -101,7 +101,7 @@ function Rise({ line, decide, busy }) {
     seenPrice: line.price, wantedPrice: before.price, wantedFrom: "SiteOne", status: "open",
   };
   return (
-    <Line name={line.name} actions={busy ? null : <Button variant="secondary" onClick={() => decide(choice)}>Add to my list for Mark</Button>}>
+    <Line name={line.name} actions={busy ? null : <Button onClick={() => decide(choice)}>Add to my list for Mark</Button>}>
       <p className="text-ui-body text-alert-fg u-nums">Up from {money(before.price)} to {money(line.price)}</p>
       <Quiet>{before.why}</Quiet>
     </Line>

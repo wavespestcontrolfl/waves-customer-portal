@@ -149,7 +149,7 @@ function OkToPostChip({ moment }) {
   return (
     <span style={{
       border: `1px solid ${DARK.green}`,
-      borderRadius: 4,
+      borderRadius: 'var(--corner-control, 4px)',
       color: DARK.green,
       padding: '1px 6px',
       whiteSpace: 'nowrap',
@@ -320,7 +320,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
           <div style={{
             flex: '0 0 auto',
             border: `1px solid ${DARK.border}`,
-            borderRadius: 4,
+            borderRadius: 'var(--corner-control, 4px)',
             color: DARK.muted,
             fontSize: 11,
             fontWeight: 500,
@@ -346,7 +346,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
               }}
               style={{
                 minHeight: 38,
-                borderRadius: 4,
+                borderRadius: 'var(--corner-control, 4px)',
                 border: `1px solid ${DARK.border}`,
                 background: DARK.bg,
                 color: DARK.text,
@@ -381,7 +381,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
               width: '100%',
               boxSizing: 'border-box',
               padding: '9px 10px',
-              borderRadius: 4,
+              borderRadius: 'var(--corner-control, 4px)',
               border: `1px solid ${DARK.border}`,
               background: DARK.card,
               color: DARK.text,
@@ -405,7 +405,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
               width: '100%',
               boxSizing: 'border-box',
               padding: '9px 10px',
-              borderRadius: 4,
+              borderRadius: 'var(--corner-control, 4px)',
               border: `1px solid ${DARK.border}`,
               background: DARK.card,
               color: DARK.text,
@@ -421,7 +421,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
               style={{
                 flex: 1,
                 minHeight: 38,
-                borderRadius: 4,
+                borderRadius: 'var(--corner-control, 4px)',
                 border: `1px solid ${DARK.border}`,
                 background: DARK.card,
                 color: DARK.text,
@@ -438,7 +438,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
               style={{
                 flex: 1,
                 minHeight: 38,
-                borderRadius: 4,
+                borderRadius: 'var(--corner-control, 4px)',
                 border: `1px solid ${DARK.border}`,
                 background: DARK.card,
                 color: DARK.text,
@@ -481,7 +481,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
                 flex: 1,
                 minHeight: 40,
                 border: 'none',
-                borderRadius: 4,
+                borderRadius: 'var(--corner-control, 4px)',
                 background: saving ? DARK.muted : DARK.teal,
                 color: DARK.onAccent,
                 fontSize: 13,
@@ -498,7 +498,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
               style={{
                 minHeight: 40,
                 border: `1px solid ${DARK.border}`,
-                borderRadius: 4,
+                borderRadius: 'var(--corner-control, 4px)',
                 background: 'transparent',
                 color: DARK.muted,
                 fontSize: 13,
@@ -518,7 +518,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
           marginTop: 10,
           fontSize: 12,
           padding: '7px 10px',
-          borderRadius: 4,
+          borderRadius: 'var(--corner-control, 4px)',
           background: error ? DARK.redTint : DARK.greenTint,
           border: `1px solid ${error ? DARK.red : DARK.green}`,
           color: error ? DARK.red : DARK.green,
@@ -621,7 +621,7 @@ export default function VisualNotesPanel({ service, onBusyChange }) {
                         disabled={deletingId === moment.id}
                         style={{
                           border: `1px solid ${DARK.border}`,
-                          borderRadius: 4,
+                          borderRadius: 'var(--corner-control, 4px)',
                           background: 'transparent',
                           color: DARK.muted,
                           fontSize: 11,

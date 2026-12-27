@@ -45,7 +45,7 @@ export function DayLayoutToggle({ layout, onChange }) {
       onClick={() => onChange(id)}
       className={cn(
         'px-3 h-8 text-14 font-medium u-focus-ring',
-        layout === id ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-700 hover:bg-zinc-50',
+        layout === id ? 'bg-[var(--waves-ocean)] text-[var(--surface-primary)]' : 'bg-white text-zinc-700 hover:bg-zinc-50',
       )}
     >{label}</button>
   );

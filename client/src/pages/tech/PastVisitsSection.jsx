@@ -22,7 +22,7 @@ const rowStyle = { fontSize: 14, color: 'var(--tfx-text, #1c1917)', margin: '3px
 const mutedStyle = { fontSize: 14, color: 'var(--tfx-muted, #57534e)', margin: '3px 0 0' };
 const entryStyle = { marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--tfx-border, #d6d3d1)' };
 const moreButtonStyle = {
-  minHeight: 48, marginTop: 8, padding: '8px 12px', borderRadius: 4, fontSize: 14, cursor: 'pointer',
+  minHeight: 48, marginTop: 8, padding: '8px 12px', borderRadius: 'var(--corner-control, 4px)', fontSize: 14, cursor: 'pointer',
   border: '1px solid var(--tfx-border, #d6d3d1)', background: 'transparent', color: 'var(--tfx-muted, #57534e)',
 };
 

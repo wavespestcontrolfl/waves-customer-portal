@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAdminPortalShellClass } from '../../tech/fieldPortal';
-import { cn } from '../../ui/cn';
+import { Button, cn } from '../../ui';
 
 export default function DrivewayPresentModal({ open, estimateToken, address, onClose }) {
   const [confirmExit, setConfirmExit] = useState(false);
@@ -22,8 +22,8 @@ export default function DrivewayPresentModal({ open, estimateToken, address, onC
         <div className="flex items-center gap-2">
           <a href={href} target="_blank" rel="noopener noreferrer" className="px-2.5 py-1 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700 bg-white no-underline">Open Full Tab</a>
           {confirmExit
-            ? <button type="button" onClick={() => { setConfirmExit(false); onClose?.(); }} className="px-3 py-1 text-14 font-semibold rounded-xs bg-zinc-900 text-white">Confirm Staff Return</button>
-            : <button type="button" onClick={() => setConfirmExit(true)} className="px-2.5 py-1 text-14 rounded-xs border-hairline border-zinc-300 text-zinc-700 bg-white">Staff Exit</button>}
+            ? <Button density="comfortable" onClick={() => { setConfirmExit(false); onClose?.(); }}>Confirm Staff Return</Button>
+            : <Button variant="ghost" density="comfortable" onClick={() => setConfirmExit(true)}>Staff Exit</Button>}
         </div>
       </div>
       <iframe title="Customer Exclusion Estimate" src={href} className="w-full flex-1 border-0 bg-white" />
