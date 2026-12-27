@@ -33,7 +33,7 @@ describe('GlassesStatusPill', () => {
     const { rerender } = render(<GlassesStatusPill key="new" forceVisible initialStatus={{ connected: true, voiceName: 'Apple Ava', noteMicrophone: 'granted' }} />);
     fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
     expect(screen.getByText('Press twice').nextSibling.textContent).toBe('Repeat last alert');
-    expect(screen.getByText('Hold').nextSibling.textContent).toBe('Say “Note”, then the note');
+    expect(screen.getByText('Hold').nextSibling.textContent).toBe('Let go, wait for “Go ahead”, then say “Note” and the note');
     expect(screen.queryByText(/Apple Ava/)).toBeNull();
     rerender(<GlassesStatusPill key="old" forceVisible initialStatus={{ connected: true }} />);
     fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));

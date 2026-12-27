@@ -148,7 +148,8 @@ function PressRows({ status }) {
   const rows = [
     pressSavesPhotoSync() && ['Press once', 'Visit photo'],
     status?.voiceName && ['Press twice', 'Repeat last alert'],
-    status?.noteMicrophone === 'granted' && ['Hold', 'Say “Note”, then the note'],
+    // The app drops what is said before its “Go ahead” ends (HouseNotes.swift), so the wait stays in the row.
+    status?.noteMicrophone === 'granted' && ['Hold', 'Let go, wait for “Go ahead”, then say “Note” and the note'],
   ].filter(Boolean);
   if (!rows.length) return null;
   return (
