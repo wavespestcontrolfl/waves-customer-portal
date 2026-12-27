@@ -119,8 +119,9 @@ export const isOnJobTab = (card, row) => (card.products || []).some((product) =>
 const NOT_TODAY = "Not in today's mix.";
 const quietSkip = (why) => (!why || isUnread(why) ? why : NOT_TODAY);
 // A product without its product warnings, as the screen shows it while they are off.
-const quiet = ({ amountNote: _amountNote, yearUse, lawnDose, ...product }) => ({
+const quiet = ({ amountNote, yearUse, lawnDose, ...product }) => ({
   ...product,
+  amountNote: unreadOnly(amountNote || ""),
   yearUse: yearUse && { ...yearUse, alert: yearUse.alert && unreadOnly(yearUse.alert) },
   lawnDose: lawnDose && { ...lawnDose, skip: quietSkip(lawnDose.skip) },
 });

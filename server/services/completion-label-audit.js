@@ -15,6 +15,7 @@ const { savepointRead } = require('../utils/savepoint-read');
 const { etCalendarDayOf } = require('../utils/datetime-et');
 const { detectServiceLine } = require('./service-report/service-line-configs');
 const { rateUnitsMatch } = require('./waveguard-approval-engine');
+const { COUNTED_NAME_SOURCE } = require('../../shared/taurus-concentration.cjs');
 const { resolveProductUseSites } = require('./product-use-rates');
 const { HIGH_RATE_TYPE, FIPRONIL_TYPE, NEONIC_TYPE, GRASS_TYPE, savedRuleFindings } = require('./completion-office-findings');
 
@@ -25,9 +26,10 @@ const UNCHECKED = {
 
 const recordedRows = (k, recordId) => k('property_application_history as pah')
   .join('products_catalog as pc', 'pc.id', 'pah.product_id')
+  .leftJoin('service_products as sp', 'sp.id', 'pah.service_product_id')
   .where({ 'pah.service_record_id': recordId }).whereNull('pah.retracted_at')
   .orderBy('pah.id')
-  .select('pah.product_id', 'pah.application_rate', 'pah.rate_unit', 'pah.quantity_applied', 'pah.quantity_unit', 'pah.area_treated_sqft', 'pah.area_addon_key', 'pc.name', 'pc.max_label_rate_per_1000', 'pc.rate_unit as label_unit',
+  .select('pah.product_id', 'pah.application_rate', 'pah.rate_unit', 'pah.quantity_applied', 'pah.quantity_unit', 'pah.area_treated_sqft', 'pah.area_addon_key', 'pah.application_method', 'sp.application_method as product_method', 'pc.name', 'pc.max_label_rate_per_1000', 'pc.rate_unit as label_unit',
     'pc.use_site_rates', 'pc.label_verified_at', 'pc.service_lines', 'pc.default_rate', 'pc.default_unit');
 
 // "fl_oz/gal" is a strength; "fl_oz" and "fl_oz/1000sf" are both an amount on 1,000 sq ft. Another basis (a spot, a placement) is not judged.
@@ -55,6 +57,12 @@ function labelMaxFor(row, { unit, basis }, serviceLine) {
   return Math.max(0, ...(here.length ? here : uses).map((use) => Number(use.rateMax) || 0));
 }
 
+// Taurus, Termidor and Navigator SC in termite work: 1.6 fl oz a gallon (0.125%) in the soil only, 0.8 (0.06%) for spots, wood and
+// foam, as the finish screen's termiteMixNote says (client lib/taurus-yearly-limit.js).
+const TERMITE_SPOT_MAX = 0.8;
+const isTermiteSpot = ({ name, application_method: ledger, product_method: product }, { basis }, serviceLine) => serviceLine === 'termite' && basis === 'gal'
+  && new RegExp(COUNTED_NAME_SOURCE, 'i').test(name) && !/soil|drench|trench|slab/i.test(ledger || product || '');
+
 // A recorded rate is kept to three decimals and a label maximum to four, so half a thousandth over is still at the maximum.
 const ROUNDING = 0.00051;
 
@@ -63,7 +71,8 @@ function rateFindings(rows, serviceLine) {
   const highest = new Map();
   for (const row of rows.filter(({ name, area_addon_key: addOn }) => !addOn && !/13-0-13/.test(name))) {
     const { rate, ...written } = recordedRate(row);
-    const max = written.basis ? labelMaxFor(row, written, serviceLine) : 0;
+    const siteMax = written.basis ? labelMaxFor(row, written, serviceLine) : 0;
+    const max = isTermiteSpot(row, written, serviceLine) ? Math.min(siteMax, TERMITE_SPOT_MAX) : siteMax;
     if (max > 0 && rate > max + ROUNDING && !(highest.get(row.product_id)?.rate >= rate)) highest.set(row.product_id, { row, rate, max, written });
   }
   return [...highest.values()].map(({ row, rate, max, written: { unit, basis } }) => ({

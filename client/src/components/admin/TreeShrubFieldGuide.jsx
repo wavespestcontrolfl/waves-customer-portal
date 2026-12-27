@@ -5,7 +5,8 @@ import { formatMeasuredAmount, formatMeasuredRange } from '../../lib/mix-amount'
 import ProtocolMixTable, { rowWarningInfo } from './ProtocolMixTable';
 import { formatGenericTag } from '../../lib/approved-product-generics';
 import { shortRate } from '../../lib/visit-product-rates';
-import { ProductWarning, useProductWarnings } from '../ProductWarnings';
+import { unreadOnly } from '../../lib/quiet-notes';
+import { useProductWarnings, useQuiet } from '../ProductWarnings';
 
 // No 110 gal tank on shrubs (owner 2026-12-26).
 const TANKS = [{ id: 'bg', gallons: 1 }, { id: 'flowzone', gallons: 4 }];
@@ -191,13 +192,14 @@ function StopProduct({ guide, row, title, products, tank, setTank, expanded, onT
   const panelId = useId();
   const product = guide.products[row.key];
   const rows = techRows(guide, product, title);
+  const warningOf = useQuiet(unreadOnly);
   return <div className={first ? '' : rule}>
     <button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={onToggle}
       className="appearance-none border-0 bg-transparent px-0 w-full min-h-11 text-left py-3 flex items-start justify-between gap-3 u-focus-ring">
       <span className="min-w-0">
         <span className="font-medium">{product.name}</span>{product.generic && <span className="text-ink-secondary">{formatGenericTag(product.generic)}</span>}
         <span className="block text-ink-secondary">{row.where}</span>
-        {product.mixWarning && <ProductWarning><span role="alert" className="block text-alert-fg">Warning: {product.mixWarning}</span></ProductWarning>}
+        {warningOf(product.mixWarning) && <span role="alert" className="block text-alert-fg">Warning: {warningOf(product.mixWarning)}</span>}
         <TechRates product={product} rows={rows} gallons={gallonsOf(tank)} products={products} warningsOnly={givenOnJobTab(rows)} />
       </span>
       <ChevronDown size={18} aria-hidden="true" className={`shrink-0 mt-1 text-ink-secondary ${expanded ? 'rotate-180' : ''}`} />
@@ -209,7 +211,7 @@ function StopProduct({ guide, row, title, products, tank, setTank, expanded, onT
 // Folded work never hides a warning: a section with one starts open.
 const hasWarning = (guide, section, title, products, shown) => guide[section].some(({ key }) => {
   const product = guide.products[key];
-  return (shown && product.mixWarning) || techRows(guide, product, title).some(row => row.labelRateMissing || rowWarningInfo(row, products, shown));
+  return (shown ? product.mixWarning : unreadOnly(product.mixWarning || "")) || techRows(guide, product, title).some(row => row.labelRateMissing || rowWarningInfo(row, products, shown));
 });
 
 // The Protocol tab of a stop, in the same order as every other service (VisitProtocol.jsx ProcedureText): what not to do, the

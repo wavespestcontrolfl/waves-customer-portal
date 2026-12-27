@@ -3,15 +3,15 @@
 
 // "Not for sedge. This is the last Certainty this year.": the first sentence is how to use it, the second a yearly count.
 // "St. Augustine" ends no sentence.
-const sentencesOf = (note, keep) => note.split(/(?<=\.)\s+(?!Augustine)/).filter(keep).join(" ");
+const sentencesOf = (note, keep) => note.split(" · ").map((part) => part.split(/(?<=\.)\s+(?!Augustine)/).filter(keep).join(" ")).filter(Boolean).join(" · ");
 export const withoutYearly = (note) => sentencesOf(note, (sentence) => !/\byear/i.test(sentence));
 
-// A check that did not run: its history did not load, or it still needs an amount, an area or a limit on file.
-export const isUnread = (text) => /could not be|unavailable|did ?n[o’']?t load|(?:can|cannot) be checked|needed to check|no yearly limit on file/i.test(text || "");
+// A check that did not run (its history did not load, or it needs an amount, an area or a number on file), or the weather's own.
+export const isUnread = (text) => /could not be|unavailable|did ?n[o’']?t load|(?:can|cannot) be checked|needed to check|(?:limit|rate) on file|not yet verified|spray check|weather review/i.test(text || "");
 export const unreadOnly = (text) => sentencesOf(text, isUnread);
 
 // Of a product's grass notes (server config/grass-notes.js, lawn-product-grass-warnings.js), only what it may be mixed with and the heat.
-const isMixing = (text) => /\bmix(?:ed|ing)? (?:it )?with|tank[- ]mix|°F/i.test(text);
+const isMixing = (text) => /\bmix(?:ed|ing)? (?:it )?with|tank[- ]mix|pair with|2\(ee\)|surfactant|°F/i.test(text);
 export const mixingOnly = (note) => sentencesOf(note, isMixing);
 export const mixingOrUnread = (note) => sentencesOf(note, (sentence) => isMixing(sentence) || isUnread(sentence));
 

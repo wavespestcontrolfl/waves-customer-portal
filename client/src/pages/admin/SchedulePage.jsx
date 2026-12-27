@@ -7046,6 +7046,12 @@ function JobCardServiceAmount({ row, gallons, rigName, D }) {
   );
 }
 
+// Beside a planned amount. With product warnings off, only the weather and a number that is not on file.
+function AmountNote({ note, D }) {
+  const said = useQuiet(unreadOnly)(note);
+  return said ? <span role="alert" style={{ color: D.red, maxWidth: 220 }}>Warning: {said}</span> : null;
+}
+
 // The lawn mix's own warnings. With product warnings off, the notes, the sprayer, and what is missing or was not read.
 function LawnMixWarnings({ warnings, D }) {
   const shown = useProductWarnings();
@@ -7188,7 +7194,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, F
       {stock && <span style={{ color: lacking ? D.red : D.muted }}>{stock}</span>}
       {amount && <span style={{ color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
       {/* The warning rides beside the amount wherever the amount shows, collapsed card included (owner 2026-11-26). */}
-      {p.amountNote && !pending && <ProductWarning><span role="alert" style={{ color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span></ProductWarning>}
+      {!pending && <AmountNote note={p.amountNote} D={D} />}
       {pending && <span style={{ color: D.muted }}>Checking the amounts…</span>}
     </>
   );

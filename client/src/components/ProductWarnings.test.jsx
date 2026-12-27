@@ -194,6 +194,12 @@ it("a check that did not run is still said wherever its warning would stand", ()
   expect(["Yearly limit reached.", "Merit 2F: 2 applications already made this year. The label allows 2.", "IRAC 4A last used Dec 2", "Summer blackout."].some(isUnread)).toBe(false);
 });
 
+it("beside an amount, the weather and a number not on file stay and the plan's block goes", () => {
+  expect(textWith(false, lawn(micros({ amountNote: "Plan blocked, see the plan blocks · No carrier rate on file · Spray check: Wind 14 mph" })))).toMatch(/No carrier rate on file · Spray check: Wind 14 mph/);
+  expect(textWith(false, lawn(micros({ amountNote: "Plan blocked, see the plan blocks · No carrier rate on file" })))).not.toMatch(/Plan blocked/);
+  for (const note of ["SedgeHammer+ already includes surfactant — do not add extra nonionic surfactant (13.5 g packet in 1 gal covers 1,000 sq ft).", "Fusilade II on Zoysiagrass: can injure Zoysia if used alone — use only per Syngenta FIFRA 2(ee) Recognition + Fusilade II bermuda-suppression rules (keep 2(ee) on hand)."]) expect(mixingOnly(note)).toBe(note);
+});
+
 it("the brief and the sheets keep what a product may be mixed with on this grass", () => {
   const bits = [{ facts: { labelGrassWarnings: { heading: "Bahia on file", lines: ["Do not spray Celsius WG on Bahiagrass. Certainty: never mix with Celsius on Bahia."] } } }];
   expect(carefulRows(bits, { productWarnings: false }).map((row) => row.text)).toEqual(["Bahia on file\nCertainty: never mix with Celsius on Bahia."]);
