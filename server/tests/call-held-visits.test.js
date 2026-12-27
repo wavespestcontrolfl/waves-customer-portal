@@ -102,6 +102,18 @@ describe('which calls are held', () => {
     });
   });
 
+  it('says the service in words, never the stored category code', () => {
+    const named = (service_request) => {
+      const enriched = dayOnly();
+      const [row] = run([call({ ai_extraction_enriched: { ...enriched, service_request: { ...enriched.service_request, specific_service_name: null, ...service_request } } })]);
+      return row.service;
+    };
+    expect(named({ primary_service_category: 'pest_general' })).toBe('General Pest Control');
+    expect(named({ primary_service_category: 'stinging_insect' })).toBe('Bee / Wasp Nest Removal Service');
+    expect(named({ primary_service_category: 'other' })).toBeNull();
+    expect(named({ primary_service_category: 'pest_general', specific_service_name: 'Flea Treatment' })).toBe('Flea Treatment');
+  });
+
   it('holds a day-only request with no time', () => {
     const [row] = run([call({ ai_extraction_enriched: dayOnly() })]);
     expect(row).toMatchObject({ kind: 'day_only', minutes: null, time_label: null });

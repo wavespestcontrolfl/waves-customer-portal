@@ -313,6 +313,10 @@ function billingChoiceField(extraction) {
   return choice ? { billing_choice: choice } : {};
 }
 
+// The service as staff say it: the call's category is a stored code ("pest_general").
+const categoryName = (category) => require('../utils/lead-service-interest').v2PrimaryLabelForCategory(category)
+  || require('../utils/extraction-compat').mapServiceCategoryToLegacy(category);
+
 // The display row for one held candidate.
 function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }, { customerNames, customerPins, bookedRows }) {
   const svc = extraction.property?.service_address || {};
@@ -329,7 +333,7 @@ function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }
     caller_name: callerName(call, extraction.caller, customerNames),
     phone: externalPhone(call),
     address: { line1: orNull(svc.street_line_1), line2: orNull(svc.street_line_2), city: orNull(svc.city), zip: orNull(svc.postal_code) },
-    service: orNull(request.specific_service_name || request.primary_service_category),
+    service: orNull(request.specific_service_name || categoryName(request.primary_service_category)),
     call_at: new Date(call.created_at).toISOString(),
     customer_id: orNull(call.customer_id),
     // The customer's stored map location { lat, lng }. Without one there is no best time: looking it up costs money.

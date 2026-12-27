@@ -105,6 +105,7 @@ import fastCompleteOperatorOf from "../../lib/fastCompleteOperator";
 import useSpokenCloseStop from "../../components/schedule/useSpokenCloseStop";
 import useLiveRoute from "../../components/schedule/useLiveRoute";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
+import { useUnassignedVisits } from "./UnassignedVisits";
 import DispatchStagedHoldStrip, {
   confirmEnRoute,
   shouldMarkCompletionStatusDone,
@@ -1198,7 +1199,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     onReplayed: refreshScheduleSilently,
   });
 
-  // "From calls, not on the calendar" strip (GATE_CALL_HELD_VISIT). Fail-soft:
+  // The unbooked callers of the "Needs someone" card (GATE_CALL_HELD_VISIT). Fail-soft:
   // any error or an off gate leaves the list empty and the page unchanged.
   // A new date or view drops any pending Book it lookup with the old rows
   // (a plain refresh of the same day does not).
@@ -1617,6 +1618,9 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
 
   const onDayBoard = viewMode === "day";
   const phoneDay = isMobile && Boolean(verifiedRole) && onDayBoard;
+  const unassigned = useUnassignedVisits({
+    enabled: phoneDay && isAdminRole && !offlineSnapshotAt, refreshKey: scheduleRefreshKey, services: data?.services, onAssigned: refreshScheduleSilently,
+  });
   const { shown, fresh, ready, held } = dayStateOf({ data, date, loading, error, offlineSnapshotAt, isMobile });
   const dayReady = onDayBoard && ready;
   useTabReady("schedule", dayReady, !offlineSnapshotAt);
@@ -1883,7 +1887,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         <div className="flex flex-col">
           <ScheduleStatusBar hidden={isMobile} weather={dayWeather} />
           <SavedCloseouts operatorId={fastCompleteOperatorId} services={services} sheetOpen={fastSheetOpen} onOpen={openSavedCloseout} listed={!isAdminRole} loading={loading} />
-          <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} />
+          <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} {...unassigned} />
           {!offlineSnapshotAt && (
             <CalendarRemindersStrip
               date={date} isAdmin={isAdminRole} currentUserId={fastCompleteOperatorId} request={adminFetch}

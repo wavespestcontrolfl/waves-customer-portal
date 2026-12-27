@@ -82,7 +82,7 @@ async function closerTimes({ date, windowStart, durationMinutes, serviceType, te
 }
 
 /** The drive one timed visit adds to one technician's day, or null when it cannot be measured. */
-async function measureDrive(conn, { date, windowStart, durationMinutes, serviceType, technicianId, lat, lng, excludeServiceIds = [] }) {
+async function measureDrive(conn, { date, windowStart, durationMinutes, serviceType, technicianId, lat, lng, excludeServiceIds = [], offerCloser = true }) {
   const point = pointOf(lat, lng);
   const startMin = minutesOf(windowStart);
   if (!point || startMin == null || !technicianId || !date) return null;
@@ -96,7 +96,7 @@ async function measureDrive(conn, { date, windowStart, durationMinutes, serviceT
   const addedMinutes = addedDriveAtStart(sameDay.filter((s) => s.point), { startMin, point }, homeFromMap(homes, technicianId));
   const long = addedMinutes > LONG_DRIVE_MINUTES;
   let closer = [];
-  if (long) {
+  if (long && offerCloser) {
     try {
       closer = await closerTimes({ date, windowStart: String(windowStart).slice(0, 5), durationMinutes, serviceType, technicianId, point, addedMinutes, stops, excludeServiceIds: [...skip] });
     } catch (err) {
@@ -124,6 +124,7 @@ function closerLabel(time) {
 /**
  * The whole answer for a booking that is not saved yet. `booking` is the facts, or a function that reads them.
  *   technicianId: who was named. Without one, and with `pick`, the office pick chooses (GATE_UNASSIGNED_VISIT_GUARD).
+ *   offerCloser: false skips the search for closer times.
  * @returns {Promise<{ technician: {id, name}|null, picked: boolean, drive: object|null, driving: string, warning: string|null, closer: string[] }>}
  * Never throws: a failed read is "no technician picked, no drive number", so it can never stop a booking.
  */
