@@ -29,8 +29,8 @@ describe('what to look for on a stop', () => {
     const under = (section) => problems.filter((problem) => problem.section === section).map((problem) => problem.id);
     expect([...new Set(problems.map((problem) => problem.section))]).toEqual(['Palms', 'Shrubs and hedges']);
     // None of these showed before: a nutrient shortage, a referral-only disease, a pest with no peak month.
-    expect(under('Palms')).toEqual(expect.arrayContaining(['potassium-deficiency-palm', 'ganoderma-butt-rot', 'lethal-bronzing', 'cold-damage']));
-    expect(under('Shrubs and hedges')).toEqual(expect.arrayContaining(['mealybug', 'tea-scale', 'powdery-mildew']));
+    expect(under('Palms')).toEqual(expect.arrayContaining(['potassium-deficiency-palm', 'ganoderma-butt-rot', 'lethal-bronzing', 'thielaviopsis-trunk-rot', 'cold-damage']));
+    expect(under('Shrubs and hedges')).toEqual(expect.arrayContaining(['mealybug', 'tea-scale', 'micronutrient-chlorosis-shrubs', 'powdery-mildew']));
     expect(new Set(problems.map((problem) => problem.id)).size).toBe(problems.length);
     expect(problemsForStop(lawn('2026-12-23')).every((problem) => problem.section === null)).toBe(true);
   });
