@@ -37,7 +37,6 @@
   "services/collections/outbound-voice/flags.js": 1,
   "services/collections/shadow-sweep.js": 1,
   "services/complete-scheduled-service.js": 9,
-  "services/content-scheduler.js": 1,
   "services/content/email-approvals.js": 0,
   "services/credential-expiry-checker.js": 1,
   "services/email-bounce-recovery.js": 1,

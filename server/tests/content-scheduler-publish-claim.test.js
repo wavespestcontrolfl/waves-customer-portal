@@ -397,7 +397,7 @@ describe('atomic SOCIAL publishing claim', () => {
 
   test('claims with a compare-and-set guarded on the selected publish_status', async () => {
     const SocialMedia = enableSocial();
-    SocialMedia.publishToAll.mockResolvedValue({ ok: true });
+    SocialMedia.publishToAll.mockResolvedValue({ success: true });
     mockState.pendingSocials = [social];
 
     const result = await ContentScheduler.processScheduledPosts();
@@ -451,7 +451,7 @@ describe('atomic SOCIAL publishing claim', () => {
 
   test('a saved campaign draft posts its stored image and folds the result into its own row; a title-only row is unchanged (SOC-01)', async () => {
     const SocialMedia = enableSocial();
-    SocialMedia.publishToAll.mockResolvedValue({ ok: true });
+    SocialMedia.publishToAll.mockResolvedValue({ success: true });
     const saved = {
       ...social,
       id: 'soc-2',
@@ -477,15 +477,16 @@ describe('atomic SOCIAL publishing claim', () => {
       // a real publish folds its results into the saved row: one History entry
       postId: 'soc-2',
     });
-    // a row with no image and no campaign source publishes exactly as before
+    // a row with no image and no campaign source adds only its own id, so it
+    // too keeps one entry
     expect(plainCall).not.toHaveProperty('imageUrl');
-    expect(plainCall).not.toHaveProperty('postId');
+    expect(plainCall.postId).toBe('soc-1');
     expect(plainCall).not.toHaveProperty('noAiImage');
   });
 
   test('a series row posts its hosted image (also as the GBP picture when it asked for GBP), its video and its GBP locations; a campaign draft is unchanged', async () => {
     const SocialMedia = enableSocial();
-    SocialMedia.publishToAll.mockResolvedValue({ ok: true });
+    SocialMedia.publishToAll.mockResolvedValue({ success: true });
     const base = { ...social, source_type: 'series', source_guid: 'series:wk-1', platforms_posted: '["facebook","gbp"]', custom_content: '{"facebook":"fb","gbp":"gbp copy"}' };
     const still = { ...base, id: 'soc-s1', image_url: 'https://cdn.example.com/series-1.jpg', gbp_location_ids: ['sarasota', 'venice'] };
     const reel = { ...base, id: 'soc-s2', platforms_posted: '["facebook","instagram"]', video_url: 'https://cdn.example.com/series-2.mp4', gbp_location_ids: null };
@@ -555,7 +556,7 @@ describe('atomic SOCIAL publishing claim', () => {
 
   test('a stored image that is not http(s) is never passed to the publishers (SOC-01)', async () => {
     const SocialMedia = enableSocial();
-    SocialMedia.publishToAll.mockResolvedValue({ ok: true });
+    SocialMedia.publishToAll.mockResolvedValue({ success: true });
     mockState.pendingSocials = [{ ...social, source_type: 'campaign_builder', image_url: 'javascript:alert(1)' }];
 
     await ContentScheduler.processScheduledPosts();

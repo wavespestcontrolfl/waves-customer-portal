@@ -6,6 +6,7 @@ const SocialMediaService = require('../services/social-media');
 const { SOCIAL_FLAGS, RSS_FEED_URL, isPausedByAdmin, normalizeUrl, platformEntryOutcome } = require('../services/social-media');
 const linkedin = require('../services/linkedin');
 const SocialContentStudio = require('../services/social-content-studio');
+const postQueue = require('../services/social-post-queue');
 const youtubeApi = require('../services/youtube-api');
 const { weeklyPosts, WEEKS } = require('../services/social-weekly-posts');
 const { isYouTubeAutoPostLive } = require('../config/feature-gates');
@@ -252,6 +253,34 @@ router.post('/check-rss', async (req, res, next) => {
     // Fixed blog feed only; a body feedUrl is ignored (see GET /rss).
     const result = await SocialMediaService.checkAndPublish(RSS_FEED_URL, { manual: true });
     res.json(result);
+  } catch (err) { next(err); }
+});
+
+const POST_ID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+function requirePostId(req, res, next) {
+  return POST_ID_RE.test(req.params.id) ? next() : res.status(404).json({ error: 'Post not found' });
+}
+
+// GET /posts — not posted, next and posted, for the Social page
+router.get('/posts', async (req, res, next) => {
+  try {
+    res.json(await postQueue.listPosts({ offset: clampInt(req.query.offset, { min: 0, max: 100000, fallback: 0 }) }));
+  } catch (err) { next(err); }
+});
+
+// POST /posts/:id/fix — { captions: { site: text }, scheduledFor? } on a post that did not go out
+router.post('/posts/:id/fix', requirePostId, async (req, res, next) => {
+  try {
+    await postQueue.fixPost(req.params.id, req.body || {});
+    res.json({ success: true });
+  } catch (err) { next(err); }
+});
+
+// POST /posts/:id/dismiss — leave a post that did not go out unposted
+router.post('/posts/:id/dismiss', requirePostId, async (req, res, next) => {
+  try {
+    await postQueue.dismissPost(req.params.id);
+    res.json({ success: true });
   } catch (err) { next(err); }
 });
 

@@ -104,7 +104,7 @@ function storedList(value) {
 // channels in platforms_posted with results, and the next tick reads them; it
 // records like a typed scheduled post instead. A saved draft takes no GBP image
 // (GBP takes only an approved card), so it posts to GBP text-only. Every other
-// scheduled row gets none and publishes exactly as before.
+// scheduled row gets only the postId.
 function storedPostOptions(social, { dryRun = false } = {}) {
   const postId = dryRun ? {} : { postId: social.id };
   if (social.source_type === SERIES_SOURCE_TYPE) {
@@ -124,7 +124,7 @@ function storedPostOptions(social, { dryRun = false } = {}) {
       ...postId,
     };
   }
-  if (social.source_type !== SAVED_DRAFT.source_type) return {};
+  if (social.source_type !== SAVED_DRAFT.source_type) return postId;
   const imageUrl = httpUrlOrNull(social.image_url);
   return { ...(imageUrl ? { imageUrl } : {}), noAiImage: true, ...postId };
 }
@@ -918,35 +918,11 @@ const ContentScheduler = {
           ...storedPostOptions(social, { dryRun: SocialMediaService.SOCIAL_FLAGS?.dryRun === true }),
         });
 
-        const complianceRejected = !result?.dryRun && !result?.success
-          && Array.isArray(result?.platforms)
-          && result.platforms.some((e) => String(e?.error || '').startsWith('Compliance judge'));
         if (result?.dryRun) {
           await db('social_media_posts').where('id', social.id).update({ publish_status: 'dry_run', status: 'dry_run' });
           logger.info(`[content-scheduler] Dry-run social: "${social.title}" — marked dry_run`);
-        } else if (complianceRejected) {
-          // Exception-based handling: a judge-rejected scheduled post PARKS
-          // for review instead of being silently consumed as "published"
-          // (nothing actually posted). The status change stops the retry
-          // loop; the notification surfaces it.
-          const reasons = result.platforms
-            .map((e) => e?.error).filter((e) => String(e || '').startsWith('Compliance judge'));
-          await db('social_media_posts').where('id', social.id).update({
-            publish_status: 'compliance_rejected',
-            status: 'compliance_rejected',
-          });
-          try {
-            // Through NotificationService (not a raw insert) so the
-            // GATE_ADMIN_BELL_POLICY chokepoint covers this category.
-            await require('./notification-service').notifyAdmin(
-              'social_compliance_rejected',
-              'Scheduled social post rejected by compliance judge',
-              `"${String(social.title || '').slice(0, 120)}" was not published: ${[...new Set(reasons)].join('; ').slice(0, 400)}. Edit the copy and reschedule from Social Studio.`,
-            );
-          } catch (err) {
-            logger.error(`[content-scheduler] compliance-rejection notification failed: ${err.message}`);
-          }
-          logger.warn(`[content-scheduler] Compliance judge rejected scheduled social: "${social.title}" — parked for review`);
+        } else if (!result?.success) {
+          await require('./social-post-queue').parkUnposted(social, result);
         } else {
           await db('social_media_posts').where('id', social.id).update({
             publish_status: 'published',
@@ -965,7 +941,7 @@ const ContentScheduler = {
           await db('social_media_posts')
             .where('id', social.id)
             .where('publish_status', 'publishing')
-            .update({ publish_status: 'failed' })
+            .update({ publish_status: 'failed', status: 'failed' })
             .catch(() => {});
         }
         logger.error(`[content-scheduler] Failed to publish social "${social.title}": ${err.message}`);
