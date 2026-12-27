@@ -1,4 +1,4 @@
-// Migration 20261227210000 on real Postgres, inside a transaction that is always rolled back.
+// Migrations 20261227210000 and 20261227211000 on real Postgres, inside a transaction that is always rolled back.
 const SKIP = !process.env.DATABASE_URL;
 
 (SKIP ? describe.skip : describe)('equipment count corrections (real PG)', () => {
@@ -56,5 +56,17 @@ const SKIP = !process.env.DATABASE_URL;
     await add('maintenance_alerts', { equipment_id: inverter.id, alert_type: 'tool_missing', severity: 'high', title: 'Missing', status: 'new' });
     await migration.up(trx);
     expect((await named(GONE[1]).first()).status).toBe('active');
+  });
+
+  test('the Airofog sprayer gives way to one fogger with its own picture', async () => {
+    const airofog = require('../models/migrations/20261227211000_airofog_is_the_fogger');
+    await trx('equipment').whereILike('name', 'airofog%').update({ name: 'Renamed for this test' });
+    const sprayer = await item('Airofog Airo Pro 1 gal sprayer (18 in)');
+    await airofog.up(trx);
+    await airofog.up(trx);
+    expect((await trx('equipment').where({ id: sprayer.id }).first()).status).toBe('retired');
+    const live = await trx('equipment').whereILike('name', 'airofog%').where({ status: 'active' });
+    expect(live).toMatchObject([{ name: 'Airofog ULV 120 Flex cold fogger', model: 'ULV 120 Flex' }]);
+    expect(productThumb(live[0].name)).toMatch(/#airofog-ulv-120-flex-cold-fogger$/);
   });
 });

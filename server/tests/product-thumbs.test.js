@@ -195,6 +195,7 @@ test.each([
   ['Adjustable wrench (gray and orange grip)', 'adjustable-wrench-gray-and-orange-grip'],
   ['Adjustable wrench (red grip)', 'adjustable-wrench-red-grip'],
   ['Airofog Airo Pro 1 gal sprayer (18 in)', 'airofog-airo-pro-1-gal-sprayer'],
+  ['Airofog ULV 120 Flex cold fogger', 'airofog-ulv-120-flex-cold-fogger'],
   ['Anvil 47 in post hole digger', 'anvil-47-in-post-hole-digger'],
   ['Anvil smooth rod caulk gun 10 oz (orange)', 'anvil-smooth-rod-caulk-gun-10-oz-orange'],
   ['B&G Bulb Dust-R hand duster', 'b-g-bulb-dust-r-hand-duster'],
