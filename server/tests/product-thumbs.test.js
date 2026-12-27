@@ -287,10 +287,15 @@ test.each([
   ['Zircon stud finder', 'zircon-stud-finder'],
 ])('%s shows its shelf or tool picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
-// No honest shop photo yet: none has an exact match.
-test.each(['LENOX oscillating multi-tool blades (pack)', 'Black+Decker 10 ft tape measure',
-  'Shovel (blue handle, orange blade)', 'Sskzchh trailer ladder rack, steel side mount (pair, 400 lb)', 'Termite protection notice sticker 5.5x4',
-])('%s stays blank', (name) => { expect(productThumb(name)).toBeNull(); });
+// The last blanks (owner 2026-12-26).
+test.each([
+  ['Trelona bait station key', 'trelona-bait-station-key'], ['Trelona', 'trelona'], ['LESCO 6-0-0 Liquid', 'lesco-6-0-0-liquid'],
+  ['LESCO Chelated AM + Micros Turf & Ornamental Liquid Micronutrient', 'lesco-chelated-am'],
+  ['LENOX oscillating multi-tool blades (pack)', 'oscillating-multi-tool-blades'], ['Black+Decker 10 ft tape measure', 'black-decker-10-ft-tape-measure'],
+  ['Shovel (blue handle, orange blade)', 'kobalt-trenching-spade'],
+  ['Sskzchh trailer ladder rack, steel side mount (pair, 400 lb)', 'sskzchh-trailer-ladder-rack'],
+  ['Termite protection notice sticker 5.5x4', 'termite-protection-notice-sticker'],
+])('%s shows its picture and no other', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
 // LESCO prints one bag for a whole line: only a name seen in a shop in that bag shows it.
 test.each([
@@ -327,7 +332,7 @@ test.each(['Udor KAPPA-55/GR8', 'Arborjet QUIK-jet', 'Ford Transit 350', 'FlowZo
 
 // Sister products: another formulation, analysis or brand that must stay blank until it has its own picture.
 test.each([
-  'LESCO 6-0-0 Liquid', 'Aloft LC SC', 'Aloft GC G', 'Artavia Xcel', 'Atticus Talak G', 'Talak 25.1 XTS', 'Bifen L/P', 'Cyper WSP', 'Conserve Naturalyte',
+  'Aloft LC SC', 'Aloft GC G', 'Artavia Xcel', 'Atticus Talak G', 'Talak 25.1 XTS', 'Bifen L/P', 'Cyper WSP', 'Conserve Naturalyte',
   'Dylox', 'Endurant Premium', 'Endurant Fairway', 'Provoke Mouse Attractant', 'Imidacloprid 2F Select', 'Roundup QuikPro',
   'Snapshot DG', 'Talstar EZ', 'Thuricide', 'Tomcat All-Weather Bait Chunx', 'Crossfire Aerosol', 'Mini T-Rex Mouse Trap', 'Trapper T-Rex iQ',
   'The Andersons 17-0-3 Fertilizer', 'LESCO 24-0-11',
