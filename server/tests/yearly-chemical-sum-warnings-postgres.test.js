@@ -138,7 +138,7 @@ describeOrSkip('yearly chemical sum warnings on PostgreSQL (strictly warn-only)'
     await recordApp({ cust, prop, productId: sprayId, date: '2026-12-26', rate: 0.22, unit: 'oz/1000sf', method: 'spot_treatment', places: ['back'] });
     expect(await year()).toEqual([]);
     await db('property_application_history').where({ product_id: sprayId }).update({ treated_places: null });
-    expect(await year()).toMatchObject([{ matchValue: 'clothianidin', current: 125 }]);
+    expect(await year()).toMatchObject([{ matchValue: 'clothianidin', current: 124.9 }]);
   });
 
   test('matches EPA-less name-only turf bifenthrin history while excluding pest perimeter sprays in PostgreSQL', async () => {

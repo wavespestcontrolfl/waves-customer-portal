@@ -495,9 +495,9 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
       return res.warnings.filter((w) => w.type === 'yearly_chemical_sum');
     };
 
-    test('the granules in November and the spray in December are 125% of the year; either alone is under it', async () => {
+    test('the granules in November and the spray in December are about 125% of the year; either alone is under it', async () => {
       const [warning] = await sum([granular(), spray()]);
-      expect(warning).toMatchObject({ severity: 'warning', matchValue: 'clothianidin', current: 125 });
+      expect(warning).toMatchObject({ severity: 'warning', matchValue: 'clothianidin', current: 124.9 });
       expect(extractYearlySumAdvisoryLines([warning])[0]).toMatchObject({ over: true, productName: 'Arena 50 WDG' });
       expect((await sum([granular()])).filter((w) => w.severity === 'warning')).toEqual([]);
       expect((await sum([spray()])).filter((w) => w.severity === 'warning')).toEqual([]);
@@ -511,8 +511,20 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
 
     test('two different places are not added together; a row with no place counts at both', async () => {
       expect((await sum([granular({ treated_places: ['front'] }), spray({ treated_places: ['back'] })])).filter((w) => w.severity === 'warning')).toEqual([]);
-      expect(await sum([granular({ treated_places: ['front', 'back'] }), spray({ treated_place: 'back' })])).toMatchObject([{ current: 125 }]);
-      expect(await sum([granular({ treated_places: ['front'] }), spray()])).toMatchObject([{ current: 125 }]);
+      expect(await sum([granular({ treated_places: ['front', 'back'] }), spray({ treated_place: 'back' })])).toMatchObject([{ current: 124.9 }]);
+      expect(await sum([granular({ treated_places: ['front'] }), spray()])).toMatchObject([{ current: 124.9 }]);
+    });
+
+    test('a full year of Arena 50 at its own maximum is not over', async () => {
+      const [warning] = await sum([spray({ application_rate: '0.294' })]);
+      expect(extractYearlySumAdvisoryLines([warning])[0].over).toBe(false);
+    });
+
+    test('a visit entered late is judged with the sprays after it, and never with ones over 365 days apart', async () => {
+      const late = (rows, day) => { mockCheckDb({ product: arena50, familyHistory: rows }); return applicationLimits.checkLimits('cust-1', arena50.id, new Date(`${day}T16:00:00Z`), db, { propertyId: 'prop-1', closeout: true }); };
+      const over = async (rows, day) => (await late(rows, day)).warnings.filter((w) => w.type === 'yearly_chemical_sum' && w.current > 100);
+      expect(await over([granular(), spray()], '2026-11-19')).toMatchObject([{ current: 124.9 }]);
+      expect(await over([granular({ application_date: '2025-12-01' }), granular({ application_date: '2026-06-01', application_rate: '0.5' }), spray()], '2026-06-01')).toEqual([]);
     });
 
     test('a shrub drench is not counted, and the screens before spraying are unchanged', async () => {

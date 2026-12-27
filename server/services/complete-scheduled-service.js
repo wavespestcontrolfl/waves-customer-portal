@@ -10851,7 +10851,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           if (!item) throw new Error('Visit member completion record changed');
         }
         const ledgered = await connection('property_application_history')
-          .where({ service_record_id: record.id }).whereNull('retracted_at').whereNotNull('product_id').distinct('product_id');
+          .where({ service_record_id: record.id }).whereNull('retracted_at').whereNotNull('product_id').distinct('product_id').orderBy('product_id');
         if (!ledgered.length) return;
         const LimitChecker = require('../services/application-limits');
         const { createAlert } = require('../services/dispatch-alerts');
@@ -10869,7 +10869,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           const { blocks, warnings } = await LimitChecker.checkLimits(svc.customer_id, productId, capDate, connection, checkOpts);
           const sumLines = extractYearlySumAdvisoryLines(warnings, reportedSums);
           if (sumLines.length) applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, sumLines.map(({ code, message }) => ({ code, message })));
-          yearlyFindings.push(...officeFindings.yearlySumFindings(sumLines, productId));
+          yearlyFindings.push(...officeFindings.yearlySumFindings(extractYearlySumAdvisoryLines(warnings), productId));
           for (const v of blocks.filter((b) => b.type === 'annual_max_rate' && b.matchType === 'active_ingredient')) {
             if (reported.has(v.matchValue)) continue;
             reported.add(v.matchValue);
@@ -10920,12 +10920,12 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // The office alert for each product this pest, lawn or tree & shrub visit took below zero. Never blocks. Decided
     // from the committed record (notifyOfficeOfStockShortfalls picks the visit's line), so a resume (or a packet's
     // effects phase) still alerts the office.
-    // Then the yearly amounts, the bermuda removal rate, a product used during a ban and the yearly nitrogen: the office only
+    // Then the yearly amounts and the saved rule warnings (a ban, bees, a label rate, the yearly nitrogen): the office only
     // (owner 2026-12-26), one alert each for a record. From the ledger and the saved record, so a retry or a resume rings once.
     if (record?.id) {
       await notifyOfficeOfStockShortfalls({ svc, record });
-      const ruleFindings = officeFindings.savedRuleFindings({ blackout: waveguardBlackoutApproval, nLimit: waveguardNLimitApproval });
-      await notifyOfficeOfLimitFindings({ svc, record, findings: [...yearlyFindings, ...ruleFindings] });
+      const ruleFindings = officeFindings.savedRuleFindings({ blackout: waveguardBlackoutApproval, nLimit: waveguardNLimitApproval, manager: waveguardManagerApproval, treeShrub: treeShrubCloseoutWarnings });
+      await notifyOfficeOfLimitFindings({ svc, record, findings: officeFindings.oneEach([...yearlyFindings, ...ruleFindings]) });
     }
 
     // An area add-on row recorded above the add-on's governed rate (protocols.json area_addon): the same

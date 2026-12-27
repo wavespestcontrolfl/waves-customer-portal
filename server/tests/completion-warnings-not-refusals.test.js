@@ -127,7 +127,9 @@ describe('the findings only the office hears of', () => {
       ...office.bermudaRateFindings([{ message: 'm', current: 0.15, max: 0.1437 }, { message: 'at 95%', current: 0.14, max: 0.1437 }]),
       ...office.savedRuleFindings({
         blackout: { advisory: true, blocks: [{ code: 'nitrogen_blackout', message: 'the plan' }, { code: 'actual_nitrogen_blackout', message: 'Fixture County restricts nitrogen; actual completion products include nitrogen.' }] },
-        nLimit: { advisory: true, blocks: [{ code: 'unquantified_liquid_nitrogen', message: 'x' }, { code: 'actual_annual_n_budget_exceeded', message: 'y', pounds: { added: '0.50', total: '4.50', limit: 4 } }] },
+        nLimit: { advisory: true, blocks: [{ code: 'unquantified_liquid_nitrogen', message: 'Fixture Feed was applied in an amount the nutrient ledger cannot convert' }, { code: 'actual_annual_n_budget_exceeded', message: 'y', pounds: { added: '0.50', total: '4.50', limit: 4 } }] },
+        manager: { advisory: true, blocks: [{ code: 'off_protocol_product', message: 'plan' }, { code: 'high_rate_application', productId: 'p-1', productName: 'Fixture SC', message: 'Fixture SC rate 5 oz/1k exceeds label max 3 oz/1k.' }] },
+        treeShrub: [{ code: 'tree_shrub_np_blackout', message: 'x' }, { code: 'tree_shrub_pollinator_block', message: 'x' }, { code: 'tree_shrub_photos_required', message: 'x' }],
       }),
     ];
     await notifyOfficeOfLimitFindings({ svc, record, findings });
@@ -136,13 +138,23 @@ describe('the findings only the office hears of', () => {
       expect(() => compose.composeAdminAlert(spec)).not.toThrow();
       expect(spec.link).toBe('/admin/customers?customerId=customer-1');
     }
-    expect(calls.map(([, spec]) => spec.action)).toEqual(['review Celsius WG yearly amount', 'review Recognition yearly amount', 'review a product used during a ban', 'review yearly nitrogen on a lawn']);
+    expect(calls.map(([, spec]) => spec.action)).toEqual(['review Celsius WG yearly amount', 'review Recognition yearly amount', 'review a product used during a ban', 'review an insect product used near bees', 'review yearly nitrogen on a lawn', 'review nitrogen not counted on a lawn', 'review Fixture SC label rate']);
     const details = calls.map(([, , opts]) => opts.detail);
     expect(details[0]).toContain('Check 4 oz on Sep 26, 2026');
     expect(details[0]).not.toContain('Warning only');
     expect(details[2]).toContain('Fixture County restricts nitrogen on this date, and a product with nitrogen was recorded.');
-    expect(details[3]).toContain('which makes 4.50 for the year. The limit is 4.');
+    expect(details[2]).toContain('Nitrogen and phosphorus are banned on trees and shrubs here from June 1 through September 30');
+    expect(details[4]).toContain('which makes 4.50 for the year. The limit is 4.');
+    expect(details[5]).toMatch(/^Fixture Feed was recorded in an amount/);
+    expect(details[6]).toContain('Fixture SC rate 5 oz per 1,000 sq ft is over the label maximum of 3 oz per 1,000 sq ft.');
     expect(calls[0][2].dedupeKey).toBe('application-limit-finding:record-1:application_limit_yearly_chemical_sum:celsius_lawn_amount:yearly_chemical_sum');
+  });
+
+  test('two products of one shared total ring once, and not at all when either already rings for its own yearly rate', () => {
+    const pair = ['a', 'b'].flatMap((id) => office.yearlySumFindings([line(true, YEAR)], id));
+    expect(office.oneEach(pair)).toHaveLength(1);
+    for (const productId of ['a', 'b']) expect(office.notAlreadyRung(pair, [{ limitType: 'annual_max_rate', productId }])).toEqual([]);
+    expect(office.notAlreadyRung(pair, [{ limitType: 'annual_max_apps', productId: 'a' }])).toHaveLength(2);
   });
 
   test('a long catalog name still fits the headline', async () => {

@@ -162,15 +162,17 @@ const CHLORANTRANILIPROLE_FAMILY = {
 // All three labels: 0.4 lb of clothianidin per acre a year from any product ("per year" and "per season", never a calendar year, so
 // 365 days). Read 2026-12-26: Arena 50 WDG 059639-00152 (12.8 oz an acre), Arena 0.25G 059639-00157-20260612 (160 lb an acre), Aloft
 // LC G 059639-00215-20151228 (160 lb an acre, printed as 3.6 lb per 1,000 sq ft, the lower of the two). Crossfire is indoors only.
+// Arena 50's 0.294 is the same rounded maximum its own cap uses (config/lawn-v13-count-caps.js), so a full label year is at it, not over.
 // `perPlace`: Arena is counted by place. `closeoutOnly`: read once the visit is recorded, for the office; the screens a technician
-// sees before spraying are unchanged (owner 2026-12-26, open).
+// sees before spraying are unchanged (owner 2026-12-26, open). A visit entered late is judged with the later sprays too.
 const clothianidin = (key, cap, unit, epaRegs, names) => samePairFamily(key, '', { cap, unit }, epaRegs, names).members[0];
 const CLOTHIANIDIN_FAMILY = {
   ...samePairFamily('clothianidin', 'all clothianidin (Arena 50 WDG, Arena 0.25G, Aloft LC G)', { capSummary: '0.4 lb clothianidin per acre a year', window: 'rolling365', turfOnly: true }, [], ''),
   perPlace: true,
   closeoutOnly: true,
+  when: 'within 365 days',
   members: [
-    clothianidin('arena_50_wdg', 12.8 / 43.56, 'oz', ['59639-152'], 'arena\\s*(?:s\\.?\\s*e\\.?\\s*)?50'),
+    clothianidin('arena_50_wdg', 0.294, 'oz', ['59639-152'], 'arena\\s*(?:s\\.?\\s*e\\.?\\s*)?50'),
     clothianidin('arena_025_g', 160 / 43.56, 'lb', ['59639-157', '66330-70'], 'arena\\s*0?\\.25\\s*g'),
     clothianidin('aloft_lc_g', 3.6, 'lb', ['59639-215', '66330-368'], 'aloft\\s*lc\\s*g'),
   ],
@@ -424,6 +426,14 @@ function tallyShares(rows, family, propertyId) {
   return { used, unsized, estimated };
 }
 
+// The days of history a check on `day` reads. A `closeoutOnly` family reads the year after it as well (see fullestWindow).
+function historyDays(family, day, shiftDay) {
+  if (family.window !== 'rolling365') return { startDay: `${day.slice(0, 4)}-01-01`, lastDay: day };
+  return { startDay: shiftDay(day, 1 - ROLLING_365_DAYS), lastDay: family.closeoutOnly ? shiftDay(day, ROLLING_365_DAYS - 1) : day };
+}
+
+const fullest = (tallies) => tallies.reduce((most, tally) => (tally.used > most.used ? tally : most));
+
 // A `perPlace` family: rows recorded at different places of the lawn are not added together, and a row with no place counts at every
 // place. The fullest place is the answer.
 function tallyByPlace(rows, family, propertyId) {
@@ -431,7 +441,17 @@ function tallyByPlace(rows, family, propertyId) {
   const places = family.perPlace ? [...new Set(rows.flatMap(placesOfRecord))] : [];
   if (!places.length) return tallyShares(rows, family, propertyId);
   const at = (place) => rows.filter((row) => { const own = placesOfRecord(row); return !own.length || own.includes(place); });
-  return places.map((place) => tallyShares(at(place), family, propertyId)).reduce((most, tally) => (tally.used > most.used ? tally : most));
+  return fullest(places.map((place) => tallyShares(at(place), family, propertyId)));
+}
+
+// A `closeoutOnly` family is judged on the fullest 365 days that hold `day`, whatever order the visits were entered in: the ones
+// ending on `day` or on a later spray.
+function fullestWindow(rows, family, propertyId, day, shiftDay) {
+  if (!family.closeoutOnly) return tallyByPlace(rows, family, propertyId);
+  const dayOf = (row) => etCalendarDayOf(row.application_date);
+  const ends = [...new Set([day, ...rows.map(dayOf).filter((later) => later > day)])];
+  const endingOn = (end) => rows.filter((row) => dayOf(row) <= end && dayOf(row) >= shiftDay(end, 1 - ROLLING_365_DAYS));
+  return fullest(ends.map((end) => tallyByPlace(endingOn(end), family, propertyId)));
 }
 
 function buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote }) {
@@ -440,7 +460,7 @@ function buildSumWarning({ family, product, used, adds, unsized, estimated, sizi
   const approaching = total >= APPROACHING_SHARE || unsized > 0;
   if (!over && !approaching) return null;
 
-  const when = family.window === 'rolling365' ? 'in the last 365 days' : 'this calendar year';
+  const when = family.when || (family.window === 'rolling365' ? 'in the last 365 days' : 'this calendar year');
   const detail = sizingNote(unsized, estimated);
   const withThis = adds > 0 ? `; this application brings it to ${pct(total)}%` : '';
   const base = `${product.name}: ${family.label} ${when} is ${pct(used)}% of the ${family.capName || 'label cap'} (${family.capSummary})${withThis}`;
@@ -603,20 +623,18 @@ async function yearlyChemicalSumWarnings({
   if (family.closeoutOnly && !opts.closeout) return [];
 
   const endDay = etCalendarDayOf(proposedDate);
-  const startDay = family.window === 'rolling365'
-    ? shiftDay(endDay, 1 - ROLLING_365_DAYS)
-    : `${endDay.slice(0, 4)}-01-01`;
+  const { startDay, lastDay } = historyDays(family, endDay, shiftDay);
 
   const lawn = family.basis === 'lawnAmount' ? await lawnOf(database, customerId, opts.propertyId) : null;
   if (family.basis === 'lawnAmount' && !lawn) return [];
   const rows = await loadFamilyHistory({
-    family, customerId, startDay, endDay, database, scopeHistoryToTreatment, opts: lawn ? { ...opts, propertyId: lawn.propertyId } : opts,
+    family, customerId, startDay, endDay: lastDay, database, scopeHistoryToTreatment, opts: lawn ? { ...opts, propertyId: lawn.propertyId } : opts,
   }) || [];
   if (lawn) return [lawnAmountWarning({ family, member, product, rows, sqft: lawn.sqft })].filter(Boolean);
   if (family.basis === 'bandAmount') {
     return [await bandAmountWarning({ database, customerId, family, product, rows, propertyId: opts.propertyId, sizingNote })].filter(Boolean);
   }
-  const { used, unsized, estimated } = tallyByPlace(rows, family, opts.propertyId);
+  const { used, unsized, estimated } = fullestWindow(rows, family, opts.propertyId, endDay, shiftDay);
   const adds = proposedShareFor(member, opts);
   return [buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote })].filter(Boolean);
 }

@@ -3,18 +3,20 @@
 /**
  * Product findings of a finished visit that only the office hears of (owner 2026-12-26: "i just want an admin notification, thats
  * it"): a yearly amount over its maximum, the bermuda removal product over its yearly label rate, a product recorded during a local
- * ban, and the lawn's yearly nitrogen. complete-scheduled-service.js notifyOfficeOfLimitFindings raises them with the count and
+ * ban or on blooms with bees active, one over its label rate, and the lawn's yearly nitrogen. complete-scheduled-service.js notifyOfficeOfLimitFindings raises them with the count and
  * interval findings; the words for each kind are here. Over a limit only: an amount AT its maximum is allowed.
  */
 const YEARLY_SUM_TYPE = 'yearly_chemical_sum';
 const BERMUDA_RATE_TYPE = 'bermuda_yearly_rate';
 const BAN_TYPE = 'product_ban';
 const NITROGEN_TYPE = 'yearly_nitrogen';
+const UNCOUNTED_NITROGEN_TYPE = 'uncounted_nitrogen';
+const BEES_TYPE = 'bees_active';
+const HIGH_RATE_TYPE = 'label_rate';
 
-const BANNED_NUTRIENT = { actual_nitrogen_blackout: 'nitrogen', actual_phosphorus_blackout: 'phosphorus' };
 const visitOf = (svc) => `${svc.service_type || 'lawn'} visit`;
 
-// `dedupeId`: the alert is the shared total's, so two products of one family on a visit ring once, whichever is read first.
+// `dedupeId`: the alert is the shared total's, so two products of one family on a visit ring once (see oneEach).
 function yearlySumFindings(lines, productId) {
   return lines.filter((line) => line.over).map(({ code, message, family, productName }) => ({
     code, limitType: YEARLY_SUM_TYPE, productId, productName, dedupeId: family, message,
@@ -27,27 +29,38 @@ function bermudaRateFindings(warnings) {
   }));
 }
 
-// A product whose own yearly rate already rings on this visit does not ring again for the yearly amount.
+// A shared total that a product already ringing for its own yearly rate on this visit is part of does not ring again.
 function notAlreadyRung(yearly, limitFindings) {
   const rung = new Set(limitFindings.filter((finding) => finding.limitType === 'annual_max_rate').map((finding) => finding.productId));
-  return yearly.filter((finding) => !rung.has(finding.productId));
+  const families = new Set(yearly.filter((finding) => rung.has(finding.productId)).map((finding) => finding.dedupeId));
+  return yearly.filter((finding) => !families.has(finding.dedupeId));
 }
 
-// From the records the completion saved. Only what was recorded as applied counts (the `actual_` lines, never the plan's own), and an
-// admin who approved it at the closeout already knows.
-const appliedBlocks = (saved) => (saved?.advisory && Array.isArray(saved.blocks) ? saved.blocks : [])
-  .filter((block) => String(block?.code).startsWith('actual_'));
+const oneEach = (findings) => findings.filter((finding, index) => !finding.dedupeId
+  || findings.findIndex((other) => other.dedupeId === finding.dedupeId) === index);
 
-function savedRuleFindings({ blackout, nLimit }) {
-  const bans = appliedBlocks(blackout);
-  const nitrogen = appliedBlocks(nLimit)[0];
+// From the records the completion saved. Only what was recorded as applied counts (never the plan's own lines), and an admin who
+// approved it at the closeout already knows.
+const savedBlocks = (saved, codes) => (saved?.advisory && Array.isArray(saved.blocks) ? saved.blocks : [])
+  .filter((block) => codes.includes(block?.code));
+
+const BAN_WORDS = {
+  actual_nitrogen_blackout: (message) => `${message.split(';')[0]} on this date, and a product with nitrogen was recorded.`,
+  actual_phosphorus_blackout: (message) => `${message.split(';')[0]} on this date, and a product with phosphorus was recorded.`,
+  tree_shrub_np_blackout: () => 'Nitrogen and phosphorus are banned on trees and shrubs here from June 1 through September 30, and a fertilizer was recorded.',
+};
+
+function savedRuleFindings({ blackout, nLimit, manager, treeShrub }) {
+  const treeBlocks = { advisory: true, blocks: treeShrub };
+  const bans = [...savedBlocks(blackout, Object.keys(BAN_WORDS)), ...savedBlocks(treeBlocks, Object.keys(BAN_WORDS))];
+  const [nitrogen] = savedBlocks(nLimit, ['actual_annual_n_budget_exceeded']);
+  const [uncounted] = savedBlocks(nLimit, ['unquantified_liquid_nitrogen']);
   return [
-    bans.length && {
-      code: 'product_ban_warning', limitType: BAN_TYPE,
-      message: [...new Set(bans.map(({ code, message }) => (BANNED_NUTRIENT[code]
-        ? `${message.split(';')[0]} on this date, and a product with ${BANNED_NUTRIENT[code]} was recorded.` : message)))].join(' '),
-    },
+    bans.length && { code: 'product_ban_warning', limitType: BAN_TYPE, message: [...new Set(bans.map(({ code, message }) => BAN_WORDS[code](message)))].join(' ') },
+    savedBlocks(treeBlocks, ['tree_shrub_pollinator_block']).length && { code: 'bees_active_warning', limitType: BEES_TYPE, message: 'An insect product was recorded on blooming plants with bees active.' },
     nitrogen && { code: 'yearly_nitrogen_warning', limitType: NITROGEN_TYPE, message: nitrogen.message, pounds: nitrogen.pounds || null },
+    uncounted && { code: 'uncounted_nitrogen_warning', limitType: UNCOUNTED_NITROGEN_TYPE, message: uncounted.message, products: uncounted.message.split(' was applied in an amount')[0] },
+    ...savedBlocks(manager, ['high_rate_application']).map(({ productId, productName, message }) => ({ code: 'high_rate_warning', limitType: HIGH_RATE_TYPE, productId, productName, message })),
   ].filter(Boolean);
 }
 
@@ -59,12 +72,18 @@ const WHY = {
   [BERMUDA_RATE_TYPE]: () => 'Recognition is over its yearly label maximum on this lawn.',
   [BAN_TYPE]: () => 'A product was recorded on a date when a local rule bans it.',
   [NITROGEN_TYPE]: () => 'This visit put the lawn over its nitrogen limit for the year.',
+  [UNCOUNTED_NITROGEN_TYPE]: () => 'A nitrogen product was recorded in an amount that could not be counted for the year.',
+  [BEES_TYPE]: () => 'An insect product was recorded on blooming plants with bees active.',
+  [HIGH_RATE_TYPE]: (name) => `${name} was recorded above its label rate.`,
 };
 const ACTION = {
   [YEARLY_SUM_TYPE]: (name) => `review ${name} yearly amount`,
   [BERMUDA_RATE_TYPE]: () => 'review Recognition yearly amount',
   [BAN_TYPE]: () => 'review a product used during a ban',
   [NITROGEN_TYPE]: () => 'review yearly nitrogen on a lawn',
+  [UNCOUNTED_NITROGEN_TYPE]: () => 'review nitrogen not counted on a lawn',
+  [BEES_TYPE]: () => 'review an insect product used near bees',
+  [HIGH_RATE_TYPE]: (name) => `review ${name} label rate`,
 };
 const DETAIL = {
   [YEARLY_SUM_TYPE]: (_name, f, svc) => `${plainSum(f.message)} Recorded on a ${visitOf(svc)}. Check the amounts entered, and fix any that are wrong.`,
@@ -73,6 +92,9 @@ const DETAIL = {
   [NITROGEN_TYPE]: (_name, { pounds }, svc) => `${pounds
     ? `This visit added ${pounds.added} lb of nitrogen per 1,000 sq ft, which makes ${pounds.total} for the year. The limit is ${pounds.limit}.`
     : 'This visit put the lawn over its nitrogen limit for the year.'} Recorded on a ${visitOf(svc)}. Check the amounts entered, and plan the next feeding around it.`,
+  [UNCOUNTED_NITROGEN_TYPE]: (_name, { products }, svc) => `${products} was recorded in an amount that could not be turned into pounds of nitrogen, so the lawn's total for the year leaves it out. Recorded on a ${visitOf(svc)}. Check the amount entered, and count it by hand if the lawn is near its limit.`,
+  [BEES_TYPE]: (_name, f, svc) => `${f.message} The label does not allow that. Recorded on a ${visitOf(svc)}. Review it with the technician.`,
+  [HIGH_RATE_TYPE]: (_name, f, svc) => `${f.message.replace(/\/1k/g, ' per 1,000 sq ft').replace('exceeds label max', 'is over the label maximum of')} Recorded on a ${visitOf(svc)}. Check the amount entered, and fix it if it is wrong.`,
 };
 
-module.exports = { yearlySumFindings, bermudaRateFindings, savedRuleFindings, notAlreadyRung, WHY, ACTION, DETAIL, YEARLY_SUM_TYPE, BERMUDA_RATE_TYPE, BAN_TYPE, NITROGEN_TYPE };
+module.exports = { yearlySumFindings, bermudaRateFindings, savedRuleFindings, notAlreadyRung, oneEach, WHY, ACTION, DETAIL };

@@ -1518,7 +1518,8 @@ export function buildPhotoReconcileFailureOutcome(draft, errorCode) {
 // from the success overlay (the approve UI is otherwise unreachable once the
 // panel auto-closes). Product warnings never hold it: they go to the
 // office's notifications, not this screen (owner 2026-12-26). Photo work
-// still owed holds it open the same way. Otherwise it auto-closes, later when the SMS status needs a glance.
+// still owed holds it open the same way. Otherwise it auto-closes, later
+// when the SMS status needs a glance.
 export function completionAutoCloseDelay(completion, photosOwed, recapEligible) {
   const smsNeedsAttention = ["blocked", "failed"].includes(completion.completionSmsStatus);
   if (
