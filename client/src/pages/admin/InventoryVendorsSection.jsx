@@ -76,10 +76,10 @@ export function VendorsTab({ showToast }) {
   };
   if (loadError) return <LoadRetry what="vendors" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
   if (loading) return <ActionFeedback>Loading vendors...</ActionFeedback>;
-  // A login being typed stays on screen through a search. Inactive vendors come last.
+  // A login being typed stays on screen through a search. A vendor we stopped using shows only in a search.
   const rows = vendors
-    .filter((v) => v.id === editing || matchesEquipmentSearch({ ...v, type: typeText(v.type) }, search, ["name", "type", "website"]))
-    .sort((a, b) => Number(!a.active) - Number(!b.active));
+    .filter((v) => v.id === editing || ((v.active || search.trim()) && matchesEquipmentSearch({ ...v, type: typeText(v.type) }, search, ["name", "type", "website"])))
+    .sort((a, b) => a.name.localeCompare(b.name));
   return (
     <>
       {confirmDialog}
