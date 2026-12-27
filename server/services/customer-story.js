@@ -33,12 +33,16 @@ const note = (mask, value) => {
 const at = (value) => (value ? new Date(value).toISOString() : null);
 const compact = (row) => Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null && value !== undefined && value !== ''));
 
-const readHomes = (conn, customerId) => conn('customer_properties').where({ customer_id: customerId, active: true })
+async function readHomes(conn, customerId, masker) {
+  const [rows, mask] = await Promise.all([homeRows(conn, customerId), masker.catch(() => () => '')]); // no masker: no label
+  return rows.map((row) => ({ ...row, label: note(mask, row.label) }));
+}
+const homeRows = (conn, customerId) => conn('customer_properties').where({ customer_id: customerId, active: true })
   .orderBy([{ column: 'is_primary', order: 'desc' }, { column: 'created_at', order: 'asc' }]).select('id', 'label', 'address_line1', 'address_line2', 'city', 'zip', 'is_primary');
 
 async function readVisits(conn, customerId, today, masker) {
   const [mask, rows] = await Promise.all([masker, visitRows(conn, customerId, today)]);
-  return rows.map((row) => ({ ...row, notes: note(mask, row.notes), internal_notes: note(mask, row.internal_notes) }));
+  return rows.map((row) => ({ ...row, service_type: note(mask, row.service_type), notes: note(mask, row.notes), internal_notes: note(mask, row.internal_notes) }));
 }
 const visitRows = (conn, customerId, today) => conn('scheduled_services').where({ customer_id: customerId })
   .whereBetween('scheduled_date', [etDateString(addETDays(new Date(`${today}T17:00:00Z`), -DAYS_BACK)), etDateString(addETDays(new Date(`${today}T17:00:00Z`), DAYS_AHEAD))])
@@ -50,9 +54,9 @@ const visitRows = (conn, customerId, today) => conn('scheduled_services').where(
 // (invoice-followups.js runPending). One combined schedule replaces them for every bill in its set, with or without a
 // reminder of its own, and no other bill is reminded while it is open.
 const REMINDER_HOLD = /^(?:payer_billed|chemical_addon_review):/;
-async function readBills(conn, customerId, now) {
-  const { isTerminalInvoice, sequenceAnchor, liveNextTouchAt } = require('./invoice-followups');
-  const [rows, combined] = await Promise.all([billRows(conn, customerId), require('./customer-dunning/schedule').openScheduleFor(customerId, { database: conn })]);
+async function readBills(conn, customerId, now, masker) {
+  const { isTerminalInvoice, sequenceAnchor, liveNextTouchAt, firstEligibleFireAt } = require('./invoice-followups');
+  const [mask, rows, combined] = await Promise.all([masker, billRows(conn, customerId), require('./customer-dunning/schedule').openScheduleFor(customerId, { database: conn })]);
   const set = combined && await require('./customer-dunning/balance-set').resolveDunnableSet(customerId, { database: conn, now });
   if (set?.reason === 'balance_incomplete') throw new Error('combined reminder set unreadable');
   // As its runner decides (customer-dunning/runner.js sendable): a set on hold, or with nothing active in it, sends nothing.
@@ -64,11 +68,13 @@ async function readBills(conn, customerId, now) {
     // The stored date can belong to another cadence, and a finished one can be resumed: ask for the date it will really use.
     return ['active', 'completed'].includes(row.reminder_status) ? liveNextTouchAt(row.id, { ...row, status: row.reminder_status, anchor_at: sequenceAnchor(row), created_at: row.reminder_created_at }, now) : null;
   };
-  return Promise.all(rows.map(async (row) => ({ ...row, next_reminder: await next(row) })));
+  // Reminders go out only on some weekdays: the day shown is the first one it can go.
+  const goesOut = (due) => (due ? firstEligibleFireAt(due) : null);
+  return Promise.all(rows.map(async (row) => ({ ...row, title: note(mask, row.title), next_reminder: goesOut(await next(row)) })));
 }
 const billRows = (conn, customerId) => conn('invoices as i').leftJoin('invoice_followup_sequences as f', 'f.invoice_id', 'i.id')
   .where('i.customer_id', customerId).orderBy('i.created_at', 'desc').limit(MAX_BILLS + 1)
-  .select('i.id', 'i.invoice_number', 'i.title', 'i.total', 'i.status', 'i.service_date', 'i.payer_id', 'i.scheduled_send_error', 'f.status as reminder_status', 'f.next_touch_at',
+  .select('i.id', 'i.invoice_number', 'i.title', 'i.total', 'i.status', 'i.service_date', 'i.scheduled_service_id', 'i.payer_id', 'i.scheduled_send_error', 'f.status as reminder_status', 'f.next_touch_at',
     'f.step_index', 'f.anchor_at', 'f.created_at as reminder_created_at', 'i.sent_at as invoice_sent_at', 'i.sms_sent_at as invoice_sms_sent_at', 'i.created_at as invoice_created_at');
 
 async function readPromises(conn, customerId, now, masker) {
@@ -96,7 +102,9 @@ function findConflicts({ visits, bills, decisions, today }) {
   const said = (action, onDay, ...ids) => decisions.find((d) => d.action === action && (!d.ends_on || onDay <= d.ends_on) && covers(d, ids));
   const found = [];
   for (const bill of bills) {
-    const held = bill.reminders_start && (said('no_charge', bill.reminders_start, bill.id) || said('no_reminders', bill.reminders_start, bill.id));
+    // A decision about the visit it bills, or that visit's home, is about the bill too.
+    const ids = [bill.id, bill.visit, visits.find((visit) => visit.id === bill.visit)?.home].filter(Boolean);
+    const held = bill.reminders_start && (said('no_charge', bill.reminders_start, ...ids) || said('no_reminders', bill.reminders_start, ...ids));
     if (held) found.push(`Invoice ${bill.number}: on ${held.decided_on} the owner said "${held.words}", and its next payment reminder is scheduled for ${bill.reminders_start}.`);
   }
   for (const visit of visits) {
@@ -127,9 +135,9 @@ async function loadCustomerStory(conn, customerId, { now = new Date() } = {}) {
   const masker = codeMasker(conn, customerId);
   masker.catch(() => {});
   const [homes, visitsRead, billsRead, decisions, promises, lastContact] = await Promise.all([
-    read('homes', () => readHomes(conn, customerId), []),
+    read('homes', () => readHomes(conn, customerId, masker), []),
     read('visits', () => readVisits(conn, customerId, today, masker), []),
-    read('bills', () => readBills(conn, customerId, now), []),
+    read('bills', () => readBills(conn, customerId, now, masker), []),
     read('owner decisions', () => listDecisions(conn, customerId), []),
     read('open promises', () => readPromises(conn, customerId, now, masker), { weOwe: [], customerWaiting: [] }),
     read('last contact', () => readLastContact(conn, customerId), {}),
@@ -144,7 +152,7 @@ async function loadCustomerStory(conn, customerId, { now = new Date() } = {}) {
     visit_note: row.notes, office_note: row.internal_notes,
   }));
   const bills = billsRead.slice(0, MAX_BILLS).map((row) => ({
-    id: row.id, number: row.invoice_number, title: row.title, total: row.total, status: row.status, service_date: row.service_date ? etCalendarDayOf(row.service_date) : null,
+    id: row.id, visit: row.scheduled_service_id, number: row.invoice_number, title: row.title, total: row.total, status: row.status, service_date: row.service_date ? etCalendarDayOf(row.service_date) : null,
     billed_to_someone_else: row.payer_id ? true : null,
     reminders_start: row.next_reminder ? etDateString(new Date(row.next_reminder)) : null,
   }));

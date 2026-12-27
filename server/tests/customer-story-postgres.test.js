@@ -17,7 +17,13 @@ const migration = require('../models/migrations/20261227020000_customer_decision
 const { loadCustomerStory } = require('../services/customer-story');
 const { planDecision, saveDecision, listDecisions } = require('../services/customer-decisions');
 const { executeCustomerDecisionTool, cardLines } = require('../services/intelligence-bar/customer-decision-tools');
+const { firstEligibleFireAt } = require('../services/invoice-followups');
+const { recordKeys } = require('../services/intelligence-bar/multi-card');
 const { etDateString, addETDays } = require('../utils/datetime-et');
+
+// Reminders go out Tuesday to Friday.
+const lately = (weekday) => [0, 1, 2, 3, 4, 5, 6].map((back) => addETDays(new Date(), -back)).find((d) => new Date(`${etDateString(d)}T12:00:00Z`).getUTCDay() === weekday);
+const goesOut = (due) => etDateString(firstEligibleFireAt(due));
 
 jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('the customer story on PostgreSQL', () => {
@@ -43,7 +49,7 @@ jest.setTimeout(30000);
       `customers (${id}, first_name text, last_name text, gate_code text, deleted_at timestamptz)`,
       `customer_properties (${owned}, active boolean DEFAULT true, is_primary boolean DEFAULT false, label text, address_line1 text, address_line2 text, city text, zip text, neighborhood_id uuid)`,
       `scheduled_services (${owned}, service_address_line1 text, service_address_line2 text, service_address_city text, service_address_zip text, property_id uuid, scheduled_date date, window_start time, service_type text, status text, estimated_price numeric, notes text, internal_notes text, arrived_at timestamptz, check_in_time timestamptz, customer_confirmed boolean, held_at timestamptz)`,
-      `invoices (${owned}, invoice_number text, title text, total numeric, status text, service_date date, payer_id uuid, scheduled_send_error text, sent_at timestamptz, sms_sent_at timestamptz)`,
+      `invoices (${owned}, invoice_number text, title text, total numeric, status text, service_date date, scheduled_service_id uuid, payer_id uuid, scheduled_send_error text, sent_at timestamptz, sms_sent_at timestamptz)`,
       `invoice_followup_sequences (${owned}, invoice_id uuid, status text, next_touch_at timestamptz, step_index int DEFAULT 0, anchor_at timestamptz)`,
       `sms_log (${owned}, direction text, status text, message_type text, metadata jsonb, admin_user_id uuid, from_phone text)`,
       `call_log (${owned}, direction text, duration_seconds int)`,
@@ -124,10 +130,10 @@ jest.setTimeout(30000);
     process.env.GATE_DUNNING_LADDER_90 = 'true';
     try {
       const { computeNextTouchAt } = require('../services/invoice-followups');
-      const sent = addETDays(new Date(), -5);
+      const sent = lately(3); // Wednesday: day 7 goes out that Wednesday, day 10 the Tuesday after
       await one('invoice_followup_sequences', { customer_id: jane, invoice_id: await bill({ sent_at: sent }), status: 'active', step_index: 1, next_touch_at: addETDays(sent, 7) });
-      expect((await story()).bills[0].reminders_start).toBe(etDateString(computeNextTouchAt(sent, 1)));
-      expect((await story()).bills[0].reminders_start).not.toBe(etDateString(addETDays(sent, 7)));
+      expect((await story()).bills[0].reminders_start).toBe(goesOut(computeNextTouchAt(sent, 1)));
+      expect((await story()).bills[0].reminders_start).not.toBe(goesOut(addETDays(sent, 7)));
     } finally { delete process.env.GATE_DUNNING_LADDER_90; }
   });
 
@@ -144,6 +150,24 @@ jest.setTimeout(30000);
     const again = await decide({ ...input, words: 'Keep it' });
     expect(again.replaces).toHaveLength(1);
     expect(JSON.stringify(again)).not.toContain('55731');
+  });
+
+  test('a decision about a visit or its home also covers its bill, whose reminder is shown on a day reminders go out', async () => {
+    const seen = await visit({ property_id: oak, scheduled_date: dayAt(-2), status: 'completed' });
+    const invoice_id = await bill({ invoice_number: 'OAK-1', scheduled_service_id: seen });
+    const saturday = addETDays(lately(6), 7);
+    await one('invoice_followup_sequences', { customer_id: jane, invoice_id, status: 'active', next_touch_at: saturday });
+    expect((await story()).conflicts).toEqual([]);
+    for (const target of [{ type: 'visit', id: seen }, { type: 'home', id: oak }]) {
+      await db('customer_decisions').del();
+      await confirm({ targets: [target] });
+      expect((await story()).conflicts).toEqual([expect.stringContaining(`scheduled for ${etDateString(addETDays(saturday, 3))}`)]);
+    }
+    await one('customer_access_codes', { customer_id: jane, code: '90210' });
+    await db('customer_properties').where({ id: oak }).update({ label: 'Rental 90210' });
+    await db('invoices').where({ id: invoice_id }).update({ title: 'Gate 90210 visit' });
+    expect(JSON.stringify(await story())).not.toContain('90210');
+    expect(recordKeys('remember_customer_decision', { customer_id: jane, targets: [{ type: 'visit', id: seen }, { type: 'home', id: oak }] })).toEqual([`customer:${jane}`, `visit:${seen}`, `property:${oak}`]);
   });
 
   test('nothing is saved when the customer or a named record changed after the plan', async () => {
@@ -182,7 +206,7 @@ jest.setTimeout(30000);
     const schedule = await one('customer_dunning_schedules', { customer_id: jane, status: 'active', next_touch_at: addETDays(new Date(), 6) });
     const dates = async () => Object.fromEntries((await story()).bills.map((b) => [b.number, b.reminders_start]));
     mockSet.mockResolvedValue({ kind: 'single', activeCount: 1, members: [{ invoice_id: second }] });
-    expect(await dates()).toEqual({ 'A-1': undefined, 'A-2': dayAt(6), 'A-3': undefined });
+    expect(await dates()).toEqual({ 'A-1': undefined, 'A-2': goesOut(addETDays(new Date(), 6)), 'A-3': undefined });
     for (const none of [{ kind: 'hold', reason: 'member_paused', activeCount: 1 }, { kind: 'single', activeCount: 0 }]) {
       mockSet.mockResolvedValue({ ...none, members: [{ invoice_id: second }] });
       expect((await dates())['A-2']).toBeUndefined();

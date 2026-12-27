@@ -56,7 +56,9 @@ const RULES = {
   },
   update_customer_property: input => [tag('customer', first(input, 'customer_id', 'customerId')), tag('property', first(input, 'property_id', 'propertyId'))],
   update_property_access: input => [tag('customer', first(input, 'customer_id', 'customerId'))],
-  remember_customer_decision: input => [tag('customer', first(input, 'customer_id', 'customerId'))],
+  // The card names these records as they are now, so a card that changes one of them waits.
+  remember_customer_decision: input => [tag('customer', first(input, 'customer_id', 'customerId')),
+    ...(Array.isArray(input.targets) ? input.targets : []).map(target => tag({ home: 'property' }[target?.type] || target?.type, idOf(target?.id)))],
   add_house_note: input => [tag('customer', first(input, 'customer_id', 'customerId'))],
   set_primary_property: input => [tag('customer', first(input, 'customer_id', 'customerId')), tag('property', first(input, 'property_id', 'propertyId'))],
   add_customer_property: input => [tag('customer', first(input, 'customer_id', 'customerId'))],
