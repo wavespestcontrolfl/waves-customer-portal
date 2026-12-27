@@ -24,7 +24,6 @@ const CROSSCHECK = 'LESCO Crosscheck Plus';
 const said = (list, name) => list.map((item) => ({ ...(typeof item === 'string' ? { [name]: item } : item), quote: 'as said' }));
 const facts = (areas, findings) => ({ areas: said(areas, 'area'), findings: said(findings) });
 const LANE_FACTS = {
-  tick: facts(['Fence line / yard edge'], [{ group: 'tick_evidence', value: 'Live tick observed' }, { group: 'tick_identification', value: 'Species not confirmed' }]),
   fireant: facts(['Front lawn'], [{ group: 'fire_ant_evidence', value: 'Active mounds observed' }]),
   wasp: facts(['Eaves / soffit'], [{ group: 'stinging_insect_identification', value: 'Yellowjacket' }, { group: 'nest_type', value: 'Enclosed structural void' }, { group: 'nest_activity', value: 'Active' }]),
 };
@@ -210,17 +209,7 @@ describe('flea and bed bug visits, on the same lines', () => {
   });
 });
 
-describe('tick, fire ant, and bee and wasp visits, on the same lines', () => {
-  test('a tick visit records one tank over the lawn', async () => {
-    const sheet = await openVisit('tick', { lawnSqft: 5750 });
-    shows(CROSSCHECK, '5½ gal · 5.5 fl oz');
-    shows('Tekko Pro IGR', '5½ gal · 5.5 fl oz');
-    tapGallons(CROSSCHECK, '2');
-    const sent = await sentProducts(sheet);
-    expect(sent.crosscheck).toMatchObject({ totalAmount: 2, amountUnit: 'fl_oz', rate: 1, applicationMethod: 'spot_treatment' });
-    expect(sent.tekko).toMatchObject({ totalAmount: 2, amountUnit: 'fl_oz', rate: 1 });
-  });
-
+describe('fire ant, and bee and wasp visits, on the same lines', () => {
   test('a fire ant visit records the pounds for the lawn', async () => {
     const sheet = await openVisit('fireant', { lawnSqft: 5750 });
     expect(screen.queryByRole('button', { name: /^Use 11.5 lb/ })).toBeNull();

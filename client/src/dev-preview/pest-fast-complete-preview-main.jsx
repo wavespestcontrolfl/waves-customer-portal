@@ -42,7 +42,7 @@ const LAWN_VISIT = {
   category: 'lawn_care', serviceKey: 'lawn_care_recurring', isCallback: false, technicianId: null,
 };
 // ?visit=reservice opens the free re-service instead.
-// ?visit=german | palmetto | followup | vehicle opens a cockroach visit; tick | fireant | wasp | wasp2 those (&topchoice=used: applied this year).
+// ?visit=german | palmetto | followup | vehicle opens a cockroach visit; fireant | wasp | wasp2 those (&topchoice=used: applied this year).
 const ROACH_VISIT = ROACH_VISITS[new URLSearchParams(window.location.search).get('visit')] || null;
 // ?visit=bora opens a Bora-Care wood treatment; &attic=lookup its attic size from the property record, &attic=none with none on file.
 const BORA = new URLSearchParams(window.location.search).get('visit') === 'bora';

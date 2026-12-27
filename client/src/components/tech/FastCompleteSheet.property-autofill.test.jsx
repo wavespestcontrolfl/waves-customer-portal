@@ -409,8 +409,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
       programKey: 'pest',
       matchedVisit: { visit: 4, reason: 'tick_service' },
       source: 'protocol_visit',
-      products: [{ id: 'cc', name: 'LESCO Crosscheck Plus', completionApplicationMethod: 'spot_treatment' }],
-      cardRates: [{ id: 'cc', cardStartRate: 1, completionApplicationMethod: 'spot_treatment' }],
+      products: [{ id: 'cc', name: 'LESCO Crosscheck Plus', completionApplicationMethod: 'broadcast_spray' }],
     };
     render(
       <FastCompleteSheet

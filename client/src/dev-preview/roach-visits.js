@@ -1,6 +1,6 @@
 // client/src/dev-preview/roach-visits.js
 //
-// Made-up cockroach, flea, bed bug, tick, fire ant, and bee and wasp visits for the preview page and the sheet's tests: the products each visit card sends
+// Made-up cockroach, flea, bed bug, fire ant, and bee and wasp visits for the preview page and the sheet's tests: the products each visit card sends
 // (server/services/completion-product-defaults.js) and a short form.
 const insecticide = (id, name, rate, unit, more) => ({ id, name, category: 'Insecticide', default_rate: rate, default_unit: unit, inventory_on_hand: 5000, ...more });
 
@@ -54,7 +54,6 @@ export const ROACH_VISITS = {
   flea2: visit('Flea Control Follow-Up', 'flea_tick', 'flea', card(2, 'flea_followup', [], 'flea'), 'Flea Service'),
   bedbug: visit('Bed Bug Treatment', 'bed_bug_treatment', 'bed_bug', card(2, 'bed_bug_treatment', [line('crossfire'), line('antapex')], 'bed_bug'), 'Bed Bug'),
   bedbug2: visit('Bed Bug Follow-Up', 'bed_bug_treatment', 'bed_bug', card(3, 'bed_bug_followup', [], 'bed_bug'), 'Bed Bug'),
-  tick: laneVisit('Tick Control Service', 'tick_control', { ...card(4, 'tick_service', [line('crosscheck'), line('tekko')], 'pest'), cardRates: rated({ crosscheck: 1, tekko: 1 }) }),
   fireant: laneVisit('Fire Ant Control Service', 'fire_ant', card(5, 'fire_ant_service', [line('topchoice', 'granular_broadcast')], 'pest')),
   wasp: laneVisit('Bee & Wasp Nest Removal', 'bee_wasp_removal', nestCard(1, 'bee_wasp_removal', ['dust', 'antapex', 'crosscheck', 'taurus'])),
   wasp2: laneVisit('Bee & Wasp Follow-Up', 'bee_wasp_removal', nestCard(2, 'bee_wasp_followup', ['crosscheck', 'dust', 'antapex'])),

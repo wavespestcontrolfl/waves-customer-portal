@@ -80,34 +80,7 @@ const openCard = (card, rows, home = {}) => protocolRows({
   makeRow: (product) => [...all, CROSSCHECK, TAURUS, DUST].find((item) => item.productId === product.id), home: { propertySizedAutofill: true, ...home },
 });
 
-describe('a tick visit', () => {
-  const tick = { programKey: 'pest', matchedVisit: { reason: 'tick_service' } };
-  const yard = (lawnSqft, rows = [CROSSCHECK, { ...TEKKO, mixRate: '1' }], more = {}) => openCard(tick, rows, { dosageHints: { lawnSqft }, ...more });
-
-  test('is on the pest lines, by its card or by the sheet that holds it', () => {
-    expect([onPestLines(tick), onPestLines({ programKey: 'pest', visitReason: 'tick_service' })]).toEqual([true, true]);
-  });
-
-  test('puts both products in one tank, with gallons that never go over the rate for the lawn', () => {
-    expect(yard(5750).map((item) => [item.plannedGallons, item.totalAmount])).toEqual([[5.5, '5.5'], [5.5, '5.5']]);
-    expect(yard(750)[0].plannedGallons).toBe(0.7);
-    const rows = yard(5750);
-    const patches = gallonsPatches(rows, rows[0], { amount: 1, unit: 'fl_oz' }, { sprayedGallons: 2, gallonsOther: false });
-    expect([patches.crosscheck.totalAmount, patches.tekko.totalAmount]).toEqual(['2', '2']);
-  });
-
-  test('plans nothing with no lawn size, with the sizes off, or at a withheld strength', () => {
-    expect(yard(null)[0].plannedGallons).toBeUndefined();
-    expect(yard(5750, undefined, { propertySizedAutofill: false })[0].plannedGallons).toBeUndefined();
-    expect(yard(5750, [{ ...CROSSCHECK, mixRate: '' }])[0]).toMatchObject({ mixRate: '', totalAmount: '' });
-  });
-
-  test('warns over the label limit for the yard, not for the feet around the home', () => {
-    const [row] = yard(5750);
-    expect(crosscheckWarning([{ ...row, totalAmount: '5.5' }], 215)).toBeNull();
-    expect(crosscheckWarning([{ ...row, totalAmount: '8' }], 215)).toBe('Over the label limit for 5,750 sq ft: 5.75 fl oz.');
-  });
-});
+test('a tick visit keeps its own look', () => { expect(onPestLines({ programKey: 'pest', matchedVisit: { reason: 'tick_service' } })).toBe(false); });
 
 describe('a fire ant visit', () => {
   const topchoice = { ...row('topchoice', 'Topchoice Granular Insecticide', 'lb', null), dimension: 'weight' };
