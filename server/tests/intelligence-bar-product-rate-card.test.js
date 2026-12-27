@@ -64,10 +64,17 @@ test('a label nobody checked: the office is warned, a technician gets no rate', 
 
 test('an office-only product gives a technician no rate; a product no longer used gives nobody one', async () => {
   mockCatalog = [{ ...ARENA, tech_selectable: false }, { name: 'Atticus Talak 7.9', active: true, label_verified_at: VERIFIED }];
-  expect((await ask({}, TECH)).uses).toBeUndefined();
+  expect(await ask({}, TECH)).toEqual({ error: expect.stringMatching(/not a product technicians use/), hidden: true });
+  expect((await ask({})).name).toBe(ARENA.name);
   const talak = await ask({ product_name: 'talak' });
   expect(talak.uses).toBeUndefined();
   expect(talak.not_used).toMatch(/no longer use/);
+});
+
+test('a hidden product is not offered to a technician as a choice, and nothing is picked in its place', async () => {
+  mockCatalog = [{ name: 'Alpine Fly Bait', active: true, tech_selectable: false }, { name: 'Alpine WSG', active: true, tech_selectable: true, label_verified_at: VERIFIED }];
+  expect(await ask({ product_name: 'alpine' }, TECH)).toMatchObject({ ambiguous: true, candidates: ['Alpine WSG'] });
+  expect((await ask({ product_name: 'alpine' })).candidates).toEqual(['Alpine Fly Bait', 'Alpine WSG']);
 });
 
 test('an mL rate is never read out', async () => {

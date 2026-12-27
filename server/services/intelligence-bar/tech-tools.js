@@ -681,30 +681,30 @@ function onHandText(product, forTech) {
   return `${Number(amount)} ${String(product.inventory_unit).replace(/_/g, ' ')}`;
 }
 
+// A product hidden from technicians (one Florida does not list, or office-only) is never named or described on a tech screen.
+const catalogFor = (forTech) => ({ active: true, ...(forTech && { tech_selectable: true }) });
+// The product this reader's words name, or what to say instead.
+function pickFor(forTech, rows, productName, aliasProducts) {
+  const { product, result } = pickProduct(rows, productName, aliasProducts);
+  if (!forTech) return { product, result };
+  if (product?.tech_selectable === false) return { result: { error: `"${productName}" is not a product technicians use. Do not apply it. Ask the office.`, hidden: true } };
+  const hidden = new Set([...rows, ...aliasProducts].filter((row) => row.tech_selectable === false).map((row) => row.name));
+  return { product, result: result?.candidates ? { ...result, candidates: result.candidates.filter((name) => !hidden.has(name)) } : result };
+}
+
 // Nothing has that name: the close spellings to ask about, never a rate for one of them.
-async function closeNamesResult(productName, result) {
-  if (result.ambiguous) return result;
-  const rows = await db('products_catalog').where({ active: true }).select('name');
+async function closeNamesResult(productName, result, forTech) {
+  if (result.ambiguous || result.hidden) return result;
+  const rows = await db('products_catalog').where(catalogFor(forTech)).select('name');
   const close = closeProductNames(productName, rows.map((row) => row.name));
   return close.length ? { ...result, close_names: close } : result;
 }
 
-async function getProductInfo(productName, { forTech = false, gallons, sqft } = {}) {
-  // Every match is read: an exact name or a second active match beyond a
-  // row cap would otherwise be missed. Only the candidate list is capped.
-  const rows = await db('products_catalog')
-    .whereILike('name', `%${productName}%`)
-    .orderBy('name');
-  // Aliases resolve through the purchase matcher's own rule.
-  const aliasProducts = activeProductsForAlias(productName, await loadActiveAliasRows(db));
-  const { product, result } = pickProduct(rows || [], productName, aliasProducts);
-  if (!product) return closeNamesResult(productName, result);
-  const rateCard = productRateCard(product, { gallons, sqft, forTech });
-
-  // Label/SDS-derived safety fields so the model states grounded PPE / re-entry
-  // instead of recalling them from training memory. Null fields are omitted so
-  // the model doesn't read a blank as "none required".
-  const safety = {
+// Label/SDS-derived safety fields so the model states grounded PPE / re-entry
+// instead of recalling them from training memory. Null fields are omitted so
+// the model doesn't read a blank as "none required".
+function productSafety(product) {
+  return {
     signal_word: product.signal_word || undefined,
     ppe: product.ppe_text || undefined,
     reentry: product.reentry_text || product.reentry_summary || undefined,
@@ -730,6 +730,19 @@ async function getProductInfo(productName, { forTech = false, gallons, sqft } = 
     label_url: product.label_url || undefined,
     sds_url: product.sds_url || undefined,
   };
+}
+
+async function getProductInfo(productName, { forTech = false, gallons, sqft } = {}) {
+  // Every match is read: an exact name or a second active match beyond a
+  // row cap would otherwise be missed. Only the candidate list is capped.
+  const rows = await db('products_catalog')
+    .whereILike('name', `%${productName}%`)
+    .orderBy('name');
+  // Aliases resolve through the purchase matcher's own rule.
+  const aliasProducts = activeProductsForAlias(productName, await loadActiveAliasRows(db));
+  const { product, result } = pickFor(forTech, rows || [], productName, aliasProducts);
+  if (!product) return closeNamesResult(productName, result, forTech);
+  const rateCard = productRateCard(product, { gallons, sqft, forTech });
 
   // For a technician, a label rate is left out when the catalog keeps it in
   // mL (owner ruling: nothing a tech reads is in mL; the completion forms
@@ -754,7 +767,7 @@ async function getProductInfo(productName, { forTech = false, gallons, sqft } = 
     ...rateCard,
     sku: product.sku,
     on_hand: onHandText(product, forTech),
-    safety,
+    safety: productSafety(product),
   };
 }
 
@@ -1029,7 +1042,7 @@ async function searchLiveProducts(query, { forTech, technician }) {
     const q = db('products_catalog');
     if (typeof q.where !== 'function' || typeof q.whereILike !== 'function') return [];
     const rows = await q
-      .where({ active: true })
+      .where(catalogFor(forTech))
       .whereILike('name', `%${needle}%`)
       .orderBy('name')
       .limit(3)
