@@ -2832,14 +2832,11 @@ export function calculateEstimate(inputs) {
     if (attachedGarage) adj += 5;
     return adj + propTypeAdj;
   };
-  const initialRoachPrice = (type, fpEff, standalone = false) => {
+  // One all-in price, two visits, for every new cockroach job at a home. Mirrors server SPECIALTY.germanRoach.
+  const ROACH_HOME_PRICE = 350;
+  const initialRoachPrice = (type, fpEff) => {
     const t = String(type || '').toUpperCase();
     if (t === 'REGULAR') {
-      if (standalone) {
-        if (fpEff < 1500) return 202.50;
-        if (fpEff < 2501) return 239;
-        return 289;
-      }
       if (fpEff < 1500) return 119;
       if (fpEff < 2501) return 139;
       return 169;
@@ -3083,7 +3080,7 @@ export function calculateEstimate(inputs) {
       }
     });
     R.pestRoachMod = roachMod;
-    R.pestInitialRoachPrice = initialRoachPrice(roachMod, fpEff, false);
+    R.pestInitialRoachPrice = initialRoachPrice(roachMod, fpEff);
     wgServices.push({ name: 'Pest (' + R.pest.label + ')', service: 'pest_control', mo: R.pest.mo, perTreatment: R.pest.pa, visitsPerYear: R.pest.apps, pricingVersion: 'v2' });
   }
 
@@ -3715,12 +3712,12 @@ export function calculateEstimate(inputs) {
     const rt = roachType;
     if (rt === 'REGULAR') {
       if (R.pestRoachMod !== 'REGULAR') {
-        const fpEff = footprint > 0 ? footprint : 2500;
         specItems.push({
           service: 'pest_initial_roach',
           name: 'Cockroach Treatment Service',
-          price: initialRoachPrice(rt, fpEff, true),
-          det: 'Standalone knockdown',
+          price: ROACH_HOME_PRICE,
+          det: 'Two visits',
+          pricingModel: 'cockroach_flat',
           source: 'standalone_native_cockroach_treatment',
           standalone: true,
           roachType: 'regular',
@@ -3734,8 +3731,7 @@ export function calculateEstimate(inputs) {
         });
       }
     } else {
-      // One all-in price for every new home quote. Mirrors server priceGermanRoach.
-      const price = 350;
+      const price = ROACH_HOME_PRICE;
       const visits = 2;
       const bothSelected = R.pestRoachMod === 'GERMAN';
       const bothWarning = 'German initial knockdown and German Roach Cleanout are both selected. Verify this is intentional.';

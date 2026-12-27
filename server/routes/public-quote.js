@@ -2325,7 +2325,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     if (services.pestInitialRoach) {
       // Standalone cockroach package: species, severity and the per-estimate
       // price override are staff-scoped (they move the price / scale) — the
-      // site always prices the native regular_standalone scale. The
+      // site always prices the native treatment. The
       // promised count and the verified catalog identity are FROZEN into
       // the input (the draft stores engineInput verbatim and regenerates
       // from it on send / view), so the estimate the customer accepts says

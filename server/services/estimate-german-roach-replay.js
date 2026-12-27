@@ -8,6 +8,9 @@
  *  - an estimate that kept only its inputs replays the retired severity level those inputs name;
  *  - a restaurant / commercial row, an unpriced row or no cleanout at all injects nothing.
  * The key is set on every replay (undefined when empty), so a copy inside the browser-controlled inputs never prices.
+ *
+ * The stand-alone cockroach treatment follows the same rule (owner 2026-12-27: a NEW home quote is $350, 2 visits; it was priced by
+ * home size before): a stored row replays the price it was made at, and an estimate that kept only its inputs replays the size scale.
  */
 const { storedRows } = require('./estimate-flea-size-replay');
 const { rowVisits } = require('./estimate-one-time-copy');
@@ -77,7 +80,32 @@ function germanRoachSoldTerms(estData) {
   return row ? { price: soldPriceOf(row), visits: provenVisitsOf(row) || SPECIALTY.germanRoach.visits, severity: legacyLevelOf(row.severity) } : null;
 }
 
-const germanRoachReplayOverrides = (estData) => ({ germanRoachReplay: germanRoachSoldTerms(estData) || undefined });
+// A stand-alone treatment's row, or one saved with no marker (then only the estimate's own request tells it from the first-visit fee
+// a pest plan adds).
+const isTreatmentRow = (row) => !!row && row.service === 'pest_initial_roach' && String(row.roachType || 'regular').toLowerCase() === 'regular'
+  && row.autoFiredFromRecurringPest !== true;
+
+function asksForTreatment(data) {
+  const o = data.engineRequest?.options || {};
+  if (o.standaloneRoachTreatment) return true;
+  if ([].concat(data.engineRequest?.selectedServices).includes('ROACH')) return !germanRequestOptions(data.engineRequest);
+  return [data.engineInputs, data.engineInput, data.inputs].some((one) => one?.services?.pestInitialRoach);
+}
+
+// { price } a stored estimate sold its stand-alone cockroach treatment at, {} when it was sold by home size but kept no price of its
+// own (its size scale prices it again), or null when it sold none.
+function cockroachSoldTerms(estData) {
+  const data = parsed(estData) || {};
+  const row = storedRows(data, isTreatmentRow)
+    .find((one) => !one.quoteRequired && !one.requiresCustomQuote && (one.standalone === true || asksForTreatment(data)));
+  if (row) return row.priceOverridden && !positive(row.bracketPrice) ? {} : { price: positive(row.bracketPrice) || soldPriceOf(row) };
+  return !resultDecides(data) && asksForTreatment(data) ? {} : null;
+}
+
+const germanRoachReplayOverrides = (estData) => ({
+  germanRoachReplay: germanRoachSoldTerms(estData) || undefined,
+  cockroachReplay: cockroachSoldTerms(estData) || undefined,
+});
 
 async function atCommercialProperty(conn, visit, data) {
   const { isCommercialProperty, normalizePropertyType } = require('./pricing-engine/commercial-helpers');
@@ -101,4 +129,4 @@ async function soldAsTwoVisitCleanout(conn, visit) {
   return !(await atCommercialProperty(conn, visit, data));
 }
 
-module.exports = { germanRoachSoldTerms, germanRoachReplayOverrides, soldAsTwoVisitCleanout };
+module.exports = { cockroachSoldTerms, germanRoachSoldTerms, germanRoachReplayOverrides, soldAsTwoVisitCleanout };

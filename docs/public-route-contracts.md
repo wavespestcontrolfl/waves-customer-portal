@@ -6871,11 +6871,9 @@ treatable lot area; station / dunk add-ons are staff-scoped and never
 site-selectable) and menu `lawn_pest_knockdown` → `lawnPestControl`
 (turf-priced on the forwarded track; a lot-only lookup routes it to manual
 review like the lawn programs). Catalog `cockroach_control` → `pestInitialRoach`
-(owner ruling 2026-09-03: the two-treatment package priced as one
-regular_standalone knockdown on the home footprint (the ground-floor footprint:
-owner 2026-11-27 kept the cockroach treatment there when the bed bug treatment
-and the rodent guarantee moved to the home's total living area, so the server
-lookup's measured home never sizes it; when the wizard keeps its 2,000 sq ft
+(owner ruling 2026-09-03: the two-treatment package; since 2026-12-27 one price
+for every new home quote, `$350`, so the home's size never prices it and an
+unmeasured home no longer holds it for review; a stored quote keeps its price; when the wizard keeps its 2,000 sq ft
 placeholder and that lookup measured the home, the bed bug treatment and the
 rodent guarantee price on the measured living area, as flea does, and a
 customer-confirmed size still wins; a bed bug row held for inspection stores

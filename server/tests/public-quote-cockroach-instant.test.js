@@ -1,7 +1,7 @@
 /**
  * Owner ruling 2026-09-03: catalog cockroach_control (the two-treatment
  * package, follow-up at no charge) prices instantly on the website as ONE
- * standalone knockdown (engine pestInitialRoach, regular_standalone scale).
+ * standalone treatment (engine pestInitialRoach), $350 for a home since 2026-12-27.
  * The menu ⇄ route parity test in public-services-menu.test.js pins the
  * pair; this file pins the route's side and the package presentation.
  */
@@ -42,7 +42,7 @@ describe('cockroach_control as a public instant quote', () => {
       PEST.pestInitialRoach.display.regular_standalone = original;
     }
   });
-  test('prices one standalone knockdown line on the regular_standalone scale with no recurring spread', () => {
+  test('prices one standalone line with no recurring spread', () => {
     const estimate = generateEstimate({ ...BASE_PROPERTY, services: quoteServicesForKey('cockroach_control') });
     const line = estimate.lineItems.find((l) => l.service === 'pest_initial_roach');
     expect(line).toBeDefined();
@@ -62,8 +62,7 @@ describe('cockroach_control as a public instant quote', () => {
     expect(line.treatments).toBe(2);
     expect(line.detail).toMatch(/Includes 2 treatment visits\./);
     // ONE knockdown fee — the package count never multiplies the price.
-    const bracket = PEST.pestInitialRoach.regular_standalone.find((b) => 1800 < b.sqft);
-    expect(Number(line.price)).toBe(Number(bracket.price));
+    expect(Number(line.price)).toBe(350);
   });
   test('keyed lead labels read the standalone display name the estimate line renders, not the catalog name (codex r1 P2)', () => {
     const catalogRow = { service_key: 'cockroach_control', name: 'Cockroach Treatment', instant: true, booking_enabled: true };
@@ -119,21 +118,11 @@ describe('cockroach_control as a public instant quote', () => {
     expect(roachLine({ ...BASE_PROPERTY, services: { pestInitialRoach: { roachType: 'regular', packageTreatments: 0, catalogServiceKey: '  ' } } }).treatments).toBe(2);
     expect(roachLine({ ...BASE_PROPERTY, services: { pestInitialRoach: { roachType: 'regular', packageTreatments: '3' } } }).catalogServiceKey).toBeUndefined();
   });
-  test('an unmeasured building (route-synthesized sqft) routes to manual review, never a firm bracket price (codex r4 P1)', () => {
-    const measured = generateEstimate({ ...BASE_PROPERTY, buildingSizeMeasured: true, services: quoteServicesForKey('cockroach_control') });
-    const unmeasured = generateEstimate({ ...BASE_PROPERTY, homeSqFt: 2000, buildingSizeMeasured: false, services: quoteServicesForKey('cockroach_control') });
-    const measuredLine = measured.lineItems.find((l) => l.service === 'pest_initial_roach');
-    const unmeasuredLine = unmeasured.lineItems.find((l) => l.service === 'pest_initial_roach');
-    expect(isManualQuoteLine(measuredLine)).toBe(false);
-    expect(unmeasuredLine.requiresManualReview).toBe(true);
-    expect(unmeasuredLine.manualReviewReasons).toContain('building_size_unmeasured_pest_footprint');
-    expect(isManualQuoteLine(unmeasuredLine)).toBe(true);
-    // Staff / undefined flag: unchanged.
-    expect(isManualQuoteLine(roachLine({ ...BASE_PROPERTY, services: quoteServicesForKey('cockroach_control') }))).toBe(false);
-  });
-  test('the footprint drives the bracket, not the lot', () => {
-    const small = roachLine({ ...BASE_PROPERTY, homeSqFt: 1200, services: quoteServicesForKey('cockroach_control') });
-    const large = roachLine({ ...BASE_PROPERTY, homeSqFt: 3200, lotSqFt: 4000, services: quoteServicesForKey('cockroach_control') });
-    expect(Number(large.price)).toBeGreaterThan(Number(small.price));
+  test("an unmeasured building gets the price too: the home's size never prices the package (owner 2026-12-27)", () => {
+    for (const property of [{ homeSqFt: 1200 }, { homeSqFt: 3200 }, { homeSqFt: 2000, buildingSizeMeasured: false }]) {
+      const line = roachLine({ ...BASE_PROPERTY, ...property, services: quoteServicesForKey('cockroach_control') });
+      expect(Number(line.price)).toBe(350);
+      expect(isManualQuoteLine(line)).toBe(false);
+    }
   });
 });
