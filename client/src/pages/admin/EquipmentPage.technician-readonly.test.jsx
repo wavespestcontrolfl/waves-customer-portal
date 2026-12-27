@@ -127,16 +127,17 @@ describe('equipment calibrations', () => {
   // verifying stay admin-only for now; a technician only reads.
   it('hides the new-calibration form from a technician', async () => {
     mountPage('tab=calibrations', 'technician');
-    await screen.findByText('Equipment system');
+    fireEvent.click(await screen.findByRole('button', { name: /Synthetic system/ }));
+    await screen.findByText(/until it is calibrated/);
     expect(screen.queryByText('New calibration test')).toBeNull();
-    expect(screen.queryByRole('button', { name: /Save Calibration/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save calibration' })).toBeNull();
   });
 
   it('keeps the new-calibration form for an admin', async () => {
     mountPage('tab=calibrations', 'admin');
-    await screen.findByText('Equipment system');
-    expect(screen.getByText('New calibration test')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Save Calibration/ })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /Synthetic system/ }));
+    expect(await screen.findByText('New calibration test')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save calibration' })).toBeInTheDocument();
   });
 });
 
