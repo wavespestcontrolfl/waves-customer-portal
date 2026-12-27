@@ -3311,7 +3311,7 @@ router.post('/order-cart/order', requireAdmin, techCartRoute((techCart, req, req
 // Buy, the second tap, for the office's lines and a technician's: the store's own total, exactly as shown (buyQuote checks each cart's switch).
 router.post('/order-cart/buy', requireAdmin, techCartRoute((techCart, req) => {
   if (!UUID_RE.test(req.body?.quoteId)) throw Object.assign(new Error('Invalid cart'), { statusCode: 400 });
-  return techCart.buyQuote({ quoteId: req.body.quoteId, totalCents: req.body.totalCents, adminId: req.technicianId });
+  return techCart.buyQuote({ quoteId: req.body.quoteId, totalCents: req.body.totalCents, payCard: req.body.payCard, adminId: req.technicianId });
 }, 'anyCartOrdersLive'));
 router.get('/tech-cart', (req, res, next) => (require('../config/feature-gates').techCartOrdersLive() ? next() : res.json({ enabled: false })), techCartRoute((techCart, req) => techCart.readTechCart({ techId: req.technicianId })));
 // A line in the technician's own cart is not an ask yet, so the office hears nothing.
@@ -3334,6 +3334,10 @@ router.get('/restock-requests', async (req, res, next) => {
       showSpend: isAdmin, officeDetail: isAdmin, requestId: req.query.requestId,
       ...(isAdmin ? {} : { createdBy: req.technicianId || null }),
     });
+    if (isAdmin) {
+      const byPortal = new Set(await require('../services/procurement/tech-cart').portalOrderIds(data.requests.filter((r) => r.status === 'open').map((r) => r.id)));
+      data.requests = data.requests.map((r) => (byPortal.has(r.id) ? { ...r, portalOrders: true } : r));
+    }
     if (req.query.includeUsual === '1') {
       data.usual = await queue.listUsualForOrder({ isAdmin, actorId: req.technicianId || null });
       if (!req.query.requestId) data.itemAsks = await itemAsks.listAsks({ isAdmin, technicianId: req.technicianId, status: req.query.status, askId: req.query.ask });

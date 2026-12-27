@@ -1,0 +1,3 @@
+[
+  {"id":"7f5ab4e93f229303a1bffe7e","module":"InventoryPage.jsx","ui":{"file":"client/src/pages/admin/InventoryPage.jsx","line":2196,"handler":"RestockRequestRow"},"operation":{"method":"GET","endpoint":"/admin/schedule","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"wP-TTdrWzlU7AYnIav09P-XTXhjL0--yq2LJnFdH3l0","evidence":["client/src/pages/admin/InventoryPage.order-screen.test.jsx","server/tests/office-cart-order.db.test.js"],"exception":{"review":"Order on the Inventory list (owner 2026-12-26): opens the office's cart on Schedule and sends nothing; admin-only.","reason":"Navigation only. The assistant prices and buys through price_store_order and buy_store_order."}}
+]

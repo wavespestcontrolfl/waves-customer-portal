@@ -133,16 +133,17 @@ export function StoreQuote({ quote, store, branch, buying, disabled, onBuy }) {
   if (quote.totalCents == null) return why;
   // Everything in stock is the normal case, and Buy says the amount: neither is said again.
   const ready = quote.state === 'ready';
+  const pay = quote.payCard ? `charged to ${quote.payCard}` : 'pay at branch';
   const short = quote.short?.length ? `Not in stock at this branch: ${quote.short.join(', ')}. The store usually brings it from another branch, which takes a couple of days and may add a charge.` : '';
   return (
     <div className="order-cart-quote">
-      {[short, branch && `Pick up: ${branch}`, ready ? 'With tax, pay at branch' : `${usd(quote.totalCents)} with tax, pay at branch`].filter(Boolean).map((fact) => <div key={fact}>{fact}</div>)}
+      {[short, branch && `Pick up: ${branch}`, ready ? `With tax, ${pay}` : `${usd(quote.totalCents)} with tax, ${pay}`].filter(Boolean).map((fact) => <div key={fact}>{fact}</div>)}
       {why}
       {ready && <Button variant="primary" className="w-full" loading={buying} disabled={disabled} aria-label={`Buy from ${store?.name || 'the store'} for ${usd(quote.totalCents)}`} onClick={() => onBuy(quote)}>{`Buy for ${usd(quote.totalCents)}`}</Button>}
     </div>
   );
 }
-export const buyAt = (quote) => adminFetch('/admin/inventory/order-cart/buy', { method: 'POST', body: JSON.stringify({ quoteId: quote.id, totalCents: quote.totalCents }) });
+export const buyAt = (quote) => adminFetch('/admin/inventory/order-cart/buy', { method: 'POST', body: JSON.stringify({ quoteId: quote.id, totalCents: quote.totalCents, ...(quote.payCard ? { payCard: quote.payCard } : {}) }) });
 
 // Where to pick up, for the one store with a choice of branches. `pickup.usual` until someone picks.
 export const branchFor = (pickup, store, picked) => (pickup && pickup.storeId === store?.id ? picked || pickup.usual : undefined);

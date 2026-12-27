@@ -217,6 +217,17 @@ describe('the order cart', () => {
     await waitFor(() => expect(adminFetch.mock.calls.filter(([path]) => path.endsWith('/buy'))).toEqual([['/admin/inventory/order-cart/buy', { method: 'POST', body: JSON.stringify({ quoteId: 'q1', totalCents: 10058 }) }]]));
   });
 
+  it('says the saved card the store will charge, and Buy sends the card it said', async () => {
+    lines = [line('a', 'Synthetic spray')];
+    orders = { orderStores: ['s1'], pickup: null, sent: [], quotes: { s1: { id: 'q1', state: 'ready', count: 1, inStock: 1, totalCents: 10058, payCard: 'Spark-4321' } } };
+    mount({ at: '/admin/schedule?cart=1' });
+    const buy = await screen.findByRole('button', { name: 'Buy from North Supply for $100.58' });
+    expect(screen.getByText('With tax, charged to Spark-4321')).toBeTruthy();
+    expect(screen.queryByText(/pay at branch/)).toBeNull();
+    fireEvent.click(buy);
+    await waitFor(() => expect(adminFetch.mock.calls.find(([path]) => path.endsWith('/buy'))?.[1].body).toBe(JSON.stringify({ quoteId: 'q1', totalCents: 10058, payCard: 'Spark-4321' })));
+  });
+
   it('names what the branch does not have, above Buy', async () => {
     lines = [line('a', 'Synthetic spray')];
     orders = { orderStores: ['s1'], sent: [], quotes: { s1: { id: 'q1', state: 'ready', count: 1, inStock: 0, short: ['Synthetic spray'], totalCents: 10058 } } };
@@ -274,6 +285,11 @@ describe('the order cart', () => {
     expect(await byHand({ mac: 'offline' })).toBe(true);
     expect(await byHand({ mac: 'failing' })).toBe(true);
     expect(await byHand(quote('stopped', { why: 'Not in stock' }))).toBe(true);
+    // Nothing wrong with the product or the store: Order alone, with why it stopped.
+    expect(await byHand(quote('stopped', { why: 'A setting changed', again: true }))).toBe(false);
+    expect(screen.getByText('A setting changed')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Order from North Supply/ })).toBeTruthy();
+    expect(await byHand({ mac: 'failing', ...quote('stopped', { why: 'A setting changed', again: true }) })).toBe(true);
     expect(await byHand(quote('blocked', { totalCents: 40000, why: 'Over the limit for one order' }))).toBe(true);
     expect(await byHand({}, [line('a', 'Synthetic spray'), line('b', 'Synthetic gel', { costCents: null })])).toBe(true);
   });

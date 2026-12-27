@@ -130,6 +130,13 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await quoteOf(ids[0])).toMatchObject({ state: 'stopped', why: 'cart_not_empty' });
   });
 
+  test('the cart is told which stops a new Order fixes, and no others', async () => {
+    const id = await put('A-1', 60);
+    const after = async (why) => { await mockTrx('product_restock_requests').where({ id }).update({ metadata: JSON.stringify({ stop: { why } }) }); return (await shown()).again; };
+    for (const why of ['switch_changed', 'dry_run', 'approval_expired', 'cart_changed', 'over_approved']) expect(await after(why)).toBe(true);
+    for (const why of ['by_request', 'sku_not_found', 'no_price', 'over_monthly_cap', 'cart_not_empty', 'card_not_listed', 'payment_prompt', 'never seen']) expect(await after(why)).toBe(false);
+  });
+
   test.each(['GATE_OFFICE_CART_ORDERS', 'GATE_AUTO_ORDER', 'GATE_AUTO_ORDER_SITEONE'])('%s switched off before the Mac came: the store is not opened', async (gate) => {
     const ids = await two();
     delete process.env[gate];

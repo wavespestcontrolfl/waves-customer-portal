@@ -4,7 +4,7 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import InventoryPage from './InventoryPage';
 import { IntelligenceBarPageDataProvider } from '../../hooks/useIntelligenceBarPageData';
 
@@ -47,9 +47,10 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 function Host({ role }) {
   return <IntelligenceBarPageDataProvider><Outlet context={{ user: { role } }} /></IntelligenceBarPageDataProvider>;
 }
+const Schedule = () => `The schedule ${useLocation().search.slice(1)}`;
 function mount(role, entry = '/admin/inventory?tab=restock') {
   render(<MemoryRouter initialEntries={[entry]}><Routes>
-    <Route element={<Host role={role} />}><Route path="/admin/inventory" element={<InventoryPage />} /></Route>
+    <Route element={<Host role={role} />}><Route path="/admin/inventory" element={<InventoryPage />} /><Route path="/admin/schedule" element={<Schedule />} /></Route>
   </Routes></MemoryRouter>);
 }
 const row = (id) => within(screen.getByTestId(`order-product-${id}`));
@@ -66,6 +67,24 @@ describe('the office', () => {
     ]);
     fireEvent.click(within(list).getByRole('button', { name: 'Bought Synthetic bait' }));
     await waitFor(() => expect(posts(`/restock-requests/${ASK}/action`)).toEqual([{ action: 'mark_ordered' }]));
+  });
+
+  it('where the portal can order, the line says Order and opens the cart; Bought waits under the line', async () => {
+    data.requests = [
+      request({ portalOrders: true }),
+      request({ id: 'r-2', shortName: 'Synthetic dust', portalOrders: true, cameIn: { amountText: '1 \u00d7 16 fl oz', on: '2026-12-21', enough: true } }),
+      request({ id: 'r-3', shortName: 'Synthetic gel' }),
+    ];
+    mount('admin');
+    const list = await screen.findByRole('list', { name: 'To buy' });
+    // What already came in is never ordered again, and another store has no Order.
+    expect(within(list).getAllByRole('button', { name: /^(Order|Bought) / }).map((b) => b.getAttribute('aria-label'))).toEqual(['Order Synthetic bait', 'Bought Synthetic dust', 'Bought Synthetic gel']);
+    fireEvent.click(within(list).getByRole('button', { name: /^Synthetic bait/ }));
+    fireEvent.click(within(list).getByRole('button', { name: 'Bought Synthetic bait' }));
+    await waitFor(() => expect(posts(`/restock-requests/${ASK}/action`)).toEqual([{ action: 'mark_ordered' }]));
+    fireEvent.click(within(list).getByRole('button', { name: 'Order Synthetic bait' }));
+    expect(await screen.findByText('The schedule cart=1')).toBeInTheDocument();
+    expect(fetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1); // Order sends nothing from here
   });
 
   it('says what an invoice already brought, and what to do about it', async () => {

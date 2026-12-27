@@ -11,7 +11,7 @@ jest.mock('../models/db', () => new Proxy(function db() {}, {
 }));
 const techCart = require('../services/procurement/tech-cart');
 const operations = require('../services/inventory-operations');
-const { priceAndBuy } = require('./helpers/cart-two-taps');
+const { answerQuotes, priceAndBuy } = require('./helpers/cart-two-taps');
 const { shareOut, dispatchCartOrders, returnDeadOrders } = require('../services/procurement/cart-order-dispatch');
 const { withLiveSwitches } = require('../scripts/siteone-mac-order-run');
 const { dispatchRestockOrder, monthlySpentCents, recoverStalePlacing, _internals: { adapterKeyFor } } = require('../services/procurement/order-dispatch');
@@ -349,6 +349,34 @@ const SKIP = !process.env.DATABASE_URL;
     process.env.SITEONE_BOT_DRY_RUN = 'false';
     try { await tap(ids, 14000, 15120); } finally { delete process.env.SITEONE_BOT_DRY_RUN; }
     expect(await run(place, { using: live })).toMatchObject([{ status: 'placed' }]); // a fresh tap, live
+  });
+
+  test('the way to pay that was shown is the one that buys: any other goes back to the cart, and an order paid by card is never tried twice', async () => {
+    const CARD = 'Spark-4321';
+    const withCard = { ...env, SITEONE_SAVED_CARD: CARD };
+    const ids = [await put('A-1', 30), await put('B-2', 50)];
+    const place = store(8600);
+    const price = async (payCard) => {
+      await techCart.orderOfficeCart({ requestIds: ids, shownCents: 8000 });
+      await answerQuotes(mockTrx, 8600, { adapter: { packagedQuantity: true, quoteOrder: async () => ({ totalCents: 8600, inStock: 2, payCard }) } });
+      return { quoteId: (await row(ids[0])).metadata.quote.id, totalCents: 8600, adminId: admin };
+    };
+    // Shown Pay at Branch, then the card was set; and the other way around.
+    for (const [shown, using] of [[null, withCard], [CARD, env], [CARD, { ...env, SITEONE_SAVED_CARD: 'Other-8765' }]]) {
+      await techCart.buyQuote({ ...await price(shown), payCard: shown });
+      expect(await run(place, { using })).toMatchObject([{ reason: 'switch_changed' }]);
+      await expectBackInCart(ids, { why: 'switch_changed' });
+    }
+    expect(place).not.toHaveBeenCalled();
+    // The screen says which one Buy approves; a page from before cards says none.
+    const quote = await price(CARD);
+    for (const payCard of [undefined, 'Other-8765']) await expect(techCart.buyQuote({ ...quote, payCard })).rejects.toMatchObject({ code: 'quote_changed' });
+    await techCart.buyQuote({ ...quote, payCard: CARD });
+    const unclear = store(8600, { atClick: failure('declined?', { ambiguous: true }) });
+    expect(await run(unclear, { using: withCard })).toMatchObject([{ status: 'needs_review', reason: 'ambiguous_after_submit' }]);
+    await run(unclear, { using: withCard });
+    expect(unclear).toHaveBeenCalledTimes(1);
+    expect((await ledger(ids)).reduce((sum, r) => sum + r.amount_cents, 0)).toBe(8600);
   });
 
   test('declining what a technician asked for clears the alert that its order had stopped', async () => {

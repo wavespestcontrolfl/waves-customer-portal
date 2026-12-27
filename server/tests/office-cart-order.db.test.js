@@ -93,6 +93,19 @@ const SKIP = !process.env.DATABASE_URL;
     expect((await row(id)).source).toBe('admin_order_screen');
   });
 
+  test("the Inventory list says Order only on the lines Order in the cart would send", async () => {
+    const [can, unpriced, sentAlready] = [await put(), await put(null), await put(100, { source: 'cart_order' })];
+    const [other] = await mockTrx('vendors').insert({ name: 'Synthetic Supply', active: true }).returning('id');
+    const byHand = await put(100, { store: other.id });
+    const theirs = await put(100, { source: 'tech_cart' });
+    const all = [can, unpriced, sentAlready, byHand, theirs];
+    expect(await techCart.portalOrderIds(all)).toEqual([can]);
+    process.env.GATE_OFFICE_CART_ORDERS = 'false';
+    expect(await techCart.portalOrderIds(all)).toEqual([]);
+    Object.assign(process.env, { GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER_SITEONE: 'false' });
+    expect(await techCart.portalOrderIds(all)).toEqual([]);
+  });
+
   test('a product already approved for a technician is not ordered a second time', async () => {
     const theirs = await put(100, { source: 'cart_order', metadata: { vendorId: siteOne.id, cart: { state: 'approved', at: new Date().toISOString() } } });
     const mine = await put(100, { product: (await row(theirs)).product_id });
