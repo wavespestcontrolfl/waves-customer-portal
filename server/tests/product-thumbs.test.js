@@ -257,6 +257,7 @@ test.each([
   ['Milwaukee M18 CP1.5 battery #1', 'milwaukee-m18-cp1-5-battery'],
   ['Milwaukee M18 CP1.5 battery #2', 'milwaukee-m18-cp1-5-battery'],
   ['Milwaukee M18 High Output battery kit (two 6.0 Ah + charger)', 'milwaukee-m18-high-output-battery-kit'],
+  ['Milwaukee M18 High Output battery kit (one 6.0 Ah + charger)', 'milwaukee-m18-high-output-battery-kit'], ['Trelona bait station key #2', 'trelona-bait-station-key'],
   ['Milwaukee M18 drill driver', 'milwaukee-m18-drill-driver'],
   ['Milwaukee M18 impact driver', 'milwaukee-m18-impact-driver'],
   ['Milwaukee M18 leaf blower', 'milwaukee-m18-leaf-blower'],
