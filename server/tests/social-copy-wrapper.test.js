@@ -167,17 +167,4 @@ describe('social caption model policy', () => {
     expect(dispatchWithFallback.mock.calls[0][0]).toBe(MODELS.TEXT_POLICIES.customerCopy);
   });
 
-  test('campaign captions dispatch the customerCopy (VOICE) policy', async () => {
-    const drafts = await SocialMediaService.generateCampaignDrafts({
-      topic: 'lawn fungus after rain',
-      facts: 'St. Augustine lawns brown out fast when chinch bugs feed at the blade base.',
-      cta: 'Book a lawn check',
-      city: 'Venice',
-      service: 'lawn care',
-      channels: ['gbp'],
-    });
-    expect(dispatchWithFallback).toHaveBeenCalledTimes(1);
-    expect(dispatchWithFallback.mock.calls[0][0]).toBe(MODELS.TEXT_POLICIES.customerCopy);
-    expect(drafts.gbp).toBeTruthy();
-  });
 });

@@ -3,9 +3,8 @@ const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const SocialMediaService = require('../services/social-media');
-const { SOCIAL_FLAGS, RSS_FEED_URL, isPausedByAdmin, normalizeUrl, platformEntryOutcome } = require('../services/social-media');
+const { SOCIAL_FLAGS, RSS_FEED_URL, isPausedByAdmin, platformEntryOutcome } = require('../services/social-media');
 const linkedin = require('../services/linkedin');
-const SocialContentStudio = require('../services/social-content-studio');
 const postQueue = require('../services/social-post-queue');
 const youtubeApi = require('../services/youtube-api');
 const { weeklyPosts, WEEKS } = require('../services/social-weekly-posts');
@@ -13,21 +12,6 @@ const { isYouTubeAutoPostLive } = require('../config/feature-gates');
 const logger = require('../services/logger');
 
 router.use(adminAuthenticate, requireAdmin);
-
-// The Social Content Studio kill switch (SOCIAL_AUTONOMOUS_STUDIO_ENABLED) must
-// disable the WHOLE feature, not just the autonomous cron. Guard every studio
-// endpoint that writes to the DB or spends image credits so flipping the switch
-// off is a true single-point kill — manual admin writes included. Read-only
-// preview/context/list endpoints stay open (no DB write, no image render).
-function requireStudioEnabled(req, res, next) {
-  if (!SocialContentStudio.AUTONOMOUS_FLAGS.enabled) {
-    return res.status(503).json({
-      error: 'Social Content Studio is disabled',
-      detail: 'Set SOCIAL_AUTONOMOUS_STUDIO_ENABLED=true to enable studio writes.',
-    });
-  }
-  next();
-}
 
 // GET /status — platform connection status + feature flags
 router.get('/status', async (req, res, next) => {
@@ -72,22 +56,6 @@ router.post('/pause', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /rss — fetch latest RSS items
-router.get('/rss', async (req, res, next) => {
-  try {
-    // Always the fixed blog feed: a caller-supplied ?url= is ignored so this
-    // endpoint can never fetch an arbitrary destination.
-    const items = await SocialMediaService.getRSSItems(RSS_FEED_URL);
-    // Mark which have been posted
-    for (const item of items) {
-      const posted = await db('social_media_posts').where({ source_url: normalizeUrl(item.link) || item.link }).first();
-      item.posted = !!posted;
-      item.postId = posted?.id;
-    }
-    res.json({ items, feedUrl: RSS_FEED_URL });
-  } catch (err) { next(err); }
-});
-
 // POST /preview — generate AI content preview for all platforms
 router.post('/preview', async (req, res, next) => {
   try {
@@ -95,131 +63,6 @@ router.post('/preview', async (req, res, next) => {
     if (!title) return res.status(400).json({ error: 'title required' });
     const content = await SocialMediaService.previewContent({ title, description, link });
     res.json(content);
-  } catch (err) { next(err); }
-});
-
-// GET /campaign-builder/context — source facts for local GBP/social campaigns
-router.get('/campaign-builder/context', async (req, res, next) => {
-  try {
-    const context = await SocialContentStudio.getCampaignContext({
-      topic: req.query.topic,
-      city: req.query.city,
-      service: req.query.service,
-    });
-    res.json(context);
-  } catch (err) { next(err); }
-});
-
-// POST /campaign-builder/preview — template-grade campaign drafts
-router.post('/campaign-builder/preview', async (req, res, next) => {
-  try {
-    const result = await SocialContentStudio.previewCampaign(req.body || {});
-    res.json(result);
-  } catch (err) { next(err); }
-});
-
-// POST /campaign-builder/save — save generated campaign as a social draft
-router.post('/campaign-builder/save', requireStudioEnabled, async (req, res, next) => {
-  try {
-    const result = await SocialContentStudio.saveCampaignDraft(req.body || {});
-    res.json({ success: true, ...result });
-  } catch (err) { next(err); }
-});
-
-// GET /autonomous/status — social content studio autonomous mode state
-router.get('/autonomous/status', async (req, res, next) => {
-  try {
-    const status = await SocialContentStudio.autonomousStatus();
-    res.json(status);
-  } catch (err) { next(err); }
-});
-
-// GET /autonomous/runs — audit trail for autonomous social studio attempts
-router.get('/autonomous/runs', async (req, res, next) => {
-  try {
-    const result = await SocialContentStudio.listAutonomousRuns({
-      limit: req.query.limit,
-    });
-    res.json(result);
-  } catch (err) { next(err); }
-});
-
-// POST /autonomous/run — force or test an autonomous social run
-router.post('/autonomous/run', requireStudioEnabled, async (req, res, next) => {
-  try {
-    const result = await SocialContentStudio.runAutonomous({
-      force: req.body?.force === true,
-      mode: req.body?.mode,
-    });
-    res.json(result);
-  } catch (err) { next(err); }
-});
-
-// POST /autonomous/runs/:id/approve — publish a pending draft run from the
-// approval queue with the admin's chosen creative variant
-router.post('/autonomous/runs/:id/approve', requireStudioEnabled, async (req, res, next) => {
-  try {
-    const result = await SocialContentStudio.approveAutonomousRun(req.params.id, {
-      variantIndex: req.body?.variantIndex,
-    });
-    if (!result.ok) return res.status(result.status || 500).json({ error: result.error });
-    res.json({ success: true, published: result.published, dryRun: result.dryRun, publishResult: result.publishResult, run: result.run });
-  } catch (err) { next(err); }
-});
-
-// POST /autonomous/runs/:id/reject — retire a pending draft run without
-// publishing (feeds the creative engine's quality signal)
-router.post('/autonomous/runs/:id/reject', requireStudioEnabled, async (req, res, next) => {
-  try {
-    const result = await SocialContentStudio.rejectAutonomousRun(req.params.id, {
-      reason: req.body?.reason,
-    });
-    if (!result.ok) return res.status(result.status || 500).json({ error: result.error });
-    res.json({ success: true, run: result.run });
-  } catch (err) { next(err); }
-});
-
-// GET /review-graphics — privacy-safe Google review graphic queue
-router.get('/review-graphics', async (req, res, next) => {
-  try {
-    const result = await SocialContentStudio.listReviewGraphicCandidates({
-      limit: req.query.limit,
-    });
-    res.json(result);
-  } catch (err) { next(err); }
-});
-
-// POST /review-graphics — create or update a review graphic draft
-router.post('/review-graphics', requireStudioEnabled, async (req, res, next) => {
-  try {
-    const graphic = await SocialContentStudio.createReviewGraphic(req.body || {});
-    res.json({ success: true, graphic });
-  } catch (err) { next(err); }
-});
-
-// POST /review-graphics/:id/approve — post the graphic through the testimonial
-// publish path; it is marked approved only after a real post
-router.post('/review-graphics/:id/approve', requireStudioEnabled, async (req, res, next) => {
-  try {
-    const result = await SocialContentStudio.approveReviewGraphic(req.params.id);
-    if (!result.ok) return res.status(result.status || 500).json({ error: result.error });
-    res.json({ success: true, published: result.published, dryRun: result.dryRun, publishResult: result.publishResult, graphic: result.graphic });
-  } catch (err) { next(err); }
-});
-
-// GET /competitor-swipe — fastest-riser profiles and manual engagement captures
-router.get('/competitor-swipe', async (req, res, next) => {
-  try {
-    const result = await SocialContentStudio.listCompetitorSwipeFile();
-    res.json(result);
-  } catch (err) { next(err); }
-});
-
-// POST /competitor-swipe/posts — manual competitor post engagement capture
-router.post('/competitor-swipe/posts', requireStudioEnabled, async (req, res, next) => {
-  try {
-    const post = await SocialContentStudio.createCompetitorPost(req.body || {});
-    res.json({ success: true, post });
   } catch (err) { next(err); }
 });
 
@@ -231,27 +74,6 @@ router.post('/publish', async (req, res, next) => {
     const result = await SocialMediaService.publishToAll({
       title, description, link, guid, source: 'manual', imageUrl, customContent, channels, gbpLocationIds,
     });
-    res.json(result);
-  } catch (err) { next(err); }
-});
-
-// POST /publish-single — post to one platform
-router.post('/publish-single', async (req, res, next) => {
-  try {
-    const { platform, title, description, link, content, imageUrl, locationId } = req.body;
-    if (!platform) return res.status(400).json({ error: 'platform required' });
-    const result = await SocialMediaService.postToSingle(platform, {
-      title, description, link, content, imageUrl, locationId,
-    });
-    res.json(result);
-  } catch (err) { next(err); }
-});
-
-// POST /check-rss — check RSS feed and auto-publish new items
-router.post('/check-rss', async (req, res, next) => {
-  try {
-    // Fixed blog feed only; a body feedUrl is ignored (see GET /rss).
-    const result = await SocialMediaService.checkAndPublish(RSS_FEED_URL, { manual: true });
     res.json(result);
   } catch (err) { next(err); }
 });
@@ -281,37 +103,6 @@ router.post('/posts/:id/dismiss', requirePostId, async (req, res, next) => {
   try {
     await postQueue.dismissPost(req.params.id);
     res.json({ success: true });
-  } catch (err) { next(err); }
-});
-
-// GET /history — post history
-router.get('/history', async (req, res, next) => {
-  try {
-    const { limit = 50, page = 1, status } = req.query;
-    const offset = (parseInt(page) - 1) * parseInt(limit);
-    const posts = await SocialMediaService.getHistory({ limit: parseInt(limit), offset, status });
-    const [{ count: total }] = await db('social_media_posts').count('* as count');
-    res.json({ posts, total: parseInt(total), page: parseInt(page) });
-  } catch (err) { next(err); }
-});
-
-// GET /stats — dashboard stats
-router.get('/stats', async (req, res, next) => {
-  try {
-    const [totals] = await db('social_media_posts').select(
-      db.raw("COUNT(*) as total"),
-      db.raw("COUNT(*) FILTER (WHERE status = 'published') as published"),
-      db.raw("COUNT(*) FILTER (WHERE status = 'failed') as failed"),
-      db.raw("COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '7 days') as last_7d"),
-      db.raw("COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '30 days') as last_30d")
-    );
-    res.json({
-      total: parseInt(totals.total),
-      published: parseInt(totals.published),
-      failed: parseInt(totals.failed),
-      last7d: parseInt(totals.last_7d),
-      last30d: parseInt(totals.last_30d),
-    });
   } catch (err) { next(err); }
 });
 
@@ -477,39 +268,6 @@ router.get('/analytics', async (req, res, next) => {
         engagementSyncedPosts: withEngagement,
       },
     });
-  } catch (err) { next(err); }
-});
-
-// GET /health — credential health for social media platforms (cached 5 min)
-let healthCache = null;
-let healthCacheAt = 0;
-const HEALTH_CACHE_TTL = 5 * 60 * 1000;
-
-router.get('/health', async (req, res, next) => {
-  try {
-    const now = Date.now();
-    if (healthCache && (now - healthCacheAt) < HEALTH_CACHE_TTL && !req.query.force) {
-      return res.json(healthCache);
-    }
-
-    const tokenHealth = require('../services/token-health');
-    // 'gemini' matches the /status gemini card directly (checkGemini → platform 'gemini').
-    const platforms = ['facebook', 'instagram', 'linkedin', 'gemini', 'gbp_lwr', 'gbp_parrish', 'gbp_sarasota', 'gbp_venice'];
-    const results = [];
-    for (const p of platforms) {
-      const r = await tokenHealth.checkSingle(p);
-      results.push({ ...r, lastCheckedAt: new Date().toISOString() });
-    }
-    // The Social Media page's 'ai' card maps to Anthropic; checkAnthropic reports
-    // platform 'anthropic', so relabel it to 'ai' to match the card key (otherwise
-    // the card stays "Unknown" with no matching credential).
-    const aiRes = await tokenHealth.checkSingle('anthropic');
-    if (aiRes) results.push({ ...aiRes, platform: 'ai', lastCheckedAt: new Date().toISOString() });
-
-    healthCache = { credentials: results, checkedAt: new Date().toISOString() };
-    healthCacheAt = now;
-
-    res.json(healthCache);
   } catch (err) { next(err); }
 });
 

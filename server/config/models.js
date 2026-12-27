@@ -342,8 +342,6 @@ const DEFAULTS = Object.freeze({
   GEMINI_IMAGE_PRO: 'gemini-3-pro-image',
   GEMINI_IMAGE_BEST: 'gemini-3.1-flash-image-preview',
   GEMINI_IMAGE_STABLE: 'gemini-2.5-flash-image',
-  GEMINI_VIDEO_FAST: 'veo-3.1-fast-generate-preview',
-  GEMINI_VIDEO_QUALITY: 'veo-3.1-generate-preview',
   // TypeSafe Jev: a decision-only model (yes/no, choice, score answers; no
   // free text). Production PINS a dated version: the `jev-latest` alias moves
   // under us, so the adapter refuses any model that is not jev-N.N.N.
@@ -566,21 +564,12 @@ const OPENAI_INTENT_COMPOSER  = process.env.MODEL_INTENT_COMPOSER    || OPENAI_B
 const OPENAI_LEAD_SYNOPSIS    = process.env.MODEL_LEAD_SYNOPSIS      || OPENAI_FAST;
 
 // Gemini image-GENERATION models (the "Nano Banana" line) — consumed by
-// content/image-generator.js MODEL_MAP for the social creative engine's scene
-// backgrounds. BEST is the newest image model; STABLE is the GA fallback the
+// content/image-generator.js MODEL_MAP. BEST is the newest image model; STABLE is the GA fallback the
 // chain drops to if the newer ID 404s (preview IDs get retired), so an ID
 // retirement degrades quality, never availability.
 const GEMINI_IMAGE_PRO    = process.env.MODEL_GEMINI_IMAGE_PRO    || DEFAULTS.GEMINI_IMAGE_PRO;
 const GEMINI_IMAGE_BEST   = process.env.MODEL_GEMINI_IMAGE        || DEFAULTS.GEMINI_IMAGE_BEST;
 const GEMINI_IMAGE_STABLE = process.env.MODEL_GEMINI_IMAGE_STABLE || DEFAULTS.GEMINI_IMAGE_STABLE;
-
-// Gemini video-GENERATION models (Veo line) — consumed by
-// content/video-generator.js for the social creative engine's Reels clips.
-// FAST is the default (≈$0.15/s vs $0.40/s, generates in under a minute);
-// QUALITY is the full model the chain can step up to via env. Both are
-// env-overridable so a retired preview ID is a config change, not a deploy.
-const GEMINI_VIDEO_FAST    = process.env.MODEL_GEMINI_VIDEO         || DEFAULTS.GEMINI_VIDEO_FAST;
-const GEMINI_VIDEO_QUALITY = process.env.MODEL_GEMINI_VIDEO_QUALITY || DEFAULTS.GEMINI_VIDEO_QUALITY;
 
 // ── Model catalog (Agents → Models tab) ─────────────────────────────
 // Every model id the admin switchboard may OFFER, with the metadata the
@@ -1122,8 +1111,6 @@ module.exports = {
   GEMINI_IMAGE_PRO,
   GEMINI_IMAGE_BEST,
   GEMINI_IMAGE_STABLE,
-  GEMINI_VIDEO_FAST,
-  GEMINI_VIDEO_QUALITY,
   // Admin switchboard picker catalog (services/model-switchboard.js)
   MODEL_CATALOG,
   DEFAULTS,

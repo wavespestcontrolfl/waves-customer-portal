@@ -4,7 +4,7 @@
 // estimate-public.js, property-lookup-v2.js, customer-pricing-ai.js,
 // public-services-menu.js, public-quote.js, and public-mcp.js; round 2 found
 // two MORE surfaces — the Intelligence Bar agent estimate tools and the
-// social-content-studio campaign-context builder — plus a P0 gap in the
+// (since retired) social campaign-context builder — plus a P0 gap in the
 // round-1 cadence-text matcher. This module exists so a THIRD surface never
 // needs its own bespoke copy of the same check).
 //

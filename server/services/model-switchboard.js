@@ -155,8 +155,6 @@ const SELECTORS = [
   { key: 'GEMINI_IMAGE_PRO', env: 'MODEL_GEMINI_IMAGE_PRO', description: 'Image generation — Nano Banana Pro leg (SynthID-watermarked; unreachable unless ALLOW_PIXEL_WATERMARKED_IMAGE_PROVIDERS=true)', accepts: { providers: ['gemini'], cap: 'image' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'image chain, not a text model' } },
   { key: 'GEMINI_IMAGE_BEST', env: 'MODEL_GEMINI_IMAGE', description: 'Image generation', accepts: { providers: ['gemini'], cap: 'image' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'image chain, not a text model' } },
   { key: 'GEMINI_IMAGE_STABLE', env: 'MODEL_GEMINI_IMAGE_STABLE', description: 'Image generation fallback', accepts: { providers: ['gemini'], cap: 'image' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'image chain, not a text model' } },
-  { key: 'GEMINI_VIDEO_FAST', env: 'MODEL_GEMINI_VIDEO', description: 'Reels video generation', accepts: { providers: ['gemini'], cap: 'video' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'video chain, not a text model' } },
-  { key: 'GEMINI_VIDEO_QUALITY', env: 'MODEL_GEMINI_VIDEO_QUALITY', description: 'Reels video step-up', accepts: { providers: ['gemini'], cap: 'video' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'video chain, not a text model' } },
 ];
 // Aliases the registry also honours — reported as the override source when set.
 const SELECTOR_ENV_ALIASES = {
@@ -324,27 +322,6 @@ function nthImageChainModel(n) {
 }
 const firstImageChainModel = nthImageChainModel(0);
 const secondImageChainModel = nthImageChainModel(1);
-
-// Social keeps its OWN default chain constant (SOCIAL_DEFAULT_CHAIN in
-// social-creative-engine.js; since 2026-11-20 it names the same legs as the
-// blog chain, 2.6-sunburst first). image-generator's parseChain/MODEL_MAP do the parsing (same slugs,
-// same pixel-watermark filter) but its OWN no-env default is the BLOG chain,
-// so a bare `parseChain(value)` call here would silently report the blog
-// lane's default whenever SOCIAL_IMAGE_PROVIDER is unset. Falling back to the
-// social engine's own default (watermark-allowed variant included, mirroring
-// CREATIVE_FLAGS.chain's own env-override logic) keeps the no-env case honest.
-function nthSocialImageChainModel(n) {
-  return (value) => {
-    const { parseChain, MODEL_MAP } = require('./content/image-generator')._internals;
-    const { SOCIAL_DEFAULT_CHAIN, SOCIAL_WATERMARK_ALLOWED_DEFAULT_CHAIN } = require('./social-creative-engine');
-    const allowWatermark = process.env.ALLOW_PIXEL_WATERMARKED_IMAGE_PROVIDERS === 'true';
-    const noEnvChain = allowWatermark ? SOCIAL_WATERMARK_ALLOWED_DEFAULT_CHAIN : SOCIAL_DEFAULT_CHAIN;
-    const slug = parseChain(value || noEnvChain)[n];
-    return slug ? MODEL_MAP[slug].model : null;
-  };
-}
-const firstSocialImageChainModel = nthSocialImageChainModel(0);
-const secondSocialImageChainModel = nthSocialImageChainModel(1);
 
 // Lane extras: `retry` = the leg tried after the fallback leg (the fan-out
 // photo lanes re-run Gemini on GEMINI_VISION_FALLBACK; the sequential caption
@@ -667,11 +644,6 @@ const LANES = [
   // path uses, not a hand-typed slug, so a chain reorder (Images 2.5 leading
   // since 2026-09-25) can't drift the card out of sync with image-generator.js.
   L('image_gen', 'Blog image generation', 'content/image-generator.js', 'locked', D('BLOG_IMAGE_PROVIDER', firstImageChainModel(undefined) || 'gpt-image-2.6-sunburst', { accepts: { providers: ['openai'], cap: 'image' }, parse: firstImageChainModel }), D('BLOG_IMAGE_PROVIDER', secondImageChainModel(undefined) || 'gpt-image-2.5-sunburst', { accepts: { providers: ['openai', 'gemini'], cap: 'image' }, parse: secondImageChainModel }), { lock: LOCK.provider('image chain, env BLOG_IMAGE_PROVIDER'), note: 'effective chain, OpenAI only by default: gpt-image-2.6-sunburst → gpt-image-2.5-sunburst → gpt-image-2 → gpt-image-1.5 → gpt-image-1 (Images 2.6 leads since 2026-11-20, owner: latest model for all ChatGPT image areas; owner 2026-09-24: no pixel watermarks — every Gemini image model is SynthID-marked and is dropped from any chain). ALLOW_PIXEL_WATERMARKED_IMAGE_PROVIDERS=true restores the old interleaved Gemini legs further down the chain (out of this card\'s first two legs) during a deliberate run.' }),
-  // Social image generation (social-creative-engine.js, env SOCIAL_IMAGE_PROVIDER)
-  // runs the same legs as the blog chain since 2026-11-20 (owner: latest model
-  // for all ChatGPT image areas), Images 2.6 first.
-  L('social_image_gen', 'Social image generation', 'social-creative-engine.js', 'locked', D('SOCIAL_IMAGE_PROVIDER', firstSocialImageChainModel(undefined) || 'gpt-image-2.6-sunburst', { accepts: { providers: ['openai'], cap: 'image' }, parse: firstSocialImageChainModel }), D('SOCIAL_IMAGE_PROVIDER', secondSocialImageChainModel(undefined) || 'gpt-image-2.5-sunburst', { accepts: { providers: ['openai', 'gemini'], cap: 'image' }, parse: secondSocialImageChainModel }), { lock: LOCK.provider('image chain, env SOCIAL_IMAGE_PROVIDER'), note: 'same legs as the blog chain since 2026-11-20: gpt-image-2.6-sunburst → gpt-image-2.5-sunburst → gpt-image-2 → gpt-image-1.5 → gpt-image-1. ALLOW_PIXEL_WATERMARKED_IMAGE_PROVIDERS=true restores the old interleaved Gemini legs further down the chain during a deliberate run.' }),
-  L('video_gen', 'Reels video generation', 'content/video-generator.js', 'locked', T('GEMINI_VIDEO_FAST'), T('GEMINI_VIDEO_QUALITY'), { lock: LOCK.provider('video chain') }),
   L('mentions_prober', 'LLM mentions prober (Claude, OpenAI, Gemini, Perplexity arms)', 'seo/llm-mention-prober.js', 'locked', E('MODEL_MENTIONS', T('WORKHORSE'), { live: true }), null, { lock: LOCK.measurement('each engine is probed directly; a fallback would falsify the measurement'), note: 'OPENAI_MENTIONS_MODEL gpt-4o-search-preview · GEMINI_MENTIONS_MODEL gemini-2.5-flash · PERPLEXITY_MENTIONS_MODEL sonar' }),
   L('sealed_eval', 'SMS sealed-eval exam legs', 'sms-sealed-eval.js', 'locked', T('SMS_SONNET'), T('OPENAI_REPORT_WRITER'), { lock: LOCK.measurement('frozen exam; Gemini / Luna / Opus / Fable measurement legs too') }),
 ];
@@ -840,8 +812,6 @@ const LANE_AREA = {
   mentions_prober: 'content',
   mentions_sentiment: 'content',
   image_gen: 'content',
-  social_image_gen: 'content',
-  video_gen: 'content',
   events: 'content',
   events_editorial: 'content',
   events_curation: 'content',
@@ -1019,8 +989,6 @@ const LANE_DESCRIBE = {
   mentions_prober: 'Asks each AI engine whether it mentions Waves',
   mentions_sentiment: 'Scores those mentions',
   image_gen: 'Generates blog images',
-  social_image_gen: 'Generates social post images',
-  video_gen: 'Generates Reels clips',
   events: 'Finds community events',
   events_editorial: 'Cleans up event venue/type details',
   events_curation: 'Scores and auto-approves community events for the newsletter',
