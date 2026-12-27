@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { labelled } from "../../../components/dashboard/RoundedColumns";
+import RoundedColumns, { labelled } from "../../../components/dashboard/RoundedColumns";
 import KeyNumbers from "./KeyNumbers";
 import { buildMoneyCards } from "./money-cards";
 
@@ -143,5 +143,16 @@ describe("the slider cards", () => {
     expect(labelled(run([1, 2, 3, 9, 3, 2, 1, 1, 4]))).toEqual([8, 3, 0]);
     expect(labelled(run([1, 9, 3, 3, 3, 2, 1, 1, 4]))).toEqual([8, 1]);
     expect(labelled(run([1, 2, 3, 4, 5, 6, 7, 9, 4]))).toEqual([7, 0]);
+  });
+
+  it("puts a week's figure over this month's bar, not over last month's taller one", () => {
+    const { columns } = slides({ compare: { period: values.compare.against, against: values.compare.period } }).revenue.Month;
+    const { container } = render(<RoundedColumns columns={columns} label="Revenue" onPick={() => {}} />);
+    const [lastMonth, thisMonth] = container.querySelectorAll(".waves-chart-col");
+    const figure = screen.getByText("$350");
+    expect(parseFloat(lastMonth.style.height.split(",")[1])).toBeCloseTo(86);
+    expect(thisMonth.style.height).toContain("43%");
+    expect(figure.style.bottom).toBe("43%");
+    expect(figure).toHaveClass("left-[76%]");
   });
 });

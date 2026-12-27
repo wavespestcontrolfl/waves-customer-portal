@@ -12,6 +12,7 @@ const { computeDashboardAlerts } = require('./dashboard-alerts');
 const { classify, loadSubjects, subjectFor, judge } = require('./admin-alert-relevance');
 const { RETENTION_BY, QUIET_BY } = require('./admin-alert-retention');
 const { alertRecordRefs, customersForAlerts } = require('./admin-alert-customer');
+const { loadCustomerStory } = require('./customer-story');
 const { withAlertButtons } = require('./admin-alert-buttons');
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
@@ -106,12 +107,15 @@ async function explainRow(row, now) {
   const [customers, [served], record, verdict] = await Promise.all([
     customersForAlerts(db, [row]), withAlertButtons([row], { role: 'admin' }), recordNow(row), stillTrue(row),
   ]);
+  const customer = customers.get(String(row.id)) || null;
+  const stands = customer?.id ? await loadCustomerStory(db, customer.id, { now }) : null;
   return {
     alert: {
       headline: item.headline, says: item.why, detail: item.detail === item.why ? null : item.detail,
       area: item.area, raised_at: item.createdAt, who_acts: item.who, clears_when: item.doneWhen,
     },
-    about: { customer: customers.get(String(row.id)) || null, record },
+    about: { customer, record },
+    ...(stands ? { customer_stands: stands } : {}),
     still_true: verdict,
     // The buttons are on the bell itself; this read presses nothing.
     next_step: { open: item.link, buttons: (served.actions || []).map((a) => a.label) },

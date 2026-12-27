@@ -897,7 +897,7 @@ describe('mixForProduct', () => {
     }
     const both = jest.fn().mockResolvedValue({ blocks: [repeat, { code: 'off_protocol_product', message: 'Celsius WG is not part of the current WaveGuard protocol card.' }], warnings: [] });
     expect(await jobCard.mixForProduct('p1', 110, { serviceId: 'svc1', dbh: dbh([product]), deps: { buildPlan, evaluateApprovals: both }, ...at }))
-      .toMatchObject({ amount: 6.215, warnings: ['Celsius WG is not part of the current WaveGuard protocol card.'], rotationWarnings: [repeat.message], planBlocks: [{ code: 'repeat_hrac_group' }, { code: 'off_protocol_product' }] });
+      .toMatchObject({ amount: 6.215, warnings: ['Celsius WG is not part of the current WaveGuard protocol card.'], useNotes: [], rotationWarnings: [repeat.message], planBlocks: [{ code: 'repeat_hrac_group' }, { code: 'off_protocol_product' }] });
     // A product that repeats two groups (Headway: FRAC 3 and FRAC 11) shows both warnings.
     const two = jest.fn().mockResolvedValue({ blocks: [fracRepeat, { ...fracRepeat, message: 'Celsius WG repeats FRAC 3; last matching application was Gravex on 2026-03-01.' }], warnings: [] });
     expect((await jobCard.mixForProduct('p1', 110, { serviceId: 'svc1', dbh: dbh([product]), deps: { buildPlan, evaluateApprovals: two }, ...at })).rotationWarnings)
@@ -1035,6 +1035,7 @@ describe('mixForProduct', () => {
       now: new Date('2026-04-14T14:00:00Z'),
     });
     expect(triOut.warnings.join(' ')).toMatch(/Invatech Italia Mister Duster is not allowed for TriStar 8\.5 SL/i);
+    expect(triOut.useNotes.join(' ')).toMatch(/Invatech Italia Mister Duster is not allowed for TriStar 8\.5 SL/i);
   });
 
   test('a rig pick with no calibration the viewer may use fills the rig\'s volume on the protocol carrier (Codex r1 P1 + P2)', async () => {
@@ -1074,6 +1075,7 @@ describe('mixForProduct', () => {
     const out = await jobCard.mixForProduct('hg', 110, { serviceId: 'svc1', dbh, now: new Date('2026-09-04T12:00:00Z') });
     expect(out).toMatchObject({ amount: null, tankMixable: false, reason: 'Not a tank mix — apply as labeled', ratePer1000: 3, tank: { calibrated: true } });
     expect(out.warnings).toContain('Not a tank mix — apply as labeled');
+    expect(out.useNotes).toContain('Not a tank mix — apply as labeled');
   });
 
   test('an unverified label rate still gets the dose on either basis, with a warning (PR r2 P1, owner 2026-11-26)', async () => {
@@ -1134,6 +1136,7 @@ describe('PR review r4', () => {
     expect(out.amount).toBe(6.215);
     expect(out.planBlocks[0].code).toBe('approvals_unavailable');
     expect(out.warnings).toHaveLength(1);
+    expect(out.useNotes).toEqual(out.warnings);
   });
 
   test('a failed open-requests read fails the card (503), never "nothing open" (P1)', async () => {
@@ -2421,6 +2424,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     expect(out.context).toEqual({ line: 'Tree & Shrub Care', conditional: true });
     expect(out.amount).toBe(0.5);
     expect(out.warnings).toEqual(['Listed as "if needed" on Tree & Shrub Care — confirm the call before mixing', 'Applies to: Headway only for labeled ornamental disease and only if FRAC history allows']);
+    expect(out.useNotes.join(' ')).toMatch(/Listed as "if needed".*Applies to: Headway/);
     // The same product as a selected primary line doses normally.
     protocols.tree_shrub.visits[0] = { visit: 9, month: 'Sep', primary: 'Headway 0.75 fl oz/gal foliar', secondary: '' };
     const selected = await jobCard.mixForProduct('h', 1, { serviceId: 'svc1', dbh, deps: { buildPlan, protocols }, now: new Date('2026-09-03T14:00:00Z') });
@@ -2450,6 +2454,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     expect(inspection.context).toEqual({ line: null });
     expect(inspection.amount).toBe(0.5);
     expect(inspection.warnings).toEqual(['No treatment protocol for this visit (inspection)']);
+    expect(inspection.useNotes).toEqual(inspection.warnings);
     expect(buildPlan).not.toHaveBeenCalled();
     rows.scheduled_service_addons = [{ service_name: 'Tree & Shrub Care', category: 'tree_shrub' }];
     const viaAddon = await jobCard.mixForProduct('t', 1, { serviceId: 'svc1', dbh, deps: { buildPlan, protocols }, now: new Date('2026-09-03T14:00:00Z') });

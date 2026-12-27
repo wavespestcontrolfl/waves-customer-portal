@@ -189,7 +189,6 @@
     "services/completion-followup-booking.js": 1,
     "services/completion-product-defaults.js": 1,
     "services/consumer-notices.js": 1,
-    "services/content-scheduler.js": 2,
     "services/content/category-seed-seeder.js": 1,
     "services/content/intercept-brief-seeder.js": 1,
     "services/content/spoke-seed-seeder.js": 1,

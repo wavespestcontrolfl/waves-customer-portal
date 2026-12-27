@@ -223,6 +223,7 @@ const WRITE_TWO_STEP = [
   'create_customer',
   'update_property_access',
   'add_house_note',
+  'remember_customer_decision',
   'optimize_all_routes',
   'optimize_tech_route',
   'assign_technician',
@@ -759,6 +760,7 @@ const UNCONFIRMED_CALLS = [
     ['tools', 'executeTool', 'create_customer', { first_name: 'Contract', phone: '9415550100' }],
     ['tools', 'executeTool', 'update_property_access', { customer_id: 'cust-1', pets_secured_plan: 'Keep screen doors closed' }],
     ['house-note-tools', 'executeHouseNoteTool', 'add_house_note', { customer_id: 'cust-1', note: 'The dog is friendly' }, { customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }] }],
+    ['customer-decision-tools', 'executeCustomerDecisionTool', 'remember_customer_decision', { customer_id: 'cust-1', action: 'keep_visit', words: 'Keep it.' }, { customers: [{ id: 'cust-1', first_name: 'Pat', last_name: 'Tester' }] }],
     // The seeded lead's first name differs, so the preview reaches the gate
     // with a real diff to show (an identical value is refused before it).
     ['leads-tools', 'executeLeadsTool', 'update_lead_contact', { lead_id: 'lead-1', first_name: 'Roadie' }],
@@ -1503,7 +1505,7 @@ const UNCONFIRMED_CALLS = [
     // propose_admin_edit and the family link tools are owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES).
     const ownerContext = toolName === 'propose_admin_edit'
       ? { fullAccess: true, isAdmin: true, staffAuthorization: 'Bearer synthetic-owner-token-0000' }
-      : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'hold_newsletter', 'open_blog_preview', 'publish_blog_post', 'post_to_social'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
+      : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'remember_customer_decision', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'hold_newsletter', 'open_blog_preview', 'publish_blog_post', 'post_to_social'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
     try { result = await executor(toolName, input, ownerContext); } finally {
       pricingSync?.mockRestore();
       employmentDates?.mockRestore();

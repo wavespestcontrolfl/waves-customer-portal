@@ -8,7 +8,9 @@ import { adminFetch } from "../../lib/adminFetch";
 import { ProductPhotoById } from "../ProductPhoto";
 import { RateSlider } from "../admin/MixParts";
 import { VisitRatesContext } from "../admin/useVisitRate";
-import { yearWords } from "../admin/YearUse";
+import { useShownYear, yearWords } from "../admin/YearUse";
+import { mixingOnly } from "../../lib/quiet-notes";
+import { ProductWarning, useQuiet, useStepNote } from "../ProductWarnings";
 import { keepVisitRates, visitRate } from "../../lib/visit-rates";
 import { ActionFeedback, Button, SearchInput, Select, cn } from "../ui";
 import MixGuides, { NumberField, pickGuides } from "./MixGuides";
@@ -95,7 +97,7 @@ const nearestStep = (steps, rate) => steps.reduce((best, step, i) => (Math.abs(s
 
 // How much of its yearly limit this property has used, with the picked rate on top.
 function YearCheck({ visitId, productId, rate, unit }) {
-  const yearUse = useYearUse({ visitId, productId, rate, unit });
+  const yearUse = useShownYear(useYearUse({ visitId, productId, rate, unit }));
   const words = yearUse && yearWords(yearUse);
   return words ? <div role={yearUse.alert ? "alert" : undefined} className={cn("text-14", yearUse.alert && "text-alert-fg")}>{words}</div> : null;
 }
@@ -153,10 +155,11 @@ function AddCard({ product, use, size, mix, rate, onRate, onCarrier, water, whol
 
 function StepSlider({ use, rate, name, onPick }) {
   const step = nearestStep(use.steps, Number(rate));
+  const note = useStepNote()(use.steps[step].note);
   return (
     <div style={PLAIN}>
       <RateSlider steps={use.steps} step={step} onStep={(to) => onPick(use.steps[to])} name={name} />
-      {use.steps[step].note && <div role="alert" className="text-14 text-alert-fg">{use.steps[step].note}</div>}
+      {note && <div role="alert" className="text-14 text-alert-fg">{note}</div>}
     </div>
   );
 }
@@ -217,7 +220,13 @@ function forThisLawn(siteLabel, lawnGrass) {
   return !lawnGrass || !named.length || named.includes(lawnGrass.grassType);
 }
 
-const Warn = ({ children }) => <div role="alert" className="text-14 text-alert-fg">{children}</div>;
+const Warn = ({ children, instead }) => <ProductWarning instead={instead}><div role="alert" className="text-14 text-alert-fg">{children}</div></ProductWarning>;
+
+// With product warnings off, only what the product may be mixed with.
+function GrassLine({ text }) {
+  const said = useQuiet(mixingOnly)(text);
+  return said ? <div role="alert" className="text-14 text-alert-fg">{said}</div> : null;
+}
 
 function UsePicker({ uses, use, onPick }) {
   return (
@@ -237,6 +246,7 @@ function NoRate({ product, links, forVisit }) {
   </>;
 }
 
+const NO_AMOUNT = <div className="text-14">No amount for this lawn.</div>;
 const onlyWarned = (use) => use.warn && !(use.defaultRate > 0);
 
 function ProductMix({ product, lines, lawnGrass, forVisit, ...sizes }) {
@@ -248,7 +258,7 @@ function ProductMix({ product, lines, lawnGrass, forVisit, ...sizes }) {
   const safety = <SheetRows title="Safety" lines={[...cautions(product), links]} />;
   // Held on this lawn: why, and no amount (owner 2026-12-26).
   const held = onStAugustine(product, lawnGrass);
-  if (held?.hold) return <><Warn>{held.note}</Warn>{safety}</>;
+  if (held?.hold) return <><Warn instead={NO_AMOUNT}>{held.note}</Warn>{safety}</>;
   if (!uses.length) return <NoRate product={product} links={links} forVisit={forVisit} />;
   const mix = () => {
     if (!use) return <SheetRows title="Rate" lines={["No rate on file for this service. Check the label.", ...cautions(product), links]} />;
@@ -258,8 +268,9 @@ function ProductMix({ product, lines, lawnGrass, forVisit, ...sizes }) {
   };
   return <>
     {(uses.length > 1 || !use || picked) && <UsePicker uses={uses} use={use} onPick={setPicked} />}
-    {grassLines(product, lines, lawnGrass).map((text) => <Warn key={text}>{text}</Warn>)}
-    {use?.warn && <Warn>{use.warn}</Warn>}
+    {grassLines(product, lines, lawnGrass).map((text) => <GrassLine key={text} text={text} />)}
+    {/* When and where this use may go down (stop at 90°F, spots only): how to use it, always shown. */}
+    {use?.warn && <div role="alert" className="text-14 text-alert-fg">{use.warn}</div>}
     {mix()}
   </>;
 }

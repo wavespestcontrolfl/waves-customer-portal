@@ -23,6 +23,7 @@ import React, {
   useState,
   useCallback,
 } from "react";
+import { VisitScreens } from "../../components/ProductWarnings";
 import { lazyPanel } from "../../components/LazyPanel";
 import { Navigate, useOutletContext, useSearchParams } from "react-router-dom";
 import {
@@ -74,8 +75,8 @@ const TAB_LIST = [
   // What each truck needs today: a technician sees their own, the office every one (owner 2026-12-24).
   { key: TABS.TRUCK, label: "Truck" },
   { key: TABS.PROTOCOLS, label: "SOPs" },
-  // The gate code directory (GET /admin/neighborhood-access) is requireAdmin.
-  { key: TABS.GATE_CODES, label: "Gates", adminOnly: true },
+  // The office sees every neighborhood, a technician the ones on their own route now (owner 2026-12-27).
+  { key: TABS.GATE_CODES, label: "Gates" },
   // Past service reports for every customer, for admins and technicians (owner 2026-12-20).
   { key: TABS.REPORTS, label: "Reports" },
   // Scoreboard left the phone header (owner 2026-12-21).
@@ -100,12 +101,14 @@ function DispatchTabContent({ calendarRef, onToday, tab, followUps, setOpenCreat
   if (tab === TABS.FOLLOW_UPS) return <FollowUpsPage followUps={followUps} />;
   if (tab === TABS.REPORTS) return <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6"><ReportArchivePanel /></UiSurface>;
   return (
+    <VisitScreens>
     <DispatchPageV2
       calendarRef={calendarRef}
       setOpenCreateHandler={setOpenCreateHandler}
       onToday={onToday}
       onCloseoutPutAway={isAdmin ? followUps.refresh : undefined}
     />
+    </VisitScreens>
   );
 }
 
@@ -134,7 +137,7 @@ function ScheduleHeader({ isAdmin, activeKey, openCreate, actions, ...own }) {
   return (
     <div className="shrink-0">
       <AdminCommandHeader swipe title="Schedule" icon={CalendarDays} activeKey={activeKey} ariaLabel="Schedule section"
-        navGridClassName={isAdmin ? "grid-cols-8" : "grid-cols-5"} {...own}
+        navGridClassName={isAdmin ? "grid-cols-8" : "grid-cols-6"} {...own}
         actions={actions || (activeKey === TABS.SCHEDULE ? [create] : [])} />{" "}
     </div>
   );

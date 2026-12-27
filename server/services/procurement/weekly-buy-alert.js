@@ -20,7 +20,7 @@ const { createHash } = require('crypto');
 const { composeAdminAlert, breaksAlertRules, cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
 const { buildWeeklyBuyList, totalsOf } = require('./weekly-buy-list');
 const { buildLowStock } = require('./low-stock-list');
-const { saleToWatch, waitText, watchText } = require('./sale-days');
+const { addSaleWaits, saleToWatch, waitText, watchText } = require('./sale-days');
 
 const CATEGORY = 'system';
 const KEY_PREFIX = 'weekly-buy:';
@@ -279,7 +279,9 @@ function raiseOn(knex) {
 // The week's list with what else is low and what cannot be judged.
 async function buildBuyList({ knex, now }) {
   const list = await buildWeeklyBuyList({ knex, now });
-  return { ...list, ...(await buildLowStock({ knex, now, list })), saleDay: now.toISOString() };
+  const low = await buildLowStock({ knex, now, list });
+  await addSaleWaits(low.candidates, { knex, now });
+  return { ...list, ...low, saleDay: now.toISOString() };
 }
 
 /**

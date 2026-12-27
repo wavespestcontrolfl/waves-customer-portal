@@ -4,6 +4,7 @@ import { ChevronDown } from 'lucide-react';
 import StopSheet from './StopSheet';
 import ProtocolMixTable from './ProtocolMixTable';
 import TreeShrubFieldGuide from './TreeShrubFieldGuide';
+import { useProductWarnings } from '../ProductWarnings';
 import { splitProtocolStepProduct } from '../../lib/approved-product-generics';
 import { isOnJobTab } from '../../lib/visit-product-rates';
 
@@ -93,6 +94,9 @@ function SopSheet({ procedure, products, onJobTab, onClose, D }) {
   </StopSheet>;
 }
 
+// With product warnings off, a procedure without its note of what went down here too recently.
+const withoutRotation = (procedure) => (procedure?.rotationNote ? { ...procedure, safety: procedure.safety.filter((rule) => rule !== procedure.rotationNote) } : procedure);
+
 const FERTILIZER = 'Fertilizer safety: ';
 // Every service's safety lines, each once.
 const safetyLines = (procedures) => [...new Set(procedures.flatMap((procedure) => [
@@ -104,7 +108,8 @@ const safetyLines = (procedures) => [...new Set(procedures.flatMap((procedure) =
 export default function VisitProtocol({ card, D, action = null, reference = null }) {
   const [sheet, setSheet] = useState(null);
   const addons = card.protocol.addons;
-  const lines = [{ name: addons.length ? card.strip?.program || 'Booked service' : 'Good to know', procedure: card.protocol.procedure, note: card.lineNote }, ...addons];
+  const shown = useProductWarnings();
+  const lines = [{ name: addons.length ? card.strip?.program || 'Booked service' : 'Good to know', procedure: card.protocol.procedure, note: card.lineNote }, ...addons].map((line) => (shown ? line : { ...line, procedure: withoutRotation(line.procedure) }));
   const products = Array.isArray(card.products) ? card.products : [];
   const onJobTab = (row) => isOnJobTab(card, row);
   const safety = safetyLines(lines.map((line) => line.procedure));

@@ -5,6 +5,8 @@ import { formatMeasuredAmount, formatMeasuredRange } from '../../lib/mix-amount'
 import ProtocolMixTable, { rowWarningInfo } from './ProtocolMixTable';
 import { formatGenericTag } from '../../lib/approved-product-generics';
 import { shortRate } from '../../lib/visit-product-rates';
+import { unreadOnly } from '../../lib/quiet-notes';
+import { useProductWarnings, useQuiet } from '../ProductWarnings';
 
 // No 110 gal tank on shrubs (owner 2026-12-26).
 const TANKS = [{ id: 'bg', gallons: 1 }, { id: 'flowzone', gallons: 4 }];
@@ -86,7 +88,8 @@ function DoseText({ text }) {
 
 // `warningsOnly`: the Job tab has the amount. Its warnings still show here.
 function TechRates({ product, rows, gallons, products, warningsOnly }) {
-  const all = rows.map(row => rowWarningInfo(row, products)).filter(Boolean);
+  const shown = useProductWarnings();
+  const all = rows.map(row => rowWarningInfo(row, products, shown)).filter(Boolean);
   // The same warning on two rows shows once, in its longest wording. A hold always shows.
   const warnings = all.filter((w, i) => !all.some((o, j) => j !== i && o.isHold === w.isHold && o.text.includes(w.text) && (o.text !== w.text || j < i)));
   return <>
@@ -189,13 +192,14 @@ function StopProduct({ guide, row, title, products, tank, setTank, expanded, onT
   const panelId = useId();
   const product = guide.products[row.key];
   const rows = techRows(guide, product, title);
+  const warningOf = useQuiet(unreadOnly);
   return <div className={first ? '' : rule}>
     <button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={onToggle}
       className="appearance-none border-0 bg-transparent px-0 w-full min-h-11 text-left py-3 flex items-start justify-between gap-3 u-focus-ring">
       <span className="min-w-0">
         <span className="font-medium">{product.name}</span>{product.generic && <span className="text-ink-secondary">{formatGenericTag(product.generic)}</span>}
         <span className="block text-ink-secondary">{row.where}</span>
-        {product.mixWarning && <span role="alert" className="block text-alert-fg">Warning: {product.mixWarning}</span>}
+        {warningOf(product.mixWarning) && <span role="alert" className="block text-alert-fg">Warning: {warningOf(product.mixWarning)}</span>}
         <TechRates product={product} rows={rows} gallons={gallonsOf(tank)} products={products} warningsOnly={givenOnJobTab(rows)} />
       </span>
       <ChevronDown size={18} aria-hidden="true" className={`shrink-0 mt-1 text-ink-secondary ${expanded ? 'rotate-180' : ''}`} />
@@ -205,15 +209,16 @@ function StopProduct({ guide, row, title, products, tank, setTank, expanded, onT
 }
 
 // Folded work never hides a warning: a section with one starts open.
-const hasWarning = (guide, section, title, products) => guide[section].some(({ key }) => {
+const hasWarning = (guide, section, title, products, shown) => guide[section].some(({ key }) => {
   const product = guide.products[key];
-  return product.mixWarning || techRows(guide, product, title).some(row => row.labelRateMissing || rowWarningInfo(row, products));
+  return (shown ? product.mixWarning : unreadOnly(product.mixWarning || "")) || techRows(guide, product, title).some(row => row.labelRateMissing || rowWarningInfo(row, products, shown));
 });
 
 // The Protocol tab of a stop, in the same order as every other service (VisitProtocol.jsx ProcedureText): what not to do, the
 // visit's products, safety, then the "if you find" work and the palm reference behind a tap.
 // A mix row marked `onJobTab`: a product the Job tab already gives shows here by name, place and warnings only.
 function StopGuide({ guide, safetyRules, products }) {
+  const shown = useProductWarnings();
   const [open, setOpen] = useState(null);
   const [tank, setTank] = useState('flowzone');
   const list = ([section, title]) => guide[section].map((row, i) => {
@@ -235,7 +240,7 @@ function StopGuide({ guide, safetyRules, products }) {
       <h3 className={`${title} mb-2`}>Safety</h3>
       <ul className="space-y-2 list-disc pl-5">{safetyRules.map(text => <li key={text}>{text}</li>)}</ul>
     </section>}
-    {guide.conditional.length > 0 && <Fold title={conditional[1]} count={guide.conditional.length} open={hasWarning(guide, ...conditional, products)}>{list(conditional)}</Fold>}
+    {guide.conditional.length > 0 && <Fold title={conditional[1]} count={guide.conditional.length} open={hasWarning(guide, ...conditional, products, shown)}>{list(conditional)}</Fold>}
     {guide.visitTools?.length > 0 && <Fold title="Tools for this visit"><div className="pb-4"><VisitTools tools={guide.visitTools} /></div></Fold>}
     {guide.palmChart.length > 0 && <Fold title="Palm chart"><PalmChart rows={guide.palmChart} labelClass={LABEL.tech} /></Fold>}
     {guide.palmTypes && <Fold title="Palm types"><PalmTypes palmTypes={guide.palmTypes} labelClass={LABEL.tech} /></Fold>}

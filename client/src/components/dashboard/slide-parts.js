@@ -26,12 +26,14 @@ export function leader(list, amountOf) {
   return second && amountOf(second) > 0 && amountOf(first) > amountOf(second) ? first : null;
 }
 
+// The first week of a period can be up to 10 days. It leads only when it is also ahead for its length.
+const longerWeek = ({ start, end }, unit) => (unit === "week" ? Math.max(1, ((Date.parse(end) - Date.parse(start)) / 864e5 + 1) / 7) : 1);
 /** The week or month with the most, out of how many: "November brought the most new reviews, 24 of 86". With no such one, how many in all. */
 export function mostWords({ buckets, unit }, amountOf, noun) {
   const show = (n) => n.toLocaleString("en-US");
   const all = buckets.reduce((total, b) => total + amountOf(b), 0);
   const top = leader(buckets, amountOf);
-  if (!top) return `${show(all)} ${noun}${all === 1 ? "" : "s"}`;
+  if (!top || leader(buckets, (b) => amountOf(b) / longerWeek(b, unit)) !== top) return `${show(all)} ${noun}${all === 1 ? "" : "s"}`;
   return `${unit === "week" ? `The week of ${day(top.start)}` : longMonth(top.start)} brought the most ${noun}s, ${show(amountOf(top))} of ${show(all)}`;
 }
 

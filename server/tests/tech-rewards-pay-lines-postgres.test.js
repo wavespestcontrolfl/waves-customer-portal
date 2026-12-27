@@ -459,9 +459,11 @@ postgres('tech rewards pay lines v2 (monthly score bonus, busy-season top prize,
         [errTech]: 'score_read_failed',
         [noHire]: 'hire_date_missing',
         [manualTech]: 'other_monthly_line',
-        [incompleteTech]: 'score_incomplete',
       });
       expect(logger.error).toHaveBeenCalledWith(expect.stringContaining(`monthly 2027-01 score could not be read for technician ${errTech}`));
+
+      // A month without measured work earns no bonus, so it is not left waiting on every pay run.
+      expect(await trx('payroll_pay_lines').where({ technician_id: incompleteTech, kind: 'monthly_score_bonus' })).toEqual([]);
 
       // Missing score snapshot (e.g., gate toggled after pre-read) yields score_not_read
       const res = await syncTechRewardLines(await runRow(run.id), trx, { seasonScores: { figures: new Map(), failed: false } });

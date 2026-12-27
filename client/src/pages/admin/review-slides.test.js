@@ -21,6 +21,16 @@ describe("reviewSlides", () => {
     expect(slides({ buckets: [{ ...early, reviews: 0 }] })[0]).toEqual({ name: "Reviews", say: "No new reviews yet" });
   });
 
+  it("does not name a longer first week that leads only on its extra days", () => {
+    const weeks = (first) => [bucket("2026-11-27", "2026-12-05", first), bucket("2026-12-06", "2026-12-12", 7), bucket("2026-12-13", "2026-12-19", 6)];
+    expect(slides({ unit: "week", buckets: weeks(9) })[0].say).toBe("22 new reviews");
+    expect(slides({ unit: "week", buckets: weeks(12) })[0].say).toBe("The week of Nov 27 brought the most new reviews, 12 of 25");
+  });
+
+  it("draws each text's share out of 100", () => {
+    expect(slides().find((s) => s.name === "Texts").whole).toBe(100);
+  });
+
   it("shows each step as a share of what was sent", () => {
     expect(slides()[1].say).toBe("30% of asks go to Google");
     expect(slides()[1].rows.map((r) => r.value)).toEqual(["80", "40 (50%)", "30 (38%)", "24 (30%)"]);

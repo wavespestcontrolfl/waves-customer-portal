@@ -1,7 +1,6 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useInRouterContext, useNavigate } from 'react-router-dom';
-import QRCode from 'qrcode';
 import WavesQr, { makeWavesQr } from '../WavesQr';
 import { Share2 } from 'lucide-react';
 import { Button, CloseButton, Tab, TabList, TabPanel, Tabs } from '../ui';
@@ -15,7 +14,6 @@ import TechWalkupHandPhoneFlow from './TechWalkupHandPhoneFlow';
 import './tech-field.css';
 
 export const WALKUP_PAGE_URL = 'https://www.wavespestcontrol.com/walkup/';
-const QR_NAVY = '#1b2c5b'; // --waves-navy in light mode; the code never changes with the theme
 const TECH_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BTN_CLASS = 'flex-1 !px-2 whitespace-nowrap !h-12 !min-h-[48px] !rounded-[10px] text-14 font-semibold';
 const TAB_CLASS = 'flex-1 min-h-[48px] !bg-transparent !border-0 !border-b-[3px] border-solid border-transparent aria-selected:!border-[var(--waves-ocean)]';
@@ -43,7 +41,7 @@ function RouterNavigateBridge({ navRef }) {
 }
 
 // One code with its Share button. The customer reads this screen: no credit, pay or staff words on it.
-function CodePanel({ label, getUrl, shareTitle, branded = false, children }) {
+function CodePanel({ label, getUrl, shareTitle, children }) {
   const [url, setUrl] = useState('');
   const [qrSrc, setQrSrc] = useState('');
   const [failed, setFailed] = useState(false);
@@ -54,15 +52,12 @@ function CodePanel({ label, getUrl, shareTitle, branded = false, children }) {
     Promise.resolve()
       .then(getUrl)
       .then(async (link) => {
-        // Navy on white in light and dark mode, a 4-module white border, and 4x pixels so it stays sharp on a phone.
-        const src = branded ? await makeWavesQr(link) : await QRCode.toDataURL(link, {
-          errorCorrectionLevel: 'M', margin: 4, width: 1040, color: { dark: QR_NAVY, light: '#ffffff' },
-        });
+        const src = await makeWavesQr(link);
         if (!cancelled) { setUrl(link); setQrSrc(src); }
       })
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
-  }, [getUrl, branded]);
+  }, [getUrl]);
 
   const share = async () => {
     setShareNote('');
@@ -73,12 +68,13 @@ function CodePanel({ label, getUrl, shareTitle, branded = false, children }) {
 
   return (
     <div className="space-y-3 pt-3">
-      <div className="tf-qr-card rounded-[14px] !p-1">
-        {qrSrc && branded && <WavesQr src={qrSrc} label={label} size="min(320px, 42dvh)" />}
-        {qrSrc && !branded ? <img src={qrSrc} alt={`QR code: ${label}`} width={320} height={320} className="tf-qr-img !max-w-[min(100%,42dvh)]" /> : null}
-        {!qrSrc && !failed && <p role="status" className="tf-qr-error py-36">Making the code…</p>}
-        {failed && <p role="alert" className="tf-qr-error">The code did not load. Close this and open it again.</p>}
-      </div>
+      {qrSrc ? <WavesQr src={qrSrc} label={label} size="min(320px, 42dvh)" /> : (
+        <div className="tf-qr-card rounded-[14px] !p-1">
+          {failed
+            ? <p role="alert" className="tf-qr-error">The code did not load. Close this and open it again.</p>
+            : <p role="status" className="tf-qr-error py-36">Making the code…</p>}
+        </div>
+      )}
       <p className="text-16 font-semibold text-[var(--text-primary)] text-center m-0">{label}</p>
       {shareNote && <p role="status" className="text-14 text-center m-0">{shareNote}</p>}
       <div className="flex gap-2">
@@ -139,7 +135,7 @@ function CodesCard({ quoteUrl, canHandPhone, canTextLink, onClose, onHandPhone, 
               </CodePanel>
             </TabPanel>
             <TabPanel value="review">
-              <CodePanel label="Scan to leave a Google review" getUrl={currentReviewCodeUrl} shareTitle="Leave Waves Pest Control a Google review" branded>
+              <CodePanel label="Scan to leave a Google review" getUrl={currentReviewCodeUrl} shareTitle="Leave Waves Pest Control a Google review">
                 {canText && <Button type="button" variant="primary" className={GOLD_BTN_CLASS} onClick={() => setStep('find')}>Find a customer</Button>}
               </CodePanel>
             </TabPanel>

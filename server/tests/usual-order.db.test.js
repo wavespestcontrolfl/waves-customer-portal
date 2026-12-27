@@ -50,8 +50,7 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await read()).toEqual([{ productId: id, name: 'Taurus SC', usual: true, buyQty: 156, note: 'Bought on 3 days in the past year, last Dec 14' }]);
     expect(await read({ needs: new Map([[id, 390]]) })).toMatchObject([{ buyQty: 390 }]);
   });
-  test('leaves out one already on another list, one marked "Don\'t restock", and one now bought at another store', async () => {
-    expect(await read({ listed: new Set([id]) })).toEqual([]);
+  test('leaves out one marked "Don\'t restock", and one now bought at another store', async () => {
     await trx('products_catalog').where({ id }).update({ no_restock: true });
     expect(await read()).toEqual([]);
     await trx('products_catalog').where({ id }).update({ no_restock: false });

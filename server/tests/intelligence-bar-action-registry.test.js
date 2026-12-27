@@ -510,6 +510,8 @@ const SCOPE_SNAPSHOT = {
     'complete_visit',
     // add_house_note carries customer_id: the note is that customer's own.
     'add_house_note',
+    // remember_customer_decision carries customer_id, and its targets must be that customer's own (planDecision).
+    'remember_customer_decision',
     // The Agent Review draft cards carry decision_id: a decision_id is a task record (validateRecordTarget binds the decision's customer to the task customer).
     'approve_agent_review_draft', 'revise_agent_review_draft', 'ignore_agent_review_draft',
     // resolve_dispatch_alert carries alert_id or job_id: inside a customer-specific task validateRecordTarget binds it to the alert's own visit (alertVisitBinding), so only that customer's alert passes.

@@ -21,6 +21,7 @@ import { NOT_OCCUPYING } from './openHours';
 import { groupServicesIntoStops } from '../../pages/tech/routeStops';
 import StopBriefPhotos from './StopBriefPhotos';
 import { carefulRows } from './stopBriefWarnings';
+import { useProductWarnings } from '../ProductWarnings';
 import './StopBrief.css';
 
 const EMPTY = { key: '', byService: {}, failed: false, loaded: false };
@@ -173,12 +174,12 @@ function prepaidYearRow(services) {
   return { key: 'year', label: 'Prepaid', text: `${ending.prepaidYearPlan} ends ${shortDay(ending.prepaidYearEnds)}. Ask about next year.` };
 }
 
-function briefRows(services, memberBits, byService) {
+function briefRows(services, memberBits, byService, productWarnings) {
   const primary = services[0];
   const notes = visitNoteRows(primary);
   return [
     ...notes.filter((row) => row.warn),
-    ...carefulRows(memberBits),
+    ...carefulRows(memberBits, { productWarnings }),
     ...contextRows(memberBits),
     ...memberBits.flatMap((m) => wdoRows(m.wdo)),
     accessRow(primary),
@@ -253,7 +254,7 @@ export function StopBrief({ services, onDraft, onOpenDetails }) {
     const { facts, accessFlags, brief } = byService[service.id]?.brief || {};
     return { service, facts, accessFlags, wdo: brief?.type === 'wdo_inspection' ? brief.brief : null };
   });
-  const rows = briefRows(services, memberBits, byService);
+  const rows = briefRows(services, memberBits, byService, useProductWarnings());
   return (
     <div className="stop-brief" data-testid="stop-brief">
       <DoOnSiteSection memberBits={memberBits} style={{ padding: '10px 12px 8px', borderBottom: '1px solid var(--border-default)' }} />

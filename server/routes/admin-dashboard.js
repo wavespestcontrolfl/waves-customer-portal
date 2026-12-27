@@ -13,6 +13,7 @@ const { applyAssignable, normalizeWorkDays } = require('../services/technician-e
 const { whereNotSandboxCall } = require('../services/voice-agent/relay-protocol');
 const { computeOpsScoreboard } = require('../services/ops-scoreboard');
 const { whereNotInternalTestCustomer } = require('../services/internal-test-customers');
+const { excludeHeld } = require('../services/visit-hold');
 const { classifyServiceLine } = require('../services/service-line');
 const {
   executeDashboardTool,
@@ -744,7 +745,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
     // 4-slot pool (exact same SQL, error logging, and fallbacks as before).
     const [svcAgg, cbAgg, csatRow, srFin, techState, leadMetrics, arState] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
       // Service completion rate — scheduled_services in window
-      () => db('scheduled_services')
+      () => db('scheduled_services').modify(whereNotInternalTestCustomer, 'scheduled_services.customer_id')
         .where('scheduled_date', '>=', start).where('scheduled_date', '<=', endDate)
         .select(
           db.raw("COUNT(*) as total"),
@@ -1707,10 +1708,12 @@ router.get('/today-completion', dashboardCache, async (req, res, next) => {
     const today = etDateString();
     const row = await db('scheduled_services')
       .where({ scheduled_date: today })
+      .modify(excludeHeld)
+      .modify(whereNotInternalTestCustomer, 'scheduled_services.customer_id')
       .select(
-        // The Schedule's day: cancelled visits and visits parked for a new date
-        // ('rescheduled') are off it, and a skipped or missed stop is not left to do.
-        db.raw("COUNT(*) FILTER (WHERE status NOT IN ('cancelled','rescheduled')) as total"),
+        // The day's stops that were done or still can be (owner 2026-12-27): not a cancelled, skipped or missed
+        // one, nor one parked for a new date ('rescheduled').
+        db.raw("COUNT(*) FILTER (WHERE status NOT IN ('cancelled','rescheduled','no_show','skipped')) as total"),
         db.raw("COUNT(*) FILTER (WHERE status = 'completed') as completed"),
         db.raw("COUNT(*) FILTER (WHERE status = 'cancelled') as cancelled"),
         db.raw("COUNT(*) FILTER (WHERE status = 'no_show') as no_show"),

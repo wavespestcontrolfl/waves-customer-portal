@@ -1,6 +1,8 @@
 import React from "react";
 import { ChevronDown } from "lucide-react";
 import ProductName from "./ProductName";
+import { unreadOnly } from "../../lib/quiet-notes";
+import { useQuiet } from "../ProductWarnings";
 
 // What every mix sheet (pest, lawn, tree & shrub) shares: its colors and rows, the rate slider, the tank picker, a problem that opens when tapped, and the instructions.
 // The panel's `colors`, which hold when Today opens it outside the admin shell, where the shell's tokens do not exist.
@@ -91,12 +93,13 @@ export function TankPicker({ tanks = [1, 4, 110], gallons, onPick, label = "Tank
 }
 
 export function SoldRow({ product }) {
+  const note = useQuiet(unreadOnly)(product.amountNote);
   return (
     <Row>
       <ProductName product={product} />
       {product.source && <div style={MUTED}>{product.source}</div>}
       {[product.governed?.rate, product.governed?.sold].filter(Boolean).map((text) => <div key={text}>{text}</div>)}
-      {product.amountNote && <div role="alert" style={RED}>{product.amountNote}</div>}
+      {note && <div role="alert" style={RED}>{note}</div>}
     </Row>
   );
 }

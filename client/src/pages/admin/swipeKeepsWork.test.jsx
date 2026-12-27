@@ -10,10 +10,8 @@ import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import AdminPriceChangePage from "./AdminPriceChangePage";
 import BlogPage from "./BlogPage";
 import SettingsPage from "./SettingsPage";
-import SocialMediaPage from "./SocialMediaPage";
 import SharedBillsPanel from "./tax/SharedBillsPanel";
 
-vi.mock("./social/SocialVideos", () => ({ default: () => null }));
 vi.mock("@react-google-maps/api", () => ({ useJsApiLoader: () => ({ isLoaded: true }), GoogleMap: () => <div>Map</div>, Marker: () => null, InfoWindow: () => null }));
 
 let answers;
@@ -74,68 +72,6 @@ it("Blog goes through its post lists, then on to Autopilot", async () => {
   expect(screen.getByRole("button", { name: "Drafts" })).toHaveAttribute("aria-current", "page");
   await swipe();
   expect(open("Autopilot")).toBeInTheDocument();
-});
-
-it("Social keeps a written post until it is published, and again when publishing fails", async () => {
-  answers["POST /social-media/preview"] = [200, { facebook: "Written for you", instagram: "", linkedin: "", gbp: "" }];
-  answers["POST /social-media/publish"] = [500, { error: "Down" }];
-  render(<MemoryRouter initialEntries={["/admin/social-media?tab=compose"]}><SocialMediaPage /></MemoryRouter>);
-  fireEvent.change(await screen.findByPlaceholderText("Blog post title or topic..."), { target: { value: "Example" } });
-  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-  await screen.findByDisplayValue("Written for you");
-  const publish = () => fireEvent.click(screen.getAllByRole("button", { name: "Publish" }).at(-1));
-  await swipe();
-  expect(screen.getByDisplayValue("Written for you")).toBeInTheDocument();
-  publish();
-  await screen.findByText(/^Publish failed/);
-  await swipe();
-  expect(screen.getByDisplayValue("Written for you")).toBeInTheDocument();
-  // One site took it and one did not: the words for the second are still only here.
-  answers["POST /social-media/publish"] = [200, { platforms: [{ platform: "facebook", success: true }, { platform: "instagram", error: "Down" }] }];
-  publish();
-  await screen.findByText(/1 failed$/);
-  await swipe();
-  expect(screen.getByDisplayValue("Written for you")).toBeInTheDocument();
-  answers["POST /social-media/publish"] = [200, { platforms: [{ platform: "facebook", success: true }] }];
-  publish();
-  await screen.findByText(/^Published: 1.* 0 failed$/);
-  await swipe();
-  expect(screen.queryByDisplayValue("Written for you")).toBeNull();
-});
-
-it("a campaign holds Social while its drafts are written, and until they are saved", async () => {
-  answers["POST /social-media/campaign-builder/preview"] = [200, { drafts: { facebook: "Draft words" }, validation: {} }];
-  answers["POST /social-media/campaign-builder/save"] = [200, {}];
-  let finish;
-  const answer = fetch.getMockImplementation();
-  fetch.mockImplementation(async (url, options = {}) => {
-    if (String(url).endsWith("/campaign-builder/preview")) await new Promise((done) => { finish = done; });
-    return answer(url, options);
-  });
-  render(<MemoryRouter initialEntries={["/admin/social-media?tab=campaigns"]}><SocialMediaPage /></MemoryRouter>);
-  const topic = await screen.findByPlaceholderText("termite swarm season");
-  fireEvent.click(screen.getByRole("button", { name: "Generate Drafts" }));
-  await swipe();
-  expect(topic).toBeInTheDocument();
-  finish();
-  await screen.findByDisplayValue("Draft words");
-  await swipe();
-  expect(topic).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /^Save/ }));
-  await screen.findByText("Campaign saved as social draft");
-  await swipe();
-  expect(topic).not.toBeInTheDocument();
-});
-
-it("Social lets go of a title typed and then deleted", async () => {
-  render(<MemoryRouter initialEntries={["/admin/social-media?tab=compose"]}><SocialMediaPage /></MemoryRouter>);
-  const title = await screen.findByPlaceholderText("Blog post title or topic...");
-  fireEvent.change(title, { target: { value: "Example" } });
-  await swipe();
-  expect(title).toBeInTheDocument();
-  fireEvent.change(title, { target: { value: "" } });
-  await swipe();
-  expect(title).not.toBeInTheDocument();
 });
 
 it("a price notice holds the page until it is sent", async () => {

@@ -16,6 +16,8 @@ test.each([
   ['When did we last talk to Jon Sampel?', 'get_customer_history'],
   ['What did they say about the fence', 'get_customer_history'],
   ['Which email is right', 'get_customer_history'],
+  ['Where do things stand with Jon Sampel', 'get_customer_history'],
+  ['Remember that we hold these bills', 'remember_customer_decision'],
   ['Turn the gate off for the voice assistant', 'set_railway_gate'],
 ])('%s -> %s', (prompt, name) => expect(pick(prompt)).toContain(name));
 

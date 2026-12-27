@@ -6,6 +6,7 @@
  * counted). Of the ten products bought on the most days in a year, one is offered when it was bought on three days or more in
  * the six weeks before this Monday and we have not stopped buying it. How many = what a week takes (the buying pace, or the
  * booked visits when they take more), less what the last purchase still covers and what was bought since Monday.
+ * One that is also running low is in both; the cart shows it once, in the usual order (order-cart.js).
  * Tried on Aug-Dec 2026: of 20 products it named in a week, 16 were bought that week; 40 containers against 38 bought.
  */
 const db = require('../../models/db');
@@ -78,11 +79,11 @@ function usualItem({ product, row, packSize, lines, need, monday }) {
 }
 
 /** This week's usual SiteOne order. `needs`: Map(product id -> what the next 7 days take, in stock units). A failed read = none. */
-async function readUsualOrder({ knex = db, now = new Date(), needs = new Map(), listed = new Set() } = {}) {
+async function readUsualOrder({ knex = db, now = new Date(), needs = new Map() } = {}) {
   try {
     const bought = await readBoughtByProduct(knex, now);
     const top = [...bought].sort((a, b) => byDay(b[1]).length - byDay(a[1]).length || sum(b[1]) - sum(a[1])).slice(0, TOP_PRODUCTS);
-    const ids = top.map(([id]) => id).filter((id) => !listed.has(id));
+    const ids = top.map(([id]) => id);
     if (!ids.length) return [];
     const [rows, packSizes, products] = await Promise.all([
       knex('products_catalog').whereIn('id', ids).where('active', true).whereNot('no_restock', true).select('id', 'inventory_unit', 'container_size'),

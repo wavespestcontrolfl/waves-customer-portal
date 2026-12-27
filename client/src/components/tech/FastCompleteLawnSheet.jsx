@@ -100,6 +100,8 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
+import { useProductWarnings, useQuiet, useWarned } from '../ProductWarnings';
+import { mixingOnly, withoutLimit } from '../../lib/quiet-notes';
 import CloseoutExtras from './CloseoutExtras';
 import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import useTipBlogPairing from './useTipBlogPairing';
@@ -1256,8 +1258,7 @@ function tetrinoRateOf(row, lawnSqft) {
 function tetrinoWarningsOf({ scout, decision, recorded, onSheet, rows, lawnSqft }) {
   if (!scout) return [];
   const lines = [];
-  if (!recorded) lines.push('Record the May insect scouting decision.');
-  else if (decision.target !== 'none' && !onSheet) lines.push('Update the plan with the recorded Tetrino decision.');
+  if (recorded && decision.target !== 'none' && !onSheet) lines.push('Update the plan with the recorded Tetrino decision.');
   const row = rows.find((other) => sameId(other.productId, scout.productId));
   // A scout-only decision does not cover an application: Tetrino on the sheet beside it is flagged, and still recorded.
   if (recorded && decision.target === 'none' && row) lines.push('The recorded scout-only decision does not cover Tetrino. Record what you found, or take Tetrino off.');
@@ -1266,6 +1267,8 @@ function tetrinoWarningsOf({ scout, decision, recorded, onSheet, rows, lawnSqft 
   if (highRate && !highPressure) lines.push('The high Tetrino rate needs high current chinch pressure recorded on this visit.');
   return lines.map((line) => `${line} ${TETRINO_WARNING_TAIL}`);
 }
+// The answer still missing is not a product warning: it shows with those off too (`warned`).
+const tetrinoLinesOf = ({ warned, ...read }) => [...(read.scout && !read.recorded ? [`Record the May insect scouting decision. ${TETRINO_WARNING_TAIL}`] : []), ...warned(tetrinoWarningsOf(read))];
 // The server flags a visit whose planned products are ALL held by the new sod; only then may the
 // sheet complete with no product (the server re-derives it at completion). Everything else Complete asks for still applies.
 const noProductOkOf = (newSod) => newSod?.noProductAllowed === true && typeof newSod.noProductNote === 'string' && !!newSod.noProductNote;
@@ -2056,7 +2059,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   const { oneBreath, noteBlock } = useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft });
   // The May scout record only warns (owner 2026-11-26, "everything should only be warned, never blocked from using, for now"):
   // the prompt stays, the server accepts Tetrino without it, and Complete is not held.
-  const tetrinoWarnings = tetrinoWarningsOf({ scout: sheetCtx.tetrinoScout, decision: tetrinoScout, recorded: tetrinoRecorded, onSheet: tetrinoOnSheet, rows, lawnSqft });
+  const tetrinoWarnings = tetrinoLinesOf({ warned: useWarned(), scout: sheetCtx.tetrinoScout, decision: tetrinoScout, recorded: tetrinoRecorded, onSheet: tetrinoOnSheet, rows, lawnSqft });
   // While the rooted tick is saved and the holds are read again, the sheet waits (a released line is not yet back).
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
@@ -2173,8 +2176,9 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
 // puts it back; its rate and amount stand in sight.
 function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, gov, rows, products, catalog, lawnSqft, lawnSize, guide = null, guideChecks = {}, onGuideCheck, chinchTap = null, onChinchTap, locked, other, popover, inlineSearch, propertyAreasSlot }) {
   const { updateRow, addProduct } = products;
+  const shown = useProductWarnings();
   const { lines: allLines, takeOff } = useProductLines({ ctx, catalog, rows, products });
-  const notesOf = (row) => rowNotes(row, { ctx, newSod, gov, rows });
+  const notesOf = (row) => rowNotes(row, { ctx, newSod, gov, rows, shown });
   const lines = allLines.filter(({ row }) => !row.spotLine);
   const on = new Set(rows.map((row) => String(row.productId).toLowerCase()));
   const view = addOnsView({ addOns: ctx.addOns, weedMix, chinch, guideCards: guideCardsOf(guide), guideChecks, gov, catalog, on });
@@ -2232,12 +2236,20 @@ function SheetWeedMix({ mix, locked, notesOf, updateRow, onRemove }) {
   return <WeedMixCard rows={mix} notes={[...new Set(notes.filter(Boolean))]} locked={locked} onChange={onChange} onAmount={(row, patch) => updateRow(row.productId, patch)} onRemove={onRemove} />;
 }
 
+// A suggestion's note.
+export function CardNote({ note }) {
+  const said = useQuiet(withoutLimit)(note);
+  return said ? <p className="tech-visit-muted" role="status">{said}</p> : null;
+}
+
 // What must stay in sight under a product: a label limit, a hold, a tank warning.
-function rowNotes(row, { ctx, newSod, gov, rows }) {
+// `shown` false (product warnings off): only where it may go, a limit that could not be read, what new sod changed and how to mix it.
+function rowNotes(row, { ctx, newSod, gov, rows, shown }) {
+  const sod = [row.sodSwap?.reason, sodRowNote(newSod, row.productId)];
+  if (!shown) return [takeAllRowNote(gov, row.productId), ...sod, ...grassWarningsForProduct(ctx.grassProductWarnings, row.name).map(mixingOnly), ...tankWarningsForRow(row, rows, { productWarnings: false })].filter(Boolean);
   return [
     takeAllRowNote(gov, row.productId),
-    row.sodSwap?.reason,
-    sodRowNote(newSod, row.productId),
+    ...sod,
     ...grassWarningsForProduct(ctx.grassProductWarnings, row.name),
     ...tankWarningsForRow(row, rows),
     limitRowNote(gov, row.productId),
@@ -2333,7 +2345,10 @@ function SpotTreatments({ newSod, view, weedMix, chinch, areas, on, catalog, loc
 
 // A treatment not on the visit yet: one tap adds it. With no `onAdd` there is nothing to add, and the notes say why.
 function SpotLine({ name, productId, label, seen, look = {}, notes = [], locked, onAdd = null, children = null }) {
-  const said = [...new Set(notes.filter(Boolean))];
+  const shown = useProductWarnings();
+  const told = [...new Set(notes.filter(Boolean))];
+  // Nothing to add, and product warnings off: the reason is not said.
+  const said = shown || onAdd || told.length ? told : ['Nothing to add today.'];
   return (
     <div role="group" aria-label={name} className={cn('tech-product-line', look.className?.includes('held') && 'tech-sod-held-line')}>
       {onAdd
@@ -2369,6 +2384,7 @@ function AddOnLine({ item, sod, seen, gov, locked, onAdd }) {
 // its own plan item, as a single add-on is) and they share one card, at the gallons the whole lawn takes. With nothing to add (the
 // yearly limit is reached) it is a line that says why; a mix the server swapped or trimmed says nothing (owner 2026-12-26).
 function WeedSpotsEntry({ newSod, weedMix, items, seen, on, locked, onAdd }) {
+  const noteOf = useQuiet(withoutLimit);
   const open = items.some((item) => !on.has(String(item.productId).toLowerCase()));
   // The entry's products are one weed killer class, so one hold line speaks for them.
   const sod = items.map((item) => sodLineOf(newSod, item.productId)).find(Boolean);
@@ -2379,7 +2395,7 @@ function WeedSpotsEntry({ newSod, weedMix, items, seen, on, locked, onAdd }) {
       label="Add weed spots"
       seen={seen}
       look={sodAddLook(sod)}
-      notes={[sodWords(sod), open ? '' : weedMix.note]}
+      notes={[sodWords(sod), !open && noteOf(weedMix.note)]}
       locked={locked}
       onAdd={open ? add : null}
     />
@@ -2437,7 +2453,7 @@ function TreatmentGuide({ newSod = null, guide, checks, onCheck, rows, catalog, 
             {card.check && <p className="tech-guide-check">{card.check}</p>}
             {card.detail && <p className="tech-visit-muted">{card.detail}</p>}
             {gateNotesOf(card.items).map((gateNote) => <p key={gateNote} className="tech-visit-muted">{gateNote}</p>)}
-            {card.note && <p className="tech-visit-muted" role="status">{card.note}</p>}
+            <CardNote note={card.note} />
             <ChinchNymphConfirmCheckbox kind={card.kind} locked={locked} />
             {/* What the new-sod holds say about a product this card names, before its action. */}
             {!onSheet && sodCardWords(card, newSod).map((words) => <p key={words} className="tech-visit-status--warn" role="status">{words}</p>)}
@@ -2483,7 +2499,8 @@ function ChinchNymphConfirmCheckbox({ kind = 'chinch', locked }) {
 // month without asking the office; the photo card is seasonal, this tap is not. The server picked the product (Arena, else the
 // bifenthrin product at the Arena yearly limit) and says why; with nothing to add it is a line only.
 function ChinchFoundEntry({ newSod, chinch, catalog, seen, on, locked, onAdd, markChinch }) {
-  const { item, note } = chinch;
+  const { item } = chinch;
+  const note = useQuiet(withoutLimit)(chinch.note);
   const itemId = String(item?.productId).toLowerCase();
   const onSheet = !!item && on.has(itemId);
   // While the report ties are live, a product already on the sheet (it came from another card) can still be tapped: the tap marks it

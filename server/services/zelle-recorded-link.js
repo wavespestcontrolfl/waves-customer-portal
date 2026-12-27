@@ -68,11 +68,18 @@ async function unpaidInvoiceFits(conn, notice) {
   return unpaid.some((row) => couldBeSamePerson(notice.payer_name, row));
 }
 
+// A credit that matched a paid invoice but stays parked says why, or nobody can tell a refusal from a pass that never ran.
+function leaveParked(notice, why) {
+  logger.info(`[zelle-notice] notice ${notice.id} not linked to a recorded payment: ${why}`);
+  return null;
+}
+
 async function recordedInvoiceFor(conn, notice) {
   const day = noticeDay(notice);
   const paid = (await paidInvoicesAround(day, day, conn)).filter((row) => paysInvoice(notice, row));
-  if (paid.length !== 1) return null;
-  if (await anotherTransferFits(conn, notice, paid[0]) || await unpaidInvoiceFits(conn, notice)) return null;
+  if (paid.length !== 1) return leaveParked(notice, `${paid.length} paid invoices fit`);
+  if (await anotherTransferFits(conn, notice, paid[0])) return leaveParked(notice, 'another transfer could be that payment');
+  if (await unpaidInvoiceFits(conn, notice)) return leaveParked(notice, 'an unpaid invoice is due the same amount');
   return paid[0];
 }
 
@@ -86,7 +93,8 @@ async function linkNotice(noticeId) {
     await trx('customers').where({ id: found.customer_id }).forKeyShare().first('id');
     await trx('invoices').where({ id: found.id }).forUpdate().first('id');
     const held = await linkableNotices(trx).where({ id: noticeId }).forUpdate().first('id');
-    if (!held || !(await bankEvidenceHolds(trx, notice, { lock: true }))) return null;
+    if (!held) return leaveParked(notice, 'it was decided meanwhile');
+    if (!(await bankEvidenceHolds(trx, notice, { lock: true }))) return leaveParked(notice, 'its bank row is no longer open or no longer reads the same');
     const still = await recordedInvoiceFor(trx, notice);
     if (still?.id !== found.id) return null;
     await trx(NOTICES).where({ id: noticeId }).update({

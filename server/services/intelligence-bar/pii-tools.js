@@ -22,6 +22,7 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'switch_appointment_property',
   'update_property_access',
   'add_house_note',
+  'remember_customer_decision',
   // cancel_plan previews/results echo the customer's name and free-text note.
   'cancel_plan',
   // repair_closeout previews name the customer and masked recipients.

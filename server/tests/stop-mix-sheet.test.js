@@ -31,6 +31,41 @@ test('a per-gallon rate stays per gallon, with its place, limit and warnings, an
   expect(JSON.stringify(sheet)).not.toContain('41');
 });
 
+test('without product warnings: when High may be used stays, and a yearly count on it goes', async () => {
+  const limitsWith = async (highNote, options) => {
+    jobCard.buildJobCard.mockResolvedValue(card({ protocol: { procedure: { mixRates: [row('p1', { perGallon: { amount: 0.4, unit: 'fl oz' }, highNote })] }, addons: [] }, products: [{ id: 'p1', name: 'Test Spray' }] }));
+    return (await stopMixSheet('visit-1', options)).products[0].limits;
+  };
+  const YEARLY = 'High: twice a year at most, or once with two Low.', OFF = { productWarnings: false };
+  expect(await limitsWith(YEARLY)).toContain(`High: ${YEARLY}`);
+  expect(await limitsWith(YEARLY, OFF)).not.toContain(`High: ${YEARLY}`);
+  expect(await limitsWith('Heavy spiders only.', OFF)).toContain('High: Heavy spiders only.');
+});
+
+test('without product warnings: a yearly limit that could not be read is still said', async () => {
+  jobCard.buildJobCard.mockResolvedValue(card({ products: [{ id: 'p1', name: 'Test Spray', yearUse: { text: '2 of 2 used', alert: 'Yearly limit reached. Yearly limit could not be checked.' } }] }));
+  expect((await stopMixSheet('visit-1', { productWarnings: false })).products[0].warnings).toEqual(['Yearly limit could not be checked.']);
+});
+
+test('without product warnings: no label, limit or grass line and no reason for a product left out; the weather and how to use it stay', async () => {
+  jobCard.buildJobCard.mockResolvedValue(card({
+    serviceLine: 'lawn', planBlocks: [{ code: 'nitrogen_blackout', message: 'Summer ban' }, { code: 'plan_unavailable', message: 'The plan could not be read' }],
+    protocol: { procedure: { mixRates: [row('p1', { perGallon: { amount: 0.625, unit: 'fl oz' }, labelWarning: 'Label rate changed', calibrationWarnings: ['Truck Rig is not allowed for Test Spray.'] })] }, addons: [] },
+    products: [
+      { id: 'p1', name: 'Test Spray', verdict: 'caution', verdictReason: 'Wind 14 mph at 2 PM', amountNote: 'Off the plan', yearUse: { text: '2 of 2 used', alert: 'Yearly limit reached' }, governed: { rateNote: 'Wrong grass' }, lawnDose: { required: ['Water in today'] } },
+      { id: 'p2', name: 'Test Bag', lawnDose: { skip: 'the yearly limit is reached' } },
+    ],
+  }));
+  const warned = JSON.stringify(await stopMixSheet('visit-1')), quiet = await stopMixSheet('visit-1', { productWarnings: false });
+  for (const text of ['Summer ban', 'Label rate changed', 'Off the plan', 'Yearly limit reached', 'Wrong grass', 'yearly limit is reached']) {
+    expect(warned).toContain(text);
+    expect(JSON.stringify(quiet)).not.toContain(text);
+  }
+  expect(quiet.products.map((product) => product.warnings)).toEqual([['Water in today', 'Wind 14 mph at 2 PM', 'Truck Rig is not allowed for Test Spray.'], []]);
+  expect(quiet.products[1].amounts).toEqual(["Not in today's mix"]);
+  expect(quiet.plan_warnings).toEqual(['The plan could not be read']);
+});
+
 test('a row with its own amounts for each tank says them tank by tank, never its gallon rate', async () => {
   const spiders = require('../config/protocols.json').pest.visits.find((visit) => visit.visit === 7).mixRates[0];
   const sheet = await sheetOf(card({ protocol: { procedure: { mixRates: [{ ...spiders, productId: 'p1', where: 'Webs' }] }, addons: [] }, products: [{ id: 'p1', name: 'Test Spray' }] }));

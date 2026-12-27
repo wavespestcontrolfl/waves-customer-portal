@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { isOnVisit, openLine } from './productLinesTestKit';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
+import { ProductWarningsProvider } from '../ProductWarnings';
 import { prepareCompletionPhoto } from '../../lib/completion-photo';
 import { clearGuidedPhotoQueue, saveGuidedPhoto } from '../../lib/photo-local-queue';
 import { DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
@@ -306,6 +307,14 @@ describe('products', () => {
     await addBothPhotos();
     expect(completeButton().disabled).toBe(false);
   });
+});
+
+test('with product warnings off a blackout, a rotation and a held product say nothing, and each can still go on', async () => {
+  render(<ProductWarningsProvider value={false}><FastCompleteTreeShrubSheet service={SERVICE} request={makeRequest()} onClose={() => {}} /></ProductWarningsProvider>);
+  await screen.findByRole('button', { name: /^Merit 2F/ });
+  expect(within(tile('Palm Special 8-2-12')).getByText('Tap if applied')).toBeTruthy();
+  for (const name of ['Merit 2F', 'Palm Special 8-2-12']) { fireEvent.click(tile(name)); expect(editorFor(name)).toBeTruthy(); }
+  expect(document.body.textContent).not.toMatch(/blackout|went down 20 days ago|Rotate to another group/);
 });
 
 describe('recoverable states', () => {
@@ -859,6 +868,15 @@ describe('13-0-13 treated square feet (the county cap needs an area)', () => {
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
     expect(body.products.find((p) => p.productId === 'orn')).toMatchObject({ areaValue: 1000, areaUnit: 'sqft' });
+  });
+
+  test('with product warnings off an amount over the county limit says nothing', async () => {
+    const orn = 'LESCO 13-0-13 60% PolyPlus Landscape';
+    render(<ProductWarningsProvider value={false}><FastCompleteTreeShrubSheet service={SERVICE} request={makeRequest({ context: withOrn(1200) })} onClose={() => {}} /></ProductWarningsProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: /^LESCO 13-0-13/ }));
+    enterAmount(orn, 12);
+    expect(within(editorFor(orn)).getByText(/^County limit: 0.75 lb/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/over the county limit/);
   });
 
   test('an amount over the county limit shows a quiet line near the row and never blocks Complete', async () => {

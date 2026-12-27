@@ -9,6 +9,8 @@ import useVisitRate, { VisitRatesContext } from "./useVisitRate";
 import useYearUse from "./useYearUse";
 import ProductName from "./ProductName";
 import YearUse from "./YearUse";
+import { mixingOrUnread } from "../../lib/quiet-notes";
+import { ProductWarning, useQuiet, useStepNote } from "../ProductWarnings";
 import { IfSeenRow } from "./SeenProducts";
 
 // A lawn stop as orders, like the tree & shrub and pest ones: what goes on this lawn, then the rates for spots. A
@@ -24,11 +26,17 @@ function Used({ product, dose = product }) {
   return <YearUse yearUse={yearUse} red="var(--mix-red)" muted="var(--mix-muted)" />;
 }
 
+// `required`: how the label says to use it, always shown. `stepNotes`: the picked rate's own.
+function Alerts({ warnings, required = [], stepNotes = [] }) {
+  const lines = [...new Set([...warnings.map(useQuiet(mixingOrUnread)), ...stepNotes.map(useStepNote()), ...required].filter(Boolean))];
+  return lines.map((text) => <div key={text} role="alert" style={RED}>{text}</div>);
+}
+
 function Notes({ products }) {
   const shown = (pick) => [...new Set(products.flatMap(pick).filter(Boolean))];
   return (
     <>
-      {shown((product) => [product.grassNote, product.amountNote, ...product.lawnDose.required]).map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
+      <Alerts warnings={shown((product) => [product.grassNote, product.amountNote])} required={shown(({ lawnDose }) => lawnDose.required)} />
       {shown(({ lawnDose }) => [...(lawnDose.conditions || []), ...lawnDose.notes]).filter((text) => products.length < 2 || !text.startsWith("Tank mix with")).map((text) => <div key={text} style={MUTED}>{text}</div>)}
     </>
   );
@@ -39,7 +47,7 @@ function SpreadRow({ product }) {
     <Row>
       <ProductName product={product} amount={product.planned && `Spread ${amountText(product.planned)}`} />
       {product.spreader && <div style={MUTED}>{dialText(product.spreader)}</div>}
-      {!product.planned && <div role="alert" style={RED}>No amount planned. Check the warnings above.</div>}
+      {!product.planned && <div role="alert" style={RED}>No amount planned.<ProductWarning> Check the warnings above.</ProductWarning></div>}
       <Notes products={[product]} />
     </Row>
   );
@@ -141,7 +149,7 @@ function SpreadMix({ product, lawnSqft, when }) {
       <ProductName product={product} amount={`Spread ${Math.floor((rate.ratePer1000 * area) / 10 + 1e-6) / 100} lb`} />
       {product.spreader && <div style={MUTED}>{dialText(product.spreader)}</div>}
       <Used product={product} dose={dose} />
-      {[product.grassNote, rateSteps?.[step]?.note, product.amountNote, ...required].filter(Boolean).map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
+      <Alerts warnings={[product.grassNote, product.amountNote]} stepNotes={[rateSteps?.[step]?.note]} required={required} />
       <Instructions {...instructionsOf([product])} />
     </div>
   );
@@ -167,7 +175,7 @@ function AddOn({ product, dose, amount, full, note }) {
       <ProductName product={product} amount={amount} />
       {full && <div style={MUTED}>In a full {RIG_GAL} gal tank: {full}</div>}
       <Used product={product} dose={dose} />
-      {[product.grassNote, note, product.amountNote].filter(Boolean).map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
+      <Alerts warnings={[product.grassNote, product.amountNote]} stepNotes={[note]} />
     </details>
   );
 }
@@ -180,7 +188,6 @@ function TankMix({ mix, addOns = [], gallons: tank, when, lawnSqft }) {
   const backpackOnly = tank === RIG_GAL && mix.some(({ lawnDose }) => (lawnDose.conditions || []).some((text) => BACKPACK_ONLY.test(text)));
   const rig = tank === RIG_GAL && !backpackOnly ? rigFill(dosed, lawnSqft) : null;
   const gallons = rig ? rig.gallons : Math.min(tank, SPOT_TANKS[1]);
-  const alerts = [...new Set(mix.flatMap((product) => [product.lawnDose.rateSteps?.[step]?.note, product.amountNote, ...product.lawnDose.required]).filter(Boolean))];
   return (
     <div>
       {when && <div style={MUTED}>{when}</div>}
@@ -191,12 +198,12 @@ function TankMix({ mix, addOns = [], gallons: tank, when, lawnSqft }) {
         <div key={product.id} style={{ marginTop: 6 }}>
           <ProductName product={product} amount={spotAmount(product.lawnDose, gallons)} />
           {rig?.once && <div style={MUTED}>In a full {RIG_GAL} gal tank: {fullTank(product.lawnDose, gallons)}</div>}
-          {product.grassNote && <div role="alert" style={RED}>{product.grassNote}</div>}
+          <Alerts warnings={[product.grassNote]} />
           <Used product={mix[i]} dose={product} />
         </div>
       ))}
       {needsWettingAgent(mix) && <div style={MUTED}>Add Dispatch too, the wetting agent.</div>}
-      {alerts.map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
+      <Alerts warnings={mix.map((product) => product.amountNote)} stepNotes={mix.map(({ lawnDose }) => lawnDose.rateSteps?.[step]?.note)} required={mix.flatMap(({ lawnDose }) => lawnDose.required)} />
       <Instructions {...instructionsOf(mix)} />
       {addOns.map((product) => {
         const dose = atStep(product, step);
@@ -262,7 +269,7 @@ const GrassGuide = ({ guide, grass, colors }) => (
   <UiSurface density="touch" style={{ ...colorsFrom(colors), fontSize: 16, color: "var(--mix-text)", marginTop: 14 }}>
     <Section title={`Weeds on ${grass}`}>
       {guide.use.map(({ problem, name }) => <Row key={problem}><div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}><span>{problem}</span><strong style={{ fontWeight: 500 }}>{name}</strong></div></Row>)}
-      <Row><div role="alert" style={RED}>Not on {grass}: {guide.avoid.join(", ")}.</div></Row>
+      <ProductWarning><Row><div role="alert" style={RED}>Not on {grass}: {guide.avoid.join(", ")}.</div></Row></ProductWarning>
     </Section>
   </UiSurface>
 );
@@ -274,7 +281,7 @@ const SpreadList = ({ spread }) => (
 );
 const SkipToday = ({ skip }) => (
   <Section title="Skip today">
-    {skip.map((product) => <Row key={product.id}><ProductName product={product} /><Used product={product} /><div style={MUTED}>{product.lawnDose.skip}</div></Row>)}
+    {skip.map((product) => <Row key={product.id}><ProductName product={product} /><Used product={product} /><ProductWarning of={product.lawnDose.skip}><div style={MUTED}>{product.lawnDose.skip}</div></ProductWarning></Row>)}
   </Section>
 );
 const AddedServices = ({ added, sold, protocol }) => (

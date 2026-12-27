@@ -183,6 +183,7 @@ postgres('linking a Zelle credit to the invoice staff already marked paid', () =
       await trx('bank_transactions').where({ plaid_transaction_id: notice.plaid_transaction_id }).update({ suggestion: JSON.stringify({ plaidRemoved: true }) });
       await runPass();
       expect(await noticeById(notice.id)).toMatchObject({ status: 'parked' });
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining(`notice ${notice.id} not linked to a recorded payment: its bank row`));
     });
 
     test('when another transfer already took the invoice', async () => {

@@ -277,10 +277,10 @@ describe("Invoice foundation workflow preservation", () => {
     overrides.set(read, () => response({ error: "Coverage unavailable" }, 503));
     const dialog = await dialogFrom("Annual prepay", "Mark as annual prepay");
     await dialog.findByText("Could not load annual prepay: Coverage unavailable");
-    expect(dialog.getByLabelText("Coverage start")).toBeDisabled();
+    expect(dialog.getByLabelText("Coverage start, shown on the invoice")).toBeDisabled();
     expect(dialog.getByRole("button", { name: /Save|Mark/ })).toBeDisabled();
     overrides.delete(read); fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
-    await waitFor(() => expect(dialog.getByLabelText("Coverage start")).toBeEnabled());
+    await waitFor(() => expect(dialog.getByLabelText("Coverage start, shown on the invoice")).toBeEnabled());
     expect(requests.every(request => request.key.startsWith("GET "))).toBe(true);
   });
 
@@ -292,7 +292,7 @@ describe("Invoice foundation workflow preservation", () => {
     fireEvent.change(dialog.getByLabelText("Next payment"), { target: { value: "2099-02-01" } });
     fireEvent.change(dialog.getByLabelText("Note (optional)"), { target: { value: "Three payments" } });
     const key = `POST /api/admin/invoices/${invoice.id}/payment-plan`, release = pending(key);
-    const submit = dialog.getByRole("button", { name: "Create plan" });
+    const submit = dialog.getByRole("button", { name: "Create & email plan" });
     act(() => { fireEvent.click(submit); fireEvent.click(submit); });
     await act(async () => release(response({ error: "Plan unavailable" }, 503)));
     await dialog.findByText("Payment plan failed: Plan unavailable");
@@ -325,7 +325,7 @@ describe("Invoice foundation workflow preservation", () => {
     try {
       await openPage(); await expand();
       press("Edit");
-      const message = await screen.findByLabelText("Email message (optional)");
+      const message = await screen.findByLabelText("Message in the email only (optional)");
       fireEvent.click(screen.getAllByRole("button", { name: "Write with AI" }).at(-1));
       await waitFor(() => expect(message).toHaveValue("Thank you, Avery."));
       expect(requests.find(({ key }) => key === WRITE).body.serviceType).toBe("Quarterly pest control");
@@ -336,7 +336,7 @@ describe("Invoice foundation workflow preservation", () => {
   });
 
   it("keeps creation inputs after failure and never calls send when saving a draft", async () => {
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
@@ -362,7 +362,7 @@ describe("Invoice foundation workflow preservation", () => {
   // invoice create that carries no discount line items at all.
   it("a failed stacking probe never blocks a discount-free create", async () => {
     overrides.set("GET /api/admin/discounts/stacking", () => response({ error: "stacking probe down" }, 503));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
@@ -381,7 +381,7 @@ describe("Invoice foundation workflow preservation", () => {
   it("a failed stacking probe refuses a create that carries a discount line item", async () => {
     overrides.set("GET /api/admin/discounts", () => response({ discounts: [{ id: "ten-pct", name: "Ten Percent", discount_type: "percentage", amount: 10, is_active: true, show_in_invoices: true }] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ error: "stacking probe down" }, 503));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
@@ -406,7 +406,7 @@ describe("Invoice foundation workflow preservation", () => {
       { id: "custom-pct", name: "Custom Percent", discount_type: "variable_percentage", amount: 0, is_active: true, show_in_invoices: true },
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
@@ -435,7 +435,7 @@ describe("Invoice foundation workflow preservation", () => {
       { id: "gold-id", name: "WaveGuard Gold", discount_type: "percentage", amount: 15, is_active: true, show_in_invoices: true, stack_group: "tier", is_stackable: false },
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
@@ -457,7 +457,7 @@ describe("Invoice foundation workflow preservation", () => {
     overrides.set("GET /api/admin/discounts", () => response({ discounts: [
       { id: "ten-pct", name: "Ten Percent", discount_type: "percentage", amount: 10, is_active: true, show_in_invoices: true },
     ] }));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
@@ -470,7 +470,7 @@ describe("Invoice foundation workflow preservation", () => {
       { id: "twenty-five-fixed", name: "Twenty Five Dollars", discount_type: "fixed_amount", amount: 25, is_active: true, show_in_invoices: true },
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
@@ -502,7 +502,7 @@ describe("Invoice foundation workflow preservation", () => {
       { id: "twenty-five-fixed", name: "Twenty Five Dollars", discount_type: "fixed_amount", amount: 25, is_active: true, show_in_invoices: true },
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
@@ -522,7 +522,7 @@ describe("Invoice foundation workflow preservation", () => {
       { id: "ten-pct-doc", name: "Ten Percent Invoice-Wide", discount_type: "percentage", amount: 10, is_active: true, show_in_invoices: true },
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
@@ -546,7 +546,7 @@ describe("Invoice foundation workflow preservation", () => {
       { id: "gold-id", name: "WaveGuard Gold", discount_type: "percentage", amount: 15, is_active: true, show_in_invoices: true, stack_group: "tier", is_stackable: false },
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
@@ -572,7 +572,7 @@ describe("Invoice foundation workflow preservation", () => {
       { id: "twenty-five-fixed", name: "Twenty Five Dollars", discount_type: "fixed_amount", amount: 25, is_active: true, show_in_invoices: true },
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
@@ -606,7 +606,7 @@ describe("Invoice foundation workflow preservation", () => {
       { id: "wdo-discount", name: "WaveGuard Member WDO", discount_type: "percentage", amount: 100, is_active: true, show_in_invoices: true, service_key_filter: "wdo_inspection" },
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
 
@@ -671,7 +671,7 @@ describe("Invoice foundation workflow preservation", () => {
       { id: "wdo-discount", name: "WaveGuard Member WDO", discount_type: "percentage", amount: 100, is_active: true, show_in_invoices: true, service_key_filter: "wdo_inspection" },
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
 
@@ -753,7 +753,7 @@ describe("Invoice foundation workflow preservation", () => {
       { id: "wdo-discount", name: "WaveGuard Member WDO", discount_type: "percentage", amount: 100, is_active: true, show_in_invoices: true, service_key_filter: "wdo_inspection" },
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
 
@@ -809,7 +809,7 @@ describe("Invoice foundation workflow preservation", () => {
       { id: "ninety-line", name: "Ninety Dollars", discount_type: "fixed_amount", amount: 90, is_active: true, show_in_invoices: true },
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
@@ -835,7 +835,7 @@ describe("Invoice foundation workflow preservation", () => {
       { id: "ten-pct", name: "Ten Percent", discount_type: "percentage", amount: 10, is_active: true, show_in_invoices: true },
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
@@ -855,7 +855,7 @@ describe("Invoice foundation workflow preservation", () => {
   // from the body, not sent as a stale/undefined value the server would
   // still have to special-case.
   it("a discount-free create omits expected_discount_stacking entirely", async () => {
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
@@ -1027,7 +1027,7 @@ describe("Invoice foundation workflow preservation", () => {
       { id: "hundred-fixed", name: "Hundred Dollars", discount_type: "fixed_amount", amount: 100, is_active: true, show_in_invoices: true },
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
-    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    await openPage(); fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
@@ -1130,7 +1130,7 @@ describe("Invoice form keeps one customer's work together and tells the truth", 
   const CREATE = "POST /api/admin/invoices";
   async function startInvoice(sendTiming = "draft") {
     await openPage();
-    fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     await pickCustomer("Avery");
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
     fireEvent.change(screen.getByLabelText("Price ($)"), { target: { value: "120" } });
@@ -1162,7 +1162,7 @@ describe("Invoice form keeps one customer's work together and tells the truth", 
 
   it("changes a customer picked by mistake without asking while the form is still empty", async () => {
     await openPage();
-    fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Invoice", exact: true }));
     await pickCustomer("Avery");
     changeCustomer();
     expect(await screen.findByLabelText("Find customer")).toHaveValue("");

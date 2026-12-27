@@ -37,6 +37,8 @@
 import { atVisitRate, visitRateIn } from '../../lib/visit-rates';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
+import { ProductWarning, useQuiet } from '../ProductWarnings';
+import { mixingOnly, withoutLimit } from '../../lib/quiet-notes';
 import { customerMessagesFromContext } from './CustomerMessages';
 import VisitPhotoReview from './VisitPhotoReview';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -666,7 +668,8 @@ const activeText = (row) => {
 // The last lawn visit's products as suggestions, then anything the tech adds.
 function ProductsSection({ ctx, products, locked, fullForm, other, popover, search, heardLines = null }) {
   const { rows, updateRow, activate } = products;
-  const warningsOf = (row) => grassWarningsForProduct(ctx.grassProductWarnings, row.name);
+  const grassOf = useQuiet(mixingOnly);
+  const warningsOf = (row) => grassWarningsForProduct(ctx.grassProductWarnings, row.name).map(grassOf).filter(Boolean);
   const plainLine = (row) => (
     <LawnProductLine
       key={row.productId} row={row} state={row.active ? 'on' : 'waiting'} detail={activeText(row)} locked={locked}
@@ -693,13 +696,14 @@ function ProductsSection({ ctx, products, locked, fullForm, other, popover, sear
 // The month's weed mix: the gallons put it on the visit, a tap on its line takes it off.
 function WeedMixLine({ mix, ctx, products, locked, warningsOf }) {
   const { rows, updateRow, addMix, removeRow } = products;
+  const noteOf = useQuiet(withoutLimit);
   const key = mixKeyOf(mix.items);
   const mine = rows.filter((row) => row.weedGroup === key && isMixRow(row));
   // One of its products was added on its own: one product, one row.
   if (!mine.length && rows.some((row) => mix.items.some((item) => String(item.productId) === String(row.productId)))) return null;
   const on = mine.length > 0;
   const shown = on ? mine : mix.items.map((item) => mixRow(item, mix, ctx));
-  const notes = [mix.note, ...mine.flatMap(warningsOf)].filter(Boolean);
+  const notes = [noteOf(mix.note), ...mine.flatMap(warningsOf)].filter(Boolean);
   return (
     <WeedMixCard
       rows={shown} on={on} notes={[...new Set(notes)]} locked={locked}
@@ -735,7 +739,7 @@ function RateLine({ rate }) {
   return (
     <>
       <p className="tech-visit-muted">{`${rate.rate} ${String(rate.rateUnit).replace(/_/g, ' ')}${rate.from ? `, ${rate.from}` : ''}`}</p>
-      {overLabel && <p className="tech-visit-warning" role="status">&gt; label max {rate.max}</p>}
+      {overLabel && <ProductWarning><p className="tech-visit-warning" role="status">&gt; label max {rate.max}</p></ProductWarning>}
     </>
   );
 }

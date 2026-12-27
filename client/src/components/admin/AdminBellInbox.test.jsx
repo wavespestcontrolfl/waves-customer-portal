@@ -148,3 +148,9 @@ it('a technician\'s bell has no filters, no Later and reads no inbox', async () 
   expect(screen.queryByRole('button', { name: 'Later' })).toBeNull();
   expect(did('GET', '/inbox')).toEqual([]);
 });
+
+it('an alert shows what the owner already decided about that customer', async () => {
+  feed.all[0].ownerSaid = ['Dec 24, owner said about invoice A-1: "hold these for now" (do not charge)'];
+  await show();
+  expect(screen.getAllByText(/hold these for now/)).toHaveLength(1);
+});

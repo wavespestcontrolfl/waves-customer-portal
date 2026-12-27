@@ -24,6 +24,11 @@ describe("Agents charts with little or nothing recorded", () => {
     expect(screen.getAllByRole("heading", { name: "$0.00 spent" })).toHaveLength(2);
   });
 
+  it("dashes the way to today, which is still running", () => {
+    const { container } = render(<MeasureFigures usage={usage} pick={() => true} costed />);
+    expect(container.querySelector(".waves-line-open")).not.toBeNull();
+  });
+
   it("still lists the models lanes are set to use, so each can be opened and moved", () => {
     const opened = [];
     render(<ModelFigures usage={usage} pick={() => true} costed={false} start="tokens" catalog={{ m1: { label: "Claude Opus 5" } }} models={[{ id: "m1", backupOnly: false }]} laneName={String} onModel={(id) => opened.push(id)} onLane={none} />);

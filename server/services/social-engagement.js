@@ -43,9 +43,7 @@ function toCount(value) {
   return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
 }
 
-// Same weights the competitor swipe file uses (social-content-studio
-// engagementScore, minus its views term) — kept inline to avoid pulling the
-// studio module into the cron path; the test pins both to the same numbers.
+// A comment is worth 3 likes and a share is worth 5.
 function scoreCounts({ likes = 0, comments = 0, shares = 0 } = {}) {
   return toCount(likes) + toCount(comments) * 3 + toCount(shares) * 5;
 }

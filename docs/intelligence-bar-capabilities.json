@@ -18387,7 +18387,7 @@
       "module": "SocialMediaPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/SocialMediaPage.jsx",
-        "line": 417,
+        "line": 67,
         "handler": "SocialMediaPage"
       },
       "operation": {
@@ -18396,7 +18396,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "TeP90aMgWL5tWP9oZpHyJbu_iFOOD03Lfsx6KlQzubk",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "nau9TKGyP0DuGprjKXZDFJi4Kr5t5E6dF773e5OJ6ZA",
+      "exception": {
+        "review": "client/src/pages/admin/SocialMediaPage.test.jsx; docs/design/decisions/2026-12-27-social-two-tabs.md",
+        "reason": "Pauses or resumes public posting. The office does it on the page, next to the state it changes. No Intelligence Bar capability is claimed."
+      }
     },
     {
       "id": "6daf5c1ecfe5f2eb7e1d513f",
@@ -31582,7 +31587,7 @@
       "module": "SocialMediaPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/SocialMediaPage.jsx",
-        "line": 348,
+        "line": 76,
         "handler": "SocialMediaPage"
       },
       "operation": {
@@ -31591,7 +31596,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "LDS1GnECxQygKY3P4_XVhV6Au0xzkIymXXgA27cEPTQ",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "ZU_JI0AdyjXu8O9B4qYk3PbraKOTtL3tSK79jVCL1VA",
+      "exception": {
+        "review": "client/src/pages/admin/SocialMediaPage.test.jsx; docs/design/decisions/2026-12-27-social-two-tabs.md",
+        "reason": "Dismisses the posting failure alert on the page. Changes no post. No Intelligence Bar capability is claimed."
+      }
     },
     {
       "id": "bcb70f3e57bdb41a3919ee5a",

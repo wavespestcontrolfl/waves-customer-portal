@@ -103,6 +103,8 @@ shape check: `ops/agents/ib-tool-additions-smoke.js` (token counting, no model c
   rate added there reaches the bar. The open card (`visit_protocol`) is one visit's list, never the whole catalog.
 - *One lookup for the past.* `get_customer_history` returns one customer's calls, texts, emails, visits and bills
   together. A new kind of customer record goes in as a source in `customer-history.js`, not as another tool.
+  Its `standing` (`customer-story.js`) is where the customer is now, home by home, with the owner's decisions. Internal agents
+  read the same function; an automatic writer (a draft, a reply, the phone agent) never does.
 - *Current stop.* `current-stop-hint.js` adds the one customer whose visit is on site now to the page text, only
   when nobody is named and no record is open. It is a hint: never put it in the task context or `page_context`, or it
   would count as the owner naming that customer (`owner-direct.js`).

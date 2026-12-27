@@ -421,7 +421,7 @@ async function publishReviewReply({ reviewId, text, actor, allowOverwrite = fals
     throw new ReviewReplyError(CODES.NO_RESOURCE, 'Could not match this review on Google — reply not posted.', { status: 502 });
   }
 
-  const { publishWithReviewLivenessLock } = require('../social-content-studio');
+  const { publishWithReviewLivenessLock } = require('../review-publish-lock');
   let outcome;
   let googleError = null;
   try {
@@ -814,7 +814,7 @@ async function retractReviewReply({ reviewId, actor, autoFields = null, auditMet
   const resourceName = await resolveGbpReviewName(review);
   if (!resourceName) throw new ReviewReplyError(CODES.NO_RESOURCE, 'Could not match this review on Google — reply not retracted.', { status: 502 });
 
-  const { publishWithReviewLivenessLock } = require('../social-content-studio');
+  const { publishWithReviewLivenessLock } = require('../review-publish-lock');
   let outcome;
   try {
     outcome = await publishWithReviewLivenessLock(reviewId, async () => {

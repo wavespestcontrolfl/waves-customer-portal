@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Button, Input, UiSurface } from "../ui";
 import { Line, MUTED, RED, Row, Section, SoldRow, TankPicker, amountText, colorsFrom, poundsBeside, scoopText } from "./MixParts";
 import { IfSeenRow, SeenList } from "./SeenProducts";
+import { ProductWarning } from "../ProductWarnings";
 import ProductName from "./ProductName";
 import { visitProductRates } from "../../lib/visit-product-rates";
 
@@ -126,7 +127,7 @@ export default function TreeShrubMixSheet({ card, colors, request, onSaved, chil
       )}
       {skip.length > 0 && (
         <Section title="Skip today">
-          {skip.map(({ product, dose }) => <Row key={product.id}><ProductName product={product} /><div style={MUTED}>{dose.skip}</div></Row>)}
+          {skip.map(({ product, dose }) => <Row key={product.id}><ProductName product={product} /><ProductWarning of={dose.skip}><div style={MUTED}>{dose.skip}</div></ProductWarning></Row>)}
         </Section>
       )}
       {added.length > 0 && (

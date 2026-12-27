@@ -367,7 +367,7 @@ button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-
 }
 .ask-bar__search input::-webkit-search-cancel-button { display: none; }
 .ask-bar__clear { align-self: center; color: var(--text-secondary, #52637a); }
-.ask-bar .ask-bar__input::placeholder, .ask-bar .ask-bar__search input::placeholder { color: var(--text-secondary, #52637a); opacity: 1; }
+.ui-search input::placeholder, .ask-bar .ask-bar__input::placeholder, .ask-bar .ask-bar__search input::placeholder { color: var(--text-secondary, #52637a); opacity: 1; }
 .ask-bar__tools { display: flex; align-self: flex-end; align-items: center; gap: 6px; padding: 9px 9px 9px 0; }
 .ask-bar__mic { display: flex; }
 .ask-bar [hidden], .ask-bar__tools [hidden] { display: none; }

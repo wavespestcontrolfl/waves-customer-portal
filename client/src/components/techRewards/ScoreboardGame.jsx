@@ -24,7 +24,7 @@ const target = (challenge, value) => (challenge.unit === 'percent' ? `${value}%`
 // For the technician's own board, pages/admin/scoreboard. `postScoreboard` throws in words that can be shown.
 export { post as postScoreboard, target as challengeTarget };
 
-const plural = (n, word) => `${n} ${n === 1 ? word : `${word}s`}`;
+const plural = (n, word) => `${n.toLocaleString()} ${n === 1 ? word : `${word}s`}`;
 
 // The closest prize, by how much of the way there is done. Percent challenges are held, not reached, so they never lead.
 export function nextWin(game, ladder) {

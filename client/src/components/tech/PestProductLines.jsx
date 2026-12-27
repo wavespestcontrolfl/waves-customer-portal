@@ -13,6 +13,7 @@ import { pestHomeSize, pickedFeetByStop, shownFeetByStop } from '../../lib/pest-
 import { LEVEL_NAMES, crosscheckWarning, eachGallon, gallonsPatches, levelPatches, pestAmountText, pestTankOf, rateText, sharesGallons, tapPatches, visitFeet } from '../../lib/pest-sheet-rows';
 import { needsLabel } from '../../lib/spray-gallons';
 import AmountTile, { useAmountTap } from './AmountTile';
+import { ProductWarning } from '../ProductWarnings';
 import { AmountEntry, Chip } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
 import SlideRow from './SlideRow';
@@ -116,7 +117,7 @@ function PestProductLine({ row, rows, method, waits, locked, warning, how, onRow
           {!each && row.rateNote && <p className="tech-visit-muted">{row.rateNote}</p>}
           {each ? <SprayLine row={row} rows={rows} each={each} editing={editing} locked={locked} onChange={change} onScale={onScale} /> : <OneAmount row={row} locked={locked} onChange={change} {...amount} />}
           {!each && needsLabel(row, method) && <p className="tech-visit-warning">Check the label for the amount.</p>}
-          {warning && <p className="tech-visit-warning" role="status">{warning}</p>}
+          {warning && <ProductWarning><p className="tech-visit-warning" role="status">{warning}</p></ProductWarning>}
           {how}
         </div>
       )}

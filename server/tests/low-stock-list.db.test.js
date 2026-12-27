@@ -5,6 +5,7 @@ const knex = require('knex');
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 const { buildLowStock } = require('../services/procurement/low-stock-list');
+const { addSaleWaits } = require('../services/procurement/sale-days');
 
 jest.setTimeout(60000);
 const SKIP = !process.env.DATABASE_URL;
@@ -21,7 +22,8 @@ const NOTHING = { technicians: [], unassigned: { items: [] } };
   };
   const ask = (key, fields) => trx('product_restock_requests').insert({ id: randomUUID(), product_id: ids[key], status: 'open', requested_quantity: 10, unit: 'oz', ...fields });
   const read = async (list = NOTHING, now = new Date()) => {
-    const { lowStock, missing } = await buildLowStock({ knex: trx, list, now });
+    const { lowStock, missing, candidates } = await buildLowStock({ knex: trx, list, now });
+    await addSaleWaits(candidates, { knex: trx, now });
     return {
       items: Object.fromEntries(lowStock.items.filter((i) => i.name.startsWith('Synthetic')).map((i) => [i.name.slice(10), i])),
       missing: Object.fromEntries(missing.filter((m) => m.name.startsWith('Synthetic')).map((m) => [m.name.slice(10), m.lacks])),

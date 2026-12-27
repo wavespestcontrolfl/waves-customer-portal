@@ -32,7 +32,11 @@ function PrivateSheet({ title, onClose, children }) {
   );
 }
 
+// Gross also holds paid time off, holidays, the health allowance and more, so what the other rows do not name has its own row.
+const NAMED_PAY = ['regularPayCents', 'overtimePayCents', 'commissionCents', 'reviewBonusCents', 'productionShareCents', 'techRewardsCents'];
+
 function Paycheck({ check }) {
+  const other = NAMED_PAY.reduce((left, key) => left - check[key], check.grossCents);
   return (
     <>
       <RowCard>
@@ -43,6 +47,7 @@ function Paycheck({ check }) {
           ['Commission', check.commissionCents],
           ['Reviews', check.reviewBonusCents],
           ['Route share and rewards', check.productionShareCents + check.techRewardsCents],
+          ...(other > 0 ? [['Time off, holidays and other pay', other]] : []),
         ])}
       </RowCard>
       <div>A finalized check does not confirm a bank deposit.</div>

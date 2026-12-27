@@ -102,7 +102,8 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
   // Walk-up Quote QR scoped full estimator (GATE_WALKUP_TECH_ESTIMATE + technicians.can_create_estimates;
   // every intake route pins customer/estimate/recipient strictly to the caller's own unexpired intake row).
-  { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/(setup|mine)$/ },
+  // discounts: the set discounts a technician may give, by name and amount; empty while GATE_TECH_ESTIMATE_DISCOUNTS is off.
+  { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/(setup|mine|discounts)$/ },
   { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/pricing-config\/[a-z0-9_]+$/ },
   { bucket: 'estimates', methods: ['POST'], pattern: /^\/api\/tech\/walkup-estimates\/intakes$/ },
   { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
@@ -162,6 +163,10 @@ const TECHNICIAN_ALLOW_LIST = [
   // worked, or say one on file worked or is wrong. The router pins both to a visit on the
   // technician's own route; the directory itself stays admin-only.
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/neighborhood-access\/visits\/[^/]+\/entries(\/[^/]+\/(worked|wrong))?$/ },
+  // Their Gates tab (owner 2026-12-27): the neighborhoods of their own stops from yesterday to tomorrow, and a code added or corrected there.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/neighborhood-access\/mine$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/neighborhood-access\/mine\/[^/]+\/entries$/ },
+  { bucket: 'own-visits', methods: ['PATCH'], pattern: /^\/api\/admin\/neighborhood-access\/mine\/entries\/[^/]+$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/community-gates\/visits\/[^/]+\/(report|track)$/ },
   // Pay at the visit (owner: card on file, pay after the first visit).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/invoices\/[^/]+$/ },
@@ -274,6 +279,10 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/restock-requests$/ },
   // Ask for something that is not listed (owner 2026-12-23). The router pins it to the signed-in technician; answering is the office's.
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/item-asks$/ },
+  // Their own cart on Schedule (owner 2026-12-23): every route acts on the signed-in technician's lines only and sends no price
+  // (services/procurement/tech-cart.js). Approve and Decline (/decide) are the office's.
+  { bucket: 'own-cart', methods: READ, pattern: /^\/api\/admin\/inventory\/tech-cart$/ },
+  { bucket: 'own-cart', methods: ['POST'], pattern: /^\/api\/admin\/inventory\/tech-cart\/(lines|order|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\/count)$/i },
   // Truck check (docs/tool-inventory-tracker-scope.md): a
   // technician reads their own truck's kit and records a check of it. The
   // route resolves the truck from the login (the equipment row with category
@@ -282,8 +291,8 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-truck', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/tech\/truck-check$/ },
   // The Truck page: the route gives a technician only their own truck and visits.
   { bucket: 'own-truck', methods: READ, pattern: /^\/api\/tech\/truck-day$/ },
-  // Its Find gas and Add stop: the route plans only the login's own day, whatever the request names (tech-truck-day.js).
-  { bucket: 'own-truck', methods: ['POST'], pattern: /^\/api\/tech\/truck-day\/(gas|stops)$/ },
+  // Its Count, Find gas and Add stop: the route acts on the login's own truck and day, whatever the request names (tech-truck-day.js).
+  { bucket: 'own-truck', methods: ['POST'], pattern: /^\/api\/tech\/truck-day\/(count|gas|stops)$/ },
   // Sprayer calibration stays admin-only for now (owner 2026-10-03: not set
   // up yet; revisit when it is).
 ];

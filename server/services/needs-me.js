@@ -9,6 +9,7 @@ const NotificationService = require('./notification-service');
 const { computeDashboardAlerts } = require('./dashboard-alerts');
 const { refsFromRow } = require('./admin-alert-relevance');
 const { customersForAlerts } = require('./admin-alert-customer');
+const { decisionLines } = require('./customer-decisions');
 const { AREAS, SEVERITIES, WHO, SUBJECT_TYPES, cutAtWord, firstSentence } = require('./admin-alert-compose');
 const { legacyKindFromTitle } = require('./agent-activity');
 const { TRIGGER_REGISTRY } = require('./notification-triggers');
@@ -338,6 +339,19 @@ async function withCustomers(page, rowsById) {
   });
 }
 
+// What the owner already decided about that customer (customer-decisions.js), so nobody is told to do the opposite. Admins only. A sent row
+// keeps to trusted facts (sentAlertView), and these lines hold typed words, so it goes without them.
+// The list still answers when they cannot be read, and says so.
+async function withOwnerDecisions(page, warnings, role = 'admin') {
+  if (role !== 'admin') return page;
+  const lines = await decisionLines(db, page.map((item) => item.customer?.id)).catch((err) => {
+    logger.error(`[needs-me] owner decisions for the page failed: ${err.message}`);
+    warnings.push({ source: 'customer_decisions', error: 'unavailable' });
+    return new Map();
+  });
+  return page.map((item) => (!item.sent && lines.has(String(item.customer?.id)) ? { ...item, ownerSaid: lines.get(String(item.customer.id)) } : item));
+}
+
 // Exact: `claude` is what Claude may fix alone. `either` (Claude drafts, a person approves)
 // is its own filter and never rides along with `claude`.
 const whoMatches = (filter, who) => !filter || filter === who;
@@ -419,6 +433,7 @@ async function listNeedsMe({ who, area, limit, role, technicianId = null, after 
     logger.error(`[needs-me] customer ids for the page failed: ${err.message}`);
     warnings.push({ source: 'notifications', error: 'customers_unavailable' });
   }
+  page = await withOwnerDecisions(page, warnings, role);
   return {
     generatedAt: generatedAt.toISOString(),
     // total and counts are the known work; unsorted rows are counted on their own.

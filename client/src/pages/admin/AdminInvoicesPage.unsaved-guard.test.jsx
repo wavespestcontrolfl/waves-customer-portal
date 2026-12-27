@@ -67,7 +67,7 @@ async function openCreateForm(extra = null) {
       <AdminInvoicesPage />
     </MemoryRouter>,
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Create invoice", exact: true }));
+  fireEvent.click(await screen.findByRole("button", { name: "Invoice", exact: true }));
   // The notes field exists once the form renders; the discount catalog load
   // settles right after, which is the moment the form's baseline is taken.
   const notes = await screen.findByLabelText("Notes (optional)");
@@ -121,7 +121,7 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
     fireEvent.click(button("Invoice list"));
     await answer("Cancel");
     expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Synthetic notes to keep");
-    expect(screen.queryByRole("button", { name: "Create invoice", exact: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Invoice", exact: true })).toBeNull();
   });
 
   it("asks before a link leaves the page, and keeps the notes when the operator stays", async () => {
@@ -167,7 +167,7 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
         </Routes>
       </BrowserRouter>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Create invoice", exact: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Invoice", exact: true }));
     const notes = await screen.findByLabelText("Notes (optional)");
     fireEvent.change(notes, { target: { value: "Synthetic notes to keep" } });
 
@@ -209,7 +209,7 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
         <AdminInvoicesPage />
       </MemoryRouter>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Create invoice", exact: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Invoice", exact: true }));
     const notes = await screen.findByLabelText("Notes (optional)");
     fireEvent.change(notes, { target: { value: "Synthetic notes typed early" } });
     fireEvent.click(button("Invoice list"));
@@ -226,7 +226,7 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
     fireEvent.change(notes, { target: { value: "Synthetic notes to drop" } });
     fireEvent.click(button("Invoice list"));
     await answer("Discard");
-    expect(await screen.findByRole("button", { name: "Create invoice", exact: true })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Invoice", exact: true })).toBeInTheDocument();
     expect(screen.queryByLabelText("Notes (optional)")).toBeNull();
   });
 
@@ -235,7 +235,7 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
     await openCreateForm();
     fireEvent.click(button("Invoice list"));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(await screen.findByRole("button", { name: "Create invoice", exact: true })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Invoice", exact: true })).toBeInTheDocument();
   });
 
   it("stops warning once the typed work is cleared again", async () => {
@@ -245,7 +245,7 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
     fireEvent.change(notes, { target: { value: "" } });
     fireEvent.click(button("Invoice list"));
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(await screen.findByRole("button", { name: "Create invoice", exact: true })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Invoice", exact: true })).toBeInTheDocument();
   });
 
   it("prevents a tab close or reload only while the form holds unsaved work", async () => {
@@ -265,7 +265,7 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
     expect(fireBeforeUnload().defaultPrevented).toBe(true);
     fireEvent.click(button("Invoice list"));
     await answer("Discard");
-    await screen.findByRole("button", { name: "Create invoice", exact: true });
+    await screen.findByRole("button", { name: "Invoice", exact: true });
     expect(fireBeforeUnload().defaultPrevented).toBe(false);
   });
 

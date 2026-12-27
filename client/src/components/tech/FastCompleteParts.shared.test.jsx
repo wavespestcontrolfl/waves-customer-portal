@@ -3,6 +3,7 @@
 // FastCompleteParts.jsx and hooks/useFastCompleteSubmit.js; the pest sheet
 // still re-exports what other files imported from it. A pure-move guard for
 // the lawn Fast Complete sheet to build on.
+import { ProductWarningsProvider } from '../ProductWarnings';
 import React from 'react';
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
@@ -68,6 +69,10 @@ describe('Fast Complete shared parts', () => {
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.9');
     expect(screen.getByText('> label max 0.5')).toBeTruthy();
     unmount();
+    const off = render(<ProductWarningsProvider value={false}><Parts.AmountRow row={row} rate={{ rate: '0.9', rateUnit: 'fl_oz', max: 0.5 }} onChange={() => {}} /></ProductWarningsProvider>);
+    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.9');
+    expect(screen.queryByText(/label max/)).toBeNull();
+    off.unmount();
     render(<Parts.AmountRow row={row} rate={{ rate: '', rateUnit: '', max: null }} onChange={() => {}} />);
     expect(screen.queryByLabelText('Taurus SC rate')).toBeNull();
     expect(screen.queryByText(/label max/)).toBeNull();
