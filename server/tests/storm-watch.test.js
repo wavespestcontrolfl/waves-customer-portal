@@ -130,6 +130,7 @@ describe('storm-watch sweep', () => {
     delete process.env.GATE_TECH_ALERTS;
     const tell = jest.spyOn(require('../services/tech-alerts'), 'tellOffice').mockResolvedValue(true);
     getHourlyRainOutlook.mockResolvedValue(hourlyAt(70));
+    db.transaction = (save) => save(db);
     const { notifInsert } = wireDb({ stops: [stop({ first_name: 'Dana', last_name: 'Placeholder' })] });
     await StormWatch.sweep(NOON_ET);
     const [[told]] = tell.mock.calls;
@@ -139,6 +140,18 @@ describe('storm-watch sweep', () => {
     expect(PushService.sendToAdminUser).not.toHaveBeenCalled();
     expect(told).toMatchObject({ technicianId: 'tech-1', customer: 'Dana Placeholder', banner: false });
     expect([told.say('Dana Placeholder', 'Terry'), told.why('Terry')]).toEqual(['storm near Dana Placeholder', "Terry's route, 70% chance of storms near the 1:30 PM Venice stop."]);
+  });
+
+  test('technician alerts off: an office notification that was not saved leaves no card, so the next sweep tells it', async () => {
+    delete process.env.GATE_TECH_ALERTS;
+    const tell = jest.spyOn(require('../services/tech-alerts'), 'tellOffice').mockResolvedValue(false);
+    getHourlyRainOutlook.mockResolvedValue(hourlyAt(70));
+    db.transaction = (save) => save(db);
+    const { notifInsert } = wireDb({ stops: [stop()] });
+    await StormWatch.sweep(NOON_ET);
+    tell.mockRestore();
+    process.env.GATE_TECH_ALERTS = 'true';
+    expect(notifInsert).not.toHaveBeenCalled();
   });
 
   test('outside ET service hours the sweep is a no-op', async () => {

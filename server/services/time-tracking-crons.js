@@ -63,7 +63,7 @@ async function sendStaffNotice(tech, { type, dedupeKey, headline, message, paylo
     .returning('id');
   if (!inserted.length) return false;
   if (toOffice) {
-    const told = await tellOffice({ technicianId: tech.id, key: dedupeKey, link: TIMESHEETS_URL, ...office });
+    const told = await tellOffice({ technicianId: tech.id, key: dedupeKey, link: TIMESHEETS_URL, expiresAt, ...office });
     // Not on record: the once-a-day row goes too, so the next run tries again.
     if (!told) await db('tech_notifications').where({ dedupe_key: dedupeKey }).del();
     return told;
@@ -164,10 +164,13 @@ function truckStartsToday(now) {
 
 // A clock card goes by itself when it stops being true: today's reminder once a shift starts, both once their day (the end
 // of the key) is over.
-function clearOldClockCards(now, day) {
-  return db('tech_notifications as n').where('n.type', CLOCK_CARD_TYPE).whereNull('n.dismissed_at')
+async function clearOldClockCards(now, day) {
+  const cleared = await db('tech_notifications as n').where('n.type', CLOCK_CARD_TYPE).whereNull('n.dismissed_at')
     .whereRaw(`(RIGHT(n.dedupe_key, 10) < ? OR (RIGHT(n.dedupe_key, 10) = ? AND n.dedupe_key LIKE 'tech_clock_in:%' AND ${hasShiftSql('n.technician_id')}))`, [day, day, day])
-    .update({ dismissed_at: now });
+    .update({ dismissed_at: now }, ['n.dedupe_key']);
+  // The office's "is not clocked in" goes the same way once the shift starts.
+  const started = cleared.map((card) => card.dedupe_key).filter((key) => key.startsWith('tech_clock_in:') && key.endsWith(day));
+  await require('./admin-alert-episodes').closeAdminAlertKeys(db, started, 'shift_started', { now, resolution: 'The shift started' });
 }
 
 // One card and one banner a day for each. The unique dedupe_key makes every later tick a no-op. Silent in staff maintenance,

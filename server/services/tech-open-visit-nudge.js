@@ -59,7 +59,7 @@ const { usableCell } = require('./tech-line');
 const { eveningTiming, inEveningHours } = require('./evening-nudge-timing');
 const { etDateString, etParts } = require('../utils/datetime-et');
 const { publicPortalUrl } = require('../utils/portal-url');
-const { NOTICES_URL } = require('./field-links');
+const { noticesUrl } = require('./field-links');
 
 const GATE = 'GATE_TECH_OPEN_VISIT_NUDGE';
 const CARRYOVER_DAYS = 30;
@@ -330,7 +330,7 @@ function headlineText(visits, carryovers = []) {
 }
 
 function buildMessage(visits, carryovers = []) {
-  const link = `${publicPortalUrl()}${NOTICES_URL}`;
+  const link = `${publicPortalUrl()}${noticesUrl()}`;
   const header = `Waves: ${headlineText(visits, carryovers)}. Tap to close out: ${link}`;
   return [header, ...bodyLines(visits, carryovers)].join('\n');
 }

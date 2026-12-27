@@ -149,7 +149,7 @@ async function sendBanner(ring, triggerKey, caller) {
     const { triggerNotification } = require('./notification-triggers');
     // The committed row's own words and link; alertRowId tags the banner per row so a refresh ring replaces it.
     const payload = {
-      alertRowId: stored.id, alertTitle: stored.title, alertBody: stored.body, alertLink: stored.link,
+      alertRowId: stored.id, alertTitle: stored.title, alertBody: stored.body, alertLink: stored.link, expiresAt: caller.bannerExpiresAt,
       ...(caller.customerId || caller.customer_id ? { customerId: caller.customerId || caller.customer_id } : {}),
     };
     // Looked at again just before the send: the row may be read or closed while the push is prepared.

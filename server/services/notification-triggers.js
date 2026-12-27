@@ -1699,7 +1699,7 @@ const TRIGGER_REGISTRY = {
     build: (p) => ({
       title: String(p.headline || 'Visits are still open'),
       body: ['Tap to close out.', ...(Array.isArray(p.lines) ? p.lines : []).map(String)].join('\n'),
-      link: require('./field-links').NOTICES_URL,
+      link: require('./field-links').noticesUrl(),
     }),
   },
 };
@@ -1828,7 +1828,8 @@ function pushTagFor(triggerKey, payload = {}, dedupeKey = null) {
 function pushExpiryFor(triggerKey, payload = {}) {
   // The lead reminders' push (lead-reminder-sweep.js): the reminder's close that day, or the bell's late window, whichever
   // is first, so a phone that comes online later never shows a stale "call this lead".
-  if (triggerKey === 'lead_call_reminder') {
+  // Technician alerts off (tech-alerts.js): the technician's banner had its own end, and the admin's keeps it.
+  if (triggerKey === 'lead_call_reminder' || triggerKey === 'tech_alert_office') {
     const at = Date.parse(payload.expiresAt || '');
     return Number.isFinite(at) ? { expiresAt: new Date(at).toISOString() } : {};
   }

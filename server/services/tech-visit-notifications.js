@@ -51,7 +51,7 @@ const { isAssignable } = require('./technician-eligibility');
 const { parseETDateTime, TZ, etParts, etDateString, addETDays } = require('../utils/datetime-et');
 const { VOICE_AGENT_BOOKING_SOURCE_ACTION } = require('./call-booking-source-actions');
 const { awaitingCustomerPick } = require('./scheduling/self-serve-notice');
-const { NOTICES_URL, visitAlertUrl } = require('./field-links');
+const { NOTICES_URL, noticesUrl, visitAlertUrl } = require('./field-links');
 
 const GATE = 'GATE_TECH_VISIT_NOTIFICATIONS';
 // Auto-dispatch moves many visits in one nightly run. Its cards are written
@@ -308,7 +308,7 @@ function trackingPushUrl(visitId, promisedWindow = null) {
 }
 // A visit still on the route opens on its day. One moved off or cancelled has nothing to open: its card says what happened.
 function visitPushUrl(kind, visitId, parts) {
-  return ON_ROUTE_KINDS.has(kind) ? visitAlertUrl(visitId, parts?.date) : NOTICES_URL;
+  return ON_ROUTE_KINDS.has(kind) ? visitAlertUrl(visitId, parts?.date) : noticesUrl();
 }
 
 // A push's detail lines stay well inside the providers' 4 KB payload (APNs,
@@ -941,7 +941,7 @@ async function claimHeld({ mark, runId = null, technicianId = null, leaseMs, at,
       payload: db.raw("payload || jsonb_build_object('push_claimed_at', ?::text, 'push_claim', ?::text)", [at.toISOString(), token]),
       updated_at: at,
     })
-    .returning(['id', 'technician_id', 'payload', 'created_at']);
+    .returning(['id', 'technician_id', 'type', 'payload', 'created_at']);
   return rows.filter((row) => row && row.technician_id).map(parsedPayload);
 }
 
@@ -1009,9 +1009,12 @@ async function tellOfficeOfHeldRuns(claimed, token) {
 }
 
 async function tellOfficeOfHeldRun(run, rows, token) {
-  const lines = rows.map((row) => pushDetail(partsFromCard(row.payload, 'rescheduled')));
+  // One line per visit: a visit moved between two technicians has two cards, and the new route's says where it is.
+  const newRouteLast = [...rows].sort((a, b) => (b.type === TYPE_BY_KIND.unassigned) - (a.type === TYPE_BY_KIND.unassigned));
+  const visits = [...new Map(newRouteLast.map((row) => [String(row.payload.visit_id), row])).values()];
+  const lines = visits.map((row) => pushDetail(partsFromCard(row.payload, 'rescheduled')));
   const ids = rows.map((row) => row.id);
-  const told = await require('./tech-alerts').tellOfficeOfRun(rows, { key: `tech-auto-dispatch:${run}`, detail: fitBody(lines.join('\n')) });
+  const told = await require('./tech-alerts').tellOfficeOfRun(visits, { key: `tech-auto-dispatch:${run}`, detail: fitBody(lines.join('\n')) });
   if (told) await clearAfterPush(ids, token, 'run', 'the office');
   else await settleHeld(ids, token, { mark: 'run', done: false }).catch((err) => logger.warn(`[tech-visit-notifications] held claim release failed (${errorTag(err)}); it expires on its own`));
 }
@@ -1465,6 +1468,7 @@ function trackingNoticeMeta({ row, technicianId, visitId, stage, payload }) {
     pushBody: trackingPushBody({ name: p.customer_full_name || null, service: p.service_type || null, when: p.when || null }),
     url: trackingPushUrl(visitId, promisedWindow),
     cardId: (typeof row === 'object' ? row.id : row) || null,
+    revivedAt: row.created_at || null,
   };
 }
 
@@ -1502,7 +1506,7 @@ async function recordTrackingNotice(trx, { visitId, technicianId, stage, dedupeK
       // created_at, so a revived notice must not sit in the stale bucket
       // wearing its first occurrence's timestamp.
       .update({ technician_id: technicianId, message, payload, read: false, dismissed_at: null, created_at: revivedAt, updated_at: revivedAt })
-      .returning('id');
+      .returning(['id', 'created_at']);
     row = revived;
   }
   return trackingNoticeMeta({ row, technicianId, visitId, stage, payload });

@@ -141,6 +141,8 @@ describeDb('technician alerts off', () => {
     const ids = [[await visit(tech, 'Alpha'), tech], [await visit(tech, 'Bravo'), tech], [await visit(other, 'Charlie'), other]];
     await visits.beginAutoDispatchRun(runId);
     for (const [id, technicianId] of ids) await moved(id, technicianId, 'auto_dispatch');
+    // The third visit changed hands: two cards, one visit.
+    await visits.notifyTechVisitChange({ visitId: ids[2][0], kind: 'assigned', technicianId: other, actorId: 'auto_dispatch' });
     await visits.pushAutoDispatchSummary({ runId });
     await visits.beginAutoDispatchRun(randomUUID());
     await visits.flushBundledPushes({ now: LATER() });
@@ -163,12 +165,14 @@ describeDb('technician alerts off', () => {
     expect(await told(admin)).toEqual([]);
     await visits.pushTrackingNotice(own);
     await visits.pushTrackingNotice(own);
+    // Back on this route later, on the same card: a new late stop.
+    await visits.pushTrackingNotice({ ...own, revivedAt: new Date(), promisedWindow: { ...window, end_at: new Date(Date.now() - 60000).toISOString() } });
     await visits.pushTrackingNotice(notice(tech, await visit(tech, 'Bravo')));
     await settle();
     access.mockRestore();
-    expect((await told(admin)).map((row) => row.title)).toEqual(['Schedule — leave now for Fixture Alpha']);
+    expect((await told(admin)).map((row) => row.title)).toEqual(['Schedule — leave now for Fixture Alpha', 'Schedule — arrival window passed for Fixture Alpha']);
     expect(await told(tech)).toEqual([]);
-    expect(banners(admin)).toHaveLength(1);
+    expect(banners(admin)).toHaveLength(2);
     expect(banners(tech)).toEqual([]);
   });
 
@@ -249,6 +253,12 @@ describeDb('technician alerts off', () => {
     await sendClockNotices(new Date(at.getTime() + 10 * 60000));
     await settle();
     expect((await told(tech)).map((row) => row.title)).toEqual(['Schedule — Terry is not clocked in']);
+    // Never shown hours later, and closed by itself once the shift starts.
+    expect(banners(admin)[0].expiresAt).toBe(new Date(at.getTime() + 65 * 60000).toISOString());
+    await db('time_entries').insert({ technician_id: tech, entry_type: 'shift', status: 'completed', clock_in: new Date(at.getTime() + 11 * 60000), clock_out: new Date(at.getTime() + 13 * 60000), source: 'manual' });
+    await sendClockNotices(new Date(at.getTime() + 15 * 60000));
+    await db('time_entries').where({ technician_id: tech }).del();
+    expect((await told(tech)).map((row) => [Boolean(row.done_at), row.resolution])).toEqual([[true, 'The shift started']]);
     expect(banners(tech)).toEqual([]);
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
   });

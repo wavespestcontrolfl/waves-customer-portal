@@ -26,9 +26,10 @@ const technician = (id) => require('../models/db')('technicians').where({ id }).
 
 /**
  * One admin notification for what a technician would have been told. `say(who, tech)` is the headline after "Schedule — ",
- * `why(tech)` the line under it. `banner: false` for what never rang a phone. True when it is on record; never throws.
+ * `why(tech)` the line under it. `banner: false` for what never rang a phone, `expiresAt` when a banner is too old to show.
+ * `trx`: saved with the caller's own row. True when it is on record; never throws.
  */
-async function tellOffice({ technicianId, customer = '', customerId, say, why, detail, link = SCHEDULE_URL, key, subject, banner = true }) {
+async function tellOffice({ technicianId, customer = '', customerId, say, why, detail, link = SCHEDULE_URL, key, subject, banner = true, expiresAt, trx }) {
   try {
     const { cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
     const tech = firstName(await technician(technicianId));
@@ -38,7 +39,8 @@ async function tellOffice({ technicianId, customer = '', customerId, say, why, d
       why: cutAtWord(why(tech), MAX_WHY_CHARS),
       subject: subject || { type: 'check', id: key },
     }, {
-      bell: true, fyiRow: true, dedupeKey: key, detail, metadata: { technicianId, choiceKey: OFFICE_KIND, ...(customerId && { customerId }) }, ...(banner && { bannerKind: OFFICE_KIND }),
+      bell: true, fyiRow: true, dedupeKey: key, detail, metadata: { technicianId, choiceKey: OFFICE_KIND, ...(customerId && { customerId }), ...(expiresAt && { bannerExpiresAt: expiresAt }) }, ...(trx && { trx }),
+      ...(banner && { bannerKind: OFFICE_KIND }),
     });
     return Boolean(row);
   } catch (err) {
@@ -90,11 +92,14 @@ function tellOfficeOfRun(rows, { key, detail }) {
  * The "leave now" notice. For the owner's own stop only: another technician's late stop rings the office by itself, at
  * most once a morning or afternoon, and the owner's own rings no second one (owner 2026-12-18, no-show-tracking-rules.js).
  */
-async function tellOfficeOfLateStop({ technicianId, visitId, cardId, customer, pushBody, url }) {
+async function tellOfficeOfLateStop({ technicianId, visitId, cardId, revivedAt, customer, pushBody, promisedWindow, url }) {
   if (!require('./no-show-tracking-rules').isOwnerTechnician(await technician(technicianId))) return false;
   return tellOffice({
-    technicianId, customer: customer || 'the next visit', say: (who) => `leave now for ${who}`, why: () => pushBody || 'The arrival window is almost over',
-    link: url, key: `tech-late-stop:${cardId}`, subject: { type: 'visit', id: String(visitId) },
+    technicianId, customer: customer || 'the next visit', say: (who) => (Date.parse(promisedWindow?.end_at) > Date.now() ? `leave now for ${who}` : `arrival window passed for ${who}`),
+    why: () => pushBody || 'The arrival window is almost over',
+    link: url, subject: { type: 'visit', id: String(visitId) },
+    // The same card comes back when the visit returns to this route: that is a new late stop.
+    key: ['tech-late-stop', cardId, revivedAt && new Date(revivedAt).getTime()].filter(Boolean).join(':'),
   });
 }
 

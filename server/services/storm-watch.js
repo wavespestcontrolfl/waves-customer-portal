@@ -315,18 +315,23 @@ const BANNER = {
   advisory: { title: 'Weather warning', techAlert: 'tech_weather' },
 };
 // A row in the bell and no banner: his own visits never rang his phone for weather (tech-notify.js).
-const tellOfficeOfWeather = (job, item, now) => techAlerts.tellOffice({
+const tellOfficeOfWeather = (job, item, now, trx) => techAlerts.tellOffice({
+  trx,
   technicianId: job.technician_id, customer: fullName(job) || 'the next stop', customerId: job.customer_id, banner: false, detail: item.row.message,
   key: `${item.row.type}:${job.id}:${now.getTime()}`, subject: { type: 'visit', id: String(job.id) },
   say: (who) => (item.kind === 'storm' ? `storm near ${who}` : `heat or wind near ${who}`),
   why: (tech) => `${tech}'s route, ${firstSentence(item.row.message).replace(' near your ', ' near the ')}`,
 });
-// The card is also the note that this storm was told, so an office notification that was not saved leaves none.
 async function tellOfWeather(job, item, now) {
-  const on = techAlerts.techAlertsOn();
-  if (!on && !(await tellOfficeOfWeather(job, item, now))) throw new Error('the admin notification was not saved');
+  // The card is also the note that this storm was told: it and the office's notification are saved together or not at all.
+  if (!techAlerts.techAlertsOn()) {
+    return db.transaction(async (trx) => {
+      if (!(await tellOfficeOfWeather(job, item, now, trx))) throw new Error('the admin notification was not saved');
+      await trx('tech_notifications').insert(item.row);
+    });
+  }
   await db('tech_notifications').insert(item.row);
-  if (on) await pushFieldTechnician(job.technician_id, { ...BANNER[item.kind], ...item.banner, body: item.row.message, tag: `${item.row.type}:${job.id}` });
+  return pushFieldTechnician(job.technician_id, { ...BANNER[item.kind], ...item.banner, body: item.row.message, tag: `${item.row.type}:${job.id}` });
 }
 const eventNames = (list) => (list.length ? list.map((a) => a.event) : undefined);
 
