@@ -698,7 +698,8 @@ async function nearestLinkedHome({ techStatus, config }) {
       .map((home) => ({ ...home, distance: distanceMeters(techStatus.lat, techStatus.lng, home.destination.lat, home.destination.lng) }))
       .sort((a, b) => a.distance - b.distance || rank(a.service) - rank(b.service));
     if (!nearest || nearest.distance > config.radiusMeters) return null;
-    return { ...nearest, started: lastWorkedToday(services) };
+    // Only this customer's own homes say the group was started: a tap for one customer is not a tap for another.
+    return { ...nearest, started: lastWorkedToday(services.filter((s) => s.customer_id === nearest.service.customer_id)) };
   } catch (err) {
     logger.warn(`[gps-arrival] linked jobs unreadable for technician ${techStatus.tech_id}: ${err.message}`);
     return null;
@@ -753,15 +754,18 @@ async function maybeMarkArrivedFromGps({ techStatus, point, configOverride = nul
     return { ok: false, reason: 'stale_location_sample' };
   }
 
-  const linkedArrival = await arrivalAtLinkedHome({ techStatus, point, config });
-  if (linkedArrival) return linkedArrival;
-  if (!currentJobId) return { ok: false, reason: 'no_current_job' };
+  const accepted = { techStatus: { ...techStatus, lat: techLat, lng: techLng }, point, config };
+  return (await arrivalAtLinkedHome(accepted)) || arrivalAtCurrentJob(accepted);
+}
 
+// Is this accepted sample the arrival at the technician's current job?
+async function arrivalAtCurrentJob({ techStatus, point, config }) {
+  if (!techStatus.current_job_id) return { ok: false, reason: 'no_current_job' };
   let service;
   try {
-    service = await loadCurrentService(currentJobId);
+    service = await loadCurrentService(techStatus.current_job_id);
   } catch (err) {
-    logger.warn(`[gps-arrival] current service lookup failed for ${currentJobId}: ${err.message}`);
+    logger.warn(`[gps-arrival] current service lookup failed for ${techStatus.current_job_id}: ${err.message}`);
     return { ok: false, reason: 'service_lookup_failed' };
   }
 
@@ -779,7 +783,7 @@ async function maybeMarkArrivedFromGps({ techStatus, point, configOverride = nul
     return { ok: false, reason: 'missing_destination' };
   }
 
-  const distance = distanceMeters(techLat, techLng, destination.lat, destination.lng);
+  const distance = distanceMeters(techStatus.lat, techStatus.lng, destination.lat, destination.lng);
   const decision = buildArrivalDecision({
     distance,
     speedMph: point?.speed_mph,

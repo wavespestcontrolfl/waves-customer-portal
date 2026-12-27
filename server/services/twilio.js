@@ -2146,7 +2146,7 @@ const fallbackProvenanceStamp = (opts) => ({
    * Phase 1 callers always pass a token (minted by migration backfill);
    * legacy callers that pass nothing still get a sensible bodyless message.
    */
-  async sendTechEnRoute(customerId, techName, etaMinutes, trackToken = null, { operatorInitiated = false, notificationEventKey = null, scheduledServiceId = null, onSiteCoveredPhones = null, serviceLabel = null } = {}) {
+  async sendTechEnRoute(customerId, techName, etaMinutes, trackToken = null, { operatorInitiated = false, notificationEventKey = null, scheduledServiceId = null, onSiteCoveredPhones = null, serviceLabel } = {}) {
     const customer = await db("customers").where({ id: customerId }).first();
     // The visit's NON-primary saved property owns the en-route toggle (app
     // property scope, PR 3; enforced under GATE_APP_PROPERTY_TEXTS, shadow-

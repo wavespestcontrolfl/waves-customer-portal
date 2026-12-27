@@ -439,6 +439,17 @@ postgres('one text for a run of homes', () => {
       expect(await states(rows)).toEqual(['on_property', 'scheduled']);
     });
 
+    test('between jobs, a tap for one customer is not a tap for another linked customer', async () => {
+      const [c, other] = [await perVisit(['own_home', 'family_home']), await perVisit(['own_home', 'family_home'])];
+      await enRoute(await job(c, 0, '08:00')); await job(c, 1, '09:00');
+      const far = { lat: 27.5, lng: -82.3719 };
+      const theirs = [await job(other, 0, '13:00', far), await job(other, 1, '14:00', { ...far, lat: 27.51 })];
+      expect(await truck(far, null)).toMatchObject({ ok: false });
+      expect(await states(theirs)).toEqual(['scheduled', 'scheduled']);
+      await enRoute(theirs[1]);
+      expect(await truck(far, theirs[1])).toMatchObject({ ok: true, serviceId: theirs[0].id });
+    });
+
     test('no arrival without a tap today, for an unlinked home, for another technician, or with a switch off', async () => {
       const c = await perVisit(['own_home', 'family_home', 'own_home']);
       const rows = [await job(c, 0, '08:00'), await job(c, 1, '09:00'), await job(c, 2, '10:00')];
