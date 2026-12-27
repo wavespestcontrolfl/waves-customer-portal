@@ -87,6 +87,32 @@ postgres('truck miles on PostgreSQL', () => {
     expect(await milesOf(row)).toBe(47500);
   });
 
+  // Every trip end arrives twice, as { odometer, tripNumber } and as { odometer } alone.
+  const tripEnd = (imei, vin, end, verified = true) => db('bouncie_webhook_log').insert({
+    event_type: 'trip-end', vehicle_imei: imei, webhook_verified: verified, payload: JSON.stringify({ vin, imei, eventType: 'tripEnd', end }),
+  });
+
+  test('the newest numbered trip end wins over the low vehicle list; the copy without a number is never used', async () => {
+    const [imei, vin] = [`i-${tag}`, `VINDASH${tag}`];
+    const row = await truck({ vin });
+    try {
+      await tripEnd(imei, vin, { odometer: 47900.2, tripNumber: 1 });
+      await tripEnd(imei, vin, { odometer: 48010.6, tripNumber: 2 });
+      await tripEnd(imei, vin, { odometer: 99000 });
+      await tripEnd(imei, `OTHER${tag}`, { odometer: 98000, tripNumber: 3 });
+      await tripEnd(imei, vin, { odometer: 97000, tripNumber: 4 }, false);
+      await mileage.saveTruckMiles([{ imei, vin, odometer: 47650 }]);
+      expect(await milesOf(row)).toBe(48010);
+      await mileage.saveTruckMiles([{ imei, vin, odometer: null }]);
+      expect(await milesOf(row)).toBe(48010);
+      await mileage.saveTruckMiles([{ imei, vin, odometer: 48100 }]);
+      expect(await milesOf(row)).toBe(48100);
+      expect((await db('equipment').where({ id: row.id }).first('updated_at')).updated_at).toEqual(row.updated_at);
+    } finally {
+      await db('bouncie_webhook_log').where({ vehicle_imei: imei }).del();
+    }
+  });
+
   test('a trip logged late never lowers the miles; a newer one raises them', async () => {
     const row = await truck();
     const trip = (logDate, odometerStart, odometerEnd) => maintenance.logMileage({ vehicleId: row.id, logDate, odometerStart, odometerEnd });

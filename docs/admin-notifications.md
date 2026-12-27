@@ -308,6 +308,9 @@ customer's message by this rule.
    its aggregate row is Activity-only (`metadata.feed = 'activity'`). Engineering work a
    Claude window picks up by itself (an Intelligence Bar gap) goes to the Activity feed
    as an `ops_digest` row, not the bell.
+   Equipment service that newly came due is one row per nightly check (owner 2026-12-26, `server/services/service-due-bell.js`,
+   `dedupeKey` `service-due:<first maintenance alert>`, done-when `service_alerts_resolved`): it names every item, an alert already
+   open rings nothing, and a later check closes the row once every service it names is done.
    A lead is one subject (owner 2026-12-24, `server/services/lead-one-alert.js`): after each relevance sweep's closes,
    the lead's newest alert stays and its older "reach this lead" alerts (`new_lead`, and the keys in `REACH_KEYS`) are
    done as "Replaced by a newer alert about this lead" (`metadata.foldedInto`). Never folded: a call-back at a set time, a

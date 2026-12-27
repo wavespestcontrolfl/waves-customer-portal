@@ -48,6 +48,7 @@ async function checkMaintenanceDue() {
     const today = etDateString();
     let overdueCount = 0;
     let dueSoonCount = 0;
+    const created = [];
 
     for (const schedule of schedules) {
       const { isOverdue, isDueSoon } = dueStateOf(schedule);
@@ -62,12 +63,14 @@ async function checkMaintenanceDue() {
       // Generate alerts
       if (isOverdue) {
         overdueCount++;
-        await generateMaintenanceAlert(schedule, true);
+        await generateMaintenanceAlert(schedule, true, created);
       } else if (isDueSoon) {
         dueSoonCount++;
-        await generateMaintenanceAlert(schedule, false);
+        await generateMaintenanceAlert(schedule, false, created);
       }
     }
+
+    await require('./service-due-bell').noteServiceDue(created);
 
     // Check for follow-ups due
     const followUps = await db('maintenance_records')
@@ -409,9 +412,9 @@ async function resolveSupersededDueAlerts(scheduleId) {
 /**
  * Create a maintenance alert, deduplicating by schedule + type.
  * When a schedule escalates to overdue, resolve any open due-soon alert for it
- * so the same task never stays open twice.
+ * so the same task never stays open twice. An alert this call made (not one already open) is added to `created`.
  */
-async function generateMaintenanceAlert(schedule, isOverdue) {
+async function generateMaintenanceAlert(schedule, isOverdue, created = []) {
   try {
     const alertType = isOverdue ? 'maintenance_overdue' : 'maintenance_due';
     const severity = isOverdue
@@ -460,6 +463,7 @@ async function generateMaintenanceAlert(schedule, isOverdue) {
     const [inserted] = await db('maintenance_alerts').insert(alert).returning('*');
     if (isOverdue) await resolveSupersededDueAlerts(schedule.id);
     logger.info(`[equipment-maintenance] Alert created: ${title}`);
+    created.push({ alert: inserted, schedule, isOverdue });
     return inserted;
   } catch (err) {
     logger.error('[equipment-maintenance] generateMaintenanceAlert error:', err);

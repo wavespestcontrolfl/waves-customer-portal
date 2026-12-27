@@ -397,8 +397,21 @@ async function truckForOdometer({ imei, vin }) {
   return otherTruck ? null : assignedVehicle;
 }
 
+// The odometer the dash shows, from the tracker's newest trip end; null when it never sent one. Each trip end arrives twice:
+// the copy with a trip number matched the dash on 2026-12-26 (33,408.6 against 33,408.5), the copy without read 27,139.
+async function dashMiles({ imei, vin }) {
+  const row = await db('bouncie_webhook_log')
+    .where({ event_type: 'trip-end', vehicle_imei: String(imei), webhook_verified: true })
+    .whereRaw("payload->'end'->>'tripNumber' IS NOT NULL AND UPPER(payload->>'vin') = ?", [String(vin || '').toUpperCase()])
+    .orderBy('id', 'desc')
+    .first(db.raw("payload->'end'->>'odometer' as odometer"));
+  return Number(row?.odometer) || null;
+}
+
 /**
  * Save each tracker's odometer as its truck's miles. The tracker wins over a typed number.
+ * The reading is the dash's (dashMiles) or the vehicle list's, whichever is higher: the list ran about 340 miles low on
+ * 2026-12-26, and is all there is for a tracker with no trip end yet.
  * Two trackers that lead to one truck save nothing: either could be the wrong one.
  * updated_at stays put: it is the version an open Edit form is checked against.
  *
@@ -408,8 +421,9 @@ async function saveTruckMiles(vehicles) {
   try {
     const readings = [];
     for (const vehicle of vehicles) {
-      const miles = Math.floor(Number(vehicle.odometer));
-      if (!vehicle.imei || !(miles > 0)) continue;
+      if (!vehicle.imei) continue;
+      const miles = Math.floor(Math.max(Number(vehicle.odometer) || 0, await dashMiles(vehicle) || 0));
+      if (!(miles > 0)) continue;
       readings.push({ miles, truckId: (await truckForOdometer(vehicle))?.id });
     }
     for (const { miles, truckId } of readings) {
