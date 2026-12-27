@@ -34,7 +34,7 @@ async function isOn(technicianId) {
 }
 
 // Read at every send.
-const speakingPhones = async (technicianId) => (await isOn(technicianId) ? phonesThatSpeak(technicianId) : []);
+const speakingPhones = async (technicianId) => (require('./tech-alerts').techAlertsOn() && await isOn(technicianId) ? phonesThatSpeak(technicianId) : []);
 
 // The switch, the phones, the truck and the visits (`isStillTrue`) are read again here, right before the send: he may have
 // signed out or driven off, or a visit may have moved to somebody else, since the decision. A read that fails sends nothing.

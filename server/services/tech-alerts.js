@@ -1,0 +1,101 @@
+'use strict';
+
+/**
+ * Technician alerts, on or off (GATE_TECH_ALERTS; owner 2026-12-26, "techs get nothing, only alerts are admin alerts for
+ * now"). One switch for every technician: their cards (alert-choice-scope.js), banners (push-notifications.js) and spoken
+ * alerts (spoken-alert-push.js), and the bell a technician login reads (notification-service.js). Off unless exactly `true`.
+ *
+ * Off, the card rows are still written: the late-visit, left-stop and once-a-day rules read them. What the office would
+ * not hear any other way is raised here, once per event. Messages from the office are not alerts and always go out.
+ */
+const logger = require('./logger');
+
+const SCHEDULE_URL = '/admin/dispatch?tab=schedule';
+const OFFICE_KIND = 'tech_alert_office';
+
+const techAlertsOn = () => process.env.GATE_TECH_ALERTS === 'true';
+
+/** A push of this kind stays off the phone. `adminAlert`: the person gets it as an admin, not as a technician. */
+const silenced = ({ techAlert, adminAlert }) => Boolean(techAlert) && techAlert !== 'tech_office_message' && !adminAlert && !techAlertsOn();
+
+/** Do technicians get this alert of the shared list (notification-triggers.js), on their phone and in their bell? */
+const ringsTechnicians = (trigger, adminOnly) => Boolean(trigger.techVisible) && !trigger.ownerOnly && !adminOnly && techAlertsOn();
+
+const firstName = (tech) => String(tech?.name || '').trim().split(/\s+/)[0] || 'the technician';
+const technician = (id) => require('../models/db')('technicians').where({ id }).first('id', 'name', 'role', 'email');
+
+/**
+ * One admin notification for what a technician would have been told. `say(who, tech)` is the headline after "Schedule — ",
+ * `why(tech)` the line under it. `banner: false` for what never rang a phone. True when it is on record; never throws.
+ */
+async function tellOffice({ technicianId, customer = '', customerId, say, why, detail, link = SCHEDULE_URL, key, subject, banner = true }) {
+  try {
+    const { cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
+    const tech = firstName(await technician(technicianId));
+    const row = await require('./admin-alert-compose').raiseAdminAlert('schedule', {
+      area: 'Schedule', severity: 'fyi', who: 'person', doneWhen: 'admin_reviewed', link,
+      action: require('./admin-alert-names').fitAction('Schedule', customer, [(who) => say(who, tech)]),
+      why: cutAtWord(why(tech), MAX_WHY_CHARS),
+      subject: subject || { type: 'check', id: key },
+    }, {
+      bell: true, fyiRow: true, dedupeKey: key, detail, metadata: { technicianId, choiceKey: OFFICE_KIND, ...(customerId && { customerId }) }, ...(banner && { bannerKind: OFFICE_KIND }),
+    });
+    return Boolean(row);
+  } catch (err) {
+    logger.warn(`[tech-alerts] admin notification failed for technician ${technicianId} (${err.code || err.name || 'error'})`);
+    return false;
+  }
+}
+
+const VISIT_SAID = {
+  assigned: (who, tech) => `${who}'s visit is now on ${tech}'s route`,
+  unassigned: (who, tech) => `${who}'s visit left ${tech}'s route`,
+  rescheduled: (who) => `${who}'s visit moved`,
+  cancelled: (who) => `${who}'s visit was cancelled`,
+};
+const HAPPENED = { assigned: 'added', unassigned: 'moved off', rescheduled: 'moved', cancelled: 'cancelled' };
+const happenedTo = (kinds) => (new Set(kinds).size === 1 ? HAPPENED[kinds[0]] : 'changed');
+
+/** Visit changes for one technician: `changes` = [{ visitId, kind, parts, url }], `detail` the lines the banner had. */
+function tellOfficeOfVisits(technicianId, changes, { key, detail, banner }) {
+  const [{ visitId, kind, parts, url }] = changes;
+  if (changes.length === 1) {
+    return tellOffice({
+      technicianId, customer: parts.name || 'A customer', say: VISIT_SAID[kind], detail, link: url, key, banner, subject: { type: 'visit', id: String(visitId) },
+      why: (tech) => [`${tech}'s route`, parts.service, parts.when, parts.previousWhen && `was ${parts.previousWhen}`].filter(Boolean).join(', '),
+    });
+  }
+  return tellOffice({
+    technicianId, say: (_who, tech) => `${changes.length} visits ${happenedTo(changes.map((c) => c.kind))}, ${tech}'s route`, detail, key, banner,
+    why: () => namesOf(changes),
+  });
+}
+
+function namesOf(changes) {
+  const names = [...new Set(changes.map((c) => c.parts.name).filter(Boolean))];
+  const more = names.length > 3 ? ` and ${names.length - 3} more` : '';
+  return names.length ? `${names.slice(0, 3).join(', ')}${more}` : 'Open the schedule to see them';
+}
+
+/** An auto-dispatch run: one notification for all of it, whoever's route the visits were on. */
+function tellOfficeOfRun(rows, { key, detail }) {
+  const n = rows.length;
+  return tellOffice({
+    technicianId: rows[0].technician_id, key, detail, say: () => `auto-dispatch moved ${n} visit${n === 1 ? '' : 's'}`,
+    why: () => namesOf(rows.map((row) => ({ parts: { name: row.payload.customer_full_name || row.payload.customer_name } }))),
+  });
+}
+
+/**
+ * The "leave now" notice. For the owner's own stop only: another technician's late stop rings the office by itself, at
+ * most once a morning or afternoon, and the owner's own rings no second one (owner 2026-12-18, no-show-tracking-rules.js).
+ */
+async function tellOfficeOfLateStop({ technicianId, visitId, cardId, customer, pushBody, url }) {
+  if (!require('./no-show-tracking-rules').isOwnerTechnician(await technician(technicianId))) return false;
+  return tellOffice({
+    technicianId, customer: customer || 'the next visit', say: (who) => `leave now for ${who}`, why: () => pushBody || 'The arrival window is almost over',
+    link: url, key: `tech-late-stop:${cardId}`, subject: { type: 'visit', id: String(visitId) },
+  });
+}
+
+module.exports = { OFFICE_KIND, SCHEDULE_URL, techAlertsOn, silenced, ringsTechnicians, tellOffice, tellOfficeOfVisits, tellOfficeOfRun, tellOfficeOfLateStop };

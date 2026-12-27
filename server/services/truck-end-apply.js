@@ -610,7 +610,15 @@ async function evaluateAndApplyShift(candidate, { mode, workDate, clock, raise, 
   }
   if (committed.outcome !== 'applied') return committed;
 
-  if (committed.cardInserted) {
+  if (committed.cardInserted && !require('./tech-alerts').techAlertsOn()) {
+    // A clock-out to review rings the office below.
+    if (committed.decision.action !== 'clocked_out_review') {
+      await require('./tech-alerts').tellOffice({
+        technicianId: candidate.technician_id, key: committed.dedupeKey, link: ALERT_LINK,
+        say: (_who, tech) => `the truck clocked ${tech} out`, why: () => `Clocked out at ${committed.clockOutLabel}, after the last stop`,
+      });
+    }
+  } else if (committed.cardInserted) {
     if (notifyTech) await notifyTech(candidate.technician_id, { dedupeKey: committed.dedupeKey, headline: committed.headline });
     else await sendBestEffortPush(candidate.technician_id, { dedupeKey: committed.dedupeKey, headline: committed.headline });
   }

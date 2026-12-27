@@ -1,0 +1,290 @@
+/**
+ * Technician alerts off (tech-alerts.js, GATE_TECH_ALERTS; owner 2026-12-26 "techs get nothing, only alerts are admin
+ * alerts for now"), on real PostgreSQL: no card, no banner, one admin notification per event. DB-gated: skips without
+ * DATABASE_URL, runs in CI. Every row is synthetic and removed afterwards; Apple's service is mocked, so nothing is sent.
+ */
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
+
+jest.setTimeout(60000);
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/apns', () => ({ ...jest.requireActual('../services/apns'), send: jest.fn(async () => ({ ok: true })) }));
+jest.mock('../services/twilio', () => ({ sendSMS: jest.fn(), isKnownOwnerPhone: jest.fn(() => true) }));
+
+const { randomUUID } = require('node:crypto');
+const db = require('../models/db');
+const apns = require('../services/apns');
+const logger = require('../services/logger');
+const TwilioService = require('../services/twilio');
+const push = require('../services/push-notifications');
+const visits = require('../services/tech-visit-notifications');
+const { hideTurnedOffCards } = require('../services/alert-choice-scope');
+const { deliverBlockReminder } = require('../services/schedule-block-reminders');
+const { sendClockNotices } = require('../services/time-tracking-crons');
+const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
+
+const TOMORROW = etDateString(addETDays(new Date(), 1));
+const NEXT_WEEK = etDateString(addETDays(new Date(), 8));
+const SIGNED_IN = { topic: require('../services/apns').STAFF_APP_BUNDLE_ID, session_exp: Math.floor(Date.now() / 1000) + 86400 };
+const LATER = () => new Date(Date.now() + 10 * 60000);
+
+describeDb('technician alerts off', () => {
+  const saved = {};
+  const techIds = [];
+  const customerIds = [];
+  const visitIds = [];
+
+  const person = async (role, name) => {
+    const id = randomUUID();
+    techIds.push(id);
+    await db('technicians').insert({
+      id, name, role, email: `qa-${id.slice(0, 8)}@example.invalid`, active: true, employment_status: 'active', field_dispatchable: true, auth_token_version: 1,
+    });
+    await db('push_subscriptions').insert({ admin_user_id: id, role, platform: 'ios', device_token: `qa-${id}`, active: true, staff_token_version: 1, subscription_data: JSON.stringify(SIGNED_IN) });
+    return id;
+  };
+  const visit = async (technicianId, last, date = TOMORROW) => {
+    const customerId = randomUUID();
+    const id = randomUUID();
+    customerIds.push(customerId);
+    visitIds.push(id);
+    await db('customers').insert({ id: customerId, first_name: 'Fixture', last_name: last, phone: `+1941${String(Math.random()).slice(2, 9)}`, address_line1: '100 Test Lane' });
+    await db('scheduled_services').insert({
+      id, customer_id: customerId, technician_id: technicianId, scheduled_date: date, status: 'confirmed', service_type: 'Fixture Pest', window_start: '09:00', window_end: '11:00',
+    });
+    return id;
+  };
+  const cards = (id) => db('tech_notifications').where({ technician_id: id });
+  const told = (id) => db('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'technicianId' = ?", [id]).orderBy('created_at');
+  // The banner leaves after the row is saved, on its own.
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 400); });
+  const banners = (id) => apns.send.mock.calls.filter(([token]) => token === `qa-${id}`).map(([, shown]) => shown);
+  const moved = (visitId, technicianId, actorId = null) => visits.notifyTechVisitChange({
+    visitId, kind: 'rescheduled', technicianId, actorId, previous: { date: etDateString(), windowStart: '13:00', windowEnd: '15:00' },
+  });
+
+  let admin;
+  let tech;
+  beforeAll(() => {
+    for (const name of ['GATE_TECH_ALERTS', 'GATE_TECH_VISIT_NOTIFICATIONS']) saved[name] = process.env[name];
+    process.env.GATE_TECH_VISIT_NOTIFICATIONS = 'true';
+  });
+  beforeEach(async () => {
+    delete process.env.GATE_TECH_ALERTS;
+    jest.clearAllMocks();
+    admin = await person('admin', 'Avery Office');
+    tech = await person('technician', 'Terry Field');
+  });
+  afterEach(async () => {
+    await settle();
+    await db('notifications').whereRaw("metadata->>'technicianId' = ANY(?::text[])", [techIds]).del();
+    await db('tech_notifications').whereIn('technician_id', techIds).del();
+    await db('scheduled_services').whereIn('id', visitIds.splice(0)).del();
+    await db('customers').whereIn('id', customerIds.splice(0)).del();
+    await db('push_subscriptions').whereIn('admin_user_id', techIds).del();
+    await db('technicians').whereIn('id', techIds.splice(0)).del();
+  });
+  afterAll(async () => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await db.destroy();
+  });
+
+  test('a moved visit: the technician sees and hears nothing, and the admin gets one notification that names both', async () => {
+    const id = await visit(tech, 'Alpha');
+    expect(await moved(id, tech)).toEqual({ sent: true });
+    await visits.flushBundledPushes({ now: LATER() });
+    await visits.flushBundledPushes({ now: LATER() });
+    await settle();
+
+    expect(await cards(tech)).toHaveLength(1); // kept for the rules that read it
+    expect(await hideTurnedOffCards(cards(tech), tech)).toEqual([]);
+    expect(banners(tech)).toEqual([]);
+    const rows = await told(tech);
+    expect(rows.map((row) => row.title)).toEqual(["Schedule — Fixture Alpha's visit moved"]);
+    expect(rows[0].body).toMatch(/^Terry's route, Fixture Pest, .*9–11 AM, was /);
+    expect(rows[0].link).toContain(`appointment=${id}`);
+    expect(banners(admin).map((shown) => shown.title)).toEqual(["Schedule — Fixture Alpha's visit moved"]);
+  });
+
+  test('an admin who drives the route hears of it once, as an admin', async () => {
+    const id = await visit(admin, 'Alpha');
+    await moved(id, admin);
+    await visits.flushBundledPushes({ now: LATER() });
+    await settle();
+    expect(await told(admin)).toHaveLength(1);
+    expect(banners(admin).map((shown) => shown.title)).toEqual(["Schedule — Fixture Alpha's visit moved"]);
+    expect(await hideTurnedOffCards(cards(admin), admin)).toEqual([]);
+  });
+
+  test('several changes at once are one notification, and changes after tomorrow wait in the bell with no banner', async () => {
+    for (const last of ['Alpha', 'Bravo']) await moved(await visit(tech, last), tech);
+    await visits.flushBundledPushes({ now: LATER() });
+    await settle();
+    expect((await told(tech)).map((row) => row.title)).toEqual(["Schedule — 2 visits moved, Terry's route"]);
+    expect(banners(admin)).toHaveLength(1);
+
+    const other = await person('technician', 'Riley Field');
+    const id = await visit(other, 'Charlie', NEXT_WEEK);
+    await visits.notifyTechVisitChange({ visitId: id, kind: 'assigned', technicianId: other });
+    await visits.flushBundledPushes({ now: LATER() });
+    await settle();
+    expect((await told(other)).map((row) => row.title)).toEqual(["Schedule — Fixture Charlie's visit is now on Riley's route"]);
+    expect(banners(admin)).toHaveLength(1);
+  });
+
+  test('an auto-dispatch run is one notification for every technician it moved, and the next run does not repeat it', async () => {
+    const other = await person('technician', 'Riley Field');
+    const runId = randomUUID();
+    const ids = [[await visit(tech, 'Alpha'), tech], [await visit(tech, 'Bravo'), tech], [await visit(other, 'Charlie'), other]];
+    await visits.beginAutoDispatchRun(runId);
+    for (const [id, technicianId] of ids) await moved(id, technicianId, 'auto_dispatch');
+    await visits.pushAutoDispatchSummary({ runId });
+    await visits.beginAutoDispatchRun(randomUUID());
+    await visits.flushBundledPushes({ now: LATER() });
+    await settle();
+    const rows = [...await told(tech), ...await told(other)];
+    expect(rows.map((row) => row.title)).toEqual(['Schedule — auto-dispatch moved 3 visits']);
+    expect(rows[0].body).toMatch(/Fixture Alpha/);
+    expect(banners(admin)).toHaveLength(1);
+    expect([...banners(tech), ...banners(other)]).toEqual([]);
+  });
+
+  test("leave now: the owner's own stop is one admin notification; another technician's rings only the late bell the office has", async () => {
+    const access = jest.spyOn(require('../services/intelligence-bar/ib-access'), 'isFullAccessEmail').mockReturnValue(true);
+    const window = { start_at: new Date(Date.now() - 105 * 60000).toISOString(), end_at: new Date(Date.now() + 15 * 60000).toISOString() };
+    const notice = (technicianId, visitId) => ({
+      technicianId, visitId, stage: 1, promisedWindow: window, cardId: randomUUID(), pushTitle: 'Leave now for your visit', pushBody: 'Fixture Pest', customer: 'Fixture Alpha', url: '/admin/dispatch?tab=schedule',
+    });
+    const own = notice(admin, await visit(admin, 'Alpha'));
+    await visits.pushTrackingNotice(own, { checkCurrent: async () => false }); // arrived meanwhile
+    expect(await told(admin)).toEqual([]);
+    await visits.pushTrackingNotice(own);
+    await visits.pushTrackingNotice(own);
+    await visits.pushTrackingNotice(notice(tech, await visit(tech, 'Bravo')));
+    await settle();
+    access.mockRestore();
+    expect((await told(admin)).map((row) => row.title)).toEqual(['Schedule — leave now for Fixture Alpha']);
+    expect(await told(tech)).toEqual([]);
+    expect(banners(admin)).toHaveLength(1);
+    expect(banners(tech)).toEqual([]);
+  });
+
+  test('an old sign-in or a shared browser shows that something changed, never whose visit', async () => {
+    await db('push_subscriptions').where({ admin_user_id: admin }).update({ subscription_data: JSON.stringify({ ...SIGNED_IN, session_exp: 1 }) });
+    await moved(await visit(tech, 'Alpha'), tech);
+    await visits.flushBundledPushes({ now: LATER() });
+    await settle();
+    expect(banners(admin).map(({ title, body }) => ({ title, body }))).toEqual([{ title: 'Schedule — a route or clock change', body: 'Open Waves Admin to see it.' }]);
+    expect((await told(tech))[0].title).toBe("Schedule — Fixture Alpha's visit moved");
+  });
+
+  test('a visit that could not be checked again is told without its details', async () => {
+    await moved(await visit(tech, 'Alpha'), tech);
+    const cards = await db('tech_notifications').where({ technician_id: tech });
+    await db('tech_notifications').whereIn('id', cards.map((row) => row.id)).update({ payload: db.raw("jsonb_set(payload::jsonb, '{visit_id}', '\"not-a-visit\"')") });
+    await visits.flushBundledPushes({ now: LATER() });
+    const [row] = await told(tech);
+    expect(row.title).toBe("Schedule — A customer's visit moved");
+    expect(JSON.stringify(row)).not.toMatch(/Fixture/);
+  });
+
+  test('two runs picked up together are two notifications', async () => {
+    for (const last of ['Alpha', 'Bravo']) {
+      await visits.beginAutoDispatchRun(randomUUID());
+      await moved(await visit(tech, last), tech, 'auto_dispatch');
+      const tell = jest.spyOn(require('../services/tech-alerts'), 'tellOffice').mockResolvedValue(false);
+      await visits.pushAutoDispatchSummary({ runId: null });
+      tell.mockRestore();
+    }
+    await visits.beginAutoDispatchRun(null);
+    expect((await told(tech)).map((row) => row.body).sort()).toEqual([expect.stringMatching(/Fixture Alpha/), expect.stringMatching(/Fixture Bravo/)]);
+  });
+
+  test("every notification follows its own setting on the alert page, rung or not", async () => {
+    await visits.notifyTechVisitChange({ visitId: await visit(tech, 'Alpha', NEXT_WEEK), kind: 'assigned', technicianId: tech });
+    await visits.flushBundledPushes({ now: LATER() });
+    expect((await told(tech))[0].metadata).toMatchObject({ choiceKey: 'tech_alert_office' });
+  });
+
+  test("the shared list: a customer's text rings the admin and no technician, and a technician's own bell is empty", async () => {
+    const id = await visit(tech, 'Alpha');
+    const { customer_id: customerId } = await db('scheduled_services').where({ id }).first('customer_id');
+    const { triggerNotification } = require('../services/notification-triggers');
+    const service = require('../services/notification-service');
+    const text = () => triggerNotification('sms_reply', { fromName: 'Fixture Alpha', message: 'The gate is open', threadId: customerId, scopeCustomerId: customerId, twilioSid: `SM${randomUUID().replace(/-/g, '')}` });
+    const seen = async () => (await service.getAdminNotifications(50, 0, { role: 'technician', technicianId: tech })).filter((row) => row.link?.includes(customerId));
+    await text();
+    await settle();
+    expect([banners(admin).length, banners(tech).length]).toEqual([1, 0]);
+    expect(await seen()).toEqual([]);
+    process.env.GATE_TECH_ALERTS = 'true';
+    expect((await seen()).length).toBeGreaterThan(0);
+    await db('notifications').where({ recipient_type: 'admin' }).where('link', 'like', `%${customerId}%`).del();
+  });
+
+  test('a notification that was not saved leaves the change waiting for the next minute', async () => {
+    await moved(await visit(tech, 'Alpha'), tech);
+    const create = jest.spyOn(require('../services/notification-service'), 'notifyAdmin').mockResolvedValueOnce(null);
+    await visits.flushBundledPushes({ now: LATER() });
+    create.mockRestore();
+    expect(await told(tech)).toEqual([]);
+    await visits.flushBundledPushes({ now: LATER() });
+    expect(await told(tech)).toHaveLength(1);
+  });
+
+  test('not clocked in: the admin hears it once a day, and no text goes out', async () => {
+    const day = '2019-04-02';
+    await db('technicians').where({ id: tech }).update({ hire_date: '2019-01-01' });
+    const id = await visit(tech, 'Alpha', day);
+    const at = parseETDateTime(`${day}T09:30`);
+    await db('scheduled_services').where({ id }).update({ status: 'on_site', arrived_at: parseETDateTime(`${day}T09:00`) });
+    const lost = jest.spyOn(require('../services/notification-service'), 'notifyAdmin').mockResolvedValue(null);
+    await sendClockNotices(at); // not saved: the next run tries again
+    await expect(deliverBlockReminder({ id: randomUUID(), technician_id: tech, title: 'Lunch', start_time: '12:00', end_time: '12:30' })).rejects.toThrow('not saved');
+    lost.mockRestore();
+    await sendClockNotices(new Date(at.getTime() + 5 * 60000));
+    await sendClockNotices(new Date(at.getTime() + 10 * 60000));
+    await settle();
+    expect((await told(tech)).map((row) => row.title)).toEqual(['Schedule — Terry is not clocked in']);
+    expect(banners(tech)).toEqual([]);
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+  });
+
+  test("a technician's route block rings the office; an admin's own block still rings their phone", async () => {
+    const block = { id: randomUUID(), date: TOMORROW, start_time: '12:00', end_time: '12:30', title: 'Lunch', notes: '' };
+    await deliverBlockReminder({ ...block, technician_id: tech });
+    const own = randomUUID();
+    await deliverBlockReminder({ ...block, id: own, technician_id: admin });
+    await settle();
+    await db('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'blockId' = ?", [own]).del();
+    expect(banners(tech)).toEqual([]);
+    expect(await cards(tech)).toEqual([]);
+    expect(banners(admin).map((shown) => shown.title).sort()).toEqual(['Lunch at 12:00 PM', 'Schedule — Terry, Lunch at 12:00 PM']);
+  });
+
+  test.each(Object.keys(require('../services/alert-sounds').TECH_ALERT_SOUNDS))('%s: no banner off, a banner on; only a message from the office always goes out', async (techAlert) => {
+    // Kinds that start on the list ring only for who picks Ring.
+    await db('notification_preferences').insert({ admin_user_id: tech, trigger_key: techAlert, level: 'ring' });
+    await push.sendToAdminUser(tech, { title: 'Fixture', body: '', techAlert });
+    expect(banners(tech)).toHaveLength(techAlert === 'tech_office_message' ? 1 : 0);
+    process.env.GATE_TECH_ALERTS = 'true';
+    jest.clearAllMocks();
+    await push.sendToAdminUser(tech, { title: 'Fixture', body: '', techAlert });
+    expect(banners(tech)).toHaveLength(1);
+    await db('notification_preferences').where({ admin_user_id: tech }).del();
+  });
+
+  test('switched back on, the card and the banner are the technician\'s again and the admin gets nothing', async () => {
+    process.env.GATE_TECH_ALERTS = 'true';
+    await moved(await visit(tech, 'Alpha'), tech);
+    await visits.flushBundledPushes({ now: LATER() });
+    await settle();
+    expect(banners(tech).map((shown) => shown.title)).toEqual(['A visit on your route moved']);
+    expect(await hideTurnedOffCards(cards(tech), tech)).toHaveLength(1);
+    expect(await told(tech)).toEqual([]);
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+});

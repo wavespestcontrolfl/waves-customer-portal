@@ -70,6 +70,8 @@ test('the banner kinds: two reminders and the stuck-booking alert keep the night
   expect(BELL_BANNER_KINDS).toEqual({
     estimate_accepted: { nightQuiet: true, nextMorning: true },
     dispute_opened: { nightQuiet: true },
+    // What a technician's phone would have said, while technician alerts are off (tech-alerts.js, owner 2026-12-26).
+    tech_alert_office: { nightQuiet: false },
     sms_operational_followup: { nightQuiet: true },
     call_commitment_overdue: { nightQuiet: true },
     // Owner 2026-11-04.

@@ -1652,11 +1652,13 @@ describe('bell banner triggers', () => {
   });
 
   test('adminOnly keeps a banner off technician phones even for a tech-visible type; without it the type reaches them', async () => {
+    process.env.GATE_TECH_ALERTS = 'true'; // off, no type reaches them (tech-alerts-off-postgres.test.js)
     await triggerNotification('call_commitment_overdue', bannerPayload, { pushOnly: true, adminOnly: true });
     expect(recipients).toContainEqual({ role: 'admin' });
     withRecipients([{ id: 'admin-1', role: 'admin' }]);
     await triggerNotification('call_commitment_overdue', bannerPayload, { pushOnly: true });
     expect(recipients).not.toContainEqual({ role: 'admin' });
+    delete process.env.GATE_TECH_ALERTS;
   });
 
   test('a test account\'s customer gets no banner', async () => {

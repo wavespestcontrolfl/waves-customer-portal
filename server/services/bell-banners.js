@@ -57,6 +57,8 @@ const BELL_BANNER_KINDS = Object.freeze({
   estimate_accepted: Object.freeze({ nightQuiet: true, nextMorning: true }),
   // A chargeback opened (routes/stripe-webhook.js, owner 2026-12-24): days to answer it, so no banner at night.
   dispute_opened: Object.freeze({ nightQuiet: true }),
+  // What a technician's own phone would have said (tech-alerts.js, owner 2026-12-26): at the hour it happens, as it was.
+  tech_alert_office: Object.freeze({ nightQuiet: false }),
 });
 
 const QUIET_FROM_HOUR = 21;

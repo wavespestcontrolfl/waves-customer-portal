@@ -2,6 +2,9 @@
  * One person's Ring, List and Off picks on real PostgreSQL (owner 2026-12-24, alert-choices.js). DB-gated: skips without
  * DATABASE_URL. Rows are synthetic and removed afterwards; Apple is mocked, so nothing is sent.
  */
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 const SKIP = !process.env.DATABASE_URL;
 const describeDb = SKIP ? describe.skip : describe;
 jest.setTimeout(60000);

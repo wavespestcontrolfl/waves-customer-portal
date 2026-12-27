@@ -1,3 +1,6 @@
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/fawn-weather', () => ({ getCurrent: jest.fn().mockResolvedValue({ station: 'unavailable' }) }));
@@ -121,6 +124,21 @@ describe('storm-watch sweep', () => {
     expect(lifeMin).toBeGreaterThan(119);
     expect(lifeMin).toBeLessThanOrEqual(120);
     expect(message).toBe('70% chance of storms near your 1:30 PM Venice stop.');
+  });
+
+  test('technician alerts off: the office is told once per storm, and nobody\'s phone rings', async () => {
+    delete process.env.GATE_TECH_ALERTS;
+    const tell = jest.spyOn(require('../services/tech-alerts'), 'tellOffice').mockResolvedValue(true);
+    getHourlyRainOutlook.mockResolvedValue(hourlyAt(70));
+    const { notifInsert } = wireDb({ stops: [stop({ first_name: 'Dana', last_name: 'Placeholder' })] });
+    await StormWatch.sweep(NOON_ET);
+    const [[told]] = tell.mock.calls;
+    tell.mockRestore();
+    process.env.GATE_TECH_ALERTS = 'true';
+    expect(notifInsert).toHaveBeenCalledTimes(1);
+    expect(PushService.sendToAdminUser).not.toHaveBeenCalled();
+    expect(told).toMatchObject({ technicianId: 'tech-1', customer: 'Dana Placeholder', banner: false });
+    expect([told.say('Dana Placeholder', 'Terry'), told.why('Terry')]).toEqual(['storm near Dana Placeholder', "Terry's route, 70% chance of storms near the 1:30 PM Venice stop."]);
   });
 
   test('outside ET service hours the sweep is a no-op', async () => {

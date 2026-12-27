@@ -742,6 +742,24 @@ const TRIGGER_REGISTRY = {
       link: p.alertLink || '/admin/leads',
     }),
   },
+  // The phone banner for what a technician would have been told while technician alerts are off (tech-alerts.js, owner
+  // 2026-12-26). It writes the 'schedule' bell row and names this kind; `build` takes the row's own words. Admin-only.
+  tech_alert_office: {
+    label: 'Route and clock changes',
+    category: 'schedule',
+    priority: 'high',
+    group: 'Field Operations',
+    rule: { area: 'Schedule', severity: 'fyi', who: 'person', expiryDays: 7 },
+    adminRoleOnly: true,
+    // A visit's details go only to a phone the staff app has verified, as on the technician's own banner; any other device
+    // (a shared browser, an old sign-in) shows this.
+    elsewhere: { title: 'Schedule — a route or clock change', body: 'Open Waves Admin to see it.' },
+    build: (p) => ({
+      title: p.alertTitle || 'Schedule — the route changed',
+      body: p.alertBody || 'Open the schedule to see it.',
+      link: p.alertLink || '/admin/dispatch?tab=schedule',
+    }),
+  },
   // The phone banner for an upset caller on a live call (GATE_LIVE_CALL_UPSET_ALERT, bell-banners.js kind live_call_upset,
   // owner 2026-11-16). live-call-upset-alert.js writes the bell row (category live_call_upset, one per call) and names
   // this kind with notifyAdmin's bannerKind; `build` takes the row's own words. The call ends within the hour, so the
@@ -1995,7 +2013,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
       // explicit documentation on owner-only triggers; techVisible is the
       // operative flag for both push recipients and bell visibility.
       // adminOnly: a caller that sends the owner a banner (bell-banners.js) skips technicians even for a techVisible type.
-      if (!trigger.techVisible || adminOnly || trigger.ownerOnly) recipientQuery = recipientQuery.where({ role: 'admin' });
+      if (!require('./tech-alerts').ringsTechnicians(trigger, adminOnly)) recipientQuery = recipientQuery.where({ role: 'admin' });
       activeAdmins = await recipientQuery.select('id', 'role', ...(trigger.ownerOnly ? ['email'] : []));
       if (trigger.ownerOnly) {
         const { isFullAccessEmail } = require('./intelligence-bar/ib-access');
@@ -2335,7 +2353,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
               tag: triggerKey === 'sms_reply' && dedupeKey
                 ? `waves-sms_reply-${payload.twilioSid}`
                 : (triggerKey === 'promise_chaser' && dedupeKey ? dedupeKey : pushTagFor(triggerKey, payload, dedupeKey)),
-              priority: trigger.priority,
+              priority: trigger.priority, elsewhere: trigger.elsewhere,
               vibrate: wantsSound ? PRIORITY_VIBRATE[trigger.priority] : [0],
               silent: !wantsSound,
               // iPhone: a per-alert sound file (alert-sounds.js), only when the admin's Sound switch is on.

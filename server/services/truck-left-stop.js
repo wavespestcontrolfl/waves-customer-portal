@@ -149,7 +149,15 @@ async function askOne(card, now) {
   if (answer === 'drop') { await waiting.del(); return; }
   const { waiting: _over, ...payload } = card.payload;
   const asked = await waiting.update({ payload: JSON.stringify({ ...payload, minutes: answer }), created_at: new Date(now), updated_at: new Date(now) });
-  if (asked) {
+  if (asked && !require('./tech-alerts').techAlertsOn()) {
+    const told = await require('./tech-alerts').tellOffice({
+      technicianId: card.technician_id, customer: require('./admin-alert-names').fullName(visit) || 'a stop', key: card.dedupe_key, subject: { type: 'visit', id: String(visit.id) },
+      say: (who, tech) => `${tech} left ${who} still open`, why: () => `On site ${answer} min, and the visit is not closed out`,
+      link: closeoutUrl(visit.id, payload.scheduled_date, answer),
+    });
+    // Not on record: the question waits again for the next minute.
+    if (!told) await db('tech_notifications').where({ id: card.id }).update({ payload: JSON.stringify(card.payload), created_at: card.created_at });
+  } else if (asked) {
     await sendPush(card.technician_id, { cardId: card.id, visit, dedupeKey: card.dedupe_key, minutes: answer, date: payload.scheduled_date, headline: card.message });
   }
 }

@@ -553,6 +553,14 @@ async function cardNudge(tech, visits, now, carryovers = null, { quiet = false }
     await releaseClaim(tech.id, etDate);
     return false;
   }
+  if (!require('./tech-alerts').techAlertsOn()) {
+    const told = await require('./tech-alerts').tellOffice({
+      technicianId: tech.id, key: dedupeKeyFor(tech.id, etDate), banner: !quiet, detail: bodyLines(visits, carry).join('\n'),
+      say: (_who, name) => `${name} has ${visits.length + carry.length} open visit${visits.length + carry.length === 1 ? '' : 's'}`, why: () => headline,
+    });
+    if (!told) await releaseClaim(tech.id, etDate);
+    return told;
+  }
   if (quiet) return true;
   try {
     const PushService = require('./push-notifications');

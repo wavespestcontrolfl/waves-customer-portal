@@ -1,3 +1,6 @@
+// These are the alerts as a technician gets them; tech-alerts-off*.test.js covers the switch off.
+process.env.GATE_TECH_ALERTS = 'true';
+
 // A technician's push gets its sound from its kind (alert-sounds.js TECH_ALERT_SOUNDS), and the kind stays on the server.
 const mockSend = jest.fn(async () => ({ sent: true }));
 jest.mock('../services/apns', () => ({ send: mockSend, status: () => ({ configured: true }) }));

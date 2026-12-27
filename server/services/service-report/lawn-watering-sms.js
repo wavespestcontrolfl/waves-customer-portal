@@ -34,7 +34,7 @@ const { frozenReentryForRecord } = require('./lawn-report-facts');
 const { loadHomePetProfile } = require('../pet-keep-off');
 const { countSegments } = require('../messaging/segment-counter');
 const { PURPOSE_POLICY } = require('../messaging/policy');
-const { sendWateringTechNote } = require('./lawn-watering-tech-note');
+const { sendWateringTechNote, techNoteMessage, TECH_NOTE_REASONS } = require('./lawn-watering-tech-note');
 
 const TEMPLATE_KEY = 'lawn_watering_instruction';
 // Owner 2026-10-23: the short steps go out under their own template
@@ -563,6 +563,9 @@ const READ_FIX = 'Text the customer the watering steps from the product labels, 
 const PHOTO_FIX = 'Text the customer the watering steps from the product labels.';
 const FIX_FOR = { inputs_unreadable: READ_FIX, report_not_built: READ_FIX, no_lawn_read: PHOTO_FIX };
 
+// Technician alerts off (tech-alerts.js): the office reads the words the technician's note would have had.
+const sameWordsAsNote = (noClaim) => (require('../tech-alerts').techAlertsOn() || !TECH_NOTE_REASONS.includes(noClaim.reason) ? '' : `${techNoteMessage(noClaim)} `);
+
 async function alertNoInstruction({ record, svc, notes, noClaim }, deps) {
   if (noClaim && noClaim.reason === LATE_CLOSE) return markLateClose({ record, notes }, deps);
   if (!noClaim || !ALERT_REASONS.includes(noClaim.reason) || !Array.isArray(noClaim.products)) {
@@ -593,7 +596,7 @@ async function alertNoInstruction({ record, svc, notes, noClaim }, deps) {
     }, {
       bell: true,
       dedupeKey,
-      detail: `${NO_INSTRUCTION_DETAIL[noClaim.reason](products)}, so this lawn visit froze no watering instruction and the customer got no watering text. ${FIX_FOR[noClaim.reason] || RULE_FIX}`,
+      detail: `${sameWordsAsNote(noClaim)}${NO_INSTRUCTION_DETAIL[noClaim.reason](products)}, so this lawn visit froze no watering instruction and the customer got no watering text. ${FIX_FOR[noClaim.reason] || RULE_FIX}`,
       metadata: { reason: noClaim.reason, products: noClaim.products, scheduledServiceId: svc.id, serviceRecordId: record.id, customerId: svc.customer_id, dedupeKey },
     });
   } catch (err) {

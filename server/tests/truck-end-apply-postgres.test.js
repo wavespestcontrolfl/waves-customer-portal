@@ -75,6 +75,7 @@ postgres('automatic truck GPS clock-out on PostgreSQL (GATE_TRUCK_CLOCK_OUT)', (
         .whereRaw("COALESCE(metadata->>'dedupeKey', '') LIKE 'truck-end-%'")
         .del();
       await db('tech_notifications').whereIn('technician_id', techIds).del();
+    await db('notifications').whereRaw("metadata->>'technicianId' = ANY(?::text[])", [techIds]).del();
       await db('audit_log').whereIn('action', [apply.SHADOW_AUDIT_ACTION, apply.SKIP_AUDIT_ACTION, apply.LIVE_AUDIT_ACTION]).del();
       await db('scheduled_services').whereIn('technician_id', techIds).del();
       await db('time_weekly_summary').whereIn('technician_id', techIds).del();
@@ -200,6 +201,10 @@ postgres('automatic truck GPS clock-out on PostgreSQL (GATE_TRUCK_CLOCK_OUT)', (
     expect(daily).toBeTruthy();
     const cards = await db('tech_notifications').where({ technician_id: techId, type: apply.AUTO_CLOSE_CARD_TYPE });
     expect(cards).toHaveLength(1);
+    // Technician alerts are off (tech-alerts.js): the office is told, once.
+    const told = await db('notifications').whereRaw("metadata->>'technicianId' = ?", [techId]);
+    expect(told.map((row) => row.title)).toEqual([expect.stringMatching(/^Schedule — the truck clocked \S+ out$/)]);
+    expect(told[0].body).toBe('Clocked out at 5:09 PM, after the last stop');
   });
 
   test('live Case C trims to departure, sets payroll review hold, and retries failed review bell on next tick', async () => {

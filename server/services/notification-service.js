@@ -48,6 +48,9 @@ const NOTIFICATION_CUSTOMER_ID_SQL = `NULLIF(COALESCE(metadata->>'customerId', m
 // no role (internal jobs, tests) sees the full feed, unchanged.
 function scopeAdminFeedToRole(query, role, technicianId = null) {
   if (!role || role === 'admin') return query;
+  // Technician alerts off (tech-alerts.js): their own bell is empty. A caller that names no technician is clearing the
+  // office's rows (a technician read the text), and still does.
+  if (technicianId && !require('./tech-alerts').techAlertsOn()) return query.whereRaw('1 = 0');
   let keys = [];
   try {
     const { TRIGGER_REGISTRY } = require('./notification-triggers');
