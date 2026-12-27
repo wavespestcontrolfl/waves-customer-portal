@@ -2382,10 +2382,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const resetAddressDerivedState = () => {
     if (appliedSuggestionRef.current) {
       // The adopted technician/time was a detour scored at the previous
-      // address; back to auto-assign so the save re-evaluates at this one.
+      // address; back to who the form opens on.
       appliedSuggestionRef.current = false;
-      setTechMode('auto');
-      setTechId('');
+      setTechMode(homeTechId ? 'choose' : 'auto');
+      setTechId(homeTechId);
     }
   };
 
@@ -2596,6 +2596,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [techMode, setTechMode] = useState(defaultTechId ? 'choose' : 'auto');
   const [techId, setTechId] = useState(defaultTechId || '');
   const [techs, setTechs] = useState([]);
+  // Who the form opens on when it was not started from someone's lane: Adam in the admin portal, else the signed-in technician.
+  const [homeTechId, setHomeTechId] = useState('');
   const [skipWeekends, setSkipWeekends] = useState(false);
   const [weekendShift, setWeekendShift] = useState('forward'); // 'forward' (Mon) | 'back' (Fri)
   // Fixed-count recurring: '' (default) means ongoing/auto-extend; any
@@ -3503,6 +3505,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         const r = await adminFetch('/admin/technicians');
         if (r.technicians) setTechs(r.technicians);
         else if (Array.isArray(r)) setTechs(r);
+        if (r.defaultTechnicianId) {
+          setHomeTechId(r.defaultTechnicianId);
+          setTechId((current) => current || r.defaultTechnicianId);
+          setTechMode('choose');
+        }
       } catch { /* techs not critical */ }
     })();
   }, []);
@@ -7460,21 +7467,15 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         {/* Section 3b: Technician — its own section below Recurring */}
         <div style={sectionStyle}>
           <div style={{ fontSize: 16, fontWeight: 600, color: D.text, marginBottom: 10 }}>Technician</div>
-          <div style={{ display: 'flex', gap: 6 }}>
-            {[{ v: 'auto', l: 'Auto' }, { v: 'choose', l: 'Choose' }].map(o => (
-              <button key={o.v} onClick={() => setTechMode(o.v)} style={{
-                flex: 1, padding: '10px 8px', borderRadius: 8, border: `1px solid ${techMode === o.v ? D.teal : D.border}`,
-                background: techMode === o.v ? 'var(--surface-active)' : D.input, color: techMode === o.v ? 'var(--waves-ocean)' : D.text,
-                fontSize: 14, cursor: 'pointer', minHeight: 44,
-              }}>{o.l}</button>
-            ))}
-          </div>
-          {techMode === 'choose' && (
-            <select aria-label="Technician" value={techId} onChange={e => setTechId(e.target.value)} style={{ ...inputStyle, marginTop: 8 }}>
-              <option value="">Select technician...</option>
-              {techs.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
-          )}
+          <select
+            aria-label="Technician"
+            value={techMode === 'choose' ? techId : ''}
+            onChange={(e) => { setTechMode(e.target.value ? 'choose' : 'auto'); setTechId(e.target.value); }}
+            style={inputStyle}
+          >
+            <option value="">Auto</option>
+            {techs.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
         </div>
 
         {/* Section 4: Notes & Confirm */}

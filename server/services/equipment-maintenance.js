@@ -48,6 +48,8 @@ async function checkMaintenanceDue() {
     const today = etDateString();
     let overdueCount = 0;
     let dueSoonCount = 0;
+    const openBefore = new Set(await db('maintenance_alerts').whereIn('status', ['new', 'acknowledged']).pluck('id'));
+    const due = [];
 
     for (const schedule of schedules) {
       const { isOverdue, isDueSoon } = dueStateOf(schedule);
@@ -62,12 +64,14 @@ async function checkMaintenanceDue() {
       // Generate alerts
       if (isOverdue) {
         overdueCount++;
-        await generateMaintenanceAlert(schedule, true);
+        due.push({ alert: await generateMaintenanceAlert(schedule, true), schedule, isOverdue });
       } else if (isDueSoon) {
         dueSoonCount++;
-        await generateMaintenanceAlert(schedule, false);
+        due.push({ alert: await generateMaintenanceAlert(schedule, false), schedule, isOverdue });
       }
     }
+
+    await require('./service-due-bell').noteServiceDue(due.filter(({ alert }) => !openBefore.has(alert.id)));
 
     // Check for follow-ups due
     const followUps = await db('maintenance_records')

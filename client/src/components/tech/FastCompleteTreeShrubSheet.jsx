@@ -267,11 +267,15 @@ function warningText(warning) {
   return '';
 }
 
-// The suggestion rows: this month's products the catalog still has (never an
-// injection), each starting off, with last time's amount when the server has one.
+// The month's rows: this month's products the catalog still has (never an injection). One with last time's amount
+// starts on (owner 2026-12-27). One with no amount, a warning, an N/P blackout or no room under the yearly cap starts
+// off, for the tech to tap; so does every one when the history behind those warnings could not be read.
 function monthRows(data, products, lastVisit) {
   const byId = new Map(products.map((product) => [String(product.id), product]));
   const lastAmounts = lastAmountsOf(lastVisit);
+  const warned = new Set(normalizedContextWarnings(data).map((warning) => String(warning.productId)));
+  const startsOn = (row) => row.fromLast && !row.npBlackout && !warned.has(String(row.productId)) && data.warningsUnavailable !== true && data.neonicCap?.available !== false
+    && evaluateNeonicCap(data.neonicCap, [...rows, { ...row, active: true }]).holds.length === 0;
   const seen = new Set();
   const rows = [];
   for (const month of Array.isArray(data?.monthProducts) ? data.monthProducts : []) {
@@ -279,7 +283,8 @@ function monthRows(data, products, lastVisit) {
     const product = byId.get(id);
     if (!product || seen.has(id)) continue;
     seen.add(id);
-    rows.push(productRow(product, { method: monthMethod(month.method, product), last: month.lastAmount || lastAmounts[id] || null, bedSqft: data?.bedSqft, bedSqftEstimated: data?.bedSqftEstimated }));
+    const row = productRow(product, { method: monthMethod(month.method, product), last: month.lastAmount || lastAmounts[id] || null, bedSqft: data?.bedSqft, bedSqftEstimated: data?.bedSqftEstimated });
+    rows.push({ ...row, active: startsOn(row) });
   }
   return rows;
 }

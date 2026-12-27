@@ -2790,7 +2790,6 @@ function VisitStepProducts({
   return (
     <>
       <VoiceFillReview voice={productVoice} locked={locked} />
-      {talk.on && !products.rows.length && <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={() => products.applyFill(talk.usual(), {})}>Usual mix</Button>}
       {productsOpen || !classic ? (
         <ProductsSection
           products={boraCare.otherProducts}
