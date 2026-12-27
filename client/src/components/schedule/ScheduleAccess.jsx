@@ -288,7 +288,7 @@ function LoadFailed({ onRetry }) {
 // `onChanged` (Details only) refetches the day after a gate change and
 // resolves to this stop's fresh row, or null; the section then shows the
 // fresh row's codes while the sheet keeps its own snapshot.
-export function ScheduleAccessSection({ service, variant = 'sheet', actions = false, onChanged }) {
+export function ScheduleAccessSection({ service, variant = 'sheet', actions, onChanged }) {
   const [fresh, setFresh] = useState(null);
   const current = fresh && service && String(fresh.id) === String(service.id) ? fresh : service;
   const lines = accessLinesOf(current);
@@ -297,7 +297,7 @@ export function ScheduleAccessSection({ service, variant = 'sheet', actions = fa
   const [confirming, setConfirming] = useState(null);
   const panel = variant !== 'sheet';
   const rows = acceptedRowsFor(current, accepted.rows, lines);
-  const act = actions ? gate : null;
+  const act = actions && !panel ? gate : null;
   const tools = gateToolsOf(current, act);
   // With one code there is nothing to choose between, so Worked is offered only from two (owner 2026-12-24).
   const canSayWorked = new Set(lines.map((line) => line.entryId).filter(Boolean)).size > 1;
