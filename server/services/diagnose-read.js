@@ -85,7 +85,7 @@ function rowOf(slug, answer) {
 // Opens by itself only when the photo settles it and no look-alike reads any differently on this stop. What goes on a lawn waits for one
 // check by hand (owner 2026-12-08).
 async function openedBy([first, ...rest], visit) {
-  if (!first?.sure || rest.some(({ sure }) => sure) || !photoSettles(first.slug)) return null;
+  if (!first?.sure || BROWN_PATCH.includes(first.slug) || rest.some(({ sure }) => sure) || !photoSettles(first.slug)) return null;
   const others = lookAlikesOf(first.slug).map(([slug]) => slug);
   const answers = await answersFor([first.slug, ...others], visit);
   const answer = answers.get(first.slug);
@@ -114,7 +114,7 @@ async function readDiagnosis({ images, line: askedLine = '', grassType: askedGra
   const answer = await look(photos, { system: pickPrompt(), text: `Read the ${photos.length === 1 ? 'photo' : `${photos.length} photos`} above.`, schema: PICK_SCHEMA, timeoutMs: 40 * 1000, validate: rejectPick });
   if (!answer?.ok) return { ok: false, status: 503, error: 'Could not read the photos. Try again.' };
   const { json } = answer;
-  const problem = json.shows === 'problem' ? await problemResult(photos, json, { ...visit, line, viewer }) : { check: null, open: null, rows: [] };
+  const problem = json.shows === 'problem' ? await problemResult(photos, json, { ...visit, line, grassType, viewer }) : { check: null, open: null, rows: [] };
   const isText = json.shows === 'label' || json.shows === 'gate_code';
   return {
     ok: true,

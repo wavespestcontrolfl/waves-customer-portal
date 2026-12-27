@@ -93,6 +93,9 @@ test('a brown patch always shows all four, and none of them opens by itself', as
   const { result } = await read();
   expect(result.rows.map(({ slug }) => slug).sort()).toEqual(['chinch-bug', 'drought-irrigation-stress', 'large-patch', 'take-all-root-rot']);
   expect(result.open).toBeNull();
+  await approve(); // nothing approved: all four read Ask Adam, and still none opens
+  looks(picked(['large-patch']), best(['large-patch', 'yes']));
+  expect((await read()).result.open).toBeNull();
 });
 
 describe('opens by itself', () => {
@@ -124,7 +127,7 @@ describe('on a visit', () => {
   const answerOn = async (slug, line, over) => { looks(picked([slug]), best([slug, 'likely'])); return rowNamed(await read({ line: 'pest', visit: { ...visit, line, ...over } }), slug).answer; };
   test('another service\'s problem is Ask Adam', async () => {
     expect((await answerOn('ghost-ant', 'pest')).answer).toBe('use');
-    expect((await answerOn('ghost-ant', 'lawn')).answer).toBe('adam');
+    for (const line of ['lawn', 'termite', 'mosquito', 'rodent']) expect((await answerOn('ghost-ant', line)).answer).toBe('adam');
     expect((await answerOn('mealybug', 'tree_shrub')).answer).toBe('use');
     expect((await answerOn('mealybug', 'pest')).answer).toBe('adam');
   });
@@ -136,6 +139,10 @@ describe('on a visit', () => {
   test('a strong Taurus spray waits unless this home has room for it this year', async () => {
     expect((await answerOn('carpenter-ant', 'pest')).answer).toBe('use');
     expect((await answerOn('carpenter-ant', 'pest', { taurusHigh: false })).answer).toBe('adam');
+  });
+  test('off a visit the grass picked counts, and none picked is St. Augustine', async () => {
+    const off = async (grassType) => { looks(picked(['doveweed']), best(['doveweed', 'likely'])); return rowNamed(await read({ line: 'lawn', grassType }), 'doveweed').answer.answer; };
+    expect([await off(''), await off('bahia')]).toEqual(['use', 'adam']);
   });
   test('off a visit the home is not known, so Taurus waits', async () => {
     looks(picked(['carpenter-ant']), best(['carpenter-ant', 'likely']));
