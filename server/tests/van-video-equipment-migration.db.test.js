@@ -3,7 +3,7 @@ const SKIP = !process.env.DATABASE_URL;
 
 (SKIP ? describe.skip : describe)('van video equipment (real PG)', () => {
   const migration = require('../models/migrations/20261227212000_van_video_equipment');
-  const MATCH = "name ~* 'battery.*(box|switch)|remote|total ?mount|kings'";
+  const MATCH = "name ~* 'battery.*(box|switch)|remote|total ?mount|(green|gray).*tip'";
   let db;
   let trx;
   beforeAll(() => { db = require('../models/db'); });
@@ -15,11 +15,11 @@ const SKIP = !process.env.DATABASE_URL;
   afterEach(async () => { await trx.rollback(); });
   const found = () => trx('equipment').whereRaw(MATCH).orderBy('name').select('name', 'status', 'current_hours');
 
-  test('adds the five items once, in use, with no made-up hours', async () => {
+  test('adds the six items once, in use, with no made-up hours', async () => {
     await migration.up(trx);
     await migration.up(trx);
     const rows = await found();
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(6);
     expect(rows.every((row) => row.status === 'active' && row.current_hours === null)).toBe(true);
   });
 

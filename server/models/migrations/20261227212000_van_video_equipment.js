@@ -1,7 +1,8 @@
 /**
  * Van equipment the owner filmed and photographed as missing from the list (owner 2026-12-27: "some missing inventory or some equipment items here").
  *
- * Only what the pictures show: no price, purchase date, hose length or use is given, so none is written.
+ * Only what the pictures show: no price, purchase date or use is given, so none is written.
+ * The green tip is stamped LESCO; dealers list LESCO's green tip as 3 gpm, part 007668. No source gives a gray tip's flow, so none is written.
  * Added only when no equipment row, in use or not, already looks like it; otherwise it is logged and left alone.
  * down() is a no-op: a row can hold history or edits by then.
  */
@@ -13,7 +14,8 @@ const ITEMS = [
   { name: 'Battery disconnect switch, red (truck)', like: ['%battery%', '%switch%'] },
   { name: 'Wireless UP/DOWN remotes, blue (set of 2)', like: ['%remote%'] },
   { name: 'TotalMount remote holders, white (set of 2)', make: 'TotalMount', like: ['%total%mount%'] },
-  { name: 'Kings Sprayers 1/2 in spray hose, 800 PSI (loose coil)', make: 'Kings Sprayers', like: ['%kings%', '%hose%'] },
+  { name: 'LESCO green 3 gpm lawn gun tip', make: 'LESCO', model: '007668', category: 'tool', like: ['%green%', '%tip%'] },
+  { name: 'Gray lawn gun tip', category: 'tool', like: ['%gray%', '%tip%'] },
 ];
 
 exports.up = async function up(knex) {
@@ -32,7 +34,7 @@ exports.up = async function up(knex) {
     }
     // The seeds' defaults (0 hours, a tax method) would be facts nobody gave.
     const [added] = await knex('equipment').insert({
-      ...item, category: 'other', status: 'active', current_hours: null, depreciation_method: null, notes: `Seen in the owner's van video and photos; ${MIGRATION}.`,
+      category: 'other', ...item, status: 'active', current_hours: null, depreciation_method: null, notes: `Seen in the owner's van video and photos; ${MIGRATION}.`,
     }).returning('id');
     await require('../../services/audit-log').recordAuditEvent({
       actor_type: 'system', action: `migration:${MIGRATION}:added`, resource_type: 'equipment', resource_id: String(added.id),
