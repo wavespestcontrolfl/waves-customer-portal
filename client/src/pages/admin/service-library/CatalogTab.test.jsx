@@ -94,7 +94,7 @@ describe("service catalog", () => {
       ["Inactive1", ["Wasp Visit"]],
       ["Archived1", ["Old Package"]],
     ]);
-    expect(search()).not.toHaveAttribute("placeholder");
+    expect(search()).toHaveAttribute("placeholder", "Search");
     expect(screen.getByRole("button", { name: "Add Service" })).toBeEnabled();
   });
 

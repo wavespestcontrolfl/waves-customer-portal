@@ -71,7 +71,7 @@ describe("Prices list", () => {
 
   it("opens every service from one list, and goes back to it", async () => {
     renderPanel();
-    expect(screen.getByRole("searchbox")).not.toHaveAttribute("placeholder");
+    expect(screen.getByRole("searchbox")).toHaveAttribute("placeholder", "Search");
     for (const name of ["Pest", "Lawn", "Trees & shrubs", "Palms", "Mosquito", "Termite", "Rodent", "One-time", "WaveGuard", "Labor & fees", "Price history"]) {
       fireEvent.click(screen.getByRole("button", { name }));
       expect(screen.getByRole("heading", { level: 2, name })).toBeInTheDocument();

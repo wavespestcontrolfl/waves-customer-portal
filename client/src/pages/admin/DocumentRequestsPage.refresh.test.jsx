@@ -119,7 +119,7 @@ it("omits the 5 KPI stat cards and never fetches /admin/contracts/requests/stats
   expect(adminFetch.mock.calls.some(([p]) => p.includes("/requests/stats"))).toBe(false);
 });
 
-it("renders blank search input, preserved status tab state, primary row actions, and ghost destructive cancel flow", async () => {
+it("renders the search input, preserved status tab state, primary row actions, and ghost destructive cancel flow", async () => {
   adminFetch.mockImplementation((path) => {
     if (path.startsWith("/admin/contracts/requests?")) {
       return Promise.resolve(response({ requests: [request("r1", "Bora-Care Wood Treatment Agreement")] }));
@@ -132,7 +132,7 @@ it("renders blank search input, preserved status tab state, primary row actions,
 
   const searchInput = screen.getByLabelText("Search requests");
   expect(searchInput).toHaveAttribute("type", "search");
-  expect(searchInput).not.toHaveAttribute("placeholder");
+  expect(searchInput).toHaveAttribute("placeholder", "Search");
 
   const openTab = screen.getByRole("button", { name: "Open" });
   expect(openTab).toHaveAttribute("aria-current", "page");

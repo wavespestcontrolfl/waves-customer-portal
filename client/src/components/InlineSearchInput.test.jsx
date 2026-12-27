@@ -8,7 +8,7 @@ import { InlineSearchInput } from "./InlineSearchInput";
 afterEach(cleanup);
 
 describe("InlineSearchInput", () => {
-  it("renders a decorative Waves face with accessible name, no placeholder, and forwards ref/onChange", () => {
+  it("renders a decorative Waves face with an accessible name and a gray hint, and forwards ref/onChange", () => {
     const ref = createRef();
     const onChange = vi.fn();
     const { container } = render(
@@ -17,7 +17,7 @@ describe("InlineSearchInput", () => {
 
     const input = screen.getByRole("textbox", { name: "Search tips" });
     expect(ref.current).toBe(input);
-    expect(input).not.toHaveAttribute("placeholder");
+    expect(input).toHaveAttribute("placeholder", "Search");
     expect(input.style.paddingLeft).toBe("40px");
     const icon = container.querySelector('[data-icon="waves-face"]');
     expect(icon).toBeInTheDocument();
@@ -26,7 +26,7 @@ describe("InlineSearchInput", () => {
     fireEvent.focus(input);
     expect(input).toHaveAttribute("placeholder", "Search");
     fireEvent.blur(input);
-    expect(input).not.toHaveAttribute("placeholder");
+    expect(input).toHaveAttribute("placeholder", "Search");
 
     fireEvent.change(input, { target: { value: "bifen" } });
     expect(onChange).toHaveBeenCalledOnce();

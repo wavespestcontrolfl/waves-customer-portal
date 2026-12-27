@@ -157,7 +157,6 @@ function VisitSearchBox({ inputRef, query, setQuery, onType, inUse, onClear }) {
           className="ask-bar__search"
           data-own-mic="true"
           ref={inputRef}
-          restHint="Search"
           value={query}
           onChange={(e) => onType(e.target.value)}
           aria-label="Search"

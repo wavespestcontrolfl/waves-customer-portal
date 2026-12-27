@@ -121,7 +121,7 @@ it("lists what changed first and says each keyword's standing in words", async (
   expect(rowFor("unchecked keyword")).toHaveTextContent("Not checked");
 });
 
-it("finds keywords by city or service from one blank search box", async () => {
+it("finds keywords by city or service from one search box", async () => {
   await renderDashboard({
     summary: { total: 3, checked: 3, onPageOne: 3 },
     rankings: [
@@ -132,7 +132,7 @@ it("finds keywords by city or service from one blank search box", async () => {
   });
   const box = screen.getByRole("searchbox", { name: "Search keywords" });
   expect(box).toHaveValue("");
-  expect(box).not.toHaveAttribute("placeholder");
+  expect(box).toHaveAttribute("placeholder", "Search");
   expect(screen.queryByRole("button", { name: "Pest Control" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Sarasota" })).not.toBeInTheDocument();
 

@@ -314,10 +314,10 @@ describe("Contracts Templates search-only list & direct send flow", () => {
     ]);
   });
 
-  it("uses blank search inputs with accessible labels, shared primary actions, ghost toggles, and preserved channel selection", async () => {
+  it("uses search inputs with accessible labels, shared primary actions, ghost toggles, and preserved channel selection", async () => {
     const templateSearch = screen.getByLabelText("Search templates");
     expect(templateSearch).toHaveAttribute("type", "search");
-    expect(templateSearch).not.toHaveAttribute("placeholder");
+    expect(templateSearch).toHaveAttribute("placeholder", "Search");
 
     const newButton = screen.getByRole("button", { name: "New template" });
     expect(newButton).toHaveClass("ui-btn-primary");
@@ -328,7 +328,7 @@ describe("Contracts Templates search-only list & direct send flow", () => {
 
     const customerSearch = screen.getByLabelText("Customer");
     expect(customerSearch).toHaveAttribute("type", "search");
-    expect(customerSearch).not.toHaveAttribute("placeholder");
+    expect(customerSearch).toHaveAttribute("placeholder", "Search");
 
     expect(screen.getByRole("button", { name: "Edit" })).toHaveClass("ui-btn-primary");
     expect(screen.getByRole("button", { name: "Today" })).toHaveClass("ui-btn-primary");

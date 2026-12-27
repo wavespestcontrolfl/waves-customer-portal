@@ -135,7 +135,7 @@ describe('CustomersPageV2 workflow state', () => {
     const controls = within(screen.getByRole('region', { name: 'Customers controls' }));
     const newCustomer = controls.getByRole('button', { name: 'New customer' });
     const field = controls.getByRole('searchbox', { name: 'Search' });
-    expect(field).not.toHaveAttribute('placeholder');
+    expect(field).toHaveAttribute('placeholder', 'Search');
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.getAllByRole('button', { name: 'New customer' })).toHaveLength(1);
     expect(newCustomer).toHaveClass('ui-btn-primary');

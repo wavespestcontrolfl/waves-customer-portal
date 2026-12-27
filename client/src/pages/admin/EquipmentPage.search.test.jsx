@@ -84,11 +84,11 @@ describe('the edit form shows the row as it is stored', () => {
 });
 
 describe('search', () => {
-  it('is a blank, labelled box that narrows the list by any word on the row', async () => {
+  it('is a labelled box that narrows the list by any word on the row', async () => {
     mountAssets();
     await screen.findByText(METER.name);
     const search = screen.getByRole('searchbox', { name: 'Search equipment' });
-    expect(search).not.toHaveAttribute('placeholder');
+    expect(search).toHaveAttribute('placeholder', 'Search');
 
     fireEvent.change(search, { target: { value: 'sn-7781' } });
     expect(names()).toEqual([METER.name]);

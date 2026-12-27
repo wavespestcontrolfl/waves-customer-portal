@@ -155,7 +155,7 @@ describe("BillingRecoveryPage tabs and search", () => {
     mockReads({ review: [{ ...visit, scheduled_service_id: "visit-2", customer: "Review Customer", prepaid: 50, review_reasons: ["partial_prepay", "service_type"] }] });
     renderPage();
     await waitFor(() => expect(tabNames()).toEqual(["Visits 2", "Drafts 2", "Unpaid 1", "Risk 1"]));
-    expect(screen.getByRole("searchbox", { name: "Search" })).not.toHaveAttribute("placeholder");
+    expect(screen.getByRole("searchbox", { name: "Search" })).toHaveAttribute("placeholder", "Search");
     const expected = {
       "queue customer": [1, 0, 0, 0],
       "  10/20 ": [2, 1, 0, 0],

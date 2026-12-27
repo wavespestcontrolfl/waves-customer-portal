@@ -62,12 +62,12 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Reports list", () => {
-  it("asks for one list and shows a blank search box instead of filters", async () => {
+  it("asks for one list and shows a search box instead of filters", async () => {
     mount();
     await screen.findByText("Customer a");
     expect(asked.filter((path) => path.startsWith("/admin/projects?"))).toEqual(["/admin/projects?limit=500&offset=0"]);
     expect(screen.queryAllByRole("combobox")).toHaveLength(0);
-    expect(screen.getByRole("searchbox", { name: "Search" })).not.toHaveAttribute("placeholder");
+    expect(screen.getByRole("searchbox", { name: "Search" })).toHaveAttribute("placeholder", "Search");
   });
 
   it("still reaches every row the status and type filters reached, by typing the same words", async () => {

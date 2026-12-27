@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ActionFeedback, Badge, Button, Checkbox, Field, Input, Select } from "../../components/ui";
+import { ActionFeedback, Badge, Button, Checkbox, Field, Input, SearchInput, Select } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { buildKitIndex, pillForLine } from "./bidChecklistKit";
 import { etDatetimeLocalValue } from "../../lib/timezone";
@@ -213,7 +213,7 @@ function EstimateLink({ bid, estimate, busy, save }) {
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-0 basis-full md:basis-80">
           <Field id="bid-estimate-search" label="Estimate number or customer">
-            <Input value={query} onChange={(event) => setQuery(event.target.value)} autoComplete="off" />
+            <SearchInput aria-label="Estimate number or customer" value={query} onChange={(event) => setQuery(event.target.value)} />
           </Field>
         </div>
         <Button disabled={busy || searching || query.trim().length < 2} onClick={search}>Search estimates</Button>

@@ -381,7 +381,7 @@ describe('saved estimate send confirmation',()=>{
   expect(screen.getByText('Suggested')).toBeInTheDocument();
 
   const search = screen.getByRole('searchbox', { name: 'Search' });
-  expect(search).not.toHaveAttribute('placeholder');
+  expect(search).toHaveAttribute('placeholder', 'Search');
   fireEvent.change(search,{target:{value:'7969'}});
   expect(screen.getByText('Termidor SC')).toBeInTheDocument();
   expect(screen.queryByText('LESCO 0-0-16')).not.toBeInTheDocument();
