@@ -6,6 +6,8 @@
 
 **Reasoning:** A service has no tier, so a metal shield would read as a Gold or Silver customer. Beside the name, the mark fell to its own line on long names; before the arrow it holds one place on every row.
 
+**Also gone (owner, same day):** the line of facts under a service's name, such as "Recurring, Bi-monthly, 60 min", in the list and at the top of its record. The record's own fields hold them, and searching by them still works.
+
 **Stays as words:** the service named WaveGuard Membership, dropdown choices, setting labels, full sentences, and everything customers see.
 
 **Revisit if:** services ever belong to a single tier.
