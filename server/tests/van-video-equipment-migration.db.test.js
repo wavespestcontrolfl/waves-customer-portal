@@ -1,0 +1,32 @@
+// Migration 20261227212000 on real Postgres. Each test runs inside a transaction that is always rolled back.
+const SKIP = !process.env.DATABASE_URL;
+
+(SKIP ? describe.skip : describe)('van video equipment (real PG)', () => {
+  const migration = require('../models/migrations/20261227212000_van_video_equipment');
+  const MATCH = "name ~* 'battery.*(box|switch)|remote|total ?mount|kings'";
+  let db;
+  let trx;
+  beforeAll(() => { db = require('../models/db'); });
+  afterAll(async () => { if (db) await db.destroy(); });
+  beforeEach(async () => {
+    trx = await db.transaction();
+    await trx('equipment').whereRaw(MATCH).update({ name: 'Renamed for this test' });
+  });
+  afterEach(async () => { await trx.rollback(); });
+  const found = () => trx('equipment').whereRaw(MATCH).orderBy('name').select('name', 'status', 'current_hours');
+
+  test('adds the five items once, in use, with no made-up hours', async () => {
+    await migration.up(trx);
+    await migration.up(trx);
+    const rows = await found();
+    expect(rows).toHaveLength(5);
+    expect(rows.every((row) => row.status === 'active' && row.current_hours === null)).toBe(true);
+  });
+
+  test('leaves an item the office already lists', async () => {
+    await trx('equipment').insert({ name: 'NOCO Group 31 battery box', category: 'other', status: 'retired' });
+    await migration.up(trx);
+    const boxes = (await found()).filter((row) => /box/i.test(row.name));
+    expect(boxes.map((row) => [row.name, row.status])).toEqual([['NOCO Group 31 battery box', 'retired']]);
+  });
+});
