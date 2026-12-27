@@ -107,6 +107,20 @@ test('Copy hands Safari the pending answer inside the tap and never shows the pa
   expect(screen.queryByText(PASSWORD)).not.toBeInTheDocument();
 });
 
+test('a copy the browser blocks after the row was closed never writes over the clipboard', async () => {
+  let block;
+  vi.stubGlobal('ClipboardItem', class {});
+  vi.stubGlobal('navigator', { clipboard: { write: () => new Promise((_resolve, reject) => { block = reject; }), writeText: vi.fn(async () => {}) } });
+  await openVendor();
+  fireEvent.click(screen.getByRole('button', { name: 'Copy password' }));
+  await settle(); // the password has arrived
+  fireEvent.click(row());
+  block(new Error('NotAllowedError'));
+  await settle();
+  expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+  expect(screen.queryByText(/copied|Failed/)).not.toBeInTheDocument();
+});
+
 test('a browser without ClipboardItem still copies, and a refusal says why', async () => {
   vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn(async () => {}) } });
   await openVendor();

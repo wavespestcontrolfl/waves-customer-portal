@@ -7,13 +7,14 @@ import { adminFetch } from "./inventoryCompactHelpers";
 const HIDE_AFTER_MS = 30_000;
 
 // Safari copies only inside the tap itself, so it is handed the answer still on its way.
-async function copyWhenReady(password) {
+async function copyWhenReady(password, stillOpen) {
   try {
     const blob = password.then((text) => new Blob([text], { type: "text/plain" }));
     blob.catch(() => {});
     await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
   } catch {
     const text = await password; // a refusal from the server is the reason to show
+    if (!stillOpen()) throw new Error("This row was closed."); // never over something copied since
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -59,18 +60,19 @@ export function VendorPassword({ vendor, showToast }) {
   const use = async (work) => {
     turn.current += 1;
     const mine = turn.current;
+    const stillOpen = () => mine === turn.current;
     setBusy(true);
     try {
-      await work(shown === null ? ask() : Promise.resolve(shown));
+      await work(shown === null ? ask() : Promise.resolve(shown), stillOpen);
     } catch (e) {
-      if (mine === turn.current) showToast(`Failed: ${e.message}`);
+      if (stillOpen()) showToast(`Failed: ${e.message}`);
     } finally {
-      if (mine === turn.current) setBusy(false);
+      if (stillOpen()) setBusy(false);
     }
   };
   const show = () => use(async (password) => setShown(await password));
-  const copy = () => use(async (password) => {
-    await copyWhenReady(password);
+  const copy = () => use(async (password, stillOpen) => {
+    await copyWhenReady(password, stillOpen);
     showToast("Password copied");
   });
   return (
