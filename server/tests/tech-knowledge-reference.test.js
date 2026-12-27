@@ -202,15 +202,15 @@ describe('GET /api/tech/knowledge/reference', () => {
       // Species: approved entries, each with its fully credited pictures
       const ant = body.species.find((s) => s.id === 'ghost-ant');
       expect(ant.libraryPhotos.length).toBeGreaterThan(0);
-      for (const photo of body.species.flatMap((s) => s.libraryPhotos)) {
+      for (const photo of body.species.flatMap((s) => s.libraryPhotos).filter((p) => !p.aiMade)) {
         expect(photo.author).toBeTruthy();
         expect(photo.license).toMatch(/^(CC|Public domain)/);
         expect(photo.licenseUrl).toMatch(/^https:/);
         expect(photo.source).toMatch(/^https:/);
       }
-      const noPicture = body.species.find((s) => s.id === 'royal-palm-bug');
-      expect(noPicture.libraryPhotos).toEqual([]);
-      expect(noPicture.fieldChecks).toEqual([]);
+      // An AI picture reaches staff marked as one
+      expect(body.species.find((s) => s.id === 'mower-scalping').libraryPhotos).toEqual([expect.objectContaining({ aiMade: true })]);
+      expect(body.species.find((s) => s.id === 'royal-palm-bug').fieldChecks).toEqual([]);
       expect(body.species.find((s) => s.id === 'large-patch').fieldChecks).toEqual([expect.stringMatching(/rotted leaf bases/)]);
       // A draft entry stays hidden, field check and all.
       expect(body.species.find((s) => s.id === 'laurel-wilt')).toBeUndefined();

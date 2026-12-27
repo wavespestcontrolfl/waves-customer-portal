@@ -81,6 +81,7 @@ function PestPhotoFigure({ photo, name, wide }) {
       <figcaption className="mt-2">
         {photo.caption && <div>{photo.caption}</div>}
         {photo.closeRelative && <div className="font-medium">Close relative shown: {photo.closeRelative}</div>}
+        {photo.aiMade && <div className="font-medium">AI picture, not a real case.</div>}
         {photo.author && <>
           <div className="text-14 text-ink-secondary">Photo: {photo.author}. Resized.</div>
           <div className="flex flex-wrap gap-x-5"><DocLink href={photo.licenseUrl}>{photo.license}</DocLink><DocLink href={photo.source}>Source</DocLink></div>
