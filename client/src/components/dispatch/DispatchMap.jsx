@@ -42,16 +42,19 @@ const DONE = '#64748B';
 
 const pinOf = ({ lat, lng }) => (lat == null || lng == null ? null : { lat, lng });
 
-function iconOf(shape, size) {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 28 28">${shape}</svg>`;
+// Each one takes a finger-sized 44 px. `span` is how many units of the drawing, whose middle is 14, fill that.
+const TOUCH = 44;
+function iconOf(shape, span) {
+  const corner = 14 - span / 2;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${TOUCH}" height="${TOUCH}" viewBox="${corner} ${corner} ${span} ${span}">${shape}</svg>`;
   return {
     url: `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`,
-    scaledSize: new window.google.maps.Size(size, size),
-    anchor: new window.google.maps.Point(size / 2, size / 2),
+    scaledSize: new window.google.maps.Size(TOUCH, TOUCH),
+    anchor: new window.google.maps.Point(TOUCH / 2, TOUCH / 2),
   };
 }
-const dot = (color) => iconOf(`<circle cx="14" cy="14" r="8" fill="${color}" stroke="white" stroke-width="2.5"/>`, 34);
-const check = () => iconOf(`<circle cx="14" cy="14" r="9" fill="${DONE}" stroke="white" stroke-width="2"/><path d="M10 14.2l2.8 2.8 5.2-5.6" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`, 28);
+const dot = (color) => iconOf(`<circle cx="14" cy="14" r="8" fill="${color}" stroke="white" stroke-width="2.5"/>`, 36);
+const check = () => iconOf(`<circle cx="14" cy="14" r="9" fill="${DONE}" stroke="white" stroke-width="2"/><path d="M10 14.2l2.8 2.8 5.2-5.6" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`, 44);
 
 /** The words beside a stop. On the right half of the map they stand to its left, so they stay on it. */
 function StopLabel({ stop, left, onOpen }) {
@@ -60,9 +63,11 @@ function StopLabel({ stop, left, onOpen }) {
   return (
     <OverlayViewF position={pinOf(job)} mapPaneName="floatPane" zIndex={late ? 3 : 2} getPixelPositionOffset={offset}>
       <button type="button" onClick={onOpen} aria-label={[customerOf(job), timeOf(job), arrivalWords(stop)].filter(Boolean).join(', ')}
-        className="flex h-8 items-center gap-1 whitespace-nowrap rounded-md border-0 bg-white px-2 text-14 font-medium text-zinc-900 shadow-md u-focus-ring">
-        <span className={cn('font-semibold u-nums', late && 'text-alert-fg')}>{late ? 'Late' : timeOf(job)}</span>
-        <span className="max-w-[8rem] truncate">{customerOf(job)}</span>
+        className="flex h-11 items-center border-0 bg-transparent p-0 text-14 font-medium text-zinc-900 u-focus-ring">
+        <span className="flex h-8 items-center gap-1 whitespace-nowrap rounded-md bg-white px-2 shadow-md">
+          <span className={cn('font-semibold u-nums', late && 'text-alert-fg')}>{late ? 'Late' : timeOf(job)}</span>
+          <span className="max-w-[8rem] truncate">{customerOf(job)}</span>
+        </span>
       </button>
     </OverlayViewF>
   );
@@ -72,7 +77,7 @@ function TechMarker({ route: { tech, name, color }, onOpen }) {
   // The photo is 40 px high: its middle stands on where they are, and the name hangs under it.
   return (
     <OverlayViewF position={pinOf(tech)} mapPaneName="floatPane" zIndex={4} getPixelPositionOffset={(width) => ({ x: -width / 2, y: -20 })}>
-      <button type="button" onClick={onOpen} aria-label={tech.name} className="flex flex-col items-center gap-0.5 border-0 bg-transparent p-0 u-focus-ring">
+      <button type="button" onClick={onOpen} aria-label={tech.name} className="flex min-w-11 flex-col items-center gap-0.5 border-0 bg-transparent p-0 u-focus-ring">
         <TechPhoto tech={tech} color={color} />
         <span className="whitespace-nowrap rounded-md px-2 text-14 font-semibold" style={{ backgroundColor: color, color: NAME_INK[color] || 'white' }}>{name}</span>
       </button>
@@ -103,7 +108,8 @@ function JobMarker({ job, icon, zIndex, onOpen, drag }) {
     if (techId) drag.drop(job.id, techId);
     drag.end(job.id, techId);
   };
-  const moves = drag ? { draggable: true, onDragStart: () => drag.start(job.id), onDragEnd: end } : {};
+  // Said either way: a marker keeps the last answer it was given.
+  const moves = drag ? { draggable: true, onDragStart: () => drag.start(job.id), onDragEnd: end } : { draggable: false };
   return <MarkerF position={position} icon={icon} title={customerOf(job)} zIndex={zIndex} onClick={onOpen} {...moves} />;
 }
 

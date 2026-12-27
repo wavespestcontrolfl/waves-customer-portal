@@ -77,13 +77,14 @@ function startOf(rows, here, day) {
 }
 
 // Late is the rule of the day list (owner 2026-12-23): leaving now, the drive there alone ends past the 2-hour window. Work still open
-// at earlier stops is not added.
-function isLate(row, from, nowMin) {
+// at earlier stops is not added. As there, a stop they are driving to is not late, nor one whose drive cannot be measured.
+function isLate(row, drive, nowMin) {
+  if (drive == null || row.status === 'en_route') return false;
   const range = effectiveWindowRange(row);
-  if (!range) return false;
-  const pin = pinOf(row);
-  return nowMin + (from && pin ? driveMin(from, pin) : 0) > range.endMin;
+  return Boolean(range) && nowMin + drive > range.endMin;
 }
+
+const samePin = (a, b) => Boolean(a && b) && a.lat === b.lat && a.lng === b.lng;
 
 /**
  * The stops one technician still has, in the order they drive them: [{ job_id, arrival_min, late }]. `arrival_min` is the minute of the
@@ -99,10 +100,13 @@ function arrivalsOf(rows, day) {
   const planned = ahead.map(feedRow);
   attachPlannedBlocks(planned, { departureMin: start.at, home: start.from, blockedIntervals: day.blockedIntervals });
   let from = start.from;
+  let drive = null;
   const coming = ahead.map((row, index) => {
-    const late = isLate(row, from, day.nowMin);
-    from = pinOf(row);
-    return { job_id: row.id, arrival_min: planned[index].plannedArrivalMin, late };
+    const pin = pinOf(row);
+    // Services at one address share the drive there.
+    if (index === 0 || !samePin(pin, from)) drive = from && pin ? driveMin(from, pin) : null;
+    from = pin;
+    return { job_id: row.id, arrival_min: planned[index].plannedStopArrivalMin, late: isLate(row, drive, day.nowMin) };
   });
   return [...here.map((row) => ({ job_id: row.id, arrival_min: null, late: false })), ...coming];
 }

@@ -54,6 +54,23 @@ it('late means that leaving now misses the 2-hour window: open work before a sto
   expect(byId(arrivalsOf(rows, day(at(13) - drive + 1))).b.late).toBe(true);
 });
 
+it('is not late where the day list says nothing: a stop they are driving to, and a drive that cannot be measured', () => {
+  const late = (rows) => arrivalsOf(rows, day(at(11, 40))).map((stop) => stop.late);
+  expect(late([row('a', '09:00', A)])).toEqual([true]);
+  expect(late([row('a', '09:00', A, { status: 'en_route' })])).toEqual([false]);
+  expect(late([row('a', '09:00', null)])).toEqual([false]);
+  expect(late([row('a', '14:00', null), row('b', '09:00', B)])).toEqual([false, false]);
+});
+
+it('services done together at one stop are reached together, and are late together', () => {
+  const together = { visit_id: 'v1', customer_id: 'c1' };
+  const rows = [row('a', '11:00', A, together), row('b', '11:00', A, together)];
+  const [a, b] = arrivalsOf(rows, day(at(12, 59)));
+  expect(a.arrival_min).toBe(at(12, 59) + driveMin(TRUCK, A));
+  expect(b.arrival_min).toBe(a.arrival_min);
+  expect([a.late, b.late]).toEqual([true, true]);
+});
+
 it('puts the stop they are driving to first, and keeps the order of the route after it', () => {
   const rows = [row('a', '09:00', A), row('b', '11:00', B), row('c', '10:00', C, { status: 'en_route' })];
   const stops = arrivalsOf(rows, day(at(9, 30)));

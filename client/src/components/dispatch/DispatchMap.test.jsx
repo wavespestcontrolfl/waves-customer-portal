@@ -93,7 +93,15 @@ it('a dot dropped on a row gives the visit to them; elsewhere, and a finished vi
   onDragEnd({});
   expect(drag.drop).toHaveBeenCalledTimes(1);
   expect(drag.end).toHaveBeenCalledTimes(3);
-  expect(google.markers['Done F.'].draggable).toBeUndefined();
+  expect(google.markers['Done F.'].draggable).toBe(false);
+});
+
+it('a dot that could be dragged is held still by saying so: the map library keeps the last answer it was given', () => {
+  const routes = [route('111', 'Ann', [stop('a', 'Stop A.')])];
+  const { rerender } = render(map({ routes, drag: { start: vi.fn(), end: vi.fn(), drop: vi.fn() } }));
+  expect(google.markers['Stop A.'].draggable).toBe(true);
+  rerender(map({ routes }));
+  expect(google.markers['Stop A.'].draggable).toBe(false);
 });
 
 it('a photo that does not load, or was never taken, is their initials', () => {
