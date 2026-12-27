@@ -63,6 +63,22 @@ const day = (n) => etDateString(addETDays(new Date(), n));
     expect(await ask('get_stop_details', { customer_name: 'nobody here' })).toEqual({ error: 'Customer not found' });
   });
 
+  test.each([
+    ['get_stop_details', (r) => r.recent_history], ['get_service_history', (r) => r.services], ['get_lawn_stop_context', (r) => r.recent_lawn_visits],
+  ])('%s: a technician reads past visit notes, without any code filed for the customer or a price', async (tool, rowsOf) => {
+    const who = await customer('Zed', 'Quibble', '1 First St');
+    await visit(who, 0);
+    await trx('property_preferences').insert({ customer_id: who.id, garage_code: 'Bluebird77' });
+    await trx('customer_access_codes').insert({ customer_id: who.id, kind: 'door', life: 'standing', status: 'active', source_type: 'staff', value_hash: randomUUID(), code: '90210' });
+    await trx('service_records').insert({ customer_id: who.id, technician_id: OTHER, status: 'completed', service_date: day(-30), service_type: 'Lawn Care',
+      technician_notes: 'Chinch bugs by the driveway. Used 90210 then bluebird77. Gate code 4821. Quoted $150 for sod.' });
+    const [row] = rowsOf(await ask(tool, { customer_id: who.id }));
+    expect(row.notes).toMatch(/Chinch bugs by the driveway/);
+    expect(row.notes).not.toMatch(/90210|bluebird77|4821|150/i);
+    const [owners] = rowsOf(await ask(tool, { customer_id: who.id }, { ...TECH, techRole: 'admin' }));
+    expect(owners.notes).toMatch(/90210.*4821.*\$150/);
+  });
+
   test('the next visits come with their own address and notes; codes stay out until the day before', async () => {
     const who = await customer('Zed', 'Quibble', '1 First St');
     await visit(who, 1, { notes: 'Gate code 4321. Treat the lanai.', window_start: '09:00', service_address_line1: '9 Rental Rd', service_address_city: 'Parrish', service_address_state: 'FL', service_address_zip: '34219' });

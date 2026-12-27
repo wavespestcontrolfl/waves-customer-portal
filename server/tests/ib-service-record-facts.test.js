@@ -109,7 +109,8 @@ describe('get_stop_details', () => {
   });
 });
 
-describe('a technician login gets no past-visit notes (they can hold access codes)', () => {
+// This file's database has no access-code tables, so the codes cannot be read. The reading case is in tech-tools-field-answers.db.test.js.
+describe('a technician gets no past-visit note when the access codes to hide cannot be read', () => {
   beforeEach(() => {
     state.service_records[0].technician_notes = 'Gate code 4821, lockbox on the side door.';
     // tech-1 is on today's route for this customer, so both reads are authorized.
@@ -123,7 +124,7 @@ describe('a technician login gets no past-visit notes (they can hold access code
     expect(r.error).toBeUndefined();
     const rows = tool === 'get_service_history' ? r.services : r.recent_history;
     expect(rows.length).toBeGreaterThan(0);
-    for (const row of rows) expect(row).not.toHaveProperty('notes');
+    expect(rows[0].notes).toBe('The notes could not be read just now. They are on the customer page.');
     expect(JSON.stringify(r)).not.toContain('4821');
     expect(rows[0].products.map((p) => p.name)).toContain('Sample Fertilizer 16-0-8');
   });

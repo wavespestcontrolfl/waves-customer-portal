@@ -56,7 +56,7 @@ Use for: "tell me about my next stop", "what are the notes for tomorrow's Smith 
   },
   {
     name: 'get_service_history',
-    description: `Get service history for a customer. Shows past services with dates, types, technician notes, products used.
+    description: `Get service history for a customer. Shows past services with dates, types, technician notes, products used. [redacted] in a note is an access code: the current one comes up on the stop on the day of the visit.
 Use for: "what products did we use on the Henderson property last time?", "service history for this customer", "when was their last pest treatment?"`,
     input_schema: {
       type: 'object',
@@ -506,7 +506,7 @@ async function getStopDetails(input, techId = null, technician = false, forTech 
     .where({ customer_id: customer.id, status: 'completed' })
     .orderBy('service_date', 'desc').limit(3)
     .select(SERVICE_RECORD_COLUMNS);
-  const historyFacts = await loadServiceRecordFacts(history, { hideUnit: forTech ? isMlUnit : null });
+  const historyFacts = await loadServiceRecordFacts(history, { hideUnit: forTech ? isMlUnit : null, technician, customerId: customer.id });
 
   // Today's scheduled service — tech callers see only THEIR visit for this
   // customer (the same-day row can belong to another technician); admin/
@@ -562,9 +562,7 @@ async function getStopDetails(input, techId = null, technician = false, forTech 
     recent_history: history.map(h => ({
       date: h.service_date,
       type: h.service_type,
-      // A technician login gets no past-visit notes: they can hold gate or
-      // lockbox codes from another visit, outside the visit-facts guard.
-      ...(technician ? {} : { notes: historyFacts.notesFor(h) }),
+      notes: historyFacts.notesFor(h),
       products: historyFacts.productsFor(h),
       tech: historyFacts.technicianFor(h),
     })),
@@ -586,7 +584,7 @@ async function getServiceHistory(input, techId = null, technician = false, forTe
 
   const records = await query.select(SERVICE_RECORD_COLUMNS);
   const totals = await matchingTotals(query, { returned: records.length, limit });
-  const facts = await loadServiceRecordFacts(records, { hideUnit: forTech ? isMlUnit : null });
+  const facts = await loadServiceRecordFacts(records, { hideUnit: forTech ? isMlUnit : null, technician, customerId: customer.id });
 
   return {
     customer: `${customer.first_name} ${customer.last_name}`,
@@ -594,7 +592,7 @@ async function getServiceHistory(input, techId = null, technician = false, forTe
       date: r.service_date,
       type: r.service_type,
       tech: facts.technicianFor(r),
-      ...(technician ? {} : { notes: facts.notesFor(r) }),
+      notes: facts.notesFor(r),
       products: facts.productsFor(r),
       duration: r.labor_hours ? `${(parseFloat(r.labor_hours) * 60).toFixed(0)} min` : null,
     })),
