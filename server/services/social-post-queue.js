@@ -32,17 +32,23 @@ function parsed(value) {
 
 function resultsOf(post) {
   const stored = parsed(post.platforms_posted);
-  return (Array.isArray(stored) ? stored : []).map((entry) => (typeof entry === 'string' ? { platform: entry } : entry)).filter(Boolean);
+  // A scheduled post saved with no sites goes to the publisher's own default ones.
+  const list = Array.isArray(stored) && stored.length ? stored : (post.scheduled_for && require('./social-media').DEFAULT_PUBLISH_PLATFORMS) || [];
+  return list.map((entry) => (typeof entry === 'string' ? { platform: entry } : entry)).filter(Boolean);
 }
 
 const sitesOf = (entries) => [...new Set(entries.map((entry) => entry.platform).filter((site) => site && site !== 'all'))];
 
+const postedResults = (post) => resultsOf(post).filter((entry) => entry.success === true);
+
 // Never offer a site the post is already on: a second copy would go up there.
 const openSites = (post) => {
-  const entries = resultsOf(post);
-  const done = sitesOf(entries.filter((entry) => entry.success === true));
-  return sitesOf(entries).filter((site) => !done.includes(site));
+  const done = sitesOf(postedResults(post));
+  return sitesOf(resultsOf(post)).filter((site) => !done.includes(site));
 };
+
+// publishToAll refuses the whole post for its link, whatever the captions say.
+const linkRefused = (post) => require('./content/content-guardrails').containsAffiliateMaterial(post.source_url);
 
 // Only a scheduled post parks here. A failed Autopilot draft has its own
 // guarded approval and no scheduled time, so it can never be sent from here.
@@ -58,7 +64,7 @@ function headlineOf(post) {
 function reasonsOf(entries) {
   const reasons = entries.filter((entry) => entry.success !== true)
     .map((entry) => entry.error || (typeof entry.skipped === 'string' ? entry.skipped : ''))
-    .map((text) => (text === AFFILIATE_CODE ? 'It carries an affiliate link' : String(text).replace(/^(Compliance judge|Validation): /, '').trim()));
+    .map((text) => (text === AFFILIATE_CODE ? 'Its link is an affiliate link' : String(text).replace(/^(Compliance judge|Validation): /, '').trim()));
   return [...new Set(reasons.filter(Boolean))];
 }
 
@@ -78,9 +84,10 @@ function present(post) {
   };
 }
 
-// The copy each site will get. A row with no stored copy is written by AI at
+// The copy each site will get; none = Fix cannot help, only dismiss. A row with no stored copy is written by AI at
 // post time, so Fix starts from its description.
 function captionsOf(post) {
+  if (linkRefused(post)) return {};
   const stored = parsed(post.custom_content) || {};
   return Object.fromEntries(openSites(post).map((site) => [site, typeof stored[site] === 'string' ? stored[site] : (post.description || post.title || '')]));
 }
@@ -147,11 +154,18 @@ async function parkUnposted(post, result) {
     await claimed().update({ publish_status: 'pending', status: 'scheduled' });
     return 'waiting';
   }
-  const status = entries.some((entry) => String(entry.error || '').startsWith(JUDGE_PREFIX)) ? 'compliance_rejected' : 'failed';
+  // Sites it reached before this try: it is posted, and this try's answers stay on the row.
+  const before = postedResults(post);
   // publishToAll saved each site's own answer on the row. A refusal of the whole
   // post was not saved: keep the sites asked for, each with that reason.
-  const refusal = refusedWhole && sitesOf(resultsOf(post)).map((platform) => ({ platform, skipped: refusedWhole.skipped }));
-  await claimed().update({ publish_status: status, status, ...(refusal ? { platforms_posted: JSON.stringify(refusal) } : {}) });
+  const refusal = refusedWhole && openSites(post).map((platform) => ({ platform, skipped: refusedWhole.skipped }));
+  const saved = refusal ? { platforms_posted: JSON.stringify([...before, ...refusal]) } : {};
+  if (before.length) {
+    await claimed().update({ publish_status: 'published', status: 'published', published_at: new Date(), ...saved });
+    return 'published';
+  }
+  const status = entries.some((entry) => String(entry.error || '').startsWith(JUDGE_PREFIX)) ? 'compliance_rejected' : 'failed';
+  await claimed().update({ publish_status: status, status, ...saved });
   logger.warn(`[social-post-queue] social ${post.id} posted nowhere: ${status}`);
   try {
     await ringNotPosted(post, reasonsOf(entries));
@@ -164,6 +178,7 @@ async function parkUnposted(post, result) {
 // { site: caption } for the sites to post to: a subset of the post's own sites,
 // so its image or video is already known to suit them.
 function checkedCaptions(post, captions) {
+  if (linkRefused(post)) throw refuse(400, 'Its link is an affiliate link, so it cannot be posted');
   const own = openSites(post);
   const chosen = Object.entries(captions && typeof captions === 'object' && !Array.isArray(captions) ? captions : {});
   if (!chosen.length) throw refuse(400, 'Pick at least one site');
@@ -184,7 +199,7 @@ async function fixPost(id, { captions, scheduledFor } = {}) {
   // The status in the WHERE is the claim: a second tap, or a dismiss, loses.
   const saved = await parkedPosts().where({ id }).update({
     custom_content: JSON.stringify(copy),
-    platforms_posted: JSON.stringify(Object.keys(copy)),
+    platforms_posted: JSON.stringify([...postedResults(post), ...Object.keys(copy)]),
     status: 'scheduled',
     publish_status: 'pending',
     scheduled_for: at,
@@ -200,4 +215,4 @@ async function dismissPost(id) {
   await closeBell(id, 'Left unposted');
 }
 
-module.exports = { listPosts, parkUnposted, fixPost, dismissPost };
+module.exports = { postedResults, listPosts, parkUnposted, fixPost, dismissPost };

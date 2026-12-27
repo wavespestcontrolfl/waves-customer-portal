@@ -3,6 +3,7 @@ const mockPublish = jest.fn();
 const mockPaused = jest.fn();
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/social-media', () => ({
+  DEFAULT_PUBLISH_PLATFORMS: jest.requireActual('../services/social-media').DEFAULT_PUBLISH_PLATFORMS,
   validateContent: jest.requireActual('../services/social-media').validateContent,
   SOCIAL_FLAGS: { automationEnabled: true, scheduledPosts: true, dryRun: false },
   isPausedByAdmin: mockPaused,
@@ -33,8 +34,8 @@ postgres('the Social page list of posts', () => {
   const row = (which = id) => db('social_media_posts').where({ id: which }).first();
   const bells = () => db('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`social-post:${id}`]);
   // publishToAll folds each site's answer into the row before it returns.
-  const answer = (result) => mockPublish.mockImplementationOnce(async ({ postId }) => {
-    await db('social_media_posts').where({ id: postId }).update({ platforms_posted: JSON.stringify(result.platforms), status: result.success ? 'published' : 'failed' });
+  const answer = (result) => mockPublish.mockImplementationOnce(async ({ postId, priorResults = [] }) => {
+    await db('social_media_posts').where({ id: postId }).update({ platforms_posted: JSON.stringify([...priorResults, ...result.platforms]), status: result.success || priorResults.length ? 'published' : 'failed' });
     return result;
   });
   const clean = async () => {
@@ -94,7 +95,35 @@ postgres('the Social page list of posts', () => {
     expect(await row()).toMatchObject({ status: 'scheduled', publish_status: 'pending' });
     mockPublish.mockResolvedValueOnce({ success: false, platforms: [{ platform: 'all', skipped: 'AFFILIATE_LINK_IN_UNAPPROVED_CHANNEL' }] });
     await scheduler.processScheduledPosts();
-    expect((await listPosts()).notPosted.find((post) => post.id === id)).toMatchObject({ sites: ['facebook', 'instagram'], reasons: ['It carries an affiliate link'] });
+    expect((await listPosts()).notPosted.find((post) => post.id === id)).toMatchObject({ sites: ['facebook', 'instagram'], reasons: ['Its link is an affiliate link'] });
+  });
+
+  test('a post saved with no sites offers the default ones, so it can be fixed', async () => {
+    await db('social_media_posts').where({ id }).update({ publish_status: 'failed', platforms_posted: '[]' });
+    expect(Object.keys((await listPosts()).notPosted.find((post) => post.id === id).captions)).toEqual(['facebook', 'instagram', 'linkedin', 'gbp']);
+    await fixPost(id, { captions: { gbp: 'Roof rats walk right in.' } });
+    expect((await row()).platforms_posted).toEqual(['gbp']);
+  });
+
+  test('fixing the rest of a post keeps the site it is already on, and never sends it there again', async () => {
+    const facebook = { platform: 'facebook', success: true, postId: 'fb-1' };
+    await db('social_media_posts').where({ id }).update({ publish_status: 'failed', status: 'failed', platforms_posted: JSON.stringify([facebook, { platform: 'instagram', success: false, error: 'x' }]) });
+    await fixPost(id, { captions: { instagram: CAPTIONS.instagram } });
+    answer({ success: false, platforms: [{ platform: 'instagram', success: false, error: 'Reel refused' }] });
+    await scheduler.processScheduledPosts();
+    expect(mockPublish.mock.calls.at(-1)[0]).toMatchObject({ channels: ['instagram'], priorResults: [facebook] });
+    expect(await row()).toMatchObject({ status: 'published', publish_status: 'published', platforms_posted: [facebook, { platform: 'instagram', success: false }] });
+    expect((await listPosts()).posted.find((post) => post.id === id)).toMatchObject({ sites: ['facebook', 'instagram'], failedSites: ['instagram'] });
+  });
+
+  test('a post refused for its link offers no Fix, only leaving it unposted', async () => {
+    const { containsAffiliateMaterial } = require('../services/content/content-guardrails');
+    const link = 'https://www.amazon.com/dp/B000000000?tag=synthetic-20';
+    expect(containsAffiliateMaterial(link)).toBe(true);
+    await db('social_media_posts').where({ id }).update({ publish_status: 'failed', source_url: link });
+    expect((await listPosts()).notPosted.find((post) => post.id === id).captions).toEqual({});
+    await expect(fixPost(id, { captions: CAPTIONS })).rejects.toMatchObject({ statusCode: 400 });
+    await dismissPost(id);
   });
 
   test('a dismissed post leaves the list, closes its bell and can no longer be fixed', async () => {

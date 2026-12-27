@@ -905,7 +905,9 @@ const ContentScheduler = {
         // results afterwards). Pass it through so a post scheduled for a
         // narrower set (e.g. Facebook-only) never fans out to platforms the
         // admin didn't select. Empty/missing → publishToAll's default set.
-        const requestedChannels = storedChannels(social.platforms_posted);
+        // A fixed post also keeps the results of sites it is already on: never sent again.
+        const priorResults = require('./social-post-queue').postedResults(social);
+        const requestedChannels = storedChannels(social.platforms_posted).filter((site) => !priorResults.some(({ platform }) => platform === site));
 
         const result = await SocialMediaService.publishToAll({
           title: social.title,
@@ -915,6 +917,7 @@ const ContentScheduler = {
           source: 'scheduled',
           channels: requestedChannels.length ? requestedChannels : undefined,
           customContent,
+          ...(priorResults.length ? { priorResults } : {}),
           ...storedPostOptions(social, { dryRun: SocialMediaService.SOCIAL_FLAGS?.dryRun === true }),
         });
 
