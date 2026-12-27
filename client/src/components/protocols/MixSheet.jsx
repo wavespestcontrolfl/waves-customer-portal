@@ -161,8 +161,7 @@ function StepSlider({ use, rate, name, onPick }) {
   );
 }
 
-function UseMix({ product, use, chosen, lines: asked, forVisit, sizes: picked, onSizes }) {
-  const lines = asked.length ? asked : use.serviceLines || []; // opened for no service: the picked rate's own
+function UseMix({ product, use, chosen, lines, forVisit, sizes: picked, onSizes }) {
   // Some go in one sprayer only: nothing to pick.
   const sizes = use.sprayer ? { ...picked, gallons: use.sprayer } : picked;
   const { rate, place, setRate, setCarrier } = useMixRate({ product, use, chosen, sizes, lines });
@@ -254,7 +253,9 @@ function ProductMix({ product, lines, lawnGrass, forVisit, ...sizes }) {
   const mix = () => {
     if (!use) return <SheetRows title="Rate" lines={["No rate on file for this service. Check the label.", ...cautions(product), links]} />;
     if (onlyWarned(use)) return safety;
-    return <UseMix key={JSON.stringify(use)} product={product} use={use} chosen={Boolean(picked)} lines={lines} forVisit={forVisit} {...sizes} />;
+    // Opened for no service: the picked rate's own.
+    const own = lines.length ? lines : use.serviceLines || [];
+    return <UseMix key={JSON.stringify(use)} product={product} use={use} chosen={Boolean(picked)} lines={own} forVisit={forVisit} {...sizes} />;
   };
   return <>
     {(uses.length > 1 || !use || picked) && <UsePicker uses={uses} use={use} onPick={setPicked} />}
