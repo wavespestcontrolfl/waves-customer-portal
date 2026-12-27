@@ -78,10 +78,10 @@ it("the lawn plan's own checks go, and a plan that is missing or another home's 
 });
 
 it("the brief keeps the animals, the chemical sensitivity and a wet lawn, and drops rotation, a yearly limit and wrong grass", () => {
-  const bits = [{ facts: { lawnPreSprayBrief: { alerts: [{ code: "celsius_annual_cap", text: "Celsius cap reached", severity: "warn" }, { code: "group11_rotation", text: "Group 11 twice", severity: "warn" }, { code: "overwatering", text: "Watered daily", severity: "warn" }] } } }];
+  const bits = [{ facts: { lawnPreSprayBrief: { alerts: [{ code: "celsius_annual_cap", text: "Celsius cap reached", severity: "warn" }, { code: "group11_rotation", text: "Group 11 twice", severity: "warn" }, { code: "overwatering", text: "Watered daily", severity: "warn" }, { code: "unlogged_recent_reservice", text: "No products on file", severity: "warn" }] } } }];
   const said = (options) => carefulRows(bits, options).map((row) => row.text).join(" | ");
   expect(said()).toMatch(/Celsius cap reached.*Group 11 twice.*Watered daily/);
-  expect(said({ productWarnings: false })).toMatch(/^Watered daily$/);
+  expect(said({ productWarnings: false })).toMatch(/^Watered daily \| No products on file$/);
 });
 
 it("the full tree & shrub form still asks for what is missing, and drops the yearly count and the summer blackout", () => {

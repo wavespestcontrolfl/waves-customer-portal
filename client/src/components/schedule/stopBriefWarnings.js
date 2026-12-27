@@ -2,7 +2,7 @@
 // the product label's lines for the animals and grass on file, and the lawn checks before spraying. One row each; red when it
 // is a hazard.
 const SAFE_LINES = (list) => (Array.isArray(list) ? list : []).filter((line) => typeof line === 'string' && line.trim());
-const DRY_ALERT = 'overwatering'; // the one spray alert that is about the lawn, not a product
+const PRODUCT_ALERTS = ['group11_rotation', 'successive_fungicide_rotation', 'celsius_annual_cap', 'base_mix_hold']; // the rest is about the lawn or a missing record
 const row = (label, text, warn) => ({ key: `${label}: ${text}`, label, text, warn });
 
 // Marked wrong on an earlier read: never shown again. The words the customer used follow the warning, without quote marks.
@@ -22,7 +22,7 @@ function labelRows(facts, productWarnings) {
 
 function sprayRows(brief, productWarnings) {
   const summary = typeof brief?.summary === 'string' ? brief.summary.trim() : '';
-  const alerts = (Array.isArray(brief?.alerts) ? brief.alerts : []).filter((a) => typeof a?.text === 'string' && a.text.trim() && (productWarnings || a.code === DRY_ALERT));
+  const alerts = (Array.isArray(brief?.alerts) ? brief.alerts : []).filter((a) => typeof a?.text === 'string' && a.text.trim() && (productWarnings || !PRODUCT_ALERTS.includes(a.code)));
   return [...alerts.map((a) => row('Spray', a.text, a.severity === 'warn')), ...(summary ? [row('Spray', summary, false)] : [])];
 }
 

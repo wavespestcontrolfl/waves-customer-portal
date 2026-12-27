@@ -36,16 +36,17 @@ function sprayFieldsForRow(match, spray) {
   return null;
 }
 
-const labelWarnings = (row, note) => [row?.labelWarning, ...(Array.isArray(row?.calibrationWarnings) ? row.calibrationWarnings : []), note];
+const limitLines = (row, fields) => [row?.labelWarning, fields?.note];
 
-// `productWarnings` false: the spray check only, and no label or amount warning.
+// `productWarnings` false: the spray check and the sprayer only, and no label or amount warning.
 export function rowWarningInfo(row, products, productWarnings = true) {
   const liveCard = Array.isArray(products);
   const match = liveCard ? productMatchForRow(row, products) : null;
   const fields = sprayFieldsForRow(match, row?.sprayCheck);
   const missingCheck = liveCard && !fields && !row?.labelRateMissing && Boolean(row?.perGallon || row?.dose);
   const rawParts = [
-    ...(productWarnings ? labelWarnings(row, fields?.note) : []),
+    ...(productWarnings ? limitLines(row, fields) : []),
+    ...(Array.isArray(row?.calibrationWarnings) ? row.calibrationWarnings : []),
     fields?.reason,
     fields?.action,
     missingCheck ? "Product check unavailable on this Job Card — verify spray check and label before mixing." : null,

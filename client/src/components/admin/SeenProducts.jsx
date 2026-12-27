@@ -53,14 +53,14 @@ function SeenProduct({ product, dose, protocol, gallons, condition }) {
   const only = rates.length === 1 ? rates[0] : null;
   const [step, setStep] = useVisitRate({ leadId: product.id, steps: only?.steps, start: 0, ratesAt: (at) => ({ [product.id]: only.steps[at].each }) });
   const beside = only && amountBeside(only, linesOf(only, dose), step);
-  const caution = warned([only?.steps?.[step]?.note]);
+  const caution = only?.steps?.[step]?.note; // when High may be used
   return (
     <div>
       {only?.steps && <RateSlider steps={only.steps} step={step} onStep={setStep} name={product.name} />}
       <ProductName product={product} amount={beside && (only.tank ? `Add ${beside}` : beside)} />
       {!condition && product.line && <div style={MUTED}>{product.line}</div>}
       {!beside && rates.map((rate, i) => <RateLines key={i} rate={rate} name={product.name} productId={product.id} lines={linesOf(rate, dose)} where={rates.length > 1 ? rate.where : null} />)}
-      {[...new Set([...caution, ...warnings].filter(Boolean))].map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
+      {[...new Set([caution, ...warnings].filter(Boolean))].map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
       <Instructions tech={rules} />
     </div>
   );

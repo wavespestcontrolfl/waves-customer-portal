@@ -3617,12 +3617,13 @@ const PLANT_SIZE_DOSE_NO_TANK = 'Dose by plant size — follow the protocol dose
 const PLANT_SIZE_DOSE_RE = /\b(?:per inch of trunk|per foot of (?:shrub )?height|per plant|per palm)\b/i;
 const NOT_TANK_MIX = 'Not a tank mix — apply as labeled';
 
-// Of a searched product's warnings, the ones that say how to mix and apply it or hold it for weather: they show with product warnings
+// Of a searched product's warnings, the ones that say how to mix it, what it is for, the weather, or that the plan is not there: they show with product warnings
 // off too (client ProductWarnings.jsx). A row's label mismatch does not.
 function useNotesOf({ warnings, doseWarnings, protocolLine }) {
   const label = protocolLine?.rowLabelWarnings || [];
-  return warnings.filter((text) => [NOT_TANK_MIX, AREA_ADDON_NO_TANK, bandWarning(protocolLine?.pestBand)].includes(text)
-    || text.startsWith('Spray check: ') || (doseWarnings.includes(text) && !label.includes(text)));
+  const plan = [PLAN_UNAVAILABLE, ALTERNATE_ADDRESS_BLOCK].map(({ message }) => clean(message, 200));
+  return warnings.filter((text) => [NOT_TANK_MIX, AREA_ADDON_NO_TANK, bandWarning(protocolLine?.pestBand), ...plan].includes(text)
+    || /^(Spray check: |Applies to: |Listed as "if needed")/.test(text) || (doseWarnings.includes(text) && !label.includes(text)));
 }
 
 function directDoseReason(protocolLine) {

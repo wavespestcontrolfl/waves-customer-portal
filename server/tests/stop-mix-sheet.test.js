@@ -34,18 +34,18 @@ test('a per-gallon rate stays per gallon, with its place, limit and warnings, an
 test('without product warnings: no label, limit or grass line and no reason for a product left out; the weather and how to use it stay', async () => {
   jobCard.buildJobCard.mockResolvedValue(card({
     serviceLine: 'lawn', planBlocks: [{ code: 'nitrogen_blackout', message: 'Summer ban' }, { code: 'plan_unavailable', message: 'The plan could not be read' }],
-    protocol: { procedure: { mixRates: [row('p1', { perGallon: { amount: 0.625, unit: 'fl oz' }, labelWarning: 'Label rate changed', calibrationWarnings: ['Over the label'] })] }, addons: [] },
+    protocol: { procedure: { mixRates: [row('p1', { perGallon: { amount: 0.625, unit: 'fl oz' }, labelWarning: 'Label rate changed', calibrationWarnings: ['Truck Rig is not allowed for Test Spray.'] })] }, addons: [] },
     products: [
       { id: 'p1', name: 'Test Spray', verdict: 'caution', verdictReason: 'Wind 14 mph at 2 PM', amountNote: 'Off the plan', yearUse: { text: '2 of 2 used', alert: 'Yearly limit reached' }, governed: { rateNote: 'Wrong grass' }, lawnDose: { required: ['Water in today'] } },
       { id: 'p2', name: 'Test Bag', lawnDose: { skip: 'the yearly limit is reached' } },
     ],
   }));
   const warned = JSON.stringify(await stopMixSheet('visit-1')), quiet = await stopMixSheet('visit-1', { productWarnings: false });
-  for (const text of ['Summer ban', 'Label rate changed', 'Over the label', 'Off the plan', 'Yearly limit reached', 'Wrong grass', 'yearly limit is reached']) {
+  for (const text of ['Summer ban', 'Label rate changed', 'Off the plan', 'Yearly limit reached', 'Wrong grass', 'yearly limit is reached']) {
     expect(warned).toContain(text);
     expect(JSON.stringify(quiet)).not.toContain(text);
   }
-  expect(quiet.products.map((product) => product.warnings)).toEqual([['Water in today', 'Wind 14 mph at 2 PM'], []]);
+  expect(quiet.products.map((product) => product.warnings)).toEqual([['Water in today', 'Wind 14 mph at 2 PM', 'Truck Rig is not allowed for Test Spray.'], []]);
   expect(quiet.products[1].amounts).toEqual(["Not in today's mix"]);
   expect(quiet.plan_warnings).toEqual(['The plan could not be read']);
 });

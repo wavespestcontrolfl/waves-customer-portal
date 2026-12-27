@@ -398,6 +398,8 @@ function softenApprovalWording(text) {
 // Rig-calibration states worth a closeout advisory line. A missing or
 // ambiguous rig is not one (the plan falls back to the protocol's default
 // carrier); only a calibration that exists but is stale or unverified is.
+// Lawn mix lines about the sprayer, an unmatched line or how a product must be applied: not product warnings (ProductWarnings.jsx).
+const HOW_TO_MIX = /calibration|sprayer|tank|unmatched|product_gate/;
 const CALIBRATION_ADVISORY_CODES = new Set([
   "expired_calibration",
   "calibration_not_field_verified",
@@ -8277,7 +8279,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                               .map((line) => <div key={line}>{line}</div>)}{" "}
                           </div>{" "}
                         </div>
-                        {(lawnMix.warnings || []).filter((w) => productWarnings || w.severity === "note").map((w, index) => (
+                        {(lawnMix.warnings || []).filter((w) => productWarnings || w.severity === "note" || HOW_TO_MIX.test(w.code)).map((w, index) => (
                           <div
                             key={`${w.code}-${index}`}
                             style={{
@@ -14437,7 +14439,7 @@ export function CompletionPanel({
   // one quiet line the tech can read and move past. The server records the
   // same conditions on the completion for the audit trail.
   const warned = useWarned();
-  const closeoutAdvisories = warned([
+  const closeoutAdvisories = [...warned([
     ...(blackoutApprovalRequired ? [blackoutHelpText] : []),
     ...offPlanNpAdvisories,
     ...(nLimitApprovalRequired
@@ -14452,7 +14454,7 @@ export function CompletionPanel({
     // shows both); only the label-ceiling rows step aside for the approval text, which already lists them.
     ...(!isIncompleteVisit
       ? treeShrubRateAdvisories({ selectedProducts, highRateSelectedProducts, primaryIsTreeShrub: serviceLineForCloseout === "tree_shrub" && !managerApprovalRequired, treeShrubWork: hasTreeShrubWork })
-      : []),
+      : [])]),
     ...(calibrationRequired && !isIncompleteVisit
       ? treatmentPlanCalibrationBlocks
           .map((block) => block?.message)
@@ -14465,7 +14467,7 @@ export function CompletionPanel({
           `WaveGuard plan unavailable (${treatmentPlanError}) — blackout/N-budget/protocol advisories can't be shown for this visit.`,
         ]
       : []),
-  ]);
+  ];
   // WaveGuard lawn completion waits for the plan request to settle so a fast
   // or restored closeout can never POST before the advisories had a chance to
   // render (the server records conditions now instead of rejecting them).

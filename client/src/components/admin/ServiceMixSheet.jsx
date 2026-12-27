@@ -92,7 +92,7 @@ function Tank({ mix, protocol, gallons, kind, lowOnly, chosen }) {
       <Row>
         <div style={MUTED}>{rows[0].rate.use || coversLine(mix, gallons)}</div>
         {slides.length > 0 && <RateSlider steps={slides[0].rate.steps} step={step} onStep={setStep} name={slides.map(({ product }) => product.name).join(" and ")} />}
-        {caution && <ProductWarning><div role="alert" style={RED}>{caution}</div></ProductWarning>}
+        {caution && <div role="alert" style={RED}>{caution}</div>}
         {lowOnly && <ProductWarning><div role="status">{lowOnly}</div></ProductWarning>}
       </Row>
       {rows.map(({ product, rate }, i) => (

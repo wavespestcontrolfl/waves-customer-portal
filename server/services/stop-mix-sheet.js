@@ -96,7 +96,7 @@ const warningsOf = (product, rows, shown) => [...new Set([
   ...['required', 'conditions', 'notes'].flatMap((kind) => product.lawnDose?.[kind] || []),
   ['hold', 'caution'].includes(product.verdict) && product.verdictReason,
   product.verdictAction,
-  ...rows.flatMap((row) => [row.labelRateMissing && 'Label rate not on file', ...(shown ? [row.labelWarning, ...(row.calibrationWarnings || [])] : [])]),
+  ...rows.flatMap((row) => [row.labelRateMissing && 'Label rate not on file', shown && row.labelWarning, ...(row.calibrationWarnings || [])]),
 ].filter(Boolean))];
 
 function productLine(card, product, shown) {
