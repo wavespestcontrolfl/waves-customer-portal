@@ -1,10 +1,12 @@
 // admin-ui-standard: v1
 import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
+import { CloseButton } from '../ui/CloseButton';
+import { Switch } from '../ui/Switch';
 import ActionSlider from './ActionSlider';
 import GlassesHouseNotes from './GlassesHouseNotes';
 import { lazyPanel } from '../LazyPanel';
-import { Glasses, MapPin, ShieldAlert, Video, Camera, Volume2, Briefcase } from 'lucide-react';
+import { Glasses } from 'lucide-react';
 import {
   allowGlassesNotes, checkGlassesCapability, clearGlassesLastSeen, getGlassesStatus,
   pairGlasses, pressSavesPhotoSync, setGlassesInCase, speakOnGlasses, startGlassesClip, stopGlassesClip, subscribeGlassesEvents,
@@ -113,21 +115,79 @@ function useGlassesController({ forceVisible, initialStatus, onCaptureReady }) {
   return { available, status, busy, notice, refresh, runAction };
 }
 
+const HOT = ['severe', 'critical', 'emergency', 'shutdown'];
+
+function heatWarning(status) {
+  if (status?.thermalCooldownRequired || HOT.includes(status?.thermalStatus)) return 'Too hot';
+  return status?.thermalStatus === 'moderate' ? 'Getting hot' : '';
+}
+
+function PopoverHeader({ status, onClose }) {
+  const connected = Boolean(status?.connected);
+  const battery = connected && typeof status.batteryPercent === 'number' ? `${status.batteryPercent}% battery` : '';
+  const state = connected ? battery || 'Connected' : 'Not connected';
+  // The app names the device "No glasses paired" when it has none, which already says the state.
+  const name = status?.deviceName === 'No glasses paired' ? '' : status?.deviceName;
+  const heat = connected ? heatWarning(status) : '';
+  return (
+    <div className="flex items-start justify-between gap-2">
+      <div className="min-w-0 pt-2">
+        <h2 className="m-0 text-18 font-medium text-ink-primary">Glasses</h2>
+        <div className="text-14 text-ink-secondary [overflow-wrap:anywhere]">
+          {[name, state].filter(Boolean).join(' · ')}
+          {heat && <span className="font-medium text-alert-fg"> · {heat}</span>}
+        </div>
+      </div>
+      <CloseButton density="comfortable" className="shrink-0" onClick={onClose} />
+    </div>
+  );
+}
+
+// What each press of the glasses' button does, only where the installed app does it.
+function PressRows({ status }) {
+  const rows = [
+    pressSavesPhotoSync() && ['Press once', 'Visit photo'],
+    status?.voiceName && ['Press twice', 'Repeat last alert'],
+    status?.noteMicrophone === 'granted' && ['Hold', 'Say “Note”, then the note'],
+  ].filter(Boolean);
+  if (!rows.length) return null;
+  return (
+    <dl aria-label="Glasses button" className="m-0 mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-14">
+      {rows.map(([press, result]) => (
+        <React.Fragment key={press}>
+          <dt className="text-ink-secondary">{press}</dt>
+          <dd className="m-0 font-medium text-ink-primary">{result}</dd>
+        </React.Fragment>
+      ))}
+    </dl>
+  );
+}
+
+function TruckCaseRow({ status, busy, onToggle }) {
+  if (typeof status?.inTruckCase !== 'boolean') return null;
+  return (
+    <div className="flex min-h-11 items-center justify-between gap-3">
+      <span className="font-medium text-ink-primary">In truck case</span>
+      <Switch
+        aria-label="In truck case"
+        checked={status.inTruckCase}
+        disabled={Boolean(busy)}
+        onChange={onToggle}
+        className="aria-checked:!bg-[var(--waves-ocean)] aria-checked:[&>span]:!bg-[var(--surface-primary)]"
+      />
+    </div>
+  );
+}
+
 function LastSeenRow({ pin, onClear }) {
   if (!pin) return null;
   const pinUrl = mapsUrlForPin(pin);
   return (
-    <div className="mt-2 flex items-center justify-between gap-2 rounded border border-hairline border-zinc-200 bg-zinc-50 p-2 text-12">
-      <div className="min-w-0 truncate">
-        <span className="font-medium text-zinc-900">Last seen:</span>{' '}
-        {pin.stopLabel || 'Last stop'}
-        {typeof pin.batteryPercent === 'number' ? ` (${pin.batteryPercent}%)` : ''}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
+    <div className="flex min-h-11 items-center justify-between gap-3">
+      <span className="min-w-0 font-medium text-ink-primary [overflow-wrap:anywhere]">{pin.stopLabel ? `Last seen at ${pin.stopLabel}` : 'Last seen'}</span>
+      <div className="flex shrink-0 items-center">
         {pinUrl && (
-          <a href={pinUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-0.5 font-medium text-[var(--waves-ocean)] underline">
-            <MapPin size={13} aria-hidden /> Map
-          </a>
+          <a href={pinUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 min-w-11 items-center justify-center font-medium text-[var(--waves-ocean)] no-underline u-focus-ring">Map</a>
         )}
         <Button density="comfortable" variant="ghost" onClick={onClear} className="!px-2">Clear</Button>
       </div>
@@ -135,117 +195,53 @@ function LastSeenRow({ pin, onClear }) {
   );
 }
 
-function PopoverHeader({ status, busy, onPair }) {
-  const subtitle = status?.connected
-    ? `Battery ${formatBatteryLabel(status)} · Heat: ${status.thermalStatus || 'normal'}`
-    : 'Not connected';
-  return (
-    <div className="flex items-center justify-between gap-2 border-b border-hairline border-zinc-200 pb-2">
-      <div className="min-w-0">
-        <div className="truncate font-semibold text-zinc-900">{status?.deviceName || 'Meta glasses'}</div>
-        <div className="text-12 text-zinc-600">{subtitle}</div>
-      </div>
-      <Button density="comfortable" variant="primary" disabled={Boolean(busy)} onClick={onPair} className="shrink-0">
-        {status?.connected ? 'Reconnect' : 'Pair'}
-      </Button>
-    </div>
-  );
+function clipAction({ status, activeStopId, runAction }) {
+  const [label, run] = status?.recordingClip
+    ? ['Stop Clip', stopGlassesClip]
+    : ['720p POV Clip', () => startGlassesClip({ maxSeconds: 20, resolution: status?.recommendedResolution || 'high' })];
+  return [label, () => runAction(label, run, { kind: 'pov_training', stopId: activeStopId })];
 }
 
-function TruckCaseRow({ status, busy, onToggle }) {
-  if (typeof status?.inTruckCase !== 'boolean') return null;
-  const inCase = status.inTruckCase;
-  return (
-    <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-hairline border-zinc-200 pt-2">
-      <Button
-        variant="ghost"
-        density="comfortable"
-        aria-pressed={inCase}
-        disabled={Boolean(busy)}
-        onClick={() => onToggle(!inCase)}
-        className="flex-1 !px-2 !text-[var(--waves-ocean)] aria-pressed:!bg-[var(--waves-ice)]"
-      >
-        <Briefcase size={16} aria-hidden /> {inCase ? 'In Truck Case (Muted)' : 'Mark In Truck Case'}
-      </Button>
-    </div>
-  );
-}
-
-// App 1.14 and later. Meta asks for the glasses' microphone once, in its own app.
-function VoiceRows({ status, busy, onAllowNotes }) {
-  return (
-    <>
-      {status?.voiceName && (
-        <p className="mt-2 text-12 text-zinc-600">To hear the last alert in full: press the glasses’ button twice. Voice: {status.voiceName}.</p>
-      )}
-      {status?.noteMicrophone && status.noteMicrophone !== 'granted' && (
-        <Button density="comfortable" variant="primary" disabled={Boolean(busy)} onClick={onAllowNotes} className="mt-2 w-full">Allow notes by voice</Button>
-      )}
-      {status?.noteMicrophone === 'granted' && (
-        <p className="mt-2 text-12 text-zinc-600">To add to the home’s note during a visit: hold the glasses’ button, let go, wait for “Go ahead”, then say: “Note, the dog is in the back yard.”</p>
-      )}
-    </>
-  );
-}
-
-function GlassesControlPopover({ status, busy, notice, activeStopId, visit, onOpenPhotos, canCapture, waitingPhotos, runAction }) {
-  const isRecording = Boolean(status?.recordingClip);
-  const noticeClass = notice && (notice.severity === 'critical' || notice.severity === 'warn')
-    ? 'border-red-200 bg-red-50 text-red-800'
-    : 'border-zinc-200 bg-zinc-50 text-zinc-800';
-  const clipFn = () => (isRecording
-    ? stopGlassesClip()
-    : startGlassesClip({ maxSeconds: 20, resolution: status?.recommendedResolution || 'high' }));
+function glassesActions({ status, visit, onOpenPhotos, canCapture, activeStopId, runAction }) {
+  const actions = [
+    [status?.connected ? 'Reconnect' : 'Pair', () => runAction('Pair', pairGlasses)],
+    ['Test', () => runAction('Ear Test', () => speakOnGlasses('Waves Vision ready for your next stop.'))],
+  ];
+  if (status?.noteMicrophone && status.noteMicrophone !== 'granted') actions.push(['Allow notes', () => runAction('Allow notes', allowGlassesNotes)]);
   // Each opens the photo window of the visit on site; nothing is captured from this menu.
-  const captureActions = visit ? [
-    ['Damage Shield', ShieldAlert, () => onOpenPhotos('damage_shield')],
-    ['Callback Proof', Camera, () => onOpenPhotos('callback_proof')],
-  ] : [];
-  if (canCapture) {
-    const label = isRecording ? 'Stop Clip' : '720p POV Clip';
-    // Keep Stop Clip visible at the start of the phone slider during a recording.
-    captureActions[isRecording ? 'unshift' : 'push']([label, Video, () => runAction(label, clipFn, { kind: 'pov_training', stopId: activeStopId })]);
-  }
+  if (visit) actions.push(['Damage Shield', () => onOpenPhotos('damage_shield')], ['Callback Proof', () => onOpenPhotos('callback_proof')]);
+  // Keep Stop Clip visible at the start of the phone slider during a recording.
+  if (canCapture) actions[status?.recordingClip ? 'unshift' : 'push'](clipAction({ status, activeStopId, runAction }));
+  return actions;
+}
+
+function GlassesControlPopover({ status, busy, notice, onClose, waitingPhotos, runAction, ...actionProps }) {
+  const isWarning = notice?.severity === 'critical' || notice?.severity === 'warn';
+  const actions = glassesActions({ status, runAction, ...actionProps });
   return (
     <div
       role="dialog"
       aria-label="Waves Vision controls"
-      className="fixed left-3 right-3 top-[calc(56px+env(safe-area-inset-top))] z-50 max-h-[calc(100dvh-88px-env(safe-area-inset-top))] overflow-y-auto rounded-xl border border-hairline border-zinc-200 bg-white p-3 text-14 text-zinc-900 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80"
+      className="fixed left-3 right-3 top-[calc(56px+env(safe-area-inset-top))] z-50 max-h-[calc(100dvh-88px-env(safe-area-inset-top))] overflow-y-auto rounded-[14px] border border-hairline border-zinc-200 bg-white px-4 pb-3 pt-2 text-14 text-zinc-900 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80"
     >
-      <PopoverHeader status={status} busy={busy} onPair={() => runAction('Pair', pairGlasses)} />
-      {notice && <div role="status" className={`mt-2 rounded border p-2 text-12 ${noticeClass}`}>{notice.text}</div>}
+      <PopoverHeader status={status} onClose={onClose} />
+      {notice && <p role="status" className={`m-0 mt-2 ${isWarning ? 'font-medium text-alert-fg' : 'text-ink-primary'}`}>{notice.text}</p>}
       <ActionSlider
-        key={isRecording ? 'recording' : 'ready'}
+        key={status?.recordingClip ? 'recording' : 'ready'}
         label="Glasses actions"
-        className="mt-2.5"
-        actions={[
-          ...captureActions.map(([label, Icon, onClick]) => ({
-            key: label,
-            label: <><Icon size={16} aria-hidden /> {label}</>,
-            density: 'comfortable',
-            disabled: Boolean(busy),
-            onClick,
-          })),
-          {
-            key: 'ear',
-            label: <><Volume2 size={16} aria-hidden /> Test Ear</>,
-            density: 'comfortable',
-            disabled: Boolean(busy),
-            onClick: () => runAction('Ear Test', () => speakOnGlasses('Waves Vision ready for your next stop.')),
-          },
-        ]}
+        className="mt-3"
+        actions={actions.map(([label, onClick]) => ({ key: label, label, density: 'comfortable', disabled: Boolean(busy), onClick }))}
       />
-      <p className="mt-2 text-12 text-zinc-600">{pressSavesPhotoSync()
-        ? 'To save a photo: start the visit, lock the phone, then press the glasses’ button once. The photo goes to that visit.'
-        : 'To save a photo: open the visit, tap Photos, then Glasses.'}</p>
-      <VoiceRows status={status} busy={busy} onAllowNotes={() => runAction('Allow notes', allowGlassesNotes)} />
+      <PressRows status={status} />
       {waitingPhotos > 0 && (
-        <p role="status" className="mt-2 text-12 text-zinc-900">
-          Glasses photos still on this phone: {waitingPhotos}. To see them, open the visit and tap Photos.
+        <p role="status" className="m-0 mt-3 font-medium text-ink-primary">
+          {waitingPhotos} {waitingPhotos === 1 ? 'photo' : 'photos'} still on this phone
         </p>
       )}
-      <TruckCaseRow status={status} busy={busy} onToggle={(next) => runAction('Truck Case', () => setGlassesInCase(next))} />
-      <LastSeenRow pin={status?.lastSeenPin} onClear={() => runAction('Clear Pin', clearGlassesLastSeen)} />
+      <div className="mt-2">
+        <TruckCaseRow status={status} busy={busy} onToggle={(next) => runAction('Truck Case', () => setGlassesInCase(next))} />
+        <LastSeenRow pin={status?.lastSeenPin} onClear={() => runAction('Clear Pin', clearGlassesLastSeen)} />
+      </div>
     </div>
   );
 }
@@ -293,7 +289,7 @@ export default function GlassesStatusPill({
       {open && (
         <GlassesControlPopover
           status={status} busy={busy} notice={notice} activeStopId={activeStopId}
-          visit={visit} onOpenPhotos={(purpose) => { setOpen(false); setPhotoWindow({ purpose, visit }); }}
+          visit={visit} onClose={() => setOpen(false)} onOpenPhotos={(purpose) => { setOpen(false); setPhotoWindow({ purpose, visit }); }}
           canCapture={typeof onCaptureReady === 'function'} waitingPhotos={waitingPhotos} runAction={runAction}
         />
       )}
