@@ -4,6 +4,12 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import PdfActions from "./PdfActions";
+import PdfViewer from "./PdfViewer";
+
+vi.mock("../lib/pdfDocument", () => ({
+  openPdfBlob: async () => ({ numPages: 1, getPage: async () => ({ getViewport: () => ({ width: 612, height: 792 }) }), loadingTask: { destroy() {} } }),
+  drawPage: async () => document.createElement("canvas"),
+}));
 
 const pdf = { blob: new Blob(["%PDF-"]), filename: "sheet.pdf" };
 const canShare = (share) => Object.assign(navigator, { canShare: () => true, share });
@@ -46,4 +52,18 @@ it("says plainly when a file does not come, and passes on the server's own reaso
   await waitFor(() => expect(screen.getByRole("button", { name: "Open" })).toBeEnabled());
   tap("Open");
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Too many PDF exports."));
+});
+
+it("the open file fits the screen again when the phone is turned", async () => {
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  let wide = 700;
+  const box = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => wide);
+  render(<PdfViewer title="Sheet" pdf={pdf} onClose={() => {}} />);
+  const page = await screen.findByRole("img", { name: "Page 1" });
+  expect(page.style.width).toBe("700px");
+  wide = 350;
+  fireEvent(window, new Event("resize"));
+  await waitFor(() => expect(page.style.width).toBe("350px"));
+  box.mockRestore();
+  vi.unstubAllGlobals();
 });

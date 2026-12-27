@@ -79,12 +79,19 @@ export default function PdfViewer({ title, pdf: { blob, filename }, onClose }) {
   const [zoom, setZoom] = useState(0);
   const [width, setWidth] = useState(0);
   const [error, setError] = useState("");
-  useEffect(() => { if (pdf) setWidth(frame.current.clientWidth); }, [pdf]);
+  // A phone that is turned gives the pages another width.
+  useEffect(() => {
+    if (!pdf) return undefined;
+    const fit = () => setWidth(frame.current.clientWidth);
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [pdf]);
   const act = (run) => async () => { setError(""); try { await run(); } catch { setError("That did not work. Try again."); } };
   return (
     <Dialog open size="lg" layer={130} aria-label={title} onClose={onClose}>
       <DialogHeader onClose={onClose}><DialogTitle>{title}</DialogTitle></DialogHeader>
-      <DialogBody>
+      <DialogBody className="[scrollbar-gutter:stable]">
         {failed && <ActionFeedback error>Could not open this file here. Download it instead.</ActionFeedback>}
         {!pdf && !failed && <ActionFeedback>Loading</ActionFeedback>}
         <div ref={frame} tabIndex={0} role="group" aria-label="Pages" className="overflow-x-auto u-focus-ring">
