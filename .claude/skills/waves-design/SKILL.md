@@ -35,6 +35,18 @@ Show no row of zeros: leave counts out until there is something to count. Keep t
 
 All three rules cover mockups and any screen you change. Customer-facing pages have their own "No clutter" rule at the top of `docs/design/customer-doc-style-guide.md`.
 
+## List the design choices nobody asked for (every surface, owner 2026-12-27)
+
+While you build or mock up any screen change (admin, technician or customer), keep a running list of the look, wording, layout and behavior choices you made that the request, the contract and past decisions did not settle. Write each one down when you make it, not from memory at the end. Finish with it, in the final reply and in the PR body, under the heading **Design choices**:
+
+| Choice | Other options considered | Why |
+| --- | --- | --- |
+
+- Use plain words, one line per cell, the choice Adam is most likely to change first. List only options you really weighed.
+- Leave out anything a rule already decided, and code choices nobody sees. If there were none, say "Design choices: none".
+- The list never replaces a yes. A new look, icon, pill, menu or control still needs Adam's yes before it is built.
+- When Adam changes a choice, fix the screen. If the answer applies beyond that screen, add it to `docs/design/decisions/` so nobody asks again.
+
 ## The two style systems (never mix in one component)
 
 **Tier 1 V2 (now-default admin — Waves Admin V2)** — `import { Button, Badge, Card, UiSurface, ... }
