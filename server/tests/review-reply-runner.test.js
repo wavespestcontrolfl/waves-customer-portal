@@ -301,12 +301,12 @@ describe('enqueueMissedReviews — catch-up for rows the insert-time gate skippe
     expect(await Runner.enqueueMissedReviews({ now })).toBe(0);
     expect(state.rows.every((r) => r.id === 'done' || r.auto_reply_status == null)).toBe(true);
   });
-  test('eligibility is applied in SQL before the batch limit: a wall of replied rows cannot starve an eligible one (codex r26)', async () => {
+  test('eligibility is applied in SQL: a wall of replied rows cannot starve an eligible one (codex r26)', async () => {
     process.env.GATE_REVIEW_AUTO_REPLY = 'shadow';
     const now = new Date('2026-08-27T16:00:00Z');
     state.rows = Array.from({ length: 30 }, (_, i) => row({ id: `replied-${i}`, auto_reply_status: null, auto_reply_due_at: null, created_at: '2026-08-27T13:00:00Z', review_created_at: `2026-08-27T10:${String(i).padStart(2, '0')}:00Z`, review_reply: 'Owner replied' }));
     state.rows.push(row({ id: 'eligible', auto_reply_status: null, auto_reply_due_at: null, created_at: '2026-08-27T15:31:00Z', review_created_at: '2026-08-27T15:30:00Z' }));
-    expect(await Runner.enqueueMissedReviews({ now, limit: 5 })).toBe(1);
+    expect(await Runner.enqueueMissedReviews({ now })).toBe(1);
     expect(state.rows.find((r) => r.id === 'eligible').auto_reply_status).toBe('queued');
     expect(state.rows.filter((r) => r.id !== 'eligible').every((r) => r.auto_reply_status == null)).toBe(true);
   });
@@ -349,6 +349,13 @@ describe('late arrivals (owner 2026-12-26: within 6 h of when we first see it)',
     state.rows = [known(), late('one', 60), late('b', 70, { review_reply: 'Thanks' }), late('c', 80, { star_rating: 2 }), late('d', 90, { review_reply: 'Thanks' })];
     expect(await Runner.enqueueMissedReviews({ rollout })).toBe(0);
     expect(get('one').auto_reply_status).toBeNull();
+  });
+
+  test('an import of 200+ refused reviews does not hide a late one at another location', async () => {
+    const wall = Array.from({ length: 220 }, (_, i) => late(`imp-${i}`, 24 * 13));
+    state.rows = [known({ location_id: 'venice' }), known(), ...wall, late('real', 55, { location_id: 'venice' })];
+    expect(await Runner.enqueueMissedReviews({ rollout })).toBe(1);
+    expect(get('real').auto_reply_status).toBe('queued');
   });
 
   test('an import in a new location or a rebuilt table queues nothing, however small', async () => {

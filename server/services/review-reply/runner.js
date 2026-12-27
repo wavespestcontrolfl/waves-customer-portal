@@ -286,7 +286,7 @@ async function rolloutCutoff({ conn = db } = {}) {
   return rolloutCutoffCache;
 }
 
-async function enqueueMissedReviews({ now = new Date(), cfg = config(), limit = 200, rollout = undefined } = {}) {
+async function enqueueMissedReviews({ now = new Date(), cfg = config(), rollout = undefined } = {}) {
   if (cfg.mode === 'off') return 0;
   const since = rollout !== undefined ? rollout : await rolloutCutoff();
   if (!since) return 0;
@@ -299,8 +299,10 @@ async function enqueueMissedReviews({ now = new Date(), cfg = config(), limit = 
     .where('created_at', '>=', cutoffs.firstSeen)
     .where('created_at', '>=', new Date(since).toISOString())
     .where('review_created_at', '>=', cutoffs.written)
+    // No row limit: arrivedLateAlone refuses an import's rows but leaves them
+    // NULL, so a capped batch would reread them and never reach the rest. The
+    // two age bounds keep the set small.
     .orderBy('review_created_at', 'asc')
-    .limit(limit)
     .select('id', 'location_id', 'reviewer_name', 'review_reply', 'review_created_at', 'created_at', 'gbp_review_name', 'dismissed', 'star_rating');
   const cache = new Map();
   let n = 0;
@@ -485,10 +487,13 @@ const NEEDS_YOU = 'Review reply needs you';
 const NO_REPLY_BELL = 'no_reply_6h';
 // Past 6 h from first seen, every "needs you" bell on a review shares one key,
 // so the 6 h bell and a later park ring once between them. A reconciliation
-// park (the reply may be live) is different news and keeps its own key.
-function bellKey(row, title, reason) {
+// park (the reply may be live) is different news and keeps its own key. The
+// shared bell's words follow the review (still trying, then parked and why)
+// without ringing again or reopening a bell a person closed.
+function bellDedupe(row, title, reason) {
   const overdue = title === NEEDS_YOU && !RECONCILE_REASONS.has(reason) && Date.now() - ms(row.created_at) >= REPLY_WITHIN_MS;
-  return `review-auto-reply:${row.id}:${overdue ? NO_REPLY_BELL : reason}`;
+  if (!overdue) return { dedupeKey: `review-auto-reply:${row.id}:${reason}` };
+  return { dedupeKey: `review-auto-reply:${row.id}:${NO_REPLY_BELL}`, refreshOnDedupe: true, ringOnRefresh: false };
 }
 const BELL_STAMP_RE = /(?:^| \|\| )bell_failed:([^|]*)$/;
 async function stampBellFailed(reviewId, reason, { action = true, conn = db } = {}) {
@@ -512,7 +517,7 @@ async function bellOnce(row, { title, body, reason, action = false, extra = {}, 
       // and the specific review.
       link: link || `/admin/reviews?review=${encodeURIComponent(row.id)}`,
       bell: true,
-      dedupeKey: bellKey(row, title, reason),
+      ...bellDedupe(row, title, reason),
       metadata: {
         reason,
         reviewId: row.id,
@@ -1048,7 +1053,7 @@ async function runModeIndependentSweeps() {
  * still waiting or retrying, one the lane never took (imported, or late in a
  * way arrivedLateAlone refuses), one the queue age cleared, or one held by a
  * saved draft. Every other park rings its own bell when it parks. The key
- * (bellKey) keeps it to one per review; the extra day past the queue age
+ * (bellDedupe) keeps it to one per review; the extra day past the queue age
  * covers rows an outage expired. Auto mode only: shadow never posts.
  */
 async function ringOverdueReplies({ now = new Date(), cfg = config() } = {}) {
@@ -1062,7 +1067,6 @@ async function ringOverdueReplies({ now = new Date(), cfg = config() } = {}) {
     .whereRaw('(auto_reply_claimed_until IS NULL OR auto_reply_claimed_until < ?)', [now.toISOString()])
     .whereRaw('(publish_claimed_until IS NULL OR publish_claimed_until < ?)', [now.toISOString()])
     .orderBy('created_at', 'asc')
-    .limit(200)
     .select('id', 'location_id', 'star_rating', 'reviewer_name', 'created_at', 'auto_reply_status', 'auto_reply_due_at');
   for (const r of rows || []) {
     // Queued with its time still ahead: the reply is about to go out.

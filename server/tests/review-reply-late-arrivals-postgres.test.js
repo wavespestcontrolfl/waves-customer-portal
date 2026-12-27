@@ -84,5 +84,11 @@ describeOrSkip('late review arrivals on PostgreSQL', () => {
     expect(await bells(stuck)).toHaveLength(1);
     expect((await bells(stuck))[0]).toMatchObject({ title: 'Review reply needs you', recipient_type: 'admin' });
     expect(await bells(early)).toHaveLength(0);
+    // The retries stop: the same bell says so, and stays read and closed if a person closed it.
+    const closed = new Date();
+    await db('notifications').where({ id: (await bells(stuck))[0].id }).update({ read_at: closed, done_at: closed });
+    const parked = { title: 'Review reply needs you', body: 'Google did not accept the reply.', reason: 'google_failed', action: true };
+    await Runner.__bellForTest(await read(stuck), parked);
+    expect(await bells(stuck)).toEqual([expect.objectContaining({ body: parked.body, read_at: closed, done_at: closed })]);
   });
 });
