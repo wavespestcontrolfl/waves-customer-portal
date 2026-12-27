@@ -21,7 +21,7 @@
       ],
       "limits": [
         "Does not control weeds already growing.",
-        "No annual bedding plants, unrooted cuttings, or groundcovers that are not established.",
+        "No annual bedding plants, or beds that will get them within a year. No unrooted cuttings, groundcovers that are not established, or new plants until the soil has settled.",
         "At 150 lb/acre or higher: wait at least 60 days between applications. Maximum 600 lb/acre in 12 months."
       ],
       "source": "Corteva · EPA 62719-175 · 04-02-24 · pp. 1–5",
@@ -189,6 +189,7 @@
       "limits": [
         "No application while bees forage or plants flower; wait until all petals have fallen.",
         "At least 7 days between treatments. Outdoor maximum: 32 fl oz/acre/year, accounting for other cyantraniliprole products.",
+        "No spreader-sticker with it.",
         "Keep people and pets out until sprays dry."
       ],
       "program": "Caterpillar jobs use Acelepryn Insecticide or DiPel, never Mainspring (owner 2026-10-09). The table retains the draft 4–8 fl oz/100 gal choice. Whether to use the full 2–8 range for whiteflies still needs your call.",
@@ -299,7 +300,7 @@
         "Does not provide rapid adult-insect control.",
         "Whiteflies: one application at 8 fl oz per 100 gal per calendar year, or 6 fl oz followed by 6 fl oz 21 to 28 days later. Yearly limit 0.176 lb of active ingredient per acre, all pyriproxyfen products together.",
         "Scale and mealybug: on hold. The label allows one application a year but prints two yearly limits (12 fl oz per acre; 0.176 lb active ingredient per acre = 26 fl oz per acre). Do not apply Distance for scale or mealybug until Valent confirms which applies.",
-        "Label advises against use on gardenia, schefflera, salvia, Boston fern, ghost plant, and coral bells. Test other plants first."
+        "The label reports injury on gardenia, schefflera, salvia, Boston fern, ghost plant, and coral bells: do not spray them. Test other plants first. Never on poinsettia once its bracts form."
       ],
       "source": "Valent · EPA 59639-96 · label accepted 11-08-23 · Table 1",
       "url": "https://www3.epa.gov/pesticides/chem_search/ppls/059639-00096-20231108.pdf",
@@ -333,7 +334,7 @@
     "tristar": {
       "kind": "Insects · foliar spray",
       "targetTitle": "Pest targets",
-      "targets": "Whiteflies, mealybugs, aphids, soft scales (Florida wax, cottony cushion). Live finds only, foliar only. Not for armored scale (euonymus, tea, false Florida red, oleander): oil on live crawlers or a label-supported Zylam drench (Distance scale use on hold).",
+      "targets": "Whiteflies, mealybugs, aphids, soft scales (Florida wax, cottony maple). Live finds only, foliar only. Not for armored scale (euonymus, tea, false Florida red, oleander): oil on live crawlers or a label-supported Zylam drench (Distance scale use on hold).",
       "apply": "Cover all plant surfaces evenly. The label sets spray volume by plant size. A surfactant may help on adult whiteflies; test a small area first. Allow 6 hours before overhead irrigation.",
       "rates": [
         [
@@ -492,6 +493,7 @@
       ],
       "limits": [
         "Not effective against broad, rust, or flat mites.",
+        "Do not spray while bees are foraging the area.",
         "Maximum two applications per crop per year and 32 fl oz/acre/year.",
         "Rotate after one application: at least two other products before Floramite again."
       ],
@@ -549,7 +551,7 @@
         ]
       ],
       "limits": [
-        "Maximum 1.6 pt/acre/year (about 0.59 fl oz per 1,000 sq ft across the whole property, counting lawn imidacloprid).",
+        "Maximum 1.6 pt/acre/year (about 0.59 fl oz per 1,000 sq ft of the area treated, counting lawn imidacloprid on that area).",
         "Calibrated bucket drench or FlowZone soil injector kit only — never apply DBH-dosed systemic insecticides from the 110-gal tank.",
         "Do not treat blooming plants or before petal fall (palms, bottlebrush), edible fruit trees, coconut palms, saturated soil, or any Tilia/linden/basswood species.",
         "Florida sandy-soil groundwater advisory: do not apply to saturated soil or ahead of heavy rain.",
@@ -569,7 +571,7 @@
           "dose": "0.1 to 0.2 fl oz per inch of trunk diameter, or per foot of shrub height (under 15 in DBH; armored scales and borers: 0.2 fl oz). Trees 15 in DBH or larger: 0.1 to 0.4 fl oz per inch DBH (0.3 to 0.4 fl oz for severe borers).",
           "note": "Calibrated bucket or FlowZone soil injector only (never 110-gal tank). Soil drench: at least 10 gal water per 1,000 sq ft around trunk base. Soil injection: at least 4 holes on a 2.5 ft grid/circle/basal pattern, low pressure; keep moist 7 to 10 days. Trees 15 inches across or more have separate borer directions on the label.",
           "epa": "432-1312",
-          "limit": "Max 1.6 pt/acre/year (about 0.59 fl oz per 1,000 sq ft property-wide, counting lawn imidacloprid). No blooming plants, edible fruit/coconut palms, or Tilia; FL sandy-soil groundwater advisory."
+          "limit": "Max 1.6 pt/acre/year (about 0.59 fl oz per 1,000 sq ft of the area treated, counting lawn imidacloprid on that area). No blooming plants, edible fruit/coconut palms, or Tilia; FL sandy-soil groundwater advisory."
         }
       ]
     },
@@ -642,7 +644,7 @@
       ],
       "limits": [
         "Do not treat flowering, pollen-shedding, or nectar-producing parts if bees may forage during the next 3 hours.",
-        "Use the resistance-management directions for the treatment site.",
+        "At least 7 days between sprays, and no more than two Group 5 sprays in a row.",
         "Keep people and pets out until sprays dry."
       ],
       "program": "Replace the generic draft range with a target-specific recipe and a measurable batch size before implementation.",
@@ -758,7 +760,7 @@
         "Rate a sago as a shrub by height. Never by trunk diameter: that is 3 to 5 times the dose.",
         "Single plants only. Never drench a hedge with Zylam.",
         "Calibrated bucket drench or FlowZone soil injector kit only — never apply DBH-dosed soil drenches from the 110-gal tank.",
-        "Do not apply to edible fruit trees or food-bearing/coconut palms.",
+        "Do not apply to edible fruit trees or food-bearing/coconut palms, or to any linden or basswood.",
         "Drench only on moist soil: not dry, saturated or frozen.",
         "Florida sandy-soil groundwater advisory: do not apply ahead of heavy rain.",
         "After a soil drench, do not follow with a foliar Zylam spray or another neonicotinoid (label resistance direction).",

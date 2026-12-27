@@ -37,9 +37,9 @@ function mixesOf(rows) {
   return leads.map((lead) => [lead, ...rows.filter((row) => joins(row) && leads.find((one) => holds(one, partnerOf(row))) === lead)]);
 }
 
-// The amounts always say the gallons they are for: "4 gal covers 4,000 sq ft." when the whole mix goes out at a gallon per 1,000 sq ft.
+// The amounts always say the gallons they are for: "4 gal treats 4,000 sq ft of sprayed area." (the cracks and spots sprayed, not the size of the home) when the whole mix goes out at a gallon per 1,000 sq ft.
 const PER_1000 = "1 gal per 1,000 sq ft";
-const coversLine = (mix, gallons) => (mix.every(({ rates }) => rates[0].volume === PER_1000) ? `${gallons} gal covers ${(gallons * 1000).toLocaleString("en-US")} sq ft.` : `Amounts for ${gallons} gal.`);
+const coversLine = (mix, gallons) => (mix.every(({ rates }) => rates[0].volume === PER_1000) ? `${gallons} gal treats ${(gallons * 1000).toLocaleString("en-US")} sq ft of sprayed area.` : `Amounts for ${gallons} gal.`);
 // How a product is let down or put out, when it is not the plain gallon per 1,000 sq ft. One tank says it once.
 const instructionsOf = ({ volume, rules }, first) => sentences([...(first && volume && volume !== PER_1000 ? [volume.charAt(0).toUpperCase() + volume.slice(1)] : []), ...rules]);
 

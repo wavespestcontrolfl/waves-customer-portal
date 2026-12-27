@@ -70,7 +70,7 @@ test('a row with its own amounts for each tank says them tank by tank, never its
   const spiders = require('../config/protocols.json').pest.visits.find((visit) => visit.visit === 7).mixRates[0];
   const sheet = await sheetOf(card({ protocol: { procedure: { mixRates: [{ ...spiders, productId: 'p1', where: 'Webs' }] }, addons: [] }, products: [{ id: 'p1', name: 'Test Spray' }] }));
   expect(sheet.products[0].amounts).toEqual(['0.5 fl oz to 1 fl oz in 1 gal, 1.34 fl oz to 2.66 fl oz in 4 gal (Webs)']);
-  expect(sheet.products[0].limits).toEqual(expect.arrayContaining(['Use only one of the products for this job, never mixed', 'High: Heavy spiders only.', 'Label: dilute only with water']));
+  expect(sheet.products[0].limits).toEqual(expect.arrayContaining(['Use only one of the products for this job, never mixed', 'High: Heavy spiders only.', 'Label: dilute only with water. Wear a respirator when you spray inside. Inside, 7 days between applications']));
 });
 
 test('a planned amount is cut and never rounded up, and nothing is said in mL', async () => {

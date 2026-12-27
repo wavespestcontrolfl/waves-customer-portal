@@ -297,7 +297,7 @@ export function ScheduleAccessSection({ service, variant = 'sheet', actions = fa
   const [confirming, setConfirming] = useState(null);
   const panel = variant !== 'sheet';
   const rows = acceptedRowsFor(current, accepted.rows, lines);
-  const act = actions && !panel ? gate : null;
+  const act = actions ? gate : null;
   const tools = gateToolsOf(current, act);
   // With one code there is nothing to choose between, so Worked is offered only from two (owner 2026-12-24).
   const canSayWorked = new Set(lines.map((line) => line.entryId).filter(Boolean)).size > 1;

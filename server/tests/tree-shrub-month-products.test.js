@@ -97,7 +97,7 @@ describe('resolveMonthProducts', () => {
     const withTriStar = protocols.tree_shrub.visits.filter((v) => /^TriStar/m.test(v.secondary)).map((v) => v.month);
     expect(withTriStar).toEqual(['Jan', 'Feb', 'Mar', 'Apr', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct']);
     for (const visit of protocols.tree_shrub.visits.filter((v) => withTriStar.includes(v.month))) {
-      expect(visit.secondary).toMatch(/^TriStar 8\.5 SL \(acetamiprid\): whitefly, mealybug, aphid or soft scale \(wax, cottony cushion\), live finds only; foliar only; not for armored scale \(Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench\); label rate$/m);
+      expect(visit.secondary).toMatch(/^TriStar 8\.5 SL \(acetamiprid\): whitefly, mealybug, aphid or soft scale \(Florida wax, cottony maple\), live finds only; foliar only; not for armored scale \(Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench\); label rate$/m);
     }
     expect(protocols.tree_shrub.notes.join('\n')).toMatch(/Visits start on the customer's signup date/);
   });

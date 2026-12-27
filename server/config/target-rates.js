@@ -56,11 +56,11 @@ const halosulfuron = (kyllinga) => [
   ...inFlowZone(['Nutsedge, whole lawn'], [0.87, 1.3, 1.73], { ...HALOSULFURON, way: 'lawn', note: 'Add nonionic surfactant, 0.32 fl oz a gallon.' }),
 ];
 const HOME_LAWN = { ...LAWN, unit: 'fl oz', carrierGalPer1000: 2 };
-const STONEWALL = { ...HOME_LAWN, way: 'lawn', note: 'Before the weeds come up only. On St. Augustine, at most 1.1 fl oz per 1,000 sq ft a year.' };
+const STONEWALL = { ...HOME_LAWN, way: 'lawn', note: 'Before the weeds come up only. At most 1.1 fl oz per 1,000 sq ft a year.' };
 const stonewall = [...inFlowZone(['Crabgrass', 'Annual bluegrass (Poa annua)'], [0.74, 1.1, 1.46], STONEWALL), ...inFlowZone(['Goosegrass'], [0.97, 1.1, 1.46], STONEWALL)];
 const DISMISS = { ...HOME_LAWN, warn: 'Not on coarse sand with little organic matter.' };
 const MEDALLION = { ...HOME_LAWN, note: 'At most 6 fl oz per 1,000 sq ft a year.' };
-const SOUTHERN = HOME_LAWN;
+const SOUTHERN = { ...HOME_LAWN, note: 'At most 2 whole-lawn sprays a year.' };
 
 // mL per 1,000 sq ft; the label's year is 20 fl oz an acre, which is one high spray.
 const XTRA = { ...LAWN, unit: 'mL', carrierGalPer1000: 2, highNote: 'This is the whole year\'s Acelepryn Xtra for this lawn.' };
@@ -95,8 +95,8 @@ module.exports = {
   'Torocity Herbicide': [
     ...each(['Weed spots on grass the label lists'], [null, null, 0.083], { ...LAWN, unit: 'fl oz', carrierGalPer1000: 1, way: 'spots', warn: 'Spots only.' }),
   ],
-  'Drive XLR8 Herbicide Crabgrass Killer': inFlowZone(['Crabgrass'], [null, null, 2.9], { ...HOME_LAWN, note: 'Add methylated seed oil, 0.55 fl oz per 1,000 sq ft.' }),
-  'LESCO Three-Way Selective Herbicide': inFlowZone(['Broadleaf weeds'], [2.2, 2.6, 3], { ...HOME_LAWN, warn: 'Stop at 90°F.' }),
+  'Drive XLR8 Herbicide Crabgrass Killer': inFlowZone(['Crabgrass'], [null, null, 2.9], { ...HOME_LAWN, note: 'Add methylated seed oil, 0.55 fl oz per 1,000 sq ft. One spray at this rate is the whole year.' }),
+  'LESCO Three-Way Selective Herbicide': inFlowZone(['Broadleaf weeds'], [2.2, 2.6, 3], { ...HOME_LAWN, note: 'At most 2 whole-lawn sprays a year.', warn: 'Stop at 90°F.' }),
   'LESCO Stonewall 4FL Prodiamine 40.7% Pre-Emergent Liquid Herbicide': stonewall,
   'LESCO Stonewall 4L Herbicide': stonewall,
   'SpeedZone Southern': inFlowZone(['Broadleaf weeds'], [1.4, 2.2, 3], SOUTHERN),

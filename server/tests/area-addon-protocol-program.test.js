@@ -160,7 +160,7 @@ describe('Codex round 8: "Once a year (April)" was declared but never enforced -
   });
 
   test('April is an advisory timing note on the visit, and says any month is allowed', () => {
-    expect(acelepryn.notes).toBe('Best timing: April, before mole cricket nymphs and caterpillars build. Any month is allowed.');
+    expect(acelepryn.notes).toBe('Best timing: April, before grubs and caterpillars build. Any month is allowed.');
     expect(acelepryn.month).toBe('Any');
   });
 

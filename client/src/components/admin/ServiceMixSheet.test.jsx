@@ -38,6 +38,12 @@ it("products the program puts in one tank stay one mix", () => {
   }
 });
 
+it("a roach tank gives one wait, the longer of its two products", () => {
+  show("cockroach", 1);
+  expect(screen.getByText("Wait 21 days before using this mix again")).toBeInTheDocument();
+  expect(screen.queryByText(/3 days/)).toBeNull();
+});
+
 it("a wasp nest, its residual and carpenter bee wood are never one tank, nor are a roach job's inside and outside sprays", () => {
   show("bee_wasp", 1);
   expect(mixes().every((mix) => mix.length === 1)).toBe(true);
@@ -58,7 +64,7 @@ it("every mix says the gallons its amounts are for, and how a product is let dow
   cleanup();
   show("bed_bug", 2);
   expect(screen.getByText("Amounts for 1 gal.")).toBeInTheDocument();
-  expect(screen.getByText("1 gal covers 1,000 sq ft.")).toBeInTheDocument();
+  expect(screen.getByText("1 gal treats 1,000 sq ft of sprayed area.")).toBeInTheDocument();
   expect(screen.getByText("13 fl oz plus 115 fl oz of water makes 1 gal")).toBeInTheDocument();
 });
 
