@@ -48,6 +48,14 @@ describe("SmoothLine", () => {
     expect(screen.getByText("17")).not.toHaveClass("-translate-y-full");
   });
 
+  it("puts a high number under its point when a second line is just above", () => {
+    const line = (bad) => [day(1, 20, { bad: 28 }), day(2, 27, { bad: 31 }), day(3, 30, { bad })];
+    const { rerender } = render(<SmoothLine points={line(36)} />);
+    expect(screen.getByText("30")).not.toHaveClass("-translate-y-full");
+    rerender(<SmoothLine points={line(90)} />);
+    expect(screen.getByText("30")).toHaveClass("-translate-y-full");
+  });
+
   it("leaves a gap in a second line where its figure is not known, never a zero", () => {
     const points = [[3, 5], [4, 5], [4, null], [6, 7], [5, 7]].map(([value, soft], i) => day(i + 1, value, { soft }));
     const { container } = render(<SmoothLine points={points} />);

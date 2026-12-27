@@ -50,7 +50,7 @@ function texts({ texts: list }) {
   const best = tried[0]?.share > (tried[1]?.share ?? -1) && tried[0].share > 0 ? tried[0] : null;
   const alike = tried.length ? "No one text stands out" : "Too few asks to name the best text";
   return {
-    say: best ? `${textName(best.key)} works best` : alike,
+    say: best ? `${textName(best.key)} works best` : alike, whole: 100,
     rows: [...tried, ...all.filter((text) => text.sent < ENOUGH)].slice(0, TOP_TEXTS)
       .map((text) => row(`${text.key}`, textName(text.key), text.share, text === best ? CHART_BAR : CHART_BAR_SOFT, `${text.share}% of ${text.sent}`)),
   };

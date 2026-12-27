@@ -81,7 +81,7 @@ function WeeklyPosts({ weeks }) {
   const places = CHANNELS.map((channel) => ({ label: platformLabel(channel), posts: weeks.reduce((sum, { platforms }) => sum + (platforms[channel] || 0), 0) }));
   return (
     <Exhibit headline={weeklyPostsHeadline({ places, total: weeks.reduce((sum, { posts }) => sum + posts, 0), since: weekLabel(weeks[0].week) })}>
-      <SmoothLine points={weeks.map(({ week, posts }) => ({ key: week, name: `Week of ${weekLabel(week)}`, label: weekLabel(week), value: posts, text: String(posts), spoken: counted(posts, "post") }))} />
+      <SmoothLine unfinished points={weeks.map(({ week, posts }) => ({ key: week, name: `Week of ${weekLabel(week)}`, label: weekLabel(week), value: posts, text: String(posts), spoken: counted(posts, "post") }))} />
       <ul className={`${LIST} mt-4`}>
         {CHANNELS.map((channel) => <ChannelWeeks key={channel} channel={channel} weeks={weeks} />)}
       </ul>
