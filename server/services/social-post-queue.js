@@ -61,17 +61,26 @@ function headlineOf(post) {
   return String(words || '').trim().split('\n')[0].slice(0, 160);
 }
 
+function plainReason(text) {
+  if (text === AFFILIATE_CODE) return 'Its link is an affiliate link';
+  if (/^[A-Z_]+ not set$|\([A-Z_]+\)$/.test(text)) return 'That site is not set up';
+  return text.replace(/^(Compliance judge|Validation): /, '').trim();
+}
+
 // Why a post is not on a site, one line per different reason.
 function reasonsOf(entries) {
   const reasons = entries.filter((entry) => entry.success !== true)
-    .map((entry) => entry.error || (typeof entry.skipped === 'string' ? entry.skipped : ''))
-    .map((text) => (text === AFFILIATE_CODE ? 'Its link is an affiliate link' : String(text).replace(/^(Compliance judge|Validation): /, '').trim()));
+    .map((entry) => plainReason(String(entry.error || (typeof entry.skipped === 'string' ? entry.skipped : ''))));
   return [...new Set(reasons.filter(Boolean))];
 }
 
+// Tried and turned down, or skipped. A site only asked for so far is neither.
+const missed = (entry) => entry.success !== true && (entry.success === false || Boolean(entry.skipped));
+
 function present(post) {
-  const entries = resultsOf(post);
-  const posted = sitesOf(entries.filter((entry) => entry.success === true));
+  const posted = sitesOf(postedResults(post));
+  // A posted row leaves out a site the office has switched off: it was never going there.
+  const entries = resultsOf(post).filter((entry) => !(posted.length && entry.skipped === 'Disabled'));
   const parked = PARKED.includes(post.publish_status) && !!post.scheduled_for;
   return {
     id: post.id,
@@ -79,8 +88,8 @@ function present(post) {
     at: post.scheduled_for || post.published_at || post.created_at,
     sites: sitesOf(entries),
     // Google is four profiles. The ones it missed, when it is up on another.
-    failedPlaces: posted.includes('gbp') ? entries.filter((entry) => entry.platform === 'gbp' && entry.success === false && entry.location).map((entry) => entry.location) : [],
-    failedSites: posted.length ? sitesOf(entries.filter((entry) => entry.success === false)) : [],
+    failedPlaces: posted.includes('gbp') ? entries.filter((entry) => entry.platform === 'gbp' && missed(entry) && entry.location).map((entry) => entry.location) : [],
+    failedSites: posted.length ? sitesOf(entries.filter(missed)) : [],
     reasons: reasonsOf(entries),
     sending: post.publish_status === 'publishing',
     canFix: parked,
