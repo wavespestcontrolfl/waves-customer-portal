@@ -236,10 +236,13 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
       expect(out.status).toBe(200);
       // Three passes at 0.29 oz break both the yearly count of 2 and the yearly amount (0.294 oz per 1,000 sq ft).
       expect(out.body.completionAdvisories).toEqual([
+        expect.stringMatching(/^Arena 50 WDG: all clothianidin .* of the label cap/),
         'Recorded. The office will review: Arena 50 WDG is over its yearly application limit.',
         'Recorded. The office will review: Arena 50 WDG is over its yearly amount limit.',
       ]);
       expect(await mockPg('property_application_history').where({ customer_id: f.customerId, product_id: arena.id }).whereNull('retracted_at')).toHaveLength(3);
+      // The yearly amount rings once, not again as the clothianidin total.
+      expect((await bells(f)).map((row) => row.metadata.limitType).sort()).toEqual(['annual_max_apps', 'annual_max_rate']);
     } finally { await cleanup(f); }
   });
 
@@ -264,6 +267,77 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
         expect((out.body.completionAdvisories || []).includes(amountLine)).toBe(flagged);
         expect((out.body.completionAdvisories || []).some((line) => /yearly application limit/.test(line))).toBe(true);
       } finally { await cleanup(f); }
+    }
+  });
+
+  // Owner 2026-12-26: "i just want an admin notification". The two real amounts, on a synthetic lawn, with the count limits off.
+  test('Arena granules in the fall and Arena 50 WDG now pass the clothianidin year: one admin notification, and a replay raises none', async () => {
+    delete process.env.GATE_LAWN_V13;
+    const f = await seedLawnVisit({ priorApplications: 0 });
+    const [granules] = await mockPg('products_catalog').insert({ name: `Fixture Arena 0.25G ${f.serviceKey}`, category: 'insecticide', epa_reg_number: '59639-157' }).returning('*');
+    try {
+      const arena = await mockPg('products_catalog').where({ name: 'Arena 50 WDG' }).first();
+      const date = new Date(Date.now() - 37 * 86400000).toISOString().slice(0, 10);
+      const [past] = await mockPg('scheduled_services').insert({ customer_id: f.customerId, property_id: f.propertyId, scheduled_date: date, service_type: LAWN_TYPE, status: 'completed' }).returning('*');
+      const [rec] = await mockPg('service_records').insert({ customer_id: f.customerId, scheduled_service_id: past.id, service_date: date, service_type: LAWN_TYPE }).returning('*');
+      await mockPg('property_application_history').insert({ customer_id: f.customerId, product_id: granules.id, application_date: date, application_rate: 1.84, rate_unit: 'lb', service_record_id: rec.id });
+      const { completeScheduledService } = require('../services/complete-scheduled-service');
+      const input = { serviceId: f.serviceId, idempotencyKey: randomUUID(), actor: { techRole: 'admin', technicianId: f.techId, technician: null },
+        body: body({ products: [product(f, { productId: arena.id, rate: 0.22 })] }) };
+      expect((await completeScheduledService(input)).status).toBe(200);
+      const [bell, ...more] = await bells(f);
+      expect(more).toEqual([]);
+      expect(bell).toMatchObject({ recipient_type: 'admin', title: 'Schedule — review Arena 50 WDG yearly amount', link: `/admin/customers?customerId=${f.customerId}` });
+      expect(bell.metadata).toMatchObject({ limitType: 'yearly_chemical_sum', customerId: f.customerId });
+      expect(bell.metadata.message).toMatch(/all clothianidin .* is 12[45](?:\.\d)?% of the label cap/);
+      await mockPg('service_completion_attempts').where({ service_id: f.serviceId }).update({ status: 'side_effects_pending' });
+      expect((await completeScheduledService(input)).status).toBe(200);
+      expect(await bells(f)).toHaveLength(1);
+    } finally {
+      await cleanup(f);
+      await mockPg('products_catalog').where({ id: granules.id }).del().catch(() => {});
+    }
+  });
+
+  test('one Arena visit alone raises nothing, and a bell that fails never fails the completion', async () => {
+    delete process.env.GATE_LAWN_V13;
+    const f = await seedLawnVisit({ priorApplications: 0 });
+    const g = await seedLawnVisit({ priorApplications: 0 });
+    try {
+      const arena = await mockPg('products_catalog').where({ name: 'Arena 50 WDG' }).first();
+      expect((await complete(f, { products: [product(f, { productId: arena.id, rate: 0.22 })] })).status).toBe(200);
+      expect(await bells(f)).toHaveLength(0);
+      const notify = jest.spyOn(require('../services/notification-service'), 'notifyAdmin').mockRejectedValue(new Error('synthetic bell failure'));
+      expect((await complete(g, { products: [product(g, { productId: arena.id, rate: 0.4 })] })).status).toBe(200);
+      expect(notify).toHaveBeenCalledWith('service', 'Schedule — review Arena 50 WDG yearly amount', expect.any(String), expect.anything());
+      expect(await mockPg('scheduled_services').where({ id: g.serviceId }).first('status')).toMatchObject({ status: 'completed' });
+    } finally { await cleanup(f); await cleanup(g); }
+  });
+
+  test('nitrogen recorded during a local ban, past the yearly nitrogen: one alert each, and a replay raises none', async () => {
+    delete process.env.GATE_LAWN_V13;
+    const f = await seedLawnVisit({ priorApplications: 0 });
+    const [feed] = await mockPg('products_catalog').insert({ name: `Fixture Feed ${f.serviceKey}`, category: 'fertilizer', analysis_n: 46 }).returning('*');
+    const [rule] = await mockPg('municipality_ordinances').insert({ jurisdiction_name: `Fixture City ${f.serviceKey}`, jurisdiction_type: 'city', city: 'Fixture City', restricted_start_month: 1, restricted_start_day: 1,
+      restricted_end_month: 12, restricted_end_day: 31, restricted_nitrogen: true, source_url: 'https://example.invalid', source_name: 'Fixture', source_checked_at: '2026-01-01' }).returning('*');
+    try {
+      await mockPg('customers').where({ id: f.customerId }).update({ waveguard_tier: 'Gold', city: 'Fixture City' });
+      await mockPg('customer_turf_profiles').insert({ customer_id: f.customerId, active: true, lawn_sqft: 1000, municipality: 'Fixture City', annual_n_budget_target: 0.1 });
+      const { completeScheduledService } = require('../services/complete-scheduled-service');
+      const input = { serviceId: f.serviceId, idempotencyKey: randomUUID(), actor: { techRole: 'admin', technicianId: f.techId, technician: null },
+        body: body({ products: [product(f, { productId: feed.id, rate: 1, rateUnit: 'lb', totalAmount: 1, amountUnit: 'lb' })] }) };
+      const rung = () => mockPg('notifications').whereRaw("metadata->>'customerId' = ?", [f.customerId]).whereRaw("metadata->>'limitType' in ('product_ban', 'yearly_nitrogen')").orderByRaw("metadata->>'limitType'");
+      expect((await completeScheduledService(input)).status).toBe(200);
+      expect((await rung()).map((row) => row.title)).toEqual(['Schedule — review a product used during a ban', 'Schedule — review yearly nitrogen on a lawn']);
+      expect((await rung())[1].metadata.pounds).toMatchObject({ added: '0.46', limit: 0.1 });
+      await mockPg('service_completion_attempts').where({ service_id: f.serviceId }).update({ status: 'side_effects_pending' });
+      expect((await completeScheduledService(input)).status).toBe(200);
+      expect(await rung()).toHaveLength(2);
+    } finally {
+      await mockPg('municipality_ordinances').where({ id: rule.id }).del();
+      await mockPg('customer_turf_profiles').where({ customer_id: f.customerId }).del().catch(() => {});
+      await cleanup(f);
+      await mockPg('products_catalog').where({ id: feed.id }).del().catch(() => {});
     }
   });
 

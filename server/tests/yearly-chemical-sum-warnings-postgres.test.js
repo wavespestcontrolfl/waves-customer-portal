@@ -60,7 +60,8 @@ describeOrSkip('yearly chemical sum warnings on PostgreSQL (strictly warn-only)'
       product_id uuid, application_date date NOT NULL, application_rate numeric(8,4), rate_unit varchar(30),
       quantity_applied numeric(8,3), quantity_unit varchar(20), area_treated_sqft integer,
       application_method varchar(50), epa_registration_number varchar(50),
-      service_product_id uuid, property_id uuid, retracted_at timestamptz
+      service_product_id uuid, property_id uuid, retracted_at timestamptz,
+      treated_place varchar(24), treated_places varchar(24)[]
     )`);
   });
 
@@ -77,7 +78,7 @@ describeOrSkip('yearly chemical sum warnings on PostgreSQL (strictly warn-only)'
   async function recordApp({
     cust, prop, productId = null, date, rate = null, unit = null, qty = null, qtyUnit = null, areaSqft = null,
     method = null, svcKey = 'lawn_care_6wk', svcType = 'Every 6 Weeks Lawn Care', svcCat = 'lawn',
-    spProductName = null, spTotalAmount = null, spAmountUnit = null, spAreaValue = null, spAreaUnit = null, spArea = null,
+    spProductName = null, spTotalAmount = null, spAmountUnit = null, spAreaValue = null, spAreaUnit = null, spArea = null, places = null,
   }) {
     const ssId = randomUUID();
     const srId = randomUUID();
@@ -99,7 +100,7 @@ describeOrSkip('yearly chemical sum warnings on PostgreSQL (strictly warn-only)'
     await db('property_application_history').insert({
       customer_id: cust, property_id: prop, service_record_id: srId, product_id: productId,
       service_product_id: spId, application_date: date, application_rate: rate, rate_unit: unit,
-      quantity_applied: qty, quantity_unit: qtyUnit, area_treated_sqft: areaSqft, application_method: method,
+      quantity_applied: qty, quantity_unit: qtyUnit, area_treated_sqft: areaSqft, application_method: method, treated_places: places,
     });
   }
 
@@ -124,6 +125,20 @@ describeOrSkip('yearly chemical sum warnings on PostgreSQL (strictly warn-only)'
       severity: 'warning',
       current: 100,
     });
+  });
+
+  test('Arena granules and Arena 50 WDG add up to one clothianidin year, by name alone and by place', async () => {
+    const cust = randomUUID();
+    const prop = randomUUID();
+    await db('customers').insert({ id: cust, city: 'Sarasota', zip: '34231' });
+    const [{ id: sprayId }] = await db('products_catalog').insert({ name: 'Arena 50 WDG', category: 'insecticide', epa_reg_number: null }).returning('id');
+    const [{ id: granuleId }] = await db('products_catalog').insert({ name: 'Nufarm Arena 0.25G Clothianidin 0.25 Systemic Granular Insecticide', category: 'insecticide', epa_reg_number: null }).returning('id');
+    await recordApp({ cust, prop, productId: granuleId, date: '2026-11-19', rate: 1.84, unit: 'lb/1000sf', method: 'granular_broadcast', places: ['front'] });
+    const year = async () => (await applicationLimits.checkLimits(cust, sprayId, new Date('2026-12-26T16:00:00Z'), db, { propertyId: prop, closeout: true })).warnings.filter((w) => w.severity === 'warning');
+    await recordApp({ cust, prop, productId: sprayId, date: '2026-12-26', rate: 0.22, unit: 'oz/1000sf', method: 'spot_treatment', places: ['back'] });
+    expect(await year()).toEqual([]);
+    await db('property_application_history').where({ product_id: sprayId }).update({ treated_places: null });
+    expect(await year()).toMatchObject([{ matchValue: 'clothianidin', current: 125 }]);
   });
 
   test('matches EPA-less name-only turf bifenthrin history while excluding pest perimeter sprays in PostgreSQL', async () => {

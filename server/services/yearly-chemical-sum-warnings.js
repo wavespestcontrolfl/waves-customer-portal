@@ -18,6 +18,8 @@
  *      area_addon_bed_pre_emergent applications.
  *
  *   4. A brand and its generic with the same active, strength and yearly label cap (samePairFamily below).
+ *   5. Clothianidin on lawns (Arena 50 WDG, Arena 0.25G, Aloft LC G): 0.4 lb per acre over a rolling 365 days, read at the
+ *      closeout for the office only.
  *
  * And the yearly AMOUNT of the weed-spot products (Celsius WG; Certainty and Atticus Sertay together) over 365 days: the ounces
  * recorded on the lawn against the label's yearly maximum for that lawn's size. A weed spot is recorded in gallons with no area
@@ -157,6 +159,22 @@ const CHLORANTRANILIPROLE_FAMILY = {
     chlorantraniliprole('acelepryn', 38.3 / 43.56, ['100-1489', '91234-365'], 'acelepryn(?!\\s+xtra)|asenra'),
   ],
 };
+// All three labels: 0.4 lb of clothianidin per acre a year from any product ("per year" and "per season", never a calendar year, so
+// 365 days). Read 2026-12-26: Arena 50 WDG 059639-00152 (12.8 oz an acre), Arena 0.25G 059639-00157-20260612 (160 lb an acre), Aloft
+// LC G 059639-00215-20151228 (160 lb an acre, printed as 3.6 lb per 1,000 sq ft, the lower of the two). Crossfire is indoors only.
+// `perPlace`: Arena is counted by place. `closeoutOnly`: read once the visit is recorded, for the office; the screens a technician
+// sees before spraying are unchanged (owner 2026-12-26, open).
+const clothianidin = (key, cap, unit, epaRegs, names) => samePairFamily(key, '', { cap, unit }, epaRegs, names).members[0];
+const CLOTHIANIDIN_FAMILY = {
+  ...samePairFamily('clothianidin', 'all clothianidin (Arena 50 WDG, Arena 0.25G, Aloft LC G)', { capSummary: '0.4 lb clothianidin per acre a year', window: 'rolling365', turfOnly: true }, [], ''),
+  perPlace: true,
+  closeoutOnly: true,
+  members: [
+    clothianidin('arena_50_wdg', 12.8 / 43.56, 'oz', ['59639-152'], 'arena\\s*(?:s\\.?\\s*e\\.?\\s*)?50'),
+    clothianidin('arena_025_g', 160 / 43.56, 'lb', ['59639-157', '66330-70'], 'arena\\s*0?\\.25\\s*g'),
+    clothianidin('aloft_lc_g', 3.6, 'lb', ['59639-215', '66330-368'], 'aloft\\s*lc\\s*g'),
+  ],
+};
 const GENERIC_PAIR_FAMILIES = [
   samePairFamily('mesotrione_40', 'Tenacity + Torocity', { cap: 16 / 43.56, unit: 'fl_oz', capSummary: '16 fl oz/A a year' }, ['100-1267', '91234-75'], 'tenacity|torocity'),
   samePairFamily('azoxystrobin_50_wdg', 'Heritage WDG + Azoxy 50WDG', { cap: 160 / 43.56, unit: 'oz', capSummary: '10 lb/A a year' }, ['100-1093', '89442-35'], 'heritage\\s*wdg|azoxy\\s*50\\s*wdg'),
@@ -164,6 +182,7 @@ const GENERIC_PAIR_FAMILIES = [
   // SedgeHammer's label counts a 12-month period, Halo's a season.
   samePairFamily('halosulfuron_75', 'SedgeHammer 75% + Halo 75WDG', { cap: (16 / 3) / 43.56, unit: 'oz', capSummary: '5 1/3 oz/A in 12 months', window: 'rolling365' }, ['81880-1', '89442-34'], 'halo\\s*75\\s*wdg|sedgehammer\\s*(?:halosulfuron-methyl\\s*)?75'),
   CHLORANTRANILIPROLE_FAMILY,
+  CLOTHIANIDIN_FAMILY,
   // Lawn only: tree and shrub drenches are measured by trunk or height, and tree-shrub-neonic-ledger.js counts those.
   samePairFamily('imidacloprid_2f', 'Merit 2F + LESCO Bandit 2F + Quali-Pro Imidacloprid 2F on lawns', { cap: 25.6 / 43.56, unit: 'fl_oz', capSummary: '1.6 pt/A a year', turfOnly: true }, ['101563-60', '432-1312', '53883-514'], '(?:merit|bandit|imidacloprid)\\s*2\\s*f'),
   samePairFamily('myclobutanil_20ew', 'Gravex + Eagle 20EW + Quali-Pro Myclobutanil', { cap: 13.8, unit: 'fl_oz', capSummary: '13.8 fl oz/1,000 sq ft a year' }, ['91234-283', '62719-463', '53883-431'], 'gravex|eagle\\s*20\\s*ew|myclobutanil\\s*20\\s*ew'),
@@ -348,6 +367,7 @@ async function loadFamilyHistory({ family, customerId, startDay, endDay, databas
     'ss.service_type as ss_service_type',
     'ss.service_key_snapshot',
     'ss.service_category_snapshot',
+    ...(family.perPlace ? ['pah.treated_place', 'pah.treated_places'] : []),
   ];
   const query = database('property_application_history as pah')
     .leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id')
@@ -404,6 +424,16 @@ function tallyShares(rows, family, propertyId) {
   return { used, unsized, estimated };
 }
 
+// A `perPlace` family: rows recorded at different places of the lawn are not added together, and a row with no place counts at every
+// place. The fullest place is the answer.
+function tallyByPlace(rows, family, propertyId) {
+  const { placesOfRecord } = require('./lawn-trouble-areas');
+  const places = family.perPlace ? [...new Set(rows.flatMap(placesOfRecord))] : [];
+  if (!places.length) return tallyShares(rows, family, propertyId);
+  const at = (place) => rows.filter((row) => { const own = placesOfRecord(row); return !own.length || own.includes(place); });
+  return places.map((place) => tallyShares(at(place), family, propertyId)).reduce((most, tally) => (tally.used > most.used ? tally : most));
+}
+
 function buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote }) {
   const total = used + adds;
   const over = used >= 1 - 1e-9 || total > 1 + 1e-9;
@@ -421,6 +451,7 @@ function buildSumWarning({ family, product, used, adds, unsized, estimated, sizi
       matchType: 'chemical_family',
       matchValue: family.key,
       severity: 'warning',
+      productName: product.name,
       message: `${base} — ${status}${detail} (warning only).`,
       description: `${family.label}: ${family.capSummary}`,
       current: pct(used),
@@ -497,6 +528,7 @@ function lawnAmountWarning({ family, member, product, rows, sqft }) {
     matchType: 'chemical_family',
     matchValue: family.key,
     severity: over ? 'warning' : 'info',
+    productName: product.name,
     message,
     description: `${product.name}: no more than ${member.cap} oz per 1,000 sq ft in 365 days (label).`,
     current: pct(share),
@@ -568,6 +600,7 @@ async function yearlyChemicalSumWarnings({
   if (!matched) return [];
   const { family, member } = matched;
   if (family.turfOnly && isNonTurfCheckContext(opts)) return [];
+  if (family.closeoutOnly && !opts.closeout) return [];
 
   const endDay = etCalendarDayOf(proposedDate);
   const startDay = family.window === 'rolling365'
@@ -583,15 +616,14 @@ async function yearlyChemicalSumWarnings({
   if (family.basis === 'bandAmount') {
     return [await bandAmountWarning({ database, customerId, family, product, rows, propertyId: opts.propertyId, sizingNote })].filter(Boolean);
   }
-  const { used, unsized, estimated } = tallyShares(rows, family, opts.propertyId);
+  const { used, unsized, estimated } = tallyByPlace(rows, family, opts.propertyId);
   const adds = proposedShareFor(member, opts);
-  const warning = buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote });
-  return warning ? [warning] : [];
+  return [buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote })].filter(Boolean);
 }
 
 /**
  * Extract warn-only advisory lines from checkLimits() warnings for completion
- * responses (deduped per chemical family; never blocks).
+ * responses (deduped per chemical family; never blocks). `over`: past the maximum, not just at it (what the office hears of).
  */
 function extractYearlySumAdvisoryLines(warnings = [], reported = new Set()) {
   const out = [];
@@ -600,7 +632,7 @@ function extractYearlySumAdvisoryLines(warnings = [], reported = new Set()) {
     const key = w.matchValue || w.message;
     if (reported.has(key)) continue;
     reported.add(key);
-    out.push({ code: 'application_limit_yearly_chemical_sum', message: w.message });
+    out.push({ code: 'application_limit_yearly_chemical_sum', message: w.message, family: key, productName: w.productName, over: w.current > 100 });
   }
   return out;
 }

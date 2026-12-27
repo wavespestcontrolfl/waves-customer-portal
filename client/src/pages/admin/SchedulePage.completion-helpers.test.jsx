@@ -64,12 +64,11 @@ describe("completionAutoCloseDelay", () => {
     expect(completionAutoCloseDelay({ completionSmsStatus: "sent" }, false, false)).toBe(1200);
   });
 
-  it("holds the overlay open for a required follow-up, a pending recap, advisories, or owed photos", () => {
+  it("holds the overlay open for a required follow-up, a pending recap, or owed photos, never for a product warning", () => {
     expect(completionAutoCloseDelay({ followupSuggestion: { required: true } }, false, false)).toBeNull();
     expect(completionAutoCloseDelay({ followupSuggestion: { required: false } }, false, false)).toBe(1200);
     expect(completionAutoCloseDelay({}, false, true)).toBeNull();
-    expect(completionAutoCloseDelay({ completionAdvisories: ["Low product"] }, false, false)).toBeNull();
-    expect(completionAutoCloseDelay({ completionAdvisories: [] }, false, false)).toBe(1200);
+    expect(completionAutoCloseDelay({ completionAdvisories: ["Low product"] }, false, false)).toBe(1200);
     expect(completionAutoCloseDelay({}, true, false)).toBeNull();
   });
 });

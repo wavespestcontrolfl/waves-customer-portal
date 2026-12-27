@@ -1516,20 +1516,14 @@ export function buildPhotoReconcileFailureOutcome(draft, errorCode) {
 // CTA — it dismisses via the Done button. Keep the panel open when a pest
 // recap is pending too — it renders async and the tech approves/sends it
 // from the success overlay (the approve UI is otherwise unreachable once the
-// panel auto-closes). Completion advisories also hold the overlay open
-// (codex P2 r2 on #3179): the 1.2s auto-dismiss isn't enough to read even
-// one shortfall message — the tech dismisses via the Done button instead.
-// Photo work still owed holds it open the same way. Otherwise it
-// auto-closes, later when the SMS status needs a glance.
+// panel auto-closes). Product warnings never hold it: they go to the
+// office's notifications, not this screen (owner 2026-12-26). Photo work
+// still owed holds it open the same way. Otherwise it auto-closes, later when the SMS status needs a glance.
 export function completionAutoCloseDelay(completion, photosOwed, recapEligible) {
   const smsNeedsAttention = ["blocked", "failed"].includes(completion.completionSmsStatus);
-  const advisoriesNeedReading =
-    Array.isArray(completion.completionAdvisories) &&
-    completion.completionAdvisories.length > 0;
   if (
     completion.followupSuggestion?.required ||
     recapEligible ||
-    advisoriesNeedReading ||
     photosOwed
   ) {
     return null;
@@ -19505,35 +19499,7 @@ export function CompletionPanel({
                           : "Report saved"}{" "}
                 for {service.customerName}
               </div>{" "}
-              {/* Advisories recorded on the completion (inventory shortfall,
-                  blackout, annual-N, …) — surfaced here per owner 2026-08-03,
-                  reversing the 2026-07-29 minimal-success-screen call; they
-                  are also recorded server-side and surface in Customer 360. */}
               {photoRecoveryNotice}
-              {Array.isArray(completionResult?.completionAdvisories) &&
-                completionResult.completionAdvisories.length > 0 && (
-                  <div
-                    style={{
-                      fontFamily: font,
-                      fontSize: 14,
-                      color: M.warn,
-                      background: M.warnBg,
-                      border: `1px solid ${M.warn}`,
-                      borderRadius: 10,
-                      padding: "10px 12px",
-                      marginTop: 10,
-                      maxWidth: "min(100%, 360px)",
-                      textAlign: "left",
-                      lineHeight: 1.4,
-                    }}
-                  >
-                    {completionResult.completionAdvisories.map((msg, i) => (
-                      <div key={i} style={{ marginTop: i ? 6 : 0 }}>
-                        {msg}
-                      </div>
-                    ))}
-                  </div>
-                )}
               {["internal_only", "disabled"].includes(completionResult?.typedDeliveryMode) && (
                 <div
                   style={{
@@ -19554,9 +19520,7 @@ export function CompletionPanel({
                   <PestRecapCard serviceId={service.id} />
                 </div>
               )}
-              {(recapEligible ||
-                (completionResult?.completionAdvisories?.length ?? 0) > 0) &&
-                !completionResult?.followupSuggestion?.required && (
+              {recapEligible && !completionResult?.followupSuggestion?.required && (
                 <button
                   type="button"
                   onClick={() => onClose(true)}
@@ -21954,36 +21918,9 @@ export function CompletionPanel({
                   : "Customer delivery is off for this service — no report or SMS was sent."}
               </div>
             )}
-            {/* Completion advisories (inventory shortfall, blackout, annual-N,
-                …) — surfaced per owner 2026-08-03; also in Customer 360. */}
             {photoRecoveryNotice}
-            {Array.isArray(completionResult?.completionAdvisories) &&
-              completionResult.completionAdvisories.length > 0 && (
-                <div
-                  style={{
-                    fontSize: 14,
-                    color: D.amber,
-                    background: D.warnBg,
-                    border: `1px solid ${D.amber}`,
-                    borderRadius: 8,
-                    padding: "10px 12px",
-                    marginTop: 12,
-                    maxWidth: 360,
-                    textAlign: "left",
-                    lineHeight: 1.4,
-                  }}
-                >
-                  {completionResult.completionAdvisories.map((msg, i) => (
-                    <div key={i} style={{ marginTop: i ? 6 : 0 }}>
-                      {msg}
-                    </div>
-                  ))}
-                </div>
-              )}
             <DesktopRecapCard eligible={recapEligible} serviceId={service.id} />
-            {(recapEligible ||
-              (completionResult?.completionAdvisories?.length ?? 0) > 0) &&
-              !completionResult?.followupSuggestion?.required && (
+            {recapEligible && !completionResult?.followupSuggestion?.required && (
               <button
                 type="button"
                 onClick={() => onClose(true)}

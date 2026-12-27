@@ -114,3 +114,46 @@ describe('a name the alert rules refuse still alerts, in plain words', () => {
     expect(() => compose.composeAdminAlert(spec)).not.toThrow();
   });
 });
+
+// Owner 2026-12-26, about a finished visit's product warnings: "i just want an admin notification, thats it".
+describe('the findings only the office hears of', () => {
+  const office = require('../services/completion-office-findings');
+  const line = (over, message) => ({ code: 'application_limit_yearly_chemical_sum', family: 'celsius_lawn_amount', productName: 'Celsius WG', over, message });
+  const YEAR = "Celsius WG: 114 g recorded on this lawn in the last 365 days. The label allows 12.2 g a year on 2,537 sq ft, so it is over the yearly limit. Check 4 oz on Sep 26, 2026: more than a full year's amount in one entry. Warning only.";
+
+  test('each kind is one alert in words the alert rules accept, linked to the customer', async () => {
+    const findings = [
+      ...office.yearlySumFindings([line(true, YEAR), line(false, 'at the maximum')], 'p-cel'),
+      ...office.bermudaRateFindings([{ message: 'm', current: 0.15, max: 0.1437 }, { message: 'at 95%', current: 0.14, max: 0.1437 }]),
+      ...office.savedRuleFindings({
+        blackout: { advisory: true, blocks: [{ code: 'nitrogen_blackout', message: 'the plan' }, { code: 'actual_nitrogen_blackout', message: 'Fixture County restricts nitrogen; actual completion products include nitrogen.' }] },
+        nLimit: { advisory: true, blocks: [{ code: 'unquantified_liquid_nitrogen', message: 'x' }, { code: 'actual_annual_n_budget_exceeded', message: 'y', pounds: { added: '0.50', total: '4.50', limit: 4 } }] },
+      }),
+    ];
+    await notifyOfficeOfLimitFindings({ svc, record, findings });
+    const calls = compose.raiseAdminAlert.mock.calls;
+    for (const [, spec] of calls) {
+      expect(() => compose.composeAdminAlert(spec)).not.toThrow();
+      expect(spec.link).toBe('/admin/customers?customerId=customer-1');
+    }
+    expect(calls.map(([, spec]) => spec.action)).toEqual(['review Celsius WG yearly amount', 'review Recognition yearly amount', 'review a product used during a ban', 'review yearly nitrogen on a lawn']);
+    const details = calls.map(([, , opts]) => opts.detail);
+    expect(details[0]).toContain('Check 4 oz on Sep 26, 2026');
+    expect(details[0]).not.toContain('Warning only');
+    expect(details[2]).toContain('Fixture County restricts nitrogen on this date, and a product with nitrogen was recorded.');
+    expect(details[3]).toContain('which makes 4.50 for the year. The limit is 4.');
+    expect(calls[0][2].dedupeKey).toBe('application-limit-finding:record-1:application_limit_yearly_chemical_sum:celsius_lawn_amount:yearly_chemical_sum');
+  });
+
+  test('a long catalog name still fits the headline', async () => {
+    await notifyOfficeOfLimitFindings({ svc, record, findings: office.yearlySumFindings([{ ...line(true, YEAR), productName: 'Nufarm Arena 0.25G Clothianidin 0.25 Systemic Granular Insecticide' }], 'p-a') });
+    expect(() => compose.composeAdminAlert(compose.raiseAdminAlert.mock.calls[0][1])).not.toThrow();
+  });
+
+  test('nothing banned, a plan-only line, or one an admin approved at the closeout: no alert', () => {
+    const blocks = [{ code: 'actual_nitrogen_blackout', message: 'a; b' }];
+    expect(office.savedRuleFindings({ blackout: null, nLimit: null })).toEqual([]);
+    expect(office.savedRuleFindings({ blackout: { advisory: true, blocks: [{ code: 'nitrogen_blackout', message: 'plan' }] }, nLimit: null })).toEqual([]);
+    expect(office.savedRuleFindings({ blackout: { blocks, approvedByRole: 'admin' }, nLimit: null })).toEqual([]);
+  });
+});

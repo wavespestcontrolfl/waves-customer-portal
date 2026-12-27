@@ -913,17 +913,6 @@ describe('13-0-13 treated square feet (the county cap needs an area)', () => {
     expect(body.products.find((p) => p.productId === 'orn')).toMatchObject({ totalAmount: 9, areaValue: 1200 });
   });
 
-  test('the saved view lists the server\'s completion advisories', async () => {
-    const orn = 'LESCO 13-0-13 60% PolyPlus Landscape';
-    const advisory = `${orn} rate 10 lb/1k is over the county limit of 7.5 lb/1k (0.75 lb per 100 sq ft). It will be recorded and the office will review it.`;
-    const request = makeRequest({ context: withOrn(1200), completeResponse: { success: true, completionAdvisories: [advisory] } });
-    await readyVisit(request);
-    fireEvent.click(tile('LESCO 13-0-13'));
-    enterAmount(orn, 12);
-    fireEvent.click(completeButton());
-    expect(await screen.findByText(advisory)).toBeTruthy();
-  });
-
   test('the 13-0-13 amount starts blank even when last time recorded one', async () => {
     const context = { ...withOrn(1200), lastVisit: { ...CONTEXT.lastVisit, products: [{ productId: 'orn', productName: 'LESCO 13-0-13 60% PolyPlus Landscape', totalAmount: 9, amountUnit: 'lb' }] } };
     await ready(context);
