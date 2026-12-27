@@ -24,11 +24,12 @@ function hourKey(date, windowStart) {
 /**
  * Hourly outlooks for the zones present, each bounded so a slow forecast
  * never holds the payload: `{ [zone]: hours|null }`. Zones without
- * coordinates are left out (no figure, never a wrong place).
+ * coordinates are left out (no figure, never a wrong place). `nwsOnly` never
+ * asks the paid backup.
  */
-async function zoneHourlyOutlooks(zones, zoneCoords) {
+async function zoneHourlyOutlooks(zones, zoneCoords, { nwsOnly = false } = {}) {
   const known = [...new Set(zones || [])].filter((z) => zoneCoords?.[z]);
-  const pairs = await Promise.all(known.map(async (z) => [z, await boundedHourlyRain(zoneCoords[z].lat, zoneCoords[z].lng).catch(() => null)]));
+  const pairs = await Promise.all(known.map(async (z) => [z, await boundedHourlyRain(zoneCoords[z].lat, zoneCoords[z].lng, false, { nwsOnly }).catch(() => null)]));
   return Object.fromEntries(pairs);
 }
 

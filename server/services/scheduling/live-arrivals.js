@@ -9,15 +9,18 @@ const { activeStopFreeAt, blockedIntervalsFor, loadDayScheduleBlocks } = require
 const { dayStopsQuery, guardedCoordSelects } = require('./day-stops');
 const { dayDepartureMinutes } = require('./departure-time');
 const { attachPlannedBlocks } = require('./planned-blocks');
+const { ZONE_COORDS, stopForecastZone } = require('./forecast-zones');
 const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
 const { hasGeo } = require('./stop-drive-legs');
+const { attachStopRain, zoneHourlyOutlooks } = require('./stop-rain');
 const { annotateRowRamps } = require('./tech-ramp');
 const { homeFromMap, loadTechStartPoints } = require('./tech-start-point');
+const { minutesToHHMM } = require('./window-rules');
 
 const COLUMNS = [
   'id', 'technician_id', 'customer_id', 'property_id', 'source_estimate_id', 'visit_id', 'status', 'route_order', 'window_start', 'window_end',
   'estimated_duration_minutes', 'service_type', 'is_recurring', 'recurring_parent_id', 'is_callback', 'followup_included', 'notes',
-  'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+  'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip', 'zone',
   'arrived_at', 'check_in_time', 'completed_at', 'actual_end_time', 'check_out_time',
 ];
 
@@ -127,7 +130,22 @@ function loadRows(conn, date) {
     .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.window_start ASC NULLS LAST, scheduled_services.created_at ASC');
 }
 
-/** Today's remaining stops of every technician: { [technicianId]: arrivalsOf }. One whose day cannot be worked out is left out. */
+// The day list's forecast areas (stopForecastZone reads the row as the day query gives it, with the address of the visit in `city` and `zip`).
+const zoneOf = (row) => stopForecastZone({ ...row, city: row.service_address_city ?? row.customer_city, zip: row.service_address_zip ?? row.customer_zip });
+
+// `rain`: the chance of it, 0 to 100, at the hour they get there. Null when that hour or its forecast is not known.
+// Board asks every minute, so never the paid backup forecast.
+async function addRain(rows, date, byTech) {
+  const zones = new Map(rows.map((row) => [row.id, zoneOf(row)]));
+  const stops = Object.values(byTech).flat();
+  const reached = stops.filter((stop) => stop.arrival_min != null)
+    .map((stop) => ({ stop, zone: zones.get(stop.job_id), windowStart: minutesToHHMM(stop.arrival_min) }));
+  attachStopRain(reached, date, await zoneHourlyOutlooks(reached.map(({ zone }) => zone), ZONE_COORDS, { nwsOnly: true }));
+  for (const stop of stops) stop.rain = null;
+  for (const { stop, rainAtStop } of reached) stop.rain = rainAtStop;
+}
+
+/** Today's remaining stops of every technician: { [technicianId]: arrivalsOf, each with its `rain` }. One whose day cannot be worked out is left out. */
 async function loadLiveArrivals({ conn = db, now = new Date() } = {}) {
   const date = etDateString(now);
   const { hour, minute } = etParts(now);
@@ -154,6 +172,7 @@ async function loadLiveArrivals({ conn = db, now = new Date() } = {}) {
       logger.warn(`[live-arrivals] day not worked out for ${id}: ${err.message}`);
     }
   }
+  await addRain(rows, date, byTech);
   return byTech;
 }
 

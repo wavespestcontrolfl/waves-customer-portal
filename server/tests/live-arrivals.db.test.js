@@ -2,6 +2,9 @@
  * The Board's arrival times read from live Postgres: whose stops are read and in what order, which visits are left out, and where a
  * technician counts from. The times themselves are in live-arrivals.test.js. Rows are this run's own, inside a transaction undone at the end.
  */
+jest.mock('../services/weather-forecast', () => ({ ...jest.requireActual('../services/weather-forecast'), getNwsHourlyRain: jest.fn(async () => null), getHourlyRainOutlook: jest.fn(async () => null) }));
+const forecast = require('../services/weather-forecast');
+const { ZONE_COORDS } = require('../services/scheduling/forecast-zones');
 const { driveMin } = require('../services/auto-dispatch/geo');
 
 const SKIP = !process.env.DATABASE_URL;
@@ -45,9 +48,9 @@ maybeDescribe('live arrivals (live Postgres)', () => {
     expect(arrivals[idle.id]).toBeUndefined();
     expect(arrivals[one.id].map((stop) => stop.job_id)).toEqual([first.id, second.id]);
     // The position is older than the stop they finished at A since, so the first of these two is where they stand.
-    expect(arrivals[one.id][0]).toEqual({ job_id: first.id, arrival_min: 9 * 60 + 30, late: false });
+    expect(arrivals[one.id][0]).toEqual({ job_id: first.id, arrival_min: 9 * 60 + 30, late: false, rain: null });
     expect(arrivals[one.id][1].arrival_min).toBe(11 * 60);
-    expect(arrivals[two.id]).toEqual([{ job_id: other.id, arrival_min: 13 * 60, late: false }]);
+    expect(arrivals[two.id]).toEqual([{ job_id: other.id, arrival_min: 13 * 60, late: false, rain: null }]);
   });
 
   it('counts from where the truck is', async () => {
@@ -56,6 +59,22 @@ maybeDescribe('live arrivals (live Postgres)', () => {
     await trx('tech_status').insert({ tech_id: tech.id, status: 'en_route', ...TRUCK, location_updated_at: new Date() });
     const stop = await visit(tech, customer, '08:00', B, { status: 'en_route' });
     const arrivals = await loadLiveArrivals({ conn: trx, now: NOW });
-    expect(arrivals[tech.id]).toEqual([{ job_id: stop.id, arrival_min: 9 * 60 + 30 + driveMin(TRUCK, B), late: false }]);
+    expect(arrivals[tech.id]).toEqual([{ job_id: stop.id, arrival_min: 9 * 60 + 30 + driveMin(TRUCK, B), late: false, rain: null }]);
+  });
+
+  it('gives each stop the chance of rain in its own area at the hour they get there, without the paid backup', async () => {
+    const tech = await add('technicians', { name: 'Sample Rain' });
+    const customer = await add('customers', { first_name: 'Sample', last_name: 'Wet', phone: '+15555550102', address_line1: '3 Sample St', city: 'Venice', state: 'FL', zip: '34285' });
+    await trx('tech_status').insert({ tech_id: tech.id, status: 'idle', ...TRUCK, location_updated_at: new Date() });
+    // Booked for 8, reached after 9:30: the 8 o'clock rain is over.
+    const late = await visit(tech, customer, '08:00', TRUCK, { route_order: 1 });
+    const north = await visit(tech, customer, '13:00', A, { route_order: 2, service_address_line1: '9 Other St', service_address_city: 'Parrish', service_address_zip: '34219' });
+    const unread = await visit(tech, customer, '15:00', A, { route_order: 3, service_address_line1: '8 Other St', service_address_city: 'Sarasota', service_address_zip: '34236' });
+    const hour = (h, rainChance) => ({ startTime: `2031-01-15T${h}:00:00-05:00`, rainChance });
+    const byLat = { [ZONE_COORDS.venice_north_port.lat]: [hour('08', 90), hour('09', 20), hour('13', 30)], [ZONE_COORDS.parrish.lat]: [hour('09', 10), hour('13', 70)] };
+    forecast.getNwsHourlyRain.mockImplementation(async (lat) => byLat[lat] || null);
+    const arrivals = await loadLiveArrivals({ conn: trx, now: NOW });
+    expect(arrivals[tech.id].map((stop) => [stop.job_id, stop.rain])).toEqual([[late.id, 20], [north.id, 70], [unread.id, null]]);
+    expect(forecast.getHourlyRainOutlook).not.toHaveBeenCalled();
   });
 });

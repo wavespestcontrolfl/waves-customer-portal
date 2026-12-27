@@ -20,6 +20,7 @@ import { GoogleMap, MarkerF, OverlayViewF, PolylineF, useJsApiLoader } from '@re
 import { arrivalWords, timeOf } from '../../pages/admin/board/routes';
 import { customerOf } from '../../pages/admin/board/whereabouts';
 import { cn } from '../ui';
+import RainRadar from './RainRadar';
 import TechPhoto from './TechPhoto';
 
 const MAPS_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
@@ -29,8 +30,8 @@ const DEFAULT_CENTER = { lat: 27.4989, lng: -82.5748 };
 const FILLS = { width: '100%', height: '100%' };
 // About half a mile around each point, so one stop alone is not shown from its roof.
 const AROUND = 0.008;
-// Room for the words beside a dot at the edge.
-const EDGES = { top: 28, right: 40, bottom: 44, left: 40 };
+// Room for the words beside a dot at the edge, and at the top for the Rain button.
+const EDGES = { top: 72, right: 40, bottom: 44, left: 40 };
 
 // One per technician, dark enough to read on Google's light map. None is red or gray: those mean late and nobody's.
 export const TECH_COLORS = ['#04395E', '#F0A500', '#0A7EC2', '#2E7D32', '#6D28D9', '#8A4B08'];
@@ -160,6 +161,7 @@ export default function DispatchMap({ routes, done, loose = [], shown, gestureHa
         {worded.map((stop) => <StopLabel key={stop.job.id} stop={stop} left={stop.job.lng > middle} onOpen={() => onOpenJob(stop.job.id)} />)}
         {people.map((route) => <TechMarker key={route.tech.id} route={route} onOpen={() => onOpenTech(route.tech.id)} />)}
       </GoogleMap>
+      {map && <RainRadar map={map} />}
     </div>
   );
 }
