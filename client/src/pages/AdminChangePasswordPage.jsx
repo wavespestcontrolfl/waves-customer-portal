@@ -2,6 +2,7 @@ import { TECHNICIAN_HOME } from '../lib/fieldView';
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { refetchFlags } from '../hooks/useFeatureFlag';
+import { PasswordBox } from '../components/admin/PasswordBox';
 import {
   authCardStyle,
   authErrorStyle,
@@ -84,37 +85,36 @@ export default function AdminChangePasswordPage() {
           <label htmlFor="current-password" style={authLabelStyle}>
             Current password
           </label>
-          <input
+          <PasswordBox
             id="current-password"
-            type="password"
             autoComplete="current-password"
             value={currentPassword}
             onChange={(event) => setCurrentPassword(event.target.value)}
             required
-            style={{ ...authInputStyle, marginBottom: 16 }}
+            style={authInputStyle}
+            gap={16}
           />
 
           <label htmlFor="new-password" style={authLabelStyle}>
             New password
           </label>
-          <input
+          <PasswordBox
             id="new-password"
-            type="password"
             autoComplete="new-password"
             minLength={12}
             maxLength={128}
             value={newPassword}
             onChange={(event) => setNewPassword(event.target.value)}
             required
-            style={{ ...authInputStyle, marginBottom: 16 }}
+            style={authInputStyle}
+            gap={16}
           />
 
           <label htmlFor="confirm-password" style={authLabelStyle}>
             Confirm new password
           </label>
-          <input
+          <PasswordBox
             id="confirm-password"
-            type="password"
             autoComplete="new-password"
             minLength={12}
             maxLength={128}

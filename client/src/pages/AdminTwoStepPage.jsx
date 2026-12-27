@@ -26,6 +26,7 @@ function clearStoredSession() {
     try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
   }
 }
+import { PasswordBox } from '../components/admin/PasswordBox';
 import {
   ADMIN_FONT,
   AUTH,
@@ -104,14 +105,14 @@ function PasswordField({ id, value, onChange }) {
   return (
     <>
       <label htmlFor={id} style={labelStyle}>Current password</label>
-      <input
+      <PasswordBox
         id={id}
-        type="password"
         autoComplete="current-password"
         value={value}
         onChange={(event) => onChange(event.target.value)}
         required
-        style={{ ...inputStyle, marginBottom: 16 }}
+        style={inputStyle}
+        gap={16}
       />
     </>
   );

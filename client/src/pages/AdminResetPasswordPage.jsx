@@ -2,6 +2,7 @@ import { TECHNICIAN_HOME } from '../lib/fieldView';
 import { useLayoutEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { refetchFlags } from '../hooks/useFeatureFlag';
+import { PasswordBox } from '../components/admin/PasswordBox';
 import { clearStaffDeviceData } from '../lib/adminAuth';
 import {
   authCardStyle,
@@ -116,10 +117,10 @@ export default function AdminResetPasswordPage() {
 
         <form onSubmit={submit} style={authCardStyle}>
           <label htmlFor="reset-new-password" style={authLabelStyle}>New password</label>
-          <input id="reset-new-password" type="password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required style={{ ...authInputStyle, marginBottom: 16 }} />
+          <PasswordBox id="reset-new-password" autoComplete="new-password" minLength={12} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.target.value)} required style={authInputStyle} gap={16} />
 
           <label htmlFor="reset-confirm-password" style={authLabelStyle}>Confirm new password</label>
-          <input id="reset-confirm-password" type="password" autoComplete="new-password" minLength={12} maxLength={128} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required style={authInputStyle} />
+          <PasswordBox id="reset-confirm-password" autoComplete="new-password" minLength={12} maxLength={128} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required style={authInputStyle} />
 
           {error && <div role="alert" style={authErrorStyle}>{error}</div>}
 
