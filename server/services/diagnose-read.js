@@ -112,10 +112,16 @@ const lawnGrassOf = ({ line, grassType, onVisit, rows }) => {
   return ((line === 'lawn' || offered) && grassType) || (offered && !onVisit ? 'st_augustine' : null);
 };
 
+// A label or a gate code. What the stop does not say, its service or its lawn's grass, is what the person picked for the label.
+const textFor = (json, { line, grassType }, job) => ({
+  text: textResult(json, line || job.line || '', grassType || job.grassType || ''),
+  jobUnknown: !line || (line === 'lawn' && !grassType),
+});
+
 /** Reads one to five photos of one problem. `visit`: what the stop is (diagnose-visit.js), or null off a visit; `viewer`: who may order.
- *  On a stop its own service and grass count, never the request's. `photos` comes back empty when they may not be kept. */
-async function readDiagnosis({ images, line: askedLine = '', grassType: askedGrass = '', visit = null, viewer }) {
-  const { error, photos } = checkRequest(images, askedLine);
+ *  On a stop its own service and grass count, never the request's, but for `labelJob`, picked for a label the stop cannot place. `photos` comes back empty when they may not be kept. */
+async function readDiagnosis({ images, line: askedLine = '', grassType: askedGrass = '', labelJob = {}, visit = null, viewer }) {
+  const { error, photos } = checkRequest(images, labelJob.line || askedLine);
   if (error) return { ok: false, status: 400, error };
   const { line, grassType } = visit || { line: askedLine, grassType: askedGrass };
   const answer = await look(photos, { system: pickPrompt(), text: `Read the ${photos.length === 1 ? 'photo' : `${photos.length} photos`} above.`, schema: PICK_SCHEMA, timeoutMs: 40 * 1000, validate: rejectPick });
@@ -127,7 +133,7 @@ async function readDiagnosis({ images, line: askedLine = '', grassType: askedGra
     ok: true,
     line,
     photos: mayKeep(json, photos) ? photos : [],
-    result: { shows: json.shows, grass: GRASSES.includes(json.grass) ? json.grass : 'unknown', lawnGrass: lawnGrassOf({ line, grassType, onVisit: Boolean(visit), rows: problem.rows }), text: isText ? textResult(json, line, grassType || '') : null, ...problem },
+    result: { shows: json.shows, grass: GRASSES.includes(json.grass) ? json.grass : 'unknown', lawnGrass: lawnGrassOf({ line, grassType, onVisit: Boolean(visit), rows: problem.rows }), ...(isText ? textFor(json, { line, grassType }, labelJob) : { text: null }), ...problem },
   };
 }
 

@@ -252,6 +252,15 @@ it("on a visit a label is read for that visit, with no other job to pick", async
   expect(screen.queryByRole("region", { name: "Check for" })).toBeNull();
 });
 
+it("on a lawn whose grass is not on file a label waits for the grass, and is checked with it", async () => {
+  Object.assign(result, { shows: "label", rows: [], jobUnknown: true, text: { category: "label", name: "LESCO Crosscheck Plus", confidence: "medium", extractedText: "EPA Reg. No. 10404-120", safetyNotes: [], fieldGuidance: [] } });
+  await diagnose({ line: "lawn", visitId: "v1" });
+  expect(button("Check")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Grass type"), { target: { value: "bahia" } });
+  await tap("Check");
+  expect(adminFetch).toHaveBeenLastCalledWith("/tech/snap-id/read", expect.objectContaining({ body: expect.objectContaining({ visitId: "v1", labelJob: { line: "lawn", grassType: "bahia" } }) }));
+});
+
 it("another photo drops the answer; a read that failed keeps the photos", async () => {
   await diagnose({ line: "pest" });
   fireEvent.change(screen.getByLabelText("Photos to diagnose"), { target: { files: [new File(["x"], "b")] } });

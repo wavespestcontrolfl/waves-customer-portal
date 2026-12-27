@@ -1,0 +1,22 @@
+[
+  {
+    "id": "93d86705c38886fc65338c51",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/tech/useCheckedPicks.js",
+      "line": 9,
+      "handler": "check"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": null,
+      "resolution": "unresolved"
+    },
+    "status": "reviewed_exception",
+    "reviewedFingerprint": "hlUqrozUQMlUKG6ITztkprCERCznSWdu8vIKzl8ciQo",
+    "exception": {
+      "review": "client/src/components/tech/useVisitPicks.test.jsx; docs/design/decisions/2026-12-27-diagnose-one-screen.md",
+      "reason": "A read the finish screen makes by itself when it opens, to check again what the technician picked on this phone. It is no action to ask the bar for."
+    }
+  }
+]

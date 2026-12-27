@@ -12,9 +12,12 @@ jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/diagnose-reads', () => ({ saveRead: jest.fn(async () => 'read-1'), noteRead: jest.fn(async () => true) }));
 jest.mock('../services/diagnose-visit', () => ({ diagnoseVisit: jest.fn(async () => null) }));
+jest.mock('../services/diagnose-answers', () => ({ ...jest.requireActual('../services/diagnose-answers'), usesFor: jest.fn(async () => ({ 'ghost-ant': ['p1'] })) }));
 
 const logger = require('../services/logger');
 const { dispatchWithFallback } = require('../services/llm/call');
+const { diagnoseVisit } = require('../services/diagnose-visit');
+const { usesFor } = require('../services/diagnose-answers');
 const { noteRead, saveRead } = require('../services/diagnose-reads');
 const { technicianMayReach } = require('../middleware/technician-scope');
 const router = require('../routes/tech-snap-id');
@@ -61,6 +64,19 @@ test('a label or a gate code is read and never saved, and a photo that may show 
   says({ no_writing: [] });
   await send('/read', { images: [PHOTO] });
   expect(saveRead).toHaveBeenCalledWith(expect.objectContaining({ technicianId: 'owner-1', photos: [] }));
+});
+
+test('what Use would put down on the stop now is read without a photo, for this login\'s own stop only', async () => {
+  const get = (id, slugs = 'ghost-ant,cat-flea') => fetch(`${url}/visit/${id}/uses?slugs=${slugs}`);
+  expect((await get('nope')).status).toBe(400);
+  expect((await get(ID)).status).toBe(404);
+  expect(usesFor).not.toHaveBeenCalled();
+  diagnoseVisit.mockResolvedValueOnce({ id: ID, line: 'pest' });
+  expect(await (await get(ID)).json()).toEqual({ uses: { 'ghost-ant': ['p1'] } });
+  expect(usesFor).toHaveBeenCalledWith(['ghost-ant', 'cat-flea'], expect.objectContaining({ line: 'pest', viewer: { isAdmin: true, actorId: 'owner-1' } }));
+  expect(dispatchWithFallback).not.toHaveBeenCalled();
+  mockRole = 'technician';
+  expect((await get(ID)).status).toBe(404);
 });
 
 test.each([

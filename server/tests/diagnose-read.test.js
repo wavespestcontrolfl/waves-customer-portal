@@ -19,7 +19,7 @@ const { yearUseForProduct } = require('../services/product-card-facts');
 const { orderStateFor } = require('../services/inventory-restock-queue');
 const { readDiagnosis } = require('../services/diagnose-read');
 const { PROBLEMS, photoSettles, withLookAlikes } = require('../services/diagnose-library');
-const { allAnswers } = require('../services/diagnose-answers');
+const { allAnswers, usesFor } = require('../services/diagnose-answers');
 const ANSWERS = require('../data/diagnose-answers.json');
 
 const PHOTO = { data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]).toString('base64'), mediaType: 'image/jpeg' };
@@ -252,6 +252,26 @@ test('a label is read as Identify reads it; an answer off the list, or no photo,
   looks(picked(['not-a-slug']));
   expect(await read()).toMatchObject({ ok: false, status: 503 });
   expect(await readDiagnosis({ images: [], viewer })).toMatchObject({ ok: false, status: 400 });
+});
+
+test('a label on a stop is checked for the stop, and what was picked only fills in what the stop does not say', async () => {
+  const guide = async (visit, labelJob) => {
+    looks(picked([], { shows: 'label', text_name: 'LESCO Crosscheck Plus', text: 'EPA Reg. No. 10404-120' }));
+    const { result: { text, jobUnknown } } = await read({ visit: { id: 'v1', ...visit }, labelJob });
+    return { text: JSON.stringify(text), jobUnknown };
+  };
+  const bahia = await guide({ line: 'lawn', grassType: 'bahia' });
+  const unknown = await guide({ line: 'lawn', grassType: null });
+  expect([bahia.jobUnknown, unknown.jobUnknown]).toEqual([false, true]);
+  expect(unknown.text).not.toBe(bahia.text);
+  expect((await guide({ line: 'lawn', grassType: null }, { line: 'lawn', grassType: 'bahia' })).text).toBe(bahia.text);
+  expect((await guide({ line: 'lawn', grassType: 'bahia' }, { line: 'pest', grassType: 'zoysia' })).text).toBe(bahia.text);
+});
+
+test('what Use puts down now: the answer\'s products, or none once the stop makes it Ask Adam', async () => {
+  const lawn = { id: 'v1', row: { id: 'v1' }, line: 'lawn', grassType: 'st_augustine', otherGrasses: [], cultivar: null, taurusHigh: true };
+  expect((await usesFor(['doveweed'], lawn)).doveweed.length).toBeGreaterThan(0);
+  expect(await usesFor(['doveweed', 'made-up'], { ...lawn, grassType: 'bahia' })).toEqual({ doveweed: [], 'made-up': [] });
 });
 
 test('the look-alikes of every pick fit in one look', () => {

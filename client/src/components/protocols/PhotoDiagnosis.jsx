@@ -38,11 +38,11 @@ const noteRead = ({ id }, body) => {
 
 // Use: the products start on the visit's finish screen, which works out its own amount from the sprayer and the area; the technician
 // sets what really went down. The strength here is never carried over: it can pass the label's limit on that visit.
-function UseButton({ visitId, line, use, onUse }) {
+function UseButton({ visitId, line, slug, use, onUse }) {
   const ids = use.products.map(({ id }) => id);
   const [used, setUsed] = useState(() => ids.every((id) => visitPicks(visitId, line).includes(String(id).toLowerCase())));
   const tap = () => {
-    ids.forEach((id) => keepVisitPick(visitId, line, id, !used));
+    ids.forEach((id) => keepVisitPick(visitId, line, id, !used, slug));
     onUse(!used);
     setUsed(!used);
   };
@@ -64,12 +64,12 @@ function OrderButton({ product, ordersReadAt, named }) {
   );
 }
 
-function Actions({ part, better, visitId, line, readAt, onUse }) {
+function Actions({ part, better, visitId, line, slug, readAt, onUse }) {
   const single = part.products.length === 1;
   return <>
     {part.products.map(({ id, yearUse }) => <YearUse key={id} yearUse={yearUse} red="var(--waves-ring-alert)" muted="inherit" />)}
     <div className={single ? "mt-3 flex items-center gap-2" : "mt-3 space-y-2"}>
-      {!better && visitId && <UseButton visitId={visitId} line={line} use={part} onUse={onUse} />}
+      {!better && visitId && <UseButton visitId={visitId} line={line} slug={slug} use={part} onUse={onUse} />}
       {part.products.map((product) => <OrderButton key={product.id} product={product} ordersReadAt={readAt} named={!single} />)}
     </div>
   </>;
@@ -126,7 +126,7 @@ function Rows({ read, photos, visitId, line, isAdmin }) {
         <OpenRow key={slug} picture={photo && <PestPhotoThumb photo={photo} large />} name={name} note={note} expanded={open === slug} onOpen={() => tap(slug)}>
           <div className="px-4 pb-4">
             {caution && <div className="mb-3">{caution}</div>}
-            <DiagnoseAnswer answer={answer} actions={(part, better) => <Actions part={part} better={better} visitId={visitId} line={line} readAt={readAt} onUse={(on) => use(slug, on)} />} />
+            <DiagnoseAnswer answer={answer} actions={(part, better) => <Actions part={part} better={better} visitId={visitId} line={line} slug={slug} readAt={readAt} onUse={(on) => use(slug, on)} />} />
             {answer.answer === "adam" && ask(slug, name)}
           </div>
         </OpenRow>
@@ -179,7 +179,7 @@ function PhotoPicker({ photos, busy, read, onAdd, onRemove, onRead }) {
 export default function PhotoDiagnosis({ line = "", grass = "st_augustine", visitId = null, isAdmin = false, other, layer, onClose }) {
   const lawnGrass = (line === "lawn" && grass) || "";
   const { photos, busy, error, answer: read, add, remove, diagnose } = useDiagnosis(readPhotos);
-  const [job, setJob] = useState({ serviceType: line, grassType: lawnGrass });
+  const [job, setJob] = useState({ serviceType: line, grassType: visitId ? "" : lawnGrass });
   const ask = { line, grassType: lawnGrass, ...(visitId && { visitId }) };
   const answers = useRef(null);
   useEffect(() => { if (read) answers.current?.focus({ preventScroll: true }); }, [read]);
@@ -188,8 +188,8 @@ export default function PhotoDiagnosis({ line = "", grass = "st_augustine", visi
       <PhotoPicker photos={photos} busy={busy} read={read} onAdd={add} onRemove={remove} onRead={() => diagnose(ask)} />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       <div ref={answers} tabIndex={-1} aria-live="polite" className="space-y-5 outline-none empty:hidden">{read && <Answer key={read.shownAt} read={read} photos={photos} visitId={visitId} line={line} isAdmin={isAdmin} />}</div>
-      {/* On a visit the read already checked the label for that visit. */}
-      {read?.result.shows === "label" && !visitId && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} onJob={setJob} onCheck={() => diagnose({ ...ask, line: job.serviceType, grassType: job.grassType })} />]} />}
+      {/* On a visit the read already checked the label for that visit, unless its service or its grass is not known. */}
+      {read?.result.shows === "label" && (!visitId || read.result.jobUnknown) && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} onJob={setJob} onCheck={() => diagnose({ ...ask, labelJob: { line: job.serviceType, grassType: job.grassType }, ...(!visitId && { line: job.serviceType, grassType: job.grassType }) })} />]} />}
       {read && other}
     </InfoSheet>
   );
