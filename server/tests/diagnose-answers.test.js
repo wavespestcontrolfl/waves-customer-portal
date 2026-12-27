@@ -95,6 +95,7 @@ test('keeps to our own yearly limits where they are tighter than the label', () 
   // Bermuda removal is a paid step of the lawn program with its own mix, so Diagnose never gives one.
   expect(ANSWERS.find(({ slug }) => slug === 'bermudagrass')).toMatchObject({ answer: 'adam', line: expect.stringContaining('bermuda removal add-on, in April and June') });
   ['doveweed', 'purple-nutsedge', 'yellow-nutsedge', 'crabgrass'].forEach((slug) => expect(use(slug).limits).toContain('No rain or watering for 24 hours after'));
+  parts.filter(([, { products }]) => products.includes('Taurus SC')).forEach(([, { limits }]) => expect(limits).toContain('2 a year at a home at most'));
   const spot = ANSWERS.find(({ slug }) => slug === 'mole-cricket');
   expect(lawn).toContain('A spot is baited once a year, at 3 lb');
   expect([spot.where, spot.use.repeat]).toEqual(['On the tunnels only, late in the day, on dry grass.', 'Once a year on each spot']);

@@ -58,6 +58,16 @@ describeDb('Diagnose answers (PostgreSQL)', () => {
     expect((await ghost()).approved).toBe(false);
   });
 
+  test('of two rows with one name, the one with the checked label counts; two of those, neither', async () => {
+    await mockPg('products_catalog').where({ name: 'Advion Ant Bait Gel' }).update({ active: false });
+    const add = (epa) => mockPg('products_catalog').insert({ name: 'Advion Ant Bait Gel', category: 'insecticide', active: true, tech_selectable: true, epa_reg_number: epa }).returning('id');
+    const [{ id }] = await add('100-1498');
+    await add('999-1');
+    expect((await ghost()).use.products).toEqual([{ id, name: 'Advion Ant Bait Gel', ready: true }]);
+    await add('100-1498');
+    expect((await ghost()).use.products).toEqual([{ id: null, name: 'Advion Ant Bait Gel', ready: false }]);
+  });
+
   test('a lawn line carries what each grass changes, from the lawn rules', async () => {
     const { answers } = (await send()).body;
     const grass = (slug) => answers.find((one) => one.slug === slug).use.grass.join(' ');

@@ -26,7 +26,7 @@ const approvals = () => db('diagnose_answer_approvals');
 async function productsByName(rows) {
   const names = [...new Set(rows.flatMap(({ use, better }) => [use, better].flatMap((part) => part?.products || [])))];
   const found = names.length ? await db('products_catalog').whereIn('name', names).where({ active: true }).select('id', 'name', 'tech_selectable', 'epa_reg_number') : [];
-  return new Map(found.map((product) => [product.name, product]));
+  return new Map(names.map((name) => [name, found.filter((product) => product.name === name)]));
 }
 
 // The label an answer was checked against must be the product's own: the first two parts of its EPA number. Plant food has none.
@@ -37,8 +37,10 @@ const sameLabel = (product, label) => !label || String(product.epa_reg_number ||
 const withProducts = (part, products) => part && {
   amount: part.amount, repeat: part.repeat, limits: part.limits,
   products: part.products.map((name, i) => {
-    const product = products.get(name);
-    return { id: product?.id || null, name, ready: Boolean(product?.tech_selectable) && sameLabel(product, [part.label].flat()[i]) };
+    // A name can be on the list twice, so the row is the one with the checked label. Two of those: neither is used.
+    const rows = (products.get(name) || []).filter((row) => sameLabel(row, [part.label].flat()[i]));
+    const [product] = rows.length === 1 ? rows : [];
+    return { id: product?.id || null, name, ready: Boolean(product?.tech_selectable) };
   }),
 };
 const shape = (row, products) => ({
