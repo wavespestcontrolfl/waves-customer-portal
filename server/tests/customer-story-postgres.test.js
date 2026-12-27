@@ -17,7 +17,7 @@ jest.mock('../services/visit-loops-facts', () => ({ loadCommitments: (...args) =
 
 const migration = require('../models/migrations/20261227020000_customer_decisions');
 const { loadCustomerStory } = require('../services/customer-story');
-const { planDecision, saveDecision, listDecisions } = require('../services/customer-decisions');
+const { planDecision, saveDecision, listDecisions, decisionLines } = require('../services/customer-decisions');
 const { executeCustomerDecisionTool, cardLines } = require('../services/intelligence-bar/customer-decision-tools');
 const { firstEligibleFireAt } = require('../services/invoice-followups');
 const { recordKeys } = require('../services/intelligence-bar/multi-card');
@@ -261,6 +261,14 @@ jest.setTimeout(30000);
     expect(new Set(about).size).toBe(3);
     expect(about.filter((label) => label.includes('2 Oak St'))).toHaveLength(1);
     expect(about.some((label) => label.includes(a.slice(0, 8)))).toBe(true);
+  });
+
+  test('an alert about a customer gets one plain line for each decision in force, and nobody else\'s', async () => {
+    const held = await bill({ invoice_number: 'A-1' });
+    const plan = await planDecision(db, { customer_id: jane, action: 'no_charge', words: 'hold these for now', targets: [{ type: 'invoice', id: held }] });
+    await saveDecision(db, { ...plan, decidedOn: '2026-12-24' });
+    expect([...await decisionLines(db, [jane, bob, null, jane])]).toEqual([[jane, ['Dec 24, owner said about invoice A-1: "hold these for now" (do not charge)']]]);
+    expect((await decisionLines(db, [bob])).size).toBe(0);
   });
 
   test('only the owner login saves one, and never on a record that is not this customer\'s, or a code', async () => {

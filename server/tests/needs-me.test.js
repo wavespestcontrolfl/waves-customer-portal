@@ -47,6 +47,14 @@ jest.mock('../models/db', () => Object.assign(() => {
   return q;
 }, { raw: (sql) => ({ raw: sql }) }));
 
+const mockDecisionLines = jest.fn(async () => new Map());
+let mockCustomers = null;
+jest.mock('../services/admin-alert-customer', () => {
+  const actual = jest.requireActual('../services/admin-alert-customer');
+  return { ...actual, customersForAlerts: async (...args) => mockCustomers || actual.customersForAlerts(...args) };
+});
+jest.mock('../services/customer-decisions', () => ({ decisionLines: (...args) => mockDecisionLines(...args) }));
+
 const NotificationService = require('../services/notification-service');
 const { computeDashboardAlerts } = require('../services/dashboard-alerts');
 const { listNeedsMe, mapAlertRow, decodeCursor } = require('../services/needs-me');
@@ -511,4 +519,18 @@ test('a raw alert with no label is unsorted: listed after the work, no guessed s
   expect(bar.items.map((i) => i.id)).toEqual(['w1', 'c1']);
   expect(bar.unsorted.map((i) => i.id)).toEqual(['raw1']);
   expect(bar).toMatchObject({ total_open: 2, unsorted_total: 1 });
+});
+
+test('an alert carries what the owner already decided about its customer, and an unreadable source is a warning, never silence', async () => {
+  mockRows = [row(), row({ id: 'n2' })];
+  mockCustomers = new Map([['n1', { id: UUID, name: 'Jane Doe' }], ['n2', { id: 'c-2', name: 'Bob Roe' }]]);
+  mockDecisionLines.mockResolvedValueOnce(new Map([[UUID, ['Dec 24, owner said about invoice A-1: "hold" (do not charge)']]]));
+  const { items } = await listNeedsMe({});
+  expect(items.filter((item) => item.ownerSaid).map((item) => item.id)).toEqual(['n1']);
+  mockDecisionLines.mockRejectedValueOnce(new Error('down'));
+  expect((await listNeedsMe({})).warnings).toContainEqual({ source: 'customer_decisions', error: 'unavailable' });
+  mockDecisionLines.mockClear();
+  await listNeedsMe({ role: 'technician' });
+  expect(mockDecisionLines).not.toHaveBeenCalled();
+  mockCustomers = null;
 });

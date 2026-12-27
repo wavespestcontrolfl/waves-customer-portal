@@ -64,6 +64,7 @@ function AdminBellRowContent({ n, isMobile, helpers, handlers }) {
       {sourceText && <div title={sourceText} className="admin-bell-source"><span>&ldquo;{sourceText}&rdquo;</span></div>}
       {n.body && !cut && <div className="admin-bell-body">{n.body}</div>}
       {detail && <div className="admin-bell-full-detail">{detail}</div>}
+      {(n.ownerSaid || []).map((line) => <div key={line} className="admin-bell-source"><span>{line}</span></div>)}
       {voicemail && (
         <AdminVoicemailListen
           recordingId={voicemail}

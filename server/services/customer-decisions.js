@@ -126,4 +126,18 @@ async function listDecisions(conn, customerId, { asOf = null } = {}) {
   });
 }
 
-module.exports = { ACTIONS, TARGETS, MAX_WORDS, planDecision, saveDecision, endDecision, listDecisions, codeMasker };
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const plainDay = (ymd) => `${MONTHS[Number(ymd.slice(5, 7)) - 1]} ${Number(ymd.slice(8, 10))}`;
+/** One line a person or a model reads beside an alert. */
+const sayDecision = (d) => `${plainDay(d.decided_on)}, owner said about ${d.about.join('; ')}: "${d.words}" (${d.means.toLowerCase()}${d.ends_on ? ` through ${plainDay(d.ends_on)}` : ''})`;
+
+/** Map of customer id to the lines in force now. Customers with none are left out. */
+async function decisionLines(conn, customerIds) {
+  const ids = [...new Set(customerIds.filter(Boolean).map(String))];
+  if (!ids.length) return new Map();
+  const having = await conn('customer_decisions').whereIn('customer_id', ids).whereNull('ended_at').distinct('customer_id').pluck('customer_id');
+  const read = await Promise.all(having.map(async (id) => [String(id), (await listDecisions(conn, id)).map(sayDecision)]));
+  return new Map(read.filter(([, lines]) => lines.length));
+}
+
+module.exports = { ACTIONS, TARGETS, MAX_WORDS, planDecision, saveDecision, endDecision, listDecisions, decisionLines, codeMasker };
