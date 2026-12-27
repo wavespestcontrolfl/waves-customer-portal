@@ -2454,6 +2454,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     expect(inspection.context).toEqual({ line: null });
     expect(inspection.amount).toBe(0.5);
     expect(inspection.warnings).toEqual(['No treatment protocol for this visit (inspection)']);
+    expect(inspection.useNotes).toEqual(inspection.warnings);
     expect(buildPlan).not.toHaveBeenCalled();
     rows.scheduled_service_addons = [{ service_name: 'Tree & Shrub Care', category: 'tree_shrub' }];
     const viaAddon = await jobCard.mixForProduct('t', 1, { serviceId: 'svc1', dbh, deps: { buildPlan, protocols }, now: new Date('2026-09-03T14:00:00Z') });

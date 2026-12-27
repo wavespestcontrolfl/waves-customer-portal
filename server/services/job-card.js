@@ -3624,7 +3624,7 @@ function useNotesOf({ warnings, doseWarnings, protocolLine, planBlocks }) {
   const label = [...(protocolLine?.rowLabelWarnings || []), ...(protocolLine?.conflictLines || []).flatMap((line) => (line.rowLabelWarnings || []).map((text) => `${line.name}: ${text}`))];
   const plan = planBlocks.filter(({ code }) => PLAN_PROBLEMS.includes(code)).flatMap(({ message }) => [clean(message, 160), clean(message, 200)]);
   return warnings.filter((text) => [NOT_TANK_MIX, AREA_ADDON_NO_TANK, bandWarning(protocolLine?.pestBand), ...plan].includes(text)
-    || /^(Spray check: |Applies to: |Listed as "if needed")/.test(text) || (doseWarnings.includes(text) && !label.includes(text)));
+    || /^(Spray check: |Applies to: |Listed as "if needed"|No treatment protocol for this visit)|the lawn plan's checks did not run$/.test(text) || (doseWarnings.includes(text) && !label.includes(text)));
 }
 
 function directDoseReason(protocolLine) {

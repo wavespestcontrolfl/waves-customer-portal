@@ -100,7 +100,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
-import { ProductWarning, useProductWarnings, useWarned } from '../ProductWarnings';
+import { useProductWarnings, useWarned } from '../ProductWarnings';
 import CloseoutExtras from './CloseoutExtras';
 import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import useTipBlogPairing from './useTipBlogPairing';
@@ -2235,11 +2235,17 @@ function SheetWeedMix({ mix, locked, notesOf, updateRow, onRemove }) {
   return <WeedMixCard rows={mix} notes={[...new Set(notes.filter(Boolean))]} locked={locked} onChange={onChange} onAmount={(row, patch) => updateRow(row.productId, patch)} onRemove={onRemove} />;
 }
 
+// A suggestion's note: a yearly limit, or on a take-all card first where it may go, which is no product warning.
+export function CardNote({ note }) {
+  const said = useProductWarnings() ? note : note?.match(/^Take-all (is treated .*|area on file: [^.]*\.)/)?.[0];
+  return said ? <p className="tech-visit-muted" role="status">{said}</p> : null;
+}
+
 // What must stay in sight under a product: a label limit, a hold, a tank warning.
-// `shown` false (product warnings off): only what new sod changed and how to mix it.
+// `shown` false (product warnings off): only where it may go, a limit that could not be read, what new sod changed and how to mix it.
 function rowNotes(row, { ctx, newSod, gov, rows, shown }) {
   const sod = [row.sodSwap?.reason, sodRowNote(newSod, row.productId)];
-  if (!shown) return [...sod, ...tankWarningsForRow(row, rows, { productWarnings: false })].filter(Boolean);
+  if (!shown) return [takeAllRowNote(gov, row.productId), ...sod, ...tankWarningsForRow(row, rows, { productWarnings: false })].filter(Boolean);
   return [
     takeAllRowNote(gov, row.productId),
     ...sod,
@@ -2446,7 +2452,7 @@ function TreatmentGuide({ newSod = null, guide, checks, onCheck, rows, catalog, 
             {card.check && <p className="tech-guide-check">{card.check}</p>}
             {card.detail && <p className="tech-visit-muted">{card.detail}</p>}
             {gateNotesOf(card.items).map((gateNote) => <p key={gateNote} className="tech-visit-muted">{gateNote}</p>)}
-            {card.note && <ProductWarning><p className="tech-visit-muted" role="status">{card.note}</p></ProductWarning>}
+            <CardNote note={card.note} />
             <ChinchNymphConfirmCheckbox kind={card.kind} locked={locked} />
             {/* What the new-sod holds say about a product this card names, before its action. */}
             {!onSheet && sodCardWords(card, newSod).map((words) => <p key={words} className="tech-visit-status--warn" role="status">{words}</p>)}

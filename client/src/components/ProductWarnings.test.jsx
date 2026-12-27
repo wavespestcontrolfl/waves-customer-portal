@@ -14,6 +14,8 @@ import YearUse from "./admin/YearUse";
 import { LawnPlanWarnings } from "./schedule/LawnPlanChecks";
 import LawnPlanTab from "./schedule/LawnPlanTab";
 import { carefulRows } from "./schedule/stopBriefWarnings";
+import AreaAddOnAmounts from "./tech/AreaAddOnAmounts";
+import { CardNote } from "./tech/FastCompleteLawnSheet";
 import { TopchoiceLimitNotice } from "./tech/FastCompleteProductSizing";
 import VisitProtocol from "./admin/VisitProtocol";
 import { tankWarningsForRow } from "../lib/lawn-tank-warnings";
@@ -130,8 +132,28 @@ it("a rate's sprayer check stays on the screen and in what Ask Waves is sent, an
   expect(sent).not.toMatch(/Over the label rate|Off the plan/);
 });
 
+it("an add-on with no product on file still says so, and a rate for another grass is only asked for", () => {
+  const governed = { productName: "Celsius WG", productNote: "Celsius WG is not in the catalog.", withheld: "The rate is for St. Augustine only and the grass on the estimate is not." };
+  const own = { key: "area_addon_weeds", governed };
+  const sheet = (props) => <AreaAddOnAmounts own={{ ...own, governed: { ...governed, ...props } }} active={[{ productId: "c", name: "Celsius WG", product: { id: "c", name: "Celsius WG" } }]} rateOf={() => ({})} onChange={() => {}} />;
+  expect(textWith(true, sheet({ productId: "c" }))).toMatch(/not in the catalog.*St. Augustine only.*Enter the rate you used/);
+  expect(textWith(false, sheet({ productId: "c" }))).toMatch(/not in the catalog/);
+  expect(textWith(false, sheet({ productId: "c" }))).not.toMatch(/St. Augustine only/);
+  expect(textWith(false, sheet({ productId: "c", withheld: "The label rate is not verified yet." }))).toMatch(/not verified yet. Enter the rate you used/);
+});
+
+it("a take-all suggestion keeps where it may go and drops the yearly limit", () => {
+  const LIMIT = "Head has had its two for the year. You can still complete. The office gets an alert.";
+  const note = <CardNote note={`Take-all area on file: Front, Side. ${LIMIT}`} />;
+  expect(textWith(true, note)).toBe(`Take-all area on file: Front, Side. ${LIMIT}`);
+  expect(textWith(false, note)).toBe("Take-all area on file: Front, Side.");
+  const NONE = "Take-all is treated on known trouble areas only. None is on file for this lawn.";
+  expect(textWith(false, <CardNote note={NONE} />)).toBe(NONE);
+  expect(textWith(false, <CardNote note={LIMIT} />)).toBe("");
+});
+
 it("a lawn plan notice about something missing or how to mix is no product warning", () => {
-  expect(["lawn_v13_apply_alone", "lawn_property_unresolved", "approvals_unavailable"].every((code) => isPlanProblem({ code }))).toBe(true);
+  expect(["lawn_v13_plan_cadence_unknown", "lawn_v13_apply_alone", "lawn_property_unresolved", "approvals_unavailable"].every((code) => isPlanProblem({ code }))).toBe(true);
   expect(["nitrogen_blackout", "lawn_v13_annual_limit", "off_protocol_product", "high_rate_application"].some((code) => isPlanProblem({ code }))).toBe(false);
 });
 

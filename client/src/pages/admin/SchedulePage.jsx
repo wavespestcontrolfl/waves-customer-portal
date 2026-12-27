@@ -14439,7 +14439,7 @@ export function CompletionPanel({
   // office/N-budget/manager approval ceremonies are gone — each condition is
   // one quiet line the tech can read and move past. The server records the
   // same conditions on the completion for the audit trail.
-  const warned = useWarned();
+  const warned = useWarned(), productWarnings = useProductWarnings();
   const closeoutAdvisories = [...warned([
     ...(blackoutApprovalRequired ? [blackoutHelpText] : []),
     ...offPlanNpAdvisories,
@@ -18765,7 +18765,7 @@ export function CompletionPanel({
     .map((note) => (note.key === "testPatchFirst" ? BERMUDA_TEST_PATCH_LINE : note.text)))];
   // The actions list's own warnings (/completion-actions): why the bermuda removal mix is not
   // offered (an excluded cultivar, a blocked or capped product), one short line each.
-  const protocolActionWarningLines = warned([...new Set((protocolActionMeta?.warnings || []).map((warning) => warning?.message).filter(Boolean))]);
+  const protocolActionWarningLines = [...new Set((protocolActionMeta?.warnings || []).filter((warning) => productWarnings || isPlanProblem(warning)).map((warning) => warning?.message).filter(Boolean))];
   const selectedProtocolActionCount = protocolActionSelectOptions.filter(
     (opt) => opt.selected,
   ).length;
