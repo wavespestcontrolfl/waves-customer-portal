@@ -2714,7 +2714,7 @@ const SocialMediaService = {
   // (imageUrl/gbpImageUrl are the still fallback alongside a video).
   // priorResults: sites this same row reached on an earlier try, saved again with
   // this try's results so they stay in its history.
-  async publishToAll({ title, description, link, guid, source, imageUrl, gbpImageUrl, gbpImageBranded = false, videoUrl, customContent, channels, gbpLocationIds, noAiImage = false, postId = null, bypassAutoshareThrottle = false, onFirstPlatformSuccess = null, trackProgress = false, priorResults = [] }) {
+  async publishToAll({ title, description, link, guid, source, imageUrl, gbpImageUrl, gbpImageBranded = false, videoUrl, customContent, channels, gbpLocationIds, noAiImage = false, postId = null, bypassAutoshareThrottle = false, onFirstPlatformSuccess = null, trackProgress = false, priorResults }) {
     if (!SOCIAL_FLAGS.automationEnabled) {
       return { success: false, platforms: [{ platform: 'all', skipped: 'Automation is disabled' }] };
     }
@@ -3271,9 +3271,8 @@ const SocialMediaService = {
     }
 
     const normalizedLink = normalizeUrl(link);
-    const savedResults = [...priorResults, ...platformResults];
-    const postStatus = SOCIAL_FLAGS.dryRun ? 'dry_run'
-      : savedResults.some(r => r.success) ? 'published' : 'failed';
+    const savedResults = [priorResults, platformResults].flat().filter(Boolean);
+    const postStatus = SOCIAL_FLAGS.dryRun ? 'dry_run' : savedResults.some(r => r.success) ? 'published' : 'failed';
 
     const postRow = {
       title,
