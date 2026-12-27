@@ -297,7 +297,9 @@ The owner's "What to check in the field" lines live in
 the pictures, they sit outside the entries, so a change never voids an approval,
 and only staff readers see them: the Pest ID list, the problems a stop's screen
 opens, and the staff assistant's `search_knowledge_base`. A stop lists the entries
-with a line here first. A line on a draft entry shows once the entry is
+with a line here first, after the owner's scouting list for its service
+(`server/data/stop-look-for.json`: no `months` means all year, and `months` adds
+to the entry's own peak). A line on a draft entry shows once the entry is
 approved. `pest-id-field-checks.test.js` holds the list to real entries and
 those readers.
 
