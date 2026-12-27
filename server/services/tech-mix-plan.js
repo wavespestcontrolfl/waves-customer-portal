@@ -387,7 +387,7 @@ function buildRouteWarnings({ counts, missingLawnSqftStops, northPortLawnStops }
     warnings.push(`${missingLawnSqftStops} lawn stop(s) have no recorded turf sq ft — Tank #1 load excludes unmeasured lawns.`);
   }
   if (counts.tree_shrub > 0) {
-    warnings.push(`${counts.tree_shrub} Tree & Shrub stop(s) scheduled — bring FlowZone #2 or #3 (never #1), no 110-gal tank.`);
+    warnings.push(`${counts.tree_shrub} Tree & Shrub stop(s) scheduled — bring FlowZone #2 or #3 (never #1), no 110-gal tank unless it is a separately quoted tree job.`);
   }
   return warnings;
 }

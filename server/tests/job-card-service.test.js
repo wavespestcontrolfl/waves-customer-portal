@@ -1707,6 +1707,9 @@ describe('PR review r7 (Adam-authorized r8 for the small guards)', () => {
     const ts = await runCard({ service_type: 'Tree & Shrub Care' }, [...rigs, spare(5, 3), spare(4, 2)]);
     expect(ts.tank).toMatchObject({ calibrated: true, source: 'rig', carrierGalPer1000: 4, tankCapacityGal: 4, systemName: 'FlowZone Typhoon 3.0 #2' });
     expect(ts.tank.rigs.map((r) => r.equipmentSystemId)).toEqual(['sys-5', 'sys-4']);
+    // Two tested backpacks that disagree: neither is guessed, the tech picks the one in hand.
+    const tested = { ...spare(5, 3), calibration_status: 'field_verified' };
+    expect((await runCard({ service_type: 'Tree & Shrub Care' }, [tested, spare(4, 2)])).tank).toMatchObject({ calibrated: false, carrierGalPer1000: null });
     systems.splice(-2);
 
     // With #2 and #3 off, a tree & shrub visit never falls back to a tank or to #1.

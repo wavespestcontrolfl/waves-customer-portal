@@ -1357,12 +1357,9 @@ function scopeCalibrationsForServiceLine(rows, serviceLine) {
   if (serviceLine === 'lawn') {
     return rows.filter((row) => row.system_type !== 'mist_blower' && !(row.system_type === 'tank' && isTankTwo(row.system_name)));
   }
-  if (serviceLine === 'tree_shrub') {
-    const backpack = rows.filter((row) => isShrubBackpack(row.system_type, row.system_name))
-      .sort((a, b) => String(a.system_name).localeCompare(String(b.system_name)))[0];
-    return backpack ? [backpack] : [];
-  }
-  const nonTank = rows.filter((row) => row.system_type !== 'tank' && (serviceLine === 'mosquito' || row.system_type !== 'mist_blower'));
+  const nonTank = serviceLine === 'tree_shrub'
+    ? rows.filter((row) => isShrubBackpack(row.system_type, row.system_name)).sort((a, b) => String(a.system_name).localeCompare(String(b.system_name)))
+    : rows.filter((row) => row.system_type !== 'tank' && (serviceLine === 'mosquito' || row.system_type !== 'mist_blower'));
   if (nonTank.length <= 1) return nonTank;
   const carriers = new Set(nonTank.map((row) => Number(row.carrier_gal_per_1000 || 0)));
   if (carriers.size !== 1) return nonTank;

@@ -37,7 +37,7 @@ describe('get_mix_coach (Waves Vision Wave 2B)', () => {
       routeWarnings: [
         '1 North Port lawn stop(s) on today\'s route — check Apr 1–Sep 30 nitrogen/phosphorus fertilizer blackout rules.',
         '2 lawn stop(s) have no recorded turf sq ft — Tank #1 load excludes unmeasured lawns.',
-        '1 Tree & Shrub stop(s) scheduled — bring FlowZone #2 or #3 (never #1), no 110-gal tank.',
+        '1 Tree & Shrub stop(s) scheduled — bring FlowZone #2 or #3 (never #1), no 110-gal tank unless it is a separately quoted tree job.',
       ],
       mixSafety: null,
     });
@@ -58,7 +58,7 @@ describe('get_mix_coach (Waves Vision Wave 2B)', () => {
     expect(out.speak).toContain('1 tree and shrub stop(s)');
     expect(out.speak).toContain('North Port lawn stop(s)');
     expect(out.speak).not.toContain('no recorded turf sq ft');
-    expect(out.speak).toContain('1 tree and shrub stop(s): bring FlowZone 2 or 3, never 1, and no 110-gallon tank.');
+    expect(out.speak).toContain('1 tree and shrub stop(s): bring FlowZone 2 or 3, never 1, and no 110-gallon tank unless it is a separately quoted tree job.');
     expect(out.speak).not.toMatch(/Tank #?2/);
     expect(JSON.stringify(out)).not.toMatch(/price|cost|phone|address/i);
   });
