@@ -102,9 +102,9 @@ function StaleNote({ label, value, error, onRetry }) {
 const CARD = "mb-4 md:mb-5";
 
 // A report that was read and has nothing in its `list` gets no card. One not read yet, or not readable, keeps its card and
-// says so.
+// says so. So does one with caveats, which name a part that could not be read.
 function Report({ head, list, className, children, ...feed }) {
-  if (feed.value != null && !feed.value[list]?.length) return null;
+  if (feed.value != null && !feed.value[list]?.length && !feed.value.caveats?.length) return null;
   return <ChartCard {...head} className={className}><DashboardFeed {...feed}>{children}</DashboardFeed></ChartCard>;
 }
 
@@ -163,8 +163,7 @@ export default function GrowthSection({
       </div>
 
       <StaleNote {...stale("serviceLines", serviceLines, "Service line numbers")} />
-      {/* A caveat names a part that could not be read, so the card stays for it. */}
-      <Report list={serviceLines?.caveats?.length ? "caveats" : "lines"} head={serviceLineHead(serviceLines, periodTag(serviceLines, kpis))} className={CARD} {...feed("serviceLines", serviceLines, "service line numbers")}>
+      <Report list="lines" head={serviceLineHead(serviceLines, periodTag(serviceLines, kpis))} className={CARD} {...feed("serviceLines", serviceLines, "service line numbers")}>
         <ServiceLineTiles data={serviceLines} />
       </Report>
 
