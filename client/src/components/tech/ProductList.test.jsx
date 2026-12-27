@@ -146,6 +146,20 @@ describe('ProductSlides', () => {
     expect(screen.getByText('a limit', { exact: false }).textContent).toBe('Alpha SC: a limit');
   });
 
+  test('an offered product opens itself once it is added, though the row already listed it', () => {
+    phone(390);
+    const offered = { ...NEW, active: false };
+    const view = (rows) => (
+      <ProductSlides rows={rows}>
+        {rows.map((row) => <LawnProductLine key={row.productId} row={row} state={row.active ? 'on' : 'waiting'} detail=""><span>{`${row.name} fields`}</span></LawnProductLine>)}
+      </ProductSlides>
+    );
+    const { rerender } = render(view([FULL, offered]));
+    expect(screen.queryByText(/fields$/)).toBeNull();
+    rerender(view([FULL, NEW]));
+    expect(screen.getByText('New Gel fields')).toBeTruthy();
+  });
+
   test('on a computer every line stands open and a tap takes it off', () => {
     render(<Slides start={[FULL, PLAN]} />);
     expect(screen.getAllByText(/fields$/)).toHaveLength(2);

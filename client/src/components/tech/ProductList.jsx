@@ -47,12 +47,12 @@ function SlideShell({ count, className, children }) {
 
 /**
  * The products of the sheets whose lines stand open (pest, lawn, mosquito, termite, Bora-Care). On a phone they slide, and one is open
- * under the row at a time: first one that still needs its amount or its gallons tapped, then the one just added. `rows`: `{ productId, active }`, in order.
+ * under the row at a time: first one that still needs its amount or its gallons tapped, then the one just put on the visit. `rows`: `{ productId, active }`, in order.
  */
 export function ProductSlides({ rows, children }) {
   const phone = useIsMobile();
   const [first] = useState(() => rows.find((row) => row.active !== false && (!hasAmount(row) || onlyPlanned(row)))?.productId ?? null);
-  const [openId, setOpenId] = useOpenProduct(rows.map((row) => ({ ...row, added: true })), first);
+  const [openId, setOpenId] = useOpenProduct(rows.filter((row) => row.active !== false).map((row) => ({ ...row, added: true })), first);
   const slides = useMemo(() => (phone ? { openId, setOpenId } : null), [phone, openId, setOpenId]);
   if (!rows.length) return null;
   return <SlidesContext.Provider value={slides}><SlideShell count={rows.length} className="tech-pest-lines">{children}</SlideShell></SlidesContext.Provider>;
