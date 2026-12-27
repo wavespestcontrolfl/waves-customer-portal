@@ -124,6 +124,18 @@ test('March tank sheet: Nutra-TECH is the v13 6 fl oz per 1,000, not the catalog
   expect(dim2.jobMix).toMatchObject({ ratePer1000: 0.5, rateSource: 'protocol_rate', amount: 5 });
 });
 
+test('?pdf=1 answers the same sheet as a PDF, at the address the sheet gives', async () => {
+  expect((await lawnMix({ month: '3', lawnSqft: '5000' })).pdfUrl).toMatch(/^\/api\/admin\/protocols\/lawn-mix\?(?=.*month=3)(?=.*lawnSqft=5000).*pdf=1$/);
+  const res = { json: jest.fn(), setHeader: jest.fn(), send: jest.fn() };
+  const next = jest.fn();
+  await handler({ query: { track: 'bermuda', month: '3', pdf: '1' } }, res, next);
+  expect(next).not.toHaveBeenCalled();
+  expect(res.json).not.toHaveBeenCalled();
+  expect(res.setHeader).toHaveBeenCalledWith('Content-Type', 'application/pdf');
+  expect(res.setHeader).toHaveBeenCalledWith('Content-Disposition', expect.stringMatching(/^attachment; filename="waves-lawn-mix-mar-[\d-]+\.pdf"$/));
+  expect(res.send.mock.calls[0][0].subarray(0, 5).toString()).toBe('%PDF-');
+});
+
 test('a lb_n month derives from the N target: February 24-0-11 is 2.083 lb per 1,000 (0.5 lb N), not the 4.2 lb catalog default', async () => {
   const body = await lawnMix({ month: '2' });
   expect(itemFor(body, F24).jobMix).toMatchObject({ rateSource: 'target_n_analysis', amountUnit: 'lb' });

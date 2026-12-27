@@ -6,7 +6,7 @@ import React, { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
-import { downloadPdfBlob } from "../staffDocuments/common";
+import { savePdfBlob } from "../../lib/savePdfBlob";
 import ActionSlider from "./ActionSlider";
 import {
   ActionFeedback,
@@ -173,7 +173,7 @@ async function readAccepted(estimateId, signal) {
 async function savePdf(estimateId) {
   const response = await adminFetch(`/admin/estimates/${encodeURIComponent(estimateId)}/proposal.pdf`);
   if (!response.ok) throw new Error(`Could not open the PDF (${response.status}). Try again.`);
-  await downloadPdfBlob(await response.blob(), `Waves-Estimate-${String(estimateId).slice(0, 8)}.pdf`);
+  await savePdfBlob(await response.blob(), `Waves-Estimate-${String(estimateId).slice(0, 8)}.pdf`);
 }
 
 export default function AcceptedEstimateDialog({ estimate, onClose, onAudit, onOpenCustomer }) {

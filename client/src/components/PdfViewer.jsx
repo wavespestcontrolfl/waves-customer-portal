@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import usePinch from "../hooks/usePinch";
 import { drawPage, openPdfBlob } from "../lib/pdfDocument";
+import { savePdfBlob } from "../lib/savePdfBlob";
 import { isNativeApp } from "../native/nativeFile";
 import ActionSlider from "./admin/ActionSlider";
 import { canSharePdf, sharePdf } from "./PdfActions";
-import { downloadPdfBlob } from "./staffDocuments/common";
 import { ActionFeedback, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from "./ui";
 
 const ZOOMS = [1, 1.5, 2, 3];
@@ -114,7 +114,7 @@ export default function PdfViewer({ title, pdf: { blob, filename }, onClose }) {
         <div className="min-w-0 flex-1">
           {error && <ActionFeedback error className="mb-2">{error}</ActionFeedback>}
           <ActionSlider label="Document" actions={[
-            { key: "download", label: "Download", onClick: act(() => downloadPdfBlob(blob, filename)) },
+            { key: "download", label: "Download", onClick: act(() => savePdfBlob(blob, filename)) },
             canSharePdf() && { key: "share", label: "Share", onClick: act(() => sharePdf({ blob, filename })) },
             canPrint() && { key: "print", label: "Print", onClick: () => printPdf(blob) },
             { key: "larger", label: "Larger", disabled: !pdf || zoom >= MOST, onClick: () => setZoom(ZOOMS.find((size) => size > zoom)) },

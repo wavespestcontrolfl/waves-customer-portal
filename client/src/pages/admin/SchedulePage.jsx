@@ -254,6 +254,7 @@ import {
   getCompletionDraft,
   putCompletionDraft,
 } from "../../lib/completion-resume-store";
+import trackSafetyRules from "../../../../shared/lawn-track-safety-rules.json";
 import termiteTreatmentMethods from "../../../../shared/termite-treatment-methods.json";
 import AREA_SCOPES from "../../../../shared/treatment-area-scopes.json";
 import legacyCompletionAreas from "../../../../shared/legacy-completion-areas.json";
@@ -25022,44 +25023,8 @@ const PRODUCT_DESCRIPTIONS = {
   shortstop: "plant growth regulator add-on for healthy established hedges",
 };
 
-/* Safety rules per track */
-const TRACK_SAFETY_RULES = {
-  st_augustine: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "No SpeedZone on any St. Augustine lawn (Waves rule)",
-    "Hold PGR/hot herbicide on stressed turf",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-  A_St_Aug_Sun: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "No SpeedZone on any St. Augustine lawn (Waves rule)",
-    "Hold PGR/hot herbicide on stressed turf",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-  B_St_Aug_Shade: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "No SpeedZone on any St. Augustine lawn (Waves rule)",
-    "Hold PGR/hot herbicide on stressed turf",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-  C1_Bermuda: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "No Atrazine on Bermuda \u2014 EVER",
-    "SpeedZone: apply only 50\u201385\u00b0F",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-  C2_Zoysia: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "No Atrazine on Zoysia \u2014 EVER",
-    "SpeedZone: apply only 50\u201385\u00b0F",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-  D_Bahia: [
-    "Celsius WG: MAX 3 apps/year/property",
-    "SpeedZone: apply only 50\u201385\u00b0F",
-    "N blackout Jun 1 \u2013 Sep 30",
-  ],
-};
+/* Safety rules per track: shared with the mixing sheet's PDF */
+const TRACK_SAFETY_RULES = trackSafetyRules;
 
 /* Overrides for a lawn payload that carries its own safety_rules (the v13 program,
    GATE_LAWN_V13): Celsius is limited to 2 applications a year there. The base list above keeps the

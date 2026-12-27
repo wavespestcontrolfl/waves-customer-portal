@@ -155,7 +155,7 @@ test('draft PDF export uses the selected effective time and exact reviewed wordi
   render(<DocumentReader {...props(draft())} />);
   fireEvent.change(screen.getByLabelText('Effective date and time (Eastern)'), { target: { value: '2099-01-03T09:00' } });
   await screen.findByText('Future terms');
-  fireEvent.click(screen.getByRole('button', { name: 'PDF' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Download' }));
   await screen.findByRole('alert');
   const [path] = request.mock.calls.find(([path]) => path.includes('/pdf?'));
   const query = new URLSearchParams(path.split('?')[1]);
