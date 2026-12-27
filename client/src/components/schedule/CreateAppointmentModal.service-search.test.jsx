@@ -104,7 +104,7 @@ describe('CreateAppointmentModal service picker', () => {
     const customer = screen.getByRole('searchbox', { name: 'Search customers by name or phone' });
     const input = screen.getByRole('searchbox', { name: 'Search services' });
     for (const field of [customer, input]) {
-      expect(field).toHaveAttribute('placeholder', 'Search');
+      expect(field.placeholder).toBe('Search');
       expect(field.autocomplete).toBe('off');
       expect(field.getAttribute('autocorrect')).toBe('off');
     }
