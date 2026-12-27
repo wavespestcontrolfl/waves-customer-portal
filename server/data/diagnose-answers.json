@@ -89,7 +89,7 @@
    "products": [
     "Heritage WDG"
    ],
-   "amount": "0.4 oz (11 g) per 1,000 sq ft",
+   "amount": "0.4 oz (11.3 g) per 1,000 sq ft",
    "label": {
     "epa": "100-1093",
     "low": 0.4,
@@ -117,7 +117,7 @@
     "Recognition Post Emergent Herbicide",
     "Fusilade II Post Emergent Liquid Herbicide"
    ],
-   "amount": "0.045 oz (1.3 g) Recognition + 0.37 to 0.55 fl oz (11 to 16 mL) Fusilade II per 1,000 sq ft + surfactant",
+   "amount": "0.045 oz (1.25 g) Recognition + 0.37 to 0.55 fl oz (10.9 to 16.2 mL) Fusilade II per 1,000 sq ft + surfactant",
    "label": [
     {
      "epa": "100-1658",
@@ -188,7 +188,7 @@
    "products": [
     "Certainty Turf Herbicide"
    ],
-   "amount": "0.028 oz (0.8 g) per 1,000 sq ft + surfactant",
+   "amount": "0.028 oz (0.79 g) per 1,000 sq ft + surfactant",
    "label": {
     "epa": "59639-226",
     "low": 1.25,
@@ -216,7 +216,7 @@
    "products": [
     "Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide"
    ],
-   "amount": "0.0305 oz (0.9 g) per 1,000 sq ft",
+   "amount": "0.0305 oz (0.86 g) per 1,000 sq ft",
    "label": {
     "epa": "81880-1",
     "low": 0.67,
@@ -224,8 +224,8 @@
     "unit": "oz/A",
     "quote": "Apply SEDGEHAMMER as a postemergence spray at 2/3 - 1 1/3 oz/A (0.031 - 0.062 lb ai/A) using a properly calibrated sprayer after nutsedge has reached the 3 - 8 leaf stage of growth, for control of purple and yellow nutsedge"
    },
-   "repeat": "4 to 6 weeks later if regrowth emerges",
-   "limits": "Max 5.33 oz/A/yr (4 apps); safe on St. Augustine, Bahia, Zoysia, Bermuda; no rain 4 hr; no mowing 2 days before/after."
+   "repeat": "6 weeks later if it comes back",
+   "limits": "5.33 oz an acre a year at most. No rain for 4 hours. No mowing 2 days before or after"
   },
   "sources": [
    "https://turf.caes.uga.edu/content/dam/caes-subsite/georgiaturf/docs/pcrp2026/2026_Weed_Postemergence.pdf",
@@ -265,13 +265,13 @@
   "answer": "use",
   "check": "Look for caterpillars in the thatch",
   "sign": "Ragged blades, small tan moths",
-  "where": "Over the lawn, late in the day.",
+  "where": "On the spots they are eating, late in the day.",
   "never": "Never water or mow for 24 hours.",
   "use": {
    "products": [
     "Acelepryn Insecticide"
    ],
-   "amount": "0.09 fl oz (2.7 mL) per 1,000 sq ft",
+   "amount": "0.09 fl oz (2.65 mL) per 1,000 sq ft",
    "label": {
     "epa": "100-1489",
     "low": 0.05,
@@ -299,7 +299,7 @@
    "products": [
     "Acelepryn Insecticide"
    ],
-   "amount": "0.09 fl oz (2.7 mL) per 1,000 sq ft",
+   "amount": "0.09 fl oz (2.65 mL) per 1,000 sq ft",
    "label": {
     "epa": "100-1489",
     "low": 0.05,
@@ -321,7 +321,7 @@
   "answer": "use",
   "check": "Pull the grass up",
   "sign": "Lifts like carpet, white grubs below",
-  "where": "Over the lawn, watered in the same day.",
+  "where": "On a spreader visit, watered in the same day.",
   "never": "Never leave it dry on the lawn.",
   "use": {
    "products": [
@@ -349,7 +349,7 @@
   "answer": "use",
   "check": "Push on the raised soil",
   "sign": "Raised, winding tunnels",
-  "where": "Over the tunnels, late in the day.",
+  "where": "On the tunnels only, late in the day, on dry grass.",
   "never": "Never water it in.",
   "use": {
    "products": [
@@ -363,8 +363,8 @@
     "unit": "lb/1,000 sq ft",
     "quote": "Apply Advion Insect Granular Bait at a rate of 0.38 to 4.6 lb product per 1000 sq ft. as a limited area treatment."
    },
-   "repeat": null,
-   "limits": null
+   "repeat": "Once a year on each spot",
+   "limits": "A spot bait, never the whole lawn. If the soil is dry, water the spot lightly before. No watering for 3 days after. 4.6 lb per 1,000 sq ft a year at most"
   },
   "sources": [
    "https://fieldreport.caes.uga.edu/publications/C918/mole-crickets-in-turf/",
@@ -725,7 +725,7 @@
    "products": [
     "Badge SC Bactericide/Fungicide"
    ],
-   "amount": "0.551 fl oz (16 mL) per 1,000 sq ft",
+   "amount": "0.551 fl oz (16.2 mL) per 1,000 sq ft",
    "label": {
     "epa": "10163-396",
     "low": 1.5,
@@ -912,7 +912,7 @@
    "products": [
     "Safari 20 SG"
    ],
-   "amount": "0.21 oz (6 g) per inch of trunk width at chest height",
+   "amount": "0.21 oz (5.9 g) per inch of trunk width at chest height",
    "label": {
     "low": 3,
     "high": 12,
@@ -940,7 +940,7 @@
    "products": [
     "TriStar 8.5 SL Insecticide"
    ],
-   "amount": "0.04 fl oz (1.2 mL) per gallon",
+   "amount": "0.04 fl oz (1.15 mL) per gallon",
    "label": {
     "epa": "8033-106",
     "low": 4.0,
@@ -1014,7 +1014,7 @@
    "products": [
     "Floramite Miticide 1 qt"
    ],
-   "amount": "0.06 fl oz (1.8 mL) per gallon",
+   "amount": "0.06 fl oz (1.75 mL) per gallon",
    "label": {
     "epa": "70506-537",
     "low": 4.0,
@@ -1042,7 +1042,7 @@
    "products": [
     "Avid Insecticide"
    ],
-   "amount": "0.04 fl oz (1.2 mL) per gallon",
+   "amount": "0.04 fl oz (1.15 mL) per gallon",
    "label": {
     "epa": "100-896",
     "low": 4.0,
@@ -1090,7 +1090,7 @@
    "products": [
     "Quali-Pro Mefenoxam 2 AQ"
    ],
-   "amount": "0.012 fl oz (0.4 mL) per gallon",
+   "amount": "0.012 fl oz (0.35 mL) per gallon",
    "label": {
     "epa": "53883-433",
     "low": 0.98,
@@ -1203,7 +1203,7 @@
    "products": [
     "LESCO Crosscheck Plus"
    ],
-   "amount": "0.5 fl oz (15 mL) per 1,000 sq ft",
+   "amount": "0.5 fl oz (14.7 mL) per 1,000 sq ft",
    "label": {
     "epa": "10404-120",
     "low": 0.25,
@@ -1281,7 +1281,7 @@
    "products": [
     "Advion Fire Ant Bait"
    ],
-   "amount": "0.55 oz (16 g) per 1,000 sq ft",
+   "amount": "0.55 oz (15.5 g) per 1,000 sq ft",
    "label": {
     "low": 1.5,
     "high": 1.5,
@@ -1379,7 +1379,7 @@
    "products": [
     "Advion Fire Ant Bait"
    ],
-   "amount": "0.551 oz (16 g) per 1,000 sq ft",
+   "amount": "0.551 oz (15.6 g) per 1,000 sq ft",
    "label": {
     "epa": "100-1481",
     "low": 1.5,
@@ -1707,7 +1707,7 @@
     "Atticus Antapex WSG",
     "Tekko Pro IGR"
    ],
-   "amount": "10 g + 0.66 fl oz (20 mL) per gallon, 1 gallon per 1,000 sq ft",
+   "amount": "10 g + 0.66 fl oz (19.5 mL) per gallon, 1 gallon per 1,000 sq ft",
    "label": [
     {
      "epa": "91234-401",

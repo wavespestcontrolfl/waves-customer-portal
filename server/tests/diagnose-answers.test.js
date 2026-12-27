@@ -42,6 +42,12 @@ const mixes = parts.filter(([, part]) => Array.isArray(part.label)).flatMap(([na
 }));
 test('reads every tank mix from the words shown', () => { expect(mixes).toHaveLength(4); mixes.forEach(([, ours, label]) => expect(ours.unit).toBe(label.unit)); });
 const NO_EPA = /^(Hydretain|LESCO (0-0-16|8-0-12)|Kieserite|Southern Ag Manganese|Sequestar)/; // plant food and wetting agents
+const metric = parts.flatMap(([name, { amount }]) => [...amount.matchAll(/([\d.]+)(?: to ([\d.]+))? (fl oz|oz)(?: \w+)? \(([\d.]+)(?: to ([\d.]+))? (?:mL|g)\)/g)]
+  .flatMap(([, low, high, unit, small, large]) => [[low, small], [high, large]].filter(([a]) => a).map(([a, b]) => [`${name} ${a} ${unit}`, a * (unit === 'oz' ? 28.35 : 29.574), Number(b)])));
+test.each(metric)('%s and its metric amount agree, never over', (_name, exact, shown) => {
+  expect(shown).toBeLessThanOrEqual(exact);
+  expect(shown).toBeGreaterThan(exact * 0.96);
+});
 test('every pesticide has its label rate', () => {
   expect(parts.filter(([, { products, label }]) => !label && !NO_EPA.test(products[0])).map(([name]) => name)).toEqual([]);
 });
@@ -84,4 +90,7 @@ test('keeps to our own yearly limits where they are tighter than the label', () 
   expect(lawn).toContain('Dylox 6.2 G: spreader visits only');
   expect(lawn).toContain('At most 2 applications per lawn per calendar year');
   parts.filter(([, { products }]) => products.includes('Dylox 6.2 G Granular Insecticide')).forEach(([, { limits }]) => expect(limits).toContain('2 a year on a lawn at most'));
+  const spot = ANSWERS.find(({ slug }) => slug === 'mole-cricket');
+  expect(lawn).toContain('A spot is baited once a year, at 3 lb');
+  expect([spot.where, spot.use.repeat]).toEqual(['On the tunnels only, late in the day, on dry grass.', 'Once a year on each spot']);
 });
