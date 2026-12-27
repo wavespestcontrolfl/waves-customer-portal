@@ -4,7 +4,8 @@
  */
 const { driveMin } = require('../services/auto-dispatch/geo');
 
-const maybeDescribe = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const maybeDescribe = SKIP ? describe.skip : describe;
 
 maybeDescribe('live arrivals (live Postgres)', () => {
   let db;
