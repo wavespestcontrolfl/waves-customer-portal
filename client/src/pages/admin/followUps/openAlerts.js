@@ -5,11 +5,11 @@ import { alertKind, alertSays } from './alertWords';
 
 const dayOf = (value) => (value ? String(value).slice(0, 10) : null);
 
-// The visit an alert is about, in the words the rows use.
+// The visit an alert is about, in the words the rows use. An old one no longer opens for a technician (`closed_to_tech`).
 function visitOf({ payload, ...alert }) {
   const day = dayOf(alert.scheduled_date);
   return {
-    id: alert.job_id, day, href: day ? appointmentUrl(alert.job_id, day) : undefined,
+    id: alert.job_id, day, href: day && !alert.closed_to_tech ? appointmentUrl(alert.job_id, day) : undefined,
     name: [alert.customer_first_name, alert.customer_last_name].filter(Boolean).join(' ') || payload?.customerName,
     customerId: alert.customer_id, propertyId: alert.property_id, service: alert.service_type || payload?.serviceType,
     technician: alert.tech_name, technicianId: alert.tech_id, status: alert.job_status,
@@ -33,7 +33,7 @@ function toBook(alert) {
   const unfinished = alert.type === 'visit_incomplete';
   return {
     ...visitOf(alert), id: alert.id, visitId: alert.job_id, unfinished, why: payload.incompleteReason, note: payload.note,
-    due: unfinished ? null : alert.followup_due, offered: unfinished ? null : offered(payload),
+    due: unfinished ? null : alert.followup_due, offered: unfinished || alert.closed_to_tech ? null : offered(payload),
   };
 }
 

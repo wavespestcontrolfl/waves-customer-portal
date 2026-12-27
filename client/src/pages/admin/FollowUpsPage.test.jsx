@@ -30,6 +30,7 @@ const VISITS = '/admin/command-center/stale-visits';
 const MONEY = '/admin/schedule/forgotten-money';
 const HELD = '/admin/schedule/on-hold';
 const ALERTS = '/admin/dispatch/alerts';
+const OWN = '/tech/follow-ups';
 
 const late = (id, name, day, over = {}) => ({
   id: `${id}_stale_visit`, sourceRecordId: id, href: `/admin/dispatch?tab=schedule&date=${day}&appointment=${id}`,
@@ -73,11 +74,11 @@ function Where() {
   return <output data-testid="where">{pathname + search + hash}</output>;
 }
 
-function Tab() {
-  const followUps = useFollowUps({ enabled: true, operatorId: 't1', open: true });
+function Tab({ own = false }) {
+  const followUps = useFollowUps({ enabled: !own, own, operatorId: 't1', open: true });
   return <><output data-testid="count">{followUps.settled ? followUps.count : 'reading'}</output><FollowUpsPage followUps={followUps} /></>;
 }
-const open = () => render(<MemoryRouter initialEntries={['/admin/dispatch?tab=follow-ups']}><Tab /><Where /></MemoryRouter>);
+const open = (own) => render(<MemoryRouter initialEntries={['/admin/dispatch?tab=follow-ups']}><Tab own={own} /><Where /></MemoryRouter>);
 const unsent = (...rows) => { phone.attempts = new Map(rows.map(([serviceId, storedAt]) => [serviceId, { serviceId, storedAt: Date.parse(storedAt) }])); };
 const section = (name) => screen.getByRole('region', { name });
 const rowsOf = (name) => within(section(name)).getAllByRole('listitem').map((row) => row.textContent);
@@ -104,6 +105,44 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe('Follow-ups', () => {
+  it('gives a technician their own visits in one read, to close or to book as offered, and nothing of the office', async () => {
+    const visit = (id, name, day, arrived) => ({ sourceRecordId: id, href: `/admin/dispatch?tab=schedule&date=${day}&appointment=${id}`, customer: { id: `c-${id}`, name }, metadata: { serviceType: 'Rodent Trapping', scheduledDate: day, status: arrived ? 'on_site' : 'confirmed', arrived } });
+    const offer = { source: 'typed_completion', followupPolicy: 'required', suggestedFollowupDate: '2026-12-30' };
+    const mine = (row) => ({ ...row, tech_name: undefined, tech_id: undefined });
+    answers[OWN] = {
+      reviewWindowDays: 7, visits: [visit('v1', 'Sam Sample', '2026-12-22', true), visit('v2', 'Pat Sample', '2026-12-23', false)],
+      held: [{ id: 'h1', customerName: 'Held Sample', serviceType: 'Monthly Lawn Care', scheduledDate: '2026-12-26', holdNote: 'Back in January', daysOnHold: 2 }],
+      alerts: [
+        mine(followUp('f1', 'Book Sample', '2026-12-20', '2026-12-30', {}, offer)),
+        mine(followUp('f2', 'Late Sample', '2026-12-01', '2026-12-15', { closed_to_tech: true }, offer)),
+      ],
+    };
+    write.mockResolvedValue({ appointment: { id: 'new-1', scheduledDate: '2026-12-30' } });
+    phone.attempts = new Map();
+    open(true);
+    await screen.findByText('Sam Sample');
+    expect(screen.getAllByRole('region').map((part) => part.getAttribute('aria-label'))).toEqual(['Not closed out', 'No arrival on record', 'Follow-ups to book', 'On hold']);
+    expect(screen.getByTestId('count')).toHaveTextContent('5');
+    expect([VISITS, MONEY, HELD, ALERTS].map(asked)).toEqual([0, 0, 0, 0]);
+    expect(screen.queryByRole('button', { name: /^(Move|Release|Done|Missed)/ })).toBeNull();
+    expect(linkTo('Close Pat Sample')[1]).toMatchObject({ completeService: 'v2', date: '2026-12-23' });
+    expect(rowsOf('On hold')[0]).toContain('Back in January');
+    // A visit past the days a technician can open it only says it is due; the office books it.
+    expect(screen.queryByRole('link', { name: /Late Sample/ })).toBeNull();
+    expect(buttonsIn('Follow-ups to book')).toEqual(['Book Book Sample']);
+    fireEvent.click(screen.getByRole('button', { name: 'Book Book Sample' }));
+    await waitFor(() => expect(write).toHaveBeenCalledWith('POST /admin/dispatch/v-f1/schedule-followup', { date: '2026-12-30' }));
+  });
+
+  it('says when a technician\'s list did not load, and asks again', async () => {
+    answers[OWN] = new Error('down');
+    open(true);
+    expect(await screen.findByText('Follow-ups did not load.')).toBeVisible();
+    answers[OWN] = { visits: [], held: [], alerts: [] };
+    fireEvent.click(screen.getByRole('button', { name: /again|retry/i }));
+    expect(await screen.findByText('Nothing to follow up.')).toBeVisible();
+  });
+
   it('lists a visit with no arrival on its own, to move or close, whatever its age', async () => {
     const visit = (id, name, day, status, arrived) => late(id, name, day, { metadata: { serviceType: 'Rodent Trapping', status, scheduledDate: day, invoiceStatus: 'none', arrived, windowStart: '09:00:00', windowEnd: '10:30:00', estimatedDuration: 90 } });
     answers[VISITS].visits = [

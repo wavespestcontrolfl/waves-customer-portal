@@ -26,7 +26,7 @@ function WorkRow({ row, name = row.name, to = row.href, note, act, buttons, link
   const failed = act.failed?.id === row.id && act.failed.message;
   return (
     <OpenRow name={name || 'Customer'} to={to} note={note} expanded={Boolean(failed || links.length)}
-      action={(
+      action={buttons.some(Boolean) && (
         <span className="flex w-24 shrink-0 flex-col gap-2">
           {buttons.filter(Boolean).map(([label, does]) => (typeof does === 'string' ? (
             <Link key={label} to={does} aria-label={`${label} ${name || 'visit'}`}
@@ -61,8 +61,9 @@ function bookLink({ customerId, propertyId, due, technicianId }) {
   })}`;
 }
 
-// Any missed visit gets a new time, which settles it. A no-show is over: it is booked again, and a person says when that is done.
+// A technician closes their own visit; moving it and calling it missed are the office's. Any missed visit gets a new time, which settles it. A no-show is over: it is booked again, and a person says when that is done.
 function visitButtons(row, act, onMove) {
+  if (act.own) return [['Close', closeLink(row)]];
   if (row.unsent) return [['Open', unsentLink(row)]];
   const undecided = row.flag && !row.missed && ['Missed', act.miss];
   if (row.status === 'no_show') return [['Book', bookLink(row)], undecided, row.flag && ['Done', act.handled]];
@@ -86,13 +87,18 @@ export function VisitsToClose({ title, rows, act, onMove }) {
 
 const when = ({ due, day, unfinished }) => (due || day) && after(unfinished ? 'Not finished' : due ? 'Due' : 'Visit was', dayOf(due || day));
 
+// A technician books in one tap what the closeout offered. Any other day they book from the visit itself, or the office does.
+const bookButtons = (row, act, offer) => (
+  act.own ? [offer && ['Book', act.book]] : [['Book', offer ? act.book : bookLink(row)], ['Done', act.done]]
+);
+
 export function FollowUpsToBook({ rows, act }) {
   const refused = ({ id }) => act.failed?.refused && act.failed.id === id;
   return (
     <Rows title="Follow-ups to book" rows={rows}>
       {(row) => (
         <WorkRow key={row.id} row={row} act={act} note={lines(row.service, facts(when(row), row.technician), row.why, row.note)}
-          buttons={[['Book', row.offered && !refused(row) ? act.book : bookLink(row)], ['Done', act.done]]} />
+          buttons={bookButtons(row, act, Boolean(row.offered) && !refused(row))} />
       )}
     </Rows>
   );
@@ -106,7 +112,7 @@ export function HeldVisits({ rows, act, onMove }) {
   return (
     <Rows title="On hold" rows={rows}>
       {(row) => (
-        <WorkRow key={row.id} row={row} name={row.customerName} act={act} buttons={[['Move', onMove], ahead(row) && ['Release', act.release]]}
+        <WorkRow key={row.id} row={row} name={row.customerName} act={act} buttons={act.own ? [] : [['Move', onMove], ahead(row) && ['Release', act.release]]}
           to={row.customerId ? `/admin/customers?customerId=${encodeURIComponent(row.customerId)}` : undefined}
           note={<>
             {lines(row.serviceType, facts(held(row.daysOnHold), row.scheduledDate && after('was', dayOf(row.scheduledDate))), row.holdNote)}

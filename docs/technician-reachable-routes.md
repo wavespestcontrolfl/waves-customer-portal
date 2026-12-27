@@ -392,6 +392,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/estimates/price` | tech-estimates |
 | GET | `/api/tech/estimates/setup` | tech-estimates |
 | POST | `/api/tech/field-lead` | tech-field-lead |
+| GET | `/api/tech/follow-ups` | tech-follow-ups |
 | GET | `/api/tech/knowledge/lookup` | tech-knowledge |
 | GET | `/api/tech/knowledge/products/:id/documents/:type` | tech-knowledge |
 | POST | `/api/tech/knowledge/query` | tech-knowledge |
