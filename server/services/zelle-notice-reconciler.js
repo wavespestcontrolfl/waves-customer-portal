@@ -49,6 +49,9 @@
  *      via: 'both' }) — the operator's Add-payment path, receipt included
  *      (owner ruling 2026-09-02, recorded on the gate). A refusal (PI in
  *      flight, lost race, …) parks `apply_failed` with the reason.
+ *   8. after the pass, a parked bank credit whose invoice staff already marked
+ *      paid by Zelle is linked to that invoice — no payment, no receipt
+ *      (services/zelle-recorded-link.js).
  *
  * At-most-once: the inbound_payment_notices row is claimed FIRST (email_id or
  * plaid_transaction_id UNIQUE, status 'processing', a fresh claim_token) and
@@ -1123,6 +1126,8 @@ async function reconcileZelleBankFeed({ now = Date.now(), pageSize = BANK_SCAN_L
     after = nextScanCursor(rows, pageSize);
     if (!after) break;
   }
+  await require('./zelle-recorded-link').linkRecordedTransfers()
+    .catch((err) => logger.error(`[zelle-notice] linking recorded payments failed: ${err.message}`));
   if (counts.decided || counts.failed) logger.info(`[zelle-notice] bank feed pass: ${JSON.stringify(counts)}`);
   return counts;
 }
