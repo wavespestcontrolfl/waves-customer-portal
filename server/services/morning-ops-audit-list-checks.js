@@ -14,7 +14,7 @@ const { adResults } = require('./ads/ad-results');
 const { lsaSpend, costPerWon } = require('./ads/lsa-summary');
 const { retriesOverSql } = require('./retry-collectibility');
 const { whereNeedsRealReply } = require('./review-reply/draft-prefix');
-const { buildReplyGrounding, loadActiveTechFirstNames, groundingCustomerId } = require('./review-reply/grounding');
+const { buildReplyGrounding, loadAccountFacts, loadActiveTechFirstNames, groundingCustomerId } = require('./review-reply/grounding');
 const { verifyReplyDetailed, FEEDBACK_FOR } = require('./review-reply/drafter');
 
 const HOUR_MS = 3600 * 1000;
@@ -142,6 +142,19 @@ async function checkReviewWaits(conn, nowDate) {
   };
 }
 
+// The account facts the reply was written from: a second visit since then does not make "first visit" wrong.
+async function accountWhenPosted(conn, row) {
+  const snapshot = row.auto_reply_grounding;
+  const saved = snapshot?.account || null;
+  // Before 2026-12-26 a saved long_term also covered two years and more: ask for the tenure again.
+  if (snapshot && saved?.tenure !== 'long_term') return saved;
+  const customerId = groundingCustomerId(row);
+  if (!customerId) return saved;
+  const now = await loadAccountFacts(customerId, conn).catch(() => null);
+  if (!now) throw didNotReport();
+  return saved ? { ...saved, tenure: now.tenure } : now;
+}
+
 // Automatic replies still live as we wrote them, judged by TODAY's wording rules (owner 2026-12-26: "how can we make
 // sure" a wrong reply does not come back). A reply a person reworded is theirs and is left out.
 async function checkReviewReplyWording(conn, nowDate) {
@@ -156,9 +169,7 @@ async function checkReviewReplyWording(conn, nowDate) {
   const techFirstNames = await loadActiveTechFirstNames(conn);
   const failed = [];
   for (const row of rows) {
-    const grounding = await buildReplyGrounding(row, { conn, techFirstNames });
-    // A failed account read comes back as "no account", which would flag good replies.
-    if (groundingCustomerId(row) && !grounding.account) throw didNotReport();
+    const grounding = await buildReplyGrounding(row, { conn, techFirstNames, account: await accountWhenPosted(conn, row) });
     // A reviewer who renamed their profile has its own alert: judge the words after the name.
     const text = row.review_reply.replace(/^\s*Hi [^,\n]{1,60},/, 'Hello there,');
     const verdict = verifyReplyDetailed(text, grounding, { mode: row.auto_reply_mode || undefined });

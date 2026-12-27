@@ -301,6 +301,20 @@ postgres('morning email checks on real tables', () => {
       expect(items[0].ids.sort()).toEqual([label, years].sort());
     });
 
+    test('judged by the facts saved when it was posted, not by a visit since then', async () => {
+      await trx('customers').where({ id: customerId }).update({ member_since: etDateString(addETDays(NOW, -900)) });
+      await trx('scheduled_services').insert([5, 1].map((d) => ({
+        customer_id: customerId, status: 'completed', service_type: 'Pest Control', scheduled_date: etDateString(addETDays(NOW, -d)),
+      })));
+      const saved = (account) => ({ customer_id: customerId, auto_reply_grounding: JSON.stringify({ account: { serviceCategories: [], servicesPerformed: ['Pest Control'], city: null, ...account } }) });
+      await posted(signed('Thanks for choosing us for your first visit.'), saved({ relationship: 'first_visit', tenure: 'new' }));
+      // A copy saved before the two-year bucket existed says long_term for a customer of 900 days.
+      await posted(signed('Thanks for sticking with us over the years.'), saved({ relationship: 'recurring', tenure: 'long_term' }));
+      expect((await checkReviewReplyWording(trx, NOW)).items).toEqual([]);
+      const early = await posted(signed('Thanks for sticking with us over the years.'), saved({ relationship: 'recurring', tenure: 'established' }));
+      expect((await checkReviewReplyWording(trx, NOW)).items[0].ids).toEqual([early]);
+    });
+
     test('a customer record that cannot be read is "did not report", never clean and never a false flag', async () => {
       await posted(signed('Thanks for choosing us for pest control.'), { customer_id: customerId });
       const broken = Object.assign((table) => { if (table === 'customers') throw new Error('down'); return trx(table); }, { raw: trx.raw.bind(trx) });

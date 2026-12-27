@@ -375,12 +375,24 @@ function accountFingerprint(account) {
   return require('crypto').createHash('sha1').update(key).digest('hex');
 }
 
+// Grounding is optional: a failed account read degrades to review-only.
+async function accountFactsOrNull(review, conn) {
+  const customerId = groundingCustomerId(review);
+  if (!customerId) return null;
+  try {
+    return await loadAccountFacts(customerId, conn);
+  } catch (err) {
+    logger.warn(`[review-grounding] account facts failed for review ${review.id}: ${err.message}`);
+    return null;
+  }
+}
+
 /**
  * Build the grounding pack for one google_reviews row.
  * @param {object} review google_reviews row
- * @param {{conn?: object, techFirstNames?: string[]}} [opts]
+ * @param {{conn?: object, techFirstNames?: string[], account?: object|null}} [opts] account: use these facts, read none
  */
-async function buildReplyGrounding(review, { conn = db, techFirstNames = null } = {}) {
+async function buildReplyGrounding(review, { conn = db, techFirstNames = null, account: givenAccount } = {}) {
   const text = String(review.review_text || '').trim();
   const techNames = techFirstNames || await loadActiveTechFirstNames(conn);
   const loc = WAVES_LOCATIONS.find((l) => l.id === review.location_id) || WAVES_LOCATIONS[0];
@@ -388,17 +400,7 @@ async function buildReplyGrounding(review, { conn = db, techFirstNames = null } 
   const mentioned = mentionedTechNames(text, techNames);
   const rating = Number(review.star_rating) || 0;
 
-  let account = null;
-  const groundedCustomerId = groundingCustomerId(review);
-  if (groundedCustomerId) {
-    try {
-      account = await loadAccountFacts(groundedCustomerId, conn);
-    } catch (err) {
-      // Grounding is optional: a failed account read degrades to review-only.
-      logger.warn(`[review-grounding] account facts failed for review ${review.id}: ${err.message}`);
-      account = null;
-    }
-  }
+  const account = givenAccount === undefined ? await accountFactsOrNull(review, conn) : givenAccount;
 
   const provenance = {
     firstName: 'review', rating: 'review', text: 'review', mentionedTechNames: 'review', topics: 'review',
