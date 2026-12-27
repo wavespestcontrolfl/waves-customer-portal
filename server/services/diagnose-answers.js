@@ -18,14 +18,21 @@ const approvals = () => db('diagnose_answer_approvals');
 // The product rows an answer names, by the product list's own name.
 async function productsByName(rows) {
   const names = [...new Set(rows.flatMap(({ use, better }) => [use, better].flatMap((part) => part?.products || [])))];
-  const found = names.length ? await db('products_catalog').whereIn('name', names).where({ active: true }).select('id', 'name', 'tech_selectable') : [];
+  const found = names.length ? await db('products_catalog').whereIn('name', names).where({ active: true }).select('id', 'name', 'tech_selectable', 'epa_reg_number') : [];
   return new Map(found.map((product) => [product.name, product]));
 }
 
-// What the owner reads, product rows included. A product that is not on the list, or is hidden from technicians, says so.
+// The label an answer was checked against must be the product's own: the first two parts of its EPA number. Plant food has none.
+const sameLabel = (product, label) => !label || String(product.epa_reg_number || '').split('-').slice(0, 2).join('-') === label.epa;
+
+// What the owner reads, product rows included. A product that is not on the list, is hidden from technicians, or now carries another
+// label says so.
 const withProducts = (part, products) => part && {
   amount: part.amount, repeat: part.repeat, limits: part.limits,
-  products: part.products.map((name) => ({ id: products.get(name)?.id || null, name, ready: Boolean(products.get(name)?.tech_selectable) })),
+  products: part.products.map((name, i) => {
+    const product = products.get(name);
+    return { id: product?.id || null, name, ready: Boolean(product?.tech_selectable) && sameLabel(product, [part.label].flat()[i]) };
+  }),
 };
 const shape = (row, products) => ({
   slug: row.slug, answer: row.answer, check: row.check, sign: row.sign, where: row.where, first: row.first, never: row.never, line: row.line,

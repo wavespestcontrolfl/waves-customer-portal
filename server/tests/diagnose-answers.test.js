@@ -41,6 +41,11 @@ const mixes = parts.filter(([, part]) => Array.isArray(part.label)).flatMap(([na
   return [`${name} ${epa}`, { low: Number(from), high: Number(to || from), unit: ounces }, { low: low ?? 0, high, unit: /^(fl oz|oz|g)/.exec(unit)[0] }];
 }));
 test('reads every tank mix from the words shown', () => { expect(mixes).toHaveLength(4); mixes.forEach(([, ours, label]) => expect(ours.unit).toBe(label.unit)); });
+test('puts the flea tank down at the gallon its Tekko limit was worked out for', () => {
+  const { use } = ANSWERS.find(({ slug }) => slug === 'cat-flea');
+  expect(use.amount).toMatch(/ per gallon, 1 gallon per 1,000 sq ft$/); // label: 1 fl oz over 1,500 sq ft
+  expect(use.repeat).toContain('first treatment only');
+});
 const NO_EPA = /^(Hydretain|LESCO (0-0-16|8-0-12)|Kieserite|Southern Ag Manganese|Sequestar)/; // plant food and wetting agents
 const metric = parts.flatMap(([name, { amount }]) => [...amount.matchAll(/([\d.]+)(?: to ([\d.]+))? (fl oz|oz)(?: \w+)? \(([\d.]+)(?: to ([\d.]+))? (?:mL|g)\)/g)]
   .flatMap(([, low, high, unit, small, large]) => [[low, small], [high, large]].filter(([a]) => a).map(([a, b]) => [`${name} ${a} ${unit}`, a * (unit === 'oz' ? 28.35 : 29.574), Number(b)])));
@@ -90,6 +95,7 @@ test('keeps to our own yearly limits where they are tighter than the label', () 
   expect(lawn).toContain('Dylox 6.2 G: spreader visits only');
   expect(lawn).toContain('At most 2 applications per lawn per calendar year');
   parts.filter(([, { products }]) => products.includes('Dylox 6.2 G Granular Insecticide')).forEach(([, { limits }]) => expect(limits).toContain('2 a year on a lawn at most'));
+  expect(use('large-patch').repeat).toContain('2 in a row at most');
   const spot = ANSWERS.find(({ slug }) => slug === 'mole-cricket');
   expect(lawn).toContain('A spot is baited once a year, at 3 lb');
   expect([spot.where, spot.use.repeat]).toEqual(['On the tunnels only, late in the day, on dry grass.', 'Once a year on each spot']);

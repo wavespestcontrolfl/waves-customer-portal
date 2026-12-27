@@ -65,10 +65,14 @@ describeDb('Diagnose answers (PostgreSQL)', () => {
     expect((await ghost()).approved).toBe(false);
   });
 
-  test('a product hidden from technicians says so', async () => {
+  test.each([
+    ['one hidden from technicians', { tech_selectable: false, epa_reg_number: '100-1498' }, false],
+    ['one with another label', { tech_selectable: true, epa_reg_number: '100-1498X' }, false],
+    ['the one that was checked', { tech_selectable: true, epa_reg_number: '100-1498' }, true],
+  ])('a product is ready only when a technician may use it: %s', async (_which, row, ready) => {
     await mockPg('products_catalog').where({ name: 'Advion Ant Bait Gel' }).update({ active: false, name: 'Old gel' });
-    await mockPg('products_catalog').insert({ name: 'Advion Ant Bait Gel', category: 'insecticide', active: true, tech_selectable: false });
-    expect((await ghost()).use.products).toMatchObject([{ name: 'Advion Ant Bait Gel', ready: false }]);
+    await mockPg('products_catalog').insert({ name: 'Advion Ant Bait Gel', category: 'insecticide', active: true, ...row });
+    expect((await ghost()).use.products).toMatchObject([{ name: 'Advion Ant Bait Gel', ready }]);
   });
 
   test.each([['an office login', { role: 'admin', email: 'office@example.com' }], ['a technician', { role: 'technician', email: 'tech@example.com' }]])('%s can neither read nor approve', async (_who, viewer) => {

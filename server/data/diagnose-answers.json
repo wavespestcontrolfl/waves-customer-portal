@@ -68,8 +68,8 @@
     "unit": "fl oz/1,000 sq ft",
     "quote": "Brown Patch (Rhizoctonia solani) and other Rhizoctonia (R. spp.) diseases such as Large Patch, Zoysia Patch, Leaf & Sheath Spot (R. zeae) | 1.5-3 fl oz product per 1,000 sq ft | 14-28 days. For Large Patch of all warm-season turfgrasses, make 1 or 2 applications in the fall prior to infection or when conditions are favorable for infection."
    },
-   "repeat": "14-28 days (max 3 sequential)",
-   "limits": "Max 23.75 fl oz/1,000 sq ft/yr; max 3 fl oz/30 days on bermudagrass; phytotoxic to apples."
+   "repeat": "14 to 28 days, 2 in a row at most, then a fungicide from another group",
+   "limits": "23.75 fl oz per 1,000 sq ft a year at most. Artavia, Heritage and Headway count together for 2 in a row"
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/LH044",
@@ -244,7 +244,7 @@
    "products": [
     "Quali-Pro Dithiopyr 2EW"
    ],
-   "amount": "0.735 fl oz per 1,000 sq ft",
+   "amount": "0.73 fl oz per 1,000 sq ft",
    "label": {
     "epa": "53883-500",
     "low": 1.0,
@@ -1379,7 +1379,7 @@
    "products": [
     "Advion Fire Ant Bait"
    ],
-   "amount": "0.551 oz (15.6 g) per 1,000 sq ft",
+   "amount": "0.55 oz (15.5 g) per 1,000 sq ft",
    "label": {
     "epa": "100-1481",
     "low": 1.5,
@@ -1724,7 +1724,7 @@
      "quote": "Animal Runs, Lawns: 1.0 oz. in a sufficient amount of water (minimum 1 gal.) to cover 1,500 ft2"
     }
    ],
-   "repeat": null,
+   "repeat": "Tekko on the first treatment only. For the follow-up, use the Flea card",
    "limits": null
   },
   "sources": [
