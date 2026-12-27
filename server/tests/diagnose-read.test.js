@@ -207,6 +207,16 @@ test('termites are never a product, whatever is approved', async () => {
   expect(rowNamed(await read(), 'drywood-termite').answer).toMatchObject({ answer: 'adam' });
 });
 
+test('the read says which grass its lawn answers are for: the stop\'s own, the one picked, or St. Augustine', async () => {
+  await approve('doveweed');
+  const grassFor = async (over, slug = 'doveweed') => { looks(picked([slug]), best([slug, 'likely'])); return (await read(over)).result.lawnGrass; };
+  const stop = { id: 'v1', row: { id: 'v1' }, line: 'lawn', otherGrasses: [], cultivar: null, taurusHigh: true };
+  expect(await grassFor({ line: 'lawn', grassType: 'st_augustine', visit: { ...stop, grassType: 'zoysia' } })).toBe('zoysia');
+  expect(await grassFor({ line: '', visit: { ...stop, grassType: null } })).toBeNull();
+  expect(await grassFor({ line: '' })).toBe('st_augustine');
+  expect(await grassFor({ line: 'pest', grassType: '' }, 'ghost-ant')).toBeNull();
+});
+
 test('something that stings carries its safety line', async () => {
   looks(picked(['fire-ant']), best(['fire-ant', 'likely']));
   expect(rowNamed(await read(), 'fire-ant').safety).toMatch(/Stings burn/);

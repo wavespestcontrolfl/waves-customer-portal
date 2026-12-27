@@ -49,6 +49,12 @@ describeDb('saved Diagnose reads (PostgreSQL)', () => {
     expect(await noteRead({ id, technicianId: mine, tapped: 'ghost-ant', seconds: 4.26 })).toBe(true);
     expect(await row(id)).toMatchObject({ tapped: 'ghost-ant', seconds_to_tap: '4.3' });
     await noteRead({ id, technicianId: mine, ownerSlug: 'not-sure' });
+    const [first, second] = ['00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000b'];
+    await noteRead({ id, technicianId: mine, usedProductId: first });
+    expect(await noteRead({ id, technicianId: mine, undoneProductId: second })).toBe(false);
+    expect(await row(id)).toMatchObject({ used_product_id: first });
+    expect(await noteRead({ id, technicianId: mine, undoneProductId: first })).toBe(true);
+    expect(await row(id)).toMatchObject({ used_product_id: null });
     await noteRead({ id, technicianId: mine, tapped: 'pharaoh-ant' });
     expect(await row(id)).toMatchObject({ tapped: 'pharaoh-ant', owner_slug: 'not-sure' });
   });

@@ -34,6 +34,7 @@ it("a pick, or a finish screen opening, never keeps an old rate going longer", (
   const nearly = Date.now() - 47 * 3600000;
   localStorage.setItem(VISIT_RATES_KEY, JSON.stringify({ v9: { at: nearly, rates: { g: high } }, "picks:v9": { at: nearly, picks: ["p"] } }));
   settleVisitPicks("v9", []);
+  expect(JSON.parse(localStorage.getItem(VISIT_RATES_KEY))["picks:v9"]).toEqual({ at: nearly, picks: ["p"], added: ["p"] });
   keepVisitPick("v9", "q");
   expect(JSON.parse(localStorage.getItem(VISIT_RATES_KEY)).v9.at).toBe(nearly);
 });

@@ -30,7 +30,7 @@ let answers;
 beforeEach(() => {
   localStorage.clear();
   setCount.mockReset();
-  result = { shows: "problem", grass: "unknown", text: null, check: "Look at the body color", open: null, rows: [GHOST, PHARAOH] };
+  result = { shows: "problem", grass: "unknown", lawnGrass: null, text: null, check: "Look at the body color", open: null, rows: [GHOST, PHARAOH] };
   answers = {
     "/tech/snap-id/read": async () => reply({ id: "r1", readAt: "2026-12-27T12:00:00Z", result }),
     "/tech/snap-id/read/r1": async () => reply({ ok: true }),
@@ -83,6 +83,7 @@ it("Use puts the product on the visit's finish screen, and a second tap takes it
   expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ usedProductId: "GEL" });
   await tap("Added");
   expect(visitPicks("v1")).toEqual([]);
+  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ undoneProductId: "GEL" });
 });
 
 it("Use never changes the strength the visit was mixed at", async () => {
@@ -147,6 +148,14 @@ it("on the owner's login it reads Save, and sends no message", async () => {
   expect(sent("/tech/office-chat")).toEqual([]);
 });
 
+it("a read that was not kept says so to the owner, with nothing to tap that cannot work", async () => {
+  answers["/tech/snap-id/read"] = async () => reply({ id: null, readAt: "2026-12-27T12:00:00Z", result });
+  await diagnose({ line: "pest", isAdmin: true });
+  await tap("Not sure");
+  expect(screen.getByRole("alert")).toHaveTextContent("This read was not saved.");
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+});
+
 it("something that stings shows its warning by name whatever is tapped", async () => {
   result.rows = [FIRE, GHOST];
   await diagnose({ line: "pest" });
@@ -154,12 +163,12 @@ it("something that stings shows its warning by name whatever is tapped", async (
 });
 
 it.each([
-  ["another grass than this lawn's", { line: "lawn" }, "bahia", "Check the grass. It looks like Bahia."],
+  ["another grass than the answers are for", { line: "lawn" }, "bahia", "Check the grass. It looks like Bahia."],
   ["the same grass", { line: "lawn" }, "st_augustine", null],
   ["a grass that cannot be told", { line: "lawn" }, "unknown", null],
   ["a lawn behind a pest", { line: "pest" }, "bahia", null],
 ])("warns about the grass only when it is another one: %s", async (_name, props, grass, words) => {
-  result.grass = grass;
+  Object.assign(result, { grass, lawnGrass: props.line === "lawn" ? "st_augustine" : null });
   await diagnose(props);
   if (words) expect(screen.getByRole("alert")).toHaveTextContent(words);
   else expect(screen.queryByRole("alert")).toBeNull();
@@ -172,13 +181,6 @@ it("with five photos there is no room for another, so one can still come off, an
   expect(button("Add photo")).toBeEnabled();
   expect(button("Diagnose")).toBeEnabled();
   expect(sent("/tech/snap-id/read")).toHaveLength(1);
-});
-
-it("a lawn product offered with no grass picked is for St. Augustine, so another grass in the photo warns", async () => {
-  const lawn = { ...FIRE, safety: null, answer: { ...FIRE.answer, section: "Lawn" } };
-  Object.assign(result, { grass: "bahia", rows: [lawn] });
-  await diagnose({ line: "" });
-  expect(screen.getByRole("alert")).toHaveTextContent("Check the grass. It looks like Bahia.");
 });
 
 it("nothing on the list, nothing wrong and too dark each still end in Not sure", async () => {

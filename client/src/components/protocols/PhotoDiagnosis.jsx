@@ -38,7 +38,7 @@ function UseButton({ visitId, use, onUse }) {
   const [used, setUsed] = useState(() => ids.every((id) => visitPicks(visitId).includes(String(id).toLowerCase())));
   const tap = () => {
     ids.forEach((id) => keepVisitPick(visitId, id, !used));
-    if (!used) onUse(ids[0]);
+    onUse(ids[0], !used);
     setUsed(!used);
   };
   return <Button className="min-h-11 flex-1" variant={used ? "row" : "primary"} onClick={tap}>{used ? "Added" : "Use"}</Button>;
@@ -86,6 +86,7 @@ function AskAdam({ read, photos, about, stopKey, isAdmin }) {
     setState("busy");
     setState(await (isAdmin ? noteRead(read, { ownerSlug: read.tapped }) : send()) ? "done" : "failed");
   };
+  if (isAdmin && !read.id) return <div role="alert" className="mt-3" style={RED}>This read was not saved.</div>;
   if (state === "done") return <div role="status" className="mt-3 font-medium">{isAdmin ? "Saved" : "Sent to Adam"}</div>;
   return <>
     {state === "failed" && <div role="alert" className="mt-3" style={RED}>{isAdmin ? "Not saved. Try again." : "Not sent. Try again."}</div>}
@@ -111,7 +112,7 @@ function Rows({ read, photos, visitId, isAdmin }) {
         <OpenRow key={slug} picture={photo && <PestPhotoThumb photo={photo} large />} name={name} note={note} expanded={open === slug} onOpen={() => tap(slug)}>
           <div className="px-4 pb-4">
             {caution && <div className="mb-3">{caution}</div>}
-            <DiagnoseAnswer answer={answer} actions={(part, better) => <Actions part={part} better={better} visitId={visitId} readAt={readAt} onUse={(usedProductId) => noteRead(read, { usedProductId })} />} />
+            <DiagnoseAnswer answer={answer} actions={(part, better) => <Actions part={part} better={better} visitId={visitId} readAt={readAt} onUse={(id, on) => noteRead(read, on ? { usedProductId: id } : { undoneProductId: id })} />} />
             {answer.answer === "adam" && ask(slug, name)}
           </div>
         </OpenRow>
@@ -121,20 +122,16 @@ function Rows({ read, photos, visitId, isAdmin }) {
   );
 }
 
-// The grass the lawn answers are for. Off a visit with none picked, the server takes a lawn to be St. Augustine (owner 2026-12-26).
-const grassOf = ({ rows, grass, visitId }) => grass || (!visitId && rows.some(({ answer }) => answer.section === "Lawn" && answer.answer === "use") && "st_augustine");
-
-// What the photos show, under the photo and the one thing to check by hand. `grass`: the one this lawn is taken to be.
-function Answer({ read, photos, grass, visitId, isAdmin }) {
-  const { shows, rows, text, grass: seen } = read.result;
+// What the photos show, under the photo and the one thing to check by hand. `lawnGrass`: the one the lawn answers are for.
+function Answer({ read, photos, visitId, isAdmin }) {
+  const { shows, rows, text, grass: seen, lawnGrass } = read.result;
   if (text) return <Found result={{ ...text, summary: null }} />;
   const safety = rows.filter((row) => row.safety);
-  const taken = grassOf({ rows, grass, visitId });
   return <>
     {shows === "unreadable" && <ActionFeedback error>Could not see enough. Take closer photos.</ActionFeedback>}
     {shows === "nothing_wrong" && <ActionFeedback>Nothing wrong in these photos.</ActionFeedback>}
     {safety.length > 0 && <div role="alert" className="space-y-2 text-14" style={RED}>{safety.map((row) => <div key={row.slug}><strong>{row.name}:</strong> {row.safety}</div>)}</div>}
-    {taken && GRASSES[seen] && seen !== taken && <ActionFeedback error>{`Check the grass. It looks like ${GRASSES[seen]}.`}</ActionFeedback>}
+    {lawnGrass && GRASSES[seen] && seen !== lawnGrass && <ActionFeedback error>{`Check the grass. It looks like ${GRASSES[seen]}.`}</ActionFeedback>}
     <Rows read={read} photos={photos} visitId={visitId} isAdmin={isAdmin} />
   </>;
 }
@@ -176,7 +173,7 @@ export default function PhotoDiagnosis({ line = "", grass = "st_augustine", visi
     <InfoSheet title="Diagnose" layer={layer} onClose={onClose}>
       <PhotoPicker photos={photos} busy={busy} read={read} onAdd={add} onRemove={remove} onRead={() => diagnose(ask)} />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div ref={answers} tabIndex={-1} aria-live="polite" className="space-y-5 outline-none empty:hidden">{read && <Answer key={read.shownAt} read={read} photos={photos} grass={lawnGrass} visitId={visitId} isAdmin={isAdmin} />}</div>
+      <div ref={answers} tabIndex={-1} aria-live="polite" className="space-y-5 outline-none empty:hidden">{read && <Answer key={read.shownAt} read={read} photos={photos} visitId={visitId} isAdmin={isAdmin} />}</div>
       {/* On a visit the read already checked the label for that visit. */}
       {read?.result.shows === "label" && !visitId && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} onJob={setJob} onCheck={() => diagnose({ ...ask, line: job.serviceType, grassType: job.grassType })} />]} />}
       {read && other}

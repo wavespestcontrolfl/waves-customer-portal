@@ -106,6 +106,12 @@ async function problemResult(images, json, visit) {
   return { check: answers.get(found[0]?.slug)?.check || null, open: openedBy(found, answers), rows };
 }
 
+// The grass the lawn answers are for: the stop's own, or off one the grass picked, else St. Augustine once a lawn product is offered.
+const lawnGrassOf = ({ line, grassType, onVisit, rows }) => {
+  const offered = rows.some(({ answer }) => answer.section === 'Lawn' && answer.answer === 'use');
+  return ((line === 'lawn' || offered) && grassType) || (offered && !onVisit ? 'st_augustine' : null);
+};
+
 /** Reads one to five photos of one problem. `visit`: what the stop is (diagnose-visit.js), or null off a visit; `viewer`: who may order.
  *  On a stop its own service and grass count, never the request's. `photos` comes back empty when they may not be kept. */
 async function readDiagnosis({ images, line: askedLine = '', grassType: askedGrass = '', visit = null, viewer }) {
@@ -121,7 +127,7 @@ async function readDiagnosis({ images, line: askedLine = '', grassType: askedGra
     ok: true,
     line,
     photos: mayKeep(json, photos) ? photos : [],
-    result: { shows: json.shows, grass: GRASSES.includes(json.grass) ? json.grass : 'unknown', text: isText ? textResult(json, line, grassType || '') : null, ...problem },
+    result: { shows: json.shows, grass: GRASSES.includes(json.grass) ? json.grass : 'unknown', lawnGrass: lawnGrassOf({ line, grassType, onVisit: Boolean(visit), rows: problem.rows }), text: isText ? textResult(json, line, grassType || '') : null, ...problem },
   };
 }
 

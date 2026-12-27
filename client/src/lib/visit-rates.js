@@ -24,7 +24,7 @@ function keptFor(visitId) {
   const kept = visitId ? readAll()[visitId] : null;
   return kept && Date.now() - kept.at < KEEP_MS ? kept : {};
 }
-const writeVisit = (visitId, change) => writeAll({ ...readAll(), [visitId]: { ...keptFor(visitId), ...change, at: Date.now() } });
+const writeVisit = (visitId, change) => writeAll({ ...readAll(), [visitId]: { ...keptFor(visitId), at: Date.now(), ...change } });
 
 const watchers = new Set();
 /** Calls `onChange` after any rate is kept, until the returned function is called: one product can be on two open sheets. */
@@ -57,7 +57,7 @@ export function visitRate(visitId, productId) {
   return isRate(rate) ? rate : null;
 }
 
-// Kept beside the rates, with a time of their own: a pick, or a finish screen opening, never keeps an old rate alive.
+// Kept beside the rates, with a time of their own: a pick never keeps an old rate alive, and a finish screen opening keeps neither.
 const picksOf = (visitId) => visitId && `picks:${visitId}`;
 
 /** Diagnose's Use: the product starts on the visit's finish screen. `on` false takes it back. */
@@ -72,9 +72,9 @@ export const visitPicks = (visitId) => keptFor(picksOf(visitId)).picks || [];
 
 /** A finish screen opening with `here`, the ids it holds: what is picked, and what a pick put on it that was since taken back. */
 export function settleVisitPicks(visitId, here) {
-  const { picks = [], added = [] } = keptFor(picksOf(visitId));
+  const { picks = [], added = [], at } = keptFor(picksOf(visitId));
   const had = new Set(here.map(idKey));
-  if (picks.length || added.length) writeVisit(picksOf(visitId), { added: picks.filter((id) => added.includes(id) || !had.has(id)) });
+  if (picks.length || added.length) writeVisit(picksOf(visitId), { at, added: picks.filter((id) => added.includes(id) || !had.has(id)) });
   return { picked: picks, takenBack: added.filter((id) => !picks.includes(id)) };
 }
 
@@ -88,8 +88,8 @@ export function missedPicksNote(visitId, products, onForm) {
 /** The technician took a picked product off the finish screen. */
 export function forgetVisitPick(visitId, productId) {
   const without = (ids = []) => ids.filter((id) => id !== idKey(productId));
-  const { picks, added } = keptFor(picksOf(visitId));
-  writeVisit(picksOf(visitId), { picks: without(picks), added: without(added) });
+  const { picks, added, at = Date.now() } = keptFor(picksOf(visitId));
+  writeVisit(picksOf(visitId), { at, picks: without(picks), added: without(added) });
 }
 
 const DRY = { g: 1, oz: 28.3495, lb: 453.592 };

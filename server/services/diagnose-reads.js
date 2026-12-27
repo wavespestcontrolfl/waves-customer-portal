@@ -38,9 +38,11 @@ async function saveRead({ technicianId, visitId, line, photos, result }) {
   }
 }
 
-/** What the person did with their own read: the row they opened ('not-sure' too) and after how long, the product they chose, and
- *  `ownerSlug`, the name the owner saved for it, which opening another row never changes. */
-async function noteRead({ id, technicianId, tapped, seconds, usedProductId, ownerSlug }) {
+/** What the person did with their own read: the row they opened ('not-sure' too) and after how long, the product they chose or
+ *  took back, and `ownerSlug`, the name the owner saved for it, which opening another row never changes. */
+async function noteRead({ id, technicianId, tapped, seconds, usedProductId, undoneProductId, ownerSlug }) {
+  const own = reads().where({ id, technician_id: technicianId });
+  if (undoneProductId) return (await own.where({ used_product_id: undoneProductId }).update({ used_product_id: null })) === 1;
   const time = Number(seconds);
   const change = {
     ...(tapped && { tapped: String(tapped).slice(0, 80) }),
@@ -49,7 +51,7 @@ async function noteRead({ id, technicianId, tapped, seconds, usedProductId, owne
     ...(ownerSlug && { owner_slug: String(ownerSlug).slice(0, 80) }),
   };
   if (!Object.keys(change).length) return false;
-  return (await reads().where({ id, technician_id: technicianId }).update(change)) === 1;
+  return (await own.update(change)) === 1;
 }
 
 /** Photos and reads over a year old go. A photo that would not delete keeps its read, so the next run tries again. */

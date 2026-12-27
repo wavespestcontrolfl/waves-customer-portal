@@ -125,9 +125,9 @@ router.post('/read', requireSnapIdGate, ownerFirst, snapIdLimiter, answer('read'
 
 // PATCH /api/tech/snap-id/read/:id: what the person tapped on their own read, and the product they chose.
 router.patch('/read/:id', requireSnapIdGate, ownerFirst, answer('note', async (req) => {
-  const { tapped, seconds, usedProductId, ownerSlug } = req.body || {};
-  if (!UUID_RE.test(req.params.id) || (usedProductId && !UUID_RE.test(usedProductId))) return { status: 400, error: 'Invalid id' };
-  const saved = await noteRead({ id: req.params.id, technicianId: req.technicianId, tapped, seconds, usedProductId, ownerSlug: req.techRole === 'admin' && ownerSlug });
+  const { tapped, seconds, usedProductId, undoneProductId, ownerSlug } = req.body || {};
+  if (!UUID_RE.test(req.params.id) || [usedProductId, undoneProductId].some((one) => one && !UUID_RE.test(one))) return { status: 400, error: 'Invalid id' };
+  const saved = await noteRead({ id: req.params.id, technicianId: req.technicianId, tapped, seconds, usedProductId, undoneProductId, ownerSlug: req.techRole === 'admin' && ownerSlug });
   return saved ? { status: 200, ok: true } : { status: 404, error: 'Not found' };
 }));
 
