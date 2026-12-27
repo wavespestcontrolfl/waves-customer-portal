@@ -62,3 +62,14 @@ it("shows a product we do not carry, one to leave and one for Adam", async () =>
   expect(line("False Smut").getByText("Leave it. It only marks the leaves.")).toBeVisible();
   expect(line("Butt Rot").getByText("Do not treat or quote it. Finish the visit.")).toBeVisible();
 });
+
+it("shows nothing to a login that is not the owner's, and says so when the list cannot load", async () => {
+  adminFetch.mockResolvedValue(reply({}, 403));
+  const { container } = render(<DiagnoseAnswers />);
+  await act(async () => {});
+  expect(container).toBeEmptyDOMElement();
+  cleanup();
+  adminFetch.mockResolvedValue(reply({}, 500));
+  render(<DiagnoseAnswers />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the Diagnose answers.");
+});

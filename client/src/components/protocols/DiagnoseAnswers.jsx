@@ -47,6 +47,7 @@ function useAnswers() {
   const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     const res = await adminFetch(PATH).catch(() => null);
+    if (res?.status === 403) return; // the list is the owner's login only, so anyone else sees no card
     if (!res?.ok) { setError("Could not load the Diagnose answers."); return; }
     setAnswers((await res.json()).answers); setError("");
   }, []);
