@@ -208,9 +208,12 @@ async function fixPost(id, { captions, scheduledFor } = {}) {
   await closeBell(id, 'Fixed and back on the schedule');
 }
 
-/** Not going to post it: off the list, the row and its reason stay stored. */
+/** Not going to post it: off the list, the row and its reason stay stored. One already on a site is posted. */
 async function dismissPost(id) {
-  const gone = await parkedPosts().where({ id }).update({ status: 'draft', publish_status: null, scheduled_for: null });
+  const post = await parkedPosts().where({ id }).first();
+  const gone = post && await parkedPosts().where({ id }).update(postedResults(post).length
+    ? { status: 'published', publish_status: 'published', published_at: post.published_at || post.scheduled_for }
+    : { status: 'draft', publish_status: null, scheduled_for: null });
   if (!gone) throw refuse(409, 'This post changed. Reload and try again');
   await closeBell(id, 'Left unposted');
 }

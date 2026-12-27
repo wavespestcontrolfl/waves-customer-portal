@@ -135,6 +135,14 @@ postgres('the Social page list of posts', () => {
     await expect(fixPost(id, { captions: CAPTIONS })).rejects.toMatchObject({ statusCode: 409 });
   });
 
+  test('leaving the rest of a partly posted one unposted keeps it in Posted', async () => {
+    await db('social_media_posts').where({ id }).update({ publish_status: 'failed', status: 'failed', platforms_posted: JSON.stringify([{ platform: 'facebook', success: true }, { platform: 'instagram', success: false, error: 'x' }]) });
+    await dismissPost(id);
+    const list = await listPosts();
+    expect(list.notPosted.some((post) => post.id === id)).toBe(false);
+    expect(list.posted.find((post) => post.id === id)).toMatchObject({ failedSites: ['instagram'] });
+  });
+
   test('a post that went out on one site is posted, and says which site failed', async () => {
     answer({ success: true, platforms: [{ platform: 'facebook', success: true }, { platform: 'instagram', success: false, error: 'Reel refused' }] });
     await scheduler.processScheduledPosts();
