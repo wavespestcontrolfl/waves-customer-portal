@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import ExclusionStudioModal from './ExclusionStudioModal';
 import DrivewayPresentModal from './DrivewayPresentModal';
-import { Button, UiSurface } from '../../ui';
+import { Button, UiSurface, useConfirmDialog } from '../../ui';
 import { clearStudioDraftOffline, loadStudioDraftOffline } from '../../../lib/exclusionStudioModel';
 export const normalizeStudioState = (raw) => (raw && typeof raw === 'object' ? raw : null);
 export const studioSaveField = (studio) => (studio !== null ? { exclusionStudio: studio } : {});
@@ -67,7 +67,11 @@ export default function ExclusionStudioLauncher({ spotPrice = null, form, estima
   const [studioOpen, setStudioOpen] = useState(false); const [presentOpen, setPresentOpen] = useState(false);
   const ctx = resolveLauncherContext(form, lookupMeta, savedViewUrl, estimateStatus, editMode);
   const { hasWork, hidden, text } = studioSummary(studio);
-  const handleClear = async () => { await clearStudioDraftOffline(estimateId || `addr:${(ctx.address || 'draft').toLowerCase()}`); onStudioChange?.({ clear: true }); };
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const handleDelete = async () => {
+    if (!(await confirm('Delete this drawing? The quote keeps its footage and entry points.', { confirmLabel: 'Delete drawing' }))) return;
+    await clearStudioDraftOffline(estimateId || `addr:${(ctx.address || 'draft').toLowerCase()}`); onStudioChange?.({ clear: true });
+  };
   return (
     <UiSurface density="comfortable" data-testid="exclusion-studio-launcher" className="space-y-2 rounded-[14px] border-hairline border-zinc-200 bg-white p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -83,9 +87,10 @@ export default function ExclusionStudioLauncher({ spotPrice = null, form, estima
       {hasWork ? (
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="row" onClick={() => onStudioChange?.({ ...studio, hideOnEstimate: !hidden })}>{hidden ? 'Show diagram' : 'Hide diagram'}</Button>
-          <Button variant="ghost" onClick={handleClear}>Clear studio</Button>
+          <Button variant="ghost" onClick={handleDelete}>Delete drawing</Button>
         </div>
       ) : null}
+      {confirmDialog}
       <ExclusionStudioModal spotPrice={spotPrice} open={studioOpen} estimateId={estimateId} address={ctx.address} lat={ctx.lat} lng={ctx.lng} county={ctx.county} initialStudio={studio} currentPricingInputs={currentPricingFromForm(form)} quoteEstimate={quoteProfitInputs(estimate)} onClose={() => setStudioOpen(false)} onApply={({ studio: nextStudio, pricingInputs }) => { onStudioChange?.(nextStudio); onApplyForm?.(pricingInputs); }} />
       <DrivewayPresentModal open={presentOpen} estimateToken={ctx.token} address={ctx.address} onClose={() => setPresentOpen(false)} />
     </UiSurface>

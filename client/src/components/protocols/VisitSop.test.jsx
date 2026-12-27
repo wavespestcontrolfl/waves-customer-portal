@@ -34,7 +34,7 @@ describe("SOP on the visit", () => {
   it("shows each product and tool with its picture, and its label and SDS or that none is on file", async () => {
     forgetProductPhotos();
     const products = [{ id: "p1", product: "Fixture Bait", epa: "123-456", labelUrl: "https://example.test/label.pdf", sdsUrl: "https://example.test/sds.pdf" }, { id: "p2", product: "Fixture Dust" }];
-    const gear = [{ key: "bg_sprayer", name: "B&G sprayer", photo: "data:image/webp;base64,gear" }, { key: "flashlight", name: "Flashlight", photo: null }];
+    const gear = [{ key: "bg_sprayer", name: "B&G sprayer", photo: "data:image/webp;base64,gear", flow: "Pin stream 8.9 oz/min" }, { key: "flashlight", name: "Flashlight", photo: null }];
     open(async (url) => answer(String(url).endsWith("/inventory/photos") ? { photos: { p1: "data:image/webp;base64,bait" } } : { ...sop, products, gear }));
     const [bait, dust] = within(await screen.findByRole("list", { name: "Products" })).getAllByRole("listitem");
     await waitFor(() => expect(bait.querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,bait"));
@@ -45,6 +45,7 @@ describe("SOP on the visit", () => {
     expect(dust).toHaveTextContent("Fixture DustNo label on fileNo SDS on file");
     const [sprayer, light] = within(screen.getByRole("list", { name: "Equipment" })).getAllByRole("listitem");
     expect(sprayer.querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,gear");
+    expect(sprayer).toHaveTextContent("B&G sprayerPin stream 8.9 oz/min");
     expect(light.querySelector("img")).toBeNull();
     expect(light).toHaveTextContent("Flashlight");
   });
