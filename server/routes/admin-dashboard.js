@@ -745,7 +745,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
     // 4-slot pool (exact same SQL, error logging, and fallbacks as before).
     const [svcAgg, cbAgg, csatRow, srFin, techState, leadMetrics, arState] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
       // Service completion rate — scheduled_services in window
-      () => db('scheduled_services')
+      () => db('scheduled_services').modify(whereNotInternalTestCustomer, 'scheduled_services.customer_id')
         .where('scheduled_date', '>=', start).where('scheduled_date', '<=', endDate)
         .select(
           db.raw("COUNT(*) as total"),

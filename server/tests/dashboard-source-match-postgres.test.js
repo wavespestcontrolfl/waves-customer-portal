@@ -114,8 +114,10 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     // The Service Completion tile is a rate, so a skipped or missed stop still counts against it.
     expect(delta('kpiScheduled')).toBe(5);
     expect(delta('kpiCompleted')).toBe(2);
-    await visit(await customer(testAccount()), 'pending');
-    expect((await read()).total).toBe(after.total);
+    const testId = await customer(testAccount());
+    for (const status of ['pending', 'completed']) await visit(testId, status);
+    const { total, completed, kpiScheduled, kpiCompleted } = after;
+    expect(await read()).toMatchObject({ total, completed, kpiScheduled, kpiCompleted });
     const gate = process.env.GATE_VISIT_HOLD;
     process.env.GATE_VISIT_HOLD = 'true';
     try {
