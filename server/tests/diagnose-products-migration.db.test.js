@@ -1,0 +1,42 @@
+// Migration 20261227190000 on real Postgres, always rolled back.
+const SKIP = !process.env.DATABASE_URL;
+jest.setTimeout(30000);
+
+(SKIP ? describe.skip : describe)('Diagnose products (real PG)', () => {
+  const migration = require('../models/migrations/20261227190000_diagnose_products_hidden');
+  const NAMES = migration.PRODUCTS.map(({ name }) => name);
+  let db;
+  beforeAll(() => { db = require('../models/db'); });
+  afterAll(async () => { if (db) await db.destroy(); });
+  const rolledBack = async (work) => {
+    const rollback = new Error('rollback');
+    await expect(db.transaction(async (trx) => {
+      await trx('products_catalog').whereIn('name', NAMES).update({ name: trx.raw("name || ' (set aside)'"), epa_reg_number: null });
+      await work(trx);
+      throw rollback;
+    })).rejects.toBe(rollback);
+  };
+  const added = (trx) => trx('products_catalog').whereIn('name', NAMES);
+
+  test('all ten are added once, every one hidden from technicians and customers', () => rolledBack(async (trx) => {
+    await migration.up(trx);
+    await migration.up(trx);
+    const rows = await added(trx);
+    expect(rows.map(({ name }) => name).sort()).toEqual([...NAMES].sort());
+    rows.forEach((row) => expect(row).toMatchObject({
+      active: true, tech_selectable: false, customer_visibility: 'internal_only', approved_for_service_report: false, approved_for_public_page: false, auto_reorder_enabled: false,
+    }));
+  }));
+
+  test("one the office already has is left alone, a distributor's copy of the same label too", () => rolledBack(async (trx) => {
+    await trx('products_catalog').insert([
+      { name: 'extinguish plus', category: 'insecticide' },
+      { name: 'LESCO Momentum Southern (test)', category: 'herbicide', epa_reg_number: '2217-996-10404' },
+    ]);
+    await migration.up(trx);
+    const names = (await added(trx)).map(({ name }) => name);
+    expect(names).toHaveLength(8);
+    expect(names).not.toContain('Extinguish Plus');
+    expect(names).not.toContain('Avenue South Broadleaf Herbicide');
+  }));
+});

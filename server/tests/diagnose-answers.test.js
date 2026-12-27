@@ -117,3 +117,11 @@ test('keeps to our own yearly limits where they are tighter than the label', () 
   expect(lawn).toContain('A spot is baited once a year, at 3 lb');
   expect([spot.where, spot.use.repeat]).toEqual(['On the tunnels only, late in the day, on dry grass.', 'Once a year on each spot']);
 });
+
+test('the products added for these answers carry the name and label each answer was checked against', () => {
+  const { PRODUCTS } = require('../models/migrations/20261227190000_diagnose_products_hidden');
+  const numbers = new Map(PRODUCTS.map((product) => [product.name, product.epa_reg_number]));
+  const named = ANSWERS.flatMap(({ use, better }) => [use, better].filter(Boolean)).flatMap((part) => part.products.map((name, i) => [name, [part.label].flat()[i]])).filter(([name]) => numbers.has(name));
+  expect(named.map(([name]) => name).sort()).toEqual(['Extinguish Plus', 'Kieserite', 'PT Wasp-Freeze II']);
+  named.forEach(([name, label]) => expect([name, label?.epa]).toEqual([name, numbers.get(name)]));
+});
