@@ -15,6 +15,7 @@ test.each([
   ['POST', `${CART}/order`],
   ['POST', `${CART}/${ID}/count`],
   ['POST', '/api/tech/truck-day/count'],
+  ['GET', '/api/tech/walkup-estimates/discounts'],
 ])('a technician reaches %s %s', (method, path) => {
   expect(technicianMayReach(method, path)).toBe(true);
 });
@@ -35,8 +36,6 @@ test.each([
 
 // Routes built for technicians that the allow-list still refuses. Add one here only on purpose, with the reason.
 const REFUSED_ON_PURPOSE = [
-  // Prices: opening it is the owner's decision (GATE_TECH_ESTIMATE_DISCOUNTS).
-  'GET /api/tech/walkup-estimates/discounts',
   // Reachable: the list takes a config key, and the census tries an id.
   'GET /api/tech/walkup-estimates/pricing-config/:key',
 ];
