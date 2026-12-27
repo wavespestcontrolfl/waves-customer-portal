@@ -175,7 +175,7 @@ function SystemFacts({ system, calibration, link }) {
 }
 
 // The opened sprayer. It is read again on opening, so what a save replaces is what the server holds now.
-function SystemDetail({ system, link, readOnly, onCalibration, onBusy }) {
+function SystemDetail({ system, link, readOnly, busy, onCalibration, onBusy }) {
   const [detail, setDetail] = useState(loaded);
   const [attempt, setAttempt] = useState(0);
   const [verifying, setVerifying] = useState(false);
@@ -206,7 +206,7 @@ function SystemDetail({ system, link, readOnly, onCalibration, onBusy }) {
   return <>
       {!calibration && <div className="mb-2 text-14 text-alert-fg">Treatment plans cannot use it until it is calibrated.</div>}
       <SystemFacts system={system} calibration={calibration} link={link} />
-      {!readOnly && calibration && promptsVerify(calibration) && !verifying && <Button type="button" variant="primary" className="mt-4 w-full md:w-auto" onClick={() => setVerifying(true)}>Verify</Button>}
+      {!readOnly && calibration && promptsVerify(calibration) && !verifying && <Button type="button" variant="primary" className="mt-4 w-full md:w-auto" disabled={busy} onClick={() => setVerifying(true)}>Verify</Button>}
       {verifying && <VerifyForm calibration={calibration} onSaved={onSaved} onCancel={() => setVerifying(false)} onBusy={onBusy} />}
       <PestBandTests detail={detail.value} readOnly={readOnly} request={adminFetch} />
       {!readOnly && !verifying && <NewTestForm systemId={system.id} onSaved={onSaved} onBusy={onBusy} />}
@@ -256,12 +256,13 @@ function useSystems() {
     read("/admin/equipment-systems/calibrations", "calibrations", setNumbers);
   }, []);
   useEffect(() => { load(); }, [load]);
-  // What one sprayer's own read or save answered takes the place of its number in the list.
-  const replace = (systemId, calibration) => setNumbers(current => (current.value ? {
-    ...current,
-    value: [...current.value.filter(row => row.equipment_system_id !== systemId), ...(calibration ? [{ ...calibration, equipment_system_id: systemId }] : [])],
-  } : current));
-  const numberOf = (systemId) => (numbers.value ? numbers.value.find(row => row.equipment_system_id === systemId) || null : undefined);
+  // What one sprayer's own read or save answered counts over the list, and stands when the list could not be read.
+  const [own, setOwn] = useState({});
+  const replace = (systemId, calibration) => setOwn(current => ({ ...current, [systemId]: calibration }));
+  const numberOf = (systemId) => {
+    if (systemId in own) return own[systemId];
+    return numbers.value ? numbers.value.find(row => row.equipment_system_id === systemId) || null : undefined;
+  };
   return { systems, numbersError: numbers.error, load, replace, numberOf };
 }
 
@@ -305,7 +306,7 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
       {systems.value?.length > 0 && <Card className="overflow-hidden">
           <ul className="m-0 list-none p-0">
             {systems.value.map(system => <SystemRow key={system.id} system={system} calibration={numberOf(system.id)} open={openId === system.id} locked={busy} onToggle={() => setOpenId(openId === system.id ? null : system.id)}>
-                <SystemDetail system={system} link={report.report?.systems?.find(s => s.id === system.id)} readOnly={readOnly} onCalibration={onCalibration(system.id)} onBusy={setBusy} />
+                <SystemDetail system={system} link={report.report?.systems?.find(s => s.id === system.id)} readOnly={readOnly} busy={busy} onCalibration={onCalibration(system.id)} onBusy={setBusy} />
               </SystemRow>)}
           </ul>
         </Card>}

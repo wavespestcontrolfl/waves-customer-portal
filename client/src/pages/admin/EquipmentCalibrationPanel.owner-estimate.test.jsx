@@ -118,3 +118,27 @@ it("a saved test sends the computed rate and shows on the sprayer's line", async
   expect(screen.getByRole("button", { name: /FlowZone Typhoon 3\.0 #1/ })).toHaveTextContent("1.5 gal per 1,000 sq ftField verified");
   expect(screen.queryByText(/until it is calibrated/)).not.toBeInTheDocument();
 });
+
+it("opening a sprayer shows its number even when the list of numbers could not be read", async () => {
+  stubApi({ id: "cal-1", calibration_status: "field_verified", carrier_gal_per_1000: "2.000", expires_at: "2099-01-05T14:00:00Z" });
+  const reads = fetch.getMockImplementation();
+  fetch.mockImplementation(async (url, options) => (String(url).endsWith("/calibrations") ? { ok: false, status: 500, json: async () => ({ error: "Synthetic outage" }) } : reads(url, options)));
+  await openSystem();
+  expect(screen.getByRole("button", { name: /FlowZone Typhoon 3\.0 #1/ })).toHaveTextContent("2 gal per 1,000 sq ftField verified");
+});
+
+it("Verify waits while a new test is saving, so a refused save still says why", async () => {
+  stubApi({ id: "cal-1", calibration_status: "estimated_not_field_verified", carrier_gal_per_1000: "2.000", expires_at: null });
+  const reads = fetch.getMockImplementation();
+  let refuse;
+  fetch.mockImplementation((url, options = {}) => (options.method === "POST" ? new Promise(resolve => { refuse = () => resolve({ ok: false, status: 500, json: async () => ({ error: "Synthetic refusal" }) }); }) : reads(url, options)));
+  await openSystem();
+  fireEvent.change(screen.getByLabelText("Square feet sprayed"), { target: { value: "1000" } });
+  fireEvent.change(screen.getByLabelText("Gallons used"), { target: { value: "1.5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save calibration" }));
+  await vi.waitFor(() => expect(refuse).toBeTypeOf("function"));
+  expect(screen.getByRole("button", { name: "Verify" })).toBeDisabled();
+  refuse();
+  expect(await screen.findByText("Save failed: Synthetic refusal")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
+});
