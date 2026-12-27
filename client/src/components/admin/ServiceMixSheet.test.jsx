@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import React from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ServiceMixSheet from "./ServiceMixSheet";
 import { VisitRatesContext } from "./useVisitRate";
 import { visitGallonRate } from "../../lib/visit-rates";
 import { visitProductRates } from "../../lib/visit-product-rates";
 import { mixTable } from "../../lib/protocol-mix-amounts";
 import protocols from "../../../../server/config/protocols.json";
+import { forgetProductPhotos } from "../../lib/productPhotos";
 
 afterEach(cleanup);
 
@@ -37,6 +38,12 @@ it("products the program puts in one tank stay one mix", () => {
   }
 });
 
+it("a roach tank gives one wait, the longer of its two products", () => {
+  show("cockroach", 1);
+  expect(screen.getByText("Wait 21 days before using this mix again")).toBeInTheDocument();
+  expect(screen.queryByText(/3 days/)).toBeNull();
+});
+
 it("a wasp nest, its residual and carpenter bee wood are never one tank, nor are a roach job's inside and outside sprays", () => {
   show("bee_wasp", 1);
   expect(mixes().every((mix) => mix.length === 1)).toBe(true);
@@ -57,7 +64,7 @@ it("every mix says the gallons its amounts are for, and how a product is let dow
   cleanup();
   show("bed_bug", 2);
   expect(screen.getByText("Amounts for 1 gal.")).toBeInTheDocument();
-  expect(screen.getByText("1 gal covers 1,000 sq ft.")).toBeInTheDocument();
+  expect(screen.getByText("1 gal treats 1,000 sq ft of sprayed area.")).toBeInTheDocument();
   expect(screen.getByText("13 fl oz plus 115 fl oz of water makes 1 gal")).toBeInTheDocument();
 });
 
@@ -197,4 +204,19 @@ describe("a pest re-service where the customer mentioned ants", () => {
     showAnts();
     expect(order()).toEqual(["Inside", "Outside", "Fire ant mounds"]);
   });
+});
+
+it("a roach stop lists its equipment with pictures, and a closed 'only if needed' row shows its product's picture", async () => {
+  forgetProductPhotos();
+  vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, status: 200, json: async () => ({ photos: { "tekko-pro-igr": "data:image/webp;base64,dGVra28=" } }) });
+  const mixRates = protocols.cockroach.visits[0].mixRates.map((row) => ({ ...row, productId: idOf(row.product) }));
+  const products = mixRates.map(({ product }) => ({ id: idOf(product), name: product, verdict: "ok" }));
+  const equipment = [{ key: "bg_sprayer", name: "B&G sprayer", photo: "data:image/webp;base64,Ymc=" }, { key: "glue_boards", name: "Glue boards (optional)", photo: null }];
+  render(<ServiceMixSheet colors={{}} card={{ serviceLine: "pest", products, equipment, protocol: { procedure: { mixRates }, addons: [] } }} />);
+  const section = within(screen.getByRole("heading", { name: "Equipment" }).closest("section"));
+  expect(section.getByRole("button", { name: "Enlarge picture of B&G sprayer" }).querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,Ymc=");
+  expect(section.getByText("Glue boards (optional)")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText("Backup, when there is no Gentrol").closest("summary").querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,dGVra28="));
+  vi.restoreAllMocks();
+  forgetProductPhotos();
 });

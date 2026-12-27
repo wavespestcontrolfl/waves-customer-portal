@@ -4,7 +4,8 @@
 //   ScheduleAccessSection  — "Access" in the Details sheet (variant "sheet",
 //                            with Worked / Wrong code / Add gate code / Report gate
 //                            issue on gated stops) and in the
-//                            desktop side panel (variant "panel", read only)
+//                            desktop side panel (variant "panel", read only) and
+//                            on a visit's Products (variant "card", read only)
 // The section also lists the codes the office accepted for this stop (door,
 // call box, visitor pass…) from GET /admin/access-codes/visits/:id, the read
 // the tech app's stop brief uses; if that read fails, the block shows the
@@ -287,14 +288,14 @@ function LoadFailed({ onRetry }) {
 // `onChanged` (Details only) refetches the day after a gate change and
 // resolves to this stop's fresh row, or null; the section then shows the
 // fresh row's codes while the sheet keeps its own snapshot.
-export function ScheduleAccessSection({ service, variant = 'sheet', actions = false, onChanged }) {
+export function ScheduleAccessSection({ service, variant = 'sheet', actions, onChanged }) {
   const [fresh, setFresh] = useState(null);
   const current = fresh && service && String(fresh.id) === String(service.id) ? fresh : service;
   const lines = accessLinesOf(current);
   const accepted = useAcceptedCodes(current);
   const gate = useGateActions(current?.id, onChanged, setFresh);
   const [confirming, setConfirming] = useState(null);
-  const panel = variant === 'panel';
+  const panel = variant !== 'sheet';
   const rows = acceptedRowsFor(current, accepted.rows, lines);
   const act = actions && !panel ? gate : null;
   const tools = gateToolsOf(current, act);
@@ -315,6 +316,14 @@ export function ScheduleAccessSection({ service, variant = 'sheet', actions = fa
     </div>
   );
 
+  if (variant === 'card') {
+    return (
+      <section className="mb-4" aria-label="Access">
+        <h3 className="m-0 mb-1.5 text-18 font-semibold text-[color:var(--text-primary)]">Access</h3>
+        <div className="rounded-md border border-solid border-[color:var(--border-default)] bg-[var(--surface-primary)] px-3.5 pt-2 pb-3">{items}</div>
+      </section>
+    );
+  }
   if (panel) {
     return (
       <div className="mt-4">

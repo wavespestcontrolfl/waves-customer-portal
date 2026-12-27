@@ -2,7 +2,7 @@
 // The equipment a visit calls for: its checklist, its products and the protocol's own steps. Synthetic products.
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-const { gearFor, gearForVisit, gearPhotos, GEAR, VISIT_GEAR } = require('../services/visit-gear');
+const { gearFor, gearForCard, gearForVisit, gearPhotos, GEAR, VISIT_GEAR } = require('../services/visit-gear');
 const { withoutBaitGun } = require('../models/migrations/20261224200000_no_bait_gun');
 const { withSoilToolsOptional } = require('../models/migrations/20261226234000_lawn_sprinkler_gauges_not_soil_tools');
 const protocols = require('../config/protocols.json');
@@ -107,5 +107,15 @@ describe('visit gear', () => {
   test('a failed read leaves the gear out and never fails the check', async () => {
     const conn = () => { throw new Error('down'); };
     expect(await gearForVisit({ facts: { serviceId: 'v', serviceType: 'Quarterly Pest Control' }, products: [], conn })).toBeNull();
+  });
+
+  test('a cockroach card gets its gear with pictures; another program gets none and reads nothing', async () => {
+    const conn = () => { const q = { where: () => q, whereIn: () => q, whereNull: () => q, andWhere: () => q, orderBy: () => q, select: async () => [], first: async () => null, then: (ok) => Promise.resolve([]).then(ok) }; return q; };
+    const facts = { serviceId: 'v', serviceType: 'Cockroach Treatment Service' };
+    const gear = await gearForCard({ facts, procedure: { programKey: 'cockroach', visitNumber: 1 }, products: [], conn });
+    expect(gear.map(({ name }) => name)).toEqual(['B&G sprayer', 'Hoover vacuum', 'Glue boards (optional)', 'Flashlight']);
+    expect(gear.every(({ photo }) => /^data:image\/webp/.test(photo))).toBe(true);
+    const unread = () => { throw new Error('read'); };
+    expect(await gearForCard({ facts, procedure: { programKey: 'pest', visitNumber: 1 }, products: [], conn: unread })).toBeNull();
   });
 });

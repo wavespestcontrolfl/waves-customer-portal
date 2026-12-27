@@ -138,3 +138,20 @@ describe('Job tab feet around the home', () => {
     expect(saved).toEqual([['dispatch/svc-42/home-feet', 'POST', { feet: 300 }]]);
   });
 });
+
+describe('Products screen: who lets them in and the codes', () => {
+  it('shows the on-site contact and the gate code of the visit', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = new URL(String(url), 'http://localhost').pathname;
+      if (path.endsWith('/admin/protocols/job-card/svc-42')) return reply({ ...CARD, addons: [], planBlocks: [] });
+      if (path.endsWith('/visit-notes')) return reply({ lines: [], contact: null, offers: [] });
+      if (path.endsWith('/admin/access-codes/visits/svc-42')) return reply({ accessCodes: [] });
+      return reply({ error: 'Not found' }, 404);
+    });
+    render(<MemoryRouter><ProtocolPanel service={{ id: 'svc-42', customerId: 'cust-42', serviceType: 'Cockroach Treatment Service',
+      onSiteContact: { name: 'Fixture Tenant', role: 'tenant', roleLabel: 'Tenant' }, propertyAlerts: [{ type: 'gate', text: 'Gate: 1234' }] }} onClose={() => {}} /></MemoryRouter>);
+    expect(await screen.findByText('Fixture Tenant')).toBeInTheDocument();
+    expect(screen.getByText('Tenant')).toBeInTheDocument();
+    expect(screen.getByText('1234')).toBeInTheDocument();
+  });
+});

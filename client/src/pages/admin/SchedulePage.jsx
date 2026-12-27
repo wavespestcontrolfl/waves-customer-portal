@@ -117,6 +117,8 @@ import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import MixSheet from "../../components/protocols/MixSheet";
 import VisitDiagnose, { OVER_VISIT } from "../../components/admin/VisitDiagnose";
 import ServiceMixSheet from "../../components/admin/ServiceMixSheet";
+import { OnSiteContactSection } from "../../components/schedule/OnSiteContactRow";
+import { ScheduleAccessSection } from "../../components/schedule/ScheduleAccess";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
 import { VisitRatesContext } from "../../components/admin/useVisitRate";
 import { visitRateIn } from "../../lib/visit-rates";
@@ -6856,46 +6858,6 @@ function JobCardCollapsible({ title, right, corner, cornerShut, aside, summary, 
   );
 }
 
-function JobCardStrip({ strip, D }) {
-  const [shown, setShown] = useState({});
-  const phoneHref = strip?.phone ? strip.phone.replace(/[^\d+]/g, "") : "";
-  const btn = { ...D.action, flex: 1, boxSizing: "border-box", display: "inline-flex", alignItems: "center", justifyContent: "center", textDecoration: "none" };
-  return (
-    <div style={{ marginBottom: 12 }}>
-      {phoneHref && (
-        <div style={{ display: "flex", gap: 8 }}>
-          <a href={`tel:${phoneHref}`} style={btn}>Call</a>
-          <a href={`sms:${phoneHref}`} style={btn}>Text</a>
-        </div>
-      )}
-      {(strip?.access?.codes || []).length > 0 && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
-          {strip.access.codes.map((c) => (
-            <button
-              key={c.label}
-              type="button"
-              onClick={() => setShown((s) => ({ ...s, [c.label]: !s[c.label] }))}
-              style={{
-                minHeight: 48,
-                padding: "0 10px",
-                borderRadius: 8,
-                border: `1px solid ${D.inputBorder}`,
-                background: D.card,
-                color: D.text,
-                fontSize: 13,
-                cursor: "pointer",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {c.label}: {shown[c.label] ? c.code : "tap to show"}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 // A card's title: the product, and for a sold add-on's own card the add-on, so two cards of one product read apart.
 const jobCardShortTitle = (p) => jobCardProductTitle({ ...p, name: fieldName(p.name) });
 const jobCardProductTitle = (p) => (p.source ? `${p.name} · ${p.source}` : p.name);
@@ -7516,7 +7478,7 @@ function VisitSheetButtons({ card, onOpen, D }) {
     ["mix", "Other products"],
     ["lawn", "tree_shrub", "pest"].includes(mixLineOf(card)) && ["photo", "Diagnose"],
   ].filter(Boolean);
-  return sheets.map(([sheet, label]) => <button key={sheet} type="button" onClick={() => onOpen(sheet)} style={{ ...D.action, flex: "1 1 40%" }}>{label}</button>);
+  return sheets.map(([sheet, label]) => <button key={sheet} type="button" onClick={() => onOpen(sheet)} style={{ ...D.action, flex: "1 0 auto", whiteSpace: "nowrap" }}>{label}</button>);
 }
 
 // What those buttons open, over the visit. The rates set in them are kept for its finish screen.
@@ -7590,7 +7552,7 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
       </OpenProductContext.Provider>
       </VisitRatesContext.Provider>
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
-      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={sheetButtons} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 20 }}>{sheetButtons}</div>}
+      {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={sheetButtons} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : <div className="u-scroll-strip" style={{ display: "flex", gap: 8, marginBottom: 20 }}>{sheetButtons}</div>}
       {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}
       <VisitSheets open={openSheet} onOpen={setOpenSheet} card={card} lawn={lawn} D={D} />
     </div>
@@ -8003,9 +7965,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
           alignItems: "center",
         }}
       >
-        {" "}
         <div>
-          {" "}
           <h2 style={{ fontSize: 18, fontWeight: 500, color: D.heading, margin: 0 }}>
             {jobCard?.strip?.name || "Service Protocol"}
           </h2>{" "}
@@ -8079,8 +8039,9 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
           );
         })}
       </div>}
-      {/* Content */}
-      <div style={{ padding: "16px 20px" }}>
+      {/* Content, led by who lets them in and the codes, as on Details (owner 2026-12-27). */}
+      <div style={{ padding: "16px 20px" }}><OnSiteContactSection service={service} className="mb-3" />
+        <ScheduleAccessSection service={service} variant="card" />
         {loadErrors.length > 0 && !jobCardEnabled && !jobCardLoading && activeSection !== "lawn_plan" && (
           <div role="alert" style={{ border: `1px solid ${D.border}`, padding: 12, marginBottom: 16, fontSize: 14, color: D.text }}>
             <div>Could not load: {loadErrors.join(", ")}.</div>

@@ -26,10 +26,10 @@ export function RateSlider({ steps, step, onStep, name }) {
 }
 
 /** A problem by its name, and what to use once it is tapped (owner 2026-12-26: docs/design/decisions/2026-12-26-problems-open-with-a-tap.md). */
-export function ProblemRow({ problem, children }) {
+export function ProblemRow({ problem, picture = null, children }) {
   return (
     <details className="group" style={{ padding: "2px 14px", background: "var(--mix-card)" }}>
-      <summary className="u-focus-ring" style={{ ...SUMMARY, minHeight: 48 }}>{problem}<ChevronDown size={18} aria-hidden="true" className="group-open:rotate-180" /></summary>
+      <summary className="u-focus-ring" style={{ ...SUMMARY, minHeight: 48 }}>{picture ? <span style={{ display: "flex", alignItems: "center", gap: 10 }}><span className="flex shrink-0 gap-1 group-open:hidden">{picture}</span>{problem}</span> : problem}<ChevronDown size={18} aria-hidden="true" className="group-open:rotate-180" /></summary>
       <div style={{ display: "grid", gap: 16, paddingBottom: 12 }}>{children}</div>
     </details>
   );

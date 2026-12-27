@@ -33,6 +33,8 @@ function fixture(url, label = "Current") {
   // The Plan tab's lawn plan read (GET /admin/treatment-plans/:id), unused by these cases.
   if (path.includes("/treatment-plans/")) return { plan: { propertyGate: {}, protocol: { base: [], conditional: [] } } };
   if (path.endsWith("/home-note")) return { note: null, editable: true, customerId: service.customerId };
+  if (path.endsWith("/visit-notes")) return { lines: [], contact: null, offers: [] };
+  if (path.includes("/admin/access-codes/visits/")) return { accessCodes: [] };
   throw new Error(`Unexpected request: ${path}`);
 }
 

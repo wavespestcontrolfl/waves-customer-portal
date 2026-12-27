@@ -82,10 +82,10 @@ describe('recipe: Group 11 stacking (Headway label: no more than 2 consecutive Q
   test.each(TRACKS)('%s: October large patch is Velista alone on a take-all lawn; December is Velista; large patch alone keeps Artavia then Velista', (grass) => {
     const oct = visit(grass, 'Oct').secondary;
     expect(lineFor(oct, N.ART)).toMatch(/mapped large patch with Velista at 2 gal per 1,000 sq ft, only on a lawn mapped for large patch alone; a lawn also mapped for take-all had Artavia in September and gets Headway today/);
-    expect(lineFor(oct, N.VEL)).toMatch(/^Velista — mapped large patch at 2 gal per 1,000 sq ft, with Artavia on a lawn mapped for large patch alone, and alone on a lawn also mapped for take-all; fairy ring/);
+    expect(lineFor(oct, N.VEL)).toMatch(/^Velista — mapped large patch, 0\.5 to 0\.7 oz per 1,000 sq ft at 2 gal per 1,000 sq ft, with Artavia on a lawn mapped for large patch alone, and alone on a lawn also mapped for take-all; fairy ring/);
     expect(lineFor(oct, 'Headway Fungicide')).toMatch(/mapped take-all areas, second fall application/);
     const dec = visit(grass, 'Dec').secondary;
-    expect(lineFor(dec, N.VEL)).toMatch(/active large patch, mapped areas, on a lawn also mapped for take-all/);
+    expect(lineFor(dec, N.VEL)).toMatch(/active large patch, 0.5 to 0.7 oz per 1,000 sq ft, mapped areas, on a lawn also mapped for take-all/);
     expect(lineFor(dec, N.ART)).toBe(`${N.ART} — active large patch, mapped areas, on a lawn mapped for large patch alone, and on a lawn also mapped for take-all that took Velista in both October and November (November's Velista ended the Group 11 run)`);
     expect(lines(dec).findIndex((line) => line.startsWith('Velista')) ).toBeLessThan(lines(dec).findIndex((line) => line.startsWith('Artavia')));
     const notes = v13Recipe[grass].notes.join('\n');

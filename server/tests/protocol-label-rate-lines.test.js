@@ -14,6 +14,8 @@ const homeCard = () => protocols.cockroach.visits.find((visit) => visit.visit ==
 
 // program, visit, product, amount, unit: label source. In protocols.json order.
 const REVIEWED = [
+  // Tekko Pro IGR, EPA 53883-335, "CONTROL OF FLEAS AND TICKS": 1 fl oz per 1,500 sq ft, as on the flea card below (owner 2026-12-27).
+  ['pest', 4, 'Tekko Pro IGR', 0.66, 'fl_oz'],
   // Suspend PolyZone, EPA 101563-143 (label read 2026-11-26), outdoor use rate "0.25 to 1.5 fl oz of this product per 1,000 sq ft of
   // surfaces"; mosquitoes: "Treat with spray or mist around landscape plants ... and other places where mosquitoes may rest". The card's
   // 1.1 fl oz per gallon at 1 gallon per 1,500 sq ft is 0.73 fl oz per 1,000 (owner 2026-11-25, D7). Barrier visit and event visit.
@@ -54,7 +56,7 @@ function labelRateLines() {
 describe('card lines that carry a label rate for their own pest', () => {
   test('every such line is on the reviewed list', () => {
     expect(labelRateLines()).toEqual(REVIEWED);
-    // Only the flea Tekko Pro line is a weaker mix (below the label's dilution): the one line whose rate needs no registration match.
+    // Only the tick and flea Tekko Pro lines are a weaker mix (below the label's dilution): the lines whose rate needs no registration match.
     const weaker = [];
     for (const [programKey, program] of Object.entries(protocols)) {
       for (const visit of program?.visits || []) {
@@ -63,7 +65,7 @@ describe('card lines that carry a label rate for their own pest', () => {
         }
       }
     }
-    expect(weaker).toEqual([['flea', 1, 0.66, true]]);
+    expect(weaker).toEqual([['pest', 4, 0.66, true], ['flea', 1, 0.66, true]]);
   });
 
   test('the cockroach line governs the Tekko Pro tank rate above the catalog band; a plain declared rate never does', () => {

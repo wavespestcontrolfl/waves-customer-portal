@@ -32,7 +32,7 @@ describe('suggestedSpecialtyDose', () => {
       .toBeNull();
   });
 
-  it('computes standalone Fire Ant Topchoice (2 lb/1,000 sf, min 0.5 lb) and Tick (Crosscheck 1.0 + Tekko 1.0)', () => {
+  it('computes standalone Fire Ant Topchoice (2 lb/1,000 sf, min 0.5 lb) and Tick (Crosscheck 0.5 + Tekko 0.66)', () => {
     expect(suggestedSpecialtyDose(
       { name: 'Topchoice Granular Insecticide' },
       { programKey: 'pest', visitReason: 'fire_ant_service', dosageHints: { lawnSqft: 6200, lawnSqftEstimated: false } },
@@ -46,7 +46,11 @@ describe('suggestedSpecialtyDose', () => {
     expect(suggestedSpecialtyDose(
       { name: 'LESCO Crosscheck Plus' },
       { programKey: 'pest', visitReason: 'tick_service', dosageHints: { lawnSqft: 2500, lawnSqftEstimated: false } },
-    )).toEqual({ amount: '2.5', unit: 'fl_oz', label: '~2.5 gal · 2,500 sq ft' });
+    )).toEqual({ amount: '1.25', unit: 'fl_oz', label: '~2.5 gal · 2,500 sq ft' });
+    expect(suggestedSpecialtyDose(
+      { name: 'Tekko Pro IGR' },
+      { programKey: 'pest', visitReason: 'tick_service', dosageHints: { lawnSqft: 2500, lawnSqftEstimated: false }, propertySizedAutofill: true },
+    )).toEqual({ amount: '1.65', unit: 'fl_oz', label: '~2.5 gal · 2,500 sq ft' });
   });
 });
 
