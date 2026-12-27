@@ -77,7 +77,7 @@ const COVERED = {
   schedule_sms: /^(It stays in|Queued for)/,
   enter_expense: /^Records |^(For|Category|Paid with): |^Counts in |This adds another$/,
   complete_visit: /^Completes |\. Comes out of stock$/,
-  remember_customer_decision: /^(Remembers for|Forgets the decision|About: |Replaces: |Holds through|Only saves)/,
+  remember_customer_decision: /^(Remembers for|Forgets for|About: |Replaces: |Holds through|Only saves)/,
   add_house_note: /^(Adds to the house note|Technicians read it)/,
 };
 const RECORD_KEEPING = /\baudit (entry|row)\b|activity history|^Clears stale tracker|^Closes any open running-late/;
@@ -299,10 +299,10 @@ WORDS.add_house_note = ({ preview }) => preview.preview === true && {
   button: 'Add to note', done: 'It is in the house note.', not_done: 'Not saved.', says: [],
 };
 WORDS.remember_customer_decision = ({ preview }) => preview.preview === true && {
-  title: preview.ends ? `Forget this decision for ${preview.customer_name}?` : `Remember this for ${preview.customer_name}?`, quote: preview.ends || preview.words,
-  rows: [{ label: 'Decision', value: preview.means || null }, { label: 'About', value: preview.about.join('; ') }, { label: 'Replaces', value: preview.replaces?.length ? preview.replaces.map((words) => `"${words}"`).join('; ') : null }, { label: 'Holds through', value: preview.ends_on ? plainDay(preview.ends_on) : null }],
+  title: preview.prior_words ? `Forget this decision for ${preview.customer_name}?` : `Remember this for ${preview.customer_name}?`, quote: preview.prior_words || preview.words,
+  rows: [{ label: 'Decision', value: preview.means || null }, { label: 'About', value: preview.about.join('; ') }, { label: 'Replaces', value: preview.replaced_words?.length ? preview.replaced_words.map((words) => `"${words}"`).join('; ') : null }, { label: 'Holds through', value: preview.ends_on ? plainDay(preview.ends_on) : null }],
   lines: ['Agents read it before they tell you what to do. No charge, reminder, text or visit changes.'],
-  button: preview.ends ? 'Forget it' : 'Remember it', done: preview.ends ? 'Forgotten.' : 'Remembered.', not_done: 'Nothing was saved.', says: [],
+  button: preview.prior_words ? 'Forget it' : 'Remember it', done: preview.prior_words ? 'Forgotten.' : 'Remembered.', not_done: 'Nothing was saved.', says: [],
 };
 WORDS.schedule_sms = ({ preview }) => preview.preview === true && {
   title: `Text ${preview.customer_name} later?`, quote: preview.message,

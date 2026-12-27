@@ -21,6 +21,7 @@ const { planDecision, saveDecision, listDecisions, decisionLines } = require('..
 const { executeCustomerDecisionTool, cardLines } = require('../services/intelligence-bar/customer-decision-tools');
 const { firstEligibleFireAt } = require('../services/invoice-followups');
 const { noteUntrustedRead } = require('../services/intelligence-bar/owner-direct');
+const { plainCard } = require('../services/intelligence-bar/plain-card');
 const { recordKeys } = require('../services/intelligence-bar/multi-card');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
@@ -303,6 +304,12 @@ jest.setTimeout(30000);
     expect(await db('customer_decisions')).toHaveLength(3);
     const last = now.find((d) => d.words === 'Hold until May');
     expect(await decide({ end_decision_id: last.id })).toMatchObject({ preview: true, prior_words: 'Hold until May', means: 'Do not charge' });
+    // The card as it is drawn says what the button does, in both directions.
+    const drawn = async (input) => { const preview = await decide(input); return plainCard({ toolName: 'remember_customer_decision', params: input, preview, contract: { effects: cardLines(preview).map(({ kind, text }) => ({ kind, label: text })) } }); };
+    expect(await drawn({ end_decision_id: last.id })).toMatchObject({ title: 'Forget this decision for Jane Doe?', button: 'Forget it', quote: 'Hold until May' });
+    const replacing = await drawn({ words: 'Hold until June' });
+    expect(replacing).toMatchObject({ title: 'Remember this for Jane Doe?', button: 'Remember it', quote: 'Hold until June' });
+    expect(JSON.stringify(replacing)).toContain('Hold until May');
     expect(await decide({ end_decision_id: last.id, confirmed: true })).toMatchObject({ success: true });
     expect((await listDecisions(db, jane)).map((d) => d.words)).toEqual(['Hold these for now']);
   });
