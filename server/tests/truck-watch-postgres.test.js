@@ -29,10 +29,17 @@ describeDb('truck watch', () => {
   const customerIds = [];
   const imeis = [];
   const saved = { hours: process.env.GATE_TECH_SHIFT_HOURS, days: process.env.GATE_TECH_WORK_DAYS };
-  const run = (when) => require('../services/truck-watch').runTruckWatch(when);
+  let watch;
+  const run = (when) => watch.runTruckWatch(when);
 
   beforeEach(() => {
     jest.clearAllMocks();
+    // The morning list remembers the day it sent: a new copy of the module for each test, on the same database.
+    jest.isolateModules(() => {
+      jest.doMock('../models/db', () => db);
+      jest.doMock('../services/logger', () => logger);
+      watch = require('../services/truck-watch');
+    });
     process.env.GATE_TECH_SHIFT_HOURS = 'true';
     process.env.GATE_TECH_WORK_DAYS = 'true';
   });
@@ -92,14 +99,15 @@ describeDb('truck watch', () => {
     });
     return id;
   };
-  const drive = async (tech, from, to, start, end, { ended = true } = {}) => {
+  // `last`: the newest position that reached us, when that is not the end; `endAt`: the trip-end's own position.
+  const drive = async (tech, from, to, start, end, { ended = true, last = [to, end], endAt } = {}) => {
     const transactionId = randomUUID();
     const log = (event_type, payload, received_at) => db('bouncie_webhook_log').insert({
       event_type, vehicle_imei: tech.imei, received_at, dedupe_key: randomUUID(), payload: JSON.stringify({ transactionId, ...payload }),
     });
     const point = (place, when) => ({ timestamp: when.toISOString(), gps: { lat: place.lat, lon: place.lng } });
-    await log('trip-data', { data: [point(from, start), point(to, end)] }, end);
-    if (ended) await log('trip-end', { end: { timestamp: end.toISOString() } }, end);
+    await log('trip-data', { data: [point(from, start), point(...last)] }, end);
+    if (ended) await log('trip-end', { end: { timestamp: end.toISOString(), ...(endAt && { gps: { lat: endAt.lat, lon: endAt.lng } }) } }, end);
   };
   const told = (tech) => db('notifications').where({ recipient_type: 'admin' })
     .whereRaw("metadata->>'technicianId' = ?", [tech.id]).orderBy('created_at').select('title', 'body', 'done_at', 'resolution', 'detail');
@@ -122,6 +130,14 @@ describeDb('truck watch', () => {
       await drive(tech, HOME, SHOP, at('09:00'), at('09:05'), { ended: false });
       await run(at('09:06'));
       expect((await told(tech)).map((r) => [r.title, Boolean(r.done_at)])).toEqual([[NOT_MOVED, true]]);
+    });
+
+    test('a trip-start is movement before any position arrives', async () => {
+      const tech = await makeTech();
+      await makeVisit(tech);
+      await db('bouncie_webhook_log').insert({ event_type: 'trip-start', vehicle_imei: tech.imei, received_at: at('08:20'), dedupe_key: randomUUID(), payload: JSON.stringify({ transactionId: 'x', start: { timestamp: at('08:20').toISOString() } }) });
+      await run(at('09:01'));
+      expect(await titles(tech)).toEqual([]);
     });
 
     test('says nothing about a truck on its way, a stop under way, or a technician who is out', async () => {
@@ -192,6 +208,18 @@ describeDb('truck watch', () => {
       expect(await titles(tech)).toEqual(['Schedule — Mike drove the truck outside work hours']);
     });
 
+    test('the way home is judged by where the trip ended, never by an older position', async () => {
+      const stated = await makeTech();
+      await drive(stated, SHOP, HOME, at('20:30'), at('20:50'), { last: [CUSTOMER, at('20:40')], endAt: HOME });
+      const waiting = await makeTech();
+      await drive(waiting, SHOP, HOME, at('20:30'), at('20:50'), { last: [CUSTOMER, at('20:40')] });
+      const out = await makeTech();
+      await drive(out, HOME, CUSTOMER, at('20:30'), at('20:50'), { last: [SHOP, at('20:40')], endAt: CUSTOMER });
+      await run(at('20:51'));
+      expect([await titles(stated), await titles(waiting)]).toEqual([[], []]);
+      expect(await titles(out)).toEqual(['Schedule — Mike drove the truck outside work hours']);
+    });
+
     test('hours nobody has set, and a day off with a visit on it, ring nothing', async () => {
       const unset = await makeTech({ shift_start: null, shift_end: null, work_days: null });
       await drive(unset, HOME, SHOP, at('21:30'), at('21:50'));
@@ -202,6 +230,15 @@ describeDb('truck watch', () => {
       await run(at('08:51'));
       expect([...await titles(unset), ...await titles(friday)]).toEqual([]);
     });
+  });
+
+  test("a visit's own pin counts as the route when it differs from the customer's address", async () => {
+    const tech = await makeTech();
+    await makeVisit(tech, { status: 'completed', lat: SHOP.lat, lng: SHOP.lng });
+    await drive(tech, HOME, SHOP, at('08:30'), at('09:00'));
+    await drive(tech, SHOP, HOME, at('10:00'), at('10:30'));
+    await run(at('07:01', NEXT));
+    expect(await titles(tech)).toEqual([]);
   });
 
   test('the morning list names only the long stops that were nowhere we work, once', async () => {

@@ -16,7 +16,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const ctx = require('./visit-gps-context');
 const truckStops = require('./bouncie-truck-stops');
-const { firstPresent } = require('./bouncie-payload');
+const { firstPresent, pointFromPayload, tripEndTime, tripStartTime } = require('./bouncie-payload');
 const { distanceMeters, loadArrivalConfig } = require('./gps-arrival-detector');
 const { kindOfPoint } = require('./trip-link');
 const { loadDriveMinutes, scheduledSlotStartMs } = require('./no-show-tracking-rules');
@@ -38,6 +38,8 @@ const SIGNAL_MAX_AGE_MS = 4 * 24 * HOUR;
 const DRIVE_IN_MS = 90 * MIN;
 const DRIVE_HOME_MS = 60 * MIN;
 const ENDED_LOOKBACK_MS = 15 * MIN;
+// A last position this close to the stated end is where the trip ended.
+const LAST_POSITION_MS = 2 * MIN;
 const OUTING_GAP_MS = 3 * HOUR;
 const EXTRA_STOP_MINUTES = 15;
 // The list of yesterday's stops goes out once, on the first tick of these Eastern hours.
@@ -74,6 +76,10 @@ async function hasStarted(tech, day, now) {
     .where((q) => q.whereIn('status', ['en_route', 'on_site', 'completed']).orWhereNotNull('arrived_at')).first('id');
   if (visit) return true;
   const { startMs, endMs } = ctx.etDayBounds(day);
+  // The start event can come well before the trip's first positions.
+  const starts = await db('bouncie_webhook_log').where({ vehicle_imei: tech.imei, event_type: 'trip-start' })
+    .where('received_at', '>=', new Date(startMs)).where('received_at', '<=', now).select('payload');
+  if (starts.some(({ payload }) => Date.parse(tripStartTime(payload)) >= startMs)) return true;
   const trips = await truckStops.loadTruckTrips(db, tech.imei, { fromMs: startMs, toMs: endMs, now: now.getTime() });
   return trips.some((trip) => trip.startMs >= startMs);
 }
@@ -196,6 +202,10 @@ async function nearestCustomer({ lat, lng }) {
   return pins.reduce((a, b) => (a && a.meters <= b.meters ? a : b), null);
 }
 
+/** Where the day's visits were booked, anyone's: a visit's own pin can differ from its customer's address. */
+const visitPins = async (day) => (await db('scheduled_services').where({ scheduled_date: day }).whereNotNull('lat').select('lat', 'lng'))
+  .map((row) => ctx.usablePin(row.lat, row.lng)).filter(Boolean);
+
 const PLACE_WORDS = { home: 'at home', business: 'at a Waves location', supplier: 'at a supplier' };
 const nearWords = (near) => (near?.city ? `near ${near.city}` : 'at an unknown place');
 const mapLink = ({ lat, lng }) => `https://www.google.com/maps?q=${lat.toFixed(5)},${lng.toFixed(5)}`;
@@ -214,12 +224,21 @@ function outingsOf(trips, isHome) {
   return first;
 }
 
-/** Trips whose end the tracker told us about in the last few minutes, as ids. */
+/** Trips whose end the tracker told us about in the last few minutes: trip id -> { endMs, point }, point null when not sent. */
 async function justEnded(tech, now) {
   const rows = await db('bouncie_webhook_log').where({ vehicle_imei: tech.imei, event_type: 'trip-end' })
     .where('received_at', '>=', new Date(now.getTime() - ENDED_LOOKBACK_MS)).where('received_at', '<=', now).select('payload');
-  return new Set(rows.map(({ payload }) => firstPresent(payload.transactionId, payload.transaction_id, payload.tripId, payload.trip_id))
-    .filter(Boolean).map(String));
+  return new Map(rows.map(({ payload }) => [
+    String(firstPresent(payload.transactionId, payload.transaction_id, payload.tripId, payload.trip_id) || ''),
+    { endMs: Date.parse(tripEndTime(payload)), point: pointFromPayload(payload, 'trip-end') },
+  ]));
+}
+
+/** The trip with the end the tracker stated, or null while its last positions are still on their way. Pure. */
+function finished(trip, end) {
+  if (!end || !Number.isFinite(end.endMs)) return null;
+  if (end.point) return { ...trip, endMs: end.endMs, endLat: Number(end.point.lat), endLng: Number(end.point.lng) };
+  return end.endMs - trip.endMs <= LAST_POSITION_MS ? trip : null;
 }
 
 // Moving the truck in the driveway is not using it.
@@ -232,7 +251,7 @@ async function watchDrives(tech, now, places) {
   const home = await homeOf(tech, now);
   const isHome = (point) => ctx.within(home, point, places.radius);
   const outings = outingsOf(trips, isHome);
-  for (const trip of trips.filter((row) => ended.has(row.tripId) && isDrive(row))) {
+  for (const trip of trips.map((row) => finished(row, ended.get(row.tripId))).filter((row) => row && isDrive(row))) {
     const day = etDateString(new Date(trip.startMs));
     if (ctx.dayBeforeMapping(day, tech.bouncie_imei_changed_at)) continue;
     const work = await workDay(tech, day, now);
@@ -261,10 +280,12 @@ async function extraStops(tech, day, now, places) {
   const home = long.length ? await homeOf(tech, now) : null;
   if (!home) return [];
   const work = await workDay(tech, day, now);
+  const booked = await visitPins(day);
   const extra = [];
   for (const stop of long) {
     // Outside work hours the drive itself was already told.
     if (outsideWork(work, stop.startMs) || PLACE_WORDS[kindOfPoint(stop, { ...places, home })]) continue;
+    if (booked.some((pin) => ctx.within(pin, stop, places.radius))) continue;
     const near = await nearestCustomer(stop);
     if (!near || !ctx.isWithin(near.meters, places.radius)) extra.push({ ...stop, place: nearWords(near) });
   }
