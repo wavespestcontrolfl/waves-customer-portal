@@ -8,8 +8,7 @@ const ANSWERS = require('../data/diagnose-answers.json');
 const LOOK_FOR = require('../data/stop-look-for.json');
 const { grassNotes } = require('../config/grass-notes');
 const { approvalContentHash } = require('./species-catalog-approval');
-const { approvedStaffEntry } = require('./species-staff-entry');
-const { photosForSpecies } = require('./species-library-photos');
+const { approvedStaffEntry, staffEntry } = require('./species-staff-entry');
 
 const SECTIONS = { lawn: 'Lawn', palms: 'Palms', shrubs: 'Shrubs' };
 const sectionOf = (slug) => SECTIONS[Object.keys(SECTIONS).find((key) => LOOK_FOR[key].some((one) => one.slug === slug))] || 'Pest';
@@ -56,7 +55,7 @@ async function allAnswers() {
   const [products, approved] = await Promise.all([productsByName(rows), approvals().select('slug', 'content_hash')]);
   const hashes = new Map(approved.map((row) => [row.slug, row.content_hash]));
   return rows.map((row) => ({ row, entry: approvedStaffEntry(row.slug) })).filter(({ entry }) => entry).map(({ row, entry }) => ({
-    ...shape(row, products), name: entry.common_name, section: sectionOf(row.slug), photo: photosForSpecies(row.slug)[0] || null, approved: hashes.get(row.slug) === row.hash,
+    ...shape(row, products), name: entry.common_name, section: sectionOf(row.slug), photo: staffEntry(entry, []).libraryPhotos[0] || null, approved: hashes.get(row.slug) === row.hash,
   }));
 }
 
