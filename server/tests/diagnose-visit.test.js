@@ -14,7 +14,7 @@ beforeEach(() => {
 });
 
 test('reads the grass of the visit\'s own property', async () => {
-  expect(await diagnoseVisit({}, 'v1')).toEqual({ id: 'v1', row: mockVisit, line: 'lawn', grassType: 'bahia', otherGrasses: ['zoysiagrass'], cultivar: null, taurusHigh: true });
+  expect(await diagnoseVisit({}, 'v1')).toEqual({ id: 'v1', row: mockVisit, line: 'lawn', grassType: 'bahia', otherGrasses: ['zoysiagrass'], cultivar: null, taurusHigh: true, fleaFollowup: false });
   expect(loadVisitGrassProfile).toHaveBeenCalledWith(mockVisit, expect.any(Function), { strict: true });
 });
 
@@ -28,6 +28,12 @@ test.each([['Quarterly Pest Control', 'pest'], ['Palm Injection', 'tree_shrub'],
   ['Waves Assessment', null], ['Lawn Inspection', null], ['Lawn Soil Test', null], ['Lawn Plugging Service', null], ['Lawn Top Dressing Service', null], ['Lawn Fungicide Treatment', 'lawn'], ['Pest Inspection Service', null], ['WaveGuard Membership', null], ['', null]])('%s is %s work', async (name, line) => {
   mockVisit.service_type = name;
   expect((await diagnoseVisit({}, 'v1')).line).toBe(line);
+});
+
+test.each([['Flea Control Service', {}, false], ['Flea Control Service', { followup_source_service_id: 'v0' }, true], ['Flea Control Service Recheck', {}, true],
+  ['Flea Treatment (2 Visits)', {}, false], ['Quarterly Pest Control', { followup_source_service_id: 'v0' }, false]])('%s %j is a flea follow-up: %s', async (name, over, later) => {
+  Object.assign(mockVisit, { service_type: name }, over);
+  expect((await diagnoseVisit({}, 'v1')).fleaFollowup).toBe(later);
 });
 
 test('no visit in reach is null', async () => {

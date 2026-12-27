@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PROJECT_TYPES } from '../../../../server/services/project-types.js';
 import { keepExtrasOpen } from './openExtrasInTests';
-import { keepVisitRates } from '../../lib/visit-rates';
+import { keepVisitPick, keepVisitRates } from '../../lib/visit-rates';
 
 keepExtrasOpen();
 
@@ -1186,6 +1186,20 @@ describe('products', () => {
     const { body } = completeCalls()[0];
     expect(body.products.map((p) => p.productId)).toEqual([P_TALAK]);
     expect(body.lawnProtocolCompletion).toEqual({ skippedProducts: [{ productId: P_IRON, productName: 'Iron Plus' }] });
+  });
+
+  test('a product picked with Use in Diagnose is on; taken back there, it is gone from the saved draft too', async () => {
+    const oneTime = () => openSheet({ request: makeRequest({ ctx: ONE_TIME() }) });
+    keepVisitPick(VISIT.id, 'lawn', P_IRON);
+    await oneTime();
+    await waitFor(() => expect(isOnVisit('Iron Plus')).toBe(true));
+    cleanup();
+    await oneTime();
+    await waitFor(() => expect(isOnVisit('Iron Plus')).toBe(true));
+    cleanup();
+    keepVisitPick(VISIT.id, 'lawn', P_IRON, false);
+    await oneTime();
+    expect(screen.queryByRole('group', { name: 'Iron Plus' })).toBeNull();
   });
 
   test('a product added from the picker joins on its own default method; a tap takes it off', async () => {

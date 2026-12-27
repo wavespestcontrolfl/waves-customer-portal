@@ -536,6 +536,15 @@ async function callbackOwnQuoteIds(conn, scoped) {
   return new Set(probes.length ? (await commitments.directEstimatesSentAfter(conn, probes)).keys() : []);
 }
 
+// The linked customers a person emailed after the promise, or whose visit moved (En route pressed, arrived, done) later
+// that same day (owner 2026-12-27: any form of communication counts, "en route needs to count").
+async function emailedOrVisited(conn, scoped) {
+  const { personEmailsAfter, visitsMovedAfter } = require('./admin-alert-contact-witnesses');
+  const items = scoped.filter((x) => x.r.customer_id).map((x) => ({ id: x.r.id, customerId: String(x.r.customer_id), anchor: x.since }));
+  if (!items.length) return new Set();
+  return new Set([...(await personEmailsAfter(conn, items)).keys(), ...(await visitsMovedAfter(conn, items)).keys()]);
+}
+
 // `renewed`: a caller that already loaded every row's renewal time (a
 // Map of id -> Date, promise-chaser-bell) passes it to skip a second
 // serial lookup per row.
@@ -560,6 +569,7 @@ async function followedUpIds(conn, rows, { renewed: preloaded } = {}) {
   const calls = await staffCalls(conn, contact, floor);
   const talkedIn = await answeredTalks(conn, contact, floor);
   const { personTexts, estimateTexts } = await deliveredTexts(conn, scoped, contact, floor);
+  const reached = await emailedOrVisited(conn, scoped);
   const asks = await quoteAsks(conn, scoped);
   const hinted = await quoteHintIds(conn, scoped);
   const quoteKept = new Set([...hinted, ...await reviewedQuoteIds(conn, scoped, hinted),
@@ -570,7 +580,7 @@ async function followedUpIds(conn, rows, { renewed: preloaded } = {}) {
   const quoteTextKept = (x) => x.r.kind === 'send_estimate' && !(asks.get(String(x.r.id)) || []).length && estimateTexts.some((t) => (belongsTo(t, x)
     || (!t.customer_id && !!x.callerPhone && phoneKey(t.to_phone) === x.callerPhone)) && createdAfter(t, x.since));
   for (const x of scoped) {
-    if (visitBooked(x) || talkedIn(x)
+    if (visitBooked(x) || talkedIn(x) || reached.has(x.r.id)
       || calls.some((c) => c.id !== x.r.call_log_id && belongsTo(c, x) && createdAfter(c, x.since))
       || personTexts.some((t) => belongsTo(t, x) && createdAfter(t, x.since))
       || quoteKept.has(x.r.id) || quoteTextKept(x)) done.add(x.r.id);

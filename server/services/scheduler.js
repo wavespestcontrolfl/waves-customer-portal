@@ -1065,12 +1065,6 @@ async function runNightlyRetentionSweeps() {
   } catch (err) {
     logger.error(`ad_paid_clicks purge failed: ${err.message}`);
   }
-  // Diagnose photos and reads are kept one year (owner 2026-12-27).
-  try {
-    await require('./diagnose-reads').purgeOldReads();
-  } catch (err) {
-    logger.error(`diagnose_reads purge failed: ${err.code}`);
-  }
   try {
     const deleted = require('../config/feature-gates').emailFileCleanupLive() ? await require('./email/email-files').deleteOldFiles() : 0;
     if (deleted > 0) logger.info(`[email-files-purge] Removed ${deleted} stored email attachment(s) older than 30 days`);
@@ -1095,6 +1089,15 @@ async function runDictationPilotPurge() {
     });
   } catch (err) {
     logger.error(`[dictation-pilot-purge] tick failed: ${err.message}`);
+  }
+}
+
+// Diagnose photos and reads are kept one year (owner 2026-12-27), whatever GATE_CRON_JOBS says: reads are saved with it off too.
+async function runDiagnoseReadsPurge() {
+  try {
+    await runExclusive('diagnose-reads-purge', () => require('./diagnose-reads').purgeOldReads());
+  } catch (err) {
+    logger.error(`[diagnose-reads-purge] tick failed: ${err.code || err.name}`);
   }
 }
 
@@ -1499,7 +1502,7 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`Consultation-outcome reconcile tick failed: ${err.message}`);
-    } finally { await runDictationPilotPurge(); }
+    } finally { await runDictationPilotPurge(); await runDiagnoseReadsPurge(); }
   }, { timezone: 'America/New_York' });
 
   // =========================================================================

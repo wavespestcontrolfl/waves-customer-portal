@@ -160,6 +160,22 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
     expect(retired.metadata.retired).toMatchObject({ by: 'alert-relevance', reason: 'A visit was booked' });
   });
 
+  test('a "called back, we still owe" bell closes when En route is pressed after it that day, for that customer only (owner 2026-12-27)', async () => {
+    // Noon Eastern yesterday, so "the same day" never crosses midnight.
+    const bellAt = new Date(`${etDateString(new Date(Date.now() - DAY))}T17:00:00Z`);
+    const mins = (m) => new Date(bellAt.getTime() + m * 60 * 1000);
+    const cases = { after: [mins(5), 'relevance'], before: [mins(-5), null], nextDay: [mins(24 * 60), null] };
+    const rows = {};
+    for (const [i, [name, [enRouteAt]]] of Object.entries(cases).entries()) {
+      const phone = `+1555555710${i}`;
+      const customer = await insert('customers', { first_name: name, phone });
+      await insert('scheduled_services', { customer_id: customer.id, scheduled_date: etDateString(enRouteAt), service_type: 'General Pest Control', status: 'confirmed', created_at: mins(-DAY / 60000), en_route_at: enRouteAt });
+      rows[name] = await bell({ category: 'missed_call', created_at: bellAt, metadata: { triggerKey: 'promise_chaser', dedupeKey: `promise_chaser:${name}:0:x`, payload: { customerId: customer.id, phone } } });
+    }
+    await relevance.runAdminAlertRelevanceSweep({ now: new Date() });
+    for (const [name, [, doneBy]] of Object.entries(cases)) expect([name, (await get(rows[name].id)).done_by]).toEqual([name, doneBy]);
+  });
+
   test('an add-a-service portal chat bell closes on a real handoff to its customer after the bell, never on sent_at alone, an earlier delivery or another customer\'s estimate (owner 2026-10-03)', async () => {
     const now = new Date();
     const bellAt = new Date(now.getTime() - 3 * 60 * 60 * 1000);
@@ -567,7 +583,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
         source: 'collections_voice', twilio_call_sid: sid('CAO'), created_at: mins(t0, 22), duration_seconds: 120, metadata: JSON.stringify({ bridged_at: mins(t0, 22).toISOString() }) });
       // An automated text is not a person's.
       await staffText(cases.automated.customer, cases.automated.phone, mins(t0, 20), { message_type: 'missed_call_followup', metadata: JSON.stringify({}) });
-      // The promise chaser shares the category and is not this class's: untouched.
+      // A promise-chaser bell closes on the same contact, judged from the bell's own time (owner 2026-12-27).
       const chaser = await bell({ category: 'missed_call', created_at: mins(t0, 3), metadata: { triggerKey: 'promise_chaser', dedupeKey: 'promise_chaser:x:y', payload: { phone: cases.callBack.phone } } });
 
       await sweep();
@@ -580,7 +596,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(await reason('unknown')).toEqual(['relevance', 'Answered by text']);
       expect(await reason('voicemail')).toEqual(['relevance', 'Answered by text']);
       for (const open of ['earlier', 'unspoken', 'automated']) expect(await reason(open)).toBeNull();
-      expect((await get(chaser.id)).done_at).toBeNull();
+      expect((await get(chaser.id)).resolution).toBe('A person called back');
     });
 
     // GATE_CALL_HOLD: the star-key hold sent the caller to voicemail (call-hold.js raiseVoicemailAlert). The held call was

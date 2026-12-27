@@ -3,6 +3,7 @@
 // How strong this visit mixed each product: the Low, Medium or High a technician slid to on the visit's mix sheets, or the one the sheet
 // opened at. The finish screen records that strength (owner 2026-12-26). Kept on the phone for two days, so a reload between the mixing
 // and the finish does not lose it; it holds ids and rates only, and signing out clears it (adminAuth.js).
+import { detectServiceCategory } from './service-colors';
 import { VISIT_RATES_KEY } from './visit-rates-key';
 
 const KEEP_MS = 48 * 60 * 60 * 1000;
@@ -18,6 +19,13 @@ function writeAll(all) {
   memory = Object.fromEntries(Object.entries(all).filter(([, { at }]) => Date.now() - at < KEEP_MS));
   try { localStorage.setItem(VISIT_RATES_KEY, JSON.stringify(memory)); unsaved = false; } catch { unsaved = true; }
 }
+
+// What is kept for one visit; nothing once it is two days old, so a later change never brings an old rate or pick back.
+function keptFor(visitId) {
+  const kept = visitId ? readAll()[visitId] : null;
+  return kept && Date.now() - kept.at < KEEP_MS ? kept : {};
+}
+const writeVisit = (visitId, change) => writeAll({ ...readAll(), [visitId]: { ...keptFor(visitId), at: Date.now(), ...change } });
 
 const watchers = new Set();
 /** Calls `onChange` after any rate is kept, until the returned function is called: one product can be on two open sheets. */
@@ -37,19 +45,62 @@ const isRate = (rate) => Number(rate?.amount) > 0 && Boolean(rate.unit);
 export function keepVisitRates(visitId, rates, moved) {
   const found = Object.entries(rates || {}).filter(([, rate]) => isRate(rate));
   if (!visitId || !found.length) return;
-  const all = readAll();
-  const had = all[visitId]?.rates || {};
+  const had = keptFor(visitId).rates || {};
   const fresh = found.filter(([id]) => moved || !had[idKey(id)]);
   if (!fresh.length) return;
-  writeAll({ ...all, [visitId]: { at: Date.now(), rates: { ...had, ...Object.fromEntries(fresh.map(([id, rate]) => [idKey(id), { ...rate, unit: unitKey(rate.unit) }])) } } });
+  writeVisit(visitId, { rates: { ...had, ...Object.fromEntries(fresh.map(([id, rate]) => [idKey(id), { ...rate, unit: unitKey(rate.unit) }])) } });
   watchers.forEach((tell) => tell());
 }
 
 /** The rate kept for one product of the visit, or null. */
 export function visitRate(visitId, productId) {
-  const kept = visitId && productId ? readAll()[visitId] : null;
-  const rate = kept && Date.now() - kept.at < KEEP_MS ? kept.rates?.[idKey(productId)] : null;
+  const rate = productId ? keptFor(visitId).rates?.[idKey(productId)] : null;
   return isRate(rate) ? rate : null;
+}
+
+// Kept beside the rates, with a time of their own: a pick never keeps an old rate alive, and a finish screen opening keeps neither.
+const picksOf = (visitId) => visitId && `picks:${visitId}`;
+
+/** Diagnose's Use: the product starts on the visit's finish screen. `on` false takes it back. `line`: the work it was picked for; a visit
+ *  since changed to other work starts over. */
+export function keepVisitPick(visitId, line, productId, on = true) {
+  if (!visitId || !productId) return;
+  const { picks = [], added = [] } = picksFor(visitId, line);
+  const others = picks.filter((id) => id !== idKey(productId));
+  writeVisit(picksOf(visitId), { line, added, picks: on ? [...others, idKey(productId)] : others });
+}
+
+const picksFor = (visitId, line) => { const kept = keptFor(picksOf(visitId)); return kept.line === line ? kept : {}; };
+
+/** The ids of the products picked with Use for this work on the visit. */
+export const visitPicks = (visitId, line) => picksFor(visitId, line).picks || [];
+
+/** A finish screen opening with `here`, the ids it holds: what is picked, and what a pick put on it that was since taken back. */
+export function settleVisitPicks(visitId, line, here) {
+  const { picks = [], added = [], at } = picksFor(visitId, line);
+  const had = new Set(here.map(idKey));
+  if (picks.length || added.length) writeVisit(picksOf(visitId), { at, added: picks.filter((id) => added.includes(id) || !had.has(id)) });
+  return { picked: picks, takenBack: added.filter((id) => !picks.includes(id)) };
+}
+
+const WORK = { lawn: "lawn", tree: "tree_shrub", pest: "pest" };
+/** The work a Diagnose pick can be for on this visit, or null: a rodent, termite or mosquito stop takes none. Pest named first is pest
+ *  work and so is a palmetto roach, as the server reads them (detectServiceLine). */
+export const pickLineFor = (serviceType) => (/\bpalmetto\b|\bpest\b.*\b(rodent|termite)\b/i.test(serviceType || "") ? "pest" : WORK[detectServiceCategory(serviceType)] || null);
+
+/** The full form fills in its own products, so it only names what was picked in Diagnose for this work and is not on it yet, or null. */
+export function missedPicksNote(visitId, serviceType, products, onForm) {
+  const picks = visitPicks(visitId, pickLineFor(serviceType));
+  const has = new Set((onForm || []).map((row) => idKey(row.productId)));
+  const names = (products || []).filter(({ id }) => picks.includes(idKey(id)) && !has.has(idKey(id))).map(({ name }) => name);
+  return names.length ? `Picked in Diagnose and not added yet: ${names.join(", ")}.` : null;
+}
+
+/** The technician took a picked product off the finish screen. */
+export function forgetVisitPick(visitId, productId) {
+  const without = (ids = []) => ids.filter((id) => id !== idKey(productId));
+  const { picks, added, at = Date.now() } = keptFor(picksOf(visitId));
+  writeVisit(picksOf(visitId), { at, picks: without(picks), added: without(added) });
 }
 
 const DRY = { g: 1, oz: 28.3495, lb: 453.592 };

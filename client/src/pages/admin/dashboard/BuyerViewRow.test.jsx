@@ -23,10 +23,11 @@ describe("BuyerViewRow", () => {
     render(<BuyerViewRow data={DATA} />);
     expect(screen.getByText("$120.0k")).toBeInTheDocument();
     expect(screen.getByText(/\+12.5% vs the 12 months before/)).toBeInTheDocument();
+    expect(screen.getByText("Plan work kept, 12 months")).toBeInTheDocument();
     expect(screen.getByText("94.1%")).toBeInTheDocument();
     expect(screen.getByText("SDE, 12 months")).toBeInTheDocument();
     expect(screen.getByText("$31.0k")).toBeInTheDocument();
-    for (const label of ["Recurring share", "Gross margin", "Owner-paid profit", "Office cost per stop"]) {
+    for (const label of ["Plan revenue kept", "Recurring share", "Gross margin", "Owner-paid profit", "Office cost per stop"]) {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
     // No partial-month note when every metric has all 12 months.
@@ -38,7 +39,7 @@ describe("BuyerViewRow", () => {
     expect(screen.getByText("profit before owner pay · 11 of 12 months")).toBeInTheDocument();
   });
 
-  test("blank figures show a dash, never a zero, and a partial year says how many months", () => {
+  test("blank figures are left out, never a zero, and a partial year says how many months", () => {
     const data = {
       ...DATA,
       revenue: { ...DATA.revenue, value: 4000, growthPct: null, monthsCounted: 5 },
@@ -51,8 +52,8 @@ describe("BuyerViewRow", () => {
     };
     render(<BuyerViewRow data={data} />);
     expect(screen.getByText(/growth needs 24 stored months · 5 of 12 months/)).toBeInTheDocument();
-    expect(screen.getByText(/needs plan customers over 24 months old/)).toBeInTheDocument();
-    expect(screen.getByText("profit before owner pay · 0 of 12 months")).toBeInTheDocument();
+    expect(screen.queryByText("Plan work kept, 12 months")).not.toBeInTheDocument();
+    expect(screen.queryByText("SDE, 12 months")).not.toBeInTheDocument();
     expect(screen.queryByText("$0")).not.toBeInTheDocument();
     expect(screen.queryByText("0%")).not.toBeInTheDocument();
   });
@@ -72,10 +73,15 @@ describe("BuyerViewRow", () => {
     expect(screen.getByText("Could not load buyer view.")).toBeInTheDocument();
   });
 
-  test("a failed plan-revenue-kept query is that tile only", () => {
+  test("a failed plan work query is that tile only", () => {
     render(<BuyerViewRow data={{ ...DATA, planRevenueKept: { error: "unavailable" } }} />);
     expect(screen.getByText("unavailable")).toBeInTheDocument();
     expect(screen.getByText("$31.0k")).toBeInTheDocument();
+  });
+
+  test("with no stored months at all there is no section", () => {
+    const none = { ...DATA, planRevenueKept: { pct: null, customers: 0 }, revenue: { ...DATA.revenue, monthsCounted: 0 }, ownerProfit: { ...DATA.ownerProfit, sdeMonthsCounted: 0 } };
+    expect(render(<BuyerViewRow data={none} />).container).toBeEmptyDOMElement();
   });
 
   test("while loading, or after a failed load, there are no tiles, and a failed load offers a retry", () => {

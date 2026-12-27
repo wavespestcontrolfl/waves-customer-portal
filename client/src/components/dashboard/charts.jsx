@@ -509,9 +509,9 @@ function AttributionTotals({ calls, leads }) {
     ['Won revenue', whenKnown(leads?.total_revenue != null, fmtMoneyCompact(leads?.total_revenue))],
   ];
   return (
-    <dl className="m-0 mb-4 grid grid-cols-2 gap-2 md:grid-cols-4">
+    <dl className="m-0 mb-4 grid grid-cols-2 gap-4 md:grid-cols-4">
       {tiles.map(([label, value, note]) => (
-        <div key={label} className="waves-surface-tile p-3 text-14 text-ink-secondary">
+        <div key={label} className="text-14 text-ink-secondary">
           <dt>{label}</dt>
           <dd className="m-0 mt-1">
             <span className="u-nums text-22 font-medium text-zinc-900">{value}</span>
@@ -585,7 +585,7 @@ export function AttributionScorecard({ callsBySource, leadsBySource, channelMix,
   const [showAll, setShowAll] = useState(false);
   const [sort, setSort] = useState({ key: 'leads', dir: 'desc' });
   const rows = mergeAttributionRows(callsBySource?.sources || [], leadsBySource?.sources || []);
-  if (!rows.length) return <EmptyState>No attribution data in this window</EmptyState>;
+  if (!rows.length) return null;
   const byLeads = rows.filter((r) => r.leads > 0).sort((a, b) => b.leads - a.leads);
   const channels = channelMix?.channels || [];
   return (

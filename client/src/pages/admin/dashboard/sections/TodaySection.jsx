@@ -4,12 +4,11 @@ import DashboardSection from "../DashboardSection";
 import DashboardFeed from "../DashboardFeed";
 import WorkdayOverview from "../WorkdayOverview";
 import BuyerViewRow from "../BuyerViewRow";
-import OpsScoreboardCard from "../OpsScoreboardCard";
+import OpsScoreboardCard, { hasOps } from "../OpsScoreboardCard";
 import PaidCallbacksCard from "../PaidCallbacksCard";
 import OwnerScorecard from "../OwnerScorecard";
 import PaceCard from "../PaceCard";
-import { KpiStrip, KpiTile } from "../KpiTile";
-import FoldCard from "../FoldCard";
+import { KnownTile, KpiStrip } from "../KpiTile";
 import { opsHead } from "../section-headlines";
 import { formatETDateOnly } from "../../../../lib/timezone";
 
@@ -17,16 +16,16 @@ function TodayExtraReports({ buyerView, opsScoreboard, pending, onRetry }) {
   const day = (date) => formatETDateOnly(date, { month: "short", day: "numeric" });
   const opsSub = opsScoreboard?.window && `${day(opsScoreboard.window.from)} to ${day(opsScoreboard.window.to)}`;
   return (
-    <FoldCard title="Weekly & buyer numbers" folded>
-      <div className="space-y-3">
-        <BuyerViewRow data={buyerView} pending={pending.buyerView} onRetry={onRetry} />
-        <ChartCard {...opsHead(opsScoreboard, opsSub)}>
+    <>
+      <BuyerViewRow data={buyerView} pending={pending.buyerView} onRetry={onRetry} />
+      {(!opsScoreboard || hasOps(opsScoreboard)) && (
+        <ChartCard {...opsHead(opsScoreboard, opsSub)} className="mb-4">
           <DashboardFeed value={opsScoreboard} pending={pending.opsScoreboard} label="weekly ops scoreboard" onRetry={onRetry}>
             <OpsScoreboardCard data={opsScoreboard} />
           </DashboardFeed>
         </ChartCard>
-      </div>
-    </FoldCard>
+      )}
+    </>
   );
 }
 
@@ -69,21 +68,23 @@ export default function TodaySection({
         <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
             <>
-              <KpiTile
+              <KnownTile
+                known={kpis.service.completionRate}
                 label="Service Completion"
                 metricKey="completion_rate"
                 targets={kpiTargets}
                 history={kpiHistory}
-                value={kpis.service.completionRate != null ? `${kpis.service.completionRate}%` : "—"}
+                value={`${kpis.service.completionRate}%`}
                 sub={`${kpis.service.completed}/${kpis.service.scheduled} jobs`}
                 chart={{ kind: "gauge", value: kpis.service.completionRate, max: 100 }}
               />
-              <KpiTile
+              <KnownTile
+                known={kpis.service.callbackRate}
                 label="Callback Rate"
                 metricKey="callback_rate"
                 targets={kpiTargets}
                 history={kpiHistory}
-                value={kpis.service.callbackRate != null ? `${kpis.service.callbackRate}%` : "—"}
+                value={`${kpis.service.callbackRate}%`}
                 sub={callbackSub(kpis.service)}
                 chart={{ kind: "gauge", value: kpis.service.callbackRate, max: 12 }}
               />

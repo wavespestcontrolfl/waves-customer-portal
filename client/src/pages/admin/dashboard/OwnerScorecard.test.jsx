@@ -137,6 +137,14 @@ describe("OwnerScorecard", () => {
     expect(screen.queryByText(/brings back|what it means/i)).toBeNull();
   });
 
+  it("leaves out numbers with no data, and says a failure once", () => {
+    const noHistory = { recurring: { share: null }, grossMargin: { bookPct: null }, ownerProfit: { marginPct: null } };
+    render(<OwnerScorecard feeds={{ ...feeds, buyerView: noHistory, opsMetrics: routeFillFailed, capAlloc: { channels: [] } }} />);
+    for (const gone of ["Gross margin", "Recurring share", "Profit after owner pay", "LTV", "No data yet", "Unavailable"]) expect(screen.queryByText(gone)).not.toBeInTheDocument();
+    expect(screen.getByText("Stops booked").closest("li")).toHaveTextContent("Stops booked—");
+    expect(screen.getByText("Some scorecard numbers could not be loaded.")).toBeInTheDocument();
+  });
+
   it("offers a retry when a scorecard feed failed", () => {
     const onRetry = vi.fn();
     render(<OwnerScorecard feeds={{ ...feeds, capAlloc: null }} errors={{ capAlloc: new Error("x") }} onRetry={onRetry} />);

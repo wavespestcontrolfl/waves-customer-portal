@@ -2,10 +2,10 @@
  * /api/tech/snap-id — Waves Vision "Snap-to-ID" Button (Pest / Weed / Label / Gate Code).
  *
  * Behind GATE_TECH_SNAP_ID (strict opt-in, ships dark).
- * /analyze and /diagnose are stateless: they validate JPEG/PNG/WebP photo bytes, return deterministic Waves
- * protocol data from protocols.json, never store photos and never read or write customer records.
+ * /analyze is stateless: it validates JPEG/PNG/WebP photo bytes, returns deterministic Waves
+ * protocol data from protocols.json, never stores photos and never reads or writes customer records.
  * /read (Diagnose from the approved library) reads the stop's grass and product history and keeps its photos
- * one year for staff (services/diagnose-reads.js). None of them sends a customer message.
+ * one year for staff (services/diagnose-reads.js). Neither sends a customer message.
  */
 const express = require('express');
 const rateLimit = require('express-rate-limit');
@@ -17,7 +17,6 @@ const featureGates = require('../config/feature-gates');
 const logger = require('../services/logger');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { SNAP_ID_MODE_LIST, analyzeSnapId } = require('../services/tech-snap-id');
-const { diagnosePhotos } = require('../services/tech-diagnose');
 const { readDiagnosis } = require('../services/diagnose-read');
 const { noteRead, saveRead } = require('../services/diagnose-reads');
 const { diagnoseVisit } = require('../services/diagnose-visit');
@@ -93,19 +92,6 @@ router.post('/analyze', requireSnapIdGate, snapIdLimiter, async (req, res) => {
   }
 });
 
-// POST /api/tech/snap-id/diagnose: one to five photos of one problem, read together. It counts as one read.
-router.post('/diagnose', requireSnapIdGate, snapIdLimiter, async (req, res) => {
-  try {
-    const { images, line, grassType } = req.body || {};
-    const outcome = await diagnosePhotos({ images, line: typeof line === 'string' ? line : '', grassType: typeof grassType === 'string' ? grassType.slice(0, 60) : '' });
-    if (!outcome.ok) return res.status(outcome.status).json({ error: outcome.error });
-    return res.json({ ok: true, result: outcome.result, meta: outcome.meta });
-  } catch (err) {
-    logger.error(`[tech-snap-id] diagnose failed (${safeErrorCode(err)})`);
-    return res.status(500).json({ error: 'Could not read the photos. Try again.' });
-  }
-});
-
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const short = (value) => (typeof value === 'string' ? value.slice(0, 60) : '');
 // The owner's login only until its reads are proven on real photos (owner 2026-12-27: his phone first).
@@ -137,11 +123,11 @@ router.post('/read', requireSnapIdGate, ownerFirst, snapIdLimiter, answer('read'
   return { status: 200, id, readAt, result };
 }));
 
-// PATCH /api/tech/snap-id/read/:id: what the person tapped on their own read, and the product they chose.
+// PATCH /api/tech/snap-id/read/:id: what the person tapped on their own read, and the answers they put on the visit.
 router.patch('/read/:id', requireSnapIdGate, ownerFirst, answer('note', async (req) => {
-  const { tapped, seconds, usedProductId } = req.body || {};
-  if (!UUID_RE.test(req.params.id) || (usedProductId && !UUID_RE.test(usedProductId))) return { status: 400, error: 'Invalid id' };
-  const saved = await noteRead({ id: req.params.id, technicianId: req.technicianId, tapped, seconds, usedProductId });
+  const { tapped, seconds, used, ownerSlug } = req.body || {};
+  if (!UUID_RE.test(req.params.id)) return { status: 400, error: 'Invalid id' };
+  const saved = await noteRead({ id: req.params.id, technicianId: req.technicianId, tapped, seconds, used, ownerSlug: req.techRole === 'admin' && ownerSlug });
   return saved ? { status: 200, ok: true } : { status: 404, error: 'Not found' };
 }));
 

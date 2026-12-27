@@ -1,8 +1,6 @@
 // admin-ui-standard: v1
 import { CHART_ALERT, CHART_INK, CHART_SUCCESS, CHART_WARN } from "../../../components/dashboard/chartPrimitives";
-import { mrrBridgeVerdict } from "./scorecard-metrics";
 import PlanMovement from "./PlanMovement";
-import Verdict from "./Verdict";
 
 // Why monthly dues moved (/admin/dashboard/mrr-bridge, services/mrr-bridge.js): start, plus new, reactivated and
 // expansion, minus contraction and churned, equals end to the cent. A month without customer snapshots on both
@@ -31,17 +29,7 @@ export default function MrrBridgeCard({ bridge, month: picked, onMonth }) {
       month={picked}
       onMonth={onMonth}
       rowsOf={bridgeRows}
-      footerOf={(month) => (
-        <>
-          {month.degraded && (
-            <p className="m-0 mt-3 text-14 text-ink-secondary">
-              Approximate: rebuilt from customer records at today&rsquo;s rates, because this month has no
-              customer snapshots to compare.
-            </p>
-          )}
-          <Verdict verdict={mrrBridgeVerdict(month)} />
-        </>
-      )}
+      footerOf={(month) => month.degraded && <p className="m-0 mt-3 text-14 text-ink-secondary">Approximate, at today&rsquo;s rates</p>}
     />
   );
 }

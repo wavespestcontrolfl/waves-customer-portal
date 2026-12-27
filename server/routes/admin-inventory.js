@@ -4,6 +4,7 @@ const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { categoryGroup } = require('../services/product-category-groups');
+const { MISSING_DOCUMENTS_SQL, missingDocuments, documentLink } = require('../services/product-missing-documents');
 const productPhotos = require('../services/product-photos');
 const { largeProductPicture, productThumb } = require('../services/product-thumbs');
 const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibility');
@@ -1014,10 +1015,11 @@ function productMatchesWord(word, isAdminRequest) {
   };
 }
 
-// The stock tabs: each list (GET /) and its count (GET /stats) read one rule.
+// The stock tabs and Missing Documents: each list (GET /) and its count (GET /stats) read one rule.
 const STOCK_RULES = new Map([
   ['in', 'inventory_on_hand > 0'],
   ['low', 'inventory_on_hand IS NOT NULL AND low_stock_threshold IS NOT NULL AND inventory_on_hand <= low_stock_threshold'],
+  ['missing_documents', MISSING_DOCUMENTS_SQL],
 ]);
 
 function buildInventoryListQuery(params, isAdminRequest) {
@@ -1095,7 +1097,7 @@ router.get('/', async (req, res, next) => {
       products: products.map((p) => {
         // Only the Products tab shows pictures; every picker reads this list too.
         const photo = req.query.photos === '1' ? { photoUrl: productThumb(p.name) } : {};
-        const mapped = { ...mapProduct(p, pricingMap[p.id] || []), ...photo };
+        const mapped = { ...mapProduct(p, pricingMap[p.id] || []), missingDocuments: missingDocuments(p), ...photo };
         return isAdminRequest ? mapped : stripOwnerPricing(mapped);
       }),
       total: parseInt(totalCount),
@@ -3024,6 +3026,7 @@ router.get('/stats', async (req, res, next) => {
       db.raw("COUNT(*) FILTER (WHERE needs_pricing = true) as needs_price"),
       db.raw(`COUNT(*) FILTER (WHERE ${STOCK_RULES.get('in')}) as in_stock`),
       db.raw(`COUNT(*) FILTER (WHERE ${STOCK_RULES.get('low')}) as low_stock`),
+      db.raw(`COUNT(*) FILTER (WHERE ${MISSING_DOCUMENTS_SQL}) as missing_documents`),
       db.raw("AVG(best_price) FILTER (WHERE best_price > 0) as avg_price"),
     );
 
@@ -3070,6 +3073,7 @@ router.get('/stats', async (req, res, next) => {
           needsPrice: null,
           inStock: parseInt(productStats.in_stock || 0),
           lowStock: parseInt(productStats.low_stock || 0),
+          missingDocuments: parseInt(productStats.missing_documents),
           avgPrice: null,
         },
         approvals: null,
@@ -3083,6 +3087,7 @@ router.get('/stats', async (req, res, next) => {
         needsPrice: parseInt(productStats.needs_price),
         inStock: parseInt(productStats.in_stock || 0),
         lowStock: parseInt(productStats.low_stock || 0),
+        missingDocuments: parseInt(productStats.missing_documents),
         avgPrice: productStats.avg_price,
       },
       approvals: approvalStats && vendorUpdates != null ? { pending: parseInt(approvalStats.pending || 0) + parseInt(vendorUpdates), approved: parseInt(approvalStats.approved || 0), rejected: parseInt(approvalStats.rejected || 0) } : null,
@@ -4274,6 +4279,9 @@ const AUTO_REORDER_FIELDS = [
   ['perCompletionUsage', 'per_completion_usage', (v) => nonNegativeOrNull(v, 'Per-visit usage')],
   ['perCompletionServiceLines', 'per_completion_service_lines', serviceLinesOrNull],
   ['autoReorderVendorId', 'auto_reorder_vendor_id', existingVendorIdOrNull],
+  // Not a reorder field, but saved the same way: checked first, blank clears.
+  ['labelUrl', 'label_url', (v) => documentLink(v, 'Label')],
+  ['sdsUrl', 'sds_url', (v) => documentLink(v, 'Safety sheet')],
 ];
 async function autoReorderPatch(body) {
   const upd = {};
