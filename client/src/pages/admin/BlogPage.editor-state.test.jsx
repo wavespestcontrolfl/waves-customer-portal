@@ -12,7 +12,6 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./ContentCalendar", () => ({ default: () => <div>Calendar</div> }));
 vi.mock("./AutonomousContentReviewPage", () => ({
   default: () => <div>Autopilot</div>,
 }));

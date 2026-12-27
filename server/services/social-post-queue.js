@@ -80,6 +80,7 @@ function present(post) {
     sites: sitesOf(entries),
     failedSites: posted.length ? sitesOf(entries.filter((entry) => entry.success === false)) : [],
     reasons: reasonsOf(entries),
+    sending: post.publish_status === 'publishing',
     canFix: parked,
     captions: parked ? captionsOf(post) : undefined,
   };
@@ -219,4 +220,4 @@ async function dismissPost(id) {
   await closeBell(id, 'Left unposted');
 }
 
-module.exports = { postedResults, listPosts, parkUnposted, fixPost, dismissPost };
+module.exports = { headlineOf, postedResults, listPosts, parkUnposted, fixPost, dismissPost };

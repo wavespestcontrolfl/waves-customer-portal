@@ -4,12 +4,12 @@
 // leaves the page once it is posted or rejected.
 import React, { useCallback, useEffect, useState } from "react";
 import BoxWithTools from "../../../components/admin/BoxWithTools";
-import { SourceLabel } from "../../../components/admin/brandMarks";
 import { swipeHold } from "../../../components/admin/PageSwipe";
 import DictationButton from "../../../components/tech/DictationButton";
 import { ActionFeedback, Button, Card, Textarea, useConfirmDialog } from "../../../components/ui";
 import useVisiblePageRefresh from "../../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../../lib/adminFetch";
+import PickSites from "./PickSites";
 import { platformLabel } from "./labels";
 
 const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
@@ -74,19 +74,6 @@ function usePress(video, load) {
   return { button, reject, error: state.error, presses: state.presses };
 }
 
-function PickSites({ platforms, picked, onChange }) {
-  return (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-2" role="group" aria-label="Post to">
-      {platforms.map((site) => (
-        <Button key={site} aria-pressed={picked.includes(site)} className="!px-2"
-          onClick={() => onChange(picked.includes(site) ? picked.filter((one) => one !== site) : [...picked, site])}>
-          <SourceLabel kind={site}>{platformLabel(site)}</SourceLabel>
-        </Button>
-      ))}
-    </div>
-  );
-}
-
 function ReadyVideo({ video, platforms, load }) {
   const [caption, setCaption] = useState(video.caption || "");
   const [left, setLeft] = useState([]);
@@ -102,7 +89,7 @@ function ReadyVideo({ video, platforms, load }) {
           <Textarea data-swipe-free data-own-mic="true" aria-label="Caption" rows={7} value={caption} onChange={(e) => setCaption(e.target.value)} />
         </BoxWithTools>
         {platforms.length
-          ? <PickSites platforms={platforms} picked={picked} onChange={(next) => setLeft(platforms.filter((site) => !next.includes(site)))} />
+          ? <PickSites sites={platforms} picked={picked} onChange={(next) => setLeft(platforms.filter((site) => !next.includes(site)))} />
           : <div className="text-alert-fg">Posting is off</div>}
         {error && <ActionFeedback error>{error}</ActionFeedback>}
         <div className="flex gap-2">
@@ -138,7 +125,7 @@ function PostAgain({ video, again, sure, button, reject }) {
   const sites = again.filter((site) => picked.includes(site));
   return (
     <>
-      {again.length > sure.length && <PickSites platforms={again} picked={sites} onChange={setPicked} />}
+      {again.length > sure.length && <PickSites sites={again} picked={sites} onChange={setPicked} />}
       <div className="flex gap-2">
         {button("post", "Retry", { variant: "primary", disabled: !sites.length }, { platforms: sites, caption: video.caption })}
         {reject}

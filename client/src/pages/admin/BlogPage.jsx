@@ -20,7 +20,7 @@ import { EditorActions, PublishPanel } from "./blog/PostPublish";
 // Content Engine is folded into this page as the Autopilot tab rather than
 // living as its own Marketing nav item; rendered `embedded` so its own
 // AdminCommandHeader is suppressed and this page's header stays singular.
-// Lazy-loaded to match ContentCalendar so heavy optional surfaces stay out
+// Lazy-loaded so heavy optional surfaces stay out
 // of the base blog chunk.
 const AutonomousContentReviewPage = lazyPanel(
   () => import("./AutonomousContentReviewPage"),
@@ -433,11 +433,11 @@ const LEGACY_POST_TAB = {
   ideas: "draft",
 };
 
-// The calendar is the same one Social › Posts shows, so an old ?tab=calendar link opens it there.
+// Scheduled posts are on Social, so an old ?tab=calendar link opens it.
 export default function BlogRoute() {
   const [searchParams] = useSearchParams();
   if (searchParams.get("tab") === "calendar" && !searchParams.get("post")) {
-    return <Navigate to="/admin/social-media?tab=calendar" replace />;
+    return <Navigate to="/admin/social-media" replace />;
   }
   return <BlogPage />;
 }

@@ -12,7 +12,7 @@ const NO_FILTERS = { search: "" };
 // blog_posts.publish_date is a pg DATE: knex hydrates it as a JS Date and the
 // API serializes a full ISO string ("2026-07-15T00:00:00.000Z"), while seeded
 // or legacy rows can carry a bare "YYYY-MM-DD". Take the stored date part for
-// either shape (same defense as ContentCalendar's calendarDateKey).
+// either shape.
 function publishDateLabel(value) {
   if (!value) return "";
   const parsed = new Date(`${String(value).slice(0, 10)}T12:00:00`);

@@ -447,7 +447,7 @@ router.get('/analytics', async (req, res, next) => {
       .slice(0, 10)
       .map(p => ({
         id: p.id,
-        title: p.title,
+        title: postQueue.headlineOf(p),
         platforms: p.platforms_posted,
         // Same fallback the ingest sweep uses: tech-authored audit rows
         // publish without a published_at stamp.

@@ -4,7 +4,6 @@ import { SourceLabel } from "../../../components/admin/brandMarks";
 import { BarRow, CHART_BAR } from "../../../components/dashboard/chartPrimitives";
 import SmoothLine from "../../../components/dashboard/SmoothLine";
 import { BarRows, Exhibit, TONE } from "../../../components/dashboard/exhibits";
-import YouTubeShortsCard from "../../../components/social/YouTubeShortsCard";
 import { ActionFeedback, UiSurface } from "../../../components/ui";
 import { MIN_BASE } from "../../../lib/chartHeadlines";
 import { socialHeadline, weeklyPostsHeadline } from "../../../lib/teamHeadlines";
@@ -134,7 +133,6 @@ function Charts({ data }) {
       {Object.keys(byPlatform).length > 0 && <PlatformResults byPlatform={byPlatform} />}
       {weeklyPosts.length > 0 && <WeeklyPosts weeks={weeklyPosts} />}
       {topPosts.length > 0 && <PostRanking posts={topPosts} measured={summary.engagementSyncedPosts || 0} />}
-      <YouTubeShortsCard />
     </>
   );
 }
