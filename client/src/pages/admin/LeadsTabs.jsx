@@ -19,6 +19,7 @@ import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import LeadDetails, { formatLeadAddress } from "../../components/admin/LeadDetails";
+import AppointmentTechnician, { appointmentTechnician, bookedNotice } from "../../components/admin/AppointmentTechnician";
 import { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import useIsMobile from "../../hooks/useIsMobile";
 import { isAdminLogin } from "../../lib/adminAuth";
@@ -1253,7 +1254,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
           time: apptForm.time,
           serviceType: apptForm.serviceType,
           serviceId: apptForm.serviceId || null,
-          technicianId: apptForm.technicianId || null,
+          ...appointmentTechnician(apptForm.technicianId),
           notes: apptForm.notes,
           // The card already shows a CONVERTED lead, so this is a repeat booking. converted_at ALONE: the public quote
           // flow links customer_id without converting, and that lead's first submit must not send this.
@@ -1262,7 +1263,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
       }), confirm);
       if (booked) {
         // A won lead leaves the open list, so say it is booked, with the schedule overlap notes (conflicts never block staff saves).
-        setNotice({ text: [`Appointment booked for ${leadName(lead) || "this lead"}.`, ...(booked.warnings || [])].join("\n") });
+        setNotice({ text: bookedNotice(leadName(lead), booked) });
         setApptForm(null);
         refreshOpenLead(lead.id);
       } else {
@@ -1576,13 +1577,8 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
               {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </Select>
           </Field>
-          <Field label="Technician" className="col-span-2">
-            <Select value={apptForm.technicianId}
-              onChange={(e) => setApptForm((prev) => ({ ...prev, technicianId: e.target.value }))}>
-              <option value="">Unassigned</option>
-              {techs.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </Select>
-          </Field>
+          <AppointmentTechnician form={apptForm} techs={techs} onChange={(change) => setApptForm((prev) => ({ ...prev, ...change }))}
+            check={(body) => adminFetch(`/admin/leads/${lead.id}/appointment-drive`, { method: "POST", body })} />
           <Field label="Notes" className="col-span-2">
             <Textarea value={apptForm.notes || ""} className="w-full resize-y"
               onChange={(e) => setApptForm((prev) => ({ ...prev, notes: e.target.value }))} />

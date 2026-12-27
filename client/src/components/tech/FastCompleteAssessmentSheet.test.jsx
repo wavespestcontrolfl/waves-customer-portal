@@ -141,18 +141,6 @@ describe('FastCompleteAssessmentSheet', () => {
     }
   });
 
-  test('the finished screen lists the server\'s completion advisories', async () => {
-    const advisory = 'The office will review this visit.';
-    const request = await openSheet(makeRequest({ completeResponse: { success: true, completionAdvisories: [advisory] } }));
-    fireEvent.change(note(), { target: { value: 'Chinch bugs in the front, wants a quote.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Warm' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Lawn' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Mosquito' }));
-    fireEvent.click(completeButton());
-    expect(await screen.findByText(advisory)).toBeTruthy();
-    expect(posts(request, '/complete')).toHaveLength(1);
-  });
-
   test('Incomplete needs only the note, and sends no outcome and no credit', async () => {
     const request = makeRequest();
     render(<FastCompleteAssessmentSheet service={SERVICE} request={request} onClose={() => {}} />);

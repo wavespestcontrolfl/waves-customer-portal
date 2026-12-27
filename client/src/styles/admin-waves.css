@@ -36,6 +36,10 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
   --waveguard-platinum-light: #e3f4ff;
   --waveguard-platinum-dark: #6fb4de;
   --waveguard-platinum-ink: #0b2f4f;
+  /* A service in the program, with no tier. */
+  --waveguard-program-light: #5cc4f2;
+  --waveguard-program-dark: #0a7ab8;
+  --waveguard-program-ink: #04395e;
   --waves-ocean: #065a8c;
   --waves-sky: #009cde;
   --waves-bar: #4599d8;

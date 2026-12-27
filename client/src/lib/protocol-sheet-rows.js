@@ -1,10 +1,17 @@
 // client/src/lib/protocol-sheet-rows.js
 //
-// The visits whose visit card's products go on the pest lines (owner 2026-12-26): cockroach, flea and bed bug. The strengths are the
-// card's own (server/config/protocols.json). What the card leaves to the technician is there, off until it is tapped.
+// The visits whose visit card's products go on the pest lines (owner 2026-12-26): cockroach, flea, bed bug, fire ant, and bee and
+// wasp. The strengths are the card's own (server/config/protocols.json). What the card leaves to the technician is there, off
+// until it is tapped.
+import { applyPropertySizedSpecialtyRows } from './fast-complete-dosage';
+import { inOneUnit } from './pest-sheet-rows';
+import { cardRateRow } from './protocol-completion-defaults';
 import { isRoachCard, roachRows } from './roach-sheet-rows';
+import { atMixedRate } from './spray-gallons';
 
-const PEST_LINE_PROGRAMS = ['cockroach', 'flea', 'bed_bug'];
+const PEST_LINE_PROGRAMS = ['cockroach', 'flea', 'bed_bug', 'bee_wasp'];
+// Cards of the general pest program with lines of their own. A tick visit keeps its own look (owner 2026-12-27).
+const PEST_LINE_REASONS = ['fire_ant_service'];
 const MOST_PLANNED_GALLONS = 8;
 
 // `optional`: what a follow-up may use, only where something live is found.
@@ -17,9 +24,11 @@ const CARDS = {
 const cardOf = (response) => CARDS[response?.matchedVisit?.reason] || null;
 
 /** Whether a visit's products show on the pest lines. */
-export const onPestLines = (card) => PEST_LINE_PROGRAMS.includes(card?.programKey);
+export const onPestLines = (card) => PEST_LINE_PROGRAMS.includes(card?.programKey)
+  || PEST_LINE_REASONS.includes(card?.matchedVisit?.reason ?? card?.visitReason);
+const isWaspCard = (card) => card?.programKey === 'bee_wasp';
 /** Whether the sheet lists products for this card, planned ones or not. */
-export const listsProducts = (card) => isRoachCard(card) || Boolean(cardOf(card)?.optional);
+export const listsProducts = (card) => isRoachCard(card) || isWaspCard(card) || Boolean(cardOf(card)?.optional);
 
 // The half gallons that cover the home's floors; null when its size is not known.
 function floorGallons(card, homeSqft) {
@@ -34,12 +43,15 @@ function rateWithheld(response, productId) {
   return blank(response.cardRates, (item) => item.cardStartRate) || blank(response.products, (item) => item.labelUseRate && item.defaultRate);
 }
 
+// No rate goes on the record until the technician picks the gallons: never the catalog's in its place.
+const NO_RATE = { rateInput: '', rateMethod: null };
+
 function cardRow(row, response, plannedGallons) {
   const card = cardOf(response);
   const strength = card.strengths.find(([name]) => name.test(row.name))?.[1];
   if (!strength) return row;
   // The technician enters its amount.
-  if (row.mixRate === '' || rateWithheld(response, row.productId)) return { ...row, mixRate: '' };
+  if (row.mixRate === '' || rateWithheld(response, row.productId)) return { ...row, ...NO_RATE, mixRate: '' };
   return {
     ...row, methodInput: 'spot_treatment', mixRate: String(strength), amountUnit: row.dimension === 'weight' ? 'g' : 'fl_oz',
     ...(card.sharedTank && { sharedTank: true }),
@@ -47,9 +59,35 @@ function cardRow(row, response, plannedGallons) {
   };
 }
 
+function fireAntRows(rows, response, home) {
+  const sized = home.propertySizedAutofill
+    ? applyPropertySizedSpecialtyRows(rows, { programKey: response.programKey, visitReason: 'fire_ant_service', ...home }) : rows;
+  const lawn = Number(home.dosageHints?.lawnSqft);
+  const size = lawn > 0 ? ` · ${lawn.toLocaleString('en-US')} sq ft` : '';
+  return sized.map((row) => ({ ...row, amountUnit: 'lb', rateNote: `2 lb per 1,000 sq ft${size}` }));
+}
+
+// What the nest takes is the technician's to say, and a honey bee referral takes nothing: every product the card names is there, off,
+// at the card's own strength for a nest.
+const DUST = /\bdust\b/i;
+function waspRow(row, startRate) {
+  if (DUST.test(row.name)) return { ...row, ...NO_RATE, amountUnit: 'g', rateNote: '2 to 3 g per sq yd' };
+  return { ...inOneUnit(row), ...NO_RATE, methodInput: 'spot_treatment', atNest: true, ...(startRate != null && { mixRate: String(startRate) }) };
+}
+const waspRows = (response, products, makeRow, visitId) => atMixedRate((response.pickerProducts || [])
+  .map((item) => products.find((product) => String(product.id) === String(item?.id))).filter(Boolean)
+  .map((product) => ({ ...waspRow(makeRow(product), cardRateRow(response, product).startRate), active: false })), visitId);
+
+function ownLines({ rows, card, products, makeRow, home, visitId }) {
+  if (isWaspCard(card)) return waspRows(card, products, makeRow, visitId);
+  return card.programKey === 'pest' && card.matchedVisit?.reason === 'fire_ant_service' ? fireAntRows(rows, card, home) : null;
+}
+
 /** The sheet's rows. `rows`: the card's products. `home`: what sizes the spray. */
 export function protocolRows({ rows, card: response, products, makeRow, home, blankStart, visitId = null }) {
   if (isRoachCard(response)) return roachRows({ rows, card: response, products, makeRow, home, blankStart, visitId });
+  const own = ownLines({ rows, card: response, products, makeRow, home, visitId });
+  if (own) return own;
   const card = cardOf(response);
   if (!card) return rows;
   if (!card.optional) return rows.map((row) => cardRow(row, response, card.sqFtPerGallon ? floorGallons(card, home?.dosageHints?.homeSqft) : null));

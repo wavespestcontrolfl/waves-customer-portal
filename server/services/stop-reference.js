@@ -75,7 +75,7 @@ async function lastProductsUsed(stop, dbh) {
 
 /** `facts`: the job card's. `procedure`: the visit's own protocol, whose program decides the list. */
 const stopReference = async (facts, procedure, dbh) => ({
-  lookFor: problemsForStop({ serviceLine: facts.serviceLine, programKey: procedure?.programKey, scheduledDate: facts.scheduledDate, group: procedure?.forPest }),
+  lookFor: problemsForStop({ serviceLine: facts.serviceLine, programKey: procedure?.programKey, scheduledDate: facts.scheduledDate, group: procedure?.forPest, words: JSON.stringify(facts.notes || '') }),
   lastProducts: await lastProductsUsed(facts, dbh),
 });
 

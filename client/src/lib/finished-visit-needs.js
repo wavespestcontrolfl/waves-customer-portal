@@ -21,14 +21,6 @@ export function collectibleBill(result) {
   return owed && !linkWent ? { invoiceId: result.invoiceId, invoiceToken: result.invoiceToken || null, amount } : null;
 }
 
-// The server's completion warnings (a flagged over-ceiling amount, a product
-// not allowed on this lawn, a stock shortfall): warned, never blocked (owner
-// 2026-11-26). The full form lists the same strings on its saved screen.
-export function completionAdvisoriesOf(response) {
-  const list = Array.isArray(response?.completionAdvisories) ? response.completionAdvisories : [];
-  return [...new Set(list.filter((text) => typeof text === 'string' && text.trim()))];
-}
-
 // Went out, was not asked for, or goes out by itself later: nothing for anyone to do.
 const REPORT_SETTLED = new Set(['sent', 'sending', 'not_requested', 'deferred', 'skipped_recap_sms_already_sent', 'suppressed_delivery_mode', 'waiting_linked_jobs']);
 function reportNotSent(result) {
@@ -40,12 +32,11 @@ function reportNotSent(result) {
 
 const followupToBook = (result) => Boolean(result?.followupSuggestion?.required && result.followupSuggestion.suggestedDate);
 
-// In the order the strip names them.
+// In the order the strip names them. Product warnings are never one: they are the office's (owner 2026-12-26, admin notification only).
 const NEEDS = [
   ['payment due', (result, at) => at.collects && collectibleBill(result)],
   ['report not sent', reportNotSent],
   ['follow-up to book', (result, at) => at.followupBooking && followupToBook(result)],
-  ['check products', (result) => completionAdvisoriesOf(result).length > 0],
   ['new lead', (result) => result?.fieldSpotFlag?.status === 'created' && getAdminUser()?.role === 'admin'],
   ['review code', (_result, at) => at.visitId && isPaidByTap(at.visitId)],
 ];

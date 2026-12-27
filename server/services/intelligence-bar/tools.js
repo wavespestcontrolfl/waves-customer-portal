@@ -348,14 +348,15 @@ service_type examples (catalog names): "Quarterly Pest Control Service", "Bi-Mon
 time_window: "morning" (8-12), "afternoon" (12-5), or specific like "9:00 AM".
 service_type is a catalog name, but the words the user says also work ("pre-slab termite treatment"): one close catalog service books as that service, and when several are close the tool lists them, so ask the user which and propose again with the exact name. A service that is not in the catalog cannot be booked.
 price: the visit price in dollars when the user states one; it rides the resolved catalog service, quote-required services included. Omit price to use the catalog price for service_type (a WaveGuard member's one-off gets the member discount); the confirmation card shows the price either way. A booking with a time sends the customer a booking confirmation (text, email or both per their settings), as the Schedule screen does. When neither exists and the customer's billing needs a price on the visit, the tool asks for one — ask the user and propose again with price. Free visit types (appointment, estimate, re-service, follow-up) never carry a price.
-property_id: a customer with more than one active property needs one — the tool lists their properties (code property_choice_required); ask the user which (offer_choices works) and propose again with that property_id. The card shows the address.`,
+property_id: a customer with more than one active property needs one — the tool lists their properties (code property_choice_required); ask the user which (offer_choices works) and propose again with that property_id. The card shows the address.
+The card also shows the technician, the driving the visit adds to their day, and closer times when it adds a lot. Tell the user those closer times; never change the time yourself.`,
     input_schema: {
       type: 'object',
       properties: {
         customer_id: { type: 'string' },
         scheduled_date: { type: 'string', description: 'YYYY-MM-DD' },
         service_type: { type: 'string' },
-        technician_name: { type: 'string', description: 'Optional tech name' },
+        technician_name: { type: 'string', description: 'Only when the user names someone. "me" when they say to book it for themselves; "unassigned" when they ask to leave it unassigned. Omit otherwise: the server picks the free technician whose route is closest and the card shows who.' },
         technician_id: { type: 'string', format: 'uuid', description: 'Exact technician id — use after an ambiguous name match' },
         time_window: { type: 'string' },
         notes: { type: 'string' },
@@ -3990,7 +3991,7 @@ async function createAppointment(input, actionContext = {}) {
     resolvedTechnicianName = tech.name;
   } else if (technician_name) {
     const tech = await resolveTechnicianByName(technician_name);
-    if (!tech) return { error: 'No technician matches that name — nothing was created. Retry with a corrected name, a technician_id, or omit the technician to leave the visit unassigned.' };
+    if (!tech) return { error: 'No technician matches that name — nothing was created. Retry with a corrected name, a technician_id, or omit the technician.' };
     if (tech.error) return tech;
     technician_id = tech.id;
     resolvedTechnicianName = tech.name;

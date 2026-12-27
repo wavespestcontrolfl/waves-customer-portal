@@ -111,6 +111,7 @@ async function applyCardHoldChargeOutcome(invoice, holdCharge) {
   return null;
 }
 const lawnProhibited = require('./lawn-prohibited-products');
+const officeFindings = require('./completion-office-findings');
 const { detectServiceLine, getServiceLineConfig, getAdvisoryDefaults, isSprayApplicationMethod, isNonBaitPesticideProduct, isTermiteNoReentryServiceType } = require('../services/service-report/service-line-configs');
 const {
   FIRST_VISIT_DEFAULT_RATING, confirmFirstVisitUnderLock, firstVisitDefaultRating,
@@ -2694,6 +2695,9 @@ const FINDING_ACTION = {
   [areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE]: () => 'review unrecorded chemical add-on',
   [tsFertilizerEvidence.NUTRIROOT_REVIEW_LIMIT_TYPE]: () => 'review NutriRoot application',
 };
+Object.assign(FINDING_ACTION, officeFindings.ACTION);
+Object.assign(FINDING_WHY, officeFindings.WHY);
+Object.assign(FINDING_DETAIL, officeFindings.DETAIL);
 FINDING_WHY[lawnProhibited.LIMIT_TYPE] = (name) => `${name} was recorded on a home lawn, and its label prohibits residential use.`;
 FINDING_WHY[BERMUDA_STEP_LIMIT_TYPE] = () => 'Bermuda removal was recorded past its yearly or 42-day limit.';
 FINDING_WHY[BERMUDA_PAIR_TYPE] = () => 'Bermuda removal was recorded without both required paired products.';
@@ -2721,7 +2725,16 @@ const NAME_KEYED_LIMIT_TYPES = new Set([
   areaAddOnGovernedRate.ACTUALS_CODE,
   areaAddOnGovernedRate.APPLICATION_REQUIRED_CODE,
 ]);
-const limitFindingDedupeKey = (record, finding) => `application-limit-finding:${record.id}:${finding.code}:${finding.productId || (NAME_KEYED_LIMIT_TYPES.has(finding.limitType) && finding.productName) || 'all'}:${finding.limitType || 'all'}`;
+const limitFindingDedupeKey = (record, finding) => `application-limit-finding:${record.id}:${finding.code}:${finding.dedupeId || finding.productId || (NAME_KEYED_LIMIT_TYPES.has(finding.limitType) && finding.productName) || 'all'}:${finding.limitType || 'all'}`;
+
+// What the yearly limit reads of a recorded visit look at.
+const closeoutLimitOpts = (svc, record) => ({
+  propertyId: svc.property_id || null,
+  serviceType: svc.service_type || null,
+  serviceKey: svc.service_key_snapshot || null,
+  serviceCategory: svc.service_category_snapshot || null,
+  closeout: { recordId: record.id, day: record.service_date || svc.scheduled_date }, // the day the ledger rows carry
+});
 
 async function notifyOfficeOfLimitFindings({ svc, record, findings }) {
   const { raiseAdminAlert } = require('../services/admin-alert-compose');
@@ -6802,7 +6815,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           const used = Number(annualN?.used || 0);
           if (Number.isFinite(limit) && limit > 0 && actualVisitN > 0 && used + actualVisitN > limit) {
             actualAnnualNBlocks.push({
-              code: 'actual_annual_n_budget_exceeded',
+              code: 'actual_annual_n_budget_exceeded', pounds: { added: actualVisitN.toFixed(2), total: (used + actualVisitN).toFixed(2), limit },
               message: `Applied products add ${actualVisitN.toFixed(2)} lb N/1k (${(used + actualVisitN).toFixed(2)} of ${limit} lb N/1k for the year) — actuals exceed the annual N budget.`,
             });
           }
@@ -6819,10 +6832,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
       const combinedAnnualNBlocks = [...annualNBlocks, ...actualAnnualNBlocks];
       // Advisory, not a lockout (same rules as the blackout gate above).
       if (combinedAnnualNBlocks.length) {
-        const mappedNBlocks = combinedAnnualNBlocks.map((block) => ({
-          code: block.code,
-          message: block.message,
-        }));
+        const mappedNBlocks = combinedAnnualNBlocks.map(({ code, message, pounds }) => ({ code, message, ...(pounds && { pounds }) }));
         waveguardNLimitApproval = (normalizedNLimitApproval && completionInput.actor.techRole === 'admin')
           ? {
             ...normalizedNLimitApproval,
@@ -10831,6 +10841,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // wrote (not the request body). The advisory is rebuilt from the computed
     // violation every time, so a retry response still carries it; the dispatch alert
     // is deduped durably per job and ingredient. Never blocks, never messages a customer.
+    let yearlyFindings = []; // for the office, raised below once the limit findings are known
     if (record?.id) {
       const reportSharedCap = async (trx = null) => {
         const connection = trx || db;
@@ -10840,7 +10851,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           if (!item) throw new Error('Visit member completion record changed');
         }
         const ledgered = await connection('property_application_history')
-          .where({ service_record_id: record.id }).whereNull('retracted_at').whereNotNull('product_id').distinct('product_id');
+          .where({ service_record_id: record.id }).whereNull('retracted_at').whereNotNull('product_id').distinct('product_id').orderBy('product_id');
         if (!ledgered.length) return;
         const LimitChecker = require('../services/application-limits');
         const { createAlert } = require('../services/dispatch-alerts');
@@ -10848,20 +10859,17 @@ async function completeScheduledService(completionInput, packetContext = null, l
         // The bermuda removal label-rate warning (Recognition's yearly maximum), read after the
         // spray is ledgered: an advisory line in the same list, never a block.
         const bermudaRate = await require('./lawn-bermuda-removal').rateAdvisories(connection, svc.id, ledgered.map((row) => row.product_id));
-        applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, bermudaRate.map((message) => ({ code: 'application_limit_bermuda_annual_rate', message })));
+        applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, bermudaRate.map(({ message }) => ({ code: 'application_limit_bermuda_annual_rate', message })));
+        yearlyFindings.push(...officeFindings.bermudaRateFindings(bermudaRate));
         const reported = new Set();
         const reportedSums = new Set();
         const { extractYearlySumAdvisoryLines } = require('./yearly-chemical-sum-warnings');
-        const checkOpts = {
-          propertyId: svc.property_id || null,
-          serviceType: svc.service_type || null,
-          serviceKey: svc.service_key_snapshot || null,
-          serviceCategory: svc.service_category_snapshot || null,
-        };
+        const checkOpts = closeoutLimitOpts(svc, record);
         for (const { product_id: productId } of ledgered) {
           const { blocks, warnings } = await LimitChecker.checkLimits(svc.customer_id, productId, capDate, connection, checkOpts);
           const sumLines = extractYearlySumAdvisoryLines(warnings, reportedSums);
-          if (sumLines.length) applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, sumLines);
+          if (sumLines.length) applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, sumLines.map(({ code, message }) => ({ code, message })));
+          yearlyFindings.push(...officeFindings.yearlySumFindings(extractYearlySumAdvisoryLines(warnings), productId));
           for (const v of blocks.filter((b) => b.type === 'annual_max_rate' && b.matchType === 'active_ingredient')) {
             if (reported.has(v.matchValue)) continue;
             reported.add(v.matchValue);
@@ -10905,13 +10913,20 @@ async function completeScheduledService(completionInput, packetContext = null, l
       if (limitFindings.length) {
         applicationLimitAdvisory = withLimitAdvisoryBlocks(applicationLimitAdvisory, limitFindings.map((finding) => ({ code: finding.code, message: finding.message, productId: finding.productId })));
         await notifyOfficeOfLimitFindings({ svc, record, findings: limitFindings });
+        yearlyFindings = officeFindings.notAlreadyRung(yearlyFindings, limitFindings);
       }
     }
 
     // The office alert for each product this pest, lawn or tree & shrub visit took below zero. Never blocks. Decided
     // from the committed record (notifyOfficeOfStockShortfalls picks the visit's line), so a resume (or a packet's
     // effects phase) still alerts the office.
-    if (record?.id) await notifyOfficeOfStockShortfalls({ svc, record });
+    // Then the yearly amounts and the saved rule warnings (a ban, bees, a label rate, the yearly nitrogen): the office only
+    // (owner 2026-12-26), one alert each for a record. From the ledger and the saved record, so a retry or a resume rings once.
+    if (record?.id) {
+      await notifyOfficeOfStockShortfalls({ svc, record });
+      const ruleFindings = officeFindings.savedRuleFindings({ blackout: waveguardBlackoutApproval, nLimit: waveguardNLimitApproval, manager: waveguardManagerApproval, treeShrub: treeShrubCloseoutWarnings });
+      await notifyOfficeOfLimitFindings({ svc, record, findings: officeFindings.oneEach([...yearlyFindings, ...ruleFindings]) });
+    }
 
     // An area add-on row recorded above the add-on's governed rate (protocols.json area_addon): the same
     // flag and office notification, and the same rule: the work is done, so it never blocks.

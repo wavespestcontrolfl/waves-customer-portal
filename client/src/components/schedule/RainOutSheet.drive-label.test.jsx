@@ -32,9 +32,9 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 it('a day option with driveMinutes reads "+N min drive"; one without has no drive label', async () => {
   render(<RainOutSheet service={{ id: 'visit-1', customerId: 'c-1', customerName: 'Fixture Customer' }} onClose={vi.fn()} onDone={vi.fn()} />);
-  const fri = await screen.findByText(/Fri, Jan 2, 9:00 AM-10:00 AM/);
-  expect(fri.closest('button')).toHaveTextContent('Fri, Jan 2, 9:00 AM-10:00 AM · +12 min drive');
-  const mon = screen.getByText(/Mon, Jan 5, 9:00 AM-10:00 AM/);
+  const fri = await screen.findByText(/Fri, Jan 2, 9:00 AM/);
+  expect(fri.closest('button')).toHaveTextContent('Fri, Jan 2, 9:00 AM · +12 min drive');
+  const mon = screen.getByText(/Mon, Jan 5, 9:00 AM/);
   expect(mon.closest('button')).not.toHaveTextContent('min drive');
   fireEvent.click(fri.closest('button'));
 });

@@ -42,6 +42,7 @@ import { LeadsSection } from "./LeadsTabs";
 import { useKeepLastList } from "../../hooks/usePhoneListReturn";
 import { readLastList } from "../../lib/adminReadCache";
 import RowActionsMenu from "../../components/admin/RowActionsMenu";
+import { TierMark } from "../../components/admin/TierShield";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 const EstimateToolViewV2 = lazyPanel(() => import("./EstimateToolViewV2"));
@@ -874,7 +875,7 @@ function EstimatePricingAuditModal({
               />{" "}
               <CompactStatItem
                 label="WaveGuard"
-                value={audit.estimate.waveguardTier || "—"}
+                value={audit.estimate.waveguardTier ? <TierMark tier={audit.estimate.waveguardTier} /> : "—"}
                 sub={audit.estimate.pricingVersion || "saved result"}
               />{" "}
             </CompactStatSummary>

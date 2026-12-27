@@ -18,6 +18,8 @@
  *      area_addon_bed_pre_emergent applications.
  *
  *   4. A brand and its generic with the same active, strength and yearly label cap (samePairFamily below).
+ *   5. Clothianidin on lawns (Arena 50 WDG, Arena 0.25G, Aloft LC G): 0.4 lb per acre over a rolling 365 days, read at the
+ *      closeout for the office only.
  *
  * And the yearly AMOUNT of the weed-spot products (Celsius WG; Certainty and Atticus Sertay together) over 365 days: the ounces
  * recorded on the lawn against the label's yearly maximum for that lawn's size. A weed spot is recorded in gallons with no area
@@ -157,6 +159,24 @@ const CHLORANTRANILIPROLE_FAMILY = {
     chlorantraniliprole('acelepryn', 38.3 / 43.56, ['100-1489', '91234-365'], 'acelepryn(?!\\s+xtra)|asenra'),
   ],
 };
+// All three labels: 0.4 lb of clothianidin per acre a year from any product ("per year" and "per season", never a calendar year, so
+// 365 days). Read 2026-12-26: Arena 50 WDG 059639-00152 (12.8 oz an acre), Arena 0.25G 059639-00157-20260612 (160 lb an acre), Aloft
+// LC G 059639-00215-20151228 (160 lb an acre, printed as 3.6 lb per 1,000 sq ft, the lower of the two). Crossfire is indoors only.
+// Arena 50's 0.294 is the same rounded maximum its own cap uses (config/lawn-v13-count-caps.js), so a full label year is at it, not over.
+// `closeoutOnly`: read once the visit is recorded, for the office (tallyForRecord); the screens a technician sees before spraying are
+// unchanged (owner 2026-12-26, open).
+const clothianidin = (key, cap, unit, epaRegs, names) => samePairFamily(key, '', { cap, unit }, epaRegs, names).members[0];
+const CLOTHIANIDIN_FAMILY = {
+  ...samePairFamily('clothianidin', 'all clothianidin (Arena 50 WDG, Arena 0.25G, Aloft LC G)', { capSummary: '0.4 lb clothianidin per acre a year', window: 'rolling365', turfOnly: true }, [], ''),
+  closeoutOnly: true,
+  when: 'within 365 days',
+  members: [
+    // One with no readable amount counts as the old full-year rate, as its own cap counts it.
+    { ...clothianidin('arena_50_wdg', 0.294, 'oz', ['59639-152'], 'arena\\s*(?:s\\.?\\s*e\\.?\\s*)?50'), unreadableRate: 0.29 },
+    clothianidin('arena_025_g', 160 / 43.56, 'lb', ['59639-157', '66330-70'], 'arena\\s*0?\\.25\\s*g'),
+    clothianidin('aloft_lc_g', 3.6, 'lb', ['59639-215', '66330-368'], 'aloft\\s*lc\\s*g'),
+  ],
+};
 const GENERIC_PAIR_FAMILIES = [
   samePairFamily('mesotrione_40', 'Tenacity + Torocity', { cap: 16 / 43.56, unit: 'fl_oz', capSummary: '16 fl oz/A a year' }, ['100-1267', '91234-75'], 'tenacity|torocity'),
   samePairFamily('azoxystrobin_50_wdg', 'Heritage WDG + Azoxy 50WDG', { cap: 160 / 43.56, unit: 'oz', capSummary: '10 lb/A a year' }, ['100-1093', '89442-35'], 'heritage\\s*wdg|azoxy\\s*50\\s*wdg'),
@@ -164,6 +184,7 @@ const GENERIC_PAIR_FAMILIES = [
   // SedgeHammer's label counts a 12-month period, Halo's a season.
   samePairFamily('halosulfuron_75', 'SedgeHammer 75% + Halo 75WDG', { cap: (16 / 3) / 43.56, unit: 'oz', capSummary: '5 1/3 oz/A in 12 months', window: 'rolling365' }, ['81880-1', '89442-34'], 'halo\\s*75\\s*wdg|sedgehammer\\s*(?:halosulfuron-methyl\\s*)?75'),
   CHLORANTRANILIPROLE_FAMILY,
+  CLOTHIANIDIN_FAMILY,
   // Lawn only: tree and shrub drenches are measured by trunk or height, and tree-shrub-neonic-ledger.js counts those.
   samePairFamily('imidacloprid_2f', 'Merit 2F + LESCO Bandit 2F + Quali-Pro Imidacloprid 2F on lawns', { cap: 25.6 / 43.56, unit: 'fl_oz', capSummary: '1.6 pt/A a year', turfOnly: true }, ['101563-60', '432-1312', '53883-514'], '(?:merit|bandit|imidacloprid)\\s*2\\s*f'),
   samePairFamily('myclobutanil_20ew', 'Gravex + Eagle 20EW + Quali-Pro Myclobutanil', { cap: 13.8, unit: 'fl_oz', capSummary: '13.8 fl oz/1,000 sq ft a year' }, ['91234-283', '62719-463', '53883-431'], 'gravex|eagle\\s*20\\s*ew|myclobutanil\\s*20\\s*ew'),
@@ -237,6 +258,8 @@ function isNonTurfCheckContext(opts = {}) {
 }
 
 function isNonTurfApplicationRow(row) {
+  // A lawn add-on recorded on a pest visit went on the lawn.
+  if (TURF_CONTEXT_RE.test(normalizeWords([row.area_addon_key]))) return false;
   const method = normalizeWords([row.application_method, row.sp_application_method]);
   if (method && NON_TURF_METHOD_RE.test(method)) return true;
   const svcText = normalizeWords([
@@ -281,7 +304,7 @@ function sizeRowForMember(row, member) {
   if (rate != null) return { share: rate / member.cap, estimated: false };
 
   if (member.useCatalogDefaultFallback) {
-    const def = per1000Rate(row.default_rate_per_1000, row.catalog_rate_unit, member.unit);
+    const def = member.unreadableRate ?? per1000Rate(row.default_rate_per_1000, row.catalog_rate_unit, member.unit);
     if (def != null) return { share: def / member.cap, estimated: true };
   }
   if (member.fallbackRate != null) {
@@ -348,6 +371,7 @@ async function loadFamilyHistory({ family, customerId, startDay, endDay, databas
     'ss.service_type as ss_service_type',
     'ss.service_key_snapshot',
     'ss.service_category_snapshot',
+    ...(family.closeoutOnly ? ['pah.treated_place', 'pah.treated_places', 'pah.area_addon_key'] : []),
   ];
   const query = database('property_application_history as pah')
     .leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id')
@@ -404,13 +428,42 @@ function tallyShares(rows, family, propertyId) {
   return { used, unsized, estimated };
 }
 
+// A recorded visit is judged on the day its rows carry; an overdue one is later than its scheduled date.
+const judgedDay = ({ closeout }, proposedDate) => etCalendarDayOf(closeout?.day || proposedDate);
+
+// The days of history a check on `day` reads. A `closeoutOnly` family reads the year after it as well (see tallyForRecord).
+function historyDays(family, day, shiftDay) {
+  if (family.window !== 'rolling365') return { startDay: `${day.slice(0, 4)}-01-01`, lastDay: day };
+  return { startDay: shiftDay(day, 1 - ROLLING_365_DAYS), lastDay: family.closeoutOnly ? shiftDay(day, ROLLING_365_DAYS - 1) : day };
+}
+
+// A `closeoutOnly` family is judged for one recorded visit (`closeout`: its record's id and day), on the fullest 365 days that hold
+// it, whatever order the visits were entered in: the ones ending on its day or on a later spray. Counted at each place the visit
+// treated: rows recorded at different places are not added together, and a row with no place counts at every place. A visit whose
+// own rows did not go on the lawn has nothing to judge. A visit with no property of its own is judged at the one its rows carry.
+function tallyForRecord(history, family, propertyId, { recordId, day }, shiftDay) {
+  const { placesOfRecord } = require('./lawn-trouble-areas');
+  const own = history.filter((row) => String(row.service_record_id) === String(recordId) && !isNonTurfApplicationRow(row));
+  if (!own.length) return tallyShares([], family, propertyId);
+  const home = propertyId || own[0].property_id;
+  const rows = history.filter((row) => !home || [home, null, undefined].includes(row.property_id || row.visit_property_id));
+  const whole = own.some((row) => !placesOfRecord(row).length);
+  const places = [...new Set((whole ? rows : own).flatMap(placesOfRecord))];
+  const dayOf = (row) => etCalendarDayOf(row.application_date);
+  const ends = [...new Set([day, ...rows.map(dayOf).filter((later) => later > day)])];
+  const inWindow = (end) => rows.filter((row) => dayOf(row) <= end && dayOf(row) >= shiftDay(end, 1 - ROLLING_365_DAYS));
+  const at = (place) => (row) => { const treated = placesOfRecord(row); return !place || !treated.length || treated.includes(place); };
+  const tallies = ends.flatMap((end) => (places.length ? places : [null]).map((place) => tallyShares(inWindow(end).filter(at(place)), family, home)));
+  return tallies.reduce((most, tally) => (tally.used > most.used ? tally : most));
+}
+
 function buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote }) {
   const total = used + adds;
   const over = used >= 1 - 1e-9 || total > 1 + 1e-9;
   const approaching = total >= APPROACHING_SHARE || unsized > 0;
   if (!over && !approaching) return null;
 
-  const when = family.window === 'rolling365' ? 'in the last 365 days' : 'this calendar year';
+  const when = family.when || (family.window === 'rolling365' ? 'in the last 365 days' : 'this calendar year');
   const detail = sizingNote(unsized, estimated);
   const withThis = adds > 0 ? `; this application brings it to ${pct(total)}%` : '';
   const base = `${product.name}: ${family.label} ${when} is ${pct(used)}% of the ${family.capName || 'label cap'} (${family.capSummary})${withThis}`;
@@ -421,6 +474,7 @@ function buildSumWarning({ family, product, used, adds, unsized, estimated, sizi
       matchType: 'chemical_family',
       matchValue: family.key,
       severity: 'warning',
+      productName: product.name,
       message: `${base} — ${status}${detail} (warning only).`,
       description: `${family.label}: ${family.capSummary}`,
       current: pct(used),
@@ -497,6 +551,7 @@ function lawnAmountWarning({ family, member, product, rows, sqft }) {
     matchType: 'chemical_family',
     matchValue: family.key,
     severity: over ? 'warning' : 'info',
+    productName: product.name,
     message,
     description: `${product.name}: no more than ${member.cap} oz per 1,000 sq ft in 365 days (label).`,
     current: pct(share),
@@ -567,31 +622,32 @@ async function yearlyChemicalSumWarnings({
   const matched = matchChemicalSumFamily(product);
   if (!matched) return [];
   const { family, member } = matched;
-  if (family.turfOnly && isNonTurfCheckContext(opts)) return [];
+  // A closeout-only family looks at the recorded rows themselves, so a lawn add-on on a pest visit counts.
+  if (family.closeoutOnly ? !opts.closeout : family.turfOnly && isNonTurfCheckContext(opts)) return [];
 
-  const endDay = etCalendarDayOf(proposedDate);
-  const startDay = family.window === 'rolling365'
-    ? shiftDay(endDay, 1 - ROLLING_365_DAYS)
-    : `${endDay.slice(0, 4)}-01-01`;
+  const endDay = judgedDay(opts, proposedDate);
+  const { startDay, lastDay } = historyDays(family, endDay, shiftDay);
 
   const lawn = family.basis === 'lawnAmount' ? await lawnOf(database, customerId, opts.propertyId) : null;
   if (family.basis === 'lawnAmount' && !lawn) return [];
   const rows = await loadFamilyHistory({
-    family, customerId, startDay, endDay, database, scopeHistoryToTreatment, opts: lawn ? { ...opts, propertyId: lawn.propertyId } : opts,
+    family, customerId, startDay, endDay: lastDay, database, scopeHistoryToTreatment, opts: lawn ? { ...opts, propertyId: lawn.propertyId } : opts,
   }) || [];
   if (lawn) return [lawnAmountWarning({ family, member, product, rows, sqft: lawn.sqft })].filter(Boolean);
   if (family.basis === 'bandAmount') {
     return [await bandAmountWarning({ database, customerId, family, product, rows, propertyId: opts.propertyId, sizingNote })].filter(Boolean);
   }
-  const { used, unsized, estimated } = tallyShares(rows, family, opts.propertyId);
+  const { used, unsized, estimated } = family.closeoutOnly
+    ? tallyForRecord(rows, family, opts.propertyId, { recordId: opts.closeout.recordId, day: endDay }, shiftDay)
+    : tallyShares(rows, family, opts.propertyId);
   const adds = proposedShareFor(member, opts);
-  const warning = buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote });
-  return warning ? [warning] : [];
+  return [buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote })].filter(Boolean);
 }
 
 /**
  * Extract warn-only advisory lines from checkLimits() warnings for completion
- * responses (deduped per chemical family; never blocks).
+ * responses (deduped per chemical family; never blocks). `over`: past the maximum by at least 0.1% as shown,
+ * not just at it or off by a rounded entry (what the office hears of).
  */
 function extractYearlySumAdvisoryLines(warnings = [], reported = new Set()) {
   const out = [];
@@ -600,7 +656,7 @@ function extractYearlySumAdvisoryLines(warnings = [], reported = new Set()) {
     const key = w.matchValue || w.message;
     if (reported.has(key)) continue;
     reported.add(key);
-    out.push({ code: 'application_limit_yearly_chemical_sum', message: w.message });
+    out.push({ code: 'application_limit_yearly_chemical_sum', message: w.message, family: key, productName: w.productName, over: w.current > 100 });
   }
   return out;
 }

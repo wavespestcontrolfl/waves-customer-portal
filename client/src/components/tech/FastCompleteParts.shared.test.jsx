@@ -4,9 +4,8 @@
 // still re-exports what other files imported from it. A pure-move guard for
 // the lawn Fast Complete sheet to build on.
 import React from 'react';
-import { afterEach, describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import { completionAdvisoriesOf } from '../../lib/finished-visit-needs';
 import * as Parts from './FastCompleteParts';
 import * as Sheet from './FastCompleteSheet';
 import useFastCompleteSubmit, * as Submit from '../../hooks/useFastCompleteSubmit';
@@ -104,15 +103,15 @@ describe('SheetHeader access codes', () => {
     expect(screen.queryByLabelText('Access codes')).toBeNull();
   });
 
-  it('SavedView lists the server\'s completion advisories once each, and nothing for none', () => {
-    const response = { completionAdvisories: ['Stock shortfall noted.', 'Stock shortfall noted.', '', 7, 'Ronstar is not for a home lawn.'] };
-    expect(completionAdvisoriesOf(response)).toEqual(['Stock shortfall noted.', 'Ronstar is not for a home lawn.']);
-    expect(completionAdvisoriesOf(null)).toEqual([]);
-    expect(completionAdvisoriesOf({ completionAdvisories: 'text' })).toEqual([]);
-    const { container, rerender } = render(<Parts.SavedView service={{ address: '1 Main' }} summary="Saved." response={response} />);
-    expect(screen.getByText('Stock shortfall noted.')).toBeTruthy();
-    expect(screen.getByText('Ronstar is not for a home lawn.')).toBeTruthy();
-    rerender(<Parts.SavedView service={{ address: '1 Main' }} summary="Saved." response={{ success: true }} />);
-    expect(container.querySelectorAll('.tech-visit-status--warn')).toHaveLength(0);
+  it('SavedView moves on with no product line when a product warning is all there is, and keeps it off a screen that stays', () => {
+    const warning = 'Celsius WG: over the yearly limit.';
+    const onCompleted = vi.fn();
+    const view = render(<Parts.SavedView service={{ address: '1 Main' }} response={{ success: true, completionAdvisories: [warning] }} onCompleted={onCompleted} />);
+    expect(onCompleted).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(warning)).toBeNull();
+    view.unmount();
+    render(<Parts.SavedView stay service={{ address: '1 Main' }} response={{ success: true, completionAdvisories: [warning] }} />);
+    expect(screen.getByRole('button', { name: 'Next stop' })).toBeTruthy();
+    expect(screen.queryByText(warning)).toBeNull();
   });
 });

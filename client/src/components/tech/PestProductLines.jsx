@@ -1,6 +1,6 @@
 // client/src/components/tech/PestProductLines.jsx
 //
-// The products on a general pest visit, a pest re-service and a cockroach visit (owner 2026-12-26): a tap on the product takes it off or puts it back, and
+// The products on a general pest visit, a pest re-service and the visits of protocol-sheet-rows.js (owner 2026-12-26): a tap on the product takes it off or puts it back, and
 // each spray shows its rate and its gallons, with nothing to open.
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Input } from '../ui';
@@ -86,6 +86,9 @@ function SprayLine({ row, rows, each, editing, locked, onChange, onScale }) {
   );
 }
 
+// A suggested amount, until it is the one entered.
+const doseLeft = (row, dose) => (dose && Number(row.totalAmount) === Number(dose.amount) && row.amountUnit === dose.unit ? null : dose);
+
 const sharedLabel = (row) => (row.sharedTank ? 'Same tank' : 'With Crosscheck');
 
 function lineDetail(rows, row, shown) {
@@ -131,7 +134,7 @@ export default function PestProductLines({ rows, dosageCtx, editingId, methodOf,
         {rows.map((row) => (
           <PestProductLine
             key={row.productId} row={row} rows={rows} method={methodOf(row)} justAdded={row.added && row.productId === editingId} waits={dosageCtx.blankStart && !!row.waiting && !row.active}
-            suggestedDose={doseOf(row)} warning={houseMixKey(row.name) === 'crosscheck' ? over : null} how={row.added ? how(row) : null} {...rest}
+            suggestedDose={doseLeft(row, doseOf(row))} warning={houseMixKey(row.name) === 'crosscheck' ? over : null} how={row.added ? how(row) : null} {...rest}
           />
         ))}
       </div>

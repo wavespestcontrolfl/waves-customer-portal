@@ -93,7 +93,7 @@ export function leadAppointmentDraft(lead, services) {
     ...askedTime(lead, row ? row.id : "", services),
     serviceId: row ? row.id : "",
     serviceType: row ? row.name : primaryServiceLabel(interest),
-    technicianId: "",
+    technicianId: "auto",
     notes: "",
   };
 }

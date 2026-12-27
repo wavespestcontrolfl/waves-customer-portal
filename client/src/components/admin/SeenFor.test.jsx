@@ -73,5 +73,5 @@ it("an ant re-service with no Taurus left this year: Diagnose gives the reason a
   antPage(antVisit({ count: 4, eligible: false, eligibleHigh: false }));
   const photo = within(screen.getByTestId("photo"));
   expect(photo.getByText("Skip Taurus: yearly label limit reached (4 this year).")).toBeVisible();
-  expect(photo.queryByText(/fl oz/)).toBeNull();
+  expect(photo.queryByText(/1\.6|3\.2/)).toBeNull();
 });

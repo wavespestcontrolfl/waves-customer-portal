@@ -366,7 +366,7 @@ const TEXT_OUTCOMES = {
   skipped_recap_sms_already_sent: 'The customer was already texted about this visit, so no second text went out.',
 };
 
-// What the completion itself answered: the text, the invoice and any stock or limit warnings.
+// What the completion itself answered: the text and the invoice. Product warnings go to the admin notifications only (owner 2026-12-26).
 function doneResult(plan, body) {
   const text = TEXT_OUTCOMES[body.completionSmsStatus] || 'The report text did NOT go out. Check the visit’s messages.';
   const paid = ['paid', 'prepaid'].includes(body.invoiceStatus);
@@ -376,7 +376,7 @@ function doneResult(plan, body) {
     appointment_id: plan.appointment_id,
     customer_name: plan.customer_name,
     invoice_id: body.invoiceId || null,
-    note: ['The visit is completed.', text, invoice, ...(body.completionAdvisories || [])].join(' '),
+    note: `The visit is completed. ${text} ${invoice}`,
   };
 }
 

@@ -210,6 +210,16 @@ describe('Today on a phone', () => {
     expect(document.querySelectorAll('[data-place-id]')).toHaveLength(2);
   });
 
+  it('keeps a stop nobody has yet on Mine, labeled Unassigned (owner 2026-12-26)', async () => {
+    appointments = [{ ...LATER, technicianId: 'tech-2', technicianName: 'Sam Tech' }, { ...NEXT, technicianId: 'staff-admin' },
+      { ...LATER, id: 'visit-nobody', customerName: 'Pat Open', technicianId: null, technicianName: null }];
+    renderPage({ role: 'admin' });
+    expect(await screen.findByText('Pat Open')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Mine' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/· Unassigned/)).toBeVisible();
+    expect(screen.queryByText('Lee Sample')).toBeNull();
+  });
+
   it.each([['on_site', 'admin'], ['en_route', 'admin'], ['on_site', 'technician']])('keeps the technician change in More for a stop that is %s, for the office only: %s', async (status, role) => {
     appointments = [{ ...ACTIVE_STOP, status, technicianName: 'Adam' }];
     renderPage({ role });
