@@ -77,11 +77,6 @@
 .money-row-value, .money-visit-price { white-space: nowrap; }
 .money-row-total { background: var(--surface-hover); font-weight: 500; }
 .money-header-right { flex: none; }
-.money-pill-soon, .money-pill-overdue {
-  display: inline-flex; padding: 2px 8px; border-radius: 6px; font-weight: 500; white-space: nowrap;
-}
-.money-pill-soon { color: var(--waves-tint-warn-ink); background: var(--waves-tint-warn-bg); }
-.money-pill-overdue { background: var(--waves-tint-alert-bg); }
 
 /* Payers */
 .money-payers-list > :first-child { border-top: 0; }
@@ -122,6 +117,7 @@
   .money-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .money-stat:nth-child(3) { border-left: 0; }
   .money-stat:nth-child(n + 3) { border-top: 1px solid var(--border-default); }
+  .money-stat:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 @media (max-width: 767px) {
   .money-page { --money-gap: 12px; --money-inset: 14px; }

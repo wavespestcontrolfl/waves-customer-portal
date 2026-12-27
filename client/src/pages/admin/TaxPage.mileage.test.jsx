@@ -32,7 +32,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it('+ Add posts the route field names with the typed miles and addresses', async () => {
   render(<MileageTab />);
-  await screen.findByText(/No mileage entries yet/);
+  await screen.findByRole('button', { name: '+ Add' });
   fireEvent.change(screen.getByLabelText('From'), { target: { value: 'Shop' } });
   fireEvent.change(screen.getByLabelText('To'), { target: { value: 'Job site' } });
   fireEvent.change(screen.getByLabelText('Miles'), { target: { value: '12.5' } });
@@ -51,7 +51,7 @@ it('+ Add posts the route field names with the typed miles and addresses', async
 
 it('Sync from Bouncie sends no dates and reports the range the server synced', async () => {
   render(<MileageTab />);
-  await screen.findByText(/No mileage entries yet/);
+  await screen.findByRole('button', { name: '+ Add' });
   fireEvent.click(screen.getByRole('button', { name: /Sync from Bouncie/ }));
   await screen.findByRole('dialog', { name: 'Confirmation' });
   expect(posts).toEqual([{ path: '/api/admin/tax/mileage/sync-bouncie', body: undefined }]);

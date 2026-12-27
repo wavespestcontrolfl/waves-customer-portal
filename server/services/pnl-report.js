@@ -1436,9 +1436,9 @@ async function buildPnlReport(db, startDate, endDate) {
     && etDateString(lastBalanceSyncAt) > endDate);
   let coverageNote = null;
   if (!lastBalanceSyncAt) {
-    coverageNote = 'Refund/dispute/fee ledger has never been synced — outflows and processing fees are NOT reflected in these figures. Run Banking → Sync, then regenerate.';
+    coverageNote = 'Refunds and card fees are missing from these figures. Sync them in Banking.';
   } else if (!syncedPastWindow) {
-    coverageNote = `Refund/dispute/fee ledger last synced ${etDateString(lastBalanceSyncAt)} (ET) — a sync after ${endDate} is needed before outflow and fee figures for this window are final. Run Banking → Sync, then regenerate.`;
+    coverageNote = `Refunds and card fees were last synced ${etDateString(lastBalanceSyncAt)}. Sync them in Banking after ${endDate} for final figures.`;
   }
   report.coverage = {
     lastBalanceSyncAt: lastBalanceSyncAt ? lastBalanceSyncAt.toISOString() : null,

@@ -61,30 +61,29 @@ const open = (address) => {
   window.history.pushState(null, '', address);
   return render(<MemoryRouter><TaxPage /></MemoryRouter>);
 };
-const cardOf = (text) => screen.getByText(text).closest('.ui-card');
+const rowOf = (text) => screen.getByText(text).closest('.money-row');
 
-it('an open filing shows its status once, in words, and only a late one carries a red mark', async () => {
+it('an open filing shows its status once, in words, and only one past its due date has red words', async () => {
   render(<FilingCalendarTab />);
-  const upcomingRow = (await screen.findByText('Example return Q1')).closest('.ui-card');
+  const upcomingRow = (await screen.findByText('Example return Q1')).closest('.money-row');
   // the picked option of the status box, and no badge repeating it
-  expect(within(upcomingRow).getAllByText('Upcoming')).toHaveLength(1);
-  expect(within(upcomingRow).getAllByText('Late')).toHaveLength(1);
-  expect(within(upcomingRow).getByText(/^In \d+ days$/)).toBeInTheDocument();
-  // a late filing: the option, plus the mark
-  expect(within(cardOf('Example return Q2')).getAllByText('Late')).toHaveLength(2);
-  expect(within(cardOf('Example return Q2')).getByText(/^\d+ days overdue$/)).toBeInTheDocument();
-  expect(within(cardOf('Example return Q4')).getByText('Filed')).toBeInTheDocument();
+  expect(within(upcomingRow).getByLabelText('Filing status')).toHaveDisplayValue('Open');
+  expect(within(upcomingRow).getByText(/^In \d+ days$/)).not.toHaveClass('text-alert-fg');
+  const lateRow = rowOf('Example return Q2');
+  expect(within(lateRow).getByLabelText('Filing status')).toHaveDisplayValue('Late');
+  expect(within(lateRow).getAllByText('Late')).toHaveLength(1);
+  expect(within(lateRow).getByText(/^\d+ days overdue$/)).toHaveClass('text-alert-fg');
+  expect(within(rowOf('Example return Q4')).getByText('Filed')).toBeInTheDocument();
   expect(screen.queryByText('upcoming')).not.toBeInTheDocument();
   expect(screen.queryByText('filed')).not.toBeInTheDocument();
 });
 
-it('equipment names its category and its depreciation method in words', async () => {
+it('equipment names its depreciation method in words and shows its book value', async () => {
   render(<EquipmentTab />);
-  const sprayer = (await screen.findByText('Example sprayer 200')).closest('.ui-card');
-  expect(within(sprayer).getByText('Equipment')).toBeInTheDocument();
+  const sprayer = (await screen.findByText('Example sprayer 200')).closest('.money-row');
   expect(within(sprayer).getByText('Section 179')).toBeInTheDocument();
-  const trailer = cardOf('Example trailer');
-  expect(within(trailer).getByText('Vehicle')).toBeInTheDocument();
+  const trailer = rowOf('Example trailer');
+  expect(within(trailer).getByText('$3,000.00')).toBeInTheDocument();
   expect(within(trailer).getByText('Straight line')).toBeInTheDocument();
   expect(screen.queryByText('section_179')).not.toBeInTheDocument();
   // a make and model the name already carries is not printed again; another one is
@@ -94,21 +93,19 @@ it('equipment names its category and its depreciation method in words', async ()
 
 it('an exemption shows its type in words', async () => {
   open('/admin/tax?tab=exemptions');
-  const row = (await screen.findByText('Example Property Group LLC')).closest('.ui-card');
+  const row = (await screen.findByText('Example Property Group LLC')).closest('.money-row');
   expect(within(row).getByText('Nonprofit')).toBeInTheDocument();
   expect(screen.queryByText('nonprofit')).not.toBeInTheDocument();
 });
 
-it('a taxable service row is a pressed button, an exempt one is not, and the internal key stays off the screen', async () => {
+it('services sit under Taxable or Exempt, a shared statute is said once, and the internal key stays off the screen', async () => {
   open('/admin/tax?tab=services');
-  const taxable = await screen.findByRole('button', { name: /Example pest control/ });
-  expect(taxable).toHaveAttribute('aria-pressed', 'true');
+  const taxable = (await screen.findByText('Example pest control')).closest('.money-card');
   expect(within(taxable).getByText('Taxable')).toBeInTheDocument();
-  expect(within(taxable).getByText('Pest control')).toBeInTheDocument();
-  expect(within(taxable).getByText('FL §212.05(1)(i)1')).toBeInTheDocument();
-  const exempt = screen.getByRole('button', { name: /Example inspection/ });
-  expect(exempt).toHaveAttribute('aria-pressed', 'false');
+  expect(within(taxable).getAllByText('FL §212.05(1)(i)1')).toHaveLength(1);
+  const exempt = screen.getByText('Example inspection').closest('.money-card');
   expect(within(exempt).getByText('Exempt')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Change Example inspection' })).toBeEnabled();
   expect(screen.queryByText('pest_recurring')).not.toBeInTheDocument();
   expect(screen.queryByText('insp_std')).not.toBeInTheDocument();
 });
@@ -122,12 +119,12 @@ it('a loss reads with the minus before the dollar sign, and the P&L dates read a
 
 it('a trip shows its purpose and its source in words', async () => {
   render(<MileageTab />);
-  const row = (await screen.findByText('12.5')).closest('tr');
+  const row = (await screen.findByText('Business', { selector: 'td *' })).closest('tr');
   expect(within(row).getByText('Business')).toBeInTheDocument();
   expect(within(row).getByText('Bouncie')).toBeInTheDocument();
 });
 
-it('a bank line shows its status in words, and the Changed by bank box reads as a picked choice once tapped', async () => {
+it('a bank line shows its status in words, and the Changed by bank button reads as a picked choice once tapped', async () => {
   render(<BankImportTab />);
   const row = (await screen.findByText('SAMPLE HARDWARE STORE')).closest('tr');
   expect(within(row).getByText('Needs review')).toBeInTheDocument();

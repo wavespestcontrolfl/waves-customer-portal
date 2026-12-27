@@ -74,16 +74,14 @@ router.get('/dashboard', async (req, res, next) => {
         db.raw('COALESCE(SUM(accumulated_depreciation), 0) as total_depreciation'),
       ).first().catch(() => ({ count: 0, total_cost: 0, book_value: 0, total_depreciation: 0 }));
 
-    // Overdue AND upcoming deadlines, fetched SEPARATELY so a pile of old
-    // overdue rows can't crowd out (and hide) current/upcoming filings. Overdue
-    // leads the list most-recent-first (nearest actionable), then upcoming
-    // soonest-first — so the "Next Deadline" headline shows the most pressing
-    // item and both groups always have room.
+    // Every overdue filing, oldest first as on Filings (a cap hid the oldest
+    // ones), then the next five upcoming, fetched separately so overdue rows
+    // can't crowd them out.
     const [overdueDeadlines, upcomingDeadlines] = await Promise.all([
       db('tax_filing_calendar')
         .whereNotIn('status', CLOSED_FILING_STATUSES)
         .where('due_date', '<', db.fn.now())
-        .orderBy('due_date', 'desc').limit(3)
+        .orderBy('due_date', 'asc')
         .catch(() => []),
       db('tax_filing_calendar')
         .whereNotIn('status', CLOSED_FILING_STATUSES)
