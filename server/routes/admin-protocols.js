@@ -52,6 +52,7 @@ const { programToRead, visitToRead } = require('../config/protocol-step-instruct
 const stepReports = require('../services/sop-step-reports');
 const { currentStockOutlook } = require('../services/procurement/stock-outlook');
 const pestPhotos = require('../services/pest-id-photos');
+const diagnoseAnswers = require('../services/diagnose-answers');
 const { MAX_UPLOAD_BYTES } = require('../services/estimate-walkthrough-photos');
 const { ibFullAccess, requireFullAccess } = require('../services/intelligence-bar/ib-access');
 const multer = require('multer');
@@ -944,6 +945,22 @@ const photoWrite = (write) => async (req, res, next) => {
 router.post('/pest-photos', requireFullAccess, readPhoto, photoWrite(pestPhotos.addPhoto));
 router.post('/pest-photos/:id/approve', requireFullAccess, photoWrite(pestPhotos.approvePhoto));
 router.delete('/pest-photos/:id', requireFullAccess, photoWrite(pestPhotos.removePhoto));
+
+// What Diagnose tells a technician to do about each problem. Only the owner's login reads the list, approves a line or takes it back.
+router.get('/diagnose-answers', requireFullAccess, async (_req, res, next) => {
+  try {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json({ answers: await diagnoseAnswers.allAnswers() });
+  } catch (err) { next(err); }
+});
+const answerWrite = (write) => async (req, res, next) => {
+  try {
+    const { statusCode, ...body } = await write({ slug: req.params.slug, hash: req.body?.hash, by: req.technicianId });
+    res.status(statusCode).json(body);
+  } catch (err) { next(err); }
+};
+router.post('/diagnose-answers/:slug/approve', requireFullAccess, answerWrite(diagnoseAnswers.approveAnswer));
+router.delete('/diagnose-answers/:slug/approve', requireFullAccess, answerWrite(diagnoseAnswers.holdAnswer));
 
 // GET /api/admin/protocols/seasonal-index
 router.get('/seasonal-index', async (req, res, next) => {

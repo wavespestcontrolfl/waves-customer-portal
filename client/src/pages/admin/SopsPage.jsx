@@ -2,6 +2,7 @@
 // The SOPs tab of Schedule (owner 2026-12-24): every service's SOP, in All, Lawn, Tree & Shrub and Pest, with the field tools as its
 // buttons. The office also gets the steps marked wrong and the Pest ID photos to approve, on All.
 import { useSearchParams } from 'react-router-dom';
+import DiagnoseAnswers from '../../components/protocols/DiagnoseAnswers';
 import DiagnoseSheet from '../../components/protocols/DiagnoseSheet';
 import IdentifySheet, { useIdentify } from '../../components/protocols/IdentifySheet';
 import MixSheet from '../../components/protocols/MixSheet';
@@ -47,6 +48,7 @@ export default function SopsPage({ renderHubHeader, isAdmin }) {
     <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6">
       {renderHubHeader({ actions, secondarySections: SOP_VIEWS, secondaryActiveKey: view, onSecondaryChange: setView, secondaryAriaLabel: 'SOPs view' })}
       {office && <SopStepReports />}
+      {office && identify?.canSaveExample && <DiagnoseAnswers />}
       <SopLibrary searchParams={params} view={view}>{office && <PestPhotoLibrary />}</SopLibrary>
       {tool === 'Mix' && <MixSheet lines={LINES[view]} onClose={close} />}
       <PhotoTool tool={tool} identify={identify} line={LINES[view]?.[0]} onClose={close} />

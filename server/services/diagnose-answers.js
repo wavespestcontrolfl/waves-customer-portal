@@ -1,0 +1,63 @@
+'use strict';
+
+// What to do about each problem Diagnose can name (owner 2026-12-27). One row per approved Pest ID entry, found by the entry's own id
+// and never by words. The rows are written by a script from the checked rates list; no amount is typed here. A technician sees a row
+// only after the owner approves it as it reads now. Until then, and for a problem with no row, the answer is Ask Adam.
+const db = require('../models/db');
+const ANSWERS = require('../data/diagnose-answers.json');
+const LOOK_FOR = require('../data/stop-look-for.json');
+const { approvalContentHash } = require('./species-catalog-approval');
+const { approvedStaffEntry } = require('./species-staff-entry');
+const { photosForSpecies } = require('./species-library-photos');
+
+const BY_SLUG = new Map(ANSWERS.map((row) => [row.slug, { ...row, hash: approvalContentHash(row) }]));
+const SECTIONS = { lawn: 'Lawn', palms: 'Palms', shrubs: 'Shrubs' };
+const sectionOf = (slug) => SECTIONS[Object.keys(SECTIONS).find((key) => LOOK_FOR[key].some((one) => one.slug === slug))] || 'Pest';
+const approvals = () => db('diagnose_answer_approvals');
+
+// The product rows an answer names, by the product list's own name.
+async function productsByName(rows) {
+  const names = [...new Set(rows.flatMap(({ use, better, ownerUse }) => [use, better, ownerUse].flatMap((part) => part?.products || [])))];
+  const found = names.length ? await db('products_catalog').whereIn('name', names).where({ active: true }).select('id', 'name', 'tech_selectable') : [];
+  return new Map(found.map((product) => [product.name, product]));
+}
+
+// What the owner reads, product rows included. A product that is not on the list, or is hidden from technicians, says so.
+const withProducts = (part, products) => part && {
+  amount: part.amount,
+  products: part.products.map((name) => ({ id: products.get(name)?.id || null, name, ready: Boolean(products.get(name)?.tech_selectable) })),
+};
+const shape = (row, products) => ({
+  slug: row.slug, answer: row.answer, check: row.check, sign: row.sign, where: row.where, first: row.first, never: row.never, line: row.line,
+  opens: (row.opens || []).map((slug) => approvedStaffEntry(slug)?.common_name).filter(Boolean),
+  use: withProducts(row.use, products), better: row.better && { ...withProducts(row.better, products), line: row.better.line }, ownerUse: withProducts(row.ownerUse, products),
+  hash: row.hash,
+});
+
+/** Every answer as the owner reads it, with the ones he approved marked. */
+async function allAnswers() {
+  const rows = [...BY_SLUG.values()];
+  const [products, approved] = await Promise.all([productsByName(rows), approvals().select('slug', 'content_hash')]);
+  const hashes = new Map(approved.map((row) => [row.slug, row.content_hash]));
+  return rows.map((row) => ({ row, entry: approvedStaffEntry(row.slug) })).filter(({ entry }) => entry).map(({ row, entry }) => ({
+    ...shape(row, products), name: entry.common_name, section: sectionOf(row.slug), photo: photosForSpecies(row.slug)[0] || null, approved: hashes.get(row.slug) === row.hash,
+  }));
+}
+
+/** Approves an answer as the owner read it: `hash` is that reading's, so one that changed since is refused. */
+async function approveAnswer({ slug, hash, by }) {
+  const row = BY_SLUG.get(slug);
+  if (!row) return { statusCode: 404, error: 'Answer not found' };
+  if (hash !== row.hash) return { statusCode: 409, error: 'This answer changed. Read it again.' };
+  const values = { content_hash: row.hash, approved_by: by || null, approved_at: db.fn.now() };
+  await approvals().insert({ slug, ...values }).onConflict('slug').merge(values);
+  return { statusCode: 200, success: true };
+}
+
+/** Takes an approval back: the answer reads Ask Adam again. */
+async function holdAnswer({ slug }) {
+  await approvals().where({ slug: String(slug) }).del();
+  return { statusCode: 200, success: true };
+}
+
+module.exports = { allAnswers, approveAnswer, holdAnswer };
