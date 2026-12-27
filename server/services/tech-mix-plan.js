@@ -558,9 +558,10 @@ async function buildSdsIndex(conn) {
   const rows = await conn('products_catalog')
     .where({ active: true })
     .orderBy('name', 'asc')
-    .select('id', 'name', 'category', 'active_ingredient', 'epa_reg_number', 'signal_word', 'sds_url', 'label_url');
+    .select('id', 'name', 'category', 'active_ingredient', 'epa_reg_number', 'signal_word', 'sds_url', 'label_url', 'tech_selectable', 'inventory_on_hand');
 
-  const list = Array.isArray(rows) ? rows : [];
+  // One hidden from technicians stays while it has a safety sheet or stock: someone may need it in an emergency.
+  const list = (Array.isArray(rows) ? rows : []).filter((row) => row.tech_selectable !== false || row.sds_url || Number(row.inventory_on_hand) > 0);
   const products = list.map((row) => ({
     id: row.id,
     name: row.name,

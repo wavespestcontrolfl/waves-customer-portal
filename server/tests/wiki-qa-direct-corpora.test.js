@@ -232,10 +232,12 @@ describe('WikiQA mirror exclusion and direct-corpora retrieval', () => {
     mockProductsCatalog = [
       { id: 9, active: true, tech_selectable: false, label_verified_at: null },
       { id: 10, active: true, tech_selectable: true, label_verified_at: '2026-10-01T00:00:00Z' },
+      { id: 11, active: true, tech_selectable: true, label_verified_at: '2026-10-01T00:00:00Z' },
     ];
     mockEmbeddingChunks = [
       { source: 'product_catalog', source_id: '9', chunk_index: 0, title: 'PT Alpine Fly Bait', content: 'Signal Word: Caution' },
       { source: 'product_catalog', source_id: '10', chunk_index: 0, title: 'Advion Fire Ant Bait', content: 'Default Rate: 1.5 lb' },
+      { source: 'product_catalog', source_id: '11', chunk_index: 0, title: 'Alpine WSG', content: 'Default Rate: 10 g' },
     ];
     const tech = { source: 'tech_field', audience: 'technician' };
     expect(await WikiQA.lookup('PT Alpine Fly Bait', tech)).toBeNull();

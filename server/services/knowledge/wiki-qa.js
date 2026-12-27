@@ -485,8 +485,9 @@ ${liveIndex}`,
       if (byDoc.size < MAX_DIRECT_DOCS && !askedForHidden) {
         const orQuery = directOrQuery(q);
         const nearHidden = orQuery && await collect(orQuery, 'knowledge direct corpora OR');
-        // A whole question may name it too, so only a product the question itself names by its first word stays.
-        const isAsked = (doc) => q.toLowerCase().includes(String(doc.title).toLowerCase().split(' ')[0]);
+        // A whole question may name it too, so only a product whose whole name is in the question stays.
+        const words = new Set(q.toLowerCase().split(/[^a-z0-9.]+/));
+        const isAsked = (doc) => String(doc.title).toLowerCase().split(/[^a-z0-9.]+/).every((word) => words.has(word));
         if (nearHidden) byDoc.forEach((doc, key) => { if (doc.source === 'product_catalog' && !isAsked(doc)) byDoc.delete(key); });
       }
       if (!byDoc.size) return [];

@@ -231,6 +231,14 @@ describe('/api/tech/mix-plan routes', () => {
     expect(res.body.emergency.eyeFlushSource).not.toMatch(/eyewash|65-gal/i);
   });
 
+  test('the safety index leaves out a hidden product nobody has, and keeps one with a safety sheet or stock', async () => {
+    const hidden = { category: 'insecticide', tech_selectable: false, sds_url: null, inventory_on_hand: null };
+    const rows = [{ ...hidden, id: 'none', name: 'Never bought' }, { ...hidden, id: 'sheet', name: 'Has a sheet', sds_url: '/labels/a.pdf' }, { ...hidden, id: 'stock', name: 'In the shop', inventory_on_hand: '2.0' }];
+    db.mockReturnValue({ where: jest.fn().mockReturnThis(), orderBy: jest.fn().mockReturnThis(), select: jest.fn().mockResolvedValue(rows) });
+    const res = await reqJson(buildApp(), 'GET', '/api/tech/mix-plan/sds-index');
+    expect(res.body.products.map(({ id }) => id)).toEqual(['sheet', 'stock']);
+  });
+
   test('GET /api/tech/mix-plan/sds-index resolves Adam emergency cell strictly from server env', async () => {
     const prevAdam = process.env.ADAM_PHONE;
     const prevOwner = process.env.OWNER_PHONE;
