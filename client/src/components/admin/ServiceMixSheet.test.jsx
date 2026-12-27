@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import React from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ServiceMixSheet from "./ServiceMixSheet";
 import { VisitRatesContext } from "./useVisitRate";
 import { visitGallonRate } from "../../lib/visit-rates";
 import { visitProductRates } from "../../lib/visit-product-rates";
 import { mixTable } from "../../lib/protocol-mix-amounts";
 import protocols from "../../../../server/config/protocols.json";
+import { forgetProductPhotos } from "../../lib/productPhotos";
 
 afterEach(cleanup);
 
@@ -197,4 +198,19 @@ describe("a pest re-service where the customer mentioned ants", () => {
     showAnts();
     expect(order()).toEqual(["Inside", "Outside", "Fire ant mounds"]);
   });
+});
+
+it("a roach stop lists its equipment with pictures, and a closed 'only if needed' row shows its product's picture", async () => {
+  forgetProductPhotos();
+  vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, status: 200, json: async () => ({ photos: { "tekko-pro-igr": "data:image/webp;base64,dGVra28=" } }) });
+  const mixRates = protocols.cockroach.visits[0].mixRates.map((row) => ({ ...row, productId: idOf(row.product) }));
+  const products = mixRates.map(({ product }) => ({ id: idOf(product), name: product, verdict: "ok" }));
+  const equipment = [{ key: "bg_sprayer", name: "B&G sprayer", photo: "data:image/webp;base64,Ymc=" }, { key: "glue_boards", name: "Glue boards (optional)", photo: null }];
+  render(<ServiceMixSheet colors={{}} card={{ serviceLine: "pest", products, equipment, protocol: { procedure: { mixRates }, addons: [] } }} />);
+  const section = within(screen.getByRole("heading", { name: "Equipment" }).closest("section"));
+  expect(section.getByRole("button", { name: "Enlarge picture of B&G sprayer" }).querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,Ymc=");
+  expect(section.getByText("Glue boards (optional)")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText("Backup, when there is no Gentrol").closest("summary").querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,dGVra28="));
+  vi.restoreAllMocks();
+  forgetProductPhotos();
 });

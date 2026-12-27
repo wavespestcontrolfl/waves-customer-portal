@@ -173,4 +173,11 @@ const gearPhotos = () => Object.fromEntries(Object.entries(GEAR).map(([key, { ma
 /** The same gear, each with its stock picture or null, for a screen. */
 const withGearPhotos = (gear) => { const photos = gearPhotos(); return gear.map((item) => ({ ...item, photo: photos[item.key] || null })); };
 
-module.exports = { gearFor, gearForVisit, gearPhotos, withGearPhotos, GEAR, VISIT_GEAR };
+/** A cockroach visit's gear with its pictures, for the stop's Products screen (owner 2026-12-27); every other program's is on Truck alone. */
+async function gearForCard({ facts, procedure, products, conn = db }) {
+  if (procedure?.programKey !== 'cockroach') return null;
+  const gear = await gearForVisit({ facts: { ...facts, protocolVisit: `cockroach/${procedure.visitNumber}` }, products, conn });
+  return gear && withGearPhotos(gear);
+}
+
+module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, GEAR, VISIT_GEAR };

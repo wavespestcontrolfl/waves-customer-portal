@@ -2,6 +2,7 @@ import React from "react";
 import { ProductWarning, useRateWarning, useStepNote, useWarned } from "../ProductWarnings";
 import { Instructions, Line, MUTED, ProblemRow, RED, RateSlider, Row, amountText, doseLines, neverLines, poundsBeside } from "./MixParts";
 import ProductName from "./ProductName";
+import { ProductPhotoById } from "../ProductPhoto";
 import useVisitRate from "./useVisitRate";
 import { fieldName } from "../../lib/field-names";
 import { visitProductRates } from "../../lib/visit-product-rates";
@@ -76,8 +77,8 @@ export function IfSeenRow({ product, protocol, ...rest }) {
   return <Row>{condition && <div style={{ fontWeight: 500 }}>{condition}</div>}<SeenProduct product={product} protocol={protocol} condition={condition} {...rest} /></Row>;
 }
 
-/** What to use only if it is seen: the problems by name, each with every product for it. */
-export function SeenList({ rows, protocol, gallons }) {
+/** What to use only if it is seen: the problems by name, each with every product for it. `pictures`: a closed row shows its products' pictures. */
+export function SeenList({ rows, protocol, gallons, pictures = false }) {
   const groups = new Map();
   for (const row of rows) {
     const said = conditionOf(protocol, row.product);
@@ -86,7 +87,7 @@ export function SeenList({ rows, protocol, gallons }) {
     groups.set(problem, [...(groups.get(problem) || []), { ...row, condition }]);
   }
   return [...groups].map(([problem, list]) => (
-    <ProblemRow key={problem} problem={problem}>
+    <ProblemRow key={problem} problem={problem} picture={pictures && list.map(({ product }) => <ProductPhotoById key={product.rowId || product.id} productId={product.id} size={40} />)}>
       {list.map((row) => <SeenProduct key={row.product.rowId || row.product.id} {...row} protocol={protocol} gallons={gallons} />)}
     </ProblemRow>
   ));

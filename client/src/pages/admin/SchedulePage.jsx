@@ -117,6 +117,8 @@ import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import MixSheet from "../../components/protocols/MixSheet";
 import VisitDiagnose, { OVER_VISIT } from "../../components/admin/VisitDiagnose";
 import ServiceMixSheet from "../../components/admin/ServiceMixSheet";
+import { OnSiteContactSection } from "../../components/schedule/OnSiteContactRow";
+import { ScheduleAccessSection } from "../../components/schedule/ScheduleAccess";
 import LawnMixSheet from "../../components/admin/LawnMixSheet";
 import { VisitRatesContext } from "../../components/admin/useVisitRate";
 import { visitRateIn } from "../../lib/visit-rates";
@@ -6856,46 +6858,6 @@ function JobCardCollapsible({ title, right, corner, cornerShut, aside, summary, 
   );
 }
 
-function JobCardStrip({ strip, D }) {
-  const [shown, setShown] = useState({});
-  const phoneHref = strip?.phone ? strip.phone.replace(/[^\d+]/g, "") : "";
-  const btn = { ...D.action, flex: 1, boxSizing: "border-box", display: "inline-flex", alignItems: "center", justifyContent: "center", textDecoration: "none" };
-  return (
-    <div style={{ marginBottom: 12 }}>
-      {phoneHref && (
-        <div style={{ display: "flex", gap: 8 }}>
-          <a href={`tel:${phoneHref}`} style={btn}>Call</a>
-          <a href={`sms:${phoneHref}`} style={btn}>Text</a>
-        </div>
-      )}
-      {(strip?.access?.codes || []).length > 0 && (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
-          {strip.access.codes.map((c) => (
-            <button
-              key={c.label}
-              type="button"
-              onClick={() => setShown((s) => ({ ...s, [c.label]: !s[c.label] }))}
-              style={{
-                minHeight: 48,
-                padding: "0 10px",
-                borderRadius: 8,
-                border: `1px solid ${D.inputBorder}`,
-                background: D.card,
-                color: D.text,
-                fontSize: 13,
-                cursor: "pointer",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {c.label}: {shown[c.label] ? c.code : "tap to show"}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 // A card's title: the product, and for a sold add-on's own card the add-on, so two cards of one product read apart.
 const jobCardShortTitle = (p) => jobCardProductTitle({ ...p, name: fieldName(p.name) });
 const jobCardProductTitle = (p) => (p.source ? `${p.name} · ${p.source}` : p.name);
@@ -8081,6 +8043,9 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
       </div>}
       {/* Content */}
       <div style={{ padding: "16px 20px" }}>
+        {/* Who lets them in and the codes, as on Details (owner 2026-12-27). */}
+        <OnSiteContactSection service={service} className="mb-3" />
+        <div className="mb-4 empty:hidden"><ScheduleAccessSection service={service} variant="panel" /></div>
         {loadErrors.length > 0 && !jobCardEnabled && !jobCardLoading && activeSection !== "lawn_plan" && (
           <div role="alert" style={{ border: `1px solid ${D.border}`, padding: 12, marginBottom: 16, fontSize: 14, color: D.text }}>
             <div>Could not load: {loadErrors.join(", ")}.</div>

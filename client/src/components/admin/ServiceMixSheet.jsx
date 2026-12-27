@@ -7,6 +7,7 @@ import { Instructions, MUTED, RED, RateSlider, Row, Section, SoldRow, TankPicker
 import { fieldName } from "../../lib/field-names";
 import { taurusForSheet } from "../../lib/taurus-yearly-limit";
 import ProductName from "./ProductName";
+import ProductPhoto from "../ProductPhoto";
 import { NotToday, SeenList, conditionOf, sentences } from "./SeenProducts";
 import { ProductWarning, useRateWarning, useStepNote, useWarned } from "../ProductWarnings";
 
@@ -131,7 +132,8 @@ export default function ServiceMixSheet({ card, colors, children }) {
       {sides && <div style={{ marginBottom: 12 }}>They mentioned {forPest}. Treat only where there is activity.</div>}
       {mixes.map((rows, i) => <Mix key={rows[0].product.rowId || rows[0].product.id} title={titleOf(rows[0], either, mixes.length > 1 && i + 1)} mix={rows} card={card} />)}
       {sold.length > 0 && <Section title="Added services">{sold.map(({ product }) => <SoldRow key={product.rowId || product.id} product={product} />)}</Section>}
-      {others.length > 0 && <Section title="Only if needed"><SeenList rows={others} protocol={card.protocol} gallons={1} /></Section>}
+      {card.equipment?.length > 0 && <Section title="Equipment">{card.equipment.map(({ key, name, photo }) => <Row key={key}><div style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 500 }}><ProductPhoto url={photo} size={40} enlarge={name} />{name}</div></Row>)}</Section>}
+      {others.length > 0 && <Section title="Only if needed"><SeenList rows={others} protocol={card.protocol} gallons={1} pictures /></Section>}
     </UiSurface>
   );
 }
