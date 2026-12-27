@@ -20,6 +20,7 @@ Fetched: 2026-12-22.
 | `helena.png` | Helena | `https://www.helenaagri.com/apple-touch-icon.png` |
 | `intermountain-turf.jpg` | Intermountain Turf | `https://www.intermountainturf.com/cdn/shop/files/favicon_96x96.jpg?v=1723524966` |
 | `keystone-pest-solutions.ico` | Keystone Pest Solutions | `https://www.keystonepestsolutions.com/favicon.ico` |
+| `mypestwarehouse.jpg` | MyPestWarehouse | `https://mypestwarehouse.com/cdn/shop/files/mypestwarehouse-shield.png?v=1792185759&width=180` (fetched 2026-12-26) |
 | `reinders.png` | Reinders | `https://www.reinders.com/media/favicon/stores/1/favicon.ico` |
 | `seed-world-usa.png` | Seed World USA | `https://www.seedworldusa.com/cdn/shop/files/SeedWorld-Logo_180x180.png?v=1614302276` |
 | `seedbarn.png` | SeedBarn | `https://seedbarn.com/cdn/shop/files/seed_barn_favicon_180x180.png?v=1796939610` |
@@ -33,7 +34,7 @@ Fetched: 2026-12-22.
 
 # Payee logos (money screens)
 
-`client/src/lib/moneyBrands.js` maps a payee to its file, and `PayeeName` shows it. Unknown payees and people have no logo.
+`client/src/lib/moneyBrands.js` maps a payee to its file, and `PayeeName` shows it. Unknown payees and people have no logo. Costco and The Home Depot are also vendors, so `brandLogos.js` uses their files too.
 
 From the company's own website, unaltered. Fetched: 2026-12-22.
 
