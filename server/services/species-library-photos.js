@@ -15,6 +15,8 @@ const PHOTO_DIR = path.join(__dirname, '..', 'data', 'pest-id-photos');
 // noncommercial, blank) is refused.
 const LICENSES = Object.freeze({
   'cc0-1.0': { label: 'CC0 1.0', url: 'https://creativecommons.org/publicdomain/zero/1.0/' },
+  'cc-by-2.0': { label: 'CC BY 2.0', url: 'https://creativecommons.org/licenses/by/2.0/' },
+  'cc-by-sa-2.0': { label: 'CC BY-SA 2.0', url: 'https://creativecommons.org/licenses/by-sa/2.0/' },
   'cc-by-3.0-us': { label: 'CC BY 3.0 US', url: 'https://creativecommons.org/licenses/by/3.0/us/' },
   'cc-by-4.0': { label: 'CC BY 4.0', url: 'https://creativecommons.org/licenses/by/4.0/' },
   'cc-by-sa-4.0': { label: 'CC BY-SA 4.0', url: 'https://creativecommons.org/licenses/by-sa/4.0/' },
