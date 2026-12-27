@@ -10,6 +10,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CompletionPanel, treeShrubHighRateAdvisory, bedFeedRatePer1000 } from './SchedulePage';
+import { keepVisitPick } from '../../lib/visit-rates';
 
 // Minimal typed 'cockroach' schema — same shape lawn-closeout's own typed
 // fixture uses (a real findingsSchema needs no more to render).
@@ -95,6 +96,15 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   localStorage.clear();
+});
+
+it('names a product picked in Diagnose that is not on the form, and keeps the card\'s own products', async () => {
+  stubFetchWithImmediateDefaults();
+  keepVisitPick('cockroach-visit-1', 'pest', 'c3');
+  keepVisitPick('cockroach-visit-1', 'pest', 'extra');
+  render(<CompletionPanel service={cockroachService()} products={[...cockroachCatalog, { id: 'extra', name: 'Extra Bait', category: 'Bait' }]} onClose={vi.fn()} onSubmit={vi.fn()} />);
+  expect(await screen.findByText('Picked in Diagnose and not added yet: Extra Bait.')).toBeTruthy();
+  expect(screen.getAllByText(/Alpine WSG/).length).toBeGreaterThan(0);
 });
 
 it('a re-service booked for a named pest opens on that card, never the house mix', async () => {

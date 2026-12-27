@@ -25,7 +25,7 @@ it('keeps independent growth panels usable when the main feed fails', () => {
   const retry = vi.fn();
   mount({ data: null, errors: { data: new Error('offline') }, onRetry: retry });
   expect(screen.getByRole('alert')).toHaveTextContent('Growth data could not be loaded');
-  for (const label of ['Revenue by city', 'Lead → Booked', 'Marketing attribution', 'By service line']) {
+  for (const label of ['Lead → Booked', 'Marketing attribution']) {
     expect(screen.getByText(label)).toBeInTheDocument();
   }
   expect(screen.queryByText('Active Customers')).not.toBeInTheDocument();
@@ -64,15 +64,19 @@ it('says a marketing card is unavailable, with a retry, instead of showing an em
   expect(retry).toHaveBeenCalledOnce();
 });
 
-it('shows recurring revenue from every plan customer, and a dash rather than $0 without plans', () => {
-  mount({ data: { ...data, recurringPlans: { customers: 233, monthly: 12482.5 } } });
-  expect(screen.getByText('$12,483')).toBeInTheDocument();
-  expect(screen.getByText('233 plan customers')).toBeInTheDocument();
-  cleanup();
+it('leaves out a report that was read and has nothing in it, and keeps one that could not be read', () => {
   mount({ data });
-  expect(screen.getByText('Recurring revenue a month')).toBeInTheDocument();
-  expect(screen.queryByText(/^0 plan customers$/)).not.toBeInTheDocument();
-  expect(screen.queryByText('$0')).not.toBeInTheDocument();
+  for (const label of ['Revenue by city', 'By service line', 'Lead sources', 'Lead funnel', 'Call processing']) expect(screen.queryByText(label)).not.toBeInTheDocument();
+  cleanup();
+  mount({ data, revenueByCity: null, capAlloc: null, serviceLines: { lines: [], caveats: ['Close rate could not be loaded'] } });
+  expect(screen.getByText('Could not load revenue by city.')).toBeInTheDocument();
+  expect(screen.getByText('Could not load lead sources.')).toBeInTheDocument();
+  expect(screen.getByText('Close rate could not be loaded')).toBeInTheDocument();
+});
+
+it('leaves recurring revenue to the scorecard', () => {
+  mount({ data: { ...data, recurringPlans: { customers: 233, monthly: 12482.5 } } });
+  expect(screen.queryByText('Recurring revenue a month')).not.toBeInTheDocument();
 });
 
 it('shows this month\'s revenue once, on the revenue card, and leaves monthly dues to the Retention tab', () => {
@@ -86,7 +90,7 @@ it('shows this month\'s revenue once, on the revenue card, and leaves monthly du
 });
 
 it('puts Log cost with the report that counts logged costs', () => {
-  mount({ data });
+  mount({ data, capAlloc: null, leadFunnel: null });
   const page = document.body.textContent;
   const at = (text) => page.indexOf(text);
   expect(at('Log cost')).toBeGreaterThan(at('Marketing attribution'));
@@ -122,5 +126,4 @@ it('says the call numbers could not load instead of showing zeros', () => {
 it('leaves the lead reports to Quotes', () => {
   mount({ data });
   for (const title of ['Why leads were lost', 'Quote request vs quote wizard', 'Consultations']) expect(screen.queryByText(title)).toBeNull();
-  expect(screen.getByText('Call processing')).toBeInTheDocument();
 });

@@ -67,6 +67,7 @@ export function UnitSelect({ value, ...rest }) {
 }
 
 export const INGREDIENT_MAX = 100; // service_products.active_ingredient: a finished visit copies it there
+const DOCUMENT_LINKS = [["labelUrl", "Label link"], ["sdsUrl", "Safety sheet link"]];
 const AMOUNT = { type: "number", inputMode: "decimal", step: "0.0001" };
 // The form takes the place of a tall opened product, so its top can start above the screen.
 export const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: "nearest" }); };
@@ -100,6 +101,9 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave, ch
         {box("inventoryOnHand", amountLabel("On hand"), AMOUNT)}
         {!form.inBlocks && <Field label="Stock unit"><UnitSelect value={form.inventoryUnit} onChange={set("inventoryUnit")} /></Field>}
         {box("lowStockThreshold", amountLabel("Low at"), AMOUNT)}
+        {"labelUrl" in form && DOCUMENT_LINKS.map(([key, label]) => (
+          <Field key={key} label={label} className="col-span-2"><Input type="url" inputMode="url" value={form[key]} onChange={set(key)} /></Field>
+        ))}
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Button variant="ghost" onClick={onCancel}>Cancel</Button>
@@ -149,6 +153,7 @@ export function ProductNameButton({ product, expanded }) {
         <span className="inv-row-name">
           {label}
           {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
+          {product.missingDocuments?.length > 0 && <span className="block text-alert-fg">{product.missingDocuments.join(", ")}</span>}
         </span>
       </button>
     </div>
@@ -172,6 +177,7 @@ function productFilters(products, canAuthor) {
     { key: "all", label: "Products", value: products.total },
     { key: "in_stock", label: "In Stock", value: products.inStock },
     { key: "low_stock", label: "Low Stock", value: products.lowStock, alert: products.lowStock > 0 },
+    { key: "missing_documents", label: "Missing Documents", value: products.missingDocuments, alert: products.missingDocuments > 0 },
     ...(canAuthor ? [
       { key: "priced", label: "Priced", value: products.priced },
       { key: "needs_price", label: "Needs Price", value: products.needsPrice },
@@ -221,7 +227,7 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
   useLayoutEffect(() => {
     start.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
   }, [search, filter]);
-  const [all, inStock, low, ...pricing] = productFilters(stats?.products || {}, canAuthor);
+  const [all, inStock, low, documents, ...pricing] = productFilters(stats?.products || {}, canAuthor);
   const hasActiveFilter = filter !== "all" || Boolean(search);
   const renderTab = ({ key, label, value, alert }) => (
     <CountTab key={key} label={label} value={value} showCount={Boolean(stats)} active={filter === key}
@@ -248,6 +254,7 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
           {renderTab({ ...all, label: "All" })}
           {renderTab(inStock)}
           {renderTab(low)}
+          {renderTab(documents)}
           {stats && queueShortcuts(stats, canAuthor).map(({ tab, label, value }) => (
             <button key={tab} type="button" onClick={() => onSelectTab?.(tab)} className="inv-tab-btn inv-tab-shortcut u-focus-ring">
               <span className="u-nums font-semibold">{formatStatCount(value)}</span> {label}

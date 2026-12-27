@@ -94,7 +94,7 @@ function GapPromptMicButton({ prompt, serviceId, disabled, onAnswer }) {
   if (!supported) return null;
   const busy = starting || uploading;
   return (
-    <Button type="button" size="sm" variant="secondary" disabled={disabled || busy} onClick={toggle}>
+    <Button type="button" size="sm" variant="primary" disabled={disabled || busy} onClick={toggle}>
       {listening ? 'Stop' : busy ? 'Hearing…' : 'Speak'}
     </Button>
   );
@@ -220,7 +220,7 @@ function CloseoutTriggerBar({ closeout, locked }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-sm text-ui-label text-zinc-800">
       <span>{copy}</span>
-      <Button type="button" size="sm" variant="secondary" disabled={locked || closeout.extracting} onClick={closeout.runExtract}>{btn}</Button>
+      <Button type="button" size="sm" variant="primary" disabled={locked || closeout.extracting} onClick={closeout.runExtract}>{btn}</Button>
     </div>
   );
 }
@@ -280,7 +280,7 @@ export function OneBreathCloseoutStrip({ closeout, locked = false }) {
                   {chk.text}
                   {chk.heard && <span className="tech-visit-heard block mt-0.5">{`Heard: \u201C${chk.heard}\u201D`}</span>}
                 </span>
-                <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} onClick={() => closeout.dismissInternalCheck(idx)}>✓ Done</Button>
+                <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={() => closeout.dismissInternalCheck(idx)}>✓ Done</Button>
               </li>
             ))}
           </ul>

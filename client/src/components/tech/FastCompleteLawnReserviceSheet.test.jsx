@@ -13,7 +13,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { isOnVisit, openLine, pickProduct, searchProducts } from './productLinesTestKit';
 import FastCompleteLawnReserviceSheet from './FastCompleteLawnReserviceSheet';
-import { keepVisitRates } from '../../lib/visit-rates';
+import { keepVisitPick, keepVisitRates, visitPicks } from '../../lib/visit-rates';
 
 // Each test mounts the whole sheet and taps through it: slow on a busy runner.
 vi.setConfig({ testTimeout: 30000 });
@@ -121,6 +121,18 @@ async function readyVisit(request) {
 }
 
 describe('products', () => {
+  test('a suggestion picked with Use in Diagnose starts on and is sent; tapped off, it is forgotten', async () => {
+    keepVisitPick('svc-lawn', 'lawn', 'celsius');
+    const request = await openSheet();
+    await waitFor(() => expect(isOnVisit('Celsius WG')).toBe(true));
+    expect(isOnVisit('Talak 7.9%')).toBe(false);
+    fireEvent.click(tile('Celsius WG'));
+    expect(isOnVisit('Celsius WG')).toBe(false);
+    expect(visitPicks('svc-lawn', 'lawn')).toEqual([]);
+    fireEvent.click(tile('Celsius WG'));
+    expect((await completeBody(request)).products).toMatchObject([{ productId: 'celsius' }]);
+  });
+
   test('the last lawn visit\'s products are suggestions that start off, and nothing is assumed applied', async () => {
     await openSheet();
     for (const name of ['Celsius WG', 'Talak 7.9%', 'Headway G']) {
@@ -394,6 +406,17 @@ describe('rate (mirrors the pest sheet)', () => {
     expect(within(editorFor('Celsius WG')).getByText('0.25 oz/1000sf, last time')).toBeTruthy();
     const body = await completeBody(request);
     expect(body.products[0]).toMatchObject({ productId: 'celsius', rate: 0.25, rateUnit: 'oz/1000sf' });
+  });
+
+  test('on a phone a rate over the label maximum stays in sight with its card shut', async () => {
+    window.innerWidth = 390;
+    try {
+      const last = { totalAmount: 1.5, amountUnit: 'oz', method: 'spot_treatment', areaValue: null, areaUnit: null, applicationRate: 0.25, rateUnit: 'oz/1000sf' };
+      await readyVisit(makeRequest({ context: withLast([{ ...last, productId: 'celsius', name: 'Celsius WG' }, { ...last, productId: 'talak', name: 'Talak 7.9%' }]) }));
+      fireEvent.click(tile('Talak 7.9%'));
+      expect(tile('Celsius WG').getAttribute('aria-expanded')).toBe('false');
+      expect(screen.getByText('Celsius WG: > label max 0.1')).toBeTruthy();
+    } finally { window.innerWidth = 1024; }
   });
 
   test('the last rate applies only at the method it was recorded at; changing the method drops it', async () => {

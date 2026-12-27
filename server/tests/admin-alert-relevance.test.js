@@ -1667,6 +1667,21 @@ describe('customer-contact classes', () => {
     expect((await verdictFor(holdVoicemail(), {})).reason).toBeNull();
   });
 
+  test('a "called back, we still owe" bell closes on a person\'s contact or the visit moving after it, never on a booking or an estimate alone (owner 2026-12-27)', async () => {
+    const chaser = (over = {}) => note({ category: 'missed_call', metadata: { triggerKey: 'promise_chaser', dedupeKey: 'promise_chaser:p:0:2026-12-27', payload: { callLogId: CALL, customerId: CUST, phone: '+15555550101' }, ...over } });
+    mockBundles = new Map();
+    await loadSubjects([chaser()]);
+    expect(mockLoadContactBundles.mock.calls.at(-1)[0].map((i) => [i.kind, i.refs])).toEqual([['customer', { customerId: CUST, phone: '+15555550101', visitMoves: true }]]);
+    expect((await verdictFor(chaser(), { backAt: at(10) })).reason).toBe('A person called back');
+    expect((await verdictFor(chaser(), { inAt: at(10) })).reason).toBe('A person answered their call');
+    expect((await verdictFor(chaser(), { textAt: at(10) })).reason).toBe('Answered by text');
+    expect((await verdictFor(chaser(), { replyAt: at(10) })).reason).toBe('Answered by email');
+    expect(await verdictFor(chaser(), { visitMovedAt: at(10) })).toMatchObject({ reason: "The customer's visit went ahead after the call", undo: true });
+    expect((await verdictFor(chaser(), { textAt: at(-10), visitMovedAt: at(-10), visitAt: at(10), quote: true })).reason).toBeNull();
+    // Put back by a person: only contact after that closes it again.
+    expect((await verdictFor(chaser({ keptOpenAt: at(20) }), { visitMovedAt: at(10), textAt: at(10) })).reason).toBeNull();
+  });
+
   test('a complaint-call bell (call-complaint:<call id>) is its own contact-only class, read by its customer id, and closes only on a person reaching that customer after the bell', async () => {
     const complaint = (over = {}) => note({ category: 'customer', link: `/admin/communications#tab=calls&call=${CALL}`,
       metadata: { dedupeKey: `call-complaint:${CALL}`, doneWhen: 'complaint_answered', customerId: CUST, callLogId: CALL, source: 'call_complaint', ...over } });
@@ -1903,7 +1918,7 @@ describe('customer-contact classes', () => {
     };
 
     describe('voicemail: the visit went ahead', () => {
-      const ran = { visitRanAt: at(30) };
+      const ran = { visitMovedAt: at(30) };
 
       test('it closes with the missed-call lane\'s wording', async () => {
         expect(await judged(voicemail(), ran)).toMatchObject({ cls: 'voicemail_callback', reason: VISIT_RESOLUTION });
@@ -1912,15 +1927,15 @@ describe('customer-contact classes', () => {
 
       test('it applies only when no contact witness does, and only after the call (a visit before it, or no visit, closes nothing)', async () => {
         for (const [over, reason] of [
-          [{ backAt: at(20), visitRanAt: at(30) }, 'A person called back'],
-          [{ inAt: at(20), visitRanAt: at(30) }, 'A person answered their call'],
-          [{ textAt: at(20), visitRanAt: at(30) }, 'Answered by text'],
-          [{ visitAt: at(20), visitRanAt: at(30) }, 'A visit was booked'],
-          [{ quote: true, visitRanAt: at(30) }, 'Estimate was sent'],
-          [{ visitRanAt: at(30) }, VISIT_RESOLUTION],
-          [{ visitRanAt: at(-5) }, null],
-          [{ visitRanAt: T0 }, null],
-          [{ visitRanAt: null }, null],
+          [{ backAt: at(20), visitMovedAt: at(30) }, 'A person called back'],
+          [{ inAt: at(20), visitMovedAt: at(30) }, 'A person answered their call'],
+          [{ textAt: at(20), visitMovedAt: at(30) }, 'Answered by text'],
+          [{ visitAt: at(20), visitMovedAt: at(30) }, 'A visit was booked'],
+          [{ quote: true, visitMovedAt: at(30) }, 'Estimate was sent'],
+          [{ visitMovedAt: at(30) }, VISIT_RESOLUTION],
+          [{ visitMovedAt: at(-5) }, null],
+          [{ visitMovedAt: T0 }, null],
+          [{ visitMovedAt: null }, null],
         ]) expect((await judged(voicemail(), over)).reason).toBe(reason);
       });
 
@@ -2617,7 +2632,7 @@ describe('customer-contact classes', () => {
         expect(await noted(textNote(), { textAt: at(20) }, at(-30))).toMatchObject({ reason: null });
         expect(await noted(textNote(), { textAt: at(20) }, T0)).toMatchObject({ reason: null });
         // a booking, a quote and a bare call are not answers
-        expect(await noted(textNote(), { visitAt: at(20), quote: true, visitRanAt: at(20), staffActionAt: at(20) }, at(30))).toMatchObject({ reason: null });
+        expect(await noted(textNote(), { visitAt: at(20), quote: true, visitMovedAt: at(20), staffActionAt: at(20) }, at(30))).toMatchObject({ reason: null });
       });
 
       test('a visit witness that fails to load is no verdict: the bell stays open and the re-arm pass leaves a closed one alone', async () => {

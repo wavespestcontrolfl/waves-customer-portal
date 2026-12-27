@@ -8,15 +8,15 @@ import { ActionFeedback, Button } from "../ui";
 /** The visit's own panel is at 1000. */
 export const OVER_VISIT = 1100;
 
-// A photo of what is in front of the technician and what it likely is. No product is picked from a name: matching words offered wrong
-// ones (owner 2026-12-27). Products come back with the approved answers list.
-export default function VisitDiagnose({ card, onOther, onClose }) {
+// A photo of what is in front of the technician, what it could be, and what the owner approved to do about it on this stop. No product
+// is picked from a name: matching words offered wrong ones (owner 2026-12-27).
+export default function VisitDiagnose({ card, isAdmin, onOther, onClose }) {
   const lawn = card.serviceLine === "lawn";
   const identify = useIdentify();
-  const use = () => <Button key="use" className="w-full" onClick={onOther}>Other products</Button>;
+  const use = () => <Button key="use" variant="row" className="min-h-11 w-full" onClick={onOther}>Other products</Button>;
   if (identify === undefined) return <InfoSheet title="Diagnose" layer={OVER_VISIT} onClose={onClose}><ActionFeedback>Loading</ActionFeedback></InfoSheet>;
   // Roach, flea and bed bug visits are pest work.
-  const line = ["lawn", "tree_shrub"].includes(card.serviceLine) ? card.serviceLine : "pest";
-  if (identify?.diagnose) return <PhotoDiagnosis layer={OVER_VISIT} line={line} grass={card.lawnGrass?.grassType || null} use={use} onClose={onClose} />;
+  const line = { lawn: "lawn", tree_shrub: "tree_shrub", palm: "tree_shrub" }[card.serviceLine] || "pest";
+  if (identify?.diagnose) return <PhotoDiagnosis layer={OVER_VISIT} line={line} grass={card.lawnGrass?.grassType || null} visitId={card.serviceId} isAdmin={isAdmin} other={use()} onClose={onClose} />;
   return lawn ? <DiagnoseSheet layer={OVER_VISIT} use={use} onClose={onClose} /> : <IdentifySheet layer={OVER_VISIT} title="Diagnose" mode="pest" line={card.serviceLine} use={use} onClose={onClose} />;
 }

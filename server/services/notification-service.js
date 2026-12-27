@@ -1453,6 +1453,9 @@ const NotificationService = {
       .where({ recipient_type: 'admin', category: 'missed_call' })
       .whereRaw("metadata->>'triggerKey' = ?", [triggerKey]), 'supersede')
       .whereRaw("metadata->'payload'->>'callLogId' = ?", [String(callLogId)])
+      // A "we still owe" bell a person put back (Undo) stays theirs: the relevance sweep closes it on contact after that,
+      // or once the promise is closed.
+      .whereRaw("(metadata->>'triggerKey' <> 'promise_chaser' OR metadata->>'keptOpenAt' IS NULL)")
       .update(doneColumns({ by: 'supersede', resolution, keepExisting: true }));
   },
 

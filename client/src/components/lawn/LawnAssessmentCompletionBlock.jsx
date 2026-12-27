@@ -560,8 +560,8 @@ function LawnAssessmentCompletionBlock({
         {!hasResult && !compact && (
           <>
             <Button
-              variant="secondary"
-              className={PILL_OUTLINE}
+              variant="primary"
+              className={PILL}
               onClick={openPhotoPicker}
               disabled={disabled || photos.length >= photoCap || confirming || !modeKnown}
             >
@@ -592,16 +592,16 @@ function LawnAssessmentCompletionBlock({
               onRemovePhoto={(idx) => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
               troubleRow={<ProblemSpotAnchorRow photos={photos} shotList={shotList} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />}
               gaugeRow={showGaugeReading && gaugeInSlots ? (
-                <li data-testid="lawn-length-row" className="flex items-center gap-2 rounded-[12px] border border-[#E5E5E5] bg-white px-3 py-2">
+                <div data-testid="lawn-length-row" className="flex items-center gap-2 rounded-[12px] border border-[#E5E5E5] bg-white px-3 py-2">
                   <div className="min-w-0 flex-1 text-14 font-medium text-zinc-900">Lawn length (inches)</div>
                   {gaugeInput}
-                </li>
+                </div>
               ) : null}
             />
           )}
           <ProblemSpotAnchorRow show={!showQuickSlots} photos={photos} shotList={shotList} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />
           {photos.length > 0 && (
-            <div className="flex flex-wrap gap-2">
+            <div className="u-scroll-strip flex gap-3 pr-2 pt-2">
               {photos.map((photo, index) => (
                 <div key={`${photo.name}-${index}`} className="relative w-28">
                   <img
@@ -687,8 +687,8 @@ function LawnAssessmentCompletionBlock({
             )}
             {(hasResult || confirmed || photos.length > 0) && (
               <Button
-                variant="secondary"
-                className={PILL_OUTLINE}
+                variant="primary"
+                className={PILL}
                 onClick={() => {
                   autoCompare.cancelPending();
                   setPhotos([]); setResult(null); setVisitReview(null);

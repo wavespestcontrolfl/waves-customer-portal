@@ -103,7 +103,7 @@ export function TruckNeeds({ row, isAdmin, later, onCounted }) {
         </Section>
       )}
       {row.tanks?.map((tank, index) => <TankCard key={`${row.technicianId} ${tank.key}`} title={row.tanks.length > 1 ? `Tank ${index + 1}` : 'Tank'} tank={tank} later={later} note={index ? null : notMeasured(row)} />)}
-      {row.bring.length > 0 && <Section title="Bring">{row.bring.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={gearName(item, later)} note={notMeasured(item)} />)}</Section>}
+      {row.bring.length > 0 && <Section title="Bring">{row.bring.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={gearName(item, later)} note={notMeasured(item) || item.flow} />)}</Section>}
       <ProductSection title="Load" items={row.load} row={row} onCounted={onCounted} />
       <ProductSection title="Stock" items={row.onTruck?.map((item) => ({ ...item, need: item.amount }))} row={row} onCounted={onCounted} />
     </>

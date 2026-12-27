@@ -67,7 +67,7 @@ function PdfPreviewBody({ loading, error, data, onRetry }) {
     return (
       <div style={{ maxWidth: 460, margin: '24px auto', display: 'grid', gap: 12 }}>
         <ActionFeedback error>{error}</ActionFeedback>
-        <Button type="button" variant="secondary" onClick={onRetry}>Retry</Button>
+        <Button type="button" variant="primary" onClick={onRetry}>Retry</Button>
       </div>
     );
   }
@@ -156,7 +156,7 @@ export default function InspectionPdfPreviewButton({ show = true, previewRequest
     <>
       <Button
         type="button"
-        variant="secondary"
+        variant="primary"
         className="tech-visit-action tech-visit-wide"
         style={{ marginBottom: 12 }}
         disabled={locked}

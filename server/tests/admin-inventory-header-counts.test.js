@@ -27,6 +27,7 @@ jest.mock('../middleware/admin-auth', () => ({
 
 const db = require('../models/db');
 const router = require('../routes/admin-inventory');
+const { MISSING_DOCUMENTS_SQL } = require('../services/product-missing-documents');
 const { listRestockRequests } = require('../services/inventory-restock-queue');
 
 function handler(method, path) {
@@ -52,7 +53,7 @@ beforeEach(() => {
   db.state.answer = (sql) => {
     for (const table of failing) if (fromTable(sql, table)) throw new Error(`synthetic ${table} read failure`);
     if (fromTable(sql, 'products_catalog') && sql.includes('total_products')) {
-      return [{ total_products: 3, priced: 1, needs_price: 2, in_stock: 2, low_stock: 0, avg_price: 10 }];
+      return [{ total_products: 3, priced: 1, needs_price: 2, in_stock: 2, low_stock: 0, missing_documents: 1, avg_price: 10 }];
     }
     if (fromTable(sql, 'price_approval_events')) return [{ count: '3' }];
     if (fromTable(sql, 'price_approvals')) return [{ pending: 4, approved: 1, rejected: 0 }];
@@ -67,7 +68,7 @@ describe('GET /stats', () => {
     const { res, next } = await call('get', '/stats');
     expect(next).not.toHaveBeenCalled();
     expect(res.body).toMatchObject({
-      products: { total: 3, priced: 1, needsPrice: 2, inStock: 2, lowStock: 0 },
+      products: { total: 3, priced: 1, needsPrice: 2, inStock: 2, lowStock: 0, missingDocuments: 1 },
       approvals: { pending: 7, approved: 1, rejected: 0 }, // 4 approvals and 3 vendor price updates
       restockRequests: { open: 5 },
     });
@@ -132,6 +133,19 @@ describe('GET / (product list)', () => {
     const reads = db.state.queries.filter((q) => fromTable(q.sql, 'products_catalog'));
     expect(reads).toHaveLength(2);
     for (const { sql } of reads) expect(sql).toContain(rule);
+  });
+
+  test.each(['admin', 'technician'])('the Missing Documents list and count use one rule for a %s', async (techRole) => {
+    const { res } = await call('get', '/stats', { techRole });
+    expect(res.body.products.missingDocuments).toBe(1);
+    const stats = db.state.queries.find((q) => fromTable(q.sql, 'products_catalog'));
+    expect(stats.sql).toContain(`${MISSING_DOCUMENTS_SQL}) as missing_documents`);
+
+    db.state.queries = [];
+    await call('get', '/', { techRole, query: { stock: 'missing_documents', page: '1', limit: '50' } });
+    const reads = db.state.queries.filter((q) => fromTable(q.sql, 'products_catalog'));
+    expect(reads).toHaveLength(2);
+    for (const { sql } of reads) expect(sql).toContain(MISSING_DOCUMENTS_SQL);
   });
 
   test('the Priced list uses the Priced card\'s rule: a product flagged for review is not listed even with an old price', async () => {

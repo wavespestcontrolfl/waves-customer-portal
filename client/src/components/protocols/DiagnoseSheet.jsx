@@ -56,20 +56,24 @@ export function useDiagnosis(read) {
 }
 
 // Each comes off with the × in its corner (owner 2026-12-24).
+export function PhotoTile({ photo: { id, previewUrl }, number, onRemove }) {
+  return (
+    <div className="relative">
+      <img src={previewUrl} alt={`Photo ${number}`} className="block aspect-square w-full rounded-[14px] object-cover" />
+      {onRemove && (
+        <button type="button" aria-label={`Remove photo ${number}`} onClick={() => onRemove(id)}
+          className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center border-0 bg-transparent p-0 text-zinc-900 u-focus-ring">
+          <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-white"><X size={18} /></span>
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function Photos({ photos, onRemove }) {
   return (
     <ul aria-label="Photos" className="m-0 grid list-none grid-cols-3 gap-3 p-0">
-      {photos.map(({ id, previewUrl }, i) => (
-        <li key={id} className="relative">
-          <img src={previewUrl} alt={`Photo ${i + 1}`} className="block aspect-square w-full rounded-[14px] object-cover" />
-          {onRemove && (
-            <button type="button" aria-label={`Remove photo ${i + 1}`} onClick={() => onRemove(id)}
-              className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center border-0 bg-transparent p-0 text-zinc-900 u-focus-ring">
-              <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-white"><X size={18} /></span>
-            </button>
-          )}
-        </li>
-      ))}
+      {photos.map((photo, i) => <li key={photo.id}><PhotoTile photo={photo} number={i + 1} onRemove={onRemove} /></li>)}
     </ul>
   );
 }

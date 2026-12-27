@@ -48025,23 +48025,6 @@
         }
       ]
     },
-    "server/routes/admin-ical-history.js": {
-      "routerGuard": "technician_or_admin",
-      "routes": [
-        {
-          "line": 13,
-          "method": "GET",
-          "path": "/",
-          "guards": []
-        },
-        {
-          "line": 103,
-          "method": "GET",
-          "path": "/timeline",
-          "guards": []
-        }
-      ]
-    },
     "server/routes/admin-import-sheets.js": {
       "routerGuard": "admin",
       "routes": [

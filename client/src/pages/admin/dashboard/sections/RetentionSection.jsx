@@ -1,14 +1,14 @@
 // admin-ui-standard: v1
 import DashboardFeed from "../DashboardFeed";
 import {
+  ChartCard,
   RetentionCohortGrid,
   fmtInt,
   fmtMoney,
   fmtMoneyCompact,
 } from "../../../../components/dashboard/charts";
 import DashboardSection from "../DashboardSection";
-import FoldCard from "../FoldCard";
-import { KpiStrip, KpiTile, signed } from "../KpiTile";
+import { KnownTile, KpiStrip, KpiTile, signed } from "../KpiTile";
 import MonthlyDuesCards from "../MonthlyDuesCards";
 import { cohortHead } from "../section-headlines";
 
@@ -28,12 +28,13 @@ function NetTile({ change, lost, fmt, fmtSub = fmt, ...tile }) {
 
 function ReportQualityTile({ reportEngagement }) {
   const rs = reportEngagement?.reserviceWithin14Days;
-  const pest = rs?.pest || {};
-  const lawn = rs?.lawn || {};
-  const visits = (Number(pest.visits) || 0) + (Number(lawn.visits) || 0);
-  const reserviced = (Number(pest.reserviced) || 0) + (Number(lawn.reserviced) || 0);
+  const both = (key) => (Number(rs?.pest?.[key]) || 0) + (Number(rs?.lawn?.[key]) || 0);
+  const visits = both("visits");
+  const reserviced = both("reserviced");
   const rate = visits > 0 ? Math.round((reserviced / visits) * 1000) / 10 : null;
   const openRate = reportEngagement?.total?.open_rate_pct;
+  // No visit is 14 days old yet: the opens stand alone.
+  if (rs && rate == null) return <KnownTile known={openRate} label="Reports Opened" value={`${openRate}%`} sub="last 30d" />;
   const openNote = openRate != null ? `${openRate}% reports opened` : "report opens unavailable";
   return (
     <KpiTile
@@ -105,6 +106,7 @@ export default function RetentionSection({
   pending = {},
   onRetry,
 }) {
+  const joined = cohort?.cohorts?.filter((c) => c.size > 0);
   const feed = (key, value, label) => ({ value, label, onRetry, pending: pending[key] });
   return (
     <DashboardSection id="retention" title="Retention">
@@ -123,11 +125,13 @@ export default function RetentionSection({
         onRetry={onRetry}
       />
 
-      <FoldCard {...cohortHead(cohort)}>
-        <DashboardFeed {...feed("cohort", cohort, "retention cohorts")}>
-          <RetentionCohortGrid cohorts={cohort?.cohorts} maxOffset={cohort?.maxOffset} />
-        </DashboardFeed>
-      </FoldCard>
+      {(!cohort || joined?.length > 0) && (
+        <ChartCard {...cohortHead(cohort)} className="mb-4 md:mb-5">
+          <DashboardFeed {...feed("cohort", cohort, "retention cohorts")}>
+            <RetentionCohortGrid cohorts={joined} maxOffset={cohort?.maxOffset} />
+          </DashboardFeed>
+        </ChartCard>
+      )}
     </DashboardSection>
   );
 }

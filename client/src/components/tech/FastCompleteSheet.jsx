@@ -97,6 +97,8 @@ import {
 } from './FastCompleteProductSizing';
 import { listsProducts, onPestLines, protocolRows } from '../../lib/protocol-sheet-rows';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
+import useVisitPicks from './useVisitPicks';
+import { pickLineFor } from '../../lib/visit-rates';
 import {
   categoryLabel, hasAmount, productUnits, rowAmount, stockHolds,
 } from '../../lib/fast-complete-products';
@@ -119,7 +121,7 @@ import { customerMessagesFromContext } from './CustomerMessages';
 import ProductsHead from './ProductsHead';
 import ProductList from './ProductList';
 import PestProductLines from './PestProductLines';
-import { blankRows, inOneUnit, insideSprayRows, pestTankOf } from '../../lib/pest-sheet-rows';
+import { blankRows, inOneUnit, insideSprayRows, pestTankOf, tapPatches } from '../../lib/pest-sheet-rows';
 import AreaAddOnAmounts from './AreaAddOnAmounts';
 import { addOnRowsHold, seedAddOnRows } from '../../lib/area-addon-report-rows';
 import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
@@ -965,6 +967,8 @@ function patchedRow(row, patch, ctx, visitMethod = DEFAULT_METHOD) {
   return sizedForMethod(mergeRowPatch(before, patch), ctx, method);
 }
 
+const withPatches = (rows, patches) => rows.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row));
+
 // The products on the sheet: the house mix it opened with, plus what the tech
 // added from the picker. One product, one row (/complete keeps only the
 // first row per product); an added product's editor is open while the tech
@@ -993,7 +997,11 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     return withOutsideSpray(ctx.houseMix || onPestLines(ctx) ? inOneUnit(own) : own, ctx, rowMethod(own, visitMethod));
   }, [ctx, serviceType, commonById, lane]);
   const addProduct = useCallback((product, visitMethod) => {
-    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [...prev, addedRow(product, visitMethod)]));
+    setRows((prev) => {
+      const here = prev.find((row) => row.productId === product.id);
+      if (!here) return [...prev, addedRow(product, visitMethod)];
+      return here.active ? prev : withPatches(prev, tapPatches(prev, here)); // on the sheet and off: on again, as a tap would
+    });
     setEditingId(product.id);
   }, [addedRow]);
   const addProtocolPickerProduct = useCallback((pickerItem, visitMethod) => {
@@ -1017,13 +1025,14 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     return inserted;
   }, [ctx.products, serviceType, lane]);
   const scaleRows = useCallback((patches) => {
-    setRows((prev) => prev.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row)));
+    setRows((prev) => withPatches(prev, patches));
   }, []);
   const removeRow = useCallback((productId) => {
     removedIdsRef.current.add(String(productId));
     setRows((prev) => prev.filter((row) => row.productId !== productId));
     setEditingId(null);
   }, []);
+  useVisitPicks(ctx.visit?.id, pickLineFor(serviceType), ctx.products, rows, addProduct, removeRow);
   // A rate typed for one spray method doesn't carry to another; keep auto-sized tank concentration (0.4 fl oz/gal Taurus).
   const followVisitMethod = useCallback((visitMethod) => {
     setRows((prev) => prev.map((row) => {
@@ -1246,7 +1255,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
         coverProps={picker.coverProps}
       >
         {stockRow && !locked && (
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checkingStock} disabled={voiceMicPending} onClick={checkStock}>Check stock</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} disabled={voiceMicPending} onClick={checkStock}>Check stock</Button>
         )}
       </CompleteFooter>
       {picker.sheet}
@@ -2488,7 +2497,7 @@ function ReportFlowForm({
     setCheckingStock(false);
   };
   const stockButton = generateMissing.stockRow && !locked ? (
-    <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
+    <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
   ) : null;
 
   const write = async (fresh) => {
@@ -2703,7 +2712,7 @@ function TraceFooterButtons({ locked, onRetryTrace, onRemoveTrace, removingTrace
   return (
     <>
       {onRetryTrace && (
-        <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={onRetryTrace}>Check the trace again</Button>
+        <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={onRetryTrace}>Check the trace again</Button>
       )}
       {onRemoveTrace && (
         <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={removingTrace} disabled={locked} onClick={onRemoveTrace}>Remove the trace</Button>
@@ -3132,7 +3141,7 @@ function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts
       <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={onChange} />
       <div className="tech-product-editor-actions">
         <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>
-        {onDone && <Button type="button" variant="secondary" className="tech-visit-action tech-visit-primary" disabled={locked} onClick={onDone}>Done</Button>}
+        {onDone && <Button type="button" variant="primary" className="tech-visit-action tech-visit-primary" disabled={locked} onClick={onDone}>Done</Button>}
       </div>
     </div>
   );
@@ -3246,7 +3255,7 @@ function PhotosSection({ serviceId, request, photos, locked }) {
         <h3 className="tech-visit-section-title">Photos</h3>
         <span className="tech-visit-muted">{count ? `${count} added` : 'Optional'}</span>
       </div>
-      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={photos.open} disabled={locked}>
+      <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={photos.open} disabled={locked}>
         Photos
       </Button>
     </section>

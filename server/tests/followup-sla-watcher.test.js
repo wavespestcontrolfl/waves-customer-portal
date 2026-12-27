@@ -129,7 +129,7 @@ function mockDb({ activity = {}, call = null, standingRow = null, settled = [], 
       return q;
     };
     for (const name of ['where', 'orWhere', 'orWhereRaw', 'whereRaw', 'whereNot', 'whereNull', 'whereNotNull', 'orWhereNotNull', 'whereIn',
-      'orWhereIn', 'whereNotExists', 'whereNotIn', 'forUpdate', 'orderBy', 'limit']) q[name] = chain(name);
+      'orWhereIn', 'orWhereNotIn', 'whereNotExists', 'whereNotIn', 'forUpdate', 'orderBy', 'limit']) q[name] = chain(name);
     q.modify = (fn) => { fn(q); return q; };
     q.first = async () => {
       if (table === 'call_commitments') {
@@ -661,7 +661,8 @@ test('only a booking someone made counts — generated series children (top-up, 
   mockDb({ activity: { scheduled_services: true } });
   listOpenCommitments.mockResolvedValue([row('a')]);
   await runFollowUpSlaWatcher({ now: NOW });
-  expect(argsOf('scheduled_services', 'whereNull')).toEqual([['recurring_parent_id'], ['parent_service_id']]);
+  // The last one is the visit-moved read (never a cancelled or no-show visit).
+  expect(argsOf('scheduled_services', 'whereNull')).toEqual([['recurring_parent_id'], ['parent_service_id'], ['status']]);
   // A booking later cancelled does not count either.
   expect(argsOf('scheduled_services', 'whereNotIn')).toEqual([['status', ['cancelled', 'canceled']]]);
 });
@@ -719,9 +720,9 @@ test('the re-check under the lock is batched — three queries however many prom
   mockDb();
   listOpenCommitments.mockResolvedValue(Array.from({ length: 12 }, (_, i) => row(`r${i}`)));
   await runFollowUpSlaWatcher({ now: NOW });
-  // Scan + re-check: two passes, each one query per evidence table.
+  // Scan + re-check: two passes, each one query per kind of evidence (visits: one booked, one that moved).
   expect(queriesOn('sms_log')).toHaveLength(2);
-  expect(queriesOn('scheduled_services')).toHaveLength(2);
+  expect(queriesOn('scheduled_services')).toHaveLength(4);
 });
 
 test('after a callback-card rollback a stored snooze postpones nothing', () => {

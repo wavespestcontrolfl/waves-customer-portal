@@ -43,7 +43,7 @@ function useStaffPhoto({ id, photoUrl }, { small = false, enabled = true } = {})
 }
 
 // Small list picture. It loads only when its row comes near the screen.
-export function PestPhotoThumb({ photo }) {
+export function PestPhotoThumb({ photo, large = false }) {
   const ref = useRef(null);
   const [near, setNear] = useState(typeof IntersectionObserver === 'undefined');
   const { src } = useStaffPhoto(photo, { small: true, enabled: near });
@@ -56,7 +56,7 @@ export function PestPhotoThumb({ photo }) {
     return () => observer.disconnect();
   }, [near]);
   return (
-    <span ref={ref} aria-hidden="true" data-testid="pest-photo-thumb" className="block h-14 w-14 shrink-0 overflow-hidden rounded-[10px] bg-surface-sunken">
+    <span ref={ref} aria-hidden="true" data-testid="pest-photo-thumb" className={cn('block shrink-0 overflow-hidden rounded-[10px] bg-surface-sunken', large ? 'h-[72px] w-[72px]' : 'h-14 w-14')}>
       {src && <img src={src} alt="" className="block h-full w-full object-cover" />}
     </span>
   );

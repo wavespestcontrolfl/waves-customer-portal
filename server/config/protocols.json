@@ -4,9 +4,6 @@
       "name": "St. Augustine Lawn Care Protocol",
       "notes": [
         "⚠ No SpeedZone on any variety of this grass (Waves rule). Use Celsius WG for broadleaf, inside its yearly limit.",
-        "⚠ PRODIAMINE TIMING: Apply Visit 1 by January 15. Soil temps can hit 55°F germination window by late Jan in Sarasota/Man",
-        "⚠ CELSIUS CAP: Maximum 3 applications per property per year. Log every Celsius app. If maxed, use Blindside WDG or Three",
-        "⚠ K-FLOW ROTATION: Jun + Sep = K-Flow. Aug = Mg/Ca supplement. Do NOT apply K-Flow every blackout m",
         "★ NEW v4: N RATE CONTROL — Explicit lb N/1,000 per visit in Notes. Annual target: Basic/Std 1.5 lb N, Enh/Prem 3.0 lb N.",
         "★ NEW v4: Soil-test branching — P index >80 skip 24-2-11, K >80 ppm skip K-Flow. Chinch IPM ≥20/sq ft threshold + MOA ro",
         "★ NEW v4: FRAC rotation — Headway (11+3) Jan → Medallion (12) Feb → Armada (3+11) Oct, only on areas with large patch.",
@@ -875,6 +872,7 @@
       "Pollinator gate required before insecticide",
       "Oil applications require plant/weather safety check",
       "Copper is separate from routine oil tanks",
+      "Iron and manganese stain concrete, pavers, stucco and painted surfaces (chelated iron, Nutra-TECH micronutrients, High Manganese Combo, any granule with iron). Keep them off driveways, sidewalks, walls and pool decks. If any lands there, sweep granules back onto the lawn or bed, and rinse spray onto the grass with clean water right away, before it dries. Never toward a street or storm drain.",
       "IRAC/FRAC log required after every product use",
       "Injections are separate add-ons, not tier inclusions",
       "Post the Florida lawn/ornamental pesticide notice sign (FL s. 482.2265) at a conspicuous point of entry after every lawn or landscape pesticide application."
@@ -1849,6 +1847,7 @@
     "safety_rules": [
       "Maintain a 25 ft water setback from lakes, ponds, rivers, streams, marshes, and canals when spraying LESCO Crosscheck Plus (bifenthrin label).",
       "LESCO Crosscheck Plus at windows, doors, and eaves: 1-inch pin stream only; avoid runoff onto impervious pavement or storm drains.",
+      "LESCO Crosscheck Plus, Demand CS, Onslaught FastCap and Tekko Pro: on driveways, sidewalks and patios, spot or crack-and-crevice treatment only (labels).",
       "Follow the job-card Taurus SC yearly counter: 0.03% (1.6 fl oz per 4-gal FlowZone) max 4/yr with no prior 0.06% treatments, 2/yr after one 0.06%, 0 after two 0.06%.",
       "Never spray LESCO Crosscheck Plus or other repellents over or around Trelona termite bait stations.",
       "Keep sprays off blooming plants while bees forage; keep people and pets clear of treated surfaces until dry."
@@ -2192,6 +2191,8 @@
         "safety": [
           "Never spray over or around Trelona termite bait stations.",
           "Crosscheck at windows, doors and eaves: 1-inch pin stream only.",
+          "LESCO Crosscheck Plus, Demand CS, Onslaught FastCap and Tekko Pro: on driveways, sidewalks and patios, spot or crack-and-crevice treatment only (labels).",
+          "Demand inside: cracks, crevices and spots. Never a pin stream or coarse spray across carpet or open hard surfaces (label).",
           "Stay 25 ft from ponds, lakes, streams, canals and marshes. Keep spray out of drains and gutters.",
           "Inside: take pets and birds out, cover fish tanks, and keep spray off food and dishes.",
           "Keep sprays off blooming plants while bees forage; keep people and pets clear of treated surfaces until dry."
@@ -3800,6 +3801,8 @@
     "safety_rules": [
       "Confirm interior re-entry and ventilation instructions when interior products are applied.",
       "Keep bait away from spray contamination and cleaning products.",
+      "Cover or remove food, dishes, cooking tools and fish tanks before spraying. Keep people and pets out until the spray is dry.",
+      "Gentrol Complete: indoors only, in cracks, crevices and spots. Never a pin stream or coarse spray across carpet or open hard surfaces, and never on furniture or a mattress where people sit or lie (label).",
       "Verify progress on German roach jobs by live sightings, and glue boards where placed.",
       "Schedule follow-up when live German roach activity is confirmed."
     ],
@@ -4393,6 +4396,7 @@
     "safety_rules": [
       "Confirm the prep is done before treating: bedding and clothes bagged for a hot dryer cycle, clutter cleared from the bed area.",
       "Only the mattress-labeled spray goes on a mattress or box spring. The crack-and-crevice spray and the dust never do.",
+      "Crossfire: test a hidden spot of fabric for staining first (label).",
       "People and pets stay out until the spray is dry. Cover fish tanks and turn off their air pumps.",
       "Do not apply any product as a fog or space spray. Keep dust out of electrical boxes and off surfaces people touch."
     ],
@@ -4885,6 +4889,7 @@
       "Obtain and verify the signed Florida consumer notice (FDACS-13692) and required customer disclosures before work begins; post any required treatment notice on site.",
       "Use exact work-order product and label rate (never weaker than 0.8 fl oz/gal for 0.06% Termidor/Taurus trenching).",
       "Maintain label setbacks from wells, cisterns, French drains, ponds, and storm drains; never apply to saturated or frozen soil.",
+      "Termidor SC sprayed on the outside foundation: keep it off the driveway, the garage door, the wall above them and the joint between garage and driveway (label).",
       "Wear chemical-resistant gloves, protective eyewear, long sleeves, and long pants; keep people and pets out of the work zone until dry.",
       "Diagram treated linear footage, drill points, inaccessible areas, and total gallons applied on the job record."
     ],
@@ -5094,7 +5099,7 @@
           "enhanced": false,
           "premium": true
         },
-        "notes": "Preconstruction compliance is state-audited (FL s. 482.0815). Verify FDACS new-construction product approval and notice filing before spraying. Tell the customer / builder: do not disturb treated fill before pouring the slab, and schedule the final perimeter grade treatment right after final grading.",
+        "notes": "Spray the soil with the Udor on Tank #2: coarse tip, under 25 PSI at the nozzle while spraying. Preconstruction compliance is state-audited (FL s. 482.0815). Verify FDACS new-construction product approval and notice filing before spraying. Tell the customer / builder: do not disturb treated fill before pouring the slab, and schedule the final perimeter grade treatment right after final grading.",
         "mixRates": [
           {
             "product": "Termidor SC",
@@ -5104,8 +5109,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "tank_110_2"
             ],
             "sprayVolume": "Horizontal: 1.0 to 1.5 gal per 10 sq ft; vertical/footers: 4 gal per 10 linear ft per ft of depth; plumbing/utility penetrations: 1 gal per sq ft. 100 gal tank: 78 fl oz (label table); 110 gal rig: 88 fl oz",
             "limit": "Verify on current FDACS new-construction approved termiticide list; never weaker than 0.8 fl oz per gal (0.06%)",
@@ -5120,8 +5124,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "tank_110_2"
             ],
             "sprayVolume": "Horizontal: 1.0 to 1.5 gal per 10 sq ft; vertical/footers: 4 gal per 10 linear ft per ft of depth; plumbing/utility penetrations: 1 gal per sq ft. 100 gal tank: 78 fl oz (label table); 110 gal rig: 88 fl oz",
             "limit": "Verify on current FDACS new-construction approved termiticide list; never weaker than 0.8 fl oz per gal (0.06%)",

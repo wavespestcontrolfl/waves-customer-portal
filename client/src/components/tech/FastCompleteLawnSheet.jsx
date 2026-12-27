@@ -93,6 +93,7 @@
 // form button only when the server refused a saved attempt's retry there
 // (HandoffHeldView).
 import { atVisitRate, visitRate, visitRateIn } from '../../lib/visit-rates';
+import useVisitPicks from './useVisitPicks';
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import AdminLink from '../admin/AdminLink';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -137,6 +138,7 @@ import {
   SEND_LABEL,
 } from './FastCompleteParts';
 import LawnProductLine, { LawnSizeField } from './LawnProductLine';
+import { ProductNote, ProductSlides } from './ProductList';
 import ProductsHead from './ProductsHead';
 import { BlogPostSection, CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, useBlogPostOffer } from './FastCompleteReport';
 import TechTreatmentZoneModal from './TechTreatmentZoneModal';
@@ -1188,6 +1190,7 @@ function useProductRows(ctx, catalog, initialDraft = null) {
   // Searched for or said aloud: a product with a line this month starts as if that line were tapped (gallons, not grams).
   const lineFor = useCallback((product) => ({ planned: (spotRules && programItemOf(ctx, product)) || null }), [ctx, spotRules]);
   const pickProduct = useCallback((product) => addProduct(product, lineFor(product)), [addProduct, lineFor]);
+  useVisitPicks(visitId, 'lawn', catalog, rows, pickProduct, removeRow);
   const makeRow = useCallback((product) => productRow(product, { added: true, spotRules, visitId, ...lineFor(product) }), [lineFor, spotRules, visitId]);
   const applyVoiceFill = useCallback((added, patches) => {
     setRows((prev) => {
@@ -1589,7 +1592,7 @@ function HandoffHeldView({ submission, onFullForm }) {
       <RefusalBlock submission={submission} keptNotice={HANDOFF_REJECTED_COPY_NOTICE} />
       {fixable && (
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={() => onFullForm?.()}>Full form</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={() => onFullForm?.()}>Full form</Button>
         </div>
       )}
     </div>
@@ -1630,7 +1633,7 @@ function waitingView(ctx, catalog, catalogError) {
         <>
           {message(ctx.loadError, true)}
           <div className="tech-visit-actions">
-            <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
+            <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
           </div>
         </>
       ),
@@ -1863,7 +1866,7 @@ function TetrinoScoutSection({ value, onChange, onSave, busy, error, saved, lock
         </label>
       )}
       {error && <p className="tech-visit-muted text-red-700" role="alert">{error}</p>}
-      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={busy} disabled={locked || !eligible} onClick={onSave}>
+      <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={busy} disabled={locked || !eligible} onClick={onSave}>
         {treating ? 'Use this decision in the plan' : 'Record scout-only decision'}
       </Button>
     </section>
@@ -2163,7 +2166,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
         coverProps={picker.coverProps}
       >
         {(stockRow || submission.error === STOCK_LOCKOUT_MESSAGE) && !locked && (
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
         )}
       </CompleteFooter>
       {picker.sheet}
@@ -2185,7 +2188,10 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, go
   const view = addOnsView({ addOns: ctx.addOns, weedMix, chinch, guideCards: guideCardsOf(guide), guideChecks, gov, catalog, on });
   const addOnLines = (spot) => view.items.filter((item) => isSpotItem(item) === spot)
     .map((item) => <AddOnLine key={item.productId} item={item} sod={sodLineOf(newSod, item.productId)} seen={lastSeen(areas, troubleTypeOfProduct(item.product))} gov={gov} locked={locked} onAdd={addProduct} />);
+  const addOnRows = (spot) => view.items.filter((item) => isSpotItem(item) === spot).map((item) => ({ productId: item.productId, active: false }));
   const line = { ctx, lawnSqft, locked, notesOf, updateRow };
+  const mixes = mixesOf(rows.filter(isWeedSpot));
+  const spotRows = allLines.filter(({ row, off }) => row.spotLine && !off).map(({ row }) => row);
   return (
     <section className="tech-visit-choice-section">
       <ProductsHead search={inlineSearch} />
@@ -2195,15 +2201,15 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, go
       {newSod?.noWholeLawn && <p className="tech-visit-muted" role="status">{newSod.noWholeLawn}</p>}
       <LawnSizeField {...lawnSize} locked={locked} />
       {propertyAreasSlot}
-      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-pest-lines">
+      <ProductSlides rows={[...lines.map(({ row, off }) => ({ ...row, active: !off })), ...addOnRows(false)]}>
         {lines.map(({ row, off }) => <SheetProduct key={row.productId} row={row} off={off} onTap={() => (off ? products.putBack(row) : takeOff(row))} {...line} />)}
         {addOnLines(false)}
-      </div>
+      </ProductSlides>
       <TreatmentGuide newSod={newSod} guide={guide} checks={guideChecks} onCheck={onGuideCheck} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
       <HeldLines items={splitHeldPlanned(uniquePlanned(ctx.planned), newSod).held} newSod={newSod} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
-      <SpotTreatments newSod={newSod} view={view} weedMix={weedMix} chinch={chinch} areas={areas} on={on} catalog={catalog} locked={locked} onAdd={addProduct} markChinch={ctx.lawnReportTies ? { tapped: chinchTap, onTap: onChinchTap } : null}>
-        {mixesOf(rows.filter(isWeedSpot)).map((mix) => <SheetWeedMix key={`mix-${mix[0].weedGroup}`} mix={mix} onRemove={() => mix.forEach(takeOff)} {...line} />)}
-        {allLines.filter(({ row, off }) => row.spotLine && !off).map(({ row }) => <SheetProduct key={row.productId} row={row} onTap={() => takeOff(row)} {...line} />)}
+      <SpotTreatments onVisit={[...mixes.map((mix) => ({ ...mix[0], productId: mix[0].weedGroup })), ...spotRows]} offered={addOnRows(true)} newSod={newSod} view={view} weedMix={weedMix} chinch={chinch} areas={areas} on={on} catalog={catalog} locked={locked} onAdd={addProduct} markChinch={ctx.lawnReportTies ? { tapped: chinchTap, onTap: onChinchTap } : null}>
+        {mixes.map((mix) => <SheetWeedMix key={`mix-${mix[0].weedGroup}`} mix={mix} onRemove={() => mix.forEach(takeOff)} {...line} />)}
+        {spotRows.map((row) => <SheetProduct key={row.productId} row={row} onTap={() => takeOff(row)} {...line} />)}
         {addOnLines(true)}
       </SpotTreatments>
       {!inlineSearch && <OtherProductButton {...other} popover={popover} />}
@@ -2219,13 +2225,8 @@ function SheetProduct({ row, off, onTap, ctx, lawnSqft, locked, notesOf, updateR
   const shown = inUsageUnit(row);
   const tank = tankOf(row);
   return (
-    <LawnProductLine row={row} state={off ? 'off' : 'on'} detail={gallons || tank ? spotAmountText(shown, tank?.gallons) : lawnAmountText(shown)} locked={locked} onTap={onTap} onAmountTap={gallons ? () => onChange({ gallonsOther: true }) : undefined}>
-      {(editing) => (
-        <>
-          <ProductDetails row={row} methods={ctx.methods} lawnSqft={lawnSqft} locked={locked} onChange={onChange} editing={editing} />
-          {notes.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
-        </>
-      )}
+    <LawnProductLine row={row} state={off ? 'off' : 'on'} detail={gallons || tank ? spotAmountText(shown, tank?.gallons) : lawnAmountText(shown)} locked={locked} onTap={onTap} onAmountTap={gallons ? () => onChange({ gallonsOther: true }) : undefined} notes={notes}>
+      {(editing) => <ProductDetails row={row} methods={ctx.methods} lawnSqft={lawnSqft} locked={locked} onChange={onChange} editing={editing} />}
     </LawnProductLine>
   );
 }
@@ -2323,7 +2324,7 @@ const lastSeen = (areas, type) => {
 // "Spot treatments" (owner 2026-12-26): one list. What is on the visit, then the month's weed mix, chinch product and opt-in spot
 // products (`children`: the mixes and rows on the visit, the products not on it yet), one tap each, with the day that problem was
 // last treated here.
-function SpotTreatments({ newSod, view, weedMix, chinch, areas, on, catalog, locked, onAdd, markChinch, children }) {
+function SpotTreatments({ onVisit, offered, newSod, view, weedMix, chinch, areas, on, catalog, locked, onAdd, markChinch, children }) {
   const titleId = useId();
   const [mixes, added, waiting] = children;
   const { weedEntry, showWeed, showChinch } = view;
@@ -2332,14 +2333,14 @@ function SpotTreatments({ newSod, view, weedMix, chinch, areas, on, catalog, loc
   return (
     <div role="group" aria-labelledby={titleId} className="tech-spot-treatments">
       <h3 id={titleId} className="tech-visit-section-title">Spot treatments</h3>
-      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-pest-lines">
-        {areas?.knownUnavailable && <p className="tech-visit-warning" role="status">Could not load when each problem was last treated.</p>}
+      {areas?.knownUnavailable && <p className="tech-visit-warning" role="status">Could not load when each problem was last treated.</p>}
+      <ProductSlides rows={[...onVisit, ...(showWeed ? [{ productId: 'weeds', active: false }] : []), ...(showChinch ? [{ productId: 'chinch', active: false }] : []), ...offered]}>
         {mixes}
         {added}
         {showWeed && <WeedSpotsEntry weedMix={weedMix} items={weedEntry || []} seen={lastSeen(areas, 'weeds')} {...entry} />}
         {showChinch && <ChinchFoundEntry chinch={chinch} catalog={catalog} seen={lastSeen(areas, 'chinch')} markChinch={markChinch} {...entry} />}
         {waiting}
-      </div>
+      </ProductSlides>
     </div>
   );
 }
@@ -2355,7 +2356,7 @@ function SpotLine({ name, productId, label, seen, look = {}, notes = [], locked,
       {onAdd
         ? <ProductTileButton row={{ productId, name }} detail={seen} disabled={locked} ariaProps={{ 'aria-label': `${label}${look.suffix || ''}` }} onClick={onAdd} />
         : <span className="tech-protocol-addon-name">{name}</span>}
-      {said.map((note) => <p key={note} className="tech-visit-muted" role="status">{note}</p>)}
+      {said.map((note) => (onAdd ? <ProductNote key={note} name={name}>{note}</ProductNote> : <p key={note} className="tech-visit-muted" role="status">{note}</p>))}
       {children}
     </div>
   );
@@ -2463,7 +2464,7 @@ function TreatmentGuide({ newSod = null, guide, checks, onCheck, rows, catalog, 
               {card.actionLabel && (
                 <Button
                   type="button"
-                  variant="secondary"
+                  variant="primary"
                   className="tech-visit-action tech-protocol-addon-add"
                   aria-label={onSheet ? `${card.title}: on the sheet` : undefined}
                   disabled={locked || onSheet}

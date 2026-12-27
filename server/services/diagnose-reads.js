@@ -12,7 +12,7 @@ const TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const reads = () => db('diagnose_reads');
 const codeOf = (err) => err?.code || err?.name || 'Error';
 
-// Takes a read and its photos away. A photo that would not delete keeps its row, so the nightly sweep can still find it.
+// Takes a read and its photos away. A photo that would not delete keeps its row, so the hourly sweep can still find it.
 async function removeRead(id, keys) {
   const results = await Promise.allSettled(keys.map((key) => PhotoService.deletePhoto(key)));
   return results.every(({ status }) => status === 'fulfilled') ? reads().where({ id }).del() : 0;
@@ -38,19 +38,23 @@ async function saveRead({ technicianId, visitId, line, photos, result }) {
   }
 }
 
-/** What the person did with their own read: the row they tapped ('not-sure' too) and after how long, and the product they chose. */
-async function noteRead({ id, technicianId, tapped, seconds, usedProductId }) {
+/** What the person did with their own read: the row they opened ('not-sure' too) and after how long, `used`, the rows whose
+ *  Use is on in Diagnose (what went down is the visit's own record), and `ownerSlug`, the name the owner saved for it, which opening another row never changes. */
+async function noteRead({ id, technicianId, tapped, seconds, used, ownerSlug }) {
+  const own = reads().where({ id, technician_id: technicianId });
+  const kept = Array.isArray(used) ? await own.clone().first('shown') : null;
   const time = Number(seconds);
   const change = {
     ...(tapped && { tapped: String(tapped).slice(0, 80) }),
     ...(tapped && time >= 0 && { seconds_to_tap: Math.min(Math.round(time * 10) / 10, 9999) }),
-    ...(usedProductId && { used_product_id: usedProductId }),
+    ...(kept && { shown: JSON.stringify(kept.shown.map((one) => ({ ...one, used: used.includes(one.slug) }))) }),
+    ...(ownerSlug && { owner_slug: String(ownerSlug).slice(0, 80) }),
   };
   if (!Object.keys(change).length) return false;
-  return (await reads().where({ id, technician_id: technicianId }).update(change)) === 1;
+  return (await own.update(change)) === 1;
 }
 
-/** Photos and reads over a year old go. A photo that would not delete keeps its read, so the next night tries again. */
+/** Photos and reads over a year old go. A photo that would not delete keeps its read, so the next run tries again. */
 async function purgeOldReads({ limit = 200 } = {}) {
   const old = await reads().whereRaw("created_at < now() - interval '1 year'").orderBy('created_at').limit(limit).select('id', 'photo_keys');
   let gone = 0;

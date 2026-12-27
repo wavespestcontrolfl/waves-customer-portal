@@ -332,6 +332,10 @@
 
 .tech-visit-photo-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .tech-visit-photo-types { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
+@media (max-width: 767px) {
+  .tech-visit-photo-grid { display: flex; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+  .tech-visit-photo-grid > .tech-visit-photo { flex: 0 0 160px; }
+}
 .tech-visit-photo { min-width: 0; border: 0.5px solid var(--tech-border); border-radius: 6px; overflow: hidden; background: var(--tech-card); }
 .tech-visit-photo-link { display: block; color: var(--tech-text); text-decoration: none; }
 .tech-visit-photo-image { width: 100%; aspect-ratio: 1; object-fit: cover; }
@@ -477,16 +481,16 @@
 .tech-visit-check-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .tech-visit-check { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 0.5px solid var(--tech-warn-line); border-radius: 6px; background: var(--tech-warn-bg); }
 .tech-visit-check-text { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
-/* Tree & Shrub Fast Complete: five photo slots (label, one-line caption,
-   thumbnail, add / retake), then the photo read's finding tiles. */
-.tech-ts-slots { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
-.tech-ts-slot { padding: 10px 12px; border: 0.5px solid var(--tech-border); border-radius: 6px; background: var(--tech-card); }
+/* Named photo slots (tree & shrub, termite), side by side in one row that slides (owner 2026-12-27): the label, its button, then the
+   photos it holds. Under them, the photo read's finding tiles. */
+.tech-ts-slots { display: flex; gap: 10px; margin-bottom: 10px; }
+.tech-ts-slot { box-sizing: border-box; flex: 0 0 144px; padding: 12px; border: 0.5px solid var(--tech-border); border-radius: var(--tech-card-radius); background: var(--tech-card); }
+.tech-ts-slot:has(.tech-ts-slot-figure + .tech-ts-slot-figure) { flex-basis: 252px; }
 .tech-ts-slot-label { font-size: 14px; font-weight: 500; }
-.tech-ts-slot-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.tech-ts-slot-text { min-width: 0; }
+.tech-ts-slot-row { display: flex; flex-direction: column; justify-content: space-between; gap: 12px; }
+.tech-ts-slot:not(:has(.tech-ts-slot-figure)) > .tech-ts-slot-row { height: 100%; }
 .tech-ts-slot-text p { margin: 0; }
-.tech-ts-slot-row .ui-action { flex-shrink: 0; }
-.tech-ts-slot-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.tech-ts-slot-pair { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; margin-top: 8px; }
 .tech-ts-slot-figure { position: relative; margin: 0; }
 .tech-ts-slot-figure figcaption { margin: 4px 0 0; }
 .tech-ts-slot-remove { position: absolute; top: 0; right: 0; display: flex; align-items: flex-start; justify-content: flex-end; width: 44px; height: 44px; padding: 6px; border: 0; background: transparent; cursor: pointer; }
@@ -1077,7 +1081,8 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-product-line-editor > :first-child { width: 100%; min-width: 0; }
 .tech-product-lines .ui-action.tech-visit-action.tech-visit-product--editing { background: var(--tech-selected-bg); color: var(--tech-selected-fg); }
 /* The gallons this home's size comes to, before a tap says they were sprayed. */
-.tech-slide-row > .ui-action.tech-visit-action.tech-gallons-planned { border: 2px dashed var(--tech-focus); }
+.tech-slide-row > .ui-action.tech-visit-action.tech-gallons-planned,
+.tech-product-slides .ui-action.tech-visit-action.tech-visit-product--planned { border: 2px dashed var(--tech-focus); }
 /* A pest product's rate and gallons, always open under it (PestProductLines.jsx). */
 .tech-pest-lines { gap: 16px; }
 .tech-pest-lines .tech-product-line, .tech-pest-lines .tech-product-line-editor { grid-template-columns: minmax(0, 1fr); }
@@ -1105,6 +1110,22 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 /* Beside its picture the name gives up width, so the amount stays on the line. */
 .tech-product-lines img + .tech-visit-product-name { flex-basis: 35%; }
 .tech-product-lines .tech-visit-product-amount { font-size: 16px; font-weight: 600; white-space: normal; text-align: left; }
+
+/* On a phone the products slide in one row (owner 2026-12-27). The row is a grid that scrolls: each product's button is a column of the
+   first line, and what stands under a product takes a line of its own, held to the screen while the row slides. */
+.tech-product-count { display: none; }
+@media (max-width: 767px) {
+  .tech-product-slider { container-type: inline-size; margin-top: 8px; }
+  .tech-product-count { display: block; margin: 0 0 4px; text-align: right; }
+  .tech-product-slides.tech-product-lines { grid-template-columns: repeat(var(--tech-products), max-content) minmax(0, 1fr); gap: 8px; margin: 0 -3px; padding: 3px; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; scroll-padding-inline: 3px; }
+  .tech-product-slides::-webkit-scrollbar { display: none; }
+  .tech-product-slides > .tech-product-line { display: contents; }
+  /* A card per product, then what the open one shows. */
+  .tech-product-slides > .tech-product-line > * { position: sticky; left: 0; grid-column: 1 / -1; width: 100cqw; min-width: 0; margin: 0; }
+  .tech-product-slides > .tech-product-line > .ui-action.tech-visit-product-tile { position: static; grid-row: 1; grid-column: auto; flex-flow: column; align-items: flex-start; justify-content: center; gap: 4px; width: max-content; min-width: 132px; max-width: 200px; min-height: 72px; }
+  .tech-product-slides > .tech-product-line > .ui-action > .tech-visit-product-name { flex: none; }
+  .tech-product-slides > .tech-product-line > .ui-action > .tech-visit-product-amount { font-size: 14px; }
+}
 
 /* The bait station map in a visit (FastCompleteStationMap.jsx). The full form's map tool sizes its
    buttons and its own card inline for a desk; here the buttons are finger-sized and the visit's card is the card. */

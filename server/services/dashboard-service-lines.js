@@ -41,12 +41,6 @@ const UNKNOWN_KEY = 'unknown';
 const ALWAYS_KEYS = ['pest', 'lawn'];
 const CHUNK = 500;
 
-const BASE_CAVEATS = [
-  'An estimate or customer with several service lines counts once in EACH of its lines, so rows add up to more than the totals.',
-  'Close rate = (accepted + booked another way) / (accepted + booked another way + declined or expired) resolved in the period; open offers and dead rows are left out.',
-  'Open >7d is the live backlog today (sent or viewed over 7 days ago), not limited to the period.',
-];
-
 function labelFor(key) {
   if (key === UNKNOWN_KEY) return 'Other / unclear';
   return SERVICE_LINE_LABELS[key] || key;
@@ -308,7 +302,7 @@ async function computeServiceLines(win, { now = new Date() } = {}) {
     fromMs: parseETDateTime(`${win.from}T00:00`).getTime(),
     toMs: parseETDateTime(`${addDaysStr(win.to, 1)}T00:00`).getTime(),
   };
-  const caveats = [...BASE_CAVEATS];
+  const caveats = [];
   const guard = async (name, fn) => {
     try {
       return await fn();
@@ -337,5 +331,4 @@ module.exports = {
   assembleLines,
   isRetained90,
   exitDateStr,
-  BASE_CAVEATS,
 };

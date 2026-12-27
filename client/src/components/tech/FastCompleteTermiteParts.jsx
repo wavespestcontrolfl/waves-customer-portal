@@ -154,7 +154,7 @@ function SheetBody({ form: Form, operatorId, ...props }) {
       <div className="tech-visit-body">
         <ActionFeedback error className="tech-visit-feedback tech-visit-loading">{ctx.loadError}</ActionFeedback>
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
         </div>
       </div>
     );
@@ -344,7 +344,7 @@ function PhotosSection({ slots, photos, locked, children }) {
         {photos.list.length > 0 && <span className="tech-visit-muted">{`${photos.list.length} added`}</span>}
       </div>
       {children}
-      <div className="tech-ts-slots">
+      <div className="tech-ts-slots u-scroll-strip" role="group" aria-label="Photos">
         {slots.map((slot) => (
           <PhotoSlot
             key={slot.key}

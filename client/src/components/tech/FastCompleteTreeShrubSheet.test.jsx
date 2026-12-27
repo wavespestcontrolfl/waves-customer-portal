@@ -6,6 +6,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { isOnVisit, openLine } from './productLinesTestKit';
+import { keepVisitPick, visitPicks } from '../../lib/visit-rates';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
 import { ProductWarningsProvider } from '../ProductWarnings';
 import { prepareCompletionPhoto } from '../../lib/completion-photo';
@@ -157,6 +158,16 @@ async function readyVisit(request) {
 }
 
 describe('products', () => {
+  test('a month product picked with Use in Diagnose starts on; taken off, it is forgotten', async () => {
+    keepVisitPick('svc-ts', 'tree_shrub', 'merit');
+    await openSheet();
+    await waitFor(() => expect(isOnVisit('Merit 2F')).toBe(true));
+    expect(isOnVisit('Heritage G')).toBe(false);
+    fireEvent.click(within(editorFor('Merit 2F')).getByRole('button', { name: /Didn.t use/ }));
+    expect(isOnVisit('Merit 2F')).toBe(false);
+    expect(visitPicks('svc-ts', 'tree_shrub')).toEqual([]);
+  });
+
   test('a month product with last time\'s amount starts on; one with a warning, a blackout or no amount starts off', async () => {
     const request = await openSheet();
     expect(isOnVisit('Chelated Iron Plus')).toBe(true);
@@ -220,7 +231,7 @@ describe('products', () => {
     await readyVisit(request);
     fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'nutriroot' } });
     fireEvent.click(within(screen.getByRole('group', { name: 'Matching products' })).getByRole('button', { name: /NUTRIROOT/ }));
-    expect(tile('Arborjet NUTRIROOT').textContent).toMatch(/Held:.*soil test documenting phosphorus-deficient soil/);
+    expect(tile('Arborjet NUTRIROOT').parentElement.textContent).toMatch(/Held:.*soil test documenting phosphorus-deficient soil/);
     fireEvent.click(tile('Arborjet NUTRIROOT'));
     enterAmount('Arborjet NUTRIROOT 1 gal', 3);
     expect(screen.queryByRole('button', { name: /soil test|office review/ })).toBeNull();
@@ -282,11 +293,11 @@ describe('products', () => {
     await readyVisit(request);
     const blackout = tile('Palm Special 8-2-12');
     expect(blackout.disabled).toBe(false);
-    expect(within(blackout).getByText('N/P blackout warning (Jun 1–Sep 30) — recorded on visit')).toBeTruthy();
+    expect(blackout.textContent).toContain('Tap if applied');
+    expect(screen.getByText('N/P blackout, Jun 1 to Sep 30')).toBeTruthy();
     fireEvent.click(blackout);
     expect(blackout.getAttribute('aria-expanded')).toBe('true');
-    const editor = editorFor('Palm Special 8-2-12');
-    expect(within(editor).getByText('N/P blackout warning (Jun 1–Sep 30) — recorded on visit')).toBeTruthy();
+    expect(screen.getByText('N/P blackout, Jun 1 to Sep 30')).toBeTruthy();
     enterAmount('Palm Special 8-2-12', 4);
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);

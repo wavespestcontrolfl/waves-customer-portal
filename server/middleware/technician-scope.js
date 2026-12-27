@@ -73,7 +73,7 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/answers(\/.*)?$/ },
   // Vision Snap-to-ID (GATE_TECH_SNAP_ID, dark by default; stateless photo ID + Waves protocol lookup).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/snap-id$/ },
-  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/snap-id\/(analyze|diagnose|read)$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/snap-id\/(analyze|read)$/ },
   // What the person did with their own Diagnose read; the service pins it to the login that made it.
   { bucket: 'own-visits', methods: ['PATCH'], pattern: /^\/api\/tech\/snap-id\/read\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
   // Morning route mix plan, SDS directory, and pure mix/spreader/T&S calculators:

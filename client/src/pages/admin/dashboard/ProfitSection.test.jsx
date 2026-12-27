@@ -19,6 +19,21 @@ const mount = (activeTechs, extra = {}) => render(
   </MemoryRouter>,
 );
 
+it("shows a loss before the month's first revenue, and no bridge when nothing came in or went out", () => {
+  const bridge = (marketing, overhead) => ({
+    revenue: 0, overheadEntered: true, overheadBasis: "entered", contribution: -marketing, ebitda: -(marketing + overhead),
+    rows: [{ key: "revenue", label: "Revenue", amount: 0, kind: "start" }, { key: "marketing", label: "Marketing", amount: marketing, kind: "minus" },
+      { key: "overhead", label: "Overhead", amount: overhead, kind: "minus" }, { key: "ebitda", label: "Adjusted EBITDA", amount: -(marketing + overhead), kind: "result" }],
+  });
+  const show = (ebitda) => render(<MemoryRouter><ProfitSection kpis={{ financial: {} }} ebitda={ebitda} /></MemoryRouter>);
+  show(bridge(100, 300));
+  expect(screen.getByText("You are $400 short after job costs, marketing and overhead")).toBeInTheDocument();
+  expect(screen.getByText("Overhead").closest("li").querySelector(".waves-chart-mark")).toHaveStyle({ width: "75%" });
+  cleanup();
+  show(bridge(0, 0));
+  expect(screen.queryByText(/EBITDA/)).not.toBeInTheDocument();
+});
+
 // Owner 2026-12-21: no tech leaderboard until the 3rd technician is hired (the owner is tech 1).
 it("hides the tech leaderboard until 3 technicians can be sent on visits", () => {
   for (const activeTechs of [null, 1, 2]) {

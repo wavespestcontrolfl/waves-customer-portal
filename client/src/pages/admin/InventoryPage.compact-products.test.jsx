@@ -180,8 +180,10 @@ describe('Inventory compact layout and products controls', () => {
       : original(url, opts));
     mount('tab=products', 'admin');
     const low = await screen.findByRole('button', { name: /Low Stock 2/ });
-    expect(low.nextElementSibling).toHaveAccessibleName('0 Pending Approvals');
-    expect(low.nextElementSibling.nextElementSibling).toHaveAccessibleName('0 Order');
+    // Missing Documents sits between them (owner 2026-12-27, shown the screen).
+    const queues = low.nextElementSibling.nextElementSibling;
+    expect(queues).toHaveAccessibleName('0 Pending Approvals');
+    expect(queues.nextElementSibling).toHaveAccessibleName('0 Order');
   });
 
   it('puts Pending Approvals, Restock and pricing beside All and Low Stock in one Products row, and repeats no count on another tab', async () => {

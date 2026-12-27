@@ -86,13 +86,13 @@ describe('TruckPage', () => {
   });
 
   it('each sprayer says the water its visits take, and how many lawns are not in it', async () => {
-    const gear = ['lawn_gun_tip', 'backpack_sprayer', 'mist_blower'].map((key) => ({ key, name: `Sample ${key}`, checklist: null }));
+    const gear = ['lawn_gun_tip', 'backpack_sprayer', 'mist_blower'].map((key) => ({ key, name: `Sample ${key}`, checklist: null, flow: key === 'backpack_sprayer' ? 'Up to 1 gal/min' : undefined }));
     fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ enabled: true, visits: [{ serviceId: '1', checkedAt: 'now', ordersReadAt: 'a', issues: [], products, stock: [], gear }] }) }));
     answers[`/admin/schedule?date=${etDateString()}`].services.pop();
     answers['/tech/truck-day'].water = { t1: { gallons: { lawn_gun_tip: 26, backpack_sprayer: 0, bg_sprayer: 0 }, lawnsNotMeasured: 1 }, t2: { gallons: { lawn_gun_tip: 90 } } };
     mount('technician');
     const bring = within(await screen.findByRole('list', { name: 'Bring' }));
-    expect(bring.getAllByRole('listitem').map((item) => item.textContent.replace(/\u00a0/g, ' '))).toEqual(['Sample lawn_gun_tip (26 gal of water)1 lawn not measured', 'Sample backpack_sprayer', 'Sample mist_blower']);
+    expect(bring.getAllByRole('listitem').map((item) => item.textContent.replace(/\u00a0/g, ' '))).toEqual(['Sample lawn_gun_tip (26 gal of water)1 lawn not measured', 'Sample backpack_sprayerUp to 1 gal/min', 'Sample mist_blower']);
   });
 
   it.each(['admin', 'technician'])('the %s sees a full tank, less for a top-off, and nothing past what the tank holds', async (role) => {

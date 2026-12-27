@@ -74,7 +74,8 @@
  * judges the same contact facts. A new text from a known
  * sender rewrites the sender's one thread bell and rings it again (the refresh clears done and the retired stamp). Two other customer-contact bells are in it by owner
  * ruling (2026-10-03), each closed only by the record that answers it: the
- * promise-chaser bell once the promise it chases is closed, and a portal chat
+ * promise-chaser bell once the promise it chases is closed (since 2026-12-27 also once a person reached that caller
+ * or the customer's visit moved, chasedCallerReached), and a portal chat
  * hand-off about adding a service once an estimate is handed off to that
  * customer (a person's contact also closes it, below). A self-booked re-service bell (owner 2026-10-05) closes once its
  * booked visit is completed, cancelled or gone. A phone-booking rain notice
@@ -389,6 +390,10 @@ function contactRefs(kind, row, data, cls) {
   }
   // A portal chat hand-off is about its customer alone (metadata.customerId); one without is not judged.
   if (kind === 'customer') {
+    if (cls?.key === 'promise_chaser') {
+      // Who called back: the trigger's own payload (promise-chaser-bell.js).
+      return { customerId: uuidOrNull(payload.customerId), phone: payload.phone, visitMoves: true };
+    }
     const customerId = uuidOrNull(refs.meta.customerId);
     if (customerId) return { customerId };
     // An unfinished-booking bell or an estimate bell (attention-bell-kinds.js) for someone with no customer on file:
@@ -1470,15 +1475,13 @@ function callerReached(s) {
   return c.quote ? 'Estimate was sent' : null;
 }
 
-// The voicemail's customer has a visit that completed after the call on the same Eastern
-// day ("Stuck Alert Fixes" F3; the real case: the tech arrived at 10:17, the
-// customer left a voicemail about the visit at 10:20 and the visit completed). The
-// reason is the missed-call lane's wording for the same fact. Voice items only (the
-// email class falls back to callerReached, never to this).
+// The bell's customer had a visit move after it on the same Eastern day: En route pressed, arrived or completed (owner
+// 2026-12-27: "en route should clear voicemail alerts too"). The reason is the missed-call lane's wording for the same
+// fact. Voicemail and promise-chaser bells only.
 let visitUnderwayResolution;
 function visitWentAhead(s) {
   const c = s.contact;
-  if (!c || !contactAfter(c, c.visitRanAt)) return null;
+  if (!c || !contactAfter(c, c.visitMovedAt)) return null;
   visitUnderwayResolution ||= require('./missed-call-bell').VISIT_UNDERWAY_RESOLUTION;
   return visitUnderwayResolution;
 }
@@ -1546,6 +1549,13 @@ function portalItemAnswered(s) {
   const c = s.contact;
   const reason = c ? personContactReason(c) : null;
   return reason || null;
+}
+
+// A promise-chaser bell ("called back — we still owe"): closed once a person got in touch after it rang, or the
+// customer's visit moved that day, En route included (owner 2026-12-27: "a missed call alert should clear ... emails,
+// text messages, whatever ... en route needs to count"). The promise itself stays open on the Promises list.
+function chasedCallerReached(s) {
+  return (s.contact && personContactReason(s.contact)) || visitWentAhead(s);
 }
 
 // Non-assessment live bookings per customer (latest created_at) — used by
@@ -1813,7 +1823,8 @@ const CLASSES = [
     key: 'promise_marks', categories: ['alert'], prefix: 'visit-promise-marks:', rule: promiseMarksSettled,
   },
   { // promise-chaser-bell.js — one bell per promise and call day
-    key: 'promise_chaser', categories: ['missed_call'], prefix: 'promise_chaser:', match: (meta) => meta.triggerKey === 'promise_chaser', rule: chasedPromiseClosed, rearm: false,
+    key: 'promise_chaser', categories: ['missed_call'], prefix: 'promise_chaser:', match: (meta) => meta.triggerKey === 'promise_chaser', rule: chasedPromiseClosed,
+    contact: 'customer', contactRule: chasedCallerReached, rearm: false,
   },
   { // reservice-public.js ringReserviceBooked — one bell per self-booked visit
     key: 'reservice_booked', categories: ['schedule'], prefix: 'reservice-booked:', match: (meta) => meta.triggerKey === 'reservice_self_booked', rule: reserviceVisitClosed,
