@@ -28,10 +28,9 @@ function NetTile({ change, lost, fmt, fmtSub = fmt, ...tile }) {
 
 function ReportQualityTile({ reportEngagement }) {
   const rs = reportEngagement?.reserviceWithin14Days;
-  const pest = rs?.pest || {};
-  const lawn = rs?.lawn || {};
-  const visits = (Number(pest.visits) || 0) + (Number(lawn.visits) || 0);
-  const reserviced = (Number(pest.reserviced) || 0) + (Number(lawn.reserviced) || 0);
+  const both = (key) => (Number(rs?.pest?.[key]) || 0) + (Number(rs?.lawn?.[key]) || 0);
+  const visits = both("visits");
+  const reserviced = both("reserviced");
   const rate = visits > 0 ? Math.round((reserviced / visits) * 1000) / 10 : null;
   const openRate = reportEngagement?.total?.open_rate_pct;
   const openNote = openRate != null ? `${openRate}% reports opened` : "report opens unavailable";

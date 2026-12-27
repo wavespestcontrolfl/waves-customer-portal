@@ -99,9 +99,14 @@ function StaleNote({ label, value, error, onRetry }) {
   );
 }
 
-// A report that was read and has nothing in it gets no card. One not read yet, or not readable, keeps its card and says so.
-const isEmpty = (value, list) => value != null && !value[list]?.length;
 const CARD = "mb-4 md:mb-5";
+
+// A report that was read and has nothing in its `list` gets no card. One not read yet, or not readable, keeps its card and
+// says so.
+function Report({ head, list, className, children, ...feed }) {
+  if (feed.value != null && !feed.value[list]?.length) return null;
+  return <ChartCard {...head} className={className}><DashboardFeed {...feed}>{children}</DashboardFeed></ChartCard>;
+}
 
 // GROWTH: is the business growing, and where do leads come from? Speed to lead and estimate results sit in Quotes.
 export default function GrowthSection({
@@ -140,13 +145,9 @@ export default function GrowthSection({
 
       <div className="mb-4 grid grid-cols-1 gap-3 md:mb-5 md:grid-cols-2 md:[&>:only-child]:col-span-2">
         {loaded && <RevenueCard data={data} compare={compare} />}
-        {!isEmpty(revenueByCity, "cities") && (
-          <ChartCard {...cityHead(revenueByCity, periodTag(revenueByCity, kpis))}>
-            <DashboardFeed {...feed("revenueByCity", revenueByCity, "revenue by city")}>
-              <RevenueByCity cities={revenueByCity?.cities} />
-            </DashboardFeed>
-          </ChartCard>
-        )}
+        <Report list="cities" head={cityHead(revenueByCity, periodTag(revenueByCity, kpis))} {...feed("revenueByCity", revenueByCity, "revenue by city")}>
+          <RevenueByCity cities={revenueByCity?.cities} />
+        </Report>
       </div>
 
       {loaded && (
@@ -162,20 +163,15 @@ export default function GrowthSection({
       </div>
 
       <StaleNote {...stale("serviceLines", serviceLines, "Service line numbers")} />
-      {(!isEmpty(serviceLines, "lines") || serviceLines.caveats?.length > 0) && (
-        <ChartCard {...serviceLineHead(serviceLines, periodTag(serviceLines, kpis))} className={CARD}>
-          <ServiceLineTiles data={serviceLines} pending={pending.serviceLines} onRetry={onRetry} />
-        </ChartCard>
-      )}
+      {/* A caveat names a part that could not be read, so the card stays for it. */}
+      <Report list={serviceLines?.caveats?.length ? "caveats" : "lines"} head={serviceLineHead(serviceLines, periodTag(serviceLines, kpis))} className={CARD} {...feed("serviceLines", serviceLines, "service line numbers")}>
+        <ServiceLineTiles data={serviceLines} />
+      </Report>
 
       {/* Last 90 days whatever the period: server/services/capital-allocation.js. */}
-      {!isEmpty(capAlloc, "channels") && (
-        <ChartCard {...leadSourceHead(capAlloc)} className={CARD}>
-          <DashboardFeed {...feed("capAlloc", capAlloc, "lead sources")}>
-            <CapitalAllocationCard data={capAlloc} />
-          </DashboardFeed>
-        </ChartCard>
-      )}
+      <Report list="channels" head={leadSourceHead(capAlloc)} className={CARD} {...feed("capAlloc", capAlloc, "lead sources")}>
+        <CapitalAllocationCard data={capAlloc} />
+      </Report>
 
       <ChartCard {...attributionHead(attribution, periodTag(callsBySource, kpis))} className={CARD}>
         <DashboardFeed value={attribution} pending={attributionLoading} label="marketing attribution" onRetry={onRetry}>
@@ -189,13 +185,9 @@ export default function GrowthSection({
       </ChartCard>
 
       <StaleNote {...stale("leadFunnel", leadFunnel, "Lead funnel")} />
-      {!isEmpty(leadFunnel, "sources") && (
-        <ChartCard {...funnelHead(leadFunnel, periodTag(leadFunnel, kpis))} className={CARD}>
-          <DashboardFeed {...feed("leadFunnel", leadFunnel, "lead funnel")}>
-            <FunnelBySource data={leadFunnel} view={funnelView} onView={setFunnelView} />
-          </DashboardFeed>
-        </ChartCard>
-      )}
+      <Report list="sources" head={funnelHead(leadFunnel, periodTag(leadFunnel, kpis))} className={CARD} {...feed("leadFunnel", leadFunnel, "lead funnel")}>
+        <FunnelBySource data={leadFunnel} view={funnelView} onView={setFunnelView} />
+      </Report>
       <CallProcessingCard reports={leadReports} feed={feed} />
     </DashboardSection>
   );
