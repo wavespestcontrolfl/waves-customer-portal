@@ -136,3 +136,9 @@ describe('tree & shrub mix rates', () => {
     expect(aug.mixRates.find((row) => row.product === 'TriTek 1%').condition).toBe('If you find: Live scale crawlers, nymphs or mites, before 9 AM');
   });
 });
+
+test('a shrub product with only a catalog rate is mixed at 4 gal per 1,000 sq ft, any other at 2', () => {
+  const { resolveProductUseSites } = require('../services/product-use-rates');
+  const carrier = (line) => resolveProductUseSites({ name: 'Leaf U', label_verified_at: '2028-01-01', default_rate_per_1000: 2, rate_unit: 'fl oz', service_lines: [line] }).sites[0].carrierGalPer1000;
+  expect([carrier('tree_shrub'), carrier('pest')]).toEqual([4, 2]);
+});

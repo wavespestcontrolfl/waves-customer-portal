@@ -83,7 +83,8 @@ function fallbackPer1000Site(product, lineList) {
   return {
     site: 'catalog_default', siteLabel: 'Verified label rate', serviceLines: lineList,
     basis: 'per_1000', rateMin: min, rateMax: max, defaultRate: r1k, unit,
-    ...(isGran ? {} : { carrierGalPer1000: 2 }), note: null,
+    // Shrub leaves take 4 gal per 1,000 sq ft, as on the job card.
+    ...(isGran ? {} : { carrierGalPer1000: lineList[0] === 'tree_shrub' ? 4 : 2 }), note: null,
   };
 }
 

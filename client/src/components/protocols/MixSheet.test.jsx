@@ -371,12 +371,12 @@ it("records the water typed on a visit with the rate, and opens with both again"
   expect(visitRate("v1", "a")).toMatchObject({ amount: 1, carrier: 5 });
 });
 
-it("offers no truck tank on shrubs, and mixes a leaf spray at 4 gallons per 1,000 sq ft", async () => {
+it.each([[["tree_shrub"]], [[]]])("offers no truck tank on shrubs, and mixes a leaf spray at 4 gallons per 1,000 sq ft (%j)", async (lines) => {
   const leaf = { id: "u", name: "Leaf U", useSiteRates: [rate("t", "Shrub leaves", "tree_shrub", { basis: "per_1000", defaultRate: 1 })] };
   answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: [leaf] });
-  await open(["tree_shrub"]);
+  await open(lines);
   choose("Product", "Leaf U");
-  expect(within(select("Sprayer")).getAllByRole("option").map(({ value }) => value)).toEqual(["1", "3.7", "4", "other"]);
+  expect(within(select("Sprayer")).getAllByRole("option").map(({ value }) => value)).toEqual(["1", "4", "other"]);
   expect(amount()).toBe("1 fl oz");
 });
 

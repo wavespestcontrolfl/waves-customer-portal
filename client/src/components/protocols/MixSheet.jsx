@@ -20,9 +20,9 @@ import { productSearch } from "./fieldProductSearch";
 import useProducts from "./useProducts";
 
 const SPRAYERS = [["1", "1 gallon B&G"], ["3.7", "3.7 gallon mist blower"], ["4", "4 gallon backpack"], ["100", "100 gallon rig"], ["110", "110 gallon rig"], ["other", "Other amount"]];
-// Shrubs are never sprayed from a truck tank (owner 2026-12-26), and a leaf spray goes on at 4 gallons per 1,000 sq ft.
+// Shrubs take the B&G or the backpack, never a truck tank (owner 2026-12-26), and a leaf spray goes on at 4 gallons per 1,000 sq ft.
 const onShrubs = (lines) => lines[0] === "tree_shrub";
-const sprayersFor = (lines) => (onShrubs(lines) ? SPRAYERS.filter(([gallons]) => !["100", "110"].includes(gallons)) : SPRAYERS);
+const sprayersFor = (lines) => (onShrubs(lines) ? SPRAYERS.filter(([gallons]) => ["1", "4", "other"].includes(gallons)) : SPRAYERS);
 const SIZE_NAMES = { sqft: "Lawn (sq ft)", bedSqft: "Beds (sq ft)", dbhIn: "Trunk (inches)", shrubHeightFt: "Height (ft)" };
 const PER = { per_1000: "per 1,000 sq ft", per_100_bed: "per 100 sq ft", per_gallon: "per gallon", per_dbh_in: "per inch", per_shrub_ft: "per foot" };
 
@@ -161,7 +161,8 @@ function StepSlider({ use, rate, name, onPick }) {
   );
 }
 
-function UseMix({ product, use, chosen, lines, forVisit, sizes: picked, onSizes }) {
+function UseMix({ product, use, chosen, lines: asked, forVisit, sizes: picked, onSizes }) {
+  const lines = asked.length ? asked : use.serviceLines || []; // opened for no service: the picked rate's own
   // Some go in one sprayer only: nothing to pick.
   const sizes = use.sprayer ? { ...picked, gallons: use.sprayer } : picked;
   const { rate, place, setRate, setCarrier } = useMixRate({ product, use, chosen, sizes, lines });
