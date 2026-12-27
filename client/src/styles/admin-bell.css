@@ -265,10 +265,6 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   line-height: 1.32;
   min-width: 0;
   flex: 1 1 auto;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
 }
 
@@ -340,18 +336,7 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
 
 .admin-bell-source > span,
 .admin-bell-body {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
   overflow-wrap: anywhere;
-}
-
-/* Show full text (More) lifts every clamp on the card. */
-.admin-bell-card--expanded :is(.admin-bell-card-title, .admin-bell-source > span, .admin-bell-body) {
-  display: block;
-  overflow: visible;
-  -webkit-line-clamp: unset;
 }
 
 .admin-bell-body {

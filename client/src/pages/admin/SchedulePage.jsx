@@ -7082,7 +7082,7 @@ function JobCardUse({ name, use, D }) {
 function JobCardMixingOrder({ title, steps, D }) {
   if (!steps?.length) return null;
   return (
-    <JobCardCollapsible title={title} D={D}>
+    <JobCardCollapsible title={title} defaultOpen D={D}>
       <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
         {steps.map((step) => (
           <div key={`${step.step}-${step.productId}`} style={{ display: "flex", gap: 10, fontSize: 14, color: D.text }}>

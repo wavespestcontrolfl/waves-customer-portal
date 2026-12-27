@@ -666,10 +666,10 @@ function LeadCalls({ calls }) {
           </div>
           {call.has_recording && <AuthenticatedCallAudio recordingId={call.recording_sid || call.id} className="mb-1 text-zinc-900" />}
           {call.transcription && (
-            <details>
-              <summary className="min-h-11 cursor-pointer content-center text-zinc-900 md:min-h-8">Transcript</summary>
+            <div>
+              <div className="text-zinc-900">Transcript</div>
               <div className="mt-1 max-h-[180px] overflow-y-auto whitespace-pre-wrap text-zinc-900">{call.transcription}</div>
-            </details>
+            </div>
           )}
         </div>
       ))}
