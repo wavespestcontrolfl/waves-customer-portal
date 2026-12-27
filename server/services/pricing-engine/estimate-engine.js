@@ -2936,8 +2936,7 @@ function generateEstimate(rawInput, opts) {
       const result = pricePestInitialRoach(property, {
         ...pestInitialRoachOptions,
         roachType: standaloneRoachMeta.roachType,
-        standalone: true,
-        soldTerms: input.cockroachReplay,
+        standalone: true, soldTerms: input.cockroachReplay,
         buildingSizeMeasured: input.buildingSizeMeasured,
         source: pestInitialRoachOptions.source || 'standalone_native_cockroach_treatment',
       });
