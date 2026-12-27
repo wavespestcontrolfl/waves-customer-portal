@@ -16,12 +16,21 @@ export function TierMark({ tier, size = 24 }) {
   return named ? <TierShield tier={named} size={size} /> : <Badge tone="neutral">{tier}</Badge>;
 }
 
+// A service in the WaveGuard program has no tier, so its shield is Waves blue, never one of the metals.
+export function WaveGuardMark({ size = 24 }) {
+  return <Shield name="program" label="WaveGuard" size={size} />;
+}
+
 export default function TierShield({ tier, size = 34 }) {
-  const gradient = useId();
   if (!WAVEGUARD_TIERS.includes(tier)) return null;
-  const metal = `--waveguard-${tier.toLowerCase()}`;
+  return <Shield name={tier.toLowerCase()} label={`WaveGuard ${tier}`} size={size} />;
+}
+
+function Shield({ name, label, size }) {
+  const gradient = useId();
+  const metal = `--waveguard-${name}`;
   return (
-    <span role="img" aria-label={`WaveGuard ${tier}`} title={`WaveGuard ${tier}`} className="relative inline-flex shrink-0 items-center justify-center" style={{ width: size, height: size, color: `var(${metal}-ink)` }}>
+    <span role="img" aria-label={label} title={label} className="relative inline-flex shrink-0 items-center justify-center align-middle" style={{ width: size, height: size, color: `var(${metal}-ink)` }}>
       <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden="true" className="absolute inset-0">
         <defs>
           <linearGradient id={gradient} x1="0" y1="0" x2="1" y2="1">

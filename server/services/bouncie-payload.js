@@ -27,6 +27,7 @@ function normalizeEventType(raw) {
     usergeozone: 'userGeozone',
     geozone: 'userGeozone',
     applicationgeozone: 'applicationGeozone',
+    mil: 'mil',
   };
   return map[compact] || value;
 }

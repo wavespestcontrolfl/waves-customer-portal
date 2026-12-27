@@ -16,6 +16,9 @@ test.each([
   [{ name: 'Renamed vendor', website: 'gemplers.com' }, '/brands/gemplers.png'],
   [{ name: 'solutions pest & lawn' }, '/brands/solutions-pest-lawn.ico'],
   [{ name: 'Walmart Business', website: null }, '/brands/walmart.ico'],
+  [{ name: 'Home Depot', website: 'https://www.homedepot.com' }, '/brands/home-depot.ico'],
+  [{ name: 'Costco', website: 'https://www.costco.com' }, '/brands/costco.svg'],
+  [{ name: 'MyPestWarehouse', website: 'https://mypestwarehouse.com' }, '/brands/mypestwarehouse.jpg'],
 ])('finds the logo for %o', (vendor, file) => expect(brandLogo(vendor)).toBe(file));
 
 test.each([

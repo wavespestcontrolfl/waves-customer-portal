@@ -49,7 +49,7 @@ describe('Agent Estimate recognized customer account', () => {
       ],
     }} />);
 
-    expect(screen.getByText(/Silver · 10% current discount/)).toBeInTheDocument();
+    expect(screen.getByText('10% current discount')).toBeInTheDocument();
     expect(screen.getByText('Pest Control')).toBeInTheDocument();
     expect(screen.getByText('$99')).toBeInTheDocument();
     expect(screen.getByText('Lawn Care')).toBeInTheDocument();
@@ -73,7 +73,7 @@ describe('Agent Estimate recognized customer account', () => {
       }],
     }} />);
 
-    expect(screen.getByText('Bronze')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'WaveGuard Bronze' })).toBeInTheDocument();
     expect(screen.getByText('$117')).toBeInTheDocument();
     expect(screen.getByText('scheduled price fallback')).toBeInTheDocument();
   });

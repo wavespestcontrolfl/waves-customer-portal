@@ -169,4 +169,32 @@ describe("a pest re-service where the customer mentioned ants", () => {
     expect(side("Outside").queryByText(/^Add /)).toBeNull();
     expect(amount("Inside")).toBe("Add 10 g");
   });
+
+  it("fire ant mounds: 1 fl oz to a mound in either tank, in 1 gal for a small one and 2 for a big one, and the finish keeps that strength", () => {
+    showAnts({ text: "Fire ants by the mailbox", visitId: "visit-f" });
+    const mounds = side("Fire ant mounds");
+    const tap = (name) => fireEvent.click(mounds.getByRole("button", { name }));
+    const kept = () => visitGallonRate("visit-f", "lesco-crosscheck-plus")?.amount;
+    expect(mounds.getByText("1 gal does 1 mound.")).toBeInTheDocument();
+    expect([amount("Fire ant mounds"), kept()]).toEqual(["Add 1 fl oz", 1]);
+    tap(/^4 gal/);
+    expect(amount("Fire ant mounds")).toBe("Add 4 fl oz");
+    tap(/Over 12 in/);
+    expect(mounds.getByText("4 gal does 2 mounds, 2 gal on each.")).toBeInTheDocument();
+    expect([amount("Fire ant mounds"), kept()]).toEqual(["Add 2 fl oz", 0.5]);
+    tap(/^1 gal/);
+    expect(mounds.getByText("Each mound takes 2 gal: fill twice.")).toBeInTheDocument();
+    expect(amount("Fire ant mounds")).toMatch(/^Add 0?\.5 fl oz$|^Add 1 tbsp$|^Add 3 tsp$/);
+    expect(mounds.queryByRole("slider")).toBeNull();
+    expect(side("Outside").getByText("Not for fire ants")).toBeInTheDocument();
+  });
+
+  it("the mounds lead the sheet when the customer named fire ants, and come last when they did not", () => {
+    const order = () => screen.getAllByRole("heading").map((heading) => heading.textContent).filter((text) => /Inside|Outside|mounds/.test(text));
+    showAnts({ text: "Fire ants by the mailbox" });
+    expect(order()).toEqual(["Fire ant mounds", "Inside", "Outside"]);
+    cleanup();
+    showAnts();
+    expect(order()).toEqual(["Inside", "Outside", "Fire ant mounds"]);
+  });
 });

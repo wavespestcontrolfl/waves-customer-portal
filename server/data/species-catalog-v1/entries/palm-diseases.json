@@ -1042,15 +1042,11 @@
       "https://ask.ifas.ufl.edu/pp143"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). PP143 says all palm species are potential hosts (coconut, date and Washington palms are named); the owner brief also lists queen palm, which the source does not name. no_cure text avoids the banned treatment words by design."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-26. Queen palm: UF/IFAS PP143 does not name it but says all palms are potential hosts.",
+      "approval_hash": "61d8bae0718ae3ef7e461fd8d54099d4801c3da57d6e016d02eea2956489e8d6"
     },
-    "verification": [
-      {
-        "claim": "Queen palm as a commonly affected host",
-        "note": "From the owner brief. PP143 names coconut, date, Canary Island date and Washington palms and says all palms are potential hosts; queen palm is not named."
-      }
-    ],
+    "verification": [],
     "condition": {
       "hosts": [
         "palms"

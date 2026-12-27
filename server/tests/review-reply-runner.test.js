@@ -56,7 +56,7 @@ jest.mock('../models/db', () => {
     const api = {
       where(a, b, c) {
         if (typeof a === 'string') {
-          if (arguments.length === 3) { filters.push((r) => (b === '>=' ? r[a] >= c : b === '<' ? r[a] < c : (b === '!=' || b === '<>') ? r[a] !== c : b === 'like' ? (r[a] != null && new RegExp('^' + String(c).split('%').map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$', 's').test(String(r[a]))) : r[a] === c)); return api; }
+          if (arguments.length === 3) { filters.push((r) => (b === '>=' ? r[a] >= c : b === '<=' ? r[a] <= c : b === '<' ? r[a] < c : (b === '!=' || b === '<>') ? r[a] !== c : b === 'like' ? (r[a] != null && new RegExp('^' + String(c).split('%').map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$', 's').test(String(r[a]))) : r[a] === c)); return api; }
           filters.push((r) => r[a] === b); return api;
         }
         if (typeof a === 'function') {
@@ -79,6 +79,8 @@ jest.mock('../models/db', () => {
         if (/auto_reply_grounding->'review'->>'rating'/.test(sql)) filters.push((r) => (Number(r.auto_reply_grounding?.review?.rating) || Number(r.star_rating) || 0) >= params[0]);
         if (/COALESCE\(dismissed, false\) = false/.test(sql)) filters.push((r) => !r.dismissed);
         if (/auto_reply_version, ''\) NOT IN/.test(sql)) filters.push((r) => !['human', 'agent_ops'].includes(r.auto_reply_version || ''));
+        if (/^\(created_at < \? OR review_created_at < \?\)$/.test(sql)) filters.push((r) => r.created_at < params[0] || r.review_created_at < params[1]);
+        if (/^\(auto_reply_status IS NULL OR auto_reply_status IN \('queued', 'failed'\)/.test(sql)) filters.push((r) => r.auto_reply_status == null || ['queued', 'failed'].includes(r.auto_reply_status) || (r.auto_reply_status === 'parked' && ['human_draft', 'human_draft_stale'].includes(r.auto_reply_reason)));
         if (/lower\(location_id\) = ANY/.test(sql)) filters.push((r) => params[0].includes(String(r.location_id).toLowerCase()));
         return api;
       },
@@ -117,12 +119,12 @@ jest.mock('../models/db', () => {
     const hasLoc = /lower\(location_id\) = ANY\(\?\)/.test(sql);
     const [token, ...rest] = params;
     const now = new Date(force ? rest[1] : rest[0]);
-    const cutoff = force ? null : rest[1];
-    const locs = hasLoc ? rest[2] : null;
+    const [firstSeen, written] = force ? [] : rest.slice(1, 3);
+    const locs = hasLoc ? rest[3] : null;
     const limit = rest[rest.length - 1];
     const hits = state.rows.filter((r) => r.reviewer_name !== '_stats' && r.missing_since == null && !r.dismissed
       && (!locs || locs.includes(String(r.location_id).toLowerCase()))
-      && (force ? (r.id === rest[0] && !['skipped', 'retracted'].includes(r.auto_reply_status)) : (['queued', 'failed'].includes(r.auto_reply_status) && new Date(r.auto_reply_due_at) <= now && r.review_created_at >= cutoff))
+      && (force ? (r.id === rest[0] && !['skipped', 'retracted'].includes(r.auto_reply_status)) : (['queued', 'failed'].includes(r.auto_reply_status) && new Date(r.auto_reply_due_at) <= now && r.created_at >= firstSeen && r.review_created_at >= written))
       && (r.auto_reply_claimed_until == null || new Date(r.auto_reply_claimed_until) < now)
       && (!/publish_claimed_until IS NULL OR publish_claimed_until </.test(sql) || r.publish_claimed_until == null || new Date(r.publish_claimed_until) < now)).slice(0, limit);
     hits.forEach((r) => { r.auto_reply_claimed_until = token; });
@@ -135,11 +137,14 @@ const Runner = require('../services/review-reply/runner');
 
 const NOW = new Date('2026-08-27T15:00:00Z');
 function row(over = {}) {
+  const written = over.review_created_at || new Date(Date.now() - 10 * 60000).toISOString();
   return {
+    // First seen when written, unless a test says Google showed it late.
+    created_at: written,
     id: 'rev-1', location_id: 'sarasota', reviewer_name: 'Dana W.', star_rating: 5, review_text: 'Great work',
     // Relative: the claim applies the 48h deploy-forward cutoff against the
     // real clock (codex r74), so a fixed date would rot.
-    review_reply: null, missing_since: null, review_created_at: new Date(Date.now() - 10 * 60000).toISOString(),
+    review_reply: null, missing_since: null, review_created_at: written,
     auto_reply_status: 'queued', auto_reply_due_at: '2026-08-27T14:55:00Z', auto_reply_claimed_until: null, auto_reply_attempts: 0,
     ...over,
   };
@@ -208,6 +213,14 @@ describe('computeDueAt — jitter anchored on review creation, clamped when over
     const due2 = Runner.computeDueAt(created, { now: NOW, cfg, rand: () => 1 });
     expect(due2.getTime() - NOW.getTime()).toBe(20 * 60000);
   });
+  test('never due later than 5.5 h after first seen, whatever the delay settings', () => {
+    const slow = { delayMin: 1440, delayMax: 1440 };
+    const due = Runner.computeDueAt(NOW, { now: NOW, cfg: slow, rand: () => 1 });
+    expect(due.getTime() - NOW.getTime()).toBe(5.5 * 3600000);
+    // First seen 5 h ago: the cap leaves 30 min, not another 5.5 h.
+    const seen = new Date(NOW.getTime() - 5 * 3600000);
+    expect(Runner.computeDueAt(seen, { now: NOW, cfg: slow, rand: () => 1, firstSeenAt: seen }).getTime() - NOW.getTime()).toBe(0.5 * 3600000);
+  });
   test('missing creation time anchors on now', () => {
     const due = Runner.computeDueAt(null, { now: NOW, cfg, rand: () => 0 });
     expect(due.getTime() - NOW.getTime()).toBe(15 * 60000);
@@ -230,7 +243,7 @@ describe('autoReplyInsertFields (merged into the sync INSERT)', () => {
     expect(Runner.autoReplyInsertFields({ ...base, star_rating: '5' }, { now: NOW }).auto_reply_status).toBe('queued');
     expect(Runner.ratingEligible(3.9)).toBe(false);
   });
-  test('never queues a review older than the max queue age (fresh-sync rebuilds re-import history)', () => {
+  test('the insert never queues a review written over 48 h ago: late or imported is the catch-up\'s call', () => {
     process.env.GATE_REVIEW_AUTO_REPLY = 'auto';
     expect(Runner.autoReplyInsertFields({ ...base, review_created_at: '2026-08-01T00:00:00Z' }, { now: NOW })).toEqual({});
     expect(Runner.autoReplyInsertFields({ ...base, review_created_at: null }, { now: NOW })).toEqual({});
@@ -288,12 +301,12 @@ describe('enqueueMissedReviews — catch-up for rows the insert-time gate skippe
     expect(await Runner.enqueueMissedReviews({ now })).toBe(0);
     expect(state.rows.every((r) => r.id === 'done' || r.auto_reply_status == null)).toBe(true);
   });
-  test('eligibility is applied in SQL before the batch limit: a wall of replied rows cannot starve an eligible one (codex r26)', async () => {
+  test('eligibility is applied in SQL: a wall of replied rows cannot starve an eligible one (codex r26)', async () => {
     process.env.GATE_REVIEW_AUTO_REPLY = 'shadow';
     const now = new Date('2026-08-27T16:00:00Z');
     state.rows = Array.from({ length: 30 }, (_, i) => row({ id: `replied-${i}`, auto_reply_status: null, auto_reply_due_at: null, created_at: '2026-08-27T13:00:00Z', review_created_at: `2026-08-27T10:${String(i).padStart(2, '0')}:00Z`, review_reply: 'Owner replied' }));
     state.rows.push(row({ id: 'eligible', auto_reply_status: null, auto_reply_due_at: null, created_at: '2026-08-27T15:31:00Z', review_created_at: '2026-08-27T15:30:00Z' }));
-    expect(await Runner.enqueueMissedReviews({ now, limit: 5 })).toBe(1);
+    expect(await Runner.enqueueMissedReviews({ now })).toBe(1);
     expect(state.rows.find((r) => r.id === 'eligible').auto_reply_status).toBe('queued');
     expect(state.rows.filter((r) => r.id !== 'eligible').every((r) => r.auto_reply_status == null)).toBe(true);
   });
@@ -304,6 +317,107 @@ describe('enqueueMissedReviews — catch-up for rows the insert-time gate skippe
     const stats = await Runner.processDueAutoReplies();
     expect(stats.enqueued).toBe(1);
     expect(state.rows[0].auto_reply_status).not.toBeNull();
+  });
+});
+
+describe('late arrivals (owner 2026-12-26: within 6 h of when we first see it)', () => {
+  const H = 3600000;
+  const ago = (h) => new Date(Date.now() - h * H).toISOString();
+  const rollout = ago(24 * 60);
+  // A review Google showed us `lateH` hours after it was written, first seen `seenH` hours ago.
+  const late = (id, lateH, over = {}, seenH = 2) => row({ id, auto_reply_status: null, auto_reply_due_at: null, gbp_review_name: `accounts/a/locations/l/reviews/${id}`, created_at: ago(seenH), review_created_at: ago(seenH + lateH), ...over });
+  const known = (over = {}) => row({ id: 'known', auto_reply_status: 'posted', review_reply: 'Thanks', review_created_at: ago(24 * 30), ...over });
+  const get = (id) => state.rows.find((r) => r.id === id);
+  const overdueBells = () => mockNotify.mock.calls.filter((c) => c[3].dedupeKey.endsWith(':no_reply_6h'));
+  beforeEach(() => { process.env.GATE_REVIEW_AUTO_REPLY = 'auto'; });
+
+  test.each([55, 169])('a 5-star shown %i h late is queued, due inside 6 h of first seen, then claimed and posted (not expired)', async (lateH) => {
+    state.rows = [known(), late('l', lateH)];
+    expect(await Runner.enqueueMissedReviews({ rollout })).toBe(1);
+    expect(get('l').auto_reply_status).toBe('queued');
+    expect(new Date(get('l').auto_reply_due_at) - new Date(get('l').created_at)).toBeLessThan(6 * H);
+    get('l').auto_reply_due_at = ago(0.01);
+    expect(await Runner.processDueAutoReplies()).toMatchObject({ claimed: 1, posted: 1 });
+    expect(get('l').auto_reply_status).toBe('posted');
+  });
+
+  test('a bulk history import queues nothing, at a location that already had rows', async () => {
+    // 2026-06-11 in miniature: rows from weeks ago, then a first full pull of old reviews.
+    state.rows = [known(), ...[50, 80, 120, 200, 300].map((h) => late(`h${h}`, h)), late('ancient', 24 * 200)];
+    expect(await Runner.enqueueMissedReviews({ rollout })).toBe(0);
+    // Replied and low-star rows count as part of the import too.
+    state.rows = [known(), late('one', 60), late('b', 70, { review_reply: 'Thanks' }), late('c', 80, { star_rating: 2 }), late('d', 90, { review_reply: 'Thanks' })];
+    expect(await Runner.enqueueMissedReviews({ rollout })).toBe(0);
+    expect(get('one').auto_reply_status).toBeNull();
+  });
+
+  test('an import of 200+ refused reviews does not hide a late one at another location', async () => {
+    const wall = Array.from({ length: 220 }, (_, i) => late(`imp-${i}`, 24 * 13));
+    state.rows = [known({ location_id: 'venice' }), known(), ...wall, late('real', 55, { location_id: 'venice' })];
+    expect(await Runner.enqueueMissedReviews({ rollout })).toBe(1);
+    expect(get('real').auto_reply_status).toBe('queued');
+  });
+
+  test('an import in a new location or a rebuilt table queues nothing, however small', async () => {
+    state.rows = [late('a', 55), known({ created_at: ago(2) }), known({ id: 'elsewhere', location_id: 'venice' })];
+    expect(await Runner.enqueueMissedReviews({ rollout })).toBe(0);
+  });
+
+  test('refused: 1-3 stars, dismissed, replied, missing, the Places sample, over 14 days late; and nothing is judged before the pull has settled', async () => {
+    const cases = { low: { star_rating: 1 }, three: { star_rating: 3 }, dismissed: { dismissed: true }, replied: { review_reply: 'Thanks' }, missing: { missing_since: ago(1) }, places: { gbp_review_name: null } };
+    for (const [id, over] of Object.entries(cases)) {
+      state.rows = [known(), late(id, 55, over)];
+      expect(await Runner.enqueueMissedReviews({ rollout })).toBe(0);
+    }
+    state.rows = [known(), late('old', 24 * 15)];
+    expect(await Runner.enqueueMissedReviews({ rollout })).toBe(0);
+    state.rows = [known(), late('unsettled', 55, {}, 1)];
+    expect(await Runner.enqueueMissedReviews({ rollout })).toBe(0);
+  });
+
+  test('a late review first seen over 48 h ago is not swept up (deploy), and a queued row written long ago is never claimed', async () => {
+    state.rows = [known(), late('dec16', 55, {}, 49)];
+    expect(await Runner.enqueueMissedReviews({ rollout })).toBe(0);
+    state.rows = [late('forced-in', 24 * 40, { auto_reply_status: 'queued', auto_reply_due_at: ago(1) })];
+    expect(await Runner.processDueAutoReplies()).toMatchObject({ claimed: 0 });
+    expect(get('forced-in')).toMatchObject({ auto_reply_status: null, auto_reply_reason: 'queue_expired' });
+    expect(mockPublish).not.toHaveBeenCalled();
+  });
+
+  test('a Google refusal keeps retrying past 6 h, on one bell key per review through to the park', async () => {
+    mockPublish.mockRejectedValue(googleFailure(503));
+    state.rows = [late('l', 55, { auto_reply_status: 'failed', auto_reply_reason: 'google_failed', auto_reply_attempts: 3, auto_reply_due_at: ago(0.1) }, 7)];
+    await Runner.processDueAutoReplies();
+    expect(get('l')).toMatchObject({ auto_reply_status: 'failed', auto_reply_attempts: 4 });
+    await Runner.processDueAutoReplies();
+    expect(overdueBells()).toHaveLength(2); // the same key each tick: notifyAdmin keeps the first
+    expect(new Set(mockNotify.mock.calls.map((c) => c[3].dedupeKey))).toEqual(new Set(['review-auto-reply:l:no_reply_6h']));
+    expect(overdueBells()[0].slice(0, 2)).toEqual(['review', 'Review reply needs you']);
+    Object.assign(get('l'), { auto_reply_attempts: 6, auto_reply_due_at: ago(0.1) });
+    await Runner.processDueAutoReplies();
+    expect(get('l').auto_reply_status).toBe('parked');
+    expect(new Set(mockNotify.mock.calls.map((c) => c[3].dedupeKey)).size).toBe(1);
+  });
+
+  test('the 6 h bell: rings for a review the lane refused or an outage expired; quiet before 6 h, when due shortly, in shadow, and for old or 1-3 star rows', async () => {
+    const ids = async (rows) => { mockNotify.mockClear(); state.rows = rows; await Runner.ringOverdueReplies(); return overdueBells().map((c) => c[3].metadata.reviewId).sort(); };
+    expect(await ids([
+      late('refused', 24 * 13, {}, 7), late('expired', 1, { auto_reply_reason: 'queue_expired' }, 60),
+      late('draft', 1, { auto_reply_status: 'parked', auto_reply_reason: 'human_draft', review_reply: '[DRAFT] mine' }, 7),
+    ])).toEqual(['draft', 'expired', 'refused']);
+    expect(await ids([
+      late('early', 55, {}, 5), late('soon', 55, { auto_reply_status: 'queued', auto_reply_due_at: ago(-0.2) }, 7),
+      late('history', 24 * 200, {}, 7), late('longago', 55, {}, 24 * 8), late('low', 1, { star_rating: 2 }, 7),
+      late('posted', 1, { auto_reply_status: 'posted', review_reply: 'Thanks' }, 7), late('skipped', 1, { auto_reply_status: 'skipped' }, 7),
+      late('parked', 1, { auto_reply_status: 'parked', auto_reply_reason: 'google_failed' }, 7), late('busy', 1, { publish_claimed_until: ago(-1) }, 7),
+    ])).toEqual([]);
+    process.env.GATE_REVIEW_AUTO_REPLY = 'shadow';
+    expect(await ids([late('refused', 24 * 13, {}, 7)])).toEqual([]);
+  });
+
+  test('a reply that may be live keeps its own bell key after 6 h', async () => {
+    await Runner.__bellForTest(late('l', 1, {}, 9), { title: 'Review reply needs you', body: 'x', reason: 'persist_failed', action: true });
+    expect(mockNotify.mock.calls[0][3].dedupeKey).toBe('review-auto-reply:l:persist_failed');
   });
 });
 
@@ -761,7 +875,8 @@ describe('processDueAutoReplies — state machine', () => {
     state.rows = [row({ review_created_at: new Date(Date.now() - 46.5 * 3600000).toISOString() })];
     await Runner.processDueAutoReplies();
     expect(state.rows[0]).toMatchObject({ auto_reply_status: 'failed', auto_reply_reason: 'google_failed', auto_reply_attempts: 1 });
-    expect(mockNotify).not.toHaveBeenCalled();
+    // Only the 6 h bell: nothing parked.
+    expect(mockNotify.mock.calls.map((c) => c[3].dedupeKey)).toEqual(['review-auto-reply:rev-1:no_reply_6h']);
     // The shortest window (1 h) keeps a quarter of it as the margin, not the full hour: a fresh review still retries.
     process.env.REVIEW_AUTO_REPLY_MAX_AGE_HOURS = '1';
     try {

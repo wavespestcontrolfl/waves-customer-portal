@@ -26,6 +26,7 @@ import { stopDirectionsHref } from '../../lib/directionsHref';
 import { interleaveMobileRows, mergeCallbackBlockReminders } from './inlineReminders';
 import { RouteReminderRow } from './InlineReminderCard';
 import { customerMessageHref, stopPhone } from './customerMessageHref';
+import { onPersonsDay } from './StopScope';
 import ScheduleStatusTicker from './ScheduleStatusTicker';
 import './phoneSchedule.css';
 
@@ -264,7 +265,7 @@ function RainCloud({ rain }) {
 }
 
 function VisitSummary({ service, compact, tags }) {
-  const label = compact ? [serviceDisplayName(service), service.technicianName].filter(Boolean).join(' · ') : serviceDisplayName(service);
+  const label = compact ? [serviceDisplayName(service), service.technicianId ? service.technicianName : 'Unassigned'].filter(Boolean).join(' · ') : serviceDisplayName(service);
   const rain = service.rainAtStop;
   const rainLine = (!compact || Number.isFinite(rain)) && (
     <span className="phone-visit-rain block u-nums text-ink-tertiary" style={{ fontSize: 14, marginTop: 3 }}>
@@ -714,8 +715,8 @@ function MobileDayEntry({ entry, prevName, compactDay, dateStr, visitsById, remi
 }
 
 function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPlan, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, onEdit, onReschedule, onBlockTime, onEnRoute, onBrief, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
-  // One person's day lists their stops; an open hour is still judged against every visit.
-  const shown = useMemo(() => (services || []).filter((s) => !onlyTechId || String(s.technicianId ?? '') === onlyTechId), [services, onlyTechId]);
+  // One person's day lists their stops and the unassigned ones; an open hour is still judged against every visit.
+  const shown = useMemo(() => (services || []).filter((s) => !onlyTechId || onPersonsDay(s, onlyTechId)), [services, onlyTechId]);
   const sorted = useMemo(() => sortByWindow(shown), [shown]);
   const now = useHourClock();
   // Techs marked out for the day can't take a booking; with the whole roster

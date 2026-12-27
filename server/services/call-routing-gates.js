@@ -1109,7 +1109,7 @@ function buildTriageItem({
     // surfaces a cross-customer time overlap, or a transcript-parsed time
     // outside 8a–5p / on a weekend, for the office to re-slot.
     booking_time_conflict: 'time_ambiguous',
-    booking_out_of_hours: 'time_ambiguous',
+    booking_out_of_hours: 'time_ambiguous', booking_long_drive: 'time_ambiguous',
     // AI extraction retry budget exhausted (call-recording-processor) — the
     // call has NO extraction, so nothing downstream (lead/customer/route
     // decision) exists; this card is the only surface it gets.

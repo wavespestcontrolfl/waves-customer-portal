@@ -18,13 +18,13 @@ const hoursOf = (row, formatTime) => (row.windowEnd
   ? `${clock(formatTime, row.windowStart)}-${clock(formatTime, row.windowEnd)}`
   : `from ${clock(formatTime, row.windowStart)}`);
 
-export default function RouteShiftNotice({ rows, formatTime, own = false, style }) {
+export default function RouteShiftNotice({ rows, formatTime, own = false, style, className }) {
   if (!rows.length) return null;
   const one = rows.length === 1;
   const count = one ? '1 stop lands' : `${rows.length} stops land`;
   const where = `${one ? '' : 'first: '}${hoursOf(rows[0], formatTime)}`;
   return (
-    <div style={style}>
+    <div style={style} className={className}>
       {own
         ? `⚠️ With the rest of the route, ${count} outside your shift hours (${where}) — ${one ? 'that stop' : 'those stops'} will not move. Pick a different time.`
         : `⚠️ With the rest of the route, ${count} outside the technician's shift hours (${where}). Shift hours alone do not block this move.`}

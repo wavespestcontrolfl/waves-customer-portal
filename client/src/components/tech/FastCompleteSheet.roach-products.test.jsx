@@ -4,6 +4,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ROACH_CATALOG, ROACH_VISITS } from '../../dev-preview/roach-visits';
+import { keepVisitRates } from '../../lib/visit-rates';
 import { amountIn, isOnVisit, productLine, tapGallons, tapProduct } from './productLinesTestKit';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => null }));
@@ -21,23 +22,32 @@ const GEL = 'Advion Evolution Cockroach Gel Bait';
 const GRANULE = 'Advion Insect Granule';
 const CROSSCHECK = 'LESCO Crosscheck Plus';
 
+const said = (list, name) => list.map((item) => ({ ...(typeof item === 'string' ? { [name]: item } : item), quote: 'as said' }));
+const facts = (areas, findings) => ({ areas: said(areas, 'area'), findings: said(findings) });
+const LANE_FACTS = {
+  fireant: facts(['Front lawn'], [{ group: 'fire_ant_evidence', value: 'Active mounds observed' }]),
+  wasp: facts(['Eaves / soffit'], [{ group: 'stinging_insect_identification', value: 'Yellowjacket' }, { group: 'nest_type', value: 'Enclosed structural void' }, { group: 'nest_activity', value: 'Active' }]),
+};
+
 // Each visit has its own id: the feet around a home are kept by visit.
 let visits = 0;
-async function openVisit(key, { feet = 215, pestBand = null, homeSqft = null } = {}) {
-  const { serviceType, serviceKey, typedType, defaults, schema } = ROACH_VISITS[key];
+async function openVisit(key, { feet = 215, pestBand = null, homeSqft = null, lawnSqft = null, cardRates = null, mixed = null } = {}) {
+  const { serviceType, serviceKey, typedType, defaults, schema, laneKey = null } = ROACH_VISITS[key];
   visits += 1;
   const id = `svc-roach-${visits}`;
+  if (mixed) keepVisitRates(id, mixed, true);
   const visit = { id, customerName: 'Pat Jones', customerId: 'cust-1', propertyId: 'prop-1', serviceType, serviceKey, scheduledDate: '2026-12-28', address: { line1: '123 Main St' }, status: 'confirmed' };
   const bodies = [];
   const answers = [
-    ['/pest-recap/context', { ok: true, eligible: false, lane: null, typedType, service: visit, products: ROACH_CATALOG, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: feet, pestBand, homeSqft } }],
-    ['/default-products', defaults],
+    ['/pest-recap/context', { ok: true, eligible: false, lane: laneKey, typedType, service: visit, products: ROACH_CATALOG, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: feet, pestBand, homeSqft, lawnSqft }, topchoiceYearly: { count: 0, eligible: true } }],
+    ['/default-products', cardRates ? { ...defaults, cardRates } : defaults],
     ['/tech-rating-allowed', { allowed: false }],
     ['/tech-tips', { available: false }],
     ['/blog-posts', { available: false, posts: [] }],
     ['/photos', { photos: [] }],
     ['/treatment-zone', { enabled: true, treatmentZone: null }],
     ['/typed-facts', { available: true, status: 'read', type: typedType, values: { activity_level: 'Heavy', areas_treated: 'Kitchen' }, heard: {}, unclearFields: [] }],
+    ['/lane-facts', { available: true, status: 'read', lane: laneKey, unclearGroups: [], ...LANE_FACTS[key] }],
     ['/generate-report', { report: 'WHAT WE FOUND\nRoaches.\n\nWHAT WE DID AND WHY\nWe treated the kitchen.' }],
     ['/complete', { success: true }],
   ];
@@ -45,7 +55,7 @@ async function openVisit(key, { feet = 215, pestBand = null, homeSqft = null } =
     if (path.endsWith('/complete')) bodies.push(JSON.parse(options.body));
     return answers.find(([ending]) => path.split('?')[0].endsWith(ending))?.[1] || {};
   };
-  const service = { id, customerName: 'Pat Jones', serviceType, address: '123 Main St', timeLabel: '9:00 AM', reportFlow: true, laneFlow: false, laneKey: null, typedFlow: true, typedType, typedSchema: schema, traceEligible: false };
+  const service = { id, customerName: 'Pat Jones', serviceType, address: '123 Main St', timeLabel: '9:00 AM', reportFlow: true, laneFlow: Boolean(laneKey), laneKey, typedFlow: !laneKey, typedType, typedSchema: schema, traceEligible: false };
   render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
   await screen.findByRole('button', { name: 'Generate AI report' }, { timeout: 10000 });
   return { bodies };
@@ -198,5 +208,44 @@ describe('flea and bed bug visits, on the same lines', () => {
     const sheet = await openVisit('bedbug2');
     expect(isOnVisit(ANTAPEX)).toBe(false);
     expect(await sentProducts(sheet)).toEqual({});
+  });
+});
+
+describe('fire ant, and bee and wasp visits, on the same lines', () => {
+  test('a fire ant visit records the pounds for the lawn', async () => {
+    const sheet = await openVisit('fireant', { lawnSqft: 5750 });
+    expect(screen.queryByRole('button', { name: /^Use 11.5 lb/ })).toBeNull();
+    const sent = await sentProducts(sheet);
+    expect(sent.topchoice).toMatchObject({ totalAmount: 11.5, amountUnit: 'lb', applicationMethod: 'granular_broadcast' });
+  });
+
+  test('a nest records only what was tapped, at its own strength', async () => {
+    const sheet = await openVisit('wasp');
+    expect([CROSSCHECK, 'Taurus SC', ANTAPEX, 'Delta Dust'].map(isOnVisit)).toEqual([false, false, false, false]);
+    tapProduct(ANTAPEX);
+    tapGallons(ANTAPEX, '½');
+    tapProduct('Delta Dust');
+    fireEvent.change(amountIn(productLine('Delta Dust')), { target: { value: '6' } });
+    const sent = await sentProducts(sheet);
+    expect(Object.keys(sent).sort()).toEqual(['antapex', 'dust']);
+    expect(sent.antapex).toMatchObject({ totalAmount: 15, amountUnit: 'g', rate: 30 });
+    expect(sent.dust).toMatchObject({ totalAmount: 6, amountUnit: 'g' });
+    expect(sent.dust).not.toHaveProperty('rate');
+  });
+
+  test('a nest product whose strength the server withholds records its amount and no strength', async () => {
+    const sheet = await openVisit('wasp', { cardRates: [{ id: 'antapex', cardStartRate: '' }] });
+    tapProduct(ANTAPEX);
+    fireEvent.change(amountIn(productLine(ANTAPEX)), { target: { value: '15' } });
+    const sent = await sentProducts(sheet);
+    expect(sent.antapex).toMatchObject({ totalAmount: 15, amountUnit: 'g' });
+    expect(sent.antapex).not.toHaveProperty('rate');
+  });
+
+  test('a nest product is recorded at the strength picked on the mix sheet', async () => {
+    const sheet = await openVisit('wasp', { mixed: { antapex: { label: 'Medium', amount: 20, unit: 'g', per: 'gallon' } } });
+    tapProduct(ANTAPEX);
+    tapGallons(ANTAPEX, '½');
+    expect((await sentProducts(sheet)).antapex).toMatchObject({ totalAmount: 10, amountUnit: 'g', rate: 20 });
   });
 });

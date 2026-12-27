@@ -2449,9 +2449,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "zpnJa6QMeXUYRjf5xN5ybUPk1RLhn3Sl6PR2FUjTtwA",
+      "reviewedFingerprint": "lBtYEEbUKpWQs89wUIR81jiKZRz5TQZhGjVPEctOOL0",
       "exception": {
-        "review": "#5477: Add Appt now also sends seen_status + seen_updated_at, so schedule-appointment refuses (409, before any visit insert) a lead the customer's /book booking closed as handled after the form opened. Covered by server/tests/lead-statuses-handled.test.js. 2026-12-19, Quotes lane: the request is built from the lead as it was when the popup opened, so a booking someone else made meanwhile is refused and never sent as a repeat visit. Covered by client/src/pages/admin/LeadsTabs.saves.test.jsx. 2026-12-20: the same request, sent by saveAppointment; the questions about an existing customer moved to bookLeadAppointment in client/src/lib/leadAppointmentDraft.js and are covered by its test.",
+        "review": "#5477: Add Appt now also sends seen_status + seen_updated_at, so schedule-appointment refuses (409, before any visit insert) a lead the customer's /book booking closed as handled after the form opened. Covered by server/tests/lead-statuses-handled.test.js. 2026-12-19, Quotes lane: the request is built from the lead as it was when the popup opened, so a booking someone else made meanwhile is refused and never sent as a repeat visit. Covered by client/src/pages/admin/LeadsTabs.saves.test.jsx. 2026-12-20: the same request, sent by saveAppointment; the questions about an existing customer moved to bookLeadAppointment in client/src/lib/leadAppointmentDraft.js and are covered by its test. 2026-12-26: Technician defaults to Auto and sends assignmentMode; the server makes the office pick and the page names who got it. Covered by client/src/pages/admin/LeadsTabs.appointment.test.jsx.",
         "reason": "Booking an appointment from a lead is a staff form with slot, tech and service inputs; the only change here is the stale-view guard fields, no new capability."
       },
       "evidence": [

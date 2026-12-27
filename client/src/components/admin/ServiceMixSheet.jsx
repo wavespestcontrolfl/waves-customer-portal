@@ -106,13 +106,18 @@ function Tank({ mix, protocol, gallons, kind, lowOnly, chosen }) {
   );
 }
 
-// A section's heading: its product when it is one of several for the job, the side of the home it is for, else its number.
+// Fire ant mounds lead the sheet when the customer named fire ants; else they are the last thing to look for.
+const FIRE_ANT = /fire[- ]?ant/i;
+const isNamed = (mix, words) => FIRE_ANT.test(mix[0].rates[0].side) && FIRE_ANT.test(words);
+const namedFirst = (mixes, notes) => [...mixes].sort((a, b) => isNamed(b, JSON.stringify(notes || "")) - isNamed(a, JSON.stringify(notes || "")));
+
+// A section's heading: its product when it is one of several for the job, the place it is for, else its number.
 const titleOf = ({ product, rates: [{ side }] }, either, number) => (either ? fieldName(product.name) : side || (number ? `Mix ${number}` : "Mix"));
 
 export default function ServiceMixSheet({ card, colors, children }) {
   const { mix, sold, others } = sortProducts({ ...card, products: card.products || [] });
   if (OWN_SHEET.has(card.serviceLine) || !mix.length) return children;
-  const mixes = mixesOf(mix);
+  const mixes = namedFirst(mixesOf(mix), card.notes);
   const forPest = card.protocol?.procedure?.forPest;
   // Products that do the same job: the technician uses one, so each section carries its product's name.
   const either = mixes.length > 1 && mixes.every(([{ rates }]) => rates[0].oneOf && rates[0].oneOf === mixes[0][0].rates[0].oneOf);
@@ -120,7 +125,7 @@ export default function ServiceMixSheet({ card, colors, children }) {
   return (
     <UiSurface density="touch" style={{ ...colorsFrom(colors), fontSize: 16, color: "var(--mix-text)", marginTop: 14 }}>
       {either && <div style={{ marginBottom: 12 }}>{forPest && `They mentioned ${forPest}. `}Use one of these. Never mix them.</div>}
-      {sides && <div style={{ marginBottom: 12 }}>They mentioned {forPest}. Treat the side with activity, or both.</div>}
+      {sides && <div style={{ marginBottom: 12 }}>They mentioned {forPest}. Treat only where there is activity.</div>}
       {mixes.map((rows, i) => <Mix key={rows[0].product.rowId || rows[0].product.id} title={titleOf(rows[0], either, mixes.length > 1 && i + 1)} mix={rows} card={card} />)}
       {sold.length > 0 && <Section title="Added services">{sold.map(({ product }) => <SoldRow key={product.rowId || product.id} product={product} />)}</Section>}
       {others.length > 0 && <Section title="Only if needed"><SeenList rows={others} protocol={card.protocol} gallons={1} /></Section>}

@@ -228,6 +228,37 @@ suite('spoken requests wait until the evening (scripted model)', () => {
     } finally { await db('services').where({ id: service.id }).update({ base_price: service.base_price }); }
   }, 40000);
 
+  test('a booking left unassigned stays unassigned when its card is shown again', async () => {
+    const id = await person('Uma');
+    const [service] = await db('services').where({ name: 'Rodent Inspection Service' }).returning('*').update({ is_active: true });
+    const pick = process.env.GATE_UNASSIGNED_VISIT_GUARD;
+    const field = await db('technicians').where({ field_dispatchable: true }).pluck('id');
+    await db('technicians').update({ field_dispatchable: false });
+    await db('technicians').where({ id: owner }).update({ field_dispatchable: true });
+    process.env.GATE_UNASSIGNED_VISIT_GUARD = 'true';
+    try {
+      const book = async (day, said) => {
+        mockModel.mockReset();
+        mockModel.mockResolvedValueOnce(toolCall('discover_capabilities', { query: 'create appointment book' }, 'discover'))
+          .mockResolvedValueOnce(toolCall('create_appointment', { customer_id: id, scheduled_date: addDays(day), service_type: service.name, time_window: '9:00 AM', ...said }, 'act'))
+          .mockResolvedValue({ content: [{ type: 'text', text: 'Ready.' }], usage: {} });
+        const { body } = await api('/query', { prompt: `Book Uma ${name} for a rodent inspection`, context: 'customers', session_id: crypto.randomUUID(), request_key: crypto.randomUUID(), pageData: { route: '/admin/customers' }, dictation_used: true });
+        const [card] = body.pendingActions;
+        await end(card);
+        const again = await showAgain(card);
+        expect(again.status).toBe(200);
+        return (await row(again.body.pendingAction.id)).params;
+      };
+      expect((await book(7, {})).technician_id).toBe(owner);
+      expect((await book(8, { technician_name: 'unassigned' })).technician_id).toBeUndefined();
+    } finally {
+      await db('technicians').update({ field_dispatchable: false });
+      await db('technicians').whereIn('id', field).update({ field_dispatchable: true });
+      if (pick === undefined) delete process.env.GATE_UNASSIGNED_VISIT_GUARD; else process.env.GATE_UNASSIGNED_VISIT_GUARD = pick;
+      await db('services').where({ id: service.id }).update({ is_active: service.is_active });
+    }
+  }, 40000);
+
   test('dropping an ended request takes it off the list for good', async () => {
     const { card } = await endedMove('Dee');
     expect((await api('/cancel-action', { pending_action_id: card.id })).body.cancelled).toBe(true);

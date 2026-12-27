@@ -41,6 +41,12 @@ const lookAlikesOf = (slug) => catalog.lookAlikes(slug)
 
 // ── What to look for on a stop this month ──
 
+// The owner's scouting list by service, in his order (2026-12-26). It lives outside the entries, so an approval hash still matches.
+// No `months`: every month. With `months`: those, and the entry's own peak.
+const LOOK_FOR = require('../data/stop-look-for.json');
+
+const LINE_SECTIONS = { lawn: [{ key: 'lawn', section: null }], tree_shrub: [{ key: 'palms', section: 'Palms' }, { key: 'shrubs', section: 'Shrubs and hedges' }] };
+
 // Problems only: the catalog also holds the grasses and plants themselves.
 const PROBLEM_KINDS = new Set(['organism', 'disease', 'sign', 'weed']);
 // By the visit's own program. A one-problem job (roach, flea, bed bug, palm injection ...) gets no list: it came for one thing.
@@ -60,19 +66,34 @@ function byOrder(a, b) {
   return at < 0 ? a.common_name.localeCompare(b.common_name) : left[at] - right[at];
 }
 
-// A fire ant call gets its own yard card, so on the ant re-service its kinds come last.
-const ownCard = (entry, group) => Number(group === 'ants' && /fire[- ]ant/i.test(entry.slug));
+// On the ant re-service, fire ants come first when the customer named them and last when they did not.
+const FIRE_ANT = /fire[- ]?ant/i;
+const fireAntPlace = (entry, group, words) => (group === 'ants' && FIRE_ANT.test(entry.slug) ? (FIRE_ANT.test(words) ? -1 : 1) : 0);
 
-/** The approved problems of a stop's service that peak in its month, the ones to check first on top. `group`: the pest the customer named, whose kinds are listed in any month instead. */
-function problemsForStop({ serviceLine, programKey, scheduledDate, group = null }) {
+const peaksIn = (entry, month) => (entry.peak_months || []).includes(month);
+
+// The owner's own list for this service and month. It names its problems, so a nutrient shortage or a referral-only disease shows too.
+const listedFor = (line, month) => (LINE_SECTIONS[line] || []).flatMap(({ key, section }) => LOOK_FOR[key]
+  .map(({ slug, months }) => ({ entry: approvedStaffEntry(slug), months, section }))
+  .filter(({ entry, months }) => entry && (!months || months.includes(month) || peaksIn(entry, month))));
+
+// The rest of the catalog that peaks this month. Every palm problem is on the owner's list, so what is left on a tree & shrub stop is a shrub's.
+function othersFor(line, month, group, words) {
+  const listed = new Set((LINE_SECTIONS[line] || []).flatMap(({ key }) => LOOK_FOR[key].map(({ slug }) => slug)));
+  return catalog.listEntries()
+    .filter((entry) => entry.service?.line === line && PROBLEM_KINDS.has(entry.kind) && RANGE.includes(entry.range)
+      && (group ? entry.group === group : peaksIn(entry, month) && !listed.has(entry.slug)) && isApproved(entry))
+    .sort((a, b) => fireAntPlace(a, group, words) - fireAntPlace(b, group, words) || byOrder(a, b))
+    .map((entry) => ({ entry, section: LINE_SECTIONS[line]?.at(-1).section || null }));
+}
+
+/** The approved problems to look for on a stop in its month: the owner's list, then the others of its service that peak then. `section`: the heading it goes under, if its service has more than one. `group`: the pest the customer named, whose kinds are listed in any month instead; `words`: what they said. */
+function problemsForStop({ serviceLine, programKey, scheduledDate, group = null, words = '' }) {
   const line = serviceLine === 'lawn' ? 'lawn' : PROGRAM_LINES.has(programKey) && programKey;
   const month = Number(String(scheduledDate || '').slice(5, 7));
   if (!line || !month) return [];
-  return catalog.listEntries()
-    .filter((entry) => entry.service?.line === line && PROBLEM_KINDS.has(entry.kind) && RANGE.includes(entry.range)
-      && (group ? entry.group === group : (entry.peak_months || []).includes(month)) && isApproved(entry))
-    .sort((a, b) => ownCard(a, group) - ownCard(b, group) || byOrder(a, b))
-    .map((entry) => ({ id: entry.slug, name: entry.common_name, sign: entry.traits?.[0] || null, photo: photosForSpecies(entry.slug)[0]?.id || null }));
+  return [...(group ? [] : listedFor(line, month)), ...othersFor(line, month, group, words)]
+    .map(({ entry, section }) => ({ id: entry.slug, name: entry.common_name, sign: entry.traits?.[0] || null, photo: photosForSpecies(entry.slug)[0]?.id || null, section }));
 }
 
 module.exports = { approvedStaffEntry, lookAlikesOf, problemsForStop, staffEntry };

@@ -1459,8 +1459,8 @@ function loadCandidateItems(conn, itemIds = null, callIds = null) {
 
 // Time-sanity notes the booking pass files on the visit it just created
 // (call-recording-processor: an overlap with another visit, or a visit that
-// starts or runs past close). Advisory; they describe one visit's slot.
-const BOOKING_SLOT_NOTE_CODES = new Set(['booking_time_conflict', 'booking_out_of_hours']);
+// starts or runs past close, or one that adds a long drive). Advisory; they describe one visit's slot.
+const BOOKING_SLOT_NOTE_CODES = new Set(['booking_time_conflict', 'booking_out_of_hours', 'booking_long_drive']);
 
 const EVIDENCE_CODES = new Set([
   'quote_promised', 'email_unverified', 'caller_not_authorized', 'not_confirmed',

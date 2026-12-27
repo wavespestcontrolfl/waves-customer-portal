@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
+import { TierMark } from "../../components/admin/TierShield";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { useIntelligenceBar } from "../../hooks/useIntelligenceBar";
 import { adminFetch } from "../../utils/admin-fetch";
@@ -270,6 +271,7 @@ export function CustomerAccountPanel({ account, profile }) {
   }
 
   const services = account.current_services || [];
+  const tier = account.current_tier || profile?.waveguard_tier;
   return (
     <div className="border-b border-zinc-200 bg-zinc-50 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -281,9 +283,9 @@ export function CustomerAccountPanel({ account, profile }) {
             Current services and their paid prices stay unchanged. They establish the starting tier; the estimator applies the combined tier only to requested additions.
           </p>
         </div>
-        <span className="rounded-full border border-zinc-200 bg-white px-3 py-1 text-ui-body text-zinc-900">
-          {account.current_tier || profile?.waveguard_tier || (account.active_plan ? "Active plan" : "No active plan")}
-          {Number(account.current_discount_pct) > 0 ? ` · ${account.current_discount_pct}% current discount` : ""}
+        <span className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-white px-3 py-1 text-ui-body text-zinc-900">
+          {tier ? <TierMark tier={tier} /> : account.active_plan ? "Active plan" : "No active plan"}
+          {Number(account.current_discount_pct) > 0 && <span>{account.current_discount_pct}% current discount</span>}
         </span>
       </div>
       <div className="mt-3 overflow-hidden rounded-sm border border-zinc-200 bg-white">
@@ -294,9 +296,7 @@ export function CustomerAccountPanel({ account, profile }) {
           // rendering that sum under "per application" quotes two $100
           // contracts as $200. Itemize instead — same treatment the estimate
           // builder's panel applies to the same payload.
-          const perProperty = Array.isArray(service.contracts) && service.contracts.length > 1
-            ? service.contracts
-            : [];
+          const perProperty = service.contracts?.length > 1 ? service.contracts : [];
           return (
             <div key={service.key} className="border-b border-zinc-100 px-3 py-3 last:border-b-0">
               <div className="flex flex-wrap items-center justify-between gap-2">

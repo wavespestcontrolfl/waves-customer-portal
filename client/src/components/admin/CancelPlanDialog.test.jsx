@@ -118,7 +118,7 @@ describe('CancelPlanDialog', () => {
 
     await screen.findByText('the whole plan');
     expect(screen.getByText(/3 \(next Jan 5, 2099\)/)).toBeInTheDocument();
-    expect(screen.getByText('Silver → none')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'WaveGuard Silver' }).parentElement).toHaveTextContent('→ none');
     expect(screen.getByText('$105.00 → $0.00')).toBeInTheDocument();
     expect(screen.getByText('$12.50 (still payable)')).toBeInTheDocument();
     expect(screen.getByText('text + email')).toBeInTheDocument();
@@ -265,7 +265,7 @@ describe('CancelPlanDialog', () => {
     expect(screen.getByRole('button', { name: /^Cancel/ })).toBeDisabled();
     // ...and the whole-account numbers do not masquerade as the selection's.
     await screen.findByText(/Tick at least one service/);
-    expect(screen.queryByText('Silver → none')).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: 'WaveGuard Silver' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByLabelText(/^Pest Control/));
     fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'price' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel Pest Control' })).toBeEnabled());
