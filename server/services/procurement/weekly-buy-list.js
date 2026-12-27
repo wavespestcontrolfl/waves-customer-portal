@@ -834,14 +834,9 @@ async function readWeek(conn, { now, fromDate, weekEnd }) {
   return { groups, techs, kit, demandIds, taurusFailed, lawnCapped: (forecast.serviceCount || 0) >= FORECAST_VISIT_LIMIT, ...catalog };
 }
 
-/**
- * What the visits booked from `fromDate` to `toDate` take, company-wide: Map(product id -> { demand, onHand, onOrder }) in the
- * product's stock unit (stock-outlook.js), all from one database snapshot. A demand that does not convert to it is left out, never guessed.
- * `whole`: throws rather than answer for a range with more lawn visits than one read plans.
- */
-async function readUpcomingDemand({ knex = db, now = new Date(), fromDate, toDate, whole = false }) {
-  const { groups, products, lawnCapped } = await inSnapshot(knex, (conn) => readWeek(conn, { now, fromDate, weekEnd: toDate }));
-  if (whole && lawnCapped) throw new Error(LAWN_CAPPED);
+const readDays = ({ knex, now, fromDate, toDate }) => inSnapshot(knex, (conn) => readWeek(conn, { now, fromDate, weekEnd: toDate }));
+
+function demandOf({ groups, products }) {
   const out = new Map();
   for (const { demand } of groups.values()) {
     for (const [id, { qty, unit }] of demand) {
@@ -853,6 +848,29 @@ async function readUpcomingDemand({ knex = db, now = new Date(), fromDate, toDat
   return out;
 }
 
+/**
+ * What the visits booked from `fromDate` to `toDate` take, company-wide: Map(product id -> { demand, onHand, onOrder }) in the
+ * product's stock unit (stock-outlook.js), all from one database snapshot. A demand that does not convert to it is left out, never guessed.
+ */
+async function readUpcomingDemand({ knex = db, now = new Date(), fromDate, toDate }) {
+  return demandOf(await readDays({ knex, now, fromDate, toDate }));
+}
+
+/**
+ * The same amounts for telling staff they need not buy: Map(product id -> amount). Throws when a booked lawn visit's need is not fully
+ * known; a product with an amount that does not convert counts as needed without limit. A visit with no set amounts is not
+ * caught here: only recent use speaks for it.
+ */
+async function readFullDemand({ knex = db, now = new Date(), fromDate, toDate }) {
+  const week = await readDays({ knex, now, fromDate, toDate });
+  const groups = [...week.groups.values()];
+  const partial = groups.some((g) => g.lawnNoPlan || g.lawnNoUsable || g.lawnPartial || g.lawnMismatch.size);
+  if (partial || week.lawnCapped || week.taurusFailed) throw new Error('booked needs are not fully known');
+  const converts = (id, { qty, unit }) => convertInventoryQuantity(qty, unit, week.products.get(id)?.unit) != null;
+  const unknown = groups.flatMap((g) => [...g.unitProblems, ...[...g.demand].filter(([id, need]) => !converts(id, need)).map(([id]) => id)]);
+  return new Map([...[...demandOf(week)].map(([id, { demand }]) => [id, demand]), ...unknown.map((id) => [id, Infinity])]);
+}
+
 module.exports = {
-  buildWeeklyBuyList, readUpcomingDemand, readPlanProducts, lowItem, totalsOf, weekBounds, deriveDemand, planGroups, toPlanProduct, findActiveDeal, readRecentDealEmails, withCompletionKind, UNASSIGNED, FORECAST_VISIT_LIMIT,
+  buildWeeklyBuyList, readUpcomingDemand, readFullDemand, readPlanProducts, lowItem, totalsOf, weekBounds, deriveDemand, planGroups, toPlanProduct, findActiveDeal, readRecentDealEmails, withCompletionKind, UNASSIGNED, FORECAST_VISIT_LIMIT,
 };

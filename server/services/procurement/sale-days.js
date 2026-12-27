@@ -63,9 +63,9 @@ function lastsPast({ sale, supply, dailyUse, booked = 0, now = new Date() }) {
 }
 
 async function markWaits(waits, { knex, now, toDate }) {
-  const { readUpcomingDemand } = require('./weekly-buy-list');
-  const booked = await readUpcomingDemand({ knex, now, fromDate: etDateString(now), toDate, whole: true });
-  for (const c of waits.filter((w) => lastsPast({ ...w, booked: booked.get(String(w.item.productId))?.demand || 0, now }))) {
+  const { readFullDemand } = require('./weekly-buy-list');
+  const booked = await readFullDemand({ knex, now, fromDate: etDateString(now), toDate });
+  for (const c of waits.filter((w) => lastsPast({ ...w, booked: booked.get(String(w.item.productId)) || 0, now }))) {
     c.item.waitFor = { name: c.sale.name, from: c.sale.from, to: c.sale.to };
   }
 }

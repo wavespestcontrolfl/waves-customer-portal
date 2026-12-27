@@ -2,7 +2,7 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 const mockDemand = jest.fn(async () => new Map());
-jest.mock('../services/procurement/weekly-buy-list', () => ({ readUpcomingDemand: (...args) => mockDemand(...args) }));
+jest.mock('../services/procurement/weekly-buy-list', () => ({ readFullDemand: (...args) => mockDemand(...args) }));
 const { comingSales, saleToWatch, saleToWaitFor, lastsPast, addSaleWaits, waitText, watchText } = require('../services/procurement/sale-days');
 
 const day = (ymd) => new Date(`${ymd}T12:00:00Z`);
@@ -51,13 +51,13 @@ describe('the advice on a low item', () => {
 
   test('says which sale', async () => {
     expect(await advise(low())).toBe("can wait for Presidents' Day sales, about Feb 12");
-    expect(mockDemand).toHaveBeenCalledWith(expect.objectContaining({ fromDate: '2027-02-01', toDate: '2027-02-22', whole: true }));
+    expect(mockDemand).toHaveBeenCalledWith(expect.objectContaining({ fromDate: '2027-02-01', toDate: '2027-02-22' }));
   });
   test('never for a product booked visits run short of, one with a deal now, or one the visits until then use up', async () => {
     expect(await advise(low({}, { reason: 'upcoming' }))).toBeNull();
     expect(await advise(low({ activeDeal: { kind: 'promo_price' } }))).toBeNull();
     expect(mockDemand).not.toHaveBeenCalled();
-    mockDemand.mockResolvedValue(new Map([['p1', { demand: 24 }]]));
+    mockDemand.mockResolvedValue(new Map([['p1', 24]]));
     expect(await advise(low())).toBeNull();
   });
   test('a failed read of the visits gives no advice and does not throw', async () => {
