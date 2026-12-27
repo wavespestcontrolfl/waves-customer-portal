@@ -242,6 +242,15 @@ const OUR_NUMBER = '+19415550100';
       expect((await mockConn('call_commitments').where({ id: commitment.id }).first()).status).toBe('open');
     });
 
+    test('a bell a person put back (Undo) is not closed again by the same En route', async () => {
+      const { back } = await seed();
+      expect(await ring(back)).toBe(true);
+      await mockConn('notifications').update({ metadata: mockConn.raw("jsonb_set(metadata, '{payload,callLogId}', to_jsonb(?::text)) || ?::jsonb", [back.id, JSON.stringify({ keptOpenAt: new Date(now).toISOString() })]) });
+      await visit({ en_route_at: new Date(now - 60000) });
+      expect(await ring(back)).toBe(false);
+      expect(await openBells()).toHaveLength(1);
+    });
+
     test('En route pressed BEFORE the call back does not stop it', async () => {
       const { back } = await seed();
       await visit({ en_route_at: new Date(now - 30 * 60000) });
