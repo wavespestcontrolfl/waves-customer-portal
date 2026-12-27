@@ -7043,15 +7043,22 @@ function JobCardServiceAmount({ row, gallons, rigName, D }) {
   );
 }
 
+// Why a searched product has no amount. With product warnings off, a product not for this lawn's grass has none and no reason.
+function NoMix({ mix }) {
+  const why = mix?.reason || "No mix available";
+  return <ProductWarning instead={mix?.grassHold ? "No amount for this lawn." : why}>{why}</ProductWarning>;
+}
+
 // What rides beside a searched product's amount (owner 2026-11-26): every check that used to withhold it as a warning (the dose's own, then
 // any chemical-group repeats), and each booked area add-on's rate under its service name in the same layout as the card's area add-on text.
 function JobCardMixNotes({ mix, D }) {
-  const notes = useProductWarnings() ? [mix?.warnings, mix?.rotationWarnings].flat().filter(Boolean) : [];
+  const shown = useProductWarnings();
+  const notes = (shown ? [mix?.warnings, mix?.rotationWarnings] : [mix?.useNotes]).flat().filter(Boolean);
   return (
     <>
       {notes.length > 0 && (
         <div role="alert" style={{ fontSize: 14, color: D.red, display: "grid", gap: 4 }}>
-          {notes.map((warning, i) => <div key={i}>Warning: {warning}</div>)}
+          {notes.map((note, i) => <div key={i}>{shown && "Warning: "}{note}</div>)}
         </div>
       )}
       {mix?.governedRates?.map((row) => (
@@ -7344,7 +7351,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
                 {mix.serviceAmounts.map((row) => <JobCardServiceAmount key={row.service} row={row} gallons={mix.gallons ?? gallons} rigName={mix.rig?.name} D={D} />)}
               </div>
             ) : (
-              <div style={{ fontSize: 13, color: D.red }}>{mix?.reason || "No mix available"}</div>
+              <div style={{ fontSize: 13, color: D.red }}><NoMix mix={mix} /></div>
             )}
             {/* A card's label rate holds only at its own spray volume (Tekko Pro on cockroaches: 1 gal per 1,000 sq ft). */}
             {!busy && mix?.amount != null && mix.sprayVolumeGalPer1000 > 0 && (
@@ -10488,15 +10495,15 @@ function InjectionDoseFields({ record, view, onDose, input, select, colors }) {
           {`The saved dose "${unreadableDose}" is not a number of tsp or fl oz. Enter it again.`}
         </div>
       )}
-      {overLabel && (<ProductWarning>
+      {overLabel && (
         <div role="note" style={{ border: `1px solid ${colors.warn}`, background: `${colors.warn}14`, color: colors.text, borderRadius: 10, padding: "10px 12px", fontSize: 14, lineHeight: 1.4 }}>
           {`${doseText(dose.amount, doseUnit)} is more than the label allows ${forWhat}${doseRange ? ` (${doseRange})` : ""}. Check the label before you inject.`}
-        </div></ProductWarning>
+        </div>
       )}
-      {underLabel && (<ProductWarning>
+      {underLabel && (
         <div role="note" style={{ border: `1px solid ${colors.warn}`, background: `${colors.warn}14`, color: colors.text, borderRadius: 10, padding: "10px 12px", fontSize: 14, lineHeight: 1.4 }}>
           {`${doseText(dose.amount, doseUnit)} is less than the label's dose ${forWhat} (${doseRange}). Check the label before you inject.`}
-        </div></ProductWarning>
+        </div>
       )}
     </>
   );

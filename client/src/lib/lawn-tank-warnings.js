@@ -15,7 +15,8 @@ function tankOf(row, rows) {
     .map((other) => ({ name: other?.name, category: other?.product?.category }));
 }
 
-export function tankWarningsForRow(row, allRows = []) {
+// `productWarnings` false (ProductWarnings.jsx): which sprayer, what to mix it with and the surfactant are how to use it, and stay.
+export function tankWarningsForRow(row, allRows = [], { productWarnings = true } = {}) {
   const name = String(row?.name || '').trim();
   if (!name) return [];
   const rows = Array.isArray(allRows) ? allRows : [];
@@ -26,7 +27,7 @@ export function tankWarningsForRow(row, allRows = []) {
   if (FUSILADE_RE.test(name) && !rows.some((r) => RECOGNITION_RE.test(String(r?.name || '')))) {
     warnings.push('Fusilade II without Recognition injures St. Augustine. Mix only with Recognition in a dedicated sprayer.');
   }
-  if (VENDRA_RE.test(name)) warnings.push('Vendra II is for landscape beds only. Its label has no St. Augustine lawn use, with or without Recognition.');
+  if (productWarnings && VENDRA_RE.test(name)) warnings.push('Vendra II is for landscape beds only. Its label has no St. Augustine lawn use, with or without Recognition.');
   const surfactant = surfactantWarning(row, tankOf(row, rows));
   if (surfactant) warnings.push(surfactant);
   return warnings;

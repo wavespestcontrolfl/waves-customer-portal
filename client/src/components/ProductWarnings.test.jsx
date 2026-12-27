@@ -15,6 +15,8 @@ import { LawnPlanWarnings } from "./schedule/LawnPlanChecks";
 import LawnPlanTab from "./schedule/LawnPlanTab";
 import { carefulRows } from "./schedule/stopBriefWarnings";
 import { TopchoiceLimitNotice } from "./tech/FastCompleteProductSizing";
+import VisitProtocol from "./admin/VisitProtocol";
+import { tankWarningsForRow } from "../lib/lawn-tank-warnings";
 import { JobCardGoverned, treeShrubCloseoutBlocksClient } from "../pages/admin/SchedulePage";
 
 const flag = vi.hoisted(() => ({ on: false, asked: [] }));
@@ -70,6 +72,9 @@ it("the lawn plan's own checks go, and a plan that is missing or another home's 
   expect(textWith(true, lines(ban))).toContain("Summer blackout.");
   expect(textWith(false, lines(ban))).toBe("");
   expect(textWith(false, lines(gone))).toContain("The lawn plan could not be read.");
+  const failed = <LawnPlanWarnings blocks={[]} products={[]} plan={{ error: "Offline", retry: () => {} }} D={{}} />;
+  expect(textWith(false, failed)).toBe("The lawn plan did not load.Retry");
+  expect(textWith(true, failed)).toBe("The lawn plan's warnings did not load.Retry");
 });
 
 it("the brief keeps the animals, the chemical sensitivity and a wet lawn, and drops rotation, a yearly limit and wrong grass", () => {
@@ -87,6 +92,22 @@ it("the full tree & shrub form still asks for what is missing, and drops the yea
   expect(said()).toEqual(expect.arrayContaining(LIMITS));
   expect(said(() => [])).toEqual(said().filter((message) => !LIMITS.includes(message)));
   expect(said(() => [])).toContain("Enter bed square footage.");
+});
+
+it("which sprayer and what to mix it with stay on a lawn row", () => {
+  const off = { productWarnings: false }, said = (name) => tankWarningsForRow({ name }, [], off).join(" ");
+  expect(said("Fusilade II")).toMatch(/Mix only with Recognition/);
+  expect(said("Roundup QuikPro")).toMatch(/dedicated non-selective sprayer/);
+  expect(tankWarningsForRow({ name: "Vendra II" }).join(" ")).toMatch(/no St. Augustine lawn use/);
+  expect(said("Vendra II")).toBe("");
+});
+
+it("the mosquito visit's note of what went down too recently goes, and its safety rules stay", () => {
+  const procedure = { name: "Mosquito", source: "", title: "", visitNotes: [], steps: [], conditional: [], notes: [], rotationNote: "Bifenthrin went down here on Mar 4.", safety: ["Bifenthrin went down here on Mar 4.", "Stop when the wind is over 15 mph."] };
+  const tab = <VisitProtocol card={{ protocol: { procedure, addons: [] }, products: [] }} D={{}} />;
+  expect(textWith(true, tab)).toMatch(/Bifenthrin went down here.*Stop when the wind/);
+  expect(textWith(false, tab)).toMatch(/Stop when the wind/);
+  expect(textWith(false, tab)).not.toMatch(/Bifenthrin/);
 });
 
 it("the visit screens follow the switch and nothing else; every other page shows the warnings", () => {

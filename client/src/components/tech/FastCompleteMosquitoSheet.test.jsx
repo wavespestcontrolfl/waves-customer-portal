@@ -91,6 +91,11 @@ test('with product warnings off the reason for no spray is not said, and the vis
   expect(body().products).toEqual([]);
 });
 
+test('with product warnings off, past sprays that did not load are still said', async () => {
+  await open({ mix: 'none', mixUnread: true, mixNote: 'Past sprays didn’t load. Check what went down here last before you spray.' }, false);
+  expect(page()).toContain('Past sprays didn’t load.');
+});
+
 test('a one-time spray with a changed amount and a dunk sends a typed record the server accepts', async () => {
   const { body } = await open({ typed: true });
   note('Standing water by the shed.');

@@ -2236,10 +2236,10 @@ function SheetWeedMix({ mix, locked, notesOf, updateRow, onRemove }) {
 }
 
 // What must stay in sight under a product: a label limit, a hold, a tank warning.
-// `shown` false (product warnings off): only what new sod changed.
+// `shown` false (product warnings off): only what new sod changed and how to mix it.
 function rowNotes(row, { ctx, newSod, gov, rows, shown }) {
   const sod = [row.sodSwap?.reason, sodRowNote(newSod, row.productId)];
-  if (!shown) return sod.filter(Boolean);
+  if (!shown) return [...sod, ...tankWarningsForRow(row, rows, { productWarnings: false })].filter(Boolean);
   return [
     takeAllRowNote(gov, row.productId),
     ...sod,

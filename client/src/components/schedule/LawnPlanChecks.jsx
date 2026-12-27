@@ -38,9 +38,9 @@ export function LawnPlanWarnings({ blocks, products, plan, D }) {
           {lines.map((line, i) => <div key={i}>{line.message}</div>)}
         </div>
       )}
-      {shown && plan?.error && (
+      {plan?.error && (
         <div role="alert" style={box(D)}>
-          <div>The lawn plan's warnings did not load.</div>
+          <div>{shown ? "The lawn plan's warnings did not load." : "The lawn plan did not load."}</div>
           <button type="button" onClick={plan.retry} style={{ ...D.action, marginTop: 8 }}>Retry</button>
         </div>
       )}

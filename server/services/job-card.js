@@ -1673,11 +1673,12 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
 // fogged. Mosquito: the wind limit, the strips from water and storm drains, and no fogger (owner 2026-11-25, D7). Rodent: gloves, the
 // bleach spray before bagging, the P100 fit test, no glue boards, bats before sealing (D9). Palm injection: PPE, no food palms, disinfect the bit between palms (D8).
 const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'];
-// A visit's own note (mosquito-rotation.js: what went down here too recently) comes first.
+// A visit's own note (mosquito-rotation.js: what went down here too recently) comes first, and by itself as `rotationNote`: the visit
+// screens leave it out while product warnings are off (client ProductWarnings.jsx).
 // `rules`: a visit's own safety lines, in place of the program's.
 function mistingSafetyField(program, effectiveProgramKey, note, rules = program?.safety_rules) {
   if (!SAFETY_ON_CARD_PROGRAMS.includes(effectiveProgramKey) || !rules?.length) return {};
-  return { safety: [note, ...rules].filter(Boolean).map(String) };
+  return { safety: [note, ...rules].filter(Boolean).map(String), ...(note && { rotationNote: String(note) }) };
 }
 
 function matchMixRateProduct(row, catalog) {
@@ -2817,7 +2818,7 @@ async function withGrassHold(card, { onLawn, visit, dbh }) {
   const { lawnHold } = require('../config/grass-notes');
   if (!onLawn || !lawnHold(card.name)) return card;
   const reason = lawnHold(card.name, await visitGrassProfile(visit, dbh));
-  return reason ? { ...card, ratePer1000: null, amount: null, ratePerGallon: null, serviceAmounts: undefined, reason } : card;
+  return reason ? { ...card, ratePer1000: null, amount: null, ratePerGallon: null, serviceAmounts: undefined, reason, grassHold: true } : card;
 }
 
 async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId = null, technicianId = null, dbh = db, deps = {}, now = new Date(), includePricing = false, selectedConditionalProductIds = [] } = {}) {
@@ -3007,7 +3008,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
     rotationWarnings: productBlocks.filter(isRotationWarning).map((block) => clean(block.message, 200)).filter(Boolean),
     // Every other check that used to withhold the dose (owner 2026-11-26), in guard order. The client shows each
     // beside the amount.
-    warnings,
+    warnings, useNotes: useNotesOf({ warnings, doseWarnings, protocolLine }),
     planBlocks,
     tank,
     // The rig the amount was computed for, so the section labels the dose
@@ -3615,6 +3616,14 @@ const DIRECT_DOSE_NO_TANK = 'No tank amount — follow the protocol dose below';
 const PLANT_SIZE_DOSE_NO_TANK = 'Dose by plant size — follow the protocol dose below; no tank amount';
 const PLANT_SIZE_DOSE_RE = /\b(?:per inch of trunk|per foot of (?:shrub )?height|per plant|per palm)\b/i;
 const NOT_TANK_MIX = 'Not a tank mix — apply as labeled';
+
+// Of a searched product's warnings, the ones that say how to mix and apply it or hold it for weather: they show with product warnings
+// off too (client ProductWarnings.jsx). A row's label mismatch does not.
+function useNotesOf({ warnings, doseWarnings, protocolLine }) {
+  const label = protocolLine?.rowLabelWarnings || [];
+  return warnings.filter((text) => [NOT_TANK_MIX, AREA_ADDON_NO_TANK, bandWarning(protocolLine?.pestBand)].includes(text)
+    || text.startsWith('Spray check: ') || (doseWarnings.includes(text) && !label.includes(text)));
+}
 
 function directDoseReason(protocolLine) {
   const notes = [

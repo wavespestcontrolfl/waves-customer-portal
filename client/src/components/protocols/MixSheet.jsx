@@ -261,7 +261,8 @@ function ProductMix({ product, lines, lawnGrass, forVisit, ...sizes }) {
   return <>
     {(uses.length > 1 || !use || picked) && <UsePicker uses={uses} use={use} onPick={setPicked} />}
     {grassLines(product, lines, lawnGrass).map((text) => <Warn key={text}>{text}</Warn>)}
-    {use?.warn && <Warn>{use.warn}</Warn>}
+    {/* When and where this use may go down (stop at 90°F, spots only): how to use it, always shown. */}
+    {use?.warn && <div role="alert" className="text-14 text-alert-fg">{use.warn}</div>}
     {mix()}
   </>;
 }
