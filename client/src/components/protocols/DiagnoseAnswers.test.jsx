@@ -11,7 +11,7 @@ vi.mock("../tech/PestPhotos", () => ({ PestPhotoThumb: () => null }));
 vi.mock("../ProductPhoto", () => ({ ProductPhotoById: () => null }));
 
 const gel = { id: "1", name: "Advion Ant Bait Gel", ready: true };
-const GHOST = { slug: "ghost-ant", hash: "h1", section: "Pest", name: "Ghost Ant", answer: "use", check: "Look at the body color", sign: "Dark head, pale body and legs", where: "Along the trail.", never: "Never spray on the bait.", use: { amount: "0.5 g per spot", products: [gel] }, approved: false };
+const GHOST = { slug: "ghost-ant", hash: "h1", section: "Pest", name: "Ghost Ant", answer: "use", check: "Look at the body color", sign: "Dark head, pale body and legs", where: "Along the trail.", never: "Never spray on the bait.", use: { amount: "0.5 g per spot", products: [gel], repeat: "After 7 days", limits: "Twice a year" }, approved: false };
 const MAGNESIUM = { ...GHOST, slug: "magnesium", hash: "h2", section: "Palms", name: "Magnesium", never: undefined, better: { line: "Works better.", amount: "3 lb per palm", products: [{ id: null, name: "Kieserite", ready: false }] } };
 const SMUT = { slug: "smut", hash: "h3", section: "Palms", name: "False Smut", answer: "leave", check: "Rub a bump", sign: "Stays on", line: "Leave it. It only marks the leaves.", approved: true };
 const BUTT_ROT = { slug: "rot", hash: "h4", section: "Palms", name: "Butt Rot", answer: "adam", check: "Look low", sign: "Hard shelf", line: "No cure.", approved: false };
@@ -29,7 +29,7 @@ it("counts what is approved in each service and shows a line as the technician w
   await show("Pest");
   expect(screen.getByRole("button", { name: /^Pest/ })).toHaveTextContent("0 of 1 approved");
   expect(screen.getByRole("button", { name: /^Palms/ })).toHaveTextContent("1 of 3 approved");
-  for (const text of ["Dark head, pale body and legs", "Advion Ant Bait Gel", "0.5 g per spot", "Along the trail.", "Never spray on the bait."]) expect(line("Ghost Ant").getByText(text)).toBeVisible();
+  for (const text of ["Dark head, pale body and legs", "Advion Ant Bait Gel", "0.5 g per spot", "Along the trail.", "Never spray on the bait.", "Again: After 7 days", "Limits: Twice a year"]) expect(line("Ghost Ant").getByText(text)).toBeVisible();
 });
 
 it("approves the line he read, by its hash, and takes it back", async () => {

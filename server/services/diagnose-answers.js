@@ -17,20 +17,20 @@ const approvals = () => db('diagnose_answer_approvals');
 
 // The product rows an answer names, by the product list's own name.
 async function productsByName(rows) {
-  const names = [...new Set(rows.flatMap(({ use, better, ownerUse }) => [use, better, ownerUse].flatMap((part) => part?.products || [])))];
+  const names = [...new Set(rows.flatMap(({ use, better }) => [use, better].flatMap((part) => part?.products || [])))];
   const found = names.length ? await db('products_catalog').whereIn('name', names).where({ active: true }).select('id', 'name', 'tech_selectable') : [];
   return new Map(found.map((product) => [product.name, product]));
 }
 
 // What the owner reads, product rows included. A product that is not on the list, or is hidden from technicians, says so.
 const withProducts = (part, products) => part && {
-  amount: part.amount,
+  amount: part.amount, repeat: part.repeat, limits: part.limits,
   products: part.products.map((name) => ({ id: products.get(name)?.id || null, name, ready: Boolean(products.get(name)?.tech_selectable) })),
 };
 const shape = (row, products) => ({
   slug: row.slug, answer: row.answer, check: row.check, sign: row.sign, where: row.where, first: row.first, never: row.never, line: row.line,
   opens: (row.opens || []).map((slug) => approvedStaffEntry(slug)?.common_name).filter(Boolean),
-  use: withProducts(row.use, products), better: row.better && { ...withProducts(row.better, products), line: row.better.line }, ownerUse: withProducts(row.ownerUse, products),
+  use: withProducts(row.use, products), better: row.better && { ...withProducts(row.better, products), line: row.better.line },
   hash: row.hash,
 });
 

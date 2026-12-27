@@ -69,7 +69,7 @@
     "quote": "Brown Patch (Rhizoctonia solani) and other Rhizoctonia (R. spp.) diseases such as Large Patch, Zoysia Patch, Leaf & Sheath Spot (R. zeae) | 1.5-3 fl oz product per 1,000 sq ft | 14-28 days. For Large Patch of all warm-season turfgrasses, make 1 or 2 applications in the fall prior to infection or when conditions are favorable for infection."
    },
    "repeat": "14-28 days (max 3 sequential)",
-   "limits": "Max 23.75 fl oz/1,000 sq ft/yr; max 3 fl oz/30 days on bermudagrass; phytotoxic to apples; not RUP."
+   "limits": "Max 23.75 fl oz/1,000 sq ft/yr; max 3 fl oz/30 days on bermudagrass; phytotoxic to apples."
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/LH044",
@@ -98,7 +98,7 @@
     "quote": "Take-all root rot Bermudagrass Decline (Gaeumannomyces spp.) | Use Rate (oz product/1,000 sq ft): 0.4 | Application Interval (days): 28"
    },
    "repeat": "Every 28 days starting May (preventive)",
-   "limits": "Preventive only; max 10 lb/acre/yr (3.67 oz/1,000 sq ft/yr); phytotoxic to apples/crabapples; no DMI bermudagrass risk; not RUP."
+   "limits": "Preventive only; max 10 lb/acre/yr (3.67 oz/1,000 sq ft/yr); phytotoxic to apples/crabapples; no DMI bermudagrass risk."
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/LH079",
@@ -117,14 +117,31 @@
     "Recognition Post Emergent Herbicide",
     "Fusilade II Post Emergent Liquid Herbicide"
    ],
-   "amount": "0.045 oz (1.3 g) Recognition + 0.28 to 0.55 fl oz (8 to 16 mL) Fusilade II per 1,000 sq ft + surfactant",
-   "label": {
-    "epa": "100-1658",
-    "low": 0.045,
-    "high": 0.045,
-    "unit": "oz/1,000 sq ft",
-    "quote": "Recognition herbicide can be tank mixed with fluazifop-p-butyl ([Fusilade® II Turf & Ornamental Herbicide; EPA Reg. No. 100-1084herbicide]) for application to St Augustinegrass and zoysiagrass to control bermudagrass and goosegrass and to suppress torpedograss. ... St. Augustinegrass: Recognition rate 1.95 Ounces per acre / 0.045 Ounces per 1,000 sq. ft."
-   },
+   "amount": "0.045 oz (1.3 g) Recognition + 0.37 to 0.55 fl oz (11 to 16 mL) Fusilade II per 1,000 sq ft + surfactant",
+   "label": [
+    {
+     "epa": "100-1658",
+     "ours": [
+      0.045,
+      0.045
+     ],
+     "low": 0.045,
+     "high": 0.045,
+     "unit": "oz per 1,000 sq ft",
+     "quote": "St. Augustinegrass and Zoysiagrass 1.95 oz per acre, 0.045 oz per 1,000 sq. ft."
+    },
+    {
+     "epa": "100-1084",
+     "ours": [
+      0.37,
+      0.55
+     ],
+     "low": 0.367,
+     "high": 0.55,
+     "unit": "fl oz per 1,000 sq ft",
+     "quote": "Recognition label: St. Augustinegrass 0.28 - 0.55, Zoysiagrass 0.367 - 0.55 oz per 1,000 sq. ft."
+    }
+   ],
    "repeat": null,
    "limits": "Never on ProVista or Captiva. Fusilade II alone kills St. Augustine",
    "notGrass": [
@@ -157,7 +174,7 @@
     "quote": "Weeds controlled at 0.113 oz (3.2 g) of product per 1,000 sq ft ... Doveweed Murdannia nudiflora"
    },
    "repeat": "2 to 4 weeks later (2nd app usually needed)",
-   "limits": "Max 0.17 oz/1,000 sq ft/yr (7.4 oz/A); safe on Floratam St. Augustine, Zoysia, Bermuda in heat (no adjuvant >90 F); NOT Bahiagrass; not RUP.",
+   "limits": "Max 0.17 oz/1,000 sq ft/yr (7.4 oz/A); safe on Floratam St. Augustine, Zoysia, Bermuda in heat (no adjuvant >90 F); NOT Bahiagrass.",
    "notGrass": [
     "bahia"
    ]
@@ -216,7 +233,7 @@
     "quote": "Apply SEDGEHAMMER as a postemergence spray at 2/3 - 1 1/3 oz/A (0.031 - 0.062 lb ai/A) using a properly calibrated sprayer after nutsedge has reached the 3 - 8 leaf stage of growth, for control of purple and yellow nutsedge"
    },
    "repeat": "4 to 6 weeks later if regrowth emerges",
-   "limits": "Max 5.33 oz/A/yr (4 apps); safe on St. Augustine, Bahia, Zoysia, Bermuda; no rain 4 hr; no mowing 2 days before/after; not RUP."
+   "limits": "Max 5.33 oz/A/yr (4 apps); safe on St. Augustine, Bahia, Zoysia, Bermuda; no rain 4 hr; no mowing 2 days before/after."
   },
   "sources": [
    "https://turf.caes.uga.edu/content/dam/caes-subsite/georgiaturf/docs/pcrp2026/2026_Weed_Postemergence.pdf",
@@ -271,7 +288,7 @@
     "quote": "0.05 – 0.09 fl oz per 1000 sq ft"
    },
    "repeat": "Not sooner than 7 days; multi-week residual covers hatches",
-   "limits": "Max 38.3 fl oz/A (0.5 lb ai/A)/yr. Delay watering/mowing 24 hr. Safe on St. Augustine and bees. Avoid runoff. Not RUP."
+   "limits": "Max 38.3 fl oz/A (0.5 lb ai/A)/yr. Delay watering/mowing 24 hr. Safe on St. Augustine and bees. Avoid runoff."
   },
   "sources": [
    "https://www.umass.edu/agriculture-food-environment/book/export/html/9745",
@@ -299,7 +316,7 @@
     "quote": "0.05 – 0.09 fl oz per 1000 sq ft"
    },
    "repeat": "Not sooner than 7 days; residual covers weeks of hatches",
-   "limits": "Max 38.3 fl oz/A (0.5 lb ai/A)/yr. Delay watering/mowing 24 hr. Safe on St. Augustine and bees. Avoid runoff. Not RUP."
+   "limits": "Max 38.3 fl oz/A (0.5 lb ai/A)/yr. Delay watering/mowing 24 hr. Safe on St. Augustine and bees. Avoid runoff."
   },
   "sources": [
    "https://bygl.osu.edu/node/1867",
@@ -465,6 +482,7 @@
   "check": "Which fronds are yellow?",
   "sign": "Old ones: yellow edges, green middle",
   "where": "Spread it under the leaves.",
+  "never": "Never June to September. Use LESCO 0-0-16 then.",
   "use": {
    "products": [
     "LESCO 8-0-12 Palm & Tropical Ornamental Fertilizer (#511542)"
@@ -537,12 +555,12 @@
   "check": "Which fronds are yellow?",
   "sign": "New ones: yellow, old ones green",
   "where": "On the soil under the leaves, watered in.",
-  "never": "Never let it touch concrete. It stains.",
+  "never": "Never over 1 lb a tree. Never on concrete: it stains.",
   "use": {
    "products": [
     "Sequestar 6% Fe EDDHA Soluble Micronutrient"
    ],
-   "amount": "0.5 oz per inch trunk diameter",
+   "amount": "0.5 oz per inch of trunk width at chest height",
    "label": null,
    "repeat": "Annually in spring or when chlorosis returns",
    "limits": "Max 1 lb/tree; use low rate on sandy soil to avoid palm phytotoxicity; stains concrete/walls dark red-brown; safe on St. Augustine when irrigated."
@@ -580,8 +598,8 @@
  {
   "slug": "thielaviopsis-trunk-rot",
   "answer": "adam",
-  "check": "Push on the trunk",
-  "sign": "Soft trunk, or the top falls over",
+  "check": "Stand clear. Look for soft, dark trunk",
+  "sign": "Dark rot at a cut, or the top fell off",
   "line": "No cure. The trunk can snap.",
   "sources": [
    "https://ask.ifas.ufl.edu/publication/PP143",
@@ -646,7 +664,7 @@
     "quote": "2 - 16 fl oz per 100 gallons"
    },
    "repeat": "Reapply after 7 days or more if feeding continues",
-   "limits": "Max 16 fl oz/A per app, 38.3 fl oz/A/yr; add spreader-sticker for waxy fronds; low bee toxicity; general use"
+   "limits": "Max 16 fl oz/A per app, 38.3 fl oz/A/yr; add spreader-sticker for waxy fronds; low bee toxicity"
   },
   "sources": [
    "https://blogs.ifas.ufl.edu/leeco/2023/11/02/palm-leaf-skeletonizer/",
@@ -675,7 +693,7 @@
    "products": [
     "Safari 20 SG"
    ],
-   "amount": "7 g per inch DBH",
+   "amount": "7 g per inch of trunk width at chest height",
    "label": {
     "low": 3,
     "high": 12,
@@ -684,7 +702,7 @@
     "epa": "86203-11"
    },
    "repeat": "Once per spring outbreak; holds 75+ days",
-   "limits": "Max 2.7 lb (0.54 lb ai)/A/yr; never treat blooming palms (bee hazard); avoid saturated soil or leaching; not restricted use."
+   "limits": "Max 2.7 lb (0.54 lb ai)/A/yr; never treat blooming palms (bee hazard); avoid saturated soil or leaching."
   },
   "sources": [
    "https://journals.flvc.org/fshs/en/article/view/86802",
@@ -724,7 +742,7 @@
     "quote": "For ornamental crops in dormancy, apply as a thorough cover spray at rates ranging from 1.5 to 6 pt./A (0.43 – 1.70 lb Cu/A) of BADGE SC. When new growth is present, apply as a thorough cover spray at rates ranging from 1.5 to 2 pt./A (0.43 – 0.57 lb Cu/A) of BADGE SC."
    },
    "repeat": "Every 7-14 days during wet weather; rotate with Heritage",
-   "limits": "Max 2 lb Cu/A per app, 20 lb/A/yr; pH >=6.5; avoid metal/houses; no Aliette mix; not RUP; safe near St. Augustine."
+   "limits": "Max 2 lb Cu/A per app, 20 lb/A/yr; pH >=6.5; avoid metal/houses; no Aliette mix; safe near St. Augustine."
   },
   "sources": [
    "https://ask.ifas.ufl.edu/publication/PP141",
@@ -795,9 +813,9 @@
    "label": {
     "epa": "2217-937",
     "low": 0.18,
-    "high": 0.8,
-    "unit": "fl.oz./ft height (shrubs) or fl.oz./inch DBH (trees)",
-    "quote": "Shrubs: 0.18 to 0.4 fl.oz. per foot of height (2 to 4 fl.oz. per 10 feet of height) Trees: Small Trees (Less than 24 inches diameter at breast height) 0.18 to 0.8 fl.oz. per inch diameter at breast height (DBH). Large Trees (24 inches diameter or greater at breast height) 0.4 to 0.8 fl.oz. per inch diameter at breast height (DBH)."
+    "high": 0.4,
+    "unit": "fl.oz. per foot of shrub height",
+    "quote": "Shrubs: Soil Application Rates (soil drench or soil injection) 0.18 to 0.4 fl.oz. per foot of shrub height"
    },
    "repeat": "Every 2-3 months if live scales persist (max 3/season)",
    "limits": "Max 78.9 fl oz/acre/yr (0.54 lb ai), 3 apps/season. Apply after bloom; never to flowering plants or foraging bees. Moist soil."
@@ -823,9 +841,9 @@
    "label": {
     "epa": "2217-937",
     "low": 0.18,
-    "high": 0.8,
-    "unit": "fl.oz./ft height (shrubs) or fl.oz./inch DBH (trees)",
-    "quote": "Shrubs: 0.18 to 0.4 fl.oz. per foot of height (2 to 4 fl.oz. per 10 feet of height) Trees: Small Trees (Less than 24 inches diameter at breast height) 0.18 to 0.8 fl.oz. per inch diameter at breast height (DBH). Large Trees (24 inches diameter or greater at breast height) 0.4 to 0.8 fl.oz. per inch diameter at breast height (DBH)."
+    "high": 0.4,
+    "unit": "fl.oz. per foot of shrub height",
+    "quote": "Shrubs: Soil Application Rates (soil drench or soil injection) 0.18 to 0.4 fl.oz. per foot of shrub height"
    },
    "repeat": "Repeat at next crawler hatch if live juicy scales remain",
    "limits": "Max 78.9 fl oz/acre/yr (0.54 lb ai), 3 apps/season. Not on blooming plants or foraging bees. Pull back mulch; moist soil."
@@ -851,9 +869,9 @@
    "label": {
     "epa": "2217-937",
     "low": 0.18,
-    "high": 0.8,
-    "unit": "fl.oz./ft height (shrubs) or fl.oz./inch DBH (trees)",
-    "quote": "Shrubs: 0.18 to 0.4 fl.oz. per foot of height (2 to 4 fl.oz. per 10 feet of height) Trees: Small Trees (Less than 24 inches diameter at breast height) 0.18 to 0.8 fl.oz. per inch diameter at breast height (DBH). Large Trees (24 inches diameter or greater at breast height) 0.4 to 0.8 fl.oz. per inch diameter at breast height (DBH)."
+    "high": 0.4,
+    "unit": "fl.oz. per foot of shrub height",
+    "quote": "Shrubs: Soil Application Rates (soil drench or soil injection) 0.18 to 0.4 fl.oz. per foot of shrub height"
    },
    "repeat": "Every 2-3 months while live scales persist (max 3/season)",
    "limits": "Max 78.9 fl oz/acre/yr (0.54 lb ai), 3 apps/season. Not on blooming plants or foraging bees. Apply to moist soil; pull back mulch."
@@ -902,7 +920,7 @@
    "products": [
     "Safari 20 SG"
    ],
-   "amount": "0.21 oz (6 g) per inch of trunk",
+   "amount": "0.21 oz (6 g) per inch of trunk width at chest height",
    "label": {
     "low": 3,
     "high": 12,
@@ -986,7 +1004,7 @@
     "epa": "62719-291"
    },
    "repeat": "7 days; rotate class after 2 straight sprays",
-   "limits": "Min 7-day interval; max 2 consecutive Group 5 sprays then rotate; bee toxic 3 hr wet; keep off water; not RUP."
+   "limits": "Min 7-day interval; max 2 consecutive Group 5 sprays then rotate; bee toxic 3 hr wet; keep off water."
   },
   "sources": [
    "https://journals.flvc.org/flaent/article/view/105175",
@@ -1013,7 +1031,7 @@
     "quote": "Mix 4 - 8 fl oz FLORAMITE SC in 100 gal of water (1/4 – 1/2 tsp/gal) and apply as a full coverage spray to the foliage using a volume of 1 to 4 qts of final solution per 100 sq ft (or 100 to 400 gal per acre)."
    },
    "repeat": "Up to 28-day residual; max 2 sprays/year",
-   "limits": "Max 2 applications/crop/year; buffer tank water to pH 5.5–6.5; toxic to fish/birds; spares predatory mites; fails on flat/broad mites; not RUP."
+   "limits": "Max 2 applications/crop/year; buffer tank water to pH 5.5–6.5; toxic to fish/birds; spares predatory mites; fails on flat/broad mites."
   },
   "sources": [
    "https://ir4.cals.ncsu.edu/ehc/RegSupport/ResearchSummary/MiteEfficacy2019.pdf",
@@ -1041,7 +1059,7 @@
     "quote": "Mites:1 4 fl. oz./100 gal. ... Tarsonemid Mites:3 Cyclamen Broad Mites ... Do not apply less than 8 fl. oz. or more than 16 fl. oz./A."
    },
    "repeat": "Every 7 days on new flush; rotate after 2–3 weeks",
-   "limits": "8–16 fl oz/A/application, max 252 fl oz/A/yr; highly toxic to bees/fish—avoid blooms and water; label states Agricultural/Commercial use; not RUP."
+   "limits": "8–16 fl oz/A/application, max 252 fl oz/A/yr; highly toxic to bees/fish—avoid blooms and water; label states Agricultural/Commercial use."
   },
   "sources": [
    "https://ir4.cals.ncsu.edu/ehc/RegSupport/ResearchSummary/MiteEfficacy2019.pdf",
@@ -1202,7 +1220,7 @@
     "quote": "Weevils 13 0.25 – 0.5 Fluid Ounces per 1,000 square feet"
    },
    "repeat": "Repeat as needed if heavy feeding returns; rotate chemical class",
-   "limits": "Safe on St. Augustine; not for edible fruit/citrus; toxic to bees and fish; keep off drains and water; not restricted use"
+   "limits": "Safe on St. Augustine; not for edible fruit/citrus; toxic to bees and fish; keep off drains and water"
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/IN1016",
@@ -1378,7 +1396,7 @@
     "quote": "1.5 pounds of product per acre; Individual Mound Treatment: 4 level tablespoons (1/2 oz) per mound"
    },
    "repeat": "Every 12-16 weeks as needed (7 days if rained out)",
-   "limits": "Max 6 lb/A/yr (4 apps); 10 ft grass buffer to water; no rain/irrigation 2-3 hr; safe on St. Augustine; not restricted use"
+   "limits": "Max 6 lb/A/yr (4 apps); 10 ft grass buffer to water; no rain/irrigation 2-3 hr; safe on St. Augustine"
   },
   "sources": [
    "https://fireant.tamu.edu/controlmethods/products/advion/",
@@ -1485,7 +1503,7 @@
     "quote": "Advion® Cockroach Gel Bait is designed to control pest species of cockroaches, including German and American cockroaches."
    },
    "repeat": "Inspect on follow-up; reapply fresh bait as consumed",
-   "limits": "Not RUP; keep from kids, pets, food contact surfaces, washed areas, and surfaces over 120-130 F; rotate off Group 22A."
+   "limits": "keep from kids, pets, food contact surfaces, washed areas, and surfaces over 120-130 F; rotate off Group 22A."
   },
   "sources": [
    "https://ask.ifas.ufl.edu/publication/IN1190",
@@ -1513,7 +1531,7 @@
     "quote": "Apply bait as scatter treatment at rate of 0.38 lb to 4.6 lb of product per 1,000 sq ft. The minimum application rate for cockroaches is 1.15 lb product per 1,000 sq ft"
    },
    "repeat": "After 7 days if needed",
-   "limits": "Max 4.6 lb/1,000 sq ft/yr; not RUP; safe on St. Augustine; keep off impervious surfaces, water, and away from pets and children."
+   "limits": "Max 4.6 lb/1,000 sq ft/yr; safe on St. Augustine; keep off impervious surfaces, water, and away from pets and children."
   },
   "sources": [
    "https://www.lsuagcenter.com/articles/page1685994523851",
@@ -1541,7 +1559,7 @@
     "quote": "Apply bait as scatter treatment at rate of 0.38 lb to 4.6 lb of product per 1,000 sq ft. The minimum application rate for cockroaches is 1.15 lb product per 1,000 sq ft"
    },
    "repeat": "After 7 days if needed",
-   "limits": "Max 4.6 lb/1,000 sq ft/yr; not RUP; safe on St. Augustine; keep off impervious surfaces, water, and away from pets and children."
+   "limits": "Max 4.6 lb/1,000 sq ft/yr; safe on St. Augustine; keep off impervious surfaces, water, and away from pets and children."
   },
   "sources": [
    "https://pmc.ncbi.nlm.nih.gov/articles/PMC8231608/",
@@ -1568,7 +1586,7 @@
     "quote": "Apply bait as scatter treatment at rate of 0.38 lb to 4.6 lb of product per 1,000 sq ft. The minimum application rate for cockroaches is 1.15 lb product per 1,000 sq ft"
    },
    "repeat": "After 7 days if needed",
-   "limits": "Max 4.6 lb/1,000 sq ft/yr; not RUP; safe on St. Augustine; keep off impervious surfaces, water, and away from kids and pets."
+   "limits": "Max 4.6 lb/1,000 sq ft/yr; safe on St. Augustine; keep off impervious surfaces, water, and away from kids and pets."
   },
   "sources": [
    "https://entnemdept.ufl.edu/projex/gallery/dl/cockroaches/text/asian_cockroach.htm",
@@ -1596,7 +1614,7 @@
     "quote": "Spiders and other listed Crawling Insects: Light Infestation 0.5 fl. oz. / gallon, Heavy Infestation 1.0 fl. oz. / gallon (1 gallon / 1,000 sq. ft.); Outdoors: 0.5 to 1 fl. oz. / gallon"
    },
    "repeat": "Every 7 days as needed (voids 14 days)",
-   "limits": "Not RUP; toxic to bees and fish; no storm drains; 25 ft water buffer; dry before reentry; respirator for enclosed handwand."
+   "limits": "toxic to bees and fish; no storm drains; 25 ft water buffer; dry before reentry; respirator for enclosed handwand."
   },
   "sources": [
    "https://entomology.mgcafe.uky.edu/ef623",
@@ -1623,7 +1641,7 @@
     "quote": "Spiders and other listed Crawling Insects: Light Infestation 0.5 fl. oz. / gallon, Heavy Infestation 1.0 fl. oz. / gallon (1 gallon / 1,000 sq. ft.); Outdoors: 0.5 to 1 fl. oz. / gallon"
    },
    "repeat": "Every 7 days as needed (voids 14 days)",
-   "limits": "Not RUP; toxic to bees and fish; no storm drains; 25 ft water buffer; dry before reentry; respirator for enclosed handwand."
+   "limits": "toxic to bees and fish; no storm drains; 25 ft water buffer; dry before reentry; respirator for enclosed handwand."
   },
   "sources": [
    "https://sfyl.ifas.ufl.edu/sarasota/natural-resources/chemicals-in-the-environment/integrated-pest-management/brown-widow-spider/",
@@ -1666,13 +1684,13 @@
    "amount": "3 grams per square yard at nest entrance",
    "label": {
     "epa": "101563-6",
-    "low": null,
-    "high": null,
-    "unit": null,
-    "quote": "thoroughly dust nest, entrance, and surrounding areas where insects alight."
+    "low": 2,
+    "high": 3,
+    "unit": "grams per square yard",
+    "quote": "The amount to be applied will vary with the site but should usually be in the range of 2 - 3 grams of K-Othrine Dust Insecticide per square yard (or 0.5 lbs per 1000 square feet)."
    },
    "repeat": "Check 1-2 days after treatment; retreat only if activity continues",
-   "limits": "Waterproof in wet soil; do not treat overhead nests; toxic to bees on blooms; no rain or runoff to water; general use"
+   "limits": "Waterproof in wet soil; do not treat overhead nests; toxic to bees on blooms; no rain or runoff to water"
   },
   "sources": [
    "https://entomology.ca.uky.edu/ef620",
@@ -1692,13 +1710,30 @@
     "Tekko Pro IGR"
    ],
    "amount": "10 g + 0.66 fl oz (20 mL) per gallon, 1 gallon per 1,000 sq ft",
-   "label": {
-    "epa": "91234-401",
-    "low": 10.0,
-    "high": 10.0,
-    "unit": "g/gal",
-    "quote": "FINISHED DILUTION (grams per gallon): Fleas 10"
-   },
+   "label": [
+    {
+     "epa": "91234-401",
+     "ours": [
+      10,
+      10
+     ],
+     "low": 10,
+     "high": 10,
+     "unit": "g per gallon",
+     "quote": "FINISHED DILUTION (grams per gallon): Fleas 10"
+    },
+    {
+     "epa": "53883-335",
+     "ours": [
+      0.66,
+      0.66
+     ],
+     "low": null,
+     "high": 0.667,
+     "unit": "fl oz per 1,000 sq ft",
+     "quote": "Animal Runs, Lawns: 1.0 oz. in a sufficient amount of water (minimum 1 gal.) to cover 1,500 ft2"
+    }
+   ],
    "repeat": null,
    "limits": null
   },
@@ -1728,7 +1763,7 @@
     "quote": "Use a 0.02% to 0.06% dilution (0.33 to 1 fluid oz. per gallon of water) for residual pest control in buildings and structures"
    },
    "repeat": "Not more than once every 7 days if migration continues",
-   "limits": "Max 44 fl oz/acre/yr on turf; not RUP; safe on St. Augustine; toxic to fish/bees; no blooming plants, storm drains, or rain."
+   "limits": "Max 44 fl oz/acre/yr on turf; safe on St. Augustine; toxic to fish/bees; no blooming plants, storm drains, or rain."
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/IG093",
@@ -1756,7 +1791,7 @@
     "quote": "Use a 0.02% to 0.06% dilution (0.33 to 1 fluid oz. per gallon of water) for residual pest control in buildings and structures"
    },
    "repeat": "Not more than once every 7 days if activity returns",
-   "limits": "Max 44 fl oz/acre/yr on turf; not RUP; safe on St. Augustine; toxic to fish/bees; no blooming plants, storm drains, or rain."
+   "limits": "Max 44 fl oz/acre/yr on turf; safe on St. Augustine; toxic to fish/bees; no blooming plants, storm drains, or rain."
   },
   "sources": [
    "https://entomology.ca.uky.edu/ef645",
@@ -1784,7 +1819,7 @@
     "quote": "Use a 0.02% to 0.06% dilution (0.33 to 1 fluid oz. per gallon of water) for residual pest control in buildings and structures"
    },
    "repeat": "Not more than once every 7 days if activity returns",
-   "limits": "Max 44 fl oz/acre/yr on turf; not RUP; safe on St. Augustine; toxic to fish/bees; no blooming plants, storm drains, or rain."
+   "limits": "Max 44 fl oz/acre/yr on turf; safe on St. Augustine; toxic to fish/bees; no blooming plants, storm drains, or rain."
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/IN245",
