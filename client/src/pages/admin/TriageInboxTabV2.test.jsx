@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render as renderPlain, screen, waitFor, within } fr
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adminFetch } from '../../utils/admin-fetch';
-import TriageInboxTabV2, { CallPrepayEvidence, ConfirmEvidence, FamilyEvidence, NameSpellingEvidence, NewNumberEvidence, PhoneYesEvidence } from './TriageInboxTabV2';
+import TriageInboxTabV2, { CallPrepayEvidence, ConfirmEvidence, FamilyEvidence, LongDriveEvidence, NameSpellingEvidence, NewNumberEvidence, PhoneYesEvidence } from './TriageInboxTabV2';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
 
@@ -686,6 +686,14 @@ describe('verdict 409 with its own instruction', () => {
 // secondary_contact_captured review items carry the second person named on
 // the call (a realtor's buyer, a landlord's tenant) — the card must show the
 // operator WHO to confirm, in both payload shapes the server produces.
+describe('LongDriveEvidence', () => {
+  it('names the drive and the closer times of a call-booked visit', () => {
+    render(<LongDriveEvidence payload={{ drive_warning: 'Adds about 55 min of driving.', closer_times: ['Thu, Jan 7, 10 AM adds about 8 min.'] }} />);
+    expect(screen.getByText('Adds about 55 min of driving.')).toBeInTheDocument();
+    expect(screen.getByText(/Thu, Jan 7, 10 AM/)).toBeInTheDocument();
+  });
+});
+
 describe('ConfirmEvidence — missing first name', () => {
   const A = '11111111-2222-4333-8444-555555555555';
   const B = '66666666-7777-4888-8999-000000000000';

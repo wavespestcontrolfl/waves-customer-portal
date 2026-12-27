@@ -24437,6 +24437,7 @@ const CallRecordingProcessor = {
               // pattern above; the admin bell rides the same channel other
               // schedule anomalies use (notification-service.notifyAdmin).
               if (!scheduleWasReused) {
+                await require('./call-booking-long-drive').flagLongDriveBooking({ callLogId: call.id, visit: svc, extraction: v2ApprovedExtraction });
                 // Re-run the occupancy read now that the insert is COMMITTED,
                 // under the date locks (see recheckCallBookingConflicts for
                 // why this one is authoritative where the in-txn read is

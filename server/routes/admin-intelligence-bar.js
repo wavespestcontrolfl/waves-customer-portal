@@ -26,6 +26,7 @@ const PriceReadBack = require('../services/intelligence-bar/price-read-back');
 const { HISTORY_TOOLS, executeHistoryTool } = require('../services/intelligence-bar/history-tools');
 const AuthorizationContract = require('../services/intelligence-bar/authorization-contract');
 const { plainCard } = require('../services/intelligence-bar/plain-card');
+const BookingTechnician = require('../services/intelligence-bar/booking-technician');
 const { gateEnvValue, ibCancelAppointmentLive, ibCancelWithEffectsLive, ibAcceptEstimateLive, ibSendEstimateLive, ibInvoiceEmailLive } = require('../config/feature-gates');
 const ModelFailure = require('../services/intelligence-bar/model-failure');
 const { dictatedAmountsNote } = require('../utils/spoken-money');
@@ -1497,10 +1498,10 @@ function confirmationDisplayParams(toolName, params, preview) {
     // Model-supplied extras can never overwrite or imitate a server-derived
     // card fact (GATE_IB_PLATFORM off lets extra fields through): the display
     // alias keys are dropped in any case, and the curated fields spread last.
-    const CARD_ALIAS_KEYS = new Set(['when', 'service', 'technician', 'price', 'address']);
+    const CARD_ALIAS_KEYS = new Set(['when', 'service', 'technician', 'driving', 'closer', 'price', 'address']);
     const extras = Object.fromEntries(Object.entries(others)
       .filter(([k]) => !CARD_ALIAS_KEYS.has(String(k).toLowerCase().replace(/[\s_-]+/g, ''))));
-    return { ...extras, ...shown };
+    return { ...extras, ...shown, ...BookingTechnician.cardLines(preview) };
   }
   if (toolName === 'update_lead_status' && preview?.pinned_lead) {
     return { ...params, lead: `${preview.pinned_lead.name} — ${preview.pinned_lead.current_status} → ${params.new_status}` };
@@ -1725,6 +1726,7 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
       const sendRefusal = await sendSmsProposalRefusal(params);
       if (sendRefusal) return { failed: true, modelResult: sendRefusal };
     }
+    BookingTechnician.readSaidTechnician(toolUse.name, params, getAdminActorId(req));
     if (toolUse.name === 'create_appointment' && (params.technician_id || params.technician_name)) {
       // Pin the technician like send_sms pins the recipient: resolution
       // happens NOW, so the card names the exact tech the visit binds to
@@ -1995,6 +1997,7 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
         delete params.property_id;
         delete params._booking_property;
       }
+      preview = await BookingTechnician.withTechnician({ params, preview, serviceId: booking.serviceId, stamp: bookingProperty.stamp });
       // Whether another visit already overlaps this time when the card is
       // built (owner 2026-10-05). The executor books through an overlap that
       // already existed (warning only) but refuses one that is NEW since
@@ -2929,6 +2932,8 @@ async function showAgainReplay(id, actor) {
 // first card was approved in.
 async function prepareShownAgain(req, row, input, spoken = null) {
   const stored = row.params || {};
+  // A technician the server picked is picked again: the one on the old card may be busy now.
+  if (stored._booking_technician_picked) ['technician_id', 'technician_name'].forEach((key) => { delete input[key]; });
   const task = spoken ? { id: spoken.id, runner_token: null, inherited: true } : null;
   const base = { req, context: row.context || null, requestStartedAt: new Date(), task };
   const sourcePin = { _ib_shown_from: String(row.id) };

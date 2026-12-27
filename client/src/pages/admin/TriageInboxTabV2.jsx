@@ -70,6 +70,7 @@ const REASON_LABELS = {
   after_hours_emergency: "After-hours emergency",
   name_email_mismatch: "Name / email mismatch",
   not_confirmed: "Time not confirmed",
+  booking_long_drive: "Long drive",
   confirmed_without_start_time: "Confirmed, no start time",
   low_confidence: "Low confidence",
   address_recovered: "Address recovered — read back",
@@ -662,7 +663,19 @@ function SecondContactEvidence({ payload, reasonCode, isOpenView, isAdmin, canSa
 }
 
 // Reason -> evidence component for the cards that do not use the shared ConfirmEvidence panel.
-const EVIDENCE_BY_REASON = { family_account_candidates: FamilyEvidence, name_spelling_differs: NameSpellingEvidence, secondary_contact_captured: SecondContactEvidence, call_prepay_choice: CallPrepayEvidence, call_phone_yes: PhoneYesEvidence, new_number_booking: NewNumberEvidence };
+// A call-booked visit that adds a long drive: the time the customer agreed to is kept, so the card names who drives and closer times.
+export function LongDriveEvidence({ payload }) {
+  const p = parsePayload(payload);
+  if (!p?.drive_warning) return null;
+  return (
+    <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2 text-14 text-ink-secondary">
+      <div className="text-zinc-900">{p.drive_warning}</div>
+      {(p.closer_times || []).map((time) => <div key={time}><span className="text-ink-tertiary">Closer:</span> {time}</div>)}
+    </div>
+  );
+}
+
+const EVIDENCE_BY_REASON = { booking_long_drive: LongDriveEvidence, family_account_candidates: FamilyEvidence, name_spelling_differs: NameSpellingEvidence, secondary_contact_captured: SecondContactEvidence, call_prepay_choice: CallPrepayEvidence, call_phone_yes: PhoneYesEvidence, new_number_booking: NewNumberEvidence };
 
 // Cards settled by their own Resolve / Dismiss, never by an Accept / Deny call verdict (the server 400s
 // /verdict on each). The verdict badge is not shown on them.

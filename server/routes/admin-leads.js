@@ -13,6 +13,7 @@ const { lockCustomerComms, tryLockCustomerComms, lockSmsPhone } = require('../ut
 const { assertAdminAppointmentWindow, slotOverlapWarning } = require('../services/scheduling/window-rules');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const leadAttribution = require('../services/lead-attribution');
+const { leadAppointmentCheck, leadTechnician } = require('../services/lead-appointment-technician');
 const { linkLeadEstimatesToCustomer, markLeadContactedFromEvidence } = require('../services/lead-estimate-link');
 const { getLeadStatusReconciliation, verifiedContactCallIds } = require('../services/lead-status-reconciliation');
 const { bridgeLeadFunnelStage } = require('../services/lead-funnel-bridge');
@@ -1946,12 +1947,31 @@ router.post('/:id/schedule-callback', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// POST /api/admin/leads/:id/appointment-drive — who would take this appointment and what it adds to
+// their driving. Read only: nothing is booked and nobody is messaged.
+router.post('/:id/appointment-drive', async (req, res, next) => {
+  try {
+    const { date, time, serviceType, serviceId, technicianId, assignmentMode } = req.body || {};
+    if (!isRealCalendarDate(date) || !/^([01]\d|2[0-3]):00$/.test(time)) return res.status(400).json({ error: 'A real date and an on-the-hour time are required' });
+    const lead = await db('leads').where('id', req.params.id).whereNull('deleted_at').first();
+    if (!lead) return res.status(404).json({ error: 'Lead not found' });
+    const service = serviceId ? await db('services').where({ id: serviceId }).first('id', 'service_key', 'default_duration_minutes') : null;
+    const check = await leadAppointmentCheck(lead, {
+      date, time, serviceType, service, technicianId, auto: assignmentMode === 'auto', durationMinutes: service?.default_duration_minutes || 60,
+    });
+    res.json({
+      technician: check.technician, addedMinutes: check.drive?.addedMinutes ?? null, warning: check.warning,
+      closer: (check.drive?.closer || []).map(({ date: day, start }, i) => ({ date: day, start, label: check.closer[i] })),
+    });
+  } catch (err) { next(err); }
+});
+
 // POST /api/admin/leads/:id/schedule-appointment — book an appointment for a lead.
 // Auto-creates (or reuses) a customer from the lead, creates the scheduled
 // service, and marks the lead converted.
 router.post('/:id/schedule-appointment', async (req, res, next) => {
   try {
-    const { date, time, serviceType, serviceId, technicianId, notes, durationMinutes } = req.body;
+    const { date, time, serviceType, serviceId, notes, durationMinutes } = req.body;
     // Explicit repeat booking on an already-converted lead (client sends it
     // when the card already shows a linked customer). Without it, any convert
     // of a converted lead is a double-submit/retry and is rejected.
@@ -2061,6 +2081,8 @@ router.post('/:id/schedule-appointment', async (req, res, next) => {
         code: 'RETIRED_SERVICE_NOT_SELLABLE',
       });
     }
+
+    const { technicianId, pickedTechnician } = await leadTechnician(lead, req.body, { date, time, serviceType: svcType, service: catalogService, durationMinutes: duration });
 
     // Provisional — re-derived from the row-locked re-read inside the
     // transaction below (a concurrent convert can have created the customer
@@ -2590,7 +2612,7 @@ router.post('/:id/schedule-appointment', async (req, res, next) => {
       lead: updated,
       customerId,
       appointmentId: appt.id,
-      createdCustomer: needsCustomer,
+      createdCustomer: needsCustomer, pickedTechnician,
       // Advisory occupancy-overlap notes — present only when this booking
       // stacked over an existing visit.
       ...(bookingWarnings.length ? { warnings: bookingWarnings } : {}),
