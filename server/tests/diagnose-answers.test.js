@@ -106,12 +106,13 @@ test('keeps to our own yearly limits where they are tighter than the label', () 
   expect(lawn).toContain('Dylox 6.2 G: spreader visits only');
   expect(lawn).toContain('At most 2 applications per lawn per calendar year');
   parts.filter(([, { products }]) => products.includes('Dylox 6.2 G Granular Insecticide')).forEach(([, { limits }]) => expect(limits).toContain('2 a year on a lawn at most'));
-  ['large-patch', 'gray-leaf-spot'].forEach((slug) => expect(use(slug).repeat).toContain('with a fungicide from another group'));
+  ['large-patch', 'gray-leaf-spot', 'take-all-root-rot'].forEach((slug) => expect(use(slug).repeat).toContain('with a fungicide from another group'));
   expect(ANSWERS.find(({ slug }) => slug === 'chinch-bug').where).toContain('Do the can count first');
   // Bermuda removal is a paid step of the lawn program with its own mix, so Diagnose never gives one.
   expect(ANSWERS.find(({ slug }) => slug === 'bermudagrass')).toMatchObject({ answer: 'adam', line: expect.stringContaining('bermuda removal add-on, in April and June') });
   ['doveweed', 'purple-nutsedge', 'yellow-nutsedge', 'crabgrass'].forEach((slug) => expect(use(slug).limits).toContain('No rain or watering for 24 hours after'));
-  parts.filter(([, { products }]) => products.includes('Taurus SC')).forEach(([, { limits }]) => expect(limits).toContain('2 a year at a home at most'));
+  parts.filter(([, { products }]) => products.includes('Taurus SC')).forEach(([, { limits }]) => expect(limits).toMatch(/2 a year at a home at most.*Navigator and Termidor/));
+  expect(use('mole-cricket').limits).toContain('June and July only');
   const spot = ANSWERS.find(({ slug }) => slug === 'mole-cricket');
   expect(lawn).toContain('A spot is baited once a year, at 3 lb');
   expect([spot.where, spot.use.repeat]).toEqual(['On the tunnels only, late in the day, on dry grass.', 'Once a year on each spot']);

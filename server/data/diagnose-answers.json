@@ -97,8 +97,8 @@
     "unit": "oz product/1,000 sq ft",
     "quote": "Take-all root rot Bermudagrass Decline (Gaeumannomyces spp.) | Use Rate (oz product/1,000 sq ft): 0.4 | Application Interval (days): 28"
    },
-   "repeat": "28 days, 2 in a row at most, then a fungicide from another group",
-   "limits": "It prevents, it does not cure. 3.67 oz per 1,000 sq ft a year at most. Our lawn program uses Artavia, then Headway or Artavia, for this"
+   "repeat": "28 days, with a fungicide from another group",
+   "limits": "It prevents, it does not cure. Never right after Artavia, Heritage or Headway: they are one group. 3.67 oz per 1,000 sq ft a year at most. Our lawn program uses Artavia, then Headway or Artavia, for this"
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/LH079",
@@ -331,7 +331,7 @@
     "quote": "Apply Advion Insect Granular Bait at a rate of 0.38 to 4.6 lb product per 1000 sq ft. as a limited area treatment."
    },
    "repeat": "Once a year on each spot",
-   "limits": "A spot bait, never the whole lawn. If the soil is dry, water the spot lightly before. No watering for 3 days after. 4.6 lb per 1,000 sq ft a year at most"
+   "limits": "For small young ones, June and July only. Big ones, or fall: note it for Dylox on the next spreader visit. A spot bait, never the whole lawn. If the soil is dry, water the spot lightly before. No watering for 3 days after. 4.6 lb per 1,000 sq ft a year at most"
   },
   "sources": [
    "https://fieldreport.caes.uga.edu/publications/C918/mole-crickets-in-turf/",
@@ -1301,7 +1301,7 @@
     "quote": "Ants (acrobat, Argentine, big-headed, carpenter, crazy, odorous, pavement, pharaoh, and thief)"
    },
    "repeat": null,
-   "limits": "2 a year at a home at most at this rate, every Taurus spray counted. If you cannot see the home's Taurus history, ask Adam"
+   "limits": "2 a year at a home at most at this rate, every Taurus, Navigator and Termidor spray counted. If you cannot see the home's history, ask Adam"
   },
   "sources": [
    "https://www.ars.usda.gov/research/publications/publication/?seqNo115=344522",
@@ -1329,7 +1329,7 @@
     "quote": "Ants (acrobat, Argentine, big-headed, carpenter, crazy, odorous, pavement, pharaoh, and thief)"
    },
    "repeat": null,
-   "limits": "2 a year at a home at most at this rate, every Taurus spray counted. If you cannot see the home's Taurus history, ask Adam"
+   "limits": "2 a year at a home at most at this rate, every Taurus, Navigator and Termidor spray counted. If you cannot see the home's history, ask Adam"
   },
   "sources": [
    "https://ask.ifas.ufl.edu/publication/IN299/pdf",
@@ -1383,7 +1383,7 @@
     "quote": "Ants (acrobat, Argentine, big-headed, carpenter, crazy, odorous, pavement, pharaoh, and thief)"
    },
    "repeat": null,
-   "limits": "2 a year at a home at most at this rate, every Taurus spray counted. If you cannot see the home's Taurus history, ask Adam"
+   "limits": "2 a year at a home at most at this rate, every Taurus, Navigator and Termidor spray counted. If you cannot see the home's history, ask Adam"
   },
   "sources": [
    "https://www.entm.purdue.edu/ants/pubs/Buczkowski-2019-Pest_Management_Science.pdf",
