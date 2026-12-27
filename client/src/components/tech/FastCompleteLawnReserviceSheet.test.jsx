@@ -122,13 +122,13 @@ async function readyVisit(request) {
 
 describe('products', () => {
   test('a suggestion picked with Use in Diagnose starts on and is sent; tapped off, it is forgotten', async () => {
-    keepVisitPick('svc-lawn', 'celsius');
+    keepVisitPick('svc-lawn', 'lawn', 'celsius');
     const request = await openSheet();
     expect(isOnVisit('Celsius WG')).toBe(true);
     expect(isOnVisit('Talak 7.9%')).toBe(false);
     fireEvent.click(tile('Celsius WG'));
     expect(isOnVisit('Celsius WG')).toBe(false);
-    expect(visitPicks('svc-lawn')).toEqual([]);
+    expect(visitPicks('svc-lawn', 'lawn')).toEqual([]);
     fireEvent.click(tile('Celsius WG'));
     expect((await completeBody(request)).products).toMatchObject([{ productId: 'celsius' }]);
   });

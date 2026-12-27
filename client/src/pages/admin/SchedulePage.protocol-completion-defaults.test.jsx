@@ -100,8 +100,8 @@ afterEach(() => {
 
 it('names a product picked in Diagnose that is not on the form, and keeps the card\'s own products', async () => {
   stubFetchWithImmediateDefaults();
-  keepVisitPick('cockroach-visit-1', 'c3');
-  keepVisitPick('cockroach-visit-1', 'extra');
+  keepVisitPick('cockroach-visit-1', 'pest', 'c3');
+  keepVisitPick('cockroach-visit-1', 'pest', 'extra');
   render(<CompletionPanel service={cockroachService()} products={[...cockroachCatalog, { id: 'extra', name: 'Extra Bait', category: 'Bait' }]} onClose={vi.fn()} onSubmit={vi.fn()} />);
   expect(await screen.findByText('Picked in Diagnose and not added yet: Extra Bait.')).toBeTruthy();
   expect(screen.getAllByText(/Alpine WSG/).length).toBeGreaterThan(0);

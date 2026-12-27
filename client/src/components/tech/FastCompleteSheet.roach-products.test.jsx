@@ -36,7 +36,7 @@ async function openVisit(key, { feet = 215, pestBand = null, homeSqft = null, la
   visits += 1;
   const id = `svc-roach-${visits}`;
   if (mixed) keepVisitRates(id, mixed, true);
-  if (picked) keepVisitPick(id, ROACH_CATALOG.find((product) => product.name === picked).id);
+  if (picked) keepVisitPick(id, 'pest', ROACH_CATALOG.find((product) => product.name === picked).id);
   const visit = { id, customerName: 'Pat Jones', customerId: 'cust-1', propertyId: 'prop-1', serviceType, serviceKey, scheduledDate: '2026-12-28', address: { line1: '123 Main St' }, status: 'confirmed' };
   const bodies = [];
   const answers = [
@@ -112,10 +112,10 @@ describe('a German roach cleanout', () => {
   test('an optional product picked with Use in Diagnose starts on; tapped off, it is forgotten', async () => {
     const { id } = await openVisit('german', { picked: GEL });
     expect(isOnVisit(GEL)).toBe(true);
-    expect(visitPicks(id)).toHaveLength(1);
+    expect(visitPicks(id, 'pest')).toHaveLength(1);
     tapProduct(GEL);
     expect(isOnVisit(GEL)).toBe(false);
-    expect(visitPicks(id)).toEqual([]);
+    expect(visitPicks(id, 'pest')).toEqual([]);
   });
 
   test('a typed amount stays when the level changes', async () => {

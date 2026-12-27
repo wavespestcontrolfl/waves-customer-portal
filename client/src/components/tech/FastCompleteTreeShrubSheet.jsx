@@ -414,7 +414,7 @@ function useProductRows(ctx) {
     ]));
   }, [lastAmounts, ctx.bedSqft, ctx.bedSqftEstimated, ctx.monthProductHolds]);
   const removeRow = useCallback((productId) => setRows((prev) => prev.filter((row) => row.productId !== productId)), []);
-  useVisitPicks(ctx.visit?.id, ctx.products, rows, addProduct, removeRow);
+  useVisitPicks(ctx.visit?.id, 'tree_shrub', ctx.products, rows, addProduct, removeRow);
   // A fresh stock read changes each row's stock on hand, nothing the tech set.
   const applyStock = useCallback((fresh) => {
     setRows((prev) => prev.map((row) => {

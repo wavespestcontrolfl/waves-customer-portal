@@ -38,16 +38,16 @@ async function saveRead({ technicianId, visitId, line, photos, result }) {
   }
 }
 
-/** What the person did with their own read: the row they opened ('not-sure' too) and after how long, the product they chose or
- *  took back, and `ownerSlug`, the name the owner saved for it, which opening another row never changes. */
-async function noteRead({ id, technicianId, tapped, seconds, usedProductId, undoneProductId, ownerSlug }) {
+/** What the person did with their own read: the row they opened ('not-sure' too) and after how long, `used`, the rows whose
+ *  answer is on the visit now, and `ownerSlug`, the name the owner saved for it, which opening another row never changes. */
+async function noteRead({ id, technicianId, tapped, seconds, used, ownerSlug }) {
   const own = reads().where({ id, technician_id: technicianId });
-  if (undoneProductId) return (await own.where({ used_product_id: undoneProductId }).update({ used_product_id: null })) === 1;
+  const kept = Array.isArray(used) ? await own.clone().first('shown') : null;
   const time = Number(seconds);
   const change = {
     ...(tapped && { tapped: String(tapped).slice(0, 80) }),
     ...(tapped && time >= 0 && { seconds_to_tap: Math.min(Math.round(time * 10) / 10, 9999) }),
-    ...(usedProductId && { used_product_id: usedProductId }),
+    ...(kept && { shown: JSON.stringify(kept.shown.map((one) => ({ ...one, used: used.includes(one.slug) }))) }),
     ...(ownerSlug && { owner_slug: String(ownerSlug).slice(0, 80) }),
   };
   if (!Object.keys(change).length) return false;

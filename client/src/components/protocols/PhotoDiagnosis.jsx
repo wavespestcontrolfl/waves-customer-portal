@@ -29,16 +29,21 @@ async function readPhotos(photos, ask) {
 }
 
 // Kept beside the read: what was tapped, how fast, and what was used. A note that does not land never stops the work.
-const noteRead = ({ id }, body) => (id ? adminFetch(`/tech/snap-id/read/${id}`, { method: "PATCH", body }).then((res) => res.ok, () => false) : Promise.resolve(false));
+// One at a time, so the last tap is what stays.
+let lastNote = Promise.resolve();
+const noteRead = ({ id }, body) => {
+  lastNote = lastNote.then(() => (id ? adminFetch(`/tech/snap-id/read/${id}`, { method: "PATCH", body }).then((res) => res.ok, () => false) : false));
+  return lastNote;
+};
 
 // Use: the products start on the visit's finish screen, which works out its own amount from the sprayer and the area; the technician
 // sets what really went down. The strength here is never carried over: it can pass the label's limit on that visit.
-function UseButton({ visitId, use, onUse }) {
+function UseButton({ visitId, line, use, onUse }) {
   const ids = use.products.map(({ id }) => id);
-  const [used, setUsed] = useState(() => ids.every((id) => visitPicks(visitId).includes(String(id).toLowerCase())));
+  const [used, setUsed] = useState(() => ids.every((id) => visitPicks(visitId, line).includes(String(id).toLowerCase())));
   const tap = () => {
-    ids.forEach((id) => keepVisitPick(visitId, id, !used));
-    onUse(ids[0], !used);
+    ids.forEach((id) => keepVisitPick(visitId, line, id, !used));
+    onUse(!used);
     setUsed(!used);
   };
   return <Button className="min-h-11 flex-1" variant={used ? "row" : "primary"} onClick={tap}>{used ? "Added" : "Use"}</Button>;
@@ -59,12 +64,12 @@ function OrderButton({ product, ordersReadAt, named }) {
   );
 }
 
-function Actions({ part, better, visitId, readAt, onUse }) {
+function Actions({ part, better, visitId, line, readAt, onUse }) {
   const single = part.products.length === 1;
   return <>
     {part.products.map(({ id, yearUse }) => <YearUse key={id} yearUse={yearUse} red="var(--waves-ring-alert)" muted="inherit" />)}
     <div className={single ? "mt-3 flex items-center gap-2" : "mt-3 space-y-2"}>
-      {!better && visitId && <UseButton visitId={visitId} use={part} onUse={onUse} />}
+      {!better && visitId && <UseButton visitId={visitId} line={line} use={part} onUse={onUse} />}
       {part.products.map((product) => <OrderButton key={product.id} product={product} ordersReadAt={readAt} named={!single} />)}
     </div>
   </>;
@@ -94,10 +99,15 @@ function AskAdam({ read, photos, about, stopKey, isAdmin }) {
   </>;
 }
 
-function Rows({ read, photos, visitId, isAdmin }) {
+function Rows({ read, photos, visitId, line, isAdmin }) {
   const { result: { rows, open: opened }, readAt, shownAt } = read;
   const [open, setOpen] = useState(opened);
   const timed = useRef(false);
+  const used = useRef(new Set());
+  const use = (slug, on) => {
+    used.current[on ? "add" : "delete"](slug);
+    noteRead(read, { used: [...used.current] });
+  };
   const tap = (slug) => {
     setOpen(open === slug ? null : slug);
     if (open === slug) return;
@@ -112,7 +122,7 @@ function Rows({ read, photos, visitId, isAdmin }) {
         <OpenRow key={slug} picture={photo && <PestPhotoThumb photo={photo} large />} name={name} note={note} expanded={open === slug} onOpen={() => tap(slug)}>
           <div className="px-4 pb-4">
             {caution && <div className="mb-3">{caution}</div>}
-            <DiagnoseAnswer answer={answer} actions={(part, better) => <Actions part={part} better={better} visitId={visitId} readAt={readAt} onUse={(id, on) => noteRead(read, on ? { usedProductId: id } : { undoneProductId: id })} />} />
+            <DiagnoseAnswer answer={answer} actions={(part, better) => <Actions part={part} better={better} visitId={visitId} line={line} readAt={readAt} onUse={(on) => use(slug, on)} />} />
             {answer.answer === "adam" && ask(slug, name)}
           </div>
         </OpenRow>
@@ -123,7 +133,7 @@ function Rows({ read, photos, visitId, isAdmin }) {
 }
 
 // What the photos show, under the photo and the one thing to check by hand. `lawnGrass`: the one the lawn answers are for.
-function Answer({ read, photos, visitId, isAdmin }) {
+function Answer({ read, photos, visitId, line, isAdmin }) {
   const { shows, rows, text, grass: seen, lawnGrass } = read.result;
   if (text) return <Found result={{ ...text, summary: null }} />;
   const safety = rows.filter((row) => row.safety);
@@ -132,7 +142,7 @@ function Answer({ read, photos, visitId, isAdmin }) {
     {shows === "nothing_wrong" && <ActionFeedback>Nothing wrong in these photos.</ActionFeedback>}
     {safety.length > 0 && <div role="alert" className="space-y-2 text-14" style={RED}>{safety.map((row) => <div key={row.slug}><strong>{row.name}:</strong> {row.safety}</div>)}</div>}
     {lawnGrass && GRASSES[seen] && seen !== lawnGrass && <ActionFeedback error>{`Check the grass. It looks like ${GRASSES[seen]}.`}</ActionFeedback>}
-    <Rows read={read} photos={photos} visitId={visitId} isAdmin={isAdmin} />
+    <Rows read={read} photos={photos} visitId={visitId} line={line} isAdmin={isAdmin} />
   </>;
 }
 
@@ -154,8 +164,7 @@ function PhotoPicker({ photos, busy, read, onAdd, onRemove, onRead }) {
     {beside ? <div className="grid grid-cols-3 gap-3">
       <img src={photos[0].previewUrl} alt="Photo 1" className="block aspect-square w-full rounded-[14px] object-cover" />
       <div className="col-span-2 flex flex-col justify-between gap-2"><h3 className="m-0 text-18 font-medium">{headingOf(read.result)}</h3>{add}</div>
-      {/* No room for another: one comes off first. */}
-      {!add && <div className="col-span-3"><Photos photos={photos} onRemove={!busy && onRemove} /></div>}
+      {photos.length > 1 && <div className="col-span-3"><Photos photos={photos} onRemove={!busy && onRemove} /></div>}
     </div> : <>{add}{photos.length > 0 && <Photos photos={photos} onRemove={!busy && onRemove} />}</>}
     {photos.length > 0 && !read && <Button className="w-full" loading={busy === "read"} disabled={Boolean(busy)} onClick={onRead}>{busy === "read" ? "Reading" : "Diagnose"}</Button>}
   </>;
@@ -173,7 +182,7 @@ export default function PhotoDiagnosis({ line = "", grass = "st_augustine", visi
     <InfoSheet title="Diagnose" layer={layer} onClose={onClose}>
       <PhotoPicker photos={photos} busy={busy} read={read} onAdd={add} onRemove={remove} onRead={() => diagnose(ask)} />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      <div ref={answers} tabIndex={-1} aria-live="polite" className="space-y-5 outline-none empty:hidden">{read && <Answer key={read.shownAt} read={read} photos={photos} visitId={visitId} isAdmin={isAdmin} />}</div>
+      <div ref={answers} tabIndex={-1} aria-live="polite" className="space-y-5 outline-none empty:hidden">{read && <Answer key={read.shownAt} read={read} photos={photos} visitId={visitId} line={line} isAdmin={isAdmin} />}</div>
       {/* On a visit the read already checked the label for that visit. */}
       {read?.result.shows === "label" && !visitId && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} onJob={setJob} onCheck={() => diagnose({ ...ask, line: job.serviceType, grassType: job.grassType })} />]} />}
       {read && other}

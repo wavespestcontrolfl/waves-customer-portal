@@ -20,29 +20,29 @@ it("keeps a pick for its own visit, and a rate only shown never stands over it",
 it("drops a visit's rates after two days, and reads nothing from a broken store", () => {
   localStorage.setItem(VISIT_RATES_KEY, JSON.stringify({ v1: { at: Date.now() - 49 * 3600000, rates: { g: high } } }));
   expect(visitRate("v1", "g")).toBeNull();
-  keepVisitPick("v1", "p");
+  keepVisitPick("v1", "pest", "p");
   expect(visitRate("v1", "g")).toBeNull(); // a new pick never brings an old rate back
   const old = Date.now() - 49 * 3600000;
-  localStorage.setItem(VISIT_RATES_KEY, JSON.stringify({ v1: { at: old, rates: { g: high } }, "picks:v1": { at: old, picks: ["p"] } }));
+  localStorage.setItem(VISIT_RATES_KEY, JSON.stringify({ v1: { at: old, rates: { g: high } }, "picks:v1": { line: "pest", at: old, picks: ["p"] } }));
   keepVisitRates("v1", { h: high }, true);
-  expect([visitRate("v1", "g"), visitPicks("v1")]).toEqual([null, []]);
+  expect([visitRate("v1", "g"), visitPicks("v1", "pest")]).toEqual([null, []]);
   localStorage.setItem(VISIT_RATES_KEY, "{");
   expect(visitRate("v1", "g")).toBeNull();
 });
 
 it("a pick, or a finish screen opening, never keeps an old rate going longer", () => {
   const nearly = Date.now() - 47 * 3600000;
-  localStorage.setItem(VISIT_RATES_KEY, JSON.stringify({ v9: { at: nearly, rates: { g: high } }, "picks:v9": { at: nearly, picks: ["p"] } }));
-  settleVisitPicks("v9", []);
-  expect(JSON.parse(localStorage.getItem(VISIT_RATES_KEY))["picks:v9"]).toEqual({ at: nearly, picks: ["p"], added: ["p"] });
-  keepVisitPick("v9", "q");
+  localStorage.setItem(VISIT_RATES_KEY, JSON.stringify({ v9: { at: nearly, rates: { g: high } }, "picks:v9": { line: "pest", at: nearly, picks: ["p"] } }));
+  settleVisitPicks("v9", "pest", []);
+  expect(JSON.parse(localStorage.getItem(VISIT_RATES_KEY))["picks:v9"]).toEqual({ line: "pest", at: nearly, picks: ["p"], added: ["p"] });
+  keepVisitPick("v9", "pest", "q");
   expect(JSON.parse(localStorage.getItem(VISIT_RATES_KEY)).v9.at).toBe(nearly);
 });
 
 it("names what was picked in Diagnose and is not on the full form", () => {
   const products = [{ id: "G", name: "Gel" }, { id: "B", name: "Bait" }];
   expect(missedPicksNote("v1", products, [])).toBeNull();
-  keepVisitPick("v1", "G");
+  keepVisitPick("v1", "pest", "G");
   expect(missedPicksNote("v1", products, [{ productId: "B" }])).toBe("Picked in Diagnose and not added yet: Gel.");
   expect(missedPicksNote("v1", products, [{ productId: "G" }])).toBeNull();
 });

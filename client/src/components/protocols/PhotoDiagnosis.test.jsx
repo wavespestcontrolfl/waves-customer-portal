@@ -55,7 +55,7 @@ it("reads all the photos once, then shows one thing to check and the names, with
   await diagnose({ line: "pest", visitId: "v1" }, "a", "b");
   expect(sent("/tech/snap-id/read")).toEqual([{ line: "pest", grassType: "", visitId: "v1", images: [{ data: "a-data", mediaType: "image/jpeg" }, { data: "b-data", mediaType: "image/jpeg" }] }]);
   expect(screen.getByRole("heading", { name: "Look at the body color" })).toBeVisible();
-  expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Ghost AntDark head, pale body and legs", "Pharaoh AntYellow all over", "Not sure"]);
+  expect(screen.getAllByRole("listitem").map((row) => row.textContent).filter(Boolean)).toEqual(["Ghost AntDark head, pale body and legs", "Pharaoh AntYellow all over", "Not sure"]);
   expect(screen.queryByText(/Advion/)).toBeNull();
 });
 
@@ -79,11 +79,11 @@ it("Use puts the product on the visit's finish screen, and a second tap takes it
   await diagnose({ line: "pest", visitId: "v1" });
   await tap(/^Ghost Ant/);
   await tap("Use");
-  expect(visitPicks("v1")).toEqual(["gel"]);
-  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ usedProductId: "GEL" });
+  expect(visitPicks("v1", "pest")).toEqual(["gel"]);
+  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ used: ["ghost-ant"] });
   await tap("Added");
-  expect(visitPicks("v1")).toEqual([]);
-  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ undoneProductId: "GEL" });
+  expect(visitPicks("v1", "pest")).toEqual([]);
+  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ used: [] });
 });
 
 it("Use never changes the strength the visit was mixed at", async () => {
@@ -91,7 +91,7 @@ it("Use never changes the strength the visit was mixed at", async () => {
   await diagnose({ line: "pest", visitId: "v1" });
   await tap(/^Fire Ant/);
   await tap("Use");
-  expect(visitPicks("v1")).toEqual(["bait"]);
+  expect(visitPicks("v1", "pest")).toEqual(["bait"]);
   expect(visitRate("v1", "BAIT")).toBeNull();
   expect(screen.queryByRole("button", { name: /^Order/ })).toBeNull(); // nothing to order it with
 });
@@ -181,6 +181,27 @@ it("with five photos there is no room for another, so one can still come off, an
   expect(button("Add photo")).toBeEnabled();
   expect(button("Diagnose")).toBeEnabled();
   expect(sent("/tech/snap-id/read")).toHaveLength(1);
+});
+
+it("a wrong photo comes off after a read, and nothing is read again by itself", async () => {
+  await diagnose({ line: "pest" }, "a", "b");
+  await tap("Remove photo 2");
+  expect(screen.queryByRole("button", { name: "Not sure" })).toBeNull();
+  expect(button("Diagnose")).toBeEnabled();
+  expect(sent("/tech/snap-id/read")).toHaveLength(1);
+});
+
+it("notes go one at a time, so an undo never lands before its Use", async () => {
+  let land;
+  await diagnose({ line: "pest", visitId: "v1" });
+  await tap(/^Ghost Ant/);
+  answers["/tech/snap-id/read/r1"] = () => new Promise((resolve) => { land = () => resolve(reply({ ok: true })); });
+  await tap("Use");
+  await tap("Added");
+  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ used: ["ghost-ant"] });
+  answers["/tech/snap-id/read/r1"] = async () => reply({ ok: true });
+  await act(async () => { land(); });
+  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ used: [] });
 });
 
 it("nothing on the list, nothing wrong and too dark each still end in Not sure", async () => {

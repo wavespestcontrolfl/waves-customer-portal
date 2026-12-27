@@ -60,19 +60,22 @@ export function visitRate(visitId, productId) {
 // Kept beside the rates, with a time of their own: a pick never keeps an old rate alive, and a finish screen opening keeps neither.
 const picksOf = (visitId) => visitId && `picks:${visitId}`;
 
-/** Diagnose's Use: the product starts on the visit's finish screen. `on` false takes it back. */
-export function keepVisitPick(visitId, productId, on = true) {
+/** Diagnose's Use: the product starts on the visit's finish screen. `on` false takes it back. `line`: the work it was picked for; a visit
+ *  since changed to other work starts over. */
+export function keepVisitPick(visitId, line, productId, on = true) {
   if (!visitId || !productId) return;
-  const others = visitPicks(visitId).filter((id) => id !== idKey(productId));
-  writeVisit(picksOf(visitId), { picks: on ? [...others, idKey(productId)] : others });
+  const others = visitPicks(visitId, line).filter((id) => id !== idKey(productId));
+  writeVisit(picksOf(visitId), { line, picks: on ? [...others, idKey(productId)] : others });
 }
 
-/** The ids of the products picked with Use for the visit. */
-export const visitPicks = (visitId) => keptFor(picksOf(visitId)).picks || [];
+const picksFor = (visitId, line) => { const kept = keptFor(picksOf(visitId)); return kept.line === line ? kept : {}; };
+
+/** The ids of the products picked with Use for this work on the visit. */
+export const visitPicks = (visitId, line) => picksFor(visitId, line).picks || [];
 
 /** A finish screen opening with `here`, the ids it holds: what is picked, and what a pick put on it that was since taken back. */
-export function settleVisitPicks(visitId, here) {
-  const { picks = [], added = [], at } = keptFor(picksOf(visitId));
+export function settleVisitPicks(visitId, line, here) {
+  const { picks = [], added = [], at } = picksFor(visitId, line);
   const had = new Set(here.map(idKey));
   if (picks.length || added.length) writeVisit(picksOf(visitId), { at, added: picks.filter((id) => added.includes(id) || !had.has(id)) });
   return { picked: picks, takenBack: added.filter((id) => !picks.includes(id)) };
@@ -81,7 +84,7 @@ export function settleVisitPicks(visitId, here) {
 /** The full form fills in its own products, so it only names what was picked in Diagnose and is not on it yet. Null when nothing is. */
 export function missedPicksNote(visitId, products, onForm) {
   const has = new Set((onForm || []).map((row) => idKey(row.productId)));
-  const names = (products || []).filter(({ id }) => visitPicks(visitId).includes(idKey(id)) && !has.has(idKey(id))).map(({ name }) => name);
+  const names = (products || []).filter(({ id }) => (keptFor(picksOf(visitId)).picks || []).includes(idKey(id)) && !has.has(idKey(id))).map(({ name }) => name);
   return names.length ? `Picked in Diagnose and not added yet: ${names.join(", ")}.` : null;
 }
 

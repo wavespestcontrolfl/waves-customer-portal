@@ -1188,7 +1188,7 @@ function useProductRows(ctx, catalog, initialDraft = null) {
   // Searched for or said aloud: a product with a line this month starts as if that line were tapped (gallons, not grams).
   const lineFor = useCallback((product) => ({ planned: (spotRules && programItemOf(ctx, product)) || null }), [ctx, spotRules]);
   const pickProduct = useCallback((product) => addProduct(product, lineFor(product)), [addProduct, lineFor]);
-  useVisitPicks(visitId, catalog, rows, pickProduct, removeRow);
+  useVisitPicks(visitId, 'lawn', catalog, rows, pickProduct, removeRow);
   const makeRow = useCallback((product) => productRow(product, { added: true, spotRules, visitId, ...lineFor(product) }), [lineFor, spotRules, visitId]);
   const applyVoiceFill = useCallback((added, patches) => {
     setRows((prev) => {

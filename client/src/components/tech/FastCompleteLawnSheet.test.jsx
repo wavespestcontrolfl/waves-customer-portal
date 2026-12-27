@@ -1190,14 +1190,14 @@ describe('products', () => {
 
   test('a product picked with Use in Diagnose is on; taken back there, it is gone from the saved draft too', async () => {
     const oneTime = () => openSheet({ request: makeRequest({ ctx: ONE_TIME() }) });
-    keepVisitPick(VISIT.id, P_IRON);
+    keepVisitPick(VISIT.id, 'lawn', P_IRON);
     await oneTime();
     expect(isOnVisit('Iron Plus')).toBe(true);
     cleanup();
     await oneTime();
     expect(isOnVisit('Iron Plus')).toBe(true);
     cleanup();
-    keepVisitPick(VISIT.id, P_IRON, false);
+    keepVisitPick(VISIT.id, 'lawn', P_IRON, false);
     await oneTime();
     expect(screen.queryByRole('group', { name: 'Iron Plus' })).toBeNull();
   });

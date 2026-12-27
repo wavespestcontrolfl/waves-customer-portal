@@ -159,13 +159,13 @@ async function readyVisit(request) {
 
 describe('products', () => {
   test('a month product picked with Use in Diagnose starts on; taken off, it is forgotten', async () => {
-    keepVisitPick('svc-ts', 'merit');
+    keepVisitPick('svc-ts', 'tree_shrub', 'merit');
     await openSheet();
     expect(isOnVisit('Merit 2F')).toBe(true);
     expect(isOnVisit('Heritage G')).toBe(false);
     fireEvent.click(within(editorFor('Merit 2F')).getByRole('button', { name: /Didn.t use/ }));
     expect(isOnVisit('Merit 2F')).toBe(false);
-    expect(visitPicks('svc-ts')).toEqual([]);
+    expect(visitPicks('svc-ts', 'tree_shrub')).toEqual([]);
   });
 
   test('a month product with last time\'s amount starts on; one with a warning, a blackout or no amount starts off', async () => {
