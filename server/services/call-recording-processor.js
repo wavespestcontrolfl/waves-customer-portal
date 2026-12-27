@@ -31,6 +31,7 @@ const staffSenderPhones = require('./staff-sender-phones');
 const { isLikelyE164, isImpossibleNanpPhone } = require('../utils/phone');
 const { prepareCallAiCallerState, buildFinalCallMetadataExpr, detectAiCallerRelay, resolveProjectedCallContact, isWorkableAiRelayLead } = require('./call-ai-caller');
 const { rejectImpossibleSpokenPhones } = require('./call-spoken-phone-guard');
+const { settledUnitAsks } = require('./address-ask-notice');
 const { runCallCrmAddressLink, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState, verifiedCustomerIdForCall } = require('./call-crm-address-link');
 const {
   callRealtorBuyerBookingActive,
@@ -228,7 +229,7 @@ const { runContactPass } = require('./call-contact-pass');
 const { applyQuarantineArbiterVerdict, scrubSecondaryEmailFromCaller, buildDeferredStreetClarify, resolveDictationSecondaryGuard: runDictationSecondaryGuard, resolveStreetClarifyOwed: runStreetClarifyOwed } = require('./call-contact-clarify-guards');
 const { arbitrateQuarantinedEmail } = require('./contact-quarantine-arbiter');
 const { screenCallEmail, deadDomainQuestion } = require('./call-email-checks');
-const { computeAppointmentIdempotencyKey, computeAddressHash, checkTcpaConsent, buildRouteDecision, upsertRouteDecision, updateUnreviewedRouteDecisions, buildTriageItem, routeDecisionFamilyVersions, V2_DECISION_VERSION, SUPERSEDE_KEPT_CARD_SQL } = require('./call-routing-gates');
+const { computeAppointmentIdempotencyKey, computeAddressHash, checkTcpaConsent, buildRouteDecision, upsertRouteDecision, updateUnreviewedRouteDecisions, buildTriageItem, unitAskBuilding, routeDecisionFamilyVersions, V2_DECISION_VERSION, SUPERSEDE_KEPT_CARD_SQL } = require('./call-routing-gates');
 // Zero-triage layers (2026-07-10) — all dark-gated in feature-gates.js.
 const { isEnabled } = require('../config/feature-gates');
 
@@ -1820,12 +1821,13 @@ function cardAddCustomerInitiated(call = {}, now = Date.now(), { isReprocess = f
   return isFreshCallEnd(row, now);
 }
 
-function collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, canonicalStreet, callbackSpam = false) {
+async function collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, canonicalStreet, callbackSpam, { customer, addressValidation }) {
   for (const code of noActionCallCards(v2Extraction, { canonicalStreet })) unneededCards.add(code);
   for (const code of thirdPartyCustomerOnlyCards(v2Extraction)) unneededCards.add(code);
   if (callbackSpam) for (const code of CALLBACK_SPAM_MOOT_CODES) unneededCards.add(code);
   const surviving = finalFlags.filter((f) => !unneededCards.has(f));
   for (const code of redundantNotConfirmedCards(v2Extraction, surviving)) unneededCards.add(code);
+  for (const code of await settledUnitAsks(db, finalFlags, { customer, building: unitAskBuilding(v2Extraction, addressValidation) })) unneededCards.add(code);
 }
 
 async function cardAddInitiatedForPass(call, opts, wasAlreadyProcessed, voicemailChannel, v2CanonicalExtraction, recipientPhone, dbh = db, customerId = null) {
@@ -15397,8 +15399,8 @@ const CallRecordingProcessor = {
             }),
             callbackSpam,
           }).dropped);
-          // No-action, applicant/vendor, callback-spam moot, and duplicate not_confirmed card trimming.
-          collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, extracted?.address_line1, callbackSpam);
+          // No-action, applicant/vendor, callback-spam moot, duplicate not_confirmed and "No unit" card trimming.
+          await collectSupplementalUnneededCards(unneededCards, v2Extraction, finalFlags, extracted?.address_line1, callbackSpam, { customer: knownCaller, addressValidation });
           if (unneededCards.size) {
             logger.info(`[call-proc] No card for ${maskSid(callSid)}: ${[...unneededCards].join(', ')} (nothing for the office to do)`);
             // Only cards this pass would file are skipped. Cards an earlier
@@ -15860,12 +15862,11 @@ const CallRecordingProcessor = {
         // ORIGINAL AV verdict plus the recovery result and applies its own
         // exactly-one-confirmed-premise adoption rule.
         const { normalizedAddress, normalizedEmail, needsConfirmation } = deriveCallReviewBridge({ addressValidation: v2AddressValidation, extracted, v2TriageFlags: bridgeTriageFlags, callerRelationship: v2Ext?.caller?.relationship_to_property, v2Extraction: v2Result?.status === 'valid' ? v2Ext : null, addressRecovery, realtorBuyerBooking: callRealtorBuyerBookingActive(), contactPhone, transcript: transcription, callDirection: call.direction });
-        // Shadow posture gets the same whole-structure rule as the enforce
-        // card filter: no "which unit?" card or unit ask on a slab, trench or
-        // WDO job (owner 2026-10-07).
+        // Shadow posture gets the enforce card filter's rules: no unit ask at an address the office marked
+        // "No unit", nor on a slab, trench or WDO job (whole structure, owner 2026-10-07).
+        (await settledUnitAsks(db, needsConfirmation, { customer: knownCaller, building: unitAskBuilding(v2Ext, v2AddressValidation) })).forEach((code) => needsConfirmation.splice(needsConfirmation.indexOf(code), 1));
         if (needsConfirmation.includes('missing_unit_number') && callIsPreConstructionPretreat({
-          extracted, preAdoptionExtracted, v2Extraction: v2Result?.status === 'valid' ? v2Ext : null, transcription,
-          services: bookableCallServices, unclearServiceAssessment: unclearServiceAssessmentActive(),
+          extracted, preAdoptionExtracted, v2Extraction: v2Result?.status === 'valid' ? v2Ext : null, transcription, services: bookableCallServices, unclearServiceAssessment: unclearServiceAssessmentActive(),
         })) {
           needsConfirmation.splice(needsConfirmation.indexOf('missing_unit_number'), 1);
         }

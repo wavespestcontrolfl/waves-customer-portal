@@ -2087,7 +2087,62 @@ function groupKey(group) {
   return group.cadence;
 }
 
-export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
+// The booking picker's catalog search: hidden-description noise dropped, title matches first.
+// Retired-for-sale rows (quarterly T&S, retired 2026-09-24) are hidden; a customer who already
+// has visits on one (the grandfathered plan) still sees it for a catch-up visit.
+async function searchBookableServices(search, customerId) {
+  const params = new URLSearchParams({ search, is_active: 'true', picker: '1', sellable: 'true', limit: '50' });
+  if (customerId) params.set('sellable_customer_id', customerId);
+  return (await adminFetch(`/admin/services?${params}`)).services || [];
+}
+
+const serviceChoice = (s) => ({
+  id: s.id,
+  service_key: s.service_key,
+  name: s.name,
+  category: s.category,
+  billing_type: s.billing_type,
+  frequency: s.frequency,
+  visits_per_year: s.visits_per_year,
+  duration: s.default_duration_minutes,
+  priceMin: s.price_range_min ?? s.base_price,
+  priceMax: s.price_range_max ?? s.base_price,
+  base_price: s.base_price,
+  default_duration_minutes: s.default_duration_minutes,
+  retiredForSale: s.retired_for_sale === true,
+});
+
+/** The one catalog service with exactly this name, or null: anything less clear is left for the person to pick. */
+async function findServiceNamed(name, customerId) {
+  const key = (value) => String(value || '').trim().toLowerCase();
+  const found = await searchBookableServices(name, customerId).catch(() => []);
+  const same = found.filter((s) => key(s.name) === key(name));
+  return same.length === 1 ? serviceChoice(same[0]) : null;
+}
+
+// Book on a held call: adds the service named on the call. A quote's own services come first, so this
+// waits until the quotes and the address have settled. A person being added has no quotes. Runs once.
+function useServiceNamedOnCall(serviceName, {
+  selectedCustomer, addingCustomer, scheduleEstimatesLoading, bookingPropertyState, linkedEstimate, serviceCount, quoteApplied, addService,
+}) {
+  const pending = useRef(serviceName);
+  const ready = selectedCustomer
+    ? !scheduleEstimatesLoading && ['ready', 'hidden', 'error'].includes(bookingPropertyState) : addingCustomer;
+  useEffect(() => {
+    const name = pending.current;
+    if (!name || !ready) return undefined;
+    if (serviceCount || linkedEstimate || quoteApplied.current) { pending.current = ''; return undefined; }
+    let live = true;
+    findServiceNamed(name, selectedCustomer?.id).then((svc) => {
+      if (!live) return;
+      pending.current = '';
+      if (svc) addService(svc);
+    });
+    return () => { live = false; };
+  }, [ready, serviceCount, linkedEstimate, selectedCustomer?.id]);
+}
+
+export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultServiceName, defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
   const [modalMode, setModalMode] = useState('appointment');
   const [reminderSubmitting, setReminderSubmitting] = useState(false);
   const closeBlockedRef = useRef(false);
@@ -2311,36 +2366,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     let superseded = false;
     const handle = setTimeout(async () => {
       try {
-        const params = new URLSearchParams();
-        params.set('search', q);
-        params.set('is_active', 'true');
-        params.set('picker', '1');
-        // Hide retired-for-sale rows (quarterly T&S, retired 2026-09-24);
-        // a customer who already has visits on one (the grandfathered plan) still
-        // sees it for a catch-up visit.
-        params.set('sellable', 'true');
-        if (selectedCustomer?.id) params.set('sellable_customer_id', selectedCustomer.id);
-        params.set('limit', '50');
-        const r = await adminFetch(`/admin/services?${params}`);
+        const rawServices = await searchBookableServices(q, selectedCustomer?.id);
         if (superseded) return;
-        const rawServices = r.services || [];
         const stdLawnRow = rawServices.find((s) => s.service_key === 'lawn_care_recurring');
         if (stdLawnRow) setLawnStandardRetired(stdLawnRow.retired_for_sale === true);
-        setServiceResults(rawServices.map((s) => ({
-          id: s.id,
-          service_key: s.service_key,
-          name: s.name,
-          category: s.category,
-          billing_type: s.billing_type,
-          frequency: s.frequency,
-          visits_per_year: s.visits_per_year,
-          duration: s.default_duration_minutes,
-          priceMin: s.price_range_min ?? s.base_price,
-          priceMax: s.price_range_max ?? s.base_price,
-          base_price: s.base_price,
-          default_duration_minutes: s.default_duration_minutes,
-          retiredForSale: s.retired_for_sale === true,
-        })));
+        setServiceResults(rawServices.map(serviceChoice));
       } catch {
         if (!superseded) setServiceResults(null); // null = the search failed
       } finally {
@@ -3079,6 +3109,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     applyScheduleEstimate(auto.estimate.id);
     // Deliberately keyed on the schedule-estimate pipeline state only.
   }, [visibleScheduleEstimates, bookingPropertyState, bookingProperties, scheduleEstimatesLoading, scheduleEstimateError, linkedEstimate, selectedCustomer?.id, services.length]);
+
+  useServiceNamedOnCall(defaultServiceName, {
+    selectedCustomer, addingCustomer: showQuickAdd, scheduleEstimatesLoading, bookingPropertyState, linkedEstimate,
+    serviceCount: services.length, quoteApplied: autoAppliedScheduleEstimateRef, addService: addServiceFromCatalog,
+  });
 
   const defaultEstimateAppliedRef = useRef(false);
   useEffect(() => {
@@ -4761,10 +4796,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     if (!manualPrepayArmable) setBillAsManualPrepay(false);
   }, [manualPrepayArmable]);
 
-  // Compute window_end given a start time and a duration in minutes.
+  // Compute window_end given a start time and a duration in minutes. A short job still
+  // holds its full hour (owner 2026-12-27); its own minutes save as estimatedDuration.
   const computeWindowEnd = (start, durationMin) => {
     const [h, m] = start.split(':').map(Number);
-    const endMin = h * 60 + m + Math.max(durationMin || 0, 30);
+    const endMin = h * 60 + m + Math.max(durationMin || 0, 60);
     return `${String(Math.floor(endMin / 60)).padStart(2, '0')}:${String(endMin % 60).padStart(2, '0')}`;
   };
 

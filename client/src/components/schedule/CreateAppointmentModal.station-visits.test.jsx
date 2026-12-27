@@ -125,7 +125,7 @@ it('keeps each price, one start and one technician, and the first visit holds th
   const { posts, save } = await book(['Pest plan', 'Lawn plan', 'Shrub plan'], { visitPerService, replies: [json({ id: 'visit-1', autoAssign: { technicianId: 'tech-1' } })] });
   await save(3);
   expect(posts.map(({ estimatedPrice }) => estimatedPrice)).toEqual([117, 70, 85]);
-  expect(posts.map(({ windowStart, windowEnd }) => [windowStart, windowEnd])).toEqual([['09:00', '10:45'], ['09:00', '09:30'], ['09:00', '09:45']]);
+  expect(posts.map(({ windowStart, windowEnd }) => [windowStart, windowEnd])).toEqual([['09:00', '10:45'], ['09:00', '10:00'], ['09:00', '10:00']]);
   expect(posts[0].sameTechnicianServices.map(({ name }) => name)).toEqual(['Lawn plan', 'Shrub plan']);
   expect(posts.slice(1).map(({ technicianId }) => technicianId)).toEqual(['tech-1', 'tech-1']);
 });

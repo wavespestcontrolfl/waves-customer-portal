@@ -87,6 +87,17 @@ it('another question starts fresh, without the card of the one before', () => {
   expect(screen.queryByRole('button', { name: 'Save address' })).toBeNull();
 });
 
+it('No unit is one tap: no card, no typing', async () => {
+  adminFetch.mockResolvedValue({ ok: true });
+  const onSettled = show(differs({ kind: 'unit', choices: undefined, actions: ['unit', 'no_unit'] }));
+  tap('No unit');
+  await waitFor(() => expect(onSettled).toHaveBeenCalledTimes(1));
+  const [path, { body }] = adminFetch.mock.calls[0];
+  expect(path).toMatch(/\/address-pick$/);
+  expect(JSON.parse(body)).toMatchObject({ choice: 'no_unit' });
+  expect(onChanged).not.toHaveBeenCalled();
+});
+
 it('a unit is typed in place; a saved home is picked, not edited; a refusal is shown', async () => {
   adminFetch.mockRejectedValue(new Error('This address check changed since you opened it.'));
   show(differs({ kind: 'unit', choices: undefined, actions: ['unit'] }));

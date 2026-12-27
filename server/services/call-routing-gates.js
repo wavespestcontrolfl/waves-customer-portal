@@ -1220,6 +1220,7 @@ module.exports = {
   upsertRouteDecision,
   ROUTE_DECISION_REFRESH_COLUMNS,
   buildTriageItem,
+  unitAskBuilding,
   V2_DECISION_VERSION,
   V2_DECISION_VERSIONS,
   V2_DECISION_VERSIONS_WITH_REVISIONS,

@@ -105,6 +105,8 @@ export function heldVisitFormDefaults(row) {
     windowStart: bookable ? `${String(row.minutes / 60).padStart(2, '0')}:00` : undefined,
     internalNotes: [`Booked from a phone call. Call ID: ${row.call_log_id}.`, ...said].filter(Boolean).join(' '),
     requireTimeChoice: !bookable,
+    // The service named on the call: the form adds it only when it is exactly one catalog service.
+    ...(row.service_name ? { serviceName: row.service_name } : {}),
     // The caller chose annual prepay: the form preselects it once the customer's linked estimate is prepay-eligible. The server
     // still enforces eligibility and pricing on save.
     ...(row.billing_choice === 'annual_prepay' ? { annualPrepay: true } : {}),

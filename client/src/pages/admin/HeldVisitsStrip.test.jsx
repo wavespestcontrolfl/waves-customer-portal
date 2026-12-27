@@ -211,6 +211,11 @@ describe('heldVisitFormDefaults (what Book it opens the form on)', () => {
     });
   });
 
+  it('names the service only when the call named one', () => {
+    expect(heldVisitFormDefaults({ ...timed, service_name: 'Cockroach Treatment Service' }).serviceName).toBe('Cockroach Treatment Service');
+    expect(heldVisitFormDefaults({ ...timed, service_name: null })).not.toHaveProperty('serviceName');
+  });
+
   it('an off-hour slot or a day-only row: no time, a required choice, and what the call said in the notes', () => {
     const offHour = heldVisitFormDefaults({ ...timed, minutes: 870, time_label: '2:30 PM' });
     expect(offHour).toMatchObject({ windowStart: undefined, requireTimeChoice: true });

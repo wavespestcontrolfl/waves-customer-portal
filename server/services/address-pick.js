@@ -1,6 +1,7 @@
 /**
  * A person settles two different addresses on the "check this address" box
  * (owner 2026-12-24): Keep the address on file, or change it to what was heard.
+ * No unit (owner 2026-12-27) says the address on file is whole, so its unit is not asked for again.
  * Confirm, for one address nobody has checked, is address-ask-confirm.js.
  *
  * The box is judged again here, under the call's card lock, so a tap on an old
@@ -58,19 +59,20 @@ function answers(card, { choice, address }) {
   if (card.payload?.reschedule_proposal || card.payload?.cancel_proposal) return false;
   // Resolving a house-number card means "the address on file is right"; after a change its own rule settles it.
   if (card.reason_code === HOUSE_CARD) return choice === 'keep';
-  if (card.reason_code === UNIT_CARD) return unitAnswered(card, address);
+  if (card.reason_code === UNIT_CARD) return choice === 'no_unit' || unitAnswered(card, address);
   return true;
 }
 
 const NOTES = {
   keep: 'Address checked: kept the address on file.',
+  no_unit: 'Address checked: it has no unit.',
   change: 'Address changed by the office.', unit: 'Unit number added by the office.',
 };
 
 async function settleCards(trx, { cards, notice, choice, address, actorId, transition }) {
   const pick = {
     choice, by: actorId || null, at: new Date().toISOString(), card_id: notice.cardId, address,
-    heard: notice.choices?.heard || [],
+    heard: notice.choices?.heard || notice.heard || [],
   };
   const closing = cards.filter((card) => answers(card, { choice, address }));
   for (const card of closing) {
@@ -103,7 +105,7 @@ async function lockAsk(trx, { cardId, where }) {
   return card.customer_id;
 }
 
-/** Keep: one tap, one transaction. */
+/** Keep, or No unit: one tap, one transaction. The address stays as it is. */
 async function keepAddress({ cardId, where, seen, choice, actorId, transition }) {
   return db.transaction(async (trx) => {
     const lockedCustomer = await lockAsk(trx, { cardId, where });
@@ -254,7 +256,7 @@ async function changeAddress({ cardId, where, seen, choice, address: typed, from
 }
 
 async function pickAddress(input) {
-  if (input.choice === 'keep') return keepAddress(input);
+  if (['keep', 'no_unit'].includes(input.choice)) return keepAddress(input);
   if (['change', 'unit'].includes(input.choice)) return changeAddress(input);
   throw refuse('Choose Keep or Change.', 400, 'UNKNOWN_CHOICE');
 }

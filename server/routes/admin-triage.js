@@ -2570,7 +2570,7 @@ function addressPickRoute(label, work) {
 router.get('/:id/address-change', addressPickRoute('preview', (req) => previewAddressChange(req.params.id)));
 
 // POST /api/admin/triage/:id/address-pick
-//   { choice: keep | change | unit, seen: the box's message, property_id | service_address | service_id,
+//   { choice: keep | no_unit | change | unit, seen: the box's message, property_id | service_address | service_id,
 //     address?, from? } (change and unit: the confirmed address and the one the card showed on file)
 router.post('/:id/address-pick', addressPickRoute('pick', (req) => {
   const { choice, seen, address, from, property_id: propertyId, service_address: serviceAddress, service_id: visitId } = req.body || {};

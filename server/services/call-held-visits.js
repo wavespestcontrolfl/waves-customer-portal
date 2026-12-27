@@ -334,6 +334,8 @@ function heldRow({ call, extraction, kind, minutes, movedFrom, dateET, overdue }
     phone: externalPhone(call),
     address: { line1: orNull(svc.street_line_1), line2: orNull(svc.street_line_2), city: orNull(svc.city), zip: orNull(svc.postal_code) },
     service: orNull(request.specific_service_name || categoryName(request.primary_service_category)),
+    // Only the service the call itself named, for Book to fill in; a category alone names no service.
+    service_name: orNull(request.specific_service_name),
     call_at: new Date(call.created_at).toISOString(),
     customer_id: orNull(call.customer_id),
     // The customer's stored map location { lat, lng }. Without one there is no best time: looking it up costs money.
