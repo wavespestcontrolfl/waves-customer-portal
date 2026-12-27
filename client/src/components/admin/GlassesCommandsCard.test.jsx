@@ -21,7 +21,7 @@ function openApp(capabilities) {
   } } } };
 }
 const handed = () => app.filter((message) => message.type === 'glassesSetPass').map((message) => message.pass);
-const theSwitch = () => screen.findByRole('switch', { name: 'Commands from the glasses' });
+const theSwitch = () => screen.findByRole('switch', { name: 'Commands' });
 
 beforeEach(() => {
   app = [];

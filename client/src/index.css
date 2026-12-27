@@ -77,7 +77,8 @@ textarea {
     min-height: max(44px, var(--ui-control-height, 44px)) !important;
     font-size: 16px !important;
   }
-  html.admin-app [role="dialog"] button {
+  /* Not a switch: it keeps its 28 x 16 shape and gets its 44px hit area from u-touch-hit (tokens.css). */
+  html.admin-app [role="dialog"] button:not(:where(.ui-switch)) {
     min-height: max(44px, var(--ui-control-height, 44px));
   }
 }
