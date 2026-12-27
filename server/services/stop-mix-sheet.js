@@ -83,11 +83,12 @@ const skipReason = (card, product, dose) => dose?.skip || palmSkip(card.treeShru
 // What may go down and how often, beside the amount: the same words the Job tab shows.
 // With several rows, each line names the place it is for.
 // A product that is one of several for the job (`oneOf`) says so, and what goes in the tank with another names it (`mixedWith`).
-const choiceNotes = ({ oneOf, mixedWith, highNote }) => [mixedWith ? `Goes only with ${mixedWith}` : oneOf && 'Use only one of the products for this job, never mixed', highNote && `High: ${highNote}`];
-const rowLimits = (rows) => rows.flatMap((row) => [...choiceNotes(row), row.condition, row.sprayVolume, row.note, row.limit].filter(Boolean).map((text) => (rows.length > 1 && row.where ? `${row.where}: ${text}` : text)));
+// `shown` false (tech-alerts.js): a yearly count on the high rate is a product warning, and when High may be used is not.
+const choiceNotes = ({ oneOf, mixedWith, highNote }, shown) => [mixedWith ? `Goes only with ${mixedWith}` : oneOf && 'Use only one of the products for this job, never mixed', highNote && (shown || !/\byear/i.test(highNote)) && `High: ${highNote}`];
+const rowLimits = (rows, shown) => rows.flatMap((row) => [...choiceNotes(row, shown), row.condition, row.sprayVolume, row.note, row.limit].filter(Boolean).map((text) => (rows.length > 1 && row.where ? `${row.where}: ${text}` : text)));
 // An add-on's own card: what was sold, its area, its limit, how often this home has had it, and its safety line, as on the Job tab.
 const addOnFacts = (governed) => ['sold', 'grass', 'area', 'limit', 'use', 'safety'].map((field) => governed?.[field]);
-const limitsOf = ({ governed, yearUse }, rows) => [...new Set([...addOnFacts(governed), ...rowLimits(rows), yearUse?.text, ...(yearUse?.details || [])].filter(Boolean))];
+const limitsOf = ({ governed, yearUse }, rows, shown) => [...new Set([...addOnFacts(governed), ...rowLimits(rows, shown), yearUse?.text, ...(yearUse?.details || [])].filter(Boolean))];
 
 // `shown` false (tech-alerts.js): how the label says to use it and the weather, and no product warning.
 const warningsOf = (product, rows, shown) => [...new Set([
@@ -109,7 +110,7 @@ function productLine(card, product, shown) {
     // A tree and shrub dose that is due goes down today, though its line is written "if needed".
     only_if_needed: Boolean(dose ? dose.ifNeeded : product.conditional),
     amounts: amounts.length ? amounts : [NO_AMOUNT],
-    limits: limitsOf(product, rows),
+    limits: limitsOf(product, rows, shown),
     spreader: product.spreader?.text || null,
     warnings: warningsOf(product, rows, shown),
     // When this home last had the same kind of product. In the data only: the quick answer does not read it out.

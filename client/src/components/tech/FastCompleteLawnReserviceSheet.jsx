@@ -37,7 +37,8 @@
 import { atVisitRate, visitRateIn } from '../../lib/visit-rates';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
-import { ProductWarning, useProductWarnings } from '../ProductWarnings';
+import { ProductWarning, useProductWarnings, useQuiet } from '../ProductWarnings';
+import { withoutLimit } from '../../lib/quiet-notes';
 import { customerMessagesFromContext } from './CustomerMessages';
 import VisitPhotoReview from './VisitPhotoReview';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -695,13 +696,14 @@ function ProductsSection({ ctx, products, locked, fullForm, other, popover, sear
 // The month's weed mix: the gallons put it on the visit, a tap on its line takes it off.
 function WeedMixLine({ mix, ctx, products, locked, warningsOf }) {
   const { rows, updateRow, addMix, removeRow } = products;
+  const noteOf = useQuiet(withoutLimit);
   const key = mixKeyOf(mix.items);
   const mine = rows.filter((row) => row.weedGroup === key && isMixRow(row));
   // One of its products was added on its own: one product, one row.
   if (!mine.length && rows.some((row) => mix.items.some((item) => String(item.productId) === String(row.productId)))) return null;
   const on = mine.length > 0;
   const shown = on ? mine : mix.items.map((item) => mixRow(item, mix, ctx));
-  const notes = [mix.note, ...mine.flatMap(warningsOf)].filter(Boolean);
+  const notes = [noteOf(mix.note), ...mine.flatMap(warningsOf)].filter(Boolean);
   return (
     <WeedMixCard
       rows={shown} on={on} notes={[...new Set(notes)]} locked={locked}

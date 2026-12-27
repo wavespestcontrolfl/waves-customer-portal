@@ -85,4 +85,13 @@ describe('FastCompleteLawnReserviceSheet grass & product warnings', () => {
     expect(screen.getByRole('group', { name: 'Celsius WG' })).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/NOT labeled/);
   });
+
+  it.each([[true, 1], [false, 0]])('the weed mix says its yearly limit only while product warnings are on (%s)', async (on, times) => {
+    const note = 'Celsius yearly limit reached; Celsius WG is used in its place.';
+    const weedMix = { mixes: [{ items: [{ productId: 'celsius', name: 'Celsius WG', ratePer1000: 0.057, unit: 'oz', carrierGalPer1000: 2 }], note }], sprays: [] };
+    const request = vi.fn(async (reqPath) => (reqPath.endsWith('/lawn-reservice/fast-context') ? { ...CONTEXT, weedMix, lastVisitProducts: null } : {}));
+    render(<ProductWarningsProvider value={on}><FastCompleteLawnReserviceSheet service={{ id: 'svc-lawn', customerName: 'Pat Jones', serviceType: 'Lawn Re-Service', address: '123 Main St' }} request={request} onClose={() => {}} /></ProductWarningsProvider>);
+    await screen.findByRole('button', { name: /^Talak 7\.9%/ });
+    expect(screen.queryAllByText(note)).toHaveLength(times);
+  });
 });

@@ -1,5 +1,6 @@
 import React, { createContext, useContext } from "react";
 import { useFeatureFlag } from "../hooks/useFeatureFlag";
+import { withoutYearly } from "../lib/quiet-notes";
 import PLAN_PROBLEMS from "../../../shared/lawn-plan-problem-codes.json";
 
 // Product warnings on the visit screens (over a label rate, a yearly limit, rotation, a ban, off plan, wrong grass), on or off
@@ -25,14 +26,14 @@ export function useRateWarning() {
   return (rate) => (shown ? rate.warning : rate.equipment);
 }
 
-// "Not for sedge. This is the last Certainty this year.": the first sentence is how to use it, the second a yearly count.
-const withoutYearly = (note) => note.split(/(?<=\.)\s+/).filter((sentence) => !/\byear/i.test(sentence)).join(" ");
+/** A function over one line that is only partly a product warning: as it is, or `quiet` of it (lib/quiet-notes.js) while they are off. */
+export function useQuiet(quiet) {
+  const shown = useProductWarnings();
+  return (text) => (shown || !text ? text : quiet(text));
+}
 
 /** A picked rate's own note. With product warnings off, only its words on when that rate may be used. */
-export function useStepNote() {
-  const shown = useProductWarnings();
-  return (note) => (shown || !note ? note : withoutYearly(note));
-}
+export const useStepNote = () => useQuiet(withoutYearly);
 
 /** `instead`: plain words for a warning that stands where an amount would. */
 export function ProductWarning({ children, instead = null }) {

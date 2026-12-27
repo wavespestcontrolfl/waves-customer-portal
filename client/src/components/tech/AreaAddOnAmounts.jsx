@@ -1,5 +1,6 @@
 // The treated area and rate of each product on an area add-on visit (Fast Complete), and the total they come to.
-import { ProductWarning, useProductWarnings } from '../ProductWarnings';
+import { ProductWarning, useQuiet } from '../ProductWarnings';
+import { withoutGrass } from '../../lib/quiet-notes';
 import React from 'react';
 import { Field, Input } from '../ui';
 import { addOnRateOf, addOnRowPatch, areaTotal } from '../../lib/area-addon-report-rows';
@@ -12,10 +13,9 @@ const unitWords = (unit) => {
   return `${amount} per 1,000 sq ft`;
 };
 
-// `shown` false (product warnings off): not that the grass is wrong for the rate. A missing or unverified rate is still said.
-function rateNote(governed, row, shown) {
+function rateNote(governed, row, reasonOf) {
   if (!isGovernedProduct(governed, row.product)) return governed?.productName ? `This add-on is sold with ${governed.productName}.` : '';
-  if (governed.withheld) return [(shown || !/ and the grass /.test(governed.withheld)) && governed.withheld, 'Enter the rate you used.'].filter(Boolean).join(' ');
+  if (governed.withheld) return `${reasonOf(governed.withheld)} Enter the rate you used.`.trim();
   return `Label rate: ${governedRateText(governed)}.`;
 }
 
@@ -27,7 +27,7 @@ function AddOnProduct({ row, rate, governed, locked, onChange }) {
   const current = { rate: rate.rate, rateUnit: rate.rateUnit, areaSqFt: row.areaSqFt };
   const total = areaTotal(rate.rate, rate.rateUnit, row.areaSqFt);
   const change = (patch) => onChange(addOnRowPatch(patch, current));
-  const note = rateNote(governed, row, useProductWarnings());
+  const note = rateNote(governed, row, useQuiet(withoutGrass));
   return (
     <div className="tech-product-editor" role="group" aria-label={`${row.name} area and rate`}>
       <h4 className="tech-product-editor-name">{row.name}</h4>

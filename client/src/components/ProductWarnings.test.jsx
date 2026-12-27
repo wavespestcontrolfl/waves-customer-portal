@@ -14,6 +14,8 @@ import YearUse from "./admin/YearUse";
 import { LawnPlanWarnings } from "./schedule/LawnPlanChecks";
 import LawnPlanTab from "./schedule/LawnPlanTab";
 import { carefulRows } from "./schedule/stopBriefWarnings";
+import { AddOnFacts } from "./admin/AreaAddOnFields";
+import { withoutLimit } from "../lib/quiet-notes";
 import AreaAddOnAmounts from "./tech/AreaAddOnAmounts";
 import { CardNote } from "./tech/FastCompleteLawnSheet";
 import { TopchoiceLimitNotice } from "./tech/FastCompleteProductSizing";
@@ -150,6 +152,25 @@ it("a take-all suggestion keeps where it may go and drops the yearly limit", () 
   const NONE = "Take-all is treated on known trouble areas only. None is on file for this lawn.";
   expect(textWith(false, <CardNote note={NONE} />)).toBe(NONE);
   expect(textWith(false, <CardNote note={LIMIT} />)).toBe("");
+  expect(textWith(false, <CardNote note="Leave the surfactant out if it is 90°F or hotter. The yearly weed-spray limit is reached for this lawn." />)).toBe("Leave the surfactant out if it is 90°F or hotter.");
+  const UNREAD = "The weed-spray limits could not be checked. Use Other product for what you sprayed.";
+  expect(textWith(false, <CardNote note={UNREAD} />)).toBe(UNREAD);
+});
+
+it("what Ask Waves is sent drops the yearly count on a picked rate", () => {
+  const card = { enabled: true, products: [{ id: "t", name: "Taurus SC", verdict: "ok" }], protocol: { procedure: { mixRates: [{ ...pestRow, labelWarning: null, sprayers: ["bg_1_gal"], tankSteps: { 1: [0.4, 0.6, 0.8] }, highNote: "High: twice a year at most, or once with two Low." }] }, addons: [] } };
+  const sent = (on) => JSON.stringify(visitProtocolForAsk(card, false, null, on));
+  expect(sent(true)).toMatch(/twice a year/);
+  expect(sent(false)).not.toMatch(/twice a year/);
+});
+
+it("a re-service weed mix and an attached add-on follow the switch too", () => {
+  const governed = { productName: "Celsius WG", productId: "c", withheld: "The rate is for St. Augustine only and the grass on the estimate is not." };
+  const facts = <AddOnFacts addOn={{ governed }} chemical colors={{}} />;
+  expect(textWith(true, facts)).toBe(`Rate not filled in. ${governed.withheld} Enter the rate from the label.`);
+  expect(textWith(false, facts)).toBe("Rate not filled in. Enter the rate from the label.");
+  expect(textWith(false, <AddOnFacts addOn={{ governed: { ...governed, withheld: "The label rate is not verified yet." } }} chemical colors={{}} />)).toMatch(/not verified yet/);
+  expect(withoutLimit("Celsius yearly limit reached; Blindside is used in its place.")).toBe("");
 });
 
 it("a lawn plan notice about something missing or how to mix is no product warning", () => {

@@ -4,6 +4,7 @@ import { SPRAYERS } from "./protocol-mix-amounts";
 import { lawnDoseForAsk } from "./lawn-doses";
 import { fillAmounts, pestTankPlan } from "./pest-tank-plan";
 import { tankFills } from "./pest-tanks";
+import { withoutYearly } from "./quiet-notes";
 
 // What to put down for each product on a visit card, read from the visit's own published protocol rows
 // (card.protocol, services/job-card.js): a rate per gallon times each tank the row allows, any other dose as written.
@@ -140,7 +141,7 @@ export function visitProtocolForAsk(card, pending = false, pickedFeet = null, pr
       planned_amount: product.planned ? formatFlOzRange(product.planned.amount, null, product.planned.unit) : undefined,
       put_down_lb: today(product)?.lb,
       skip_today: skipWords(today(product)?.skip || taurusForSheet(card, product).skip || undefined),
-      rates: visitProductRates(card.protocol, product).map(({ equipment, ...rate }) => ({ ...rate, warning: productWarnings ? rate.warning : equipment })),
+      rates: visitProductRates(card.protocol, product).map(({ equipment, ...rate }) => (productWarnings ? rate : { ...rate, warning: equipment, steps: rate.steps && rate.steps.map((step) => step && { ...step, note: step.note && withoutYearly(step.note) }) })),
       label_rate: product.governed?.rate,
       ...lawnDoseForAsk(product),
       warnings: [product.amountNote, product.verdict !== "ok" && product.verdictReason].filter(Boolean),

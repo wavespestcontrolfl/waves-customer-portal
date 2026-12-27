@@ -100,7 +100,8 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
-import { useProductWarnings, useWarned } from '../ProductWarnings';
+import { useProductWarnings, useQuiet, useWarned } from '../ProductWarnings';
+import { withoutLimit } from '../../lib/quiet-notes';
 import CloseoutExtras from './CloseoutExtras';
 import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import useTipBlogPairing from './useTipBlogPairing';
@@ -2235,9 +2236,9 @@ function SheetWeedMix({ mix, locked, notesOf, updateRow, onRemove }) {
   return <WeedMixCard rows={mix} notes={[...new Set(notes.filter(Boolean))]} locked={locked} onChange={onChange} onAmount={(row, patch) => updateRow(row.productId, patch)} onRemove={onRemove} />;
 }
 
-// A suggestion's note: a yearly limit, or on a take-all card first where it may go, which is no product warning.
+// A suggestion's note.
 export function CardNote({ note }) {
-  const said = useProductWarnings() ? note : note?.match(/^Take-all (is treated .*|area on file: [^.]*\.)/)?.[0];
+  const said = useQuiet(withoutLimit)(note);
   return said ? <p className="tech-visit-muted" role="status">{said}</p> : null;
 }
 
@@ -2383,7 +2384,7 @@ function AddOnLine({ item, sod, seen, gov, locked, onAdd }) {
 // its own plan item, as a single add-on is) and they share one card, at the gallons the whole lawn takes. With nothing to add (the
 // yearly limit is reached) it is a line that says why; a mix the server swapped or trimmed says nothing (owner 2026-12-26).
 function WeedSpotsEntry({ newSod, weedMix, items, seen, on, locked, onAdd }) {
-  const shown = useProductWarnings();
+  const noteOf = useQuiet(withoutLimit);
   const open = items.some((item) => !on.has(String(item.productId).toLowerCase()));
   // The entry's products are one weed killer class, so one hold line speaks for them.
   const sod = items.map((item) => sodLineOf(newSod, item.productId)).find(Boolean);
@@ -2394,7 +2395,7 @@ function WeedSpotsEntry({ newSod, weedMix, items, seen, on, locked, onAdd }) {
       label="Add weed spots"
       seen={seen}
       look={sodAddLook(sod)}
-      notes={[sodWords(sod), (shown || weedMix.mode === 'unavailable') && !open && weedMix.note]}
+      notes={[sodWords(sod), !open && noteOf(weedMix.note)]}
       locked={locked}
       onAdd={open ? add : null}
     />
@@ -2498,8 +2499,8 @@ function ChinchNymphConfirmCheckbox({ kind = 'chinch', locked }) {
 // month without asking the office; the photo card is seasonal, this tap is not. The server picked the product (Arena, else the
 // bifenthrin product at the Arena yearly limit) and says why; with nothing to add it is a line only.
 function ChinchFoundEntry({ newSod, chinch, catalog, seen, on, locked, onAdd, markChinch }) {
-  const { item, note } = chinch;
-  const shown = useProductWarnings();
+  const { item } = chinch;
+  const note = useQuiet(withoutLimit)(chinch.note);
   const itemId = String(item?.productId).toLowerCase();
   const onSheet = !!item && on.has(itemId);
   // While the report ties are live, a product already on the sheet (it came from another card) can still be tapped: the tap marks it
@@ -2517,7 +2518,7 @@ function ChinchFoundEntry({ newSod, chinch, catalog, seen, on, locked, onAdd, ma
       label={onSheet ? 'Chinch bugs found: mark the treatment on the sheet' : 'Add chinch bug treatment'}
       seen={seen}
       look={sodAddLook(sod)}
-      notes={[sodWords(sod), ...(item?.gateNotes || []), (shown || (!item && chinch.unreadableIds.length > 0)) && note]}
+      notes={[sodWords(sod), ...(item?.gateNotes || []), note]}
       locked={locked}
       onAdd={item ? press : null}
     >

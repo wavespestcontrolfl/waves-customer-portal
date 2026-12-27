@@ -31,6 +31,17 @@ test('a per-gallon rate stays per gallon, with its place, limit and warnings, an
   expect(JSON.stringify(sheet)).not.toContain('41');
 });
 
+test('without product warnings: when High may be used stays, and a yearly count on it goes', async () => {
+  const limitsWith = async (highNote, options) => {
+    jobCard.buildJobCard.mockResolvedValue(card({ protocol: { procedure: { mixRates: [row('p1', { perGallon: { amount: 0.4, unit: 'fl oz' }, highNote })] }, addons: [] }, products: [{ id: 'p1', name: 'Test Spray' }] }));
+    return (await stopMixSheet('visit-1', options)).products[0].limits;
+  };
+  const YEARLY = 'High: twice a year at most, or once with two Low.', OFF = { productWarnings: false };
+  expect(await limitsWith(YEARLY)).toContain(`High: ${YEARLY}`);
+  expect(await limitsWith(YEARLY, OFF)).not.toContain(`High: ${YEARLY}`);
+  expect(await limitsWith('Heavy spiders only.', OFF)).toContain('High: Heavy spiders only.');
+});
+
 test('without product warnings: no label, limit or grass line and no reason for a product left out; the weather and how to use it stay', async () => {
   jobCard.buildJobCard.mockResolvedValue(card({
     serviceLine: 'lawn', planBlocks: [{ code: 'nitrogen_blackout', message: 'Summer ban' }, { code: 'plan_unavailable', message: 'The plan could not be read' }],
