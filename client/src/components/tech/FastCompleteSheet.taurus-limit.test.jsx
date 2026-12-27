@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { pickProduct, typeGallons } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
+import { ProductWarningsProvider } from '../ProductWarnings';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -44,8 +45,8 @@ function makeRequest(taurusYearly, products = CATALOG) {
   });
 }
 
-async function open(taurusYearly, products) {
-  render(<FastCompleteSheet service={SERVICE} request={makeRequest(taurusYearly, products)} onClose={() => {}} />);
+async function open(taurusYearly, products, warnings = true) {
+  render(<ProductWarningsProvider value={warnings}><FastCompleteSheet service={SERVICE} request={makeRequest(taurusYearly, products)} onClose={() => {}} /></ProductWarningsProvider>);
   await screen.findByRole('button', { name: /LESCO Crosscheck Plus/ });
 }
 const taurusTile = () => screen.queryByRole('button', { name: /^Taurus SC/ });
@@ -94,6 +95,14 @@ describe('FastCompleteSheet Taurus yearly limit', () => {
     await open({ high: 2, low: 0, count: 2, eligible: false, year: 2026 });
     expect(taurusTile()).toBeNull();
     expect(screen.getByText("Skip Taurus: yearly label limit reached (2 this year).")).toBeTruthy();
+  });
+
+  test('with product warnings off nothing is said of the year: Taurus is still left out, and can still be added', async () => {
+    await open(FULL, CATALOG, false);
+    expect(taurusTile()).toBeNull();
+    pickProduct(/^Taurus SC\b/);
+    expect(taurusTile()).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/yearly|Skip Taurus/);
   });
 
   test('adding Taurus back from the picker when none fits warns, and the warning replaces the left-out line', async () => {

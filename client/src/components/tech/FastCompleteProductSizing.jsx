@@ -14,6 +14,7 @@ import { rowAmount } from '../../lib/fast-complete-products';
 import { onPestLines } from '../../lib/protocol-sheet-rows';
 import useHomeFeetSave from '../../hooks/useHomeFeetSave';
 import GallonsPicker from './GallonsPicker';
+import { useProductWarnings } from '../ProductWarnings';
 import SlideRow from './SlideRow';
 import { Chip, isSendableRateUnit } from './FastCompleteParts';
 
@@ -78,7 +79,7 @@ export function ProductSizingBadge({ badge }) {
 }
 
 export function TopchoiceLimitNotice({ note }) {
-  if (!note) return null;
+  if (!useProductWarnings() || !note) return null;
   return (
     <p className="tech-visit-muted tech-visit-status--warn" role="status" data-testid="topchoice-limit-notice">
       {note}

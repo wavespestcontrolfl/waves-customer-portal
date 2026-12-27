@@ -9,6 +9,7 @@
 // by every sheet that takes products.
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useAdminPortalShellClass, useTechSurfacePortal } from './fieldPortal';
+import { ProductWarning } from '../ProductWarnings';
 import { createPortal } from 'react-dom';
 import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-tips';
 import { UNIT_CHOICES } from '../../lib/fast-complete-products';
@@ -642,7 +643,7 @@ export function AmountRow({ row, rate, onChange, quickAmounts = false, suggested
           <span className="tech-visit-amount-label">{unitLabel(rate.rateUnit)}</span>
         </div>
       ) : null}
-      {overLabel && <p className="tech-visit-warning" role="status">&gt; label max {rate.max}</p>}
+      {overLabel && <ProductWarning><p className="tech-visit-warning" role="status">&gt; label max {rate.max}</p></ProductWarning>}
     </div>
   );
 }

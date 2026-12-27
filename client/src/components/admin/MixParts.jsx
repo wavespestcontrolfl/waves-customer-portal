@@ -1,6 +1,7 @@
 import React from "react";
 import { ChevronDown } from "lucide-react";
 import ProductName from "./ProductName";
+import { ProductWarning } from "../ProductWarnings";
 
 // What every mix sheet (pest, lawn, tree & shrub) shares: its colors and rows, the rate slider, the tank picker, a problem that opens when tapped, and the instructions.
 // The panel's `colors`, which hold when Today opens it outside the admin shell, where the shell's tokens do not exist.
@@ -96,7 +97,7 @@ export function SoldRow({ product }) {
       <ProductName product={product} />
       {product.source && <div style={MUTED}>{product.source}</div>}
       {[product.governed?.rate, product.governed?.sold].filter(Boolean).map((text) => <div key={text}>{text}</div>)}
-      {product.amountNote && <div role="alert" style={RED}>{product.amountNote}</div>}
+      {product.amountNote && <ProductWarning><div role="alert" style={RED}>{product.amountNote}</div></ProductWarning>}
     </Row>
   );
 }

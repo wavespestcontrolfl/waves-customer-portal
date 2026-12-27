@@ -10,6 +10,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { amountIn, dropProduct, productLine, tapGallons, tapProduct } from './productLinesTestKit';
 import FastCompleteMosquitoSheet from './FastCompleteMosquitoSheet';
+import { ProductWarningsProvider } from '../ProductWarnings';
 import { forgetProductPhotos } from '../../lib/productPhotos';
 import activityIndicators from '../../../../server/services/service-report/activity-indicators.js';
 import closeouts from '../../../../shared/specialty-service-closeouts.js';
@@ -28,7 +29,7 @@ const PRODUCTS = [
   { id: 'dunk', name: 'Summit Mosquito Dunk Tablets', category: 'mosquito' },
 ];
 
-async function open(context = {}) {
+async function open(context = {}, warnings = true) {
   const calls = [];
   const request = vi.fn(async (path, options) => {
     calls.push({ path, options });
@@ -36,7 +37,7 @@ async function open(context = {}) {
     if (path.endsWith('/complete')) return { success: true };
     return {};
   });
-  render(<FastCompleteMosquitoSheet service={SERVICE} request={request} operatorId="tech-1" onClose={vi.fn()} onCompleted={vi.fn()} onFullForm={vi.fn()} />);
+  render(<ProductWarningsProvider value={warnings}><FastCompleteMosquitoSheet service={SERVICE} request={request} operatorId="tech-1" onClose={vi.fn()} onCompleted={vi.fn()} onFullForm={vi.fn()} /></ProductWarningsProvider>);
   await waitFor(() => expect(screen.queryByText('Loading…')).toBeNull());
   await waitFor(() => expect(screen.queryByText(/Checking for an unfinished/)).toBeNull());
   return { body: () => JSON.parse(calls.findLast((call) => call.path.endsWith('/complete')).options.body) };
@@ -79,6 +80,13 @@ test('a visit with no spray says why and completes with nothing applied', async 
   const { body } = await open({ mix: 'none', mixNote: 'Bifenthrin went down here on Mar 4, so none before Apr 1.' });
   expect(page()).toContain('Bifenthrin went down here on Mar 4, so none before Apr 1.');
   expect(screen.queryByRole('group', { name: 'Suspend Polyzone' })).toBeNull();
+  await finish();
+  expect(body().products).toEqual([]);
+});
+
+test('with product warnings off the reason for no spray is not said, and the visit completes the same', async () => {
+  const { body } = await open({ mix: 'none', mixNote: 'Bifenthrin went down here on Mar 4, so none before Apr 1.' }, false);
+  expect(page()).not.toMatch(/Bifenthrin/);
   await finish();
   expect(body().products).toEqual([]);
 });

@@ -20,6 +20,7 @@ const { redactAccessCodes } = require('./context-aggregator');
 const { liveStops } = require('./visit-tech-relay');
 const { readHomeNote } = require('./home-note');
 const { stopMixSheet, mixSheetLines } = require('./stop-mix-sheet');
+const { techAlertsOn } = require('./tech-alerts');
 const { buildCallbackPhotoAnchor } = require('./waves-vision-field');
 const { evaluateArrivalPromises, evaluateCompanionServices, evaluatePreRollGate, openArrivalPromises } = require('./tech-pre-roll-gate');
 
@@ -245,7 +246,7 @@ async function stopAnswer(conn, kind, stop, now = new Date()) {
     return { title: atStop(stop) ? 'Current stop' : 'Next stop', lines: nextStopLines(stop) };
   }
   if (kind === 'mix_sheet') {
-    const sheet = await stopMixSheet(stop.id);
+    const sheet = await stopMixSheet(stop.id, { productWarnings: techAlertsOn() });
     return { title: INSTANT_ANSWER_KINDS.mix_sheet, lines: sheet ? [present('Service', stop.service_type), ...mixSheetLines(sheet)].filter(Boolean) : ['The mix sheet could not be read. Open the stop\'s Job tab.'] };
   }
   if (kind === 'departure_check') {

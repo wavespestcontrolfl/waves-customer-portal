@@ -1,10 +1,18 @@
 import React from "react";
+import { useProductWarnings } from "../ProductWarnings";
 
 // How much of a product's yearly limit this lawn has used, from the server's own limit read (`yearUse`). Red once it is
 // reached, too soon after the last treatment, or could not be read: a warning, never a block (owner 2026-10-30).
 export const yearWords = ({ text, alert }) => [text && `${text}${alert ? "." : ""}`, alert].filter(Boolean).join(" ");
 
-export default function YearUse({ yearUse, red, muted }) {
+/** The year as the screen says it: with product warnings off, how much is used and nothing about a limit reached or not read. */
+export function useShownYear(yearUse) {
+  const shown = useProductWarnings();
+  return shown || !yearUse ? yearUse : { ...yearUse, alert: null };
+}
+
+export default function YearUse({ yearUse: read, red, muted }) {
+  const yearUse = useShownYear(read);
   if (!yearUse?.text && !yearUse?.alert) return null;
   return (
     <div role={yearUse.alert ? "alert" : undefined} style={{ fontSize: 16, color: yearUse.alert ? red : muted }}>

@@ -7,7 +7,8 @@ import { Instructions, MUTED, RED, RateSlider, Row, Section, SoldRow, TankPicker
 import { fieldName } from "../../lib/field-names";
 import { taurusForSheet } from "../../lib/taurus-yearly-limit";
 import ProductName from "./ProductName";
-import { SeenList, conditionOf, sentences } from "./SeenProducts";
+import { NotToday, SeenList, conditionOf, sentences } from "./SeenProducts";
+import { ProductWarning } from "../ProductWarnings";
 
 // Any other spray service (cockroaches, fleas, bed bugs, mosquitoes, wasps) as orders: what goes in the tank on one slider, then
 // what is used only if needed. `children` are the cards of a stop with nothing to mix.
@@ -64,7 +65,7 @@ function Mix({ title, aside, mix, card }) {
   useEffect(() => watchVisitRates(() => setKind((now) => visitRate(visitId, product.id)?.kind || now)), [visitId, product.id]);
   const pick = (set) => (value) => { set(value); setMoved(true); };
   const { skip, lowOnly } = taurusForSheet(card, product);
-  if (skip) return <Section title={title} aside={aside}><Row><ProductName product={product} /><div role="alert" style={RED}>{skip}</div></Row></Section>;
+  if (skip) return <Section title={title} aside={aside}><Row><ProductName product={product} /><NotToday why={skip} /></Row></Section>;
   return (
     <Section title={title} aside={aside} above={<>
       {tanks.length > 1 && <TankPicker tanks={tanks} gallons={gallons} onPick={pick(setGallons)} label={ownAmounts ? `${title} tank size` : undefined} />}
@@ -91,14 +92,14 @@ function Tank({ mix, protocol, gallons, kind, lowOnly, chosen }) {
       <Row>
         <div style={MUTED}>{rows[0].rate.use || coversLine(mix, gallons)}</div>
         {slides.length > 0 && <RateSlider steps={slides[0].rate.steps} step={step} onStep={setStep} name={slides.map(({ product }) => product.name).join(" and ")} />}
-        {caution && <div role="alert" style={RED}>{caution}</div>}
-        {lowOnly && <div role="status">{lowOnly}</div>}
+        {caution && <ProductWarning><div role="alert" style={RED}>{caution}</div></ProductWarning>}
+        {lowOnly && <ProductWarning><div role="status">{lowOnly}</div></ProductWarning>}
       </Row>
       {rows.map(({ product, rate }, i) => (
         <Row key={product.rowId || product.id}>
           <ProductName product={product} amount={`Add ${rate.steps ? rate.steps[step].text : rate.amounts[0].replace(/ in [\d.]+ gal$/, "")}`} />
           {rate.where && !rate.use && <div style={MUTED}>{rate.where}</div>}
-          {[...new Set([product.amountNote, rate.warning].filter(Boolean))].map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
+          <ProductWarning>{[...new Set([product.amountNote, rate.warning].filter(Boolean))].map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}</ProductWarning>
           <Instructions tech={instructionsOf(rate, i === 0)} />
         </Row>
       ))}

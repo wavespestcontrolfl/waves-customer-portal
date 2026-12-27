@@ -37,6 +37,7 @@
 import { atVisitRate, visitRateIn } from '../../lib/visit-rates';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
+import { ProductWarning, useProductWarnings } from '../ProductWarnings';
 import { customerMessagesFromContext } from './CustomerMessages';
 import VisitPhotoReview from './VisitPhotoReview';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -666,7 +667,8 @@ const activeText = (row) => {
 // The last lawn visit's products as suggestions, then anything the tech adds.
 function ProductsSection({ ctx, products, locked, fullForm, other, popover, search, heardLines = null }) {
   const { rows, updateRow, activate } = products;
-  const warningsOf = (row) => grassWarningsForProduct(ctx.grassProductWarnings, row.name);
+  const shown = useProductWarnings();
+  const warningsOf = (row) => (shown ? grassWarningsForProduct(ctx.grassProductWarnings, row.name) : []);
   const plainLine = (row) => (
     <LawnProductLine
       key={row.productId} row={row} state={row.active ? 'on' : 'waiting'} detail={activeText(row)} locked={locked}
@@ -735,7 +737,7 @@ function RateLine({ rate }) {
   return (
     <>
       <p className="tech-visit-muted">{`${rate.rate} ${String(rate.rateUnit).replace(/_/g, ' ')}${rate.from ? `, ${rate.from}` : ''}`}</p>
-      {overLabel && <p className="tech-visit-warning" role="status">&gt; label max {rate.max}</p>}
+      {overLabel && <ProductWarning><p className="tech-visit-warning" role="status">&gt; label max {rate.max}</p></ProductWarning>}
     </>
   );
 }

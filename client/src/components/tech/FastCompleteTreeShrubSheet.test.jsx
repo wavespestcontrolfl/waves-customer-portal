@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { isOnVisit, openLine } from './productLinesTestKit';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
+import { ProductWarningsProvider } from '../ProductWarnings';
 import { prepareCompletionPhoto } from '../../lib/completion-photo';
 import { clearGuidedPhotoQueue, saveGuidedPhoto } from '../../lib/photo-local-queue';
 import { DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
@@ -306,6 +307,14 @@ describe('products', () => {
     await addBothPhotos();
     expect(completeButton().disabled).toBe(false);
   });
+});
+
+test('with product warnings off a blackout, a rotation and a held product say nothing, and each can still go on', async () => {
+  render(<ProductWarningsProvider value={false}><FastCompleteTreeShrubSheet service={SERVICE} request={makeRequest()} onClose={() => {}} /></ProductWarningsProvider>);
+  await screen.findByRole('button', { name: /^Merit 2F/ });
+  expect(within(tile('Palm Special 8-2-12')).getByText('Tap if applied')).toBeTruthy();
+  for (const name of ['Merit 2F', 'Palm Special 8-2-12']) { fireEvent.click(tile(name)); expect(editorFor(name)).toBeTruthy(); }
+  expect(document.body.textContent).not.toMatch(/blackout|went down 20 days ago|Rotate to another group/);
 });
 
 describe('recoverable states', () => {

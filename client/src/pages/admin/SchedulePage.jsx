@@ -123,6 +123,7 @@ import { visitRateIn } from "../../lib/visit-rates";
 import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
 import { OpenProductContext, OrderProductContext, stockProblem } from "../../components/admin/ProductName";
+import { ProductWarning, useProductWarnings, useWarned } from "../../components/ProductWarnings";
 import { LawnNitrogen, LawnPlanWarnings } from "../../components/schedule/LawnPlanChecks";
 import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
@@ -7014,7 +7015,7 @@ export function JobCardGoverned({ governed, D, pending = false }) {
   const rate = (
     <>
       <div>Rate: {governed.rate}</div>
-      {governed.rateNote && <div role="alert" style={{ color: D.red }}>Warning: {governed.rateNote}</div>}
+      {governed.rateNote && <ProductWarning><div role="alert" style={{ color: D.red }}>Warning: {governed.rateNote}</div></ProductWarning>}
     </>
   );
   return (
@@ -7045,7 +7046,7 @@ function JobCardServiceAmount({ row, gallons, rigName, D }) {
 // What rides beside a searched product's amount (owner 2026-11-26): every check that used to withhold it as a warning (the dose's own, then
 // any chemical-group repeats), and each booked area add-on's rate under its service name in the same layout as the card's area add-on text.
 function JobCardMixNotes({ mix, D }) {
-  const notes = [mix?.warnings, mix?.rotationWarnings].flat().filter(Boolean);
+  const notes = useProductWarnings() ? [mix?.warnings, mix?.rotationWarnings].flat().filter(Boolean) : [];
   return (
     <>
       {notes.length > 0 && (
@@ -7123,7 +7124,7 @@ function JobCardRates({ rates, pending, D }) {
         <div key={i}>
           {rates.length > 1 && <div style={{ color: D.muted }}>{rate.where}</div>}
           {rate.amounts.map((amount) => <div key={amount} style={{ fontWeight: 500 }}>{amount}</div>)}
-          {rate.warning && <div role="alert" style={{ color: D.red }}>Warning: {rate.warning}</div>}
+          {rate.warning && <ProductWarning><div role="alert" style={{ color: D.red }}>Warning: {rate.warning}</div></ProductWarning>}
         </div>
       ))}
     </div>
@@ -7162,7 +7163,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, F
       {stock && <span style={{ color: lacking ? D.red : D.muted }}>{stock}</span>}
       {amount && <span style={{ color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
       {/* The warning rides beside the amount wherever the amount shows, collapsed card included (owner 2026-11-26). */}
-      {p.amountNote && !pending && <span role="alert" style={{ color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span>}
+      {p.amountNote && !pending && <ProductWarning><span role="alert" style={{ color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span></ProductWarning>}
       {pending && <span style={{ color: D.muted }}>Checking the amounts…</span>}
     </>
   );
@@ -7181,7 +7182,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, F
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
         {!pending && p.short && <div style={{ color: D.red }}>{Number(p.onHand) > 0 && `${fmtAmount(p.onHand, p.onHandUnit)} left. `}{need}</div>}
         {p.stockNote && <div style={{ color: D.muted }}>{p.stockNote}</div>}
-        {p.rotation && <div style={{ color: D.muted }}>{p.rotation}</div>}
+        {p.rotation && <ProductWarning><div style={{ color: D.muted }}>{p.rotation}</div></ProductWarning>}
         <StopDocuments product={p} D={D} />
       </div>
     </Frame>
@@ -7628,6 +7629,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
   useLockBodyScroll();
   const adminShellClass = useAdminPortalShellClass();
   const fieldClass = useFieldPortalClass();
+  const productWarnings = useProductWarnings();
   const D = PROTOCOL_THEME;
   const [lawnProtocol, setLawnProtocol] = useState(null);
   const [lawnMix, setLawnMix] = useState(null);
@@ -8268,7 +8270,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                               .map((line) => <div key={line}>{line}</div>)}{" "}
                           </div>{" "}
                         </div>
-                        {(lawnMix.warnings || []).map((w, index) => (
+                        {(lawnMix.warnings || []).filter((w) => productWarnings || w.severity === "note").map((w, index) => (
                           <div
                             key={`${w.code}-${index}`}
                             style={{
@@ -10278,10 +10280,12 @@ export function treeShrubCloseoutBlocksClient({
   customerRecap,
   notes,
   isIncompleteVisit,
+  warned = (lines) => lines,
 }) {
   if (isIncompleteVisit) return [];
   const blocks = [];
   const push = (message, field) => blocks.push({ message, field });
+  const warn = (message, field) => blocks.push(...warned([{ message, field }]));
   const bedSqft = treeShrubNumber(closeout.bedSqft);
   const palmCount = treeShrubNumber(closeout.palmCount);
   const palmRootZoneSqft = treeShrubNumber(closeout.palmRootZoneSqft);
@@ -10320,7 +10324,7 @@ export function treeShrubCloseoutBlocksClient({
   if (snapshotYtd === null || snapshotYtd < 0 || !Number.isInteger(snapshotYtd)) {
     push("Record Snapshot applications year-to-date.", "snapshotAppliedYtd");
   } else if (snapshotYtd > 4) {
-    push("Snapshot applications YTD cannot exceed the quarterly program limit.", "snapshotAppliedYtd");
+    warn("Snapshot applications YTD cannot exceed the quarterly program limit.", "snapshotAppliedYtd");
   }
   if (!String(closeout.fertilizerAppliedYtd || "").trim()) {
     push("Record fertilizer applied YTD or none.", "fertilizerAppliedYtd");
@@ -10339,7 +10343,7 @@ export function treeShrubCloseoutBlocksClient({
   }
   if (productFlags.hasNpFertilizer && (treeShrubDateInBlackout(service, closeout.ordinanceZone)
     || (productFlags.hasNutriRoot && treeShrubDateInBlackout(service, fertilizerContext?.ordinanceZone || "other_unknown")))) {
-    push("N/P fertilizer is blocked for this ordinance zone from June 1 through September 30.", "ordinanceZone");
+    warn("N/P fertilizer is blocked for this ordinance zone from June 1 through September 30.", "ordinanceZone");
   }
 
   if (closeout.injectionPerformed || productFlags.hasInjectionProduct) {
@@ -10484,15 +10488,15 @@ function InjectionDoseFields({ record, view, onDose, input, select, colors }) {
           {`The saved dose "${unreadableDose}" is not a number of tsp or fl oz. Enter it again.`}
         </div>
       )}
-      {overLabel && (
+      {overLabel && (<ProductWarning>
         <div role="note" style={{ border: `1px solid ${colors.warn}`, background: `${colors.warn}14`, color: colors.text, borderRadius: 10, padding: "10px 12px", fontSize: 14, lineHeight: 1.4 }}>
           {`${doseText(dose.amount, doseUnit)} is more than the label allows ${forWhat}${doseRange ? ` (${doseRange})` : ""}. Check the label before you inject.`}
-        </div>
+        </div></ProductWarning>
       )}
-      {underLabel && (
+      {underLabel && (<ProductWarning>
         <div role="note" style={{ border: `1px solid ${colors.warn}`, background: `${colors.warn}14`, color: colors.text, borderRadius: 10, padding: "10px 12px", fontSize: 14, lineHeight: 1.4 }}>
           {`${doseText(dose.amount, doseUnit)} is less than the label's dose ${forWhat} (${doseRange}). Check the label before you inject.`}
-        </div>
+        </div></ProductWarning>
       )}
     </>
   );
@@ -14425,7 +14429,8 @@ export function CompletionPanel({
   // office/N-budget/manager approval ceremonies are gone — each condition is
   // one quiet line the tech can read and move past. The server records the
   // same conditions on the completion for the audit trail.
-  const closeoutAdvisories = [
+  const warned = useWarned();
+  const closeoutAdvisories = warned([
     ...(blackoutApprovalRequired ? [blackoutHelpText] : []),
     ...offPlanNpAdvisories,
     ...(nLimitApprovalRequired
@@ -14453,7 +14458,7 @@ export function CompletionPanel({
           `WaveGuard plan unavailable (${treatmentPlanError}) — blackout/N-budget/protocol advisories can't be shown for this visit.`,
         ]
       : []),
-  ];
+  ]);
   // WaveGuard lawn completion waits for the plan request to settle so a fast
   // or restored closeout can never POST before the advisories had a chance to
   // render (the server records conditions now instead of rejecting them).
@@ -14490,6 +14495,7 @@ export function CompletionPanel({
         customerRecap,
         notes,
         isIncompleteVisit,
+        warned,
       })
     : [];
   const typedPesticideComplianceWarnings = completionPesticideComplianceWarnings({
@@ -18749,7 +18755,7 @@ export function CompletionPanel({
     .map((note) => (note.key === "testPatchFirst" ? BERMUDA_TEST_PATCH_LINE : note.text)))];
   // The actions list's own warnings (/completion-actions): why the bermuda removal mix is not
   // offered (an excluded cultivar, a blocked or capped product), one short line each.
-  const protocolActionWarningLines = [...new Set((protocolActionMeta?.warnings || []).map((warning) => warning?.message).filter(Boolean))];
+  const protocolActionWarningLines = warned([...new Set((protocolActionMeta?.warnings || []).map((warning) => warning?.message).filter(Boolean))]);
   const selectedProtocolActionCount = protocolActionSelectOptions.filter(
     (opt) => opt.selected,
   ).length;
@@ -19294,11 +19300,11 @@ export function CompletionPanel({
   );
   // Taurus SC's yearly label limit at this home, shown in both layouts. Warns only, never blocks the save.
   // Subterranean termite visits are governed by the separate termite label section, not the exterior perimeter pest cap.
-  const mixNotes = [taurusYearlyNote(taurusYearly, selectedProducts, {
+  const mixNotes = [...warned([taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
     countChecked: protocolCompletionDefaultsSettled,
     service,
-  }), termiteMixNote(service, selectedProducts), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
+  })]), termiteMixNote(service, selectedProducts), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";

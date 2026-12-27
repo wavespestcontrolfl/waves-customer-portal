@@ -10,6 +10,8 @@ const jobCard = require('./job-card');
 
 const ON_JOB_TAB = 'Tank amounts for this home are on the stop\'s Job tab.';
 const NO_AMOUNT = 'No amount on the sheet. Check the Job tab and the label.';
+// Not product warnings: the lawn plan is not there, is another home's, or may be.
+const NO_PLAN = new Set(['alternate_address', 'address_unchecked', 'plan_unavailable']);
 const SHEET_OFF = 'The mix sheet is switched off. Check the label, or ask the office.';
 const NO_SHEET = 'No products on this stop\'s sheet. Ask the office before you mix anything.';
 const FL_OZ_PER_ML = 1 / 29.5735;
@@ -88,22 +90,21 @@ const rowLimits = (rows) => rows.flatMap((row) => [...choiceNotes(row), row.cond
 const addOnFacts = (governed) => ['sold', 'grass', 'area', 'limit', 'use', 'safety'].map((field) => governed?.[field]);
 const limitsOf = ({ governed, yearUse }, rows) => [...new Set([...addOnFacts(governed), ...rowLimits(rows), yearUse?.text, ...(yearUse?.details || [])].filter(Boolean))];
 
-const warningsOf = (product, rows) => [...new Set([
-  product.yearUse?.alert,
-  product.amountNote,
-  product.governed?.rateNote,
+// `shown` false (tech-alerts.js): how the label says to use it and the weather, and no product warning.
+const warningsOf = (product, rows, shown) => [...new Set([
+  ...(shown ? [product.yearUse?.alert, product.amountNote, product.governed?.rateNote] : []),
   ...['required', 'conditions', 'notes'].flatMap((kind) => product.lawnDose?.[kind] || []),
   ['hold', 'caution'].includes(product.verdict) && product.verdictReason,
   product.verdictAction,
-  ...rows.flatMap((row) => [row.labelRateMissing && 'Label rate not on file', row.labelWarning, ...(row.calibrationWarnings || [])]),
+  ...rows.flatMap((row) => [row.labelRateMissing && 'Label rate not on file', ...(shown ? [row.labelWarning, ...(row.calibrationWarnings || [])] : [])]),
 ].filter(Boolean))];
 
-function productLine(card, product) {
+function productLine(card, product, shown) {
   const rows = rowsFor(card.protocol, product);
   const dose = product.addOnKey ? null : card.treeShrubPlan?.doses?.find((item) => item.productId === String(product.id));
   // A product the sheet leaves out today shows the reason in place of an amount.
   const skip = skipReason(card, product, dose);
-  const amounts = skip ? [`Skip today. ${skip[0].toUpperCase()}${skip.slice(1)}`] : amountsOf(product, rows, dose);
+  const amounts = skip ? [shown ? `Skip today. ${skip[0].toUpperCase()}${skip.slice(1)}` : 'Not in today\'s mix'] : amountsOf(product, rows, dose);
   return {
     product: product.name,
     // A tree and shrub dose that is due goes down today, though its line is written "if needed".
@@ -111,7 +112,7 @@ function productLine(card, product) {
     amounts: amounts.length ? amounts : [NO_AMOUNT],
     limits: limitsOf(product, rows),
     spreader: product.spreader?.text || null,
-    warnings: warningsOf(product, rows),
+    warnings: warningsOf(product, rows, shown),
     // When this home last had the same kind of product. In the data only: the quick answer does not read it out.
     last_same_kind: product.rotation || null,
   };
@@ -122,16 +123,16 @@ function noteFor(products) {
   return products.some((row) => row.amounts.some((text) => /per gallon/.test(text))) ? ON_JOB_TAB : null;
 }
 
-/** The sheet as data; `null` when the visit is gone. */
-async function stopMixSheet(serviceId, { dbh } = {}) {
+/** The sheet as data; `null` when the visit is gone. `productWarnings` false: without them, as the visit screens show it. */
+async function stopMixSheet(serviceId, { dbh, productWarnings = true } = {}) {
   if (!jobCard.jobCardEnabled()) return { products: [], note: SHEET_OFF };
   // A read here leaves no trace: the Job tab alone records what its spray check showed.
   const card = await jobCard.buildJobCard(serviceId, { ...(dbh ? { dbh } : {}), includePricing: false, deps: { recordSprayRainShadow: async () => {} } });
   if (!card) return null;
-  const products = (card.products || []).map((product) => productLine(card, product));
+  const products = (card.products || []).map((product) => productLine(card, product, productWarnings));
   return {
     products,
-    plan_warnings: (card.planBlocks || []).map((block) => block.message).filter(Boolean),
+    plan_warnings: (card.planBlocks || []).filter(({ code }) => productWarnings || NO_PLAN.has(code)).map((block) => block.message).filter(Boolean),
     note: noteFor(products),
   };
 }

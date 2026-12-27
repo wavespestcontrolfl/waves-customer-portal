@@ -5,6 +5,7 @@
 // shows its server `description` (the Job tab's line-text rule: no rate, no price), never `raw`.
 import { AlertTriangle, Camera, ClipboardList, Leaf, RefreshCw } from 'lucide-react';
 import { Button, Badge, cn } from '../ui';
+import { ProductWarning } from '../ProductWarnings';
 
 function fmtNumber(value, suffix = '') {
   if (value == null || value === '') return '—';
@@ -149,8 +150,10 @@ export default function LawnPlanTab({ plan, loading, error, onRefresh, jobTab })
     <div className="space-y-4">
       <LawnFacts plan={plan} onRefresh={onRefresh} />
       {/* A NoticeList with no items renders nothing. */}
-      <NoticeList title="Blocks" tone="alert" items={blocks} />
-      <NoticeList title="Warnings" tone="warning" items={warnings} />
+      <ProductWarning>
+        <NoticeList title="Blocks" tone="alert" items={blocks} />
+        <NoticeList title="Warnings" tone="warning" items={warnings} />
+      </ProductWarning>
       <PlanCard icon={ClipboardList} title="Protocol lines">
         <div className="text-14 text-ink-secondary leading-snug mb-3">{plan.protocol?.objectiveDescription || 'No protocol objective available.'}</div>
         <div className="space-y-2">

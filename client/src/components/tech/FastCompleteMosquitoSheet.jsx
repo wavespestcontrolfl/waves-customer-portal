@@ -14,6 +14,7 @@ import React, { useCallback, useId, useState } from 'react';
 import { productUnits } from '../../lib/fast-complete-products';
 import { MOSQUITO_SHORT_FORM, isCounted, mosquitoRecord, protocolRows, readMosquitoNote, rowAmount, yardPatches } from '../../lib/mosquito-short-form';
 import { OtherProductButton, useProductPicker } from './FastCompleteParts';
+import { ProductWarning } from '../ProductWarnings';
 import PestProductLines from './PestProductLines';
 import ProductsHead from './ProductsHead';
 import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
@@ -120,7 +121,7 @@ function ProductsSection({ products, ctx, locked, picker }) {
   return (
     <section className="tech-visit-choice-section">
       <ProductsHead search={picker.inlineSearch} />
-      {ctx.mixNote && <p className="tech-brief-warning" role="status">{ctx.mixNote}</p>}
+      {ctx.mixNote && <ProductWarning><p className="tech-brief-warning" role="status">{ctx.mixNote}</p></ProductWarning>}
       {rows.some((row) => row.kind === 'tank') && <YardField estimated={estimated} value={yard} locked={locked} onChange={changeYard} />}
       <PestProductLines rows={rows} dosageCtx={NO_HOUSE_MIX} editingId={editingId} locked={locked} methodOf={noMethod} doseOf={noDose} how={noDose} onRow={updateRow} onScale={scaleRows} />
       {!picker.inlineSearch && <OtherProductButton {...picker.button} popover={picker.popover} />}

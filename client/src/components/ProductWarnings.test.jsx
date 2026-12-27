@@ -1,0 +1,101 @@
+// @vitest-environment jsdom
+// Product warnings on the visit screens follow one switch (GATE_TECH_ALERTS, read as the `tech_alerts` flag). Each case is drawn
+// twice: with the switch on the warning shows as it always did, with it off it is gone and what is not a warning stays.
+import React from "react";
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { ProductWarningsProvider, VisitScreens, useProductWarnings } from "./ProductWarnings";
+import protocols from "../../../server/config/protocols.json";
+import LawnMixSheet from "./admin/LawnMixSheet";
+import PestMixSheet from "./admin/PestMixSheet";
+import ProtocolMixTable from "./admin/ProtocolMixTable";
+import TreeShrubMixSheet from "./admin/TreeShrubMixSheet";
+import YearUse from "./admin/YearUse";
+import { LawnPlanWarnings } from "./schedule/LawnPlanChecks";
+import LawnPlanTab from "./schedule/LawnPlanTab";
+import { carefulRows } from "./schedule/stopBriefWarnings";
+import { TopchoiceLimitNotice } from "./tech/FastCompleteProductSizing";
+import { JobCardGoverned, treeShrubCloseoutBlocksClient } from "../pages/admin/SchedulePage";
+
+const flag = vi.hoisted(() => ({ on: false, asked: [] }));
+vi.mock("../hooks/useFeatureFlag", async (original) => ({ ...(await original()), useFeatureFlag: (key) => { flag.asked.push(key); return flag.on; } }));
+
+afterEach(cleanup);
+
+const textWith = (value, node) => {
+  const { container, unmount } = render(<ProductWarningsProvider value={value}>{node}</ProductWarningsProvider>);
+  const text = container.textContent;
+  unmount();
+  return text;
+};
+
+const dose = (extra) => ({ dry: false, sqft: 8800, waterGal: 17.6, rate: null, reason: null, required: [], notes: [], skip: null, ...extra });
+const micros = (extra, doseExtra) => ({ id: "m", name: "Micros", verdict: "ok", planned: { amount: 52.8, unit: "fl oz" }, lawnDose: dose({ rate: { ratePer1000: 6, unit: "fl oz", galPer1000: 2 }, ...doseExtra }), ...extra });
+const lawn = (product) => <LawnMixSheet colors={{}} card={{ enabled: true, serviceLine: "lawn", serviceId: "v", products: [product], protocol: { procedure: null, addons: [] }, planBlocks: [] }} lawn={{}} />;
+const pestRow = { product: "Taurus SC", productId: "t", perGallon: { amount: 0.4, unit: "fl oz" }, where: "Outside: foundation band", labelWarning: "Over the label rate" };
+const HOUSE = protocols.pest.visits.find((visit) => visit.visit === 1).mixRates.map((row) => ({ ...row, productId: row.product, labelWarning: row.product === "Taurus SC" ? "Over the label rate" : undefined }));
+const pest = (taurusYearly) => (
+  <PestMixSheet colors={{}} picked={null} onPick={() => {}} card={{ enabled: true, serviceLine: "pest", serviceId: "v", products: HOUSE.map((row) => ({ id: row.productId, name: row.product, verdict: "ok" })), protocol: { procedure: { mixRates: HOUSE }, addons: [] }, pestSizing: { homeSqft: 2350, linearFtPerimeter: 220, taurusYearly } }}><p /></PestMixSheet>
+);
+const palm = { beds: { sqft: 1200, confirmed: true }, palms: { small: 1 }, palmsOnFile: null, palmSizes: [{ key: "small", label: "Small", hint: "8 ft", lb: 0.5 }], doses: [{ productId: "palm", basis: "palms", ifNeeded: false, lb: 4.5, scoops: 4.5, skip: "The last palm feeding was less than three months ago." }] };
+const shrub = <TreeShrubMixSheet colors={{}} card={{ serviceId: "v", products: [{ id: "palm", name: "LESCO 8-0-12", verdict: "ok" }], protocol: { procedure: { fieldGuide: { products: {}, mixRates: [] } }, addons: [] }, treeShrubPlan: palm }}><p /></TreeShrubMixSheet>;
+const planWith = (blocks) => ({ status: "approved", propertyGate: { blocks, warnings: [{ code: "rotation_repeat", message: "Same group as last time." }] }, protocol: { base: [], conditional: [] } });
+
+// [what, the screen, the warning, what stays]
+it.each([
+  ["wrong grass on the lawn mix", lawn(micros({ grassNote: "Not for Bahia." })), "Not for Bahia.", "Micros"],
+  ["an amount note on the lawn mix", lawn(micros({ amountNote: "Off the plan this month." })), "Off the plan this month.", "Micros"],
+  ["how the label says to use it stays", lawn(micros({ grassNote: "Not for Bahia." }, { required: ["Water in today."] })), "Not for Bahia.", "Water in today."],
+  ["why a lawn product is skipped", lawn(micros({ planned: null }, { skip: "An application limit is reached." })), "An application limit is reached.", "Micros"],
+  ["over the label on the pest mix", pest({ eligible: true, count: 1 }), "Over the label rate", "Taurus"],
+  ["Taurus left out for its yearly limit", pest({ eligible: false, count: 4 }), "yearly label limit reached", "Taurus"],
+  ["palm spacing", shrub, "less than three months ago", "LESCO 8-0-12"],
+  ["a yearly limit reached", <YearUse yearUse={{ text: "2 of 2 used", alert: "Yearly limit reached.", details: [] }} />, "Yearly limit reached.", "2 of 2 used"],
+  ["a label warning in the protocol table", <ProtocolMixTable mixRates={[{ ...pestRow, sprayers: ["bg_1_gal"], epa: "1-1" }]} />, "Over the label rate", "0.4 fl oz"],
+  ["an add-on's grass", <JobCardGoverned D={{}} governed={{ rate: "0.147 oz per 1,000 sq ft", rateNote: "The rate is St. Augustine only" }} />, "The rate is St. Augustine only", "0.147 oz per 1,000 sq ft"],
+  ["TopChoice too soon", <><TopchoiceLimitNotice note="TopChoice went down here in May." /><p>Sheet</p></>, "TopChoice went down here in May.", "Sheet"],
+  ["the Plan tab's blocks", <LawnPlanTab plan={planWith([{ code: "nitrogen_blackout", message: "Summer blackout." }])} loading={false} error="" onRefresh={() => {}} />, "Summer blackout.", "Nitrogen"],
+  ["the Plan tab's rotation warning", <LawnPlanTab plan={planWith([])} loading={false} error="" onRefresh={() => {}} />, "Same group as last time.", "Nitrogen"],
+])("%s", (_, screen, warning, stays) => {
+  const on = textWith(true, screen), off = textWith(false, screen);
+  expect(on).toContain(warning);
+  expect(off).not.toContain(warning);
+  expect(on).toContain(stays);
+  expect(off).toContain(stays);
+});
+
+it("the lawn plan's own checks go, and a plan that is missing or another home's is still said", () => {
+  const lines = (blocks) => <LawnPlanWarnings blocks={blocks} products={[]} plan={null} D={{}} />;
+  const ban = [{ code: "nitrogen_blackout", message: "Summer blackout." }], gone = [{ code: "plan_unavailable", message: "The lawn plan could not be read." }];
+  expect(textWith(true, lines(ban))).toContain("Summer blackout.");
+  expect(textWith(false, lines(ban))).toBe("");
+  expect(textWith(false, lines(gone))).toContain("The lawn plan could not be read.");
+});
+
+it("the brief keeps the animals, the chemical sensitivity and a wet lawn, and drops rotation, a yearly limit and wrong grass", () => {
+  const bits = [{ facts: { lawnPreSprayBrief: { alerts: [{ code: "celsius_annual_cap", text: "Celsius cap reached", severity: "warn" }, { code: "group11_rotation", text: "Group 11 twice", severity: "warn" }, { code: "overwatering", text: "Watered daily", severity: "warn" }] } } }];
+  const said = (options) => carefulRows(bits, options).map((row) => row.text).join(" | ");
+  expect(said()).toMatch(/Celsius cap reached.*Group 11 twice.*Watered daily/);
+  expect(said({ productWarnings: false })).toMatch(/^Watered daily$/);
+});
+
+it("the full tree & shrub form still asks for what is missing, and drops the yearly count and the summer blackout", () => {
+  const said = (warned) => treeShrubCloseoutBlocksClient({
+    closeout: { ordinanceZone: "sarasota_venice", snapshotAppliedYtd: "5" }, productFlags: { hasNpFertilizer: true, missingActuals: [] }, service: { scheduledDate: "2026-07-10" }, warned,
+  }).map((block) => block.message);
+  const LIMITS = ["Snapshot applications YTD cannot exceed the quarterly program limit.", "N/P fertilizer is blocked for this ordinance zone from June 1 through September 30."];
+  expect(said()).toEqual(expect.arrayContaining(LIMITS));
+  expect(said(() => [])).toEqual(said().filter((message) => !LIMITS.includes(message)));
+  expect(said(() => [])).toContain("Enter bed square footage.");
+});
+
+it("the visit screens follow the switch and nothing else; every other page shows the warnings", () => {
+  const Says = () => String(useProductWarnings());
+  const says = (node) => { const { container, unmount } = render(node); const text = container.textContent; unmount(); return text; };
+  flag.on = false;
+  expect(says(<VisitScreens><Says /></VisitScreens>)).toBe("false");
+  flag.on = true;
+  expect(says(<VisitScreens><Says /></VisitScreens>)).toBe("true");
+  expect(new Set(flag.asked)).toEqual(new Set(["tech_alerts"]));
+  expect(says(<Says />)).toBe("true");
+});

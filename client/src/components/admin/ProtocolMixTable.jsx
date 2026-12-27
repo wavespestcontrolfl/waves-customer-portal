@@ -2,6 +2,7 @@ import { ChevronDown } from "lucide-react";
 import React from "react";
 import { mixTable } from "../../lib/protocol-mix-amounts";
 import { formatGenericTag } from "../../lib/approved-product-generics";
+import { useProductWarnings } from "../ProductWarnings";
 
 function productMatchForRow(row, products) {
   if (row && Object.prototype.hasOwnProperty.call(row, "productId")) {
@@ -35,15 +36,16 @@ function sprayFieldsForRow(match, spray) {
   return null;
 }
 
-export function rowWarningInfo(row, products) {
+const labelWarnings = (row, note) => [row?.labelWarning, ...(Array.isArray(row?.calibrationWarnings) ? row.calibrationWarnings : []), note];
+
+// `productWarnings` false: the spray check only, and no label or amount warning.
+export function rowWarningInfo(row, products, productWarnings = true) {
   const liveCard = Array.isArray(products);
   const match = liveCard ? productMatchForRow(row, products) : null;
   const fields = sprayFieldsForRow(match, row?.sprayCheck);
   const missingCheck = liveCard && !fields && !row?.labelRateMissing && Boolean(row?.perGallon || row?.dose);
   const rawParts = [
-    row?.labelWarning,
-    ...(Array.isArray(row?.calibrationWarnings) ? row.calibrationWarnings : []),
-    fields?.note,
+    ...(productWarnings ? labelWarnings(row, fields?.note) : []),
     fields?.reason,
     fields?.action,
     missingCheck ? "Product check unavailable on this Job Card — verify spray check and label before mixing." : null,
@@ -64,7 +66,7 @@ const WIDE = {
 };
 
 function RowWarning({ row, products }) {
-  const warning = rowWarningInfo(row, products);
+  const warning = rowWarningInfo(row, products, useProductWarnings());
   if (!warning) return null;
   return (
     <div role="alert" className={warning.isHold ? "text-alert-fg font-medium" : "text-warn-fg font-medium"}>

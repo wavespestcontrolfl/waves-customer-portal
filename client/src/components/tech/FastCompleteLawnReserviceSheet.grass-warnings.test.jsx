@@ -3,6 +3,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import FastCompleteLawnReserviceSheet from './FastCompleteLawnReserviceSheet';
+import { ProductWarningsProvider } from '../ProductWarnings';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -75,5 +76,13 @@ describe('FastCompleteLawnReserviceSheet grass & product warnings', () => {
     const warningText = 'Celsius WG: NOT labeled for Bahiagrass and kills carpetgrass. Do not spray on Bahia or carpetgrass patches.';
     expect(within(screen.getByRole('group', { name: 'Celsius WG' })).getByText(warningText)).toBeTruthy();
     expect(within(screen.getByRole('group', { name: 'Talak 7.9%' })).queryByText(warningText)).toBeNull();
+  });
+
+  it('says nothing of the grass with product warnings off, and the product still goes on', async () => {
+    const request = vi.fn(async (reqPath) => (reqPath.endsWith('/lawn-reservice/fast-context') ? CONTEXT : {}));
+    render(<ProductWarningsProvider value={false}><FastCompleteLawnReserviceSheet service={{ id: 'svc-lawn', customerName: 'Pat Jones', serviceType: 'Lawn Re-Service', address: '123 Main St' }} request={request} onClose={() => {}} /></ProductWarningsProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: /^Celsius WG/ }));
+    expect(screen.getByRole('group', { name: 'Celsius WG' })).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/NOT labeled/);
   });
 });

@@ -23,6 +23,7 @@ import React, {
   useState,
   useCallback,
 } from "react";
+import { VisitScreens } from "../../components/ProductWarnings";
 import { lazyPanel } from "../../components/LazyPanel";
 import { Navigate, useOutletContext, useSearchParams } from "react-router-dom";
 import {
@@ -100,12 +101,14 @@ function DispatchTabContent({ calendarRef, onToday, tab, followUps, setOpenCreat
   if (tab === TABS.FOLLOW_UPS) return <FollowUpsPage followUps={followUps} />;
   if (tab === TABS.REPORTS) return <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6"><ReportArchivePanel /></UiSurface>;
   return (
+    <VisitScreens>
     <DispatchPageV2
       calendarRef={calendarRef}
       setOpenCreateHandler={setOpenCreateHandler}
       onToday={onToday}
       onCloseoutPutAway={isAdmin ? followUps.refresh : undefined}
     />
+    </VisitScreens>
   );
 }
 

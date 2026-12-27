@@ -9,6 +9,7 @@ import { MUTED, RED, RateSlider, Row, Section, SoldRow, TankPicker, colorsFrom }
 import useVisitRate from "./useVisitRate";
 import ProductName from "./ProductName";
 import { IfSeenRow, SeenList } from "./SeenProducts";
+import { ProductWarning } from "../ProductWarnings";
 // A general pest stop as orders, like the tree & shrub one. A product's name opens its sheet; `children` are the cards of a stop with no tank plan.
 const SPOT_TANKS = [1, 4];
 
@@ -32,7 +33,7 @@ function TankRow({ row, product, protocol, gallons }) {
         <span>{row.where}</span>
         {last !== first && <span style={{ whiteSpace: "nowrap" }}>then {last}</span>}
       </div>
-      {[...new Set(warnings)].map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
+      <ProductWarning>{[...new Set(warnings)].map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}</ProductWarning>
     </Row>
   );
 }
@@ -78,7 +79,7 @@ function TankStep({ title, tank, card, aside, above }) {
         <div style={{ fontWeight: 500 }}>{fillText(tank.gallons)}</div>
         {tank.note && <div style={MUTED}>{tank.note}</div>}
         {tank.steps && <RateSlider steps={tank.steps} step={step} onStep={setStep} name={tank.name} />}
-        {picked?.note && <div role="alert" style={RED}>{picked.note}</div>}
+        {picked?.note && <ProductWarning><div role="alert" style={RED}>{picked.note}</div></ProductWarning>}
       </Row>
       {tank.products.map((row) => (
         <TankRow key={row.product} row={dosed(row)} product={card.products.find((product) => !product.addOnKey && String(product.id) === String(row.productId))} protocol={card.protocol} gallons={tank.gallons} />
@@ -116,7 +117,7 @@ export default function PestMixSheet({ card, colors, picked = null, onPick, kept
       ))}
       {plan.skip.length > 0 && (
         <Section title="Skip today">
-          {plan.skip.map(({ name, reason }) => <Row key={name}><ProductName product={card.products.find((product) => product.name === name) || { name }} /><div style={MUTED}>{reason}</div></Row>)}
+          {plan.skip.map(({ name, reason }) => <Row key={name}><ProductName product={card.products.find((product) => product.name === name) || { name }} /><ProductWarning><div style={MUTED}>{reason}</div></ProductWarning></Row>)}
         </Section>
       )}
       {added.length + sold.length > 0 && (
