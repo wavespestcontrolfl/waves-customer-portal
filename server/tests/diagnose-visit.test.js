@@ -14,7 +14,7 @@ beforeEach(() => {
 });
 
 test('reads the grass of the visit\'s own property', async () => {
-  expect(await diagnoseVisit({}, 'v1')).toEqual({ id: 'v1', line: 'lawn', grassType: 'bahia', otherGrasses: ['zoysiagrass'], cultivar: null, taurusHigh: true });
+  expect(await diagnoseVisit({}, 'v1')).toEqual({ id: 'v1', row: mockVisit, line: 'lawn', grassType: 'bahia', otherGrasses: ['zoysiagrass'], cultivar: null, taurusHigh: true });
   expect(loadVisitGrassProfile).toHaveBeenCalledWith(mockVisit, expect.any(Function), { strict: true });
 });
 
@@ -25,7 +25,7 @@ test('a grass that could not be read is not known', async () => {
 
 test.each([['Quarterly Pest Control', 'pest'], ['Palm Injection', 'tree_shrub'], ['Tree & Shrub Care', 'tree_shrub'],
   ['German Roach Cleanout Service', 'pest'], ['fire_ant', 'pest'], ['Termite Bond Renewal', 'termite'],
-  ['Waves Assessment', null], ['Lawn Inspection', null], ['Pest Inspection Service', null], ['WaveGuard Membership', null], ['', null]])('%s is %s work', async (name, line) => {
+  ['Waves Assessment', null], ['Lawn Inspection', null], ['Lawn Soil Test', null], ['Lawn Plugging Service', null], ['Lawn Top Dressing Service', null], ['Lawn Fungicide Treatment', 'lawn'], ['Pest Inspection Service', null], ['WaveGuard Membership', null], ['', null]])('%s is %s work', async (name, line) => {
   mockVisit.service_type = name;
   expect((await diagnoseVisit({}, 'v1')).line).toBe(line);
 });

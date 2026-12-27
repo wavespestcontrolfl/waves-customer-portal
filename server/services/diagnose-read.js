@@ -84,13 +84,11 @@ function rowOf(slug, answer) {
 
 // Opens by itself only when the photo settles it and no look-alike reads any differently on this stop. What goes on a lawn waits for one
 // check by hand (owner 2026-12-08).
-async function openedBy([first, ...rest], visit) {
+function openedBy([first, ...rest], answers) {
   if (!first?.sure || BROWN_PATCH.includes(first.slug) || rest.some(({ sure }) => sure) || !photoSettles(first.slug)) return null;
-  const others = lookAlikesOf(first.slug).map(([slug]) => slug);
-  const answers = await answersFor([first.slug, ...others], visit);
   const answer = answers.get(first.slug);
   if (answer.answer === 'use' && answer.section === 'Lawn') return null;
-  return others.every((slug) => sameAct(answers.get(slug), answer)) ? first.slug : null;
+  return lookAlikesOf(first.slug).every(([slug]) => sameAct(answers.get(slug), answer)) ? first.slug : null;
 }
 
 // A photo may be kept only when the look is sure that every one shows no label and no access code.
@@ -100,9 +98,10 @@ async function problemResult(images, json, visit) {
   const picks = [...new Set(json.picks)].filter((slug) => PROBLEMS.has(slug)).slice(0, MAX_PICKS);
   const found = picks.length ? await compare(images, picks) : [];
   const slugs = BROWN_PATCH.includes(found[0]?.slug) ? BROWN_PATCH : found.map(({ slug }) => slug);
-  const answers = await answersFor(slugs, visit);
+  // Read once, look-alikes too, so what is shown and what opens never come from two different approvals.
+  const answers = await answersFor([...new Set([...slugs, ...(found[0] ? lookAlikesOf(found[0].slug) : []).map(([slug]) => slug)])], visit);
   const rows = slugs.map((slug) => rowOf(slug, answers.get(slug))).sort((a, b) => a.name.localeCompare(b.name));
-  return { check: answers.get(found[0]?.slug)?.check || null, open: await openedBy(found, visit), rows };
+  return { check: answers.get(found[0]?.slug)?.check || null, open: openedBy(found, answers), rows };
 }
 
 /** Reads one to five photos of one problem. `visit`: what the stop is (diagnose-visit.js), or null off a visit; `viewer`: who may order.

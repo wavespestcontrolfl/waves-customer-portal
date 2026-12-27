@@ -1,10 +1,13 @@
 // Diagnose: photos become a short list from the approved library, and only an approved answer is ever attached (owner 2026-12-27).
 jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/product-card-facts', () => ({ ...jest.requireActual('../services/product-card-facts'), yearUseForProduct: jest.fn() }));
 jest.mock('../services/inventory-restock-queue', () => ({ orderStateFor: jest.fn() }));
+const mockReads = [];
 const mockRows = { diagnose_answer_approvals: [], products_catalog: [] };
 jest.mock('../models/db', () => {
   const db = (table) => {
+    mockReads.push(table);
     const query = { whereIn: () => query, where: () => query, select: async () => mockRows[table] };
     return query;
   };
@@ -12,6 +15,7 @@ jest.mock('../models/db', () => {
 });
 
 const { dispatchWithFallback } = require('../services/llm/call');
+const { yearUseForProduct } = require('../services/product-card-facts');
 const { orderStateFor } = require('../services/inventory-restock-queue');
 const { readDiagnosis } = require('../services/diagnose-read');
 const { PROBLEMS, photoSettles, withLookAlikes } = require('../services/diagnose-library');
@@ -42,6 +46,7 @@ async function approve(...slugs) {
 beforeEach(async () => {
   jest.clearAllMocks();
   orderStateFor.mockResolvedValue(new Map());
+  yearUseForProduct.mockResolvedValue(null);
   const names = new Map(ANSWERS.flatMap(productsOf).map(({ name, epa }) => [name, epa]));
   mockRows.products_catalog = [...names].map(([name, epa], i) => ({ id: `p${i}`, name, tech_selectable: true, epa_reg_number: epa }));
   await approve(...ANSWERS.map(({ slug }) => slug));
@@ -114,6 +119,11 @@ describe('opens by itself', () => {
     await approve('white-footed-ant');
     expect(await openOf(['white-footed-ant', 'yes'])).toBeNull(); // ghost ant is not approved yet
   });
+  test('what is shown and what opens come from one read of the approvals', async () => {
+    mockReads.length = 0;
+    await openOf(['white-footed-ant', 'yes']);
+    expect(mockReads.filter((table) => table === 'diagnose_answer_approvals')).toHaveLength(1);
+  });
   test('never when the second look failed', async () => {
     looks(picked(['ghost-ant']));
     const { result } = await read();
@@ -123,7 +133,7 @@ describe('opens by itself', () => {
 });
 
 describe('on a visit', () => {
-  const visit = { id: 'v1', line: 'pest', grassType: 'st_augustine', otherGrasses: [], cultivar: null, taurusHigh: true };
+  const visit = { id: 'v1', row: { id: 'v1' }, line: 'pest', grassType: 'st_augustine', otherGrasses: [], cultivar: null, taurusHigh: true };
   const answerOn = async (slug, line, over) => { looks(picked([slug]), best([slug, 'likely'])); return rowNamed(await read({ line: 'pest', visit: { ...visit, line, ...over } }), slug).answer; };
   test('another service\'s problem is Ask Adam', async () => {
     expect((await answerOn('ghost-ant', 'pest')).answer).toBe('use');
@@ -135,6 +145,19 @@ describe('on a visit', () => {
     expect(await answerOn('doveweed', 'lawn')).toMatchObject({ answer: 'use' });
     expect((await answerOn('doveweed', 'lawn', { grassType: null })).answer).toBe('adam');
     for (const grassType of ['bahia', 'mixed', 'unknown', 'centipede']) expect((await answerOn('doveweed', 'lawn', { grassType })).answer).toBe('adam');
+  });
+  test('an answer for one grass only waits on every other', async () => {
+    expect((await answerOn('chinch-bug', 'lawn')).answer).toBe('use');
+    for (const grassType of ['bermuda', 'zoysia', 'bahia']) expect((await answerOn('chinch-bug', 'lawn', { grassType })).answer).toBe('adam');
+    const saysOnly = ANSWERS.filter(({ use, where }) => use && /(Augustine|bermuda|zoysia|bahia)\w* only\b/i.test(where || '')).map(({ slug }) => slug);
+    expect(saysOnly).toEqual(['chinch-bug']);
+  });
+  test('the yearly limit comes with the product, counted with this amount on top, and one that cannot be read says so', async () => {
+    yearUseForProduct.mockResolvedValue({ text: '1 of 1 used', alert: 'Yearly limit reached.', details: [] });
+    expect((await answerOn('chinch-bug', 'lawn')).use.products[0].yearUse.alert).toBe('Yearly limit reached.');
+    expect(yearUseForProduct).toHaveBeenCalledWith(expect.any(Function), { id: 'v1' }, expect.any(String), { ratePer1000: 0.22, unit: 'oz' });
+    yearUseForProduct.mockRejectedValue(new Error('down'));
+    expect((await answerOn('chinch-bug', 'lawn')).use.products[0].yearUse.alert).toBe('Yearly limit could not be checked.');
   });
   test('a strong Taurus spray waits unless this home has room for it this year', async () => {
     expect((await answerOn('carpenter-ant', 'pest')).answer).toBe('use');
