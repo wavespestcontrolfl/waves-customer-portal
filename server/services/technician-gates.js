@@ -20,13 +20,13 @@ const VISIT_COLUMNS = [
   'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
 ];
 
-/** Neighborhood id → one visit of this technician that opens it to them now. */
-async function openNeighborhoods(conn, req) {
+/** Neighborhood id → one visit of this technician that opens it to them now. `visitId` asks about that visit alone. */
+async function openNeighborhoods(conn, req, visitId = null) {
   const now = new Date();
   const rows = await conn('scheduled_services')
     .where({ technician_id: req.technicianId })
     .whereBetween('scheduled_date', [etDateString(addETDays(now, -1)), etDateString(addETDays(now, 1))])
-    .modify((q) => excludeHeld(q, 'scheduled_services'))
+    .modify((q) => { excludeHeld(q, 'scheduled_services'); if (visitId) q.where({ id: visitId }); })
     .orderBy(['scheduled_date', 'id'])
     .select(VISIT_COLUMNS);
   const readable = rows.filter((visit) => scope.technicianMayReadVisitAccessCodes(req, visit, { now }));

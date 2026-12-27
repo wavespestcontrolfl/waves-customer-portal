@@ -620,6 +620,39 @@ postgres('neighborhood gate codes from a visit', () => {
     expect(await trx('neighborhood_access').where({ id }).first()).toMatchObject({ gate_label: 'Back gate', status: 'needs_confirm', source: 'office', last_confirmed_at: null });
   });
 
+  test('a code changed on Gates reaches the other open routes, and one refused does not', async () => {
+    const n = await neighborhood('Cedar Run');
+    const id = await entry(n);
+    const { id: visitId } = await visit(n);
+    mockEmit.mockClear();
+    await call('PATCH', `/mine/entries/${id}`, { code: '5678', gateLabel: 'Main gate', shown: '0000' });
+    expect(mockEmit).not.toHaveBeenCalled();
+    await call('PATCH', `/mine/entries/${id}`, { code: '5678', gateLabel: 'Main gate', shown: '1234' });
+    expect(mockEmit).toHaveBeenCalledWith(expect.objectContaining({ jobId: visitId }));
+  });
+
+  test.each([
+    ['put on hold', { held_at: new Date() }],
+    ['finished', { status: 'completed' }],
+    ['moved to next week', { scheduled_date: new Date(Date.now() + 7 * 86400000) }],
+  ])('a stop %s before the save takes its lock no longer opens the neighborhood', async (_what, change) => {
+    const scope = require('../services/technician-visit-scope');
+    const n = await neighborhood('Birch Run');
+    const id = await entry(n);
+    const { id: visitId } = await visit(n);
+    const read = scope.loadTechPrimaryAccessIds;
+    const holds = jest.replaceProperty(process, 'env', { ...process.env, GATE_VISIT_HOLD: 'true' });
+    const race = jest.spyOn(scope, 'loadTechPrimaryAccessIds').mockImplementationOnce(async (conn, ...rest) => {
+      const answer = await read(conn, ...rest);
+      await conn('scheduled_services').where({ id: visitId }).update(change);
+      return answer;
+    });
+    try {
+      expect((await call('PATCH', `/mine/entries/${id}`, { code: '5678', gateLabel: 'Main gate', shown: '1234' })).status).toBe(404);
+      expect((await trx('neighborhood_access').where({ id }).first()).code).toBe('1234');
+    } finally { race.mockRestore(); holds.restore(); }
+  });
+
   test('a code added on Gates: confirmed puts the others to confirm, one not seen to work does not', async () => {
     const n = await neighborhood('Alder Run');
     const old = await entry(n);

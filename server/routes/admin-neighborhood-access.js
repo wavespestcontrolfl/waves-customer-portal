@@ -349,10 +349,10 @@ async function insertEntry(trx, neighborhoodId, entry, unconfirmed) {
 // changed for every stop in the neighborhood, not only on the phone that
 // sent it. Best effort, after the commit; the date set skips the
 // route-quality refresh (no visit moved).
-async function announceGateChange(req, result) {
+async function announceGateChange(req, result, visitId = req.params.visitId) {
   if (result.status >= 300) return;
   try {
-    await emitDispatchJobUpdate({ jobId: req.params.visitId, actorId: req.technicianId, qualityDates: new Set() });
+    await emitDispatchJobUpdate({ jobId: visitId, actorId: req.technicianId, qualityDates: new Set() });
   } catch { /* the write stands; other screens catch up on their next load */ }
 }
 
@@ -559,16 +559,14 @@ const TAKEN = { status: 409, body: { error: CODE_TAKEN_ERROR } };
 router.get('/mine', requireTechOrAdmin, async (req, res) => {
   try {
     const ids = [...(await openNeighborhoods(db, req)).keys()].filter((id) => !req.query.neighborhood || id === req.query.neighborhood);
-    const words = directoryQuery(req.query.q).toLowerCase();
-    const cutoff = staleCutoff();
     const hoods = await db('neighborhoods').whereIn('id', ids).where({ active: true }).orderByRaw('lower(name), id').select('id', 'name', 'county');
     const rows = await db('neighborhood_access').whereIn('neighborhood_id', ids).whereNot('status', 'retired').orderBy(['gate_label', 'created_at', 'id']);
     const staffNames = new Map((await db('technicians').whereIn('id', rows.map((r) => r.flagged_wrong_by).filter(Boolean)).select('id', 'name')).map((t) => [t.id, t.name]));
-    const neighborhoods = hoods.filter((hood) => hood.name.toLowerCase().includes(words)).map((hood) => {
+    const neighborhoods = hoods.filter((hood) => hood.name.toLowerCase().includes(directoryQuery(req.query.q).toLowerCase())).map((hood) => {
       const own = rows.filter((r) => r.neighborhood_id === hood.id);
       const conflicted = hasCodeConflict(own);
       // An instruction nobody confirmed may be meant for one house: the schedule hides it too.
-      const entries = own.filter((r) => r.code || r.status === 'active').map((r) => serializeEntry(r, { cutoff, conflicted, staffNames }));
+      const entries = own.filter((r) => r.code || r.status === 'active').map((r) => serializeEntry(r, { cutoff: staleCutoff(), conflicted, staffNames }));
       return { id: hood.id, name: hood.name, county: hood.county || null, mergedIn: [], entries };
     });
     res.json({ neighborhoods, total: neighborhoods.length });
@@ -583,14 +581,17 @@ async function writeOwn(req, res, added, findNeighborhood, work) {
   const checked = validateVisitCode(req.body);
   if (checked.error) return res.status(400).json({ error: checked.error });
   try {
-    let neighborhoodId;
+    let neighborhoodId, visitId;
     const result = await gateWrite(async (trx) => {
       neighborhoodId = await findNeighborhood(trx);
-      const visitId = (await openNeighborhoods(trx, req)).get(neighborhoodId);
-      const where = visitId ? await lockVisitNeighborhood(trx, req, visitId) : NOT_YOURS;
-      return where.neighborhoodId === neighborhoodId && visitId ? work(trx, neighborhoodId, checked.value) : NOT_YOURS;
+      visitId = (await openNeighborhoods(trx, req)).get(neighborhoodId);
+      const where = await lockVisitNeighborhood(trx, req, visitId);
+      // Asked again under the visit's lock: it may have been moved, finished or put on hold meanwhile.
+      if (where.neighborhoodId !== neighborhoodId || !(await openNeighborhoods(trx, req, visitId)).has(neighborhoodId)) return NOT_YOURS;
+      return work(trx, neighborhoodId, checked.value);
     });
     if (result.status < 300) await ringGateChange(db, { neighborhoodId, entryId: result.body.id, staffId: req.technicianId, added });
+    await announceGateChange(req, result, visitId);
     return res.status(result.status).json(result.body);
   } catch (err) {
     if (err?.code === '23505') return res.status(409).json({ error: CODE_TAKEN_ERROR });
