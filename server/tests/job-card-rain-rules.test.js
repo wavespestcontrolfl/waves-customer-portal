@@ -347,6 +347,10 @@ describe('buildSprayCheck with rain rules', () => {
     expect([at('91234-145', 12, 'Termite Treatment'), at('91234-145', 12, PEST)]).toEqual(['caution', 'ok']);
   });
 
+  test('Topchoice keeps its near-water wind line under the EPA number on the bag, 101563-36', () => {
+    expect(labelRainRuleFor({ epa_reg_number: '101563-36' })).toMatchObject({ product: 'Topchoice', wind: { mph: 10, text: 'not near water above 10 mph' } });
+  });
+
   test('Fludioxonil wind: the near-water line', () => {
     const flud = { id: 'f', name: 'Fludioxonil SC Fungicide', category: 'fungicide', epa_reg_number: '42750-255' };
     const at = (windMph) => buildSprayCheck({ products: [flud], hourly: hours([0, 0, 0, 0, 0], { windMph }), now: NOW, rainRules: rulesOn([flud], 'Every 6 Weeks Lawn Care Service') }).verdicts[0];
