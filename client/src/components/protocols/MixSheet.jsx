@@ -20,9 +20,11 @@ import { productSearch } from "./fieldProductSearch";
 import useProducts from "./useProducts";
 
 const SPRAYERS = [["1", "1 gallon B&G"], ["3.7", "3.7 gallon mist blower"], ["4", "4 gallon backpack"], ["100", "100 gallon rig"], ["110", "110 gallon rig"], ["other", "Other amount"]];
-// Shrubs take the B&G or the backpack, never a truck tank (owner 2026-12-26), and a leaf spray goes on at 4 gallons per 1,000 sq ft.
+// Shrubs take the B&G or the backpack, never a truck tank (owner 2026-12-26).
 const onShrubs = (lines) => lines[0] === "tree_shrub";
 const sprayersFor = (lines) => (onShrubs(lines) ? SPRAYERS.filter(([gallons]) => ["1", "4", "other"].includes(gallons)) : SPRAYERS);
+// A sprayer picked for another product that this one does not go in: back to the backpack.
+const sizesFor = (lines, sizes) => (sprayersFor(lines).some(([gallons]) => gallons === String(sizes.sprayer)) ? sizes : { ...sizes, sprayer: "4", gallons: "4" });
 const SIZE_NAMES = { sqft: "Lawn (sq ft)", bedSqft: "Beds (sq ft)", dbhIn: "Trunk (inches)", shrubHeightFt: "Height (ft)" };
 const PER = { per_1000: "per 1,000 sq ft", per_100_bed: "per 100 sq ft", per_gallon: "per gallon", per_dbh_in: "per inch", per_shrub_ft: "per foot" };
 
@@ -103,24 +105,24 @@ function YearCheck({ visitId, productId, rate, unit }) {
 const byArea = (use) => use.basis === "per_1000" && !use.perAcre;
 const recorded = (use) => PER_MIX[use.basis] && !use.perAcre;
 // Where it goes and in how much water. From a backpack some labels take more water than from the rig.
-function waterOf({ use, sizes, typedWater, lines }) {
+function waterOf({ use, sizes, typedWater }) {
   const either = byWater(use) && use.serviceLines?.includes("lawn");
   const way = sizes.way || use.way || "spots";
   const whole = either && way === "lawn";
-  const labelWater = (!whole && use.spotGalPer1000) || use.carrierGalPer1000 || (onShrubs(lines) ? 4 : 2);
+  const labelWater = (!whole && use.spotGalPer1000) || use.carrierGalPer1000 || 2;
   const carrier = typedWater ?? String(labelWater);
   return { either, way, whole, labelWater, carrier, water: whole ? lawnWater(sizes.sqft, carrier) : null };
 }
 
 // The rate and its water start at the catalog's, and start again when the catalog's own numbers have changed. On a visit, the ones set
 // here are the ones its finish screen records.
-function useMixRate({ product, use, chosen, sizes, lines }) {
+function useMixRate({ product, use, chosen, sizes }) {
   const visitId = useContext(VisitRatesContext);
   const found = visitRate(visitId, product.id);
   const kept = found?.site === use.site ? found : null;
   const [rate, setRate] = useState(String(kept?.amount || use.defaultRate || ""));
-  const [typedWater, setCarrier] = useState(kept?.carrier > 0 && kept.carrier !== waterOf({ use, sizes, lines }).labelWater ? String(kept.carrier) : null);
-  const place = waterOf({ use, sizes, typedWater, lines });
+  const [typedWater, setCarrier] = useState(kept?.carrier > 0 && kept.carrier !== waterOf({ use, sizes }).labelWater ? String(kept.carrier) : null);
+  const place = waterOf({ use, sizes, typedWater });
   const carrier = use.carrierGalPer1000 && Number(place.carrier);
   const opened = useRef({ rate, carrier, moved: chosen });
   useEffect(() => {
@@ -164,7 +166,7 @@ function StepSlider({ use, rate, name, onPick }) {
 function UseMix({ product, use, chosen, lines, forVisit, sizes: picked, onSizes }) {
   // Some go in one sprayer only: nothing to pick.
   const sizes = use.sprayer ? { ...picked, gallons: use.sprayer } : picked;
-  const { rate, place, setRate, setCarrier } = useMixRate({ product, use, chosen, sizes, lines });
+  const { rate, place, setRate, setCarrier } = useMixRate({ product, use, chosen, sizes });
   const size = sizeOf(use);
   const covers = sizes.covers ?? String(Number(sizes.gallons) * use.coversPerGallon || "");
   const mixSizes = place.whole ? { ...sizes, gallons: place.water?.gallons } : sizes;
@@ -255,7 +257,7 @@ function ProductMix({ product, lines, lawnGrass, forVisit, ...sizes }) {
     if (onlyWarned(use)) return safety;
     // Opened for no service: the picked rate's own.
     const own = lines.length ? lines : use.serviceLines || [];
-    return <UseMix key={JSON.stringify(use)} product={product} use={use} chosen={Boolean(picked)} lines={own} forVisit={forVisit} {...sizes} />;
+    return <UseMix key={JSON.stringify(use)} product={product} use={use} chosen={Boolean(picked)} lines={own} forVisit={forVisit} {...sizes} sizes={sizesFor(own, sizes.sizes)} />;
   };
   return <>
     {(uses.length > 1 || !use || picked) && <UsePicker uses={uses} use={use} onPick={setPicked} />}

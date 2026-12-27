@@ -371,12 +371,14 @@ it("records the water typed on a visit with the rate, and opens with both again"
   expect(visitRate("v1", "a")).toMatchObject({ amount: 1, carrier: 5 });
 });
 
-it.each([[["tree_shrub"]], [[]]])("offers no truck tank on shrubs, and mixes a leaf spray at 4 gallons per 1,000 sq ft (%j)", async (lines) => {
-  const leaf = { id: "u", name: "Leaf U", useSiteRates: [rate("t", "Shrub leaves", "tree_shrub", { basis: "per_1000", defaultRate: 1 })] };
-  answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: [leaf] });
+it.each([[["tree_shrub"]], [[]]])("offers no truck tank on shrubs, and forgets one picked for another product (%j)", async (lines) => {
+  const leaf = { id: "u", name: "Leaf U", useSiteRates: [rate("t", "Shrub leaves", "tree_shrub", { basis: "per_1000", defaultRate: 1, carrierGalPer1000: 4 })] };
+  answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: [PRODUCTS[0], leaf] });
   await open(lines);
+  if (!lines.length) { choose("Product", "Spray A"); choose("Sprayer", "110 gallon rig"); }
   choose("Product", "Leaf U");
   expect(within(select("Sprayer")).getAllByRole("option").map(({ value }) => value)).toEqual(["1", "4", "other"]);
+  expect(select("Sprayer")).toHaveDisplayValue("4 gallon backpack");
   expect(amount()).toBe("1 fl oz");
 });
 
