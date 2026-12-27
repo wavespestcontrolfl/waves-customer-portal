@@ -189,7 +189,7 @@ export default function PhotoDiagnosis({ line = "", grass = "st_augustine", visi
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       <div ref={answers} tabIndex={-1} aria-live="polite" className="space-y-5 outline-none empty:hidden">{read && <Answer key={read.shownAt} read={read} photos={photos} visitId={visitId} line={line} isAdmin={isAdmin} />}</div>
       {/* On a visit the read already checked the label for that visit, unless its service or its grass is not known. */}
-      {read?.result.shows === "label" && (!visitId || read.result.jobUnknown) && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} onJob={setJob} onCheck={() => diagnose({ ...ask, labelJob: { line: job.serviceType, grassType: job.grassType }, ...(!visitId && { line: job.serviceType, grassType: job.grassType }) })} />]} />}
+      {read?.result.pickJob && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} onJob={setJob} onCheck={() => diagnose({ ...ask, labelJob: { line: job.serviceType, grassType: job.grassType } })} />]} />}
       {read && other}
     </InfoSheet>
   );

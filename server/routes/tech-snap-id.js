@@ -116,7 +116,7 @@ router.post('/read', requireSnapIdGate, ownerFirst, snapIdLimiter, answer('read'
   const visit = visitId ? await diagnoseVisit(req, visitId) : null;
   if (visitId && !visit) return { status: 404, error: 'That visit was not found.' };
   const viewer = { isAdmin: req.techRole === 'admin', actorId: req.technicianId };
-  const outcome = await readDiagnosis({ images, line: short(line), grassType: short(grassType), labelJob: { line: short(labelJob?.line), grassType: short(labelJob?.grassType) }, visit, viewer });
+  const outcome = await readDiagnosis({ images, line: short(line), grassType: short(grassType), labelJob: labelJob && { line: short(labelJob.line), grassType: short(labelJob.grassType) }, visit, viewer });
   if (!outcome.ok) return { status: outcome.status, error: outcome.error };
   const { photos, result, line: readAs } = outcome;
   // A label or a gate code is only read, never kept.

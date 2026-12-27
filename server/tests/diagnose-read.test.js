@@ -257,12 +257,15 @@ test('a label is read as Identify reads it; an answer off the list, or no photo,
 test('a label on a stop is checked for the stop, and what was picked only fills in what the stop does not say', async () => {
   const guide = async (visit, labelJob) => {
     looks(picked([], { shows: 'label', text_name: 'LESCO Crosscheck Plus', text: 'EPA Reg. No. 10404-120' }));
-    const { result: { text, jobUnknown } } = await read({ visit: { id: 'v1', ...visit }, labelJob });
-    return { text: JSON.stringify(text), jobUnknown };
+    const { result: { text, pickJob } } = await read({ visit: { id: 'v1', ...visit }, labelJob });
+    return { text: JSON.stringify(text), pickJob };
   };
   const bahia = await guide({ line: 'lawn', grassType: 'bahia' });
   const unknown = await guide({ line: 'lawn', grassType: null });
-  expect([bahia.jobUnknown, unknown.jobUnknown]).toEqual([false, true]);
+  expect([bahia.pickJob, unknown.pickJob]).toEqual([false, true]);
+  looks(picked([], { shows: 'label', text_name: 'LESCO Crosscheck Plus', text: 'EPA Reg. No. 10404-120' }));
+  const { result: off } = await read({ line: 'lawn', grassType: 'bahia' });
+  expect([JSON.stringify(off.text), off.pickJob]).toEqual([bahia.text, true]);
   expect(unknown.text).not.toBe(bahia.text);
   expect((await guide({ line: 'lawn', grassType: null }, { line: 'lawn', grassType: 'bahia' })).text).toBe(bahia.text);
   expect((await guide({ line: 'lawn', grassType: 'bahia' }, { line: 'pest', grassType: 'zoysia' })).text).toBe(bahia.text);
