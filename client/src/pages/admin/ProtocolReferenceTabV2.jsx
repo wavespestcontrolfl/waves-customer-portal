@@ -1115,8 +1115,6 @@ export default function ProtocolReferenceTabV2() {
   const [equipmentSystemId, setEquipmentSystemId] = useState("");
   const [lawnSqft, setLawnSqft] = useState(10000);
   const [mixPlan, setMixPlan] = useState(null);
-  // The request the plan on screen answers: its PDF is that request again.
-  const [mixPath, setMixPath] = useState("");
   const [mixLoading, setMixLoading] = useState(false);
   const [mixError, setMixError] = useState("");
   const [selectedConditionalIds, setSelectedConditionalIds] = useState([]);
@@ -1232,9 +1230,7 @@ export default function ProtocolReferenceTabV2() {
     setMixError("");
     adminFetch(`/admin/protocols/lawn-mix?${params.toString()}`)
       .then((d) => {
-        if (cancelled) return;
-        setMixPlan(d);
-        setMixPath(`/admin/protocols/lawn-mix?${params.toString()}`);
+        if (!cancelled) setMixPlan({ ...d, pdfPath: `/admin/protocols/lawn-mix?${params.toString()}&pdf=1` });
       })
       .catch((error) => {
         if (!cancelled) {
@@ -1439,7 +1435,7 @@ export default function ProtocolReferenceTabV2() {
               </Card>
             ) : (
               mixPlan && <>
-                <ProtocolTankSheet plan={mixPlan} safetyRules={safetyRules} pdfPath={`${mixPath}&pdf=1`} />
+                <ProtocolTankSheet plan={mixPlan} safetyRules={safetyRules} pdfPath={mixPlan.pdfPath} />
                 <Button variant="ghost" aria-expanded={showDetailedMix} className="w-full justify-center" onClick={() => setShowDetailedMix((value) => !value)}>
                   {showDetailedMix ? "Hide application details" : "Application details & conditional products"}
                 </Button>

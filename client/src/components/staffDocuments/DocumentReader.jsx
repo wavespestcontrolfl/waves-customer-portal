@@ -215,7 +215,7 @@ function IssuedActions({ detail, open, people, selfId, manage, busy, act, downlo
 export default function DocumentReader({ detail, people, selfId, manage, onVersion, onEdit, onSaved }) {
   const { document, version, versions, current_version_id: inForce } = detail;
   const issued = Boolean(version.content_hash);
-  const open = issued && inForce === version.id;
+  const open = inForce === version.id;
   const { busy, failed, act } = useAct();
   const draft = manage && !issued;
   const issue = useIssuePreview(document.id, version.id, draft);
@@ -239,7 +239,7 @@ export default function DocumentReader({ detail, people, selfId, manage, onVersi
   return (
     <article className="staff-document-reader">
       <div className="waves-field-no-print space-y-5">
-        <PdfActions title={rendered.title} disabled={busy || (draft && !issue.preview)} getPdf={() => pdfOf()}
+        <PdfActions key={issue.effective} title={rendered.title} disabled={busy || (draft && !issue.preview)} getPdf={() => pdfOf()}
           more={manage ? [{ key: 'revise', label: 'Revise', disabled: busy, onClick: onEdit }] : []} />
         {failed.above && <ActionFeedback error>{failed.above}</ActionFeedback>}
         {issued && !open && <ReadOnly {...{ inForce, onVersion }} />}
