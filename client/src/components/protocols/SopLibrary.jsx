@@ -5,6 +5,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { DICTATED_EVENT } from "../../lib/dictationInsert";
 import { etDateString } from "../../lib/timezone";
+import { fetchPdf } from "../PdfActions";
 import { ActionFeedback, SearchInput, Select } from "../ui";
 import FieldSheets, { useFieldSheets } from "./FieldSheets";
 import { namedProduct, productSearch } from "./fieldProductSearch";
@@ -13,7 +14,6 @@ import SopPhotos from "./PestPhotos";
 import ProductSheet, { productNote } from "./ProductSheet";
 import ServiceSopSheet from "./ServiceSopSheet";
 import { OpenRow, RowCard } from "./SheetRows";
-import { useSopDownload } from "./sopDownload";
 import { CATEGORY_WORDS, groupSops, lineIn, namedSop, searchSheets, searchSops, searchWords } from "./sopGroups";
 import useLibraryData, { LIBRARY_API } from "./useLibraryData";
 
@@ -44,9 +44,8 @@ function LibrarySop({ service, visit, linkedMonth, grass, grassPick, onMessage, 
   );
   const query = new URLSearchParams({ serviceId: service.id, month, grass, ...(visit && !service.isMonthly && { visit }) }).toString();
   const detail = useLibraryData(waiting ? "" : query);
-  const { saving, message, download } = useSopDownload(onMessage);
-  return <ServiceSopSheet {...{ service, choice, saving, message, ...sheet }} detail={waiting ? null : detail} retry={detail.retry}
-    onDownload={() => download(`${LIBRARY_API}${query}&pdf=1`)} />;
+  return <ServiceSopSheet {...{ service, choice, onMessage, ...sheet }} detail={waiting ? null : detail} retry={detail.retry}
+    getPdf={() => fetchPdf(`${LIBRARY_API}${query}&pdf=1`)} />;
 }
 
 function LibraryState({ loaded, error, retry, message, missing, none }) {

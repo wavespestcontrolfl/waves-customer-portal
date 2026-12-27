@@ -3,6 +3,7 @@ import React from "react";
 import { EPA_REG_PATTERN, productLabelLink } from "../../lib/product-label";
 import { ProductPicture, Section, gearPicture } from "../schedule/SlideParts";
 import { Slide } from "../schedule/SlideRow";
+import PdfActions from "../PdfActions";
 import { Button } from "../ui";
 import SheetRows, { InfoSheet } from "./SheetRows";
 
@@ -31,12 +32,12 @@ const ProductSlide = ({ product, onOpen }) => (
 export const mainSteps = ({ service, primaryLines }) => primaryLines.filter((line) => ![service.name, service.visitTitle].includes(line));
 
 // Section titles and the notice come from the server, which prints the same ones on the PDF.
-function SopContent({ sop, download, onProduct }) {
+function SopContent({ sop, pdf, onProduct }) {
   const [safety, steps, ifNeeded, notes] = sop.labels.sections;
   // An SOP saved with a visit before 2026-12-25 names no equipment.
   const gear = sop.gear || [];
   return <>
-    {download}
+    {pdf}
     {sop.products.length > 0 && <Section title="Products">{sop.products.map((product, i) => <ProductSlide key={i} product={product} onOpen={onProduct && (() => onProduct(product))} />)}</Section>}
     {gear.length > 0 && <Section title="Equipment">{gear.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={item.name} />)}</Section>}
     <SheetRows title={safety} lines={[sop.labels.notice, ...sop.safetyRules]} />
@@ -65,15 +66,13 @@ function SopBody({ detail, retry, ...content }) {
 
 // `choice` is what the SOP is picked by, its grass and month. Until it says one, `detail` is null. `onProduct` opens a product's own
 // pop-up, in the library only.
-export default function ServiceSopSheet({ service, choice, detail, retry, onClose, onDownload, onProduct, saving, message, after = null }) {
+export default function ServiceSopSheet({ service, choice, detail, retry, onClose, getPdf, onProduct, onMessage, after = null }) {
   const sop = detail?.data?.available ? detail.data : null;
   const visit = sop && [!choice && sop.grass, !choice && sop.service.month, sop.service.visitTitle !== service.name && sop.service.visitTitle].filter(Boolean).join(" · ");
   return (
     <InfoSheet title={service.name} note={visit} ariaLabel={service.name + (service.checklist ? " checklist" : " SOP")} swipeToClose={!after} onClose={onClose}>
-      {message && <p role="alert" className="m-0">{message}</p>}
       {choice}
-      {detail && <SopBody detail={detail} retry={retry} onProduct={onProduct} download={
-        <Button variant="primary" disabled={saving} onClick={onDownload} className="min-h-12 w-full sm:w-auto">{saving ? "Saving…" : "Download"}</Button>} />}
+      {detail && <SopBody detail={detail} retry={retry} onProduct={onProduct} pdf={<PdfActions title={service.name} getPdf={getPdf} onMessage={onMessage} />} />}
       {after}
     </InfoSheet>
   );

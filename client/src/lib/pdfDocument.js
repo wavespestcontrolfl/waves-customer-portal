@@ -17,7 +17,17 @@ export async function openProductDocument(productId, type, signal) {
     reader(),
   ]);
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const data = new Uint8Array(await response.arrayBuffer());
+  return read(pdfjs, await response.arrayBuffer());
+}
+
+/** A PDF the page already holds. Close it with `.loadingTask.destroy()`. */
+export async function openPdfBlob(blob) {
+  const [bytes, pdfjs] = await Promise.all([blob.arrayBuffer(), reader()]);
+  return read(pdfjs, bytes);
+}
+
+function read(pdfjs, bytes) {
+  const data = new Uint8Array(bytes);
   // Pictures in some scanned formats are read by script files the build puts beside the app (vite.config.js).
   return pdfjs.getDocument({ data, wasmUrl: `/assets/pdfjs-${pdfjs.version}/`, useWasm: false, verbosity: 0 }).promise;
 }

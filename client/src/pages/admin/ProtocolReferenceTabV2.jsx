@@ -4,7 +4,8 @@ import { BesideProductPhoto } from "../../components/ProductPhoto";
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Badge, Card, Input, ScanStrip, Select } from "../../components/ui";
 import { cn } from "../../components/ui/cn";
-import ProtocolTankSheet, { directionLines, itemMixWarnings, mixOrderWarnings, sheetTanks } from "./ProtocolTankSheet";
+import { directionLines, itemMixWarnings, mixOrderWarnings, sheetTanks } from "@tank-sheet";
+import ProtocolTankSheet from "./ProtocolTankSheet";
 import ProtocolMixTable from "../../components/admin/ProtocolMixTable";
 import { formatGenericTag, genericForProduct } from "../../lib/approved-product-generics";
 import TreeShrubFieldGuide from "../../components/admin/TreeShrubFieldGuide";
@@ -1114,6 +1115,8 @@ export default function ProtocolReferenceTabV2() {
   const [equipmentSystemId, setEquipmentSystemId] = useState("");
   const [lawnSqft, setLawnSqft] = useState(10000);
   const [mixPlan, setMixPlan] = useState(null);
+  // The request the plan on screen answers: its PDF is that request again.
+  const [mixPath, setMixPath] = useState("");
   const [mixLoading, setMixLoading] = useState(false);
   const [mixError, setMixError] = useState("");
   const [selectedConditionalIds, setSelectedConditionalIds] = useState([]);
@@ -1229,7 +1232,9 @@ export default function ProtocolReferenceTabV2() {
     setMixError("");
     adminFetch(`/admin/protocols/lawn-mix?${params.toString()}`)
       .then((d) => {
-        if (!cancelled) setMixPlan(d);
+        if (cancelled) return;
+        setMixPlan(d);
+        setMixPath(`/admin/protocols/lawn-mix?${params.toString()}`);
       })
       .catch((error) => {
         if (!cancelled) {
@@ -1434,7 +1439,7 @@ export default function ProtocolReferenceTabV2() {
               </Card>
             ) : (
               mixPlan && <>
-                <ProtocolTankSheet plan={mixPlan} safetyRules={safetyRules} />
+                <ProtocolTankSheet plan={mixPlan} safetyRules={safetyRules} pdfPath={`${mixPath}&pdf=1`} />
                 <Button variant="ghost" aria-expanded={showDetailedMix} className="w-full justify-center" onClick={() => setShowDetailedMix((value) => !value)}>
                   {showDetailedMix ? "Hide application details" : "Application details & conditional products"}
                 </Button>

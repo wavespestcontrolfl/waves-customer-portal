@@ -3,10 +3,10 @@
 // reports one step to the office. It never edits the SOP.
 import React, { useEffect, useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
+import { fetchPdf } from "../PdfActions";
 import { ActionFeedback, Button, Field, Select, Textarea } from "../ui";
 import ServiceSopSheet, { mainSteps } from "./ServiceSopSheet";
 import SopPhotos from "./PestPhotos";
-import { useSopDownload } from "./sopDownload";
 
 const serviceName = (row) => row.serviceTypeDisplay || row.serviceType || row.service_type || "Service";
 const photoLine = (category = "") => category.replace(/_(care|control)$/, "");
@@ -54,7 +54,6 @@ function StepReport({ sop, visitId }) {
 export function VisitSopSheet({ visit, onClose }) {
   const [detail, setDetail] = useState({});
   const [attempt, setAttempt] = useState(0);
-  const { saving, message, download } = useSopDownload();
   useEffect(() => {
     const controller = new AbortController();
     setDetail({});
@@ -65,7 +64,7 @@ export function VisitSopSheet({ visit, onClose }) {
   }, [visit.id, attempt]);
   const sop = detail.data?.available ? detail.data : null;
   return <ServiceSopSheet service={sop?.service || { name: serviceName(visit) }} detail={detail} retry={() => setAttempt((n) => n + 1)}
-    onClose={onClose} saving={saving} message={message} onDownload={() => download(sop.service.pdfUrl)}
+    onClose={onClose} getPdf={() => fetchPdf(sop.service.pdfUrl.replace(/^\/api/, ""))}
     after={sop && <><StepReport sop={sop} visitId={visit.id} /><SopPhotos line={photoLine(sop.service.category)} /></>} />;
 }
 

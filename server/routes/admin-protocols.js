@@ -74,6 +74,8 @@ const { stripPriceTokensFromText, deepStripPriceTokens, stripOwnerOnlyProtocolCo
 const bermudaRemoval = require('../services/lawn-bermuda-removal');
 const roundsCatchUp = require('../services/lawn-rounds-catchup');
 const { tankReferenceAcrossTanks, tanksDiffer, sprayerTestWarning } = require('../services/lawn-tank-reference');
+const { tankSheetPdf } = require('../services/pdf/tank-sheet-pdf');
+const TRACK_SAFETY_RULES = require('../../shared/lawn-track-safety-rules.json');
 const { spreaderForLine } = require('../services/spreader-settings');
 const { buildTruckCardsPayload } = require('../services/truck-cards-data');
 const {
@@ -1324,6 +1326,17 @@ async function settleSheetCatchUp(items, { v13Active, scheduled, v13Rows, nutrie
   return { items: items.filter((item) => !roundsCatchUp.isCatchUpItem(item)), warnings: [] };
 }
 
+// The sheet, or with ?pdf=1 the same sheet as a PDF. A track with no safety rules of its own has the ones the screen shows for it.
+async function sendLawnMix(req, res, plan) {
+  if (req.query.pdf !== '1') return res.json(plan);
+  const { key } = plan.track;
+  const { buffer, filename } = await tankSheetPdf(plan, lawnProtocols()[key].safety_rules || TRACK_SAFETY_RULES[key] || []);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  return res.send(buffer);
+}
+
 router.get('/lawn-mix', async (req, res, next) => {
   try {
     const trackKey = TRACK_MAP[req.query.track] || req.query.track || 'st_augustine';
@@ -1520,7 +1533,7 @@ router.get('/lawn-mix', async (req, res, next) => {
     })));
     const warnings = [...settled.warnings, ...catchUp.warnings, ...lawnMixWarnings({ calibration, backpack, bigTanks, items, selectedItems, municipality, cadenceWarnings, limitCheck })];
 
-    res.json(lawnMixResponse({
+    await sendLawnMix(req, res, lawnMixResponse({
       seesPricing: viewerSeesPricing(req),
       trackKey, track, month, visit, equipment, areaSqft, materialCostSummary, items, selectedItems, products, warnings, blocks, limitCheck,
       // The bermuda step: its lines stay out of the base mixing order, its own order and its blocks ride beside.
