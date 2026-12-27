@@ -231,7 +231,7 @@ describe('products', () => {
     await readyVisit(request);
     fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'nutriroot' } });
     fireEvent.click(within(screen.getByRole('group', { name: 'Matching products' })).getByRole('button', { name: /NUTRIROOT/ }));
-    expect(tile('Arborjet NUTRIROOT').textContent).toMatch(/Held:.*soil test documenting phosphorus-deficient soil/);
+    expect(tile('Arborjet NUTRIROOT').parentElement.textContent).toMatch(/Held:.*soil test documenting phosphorus-deficient soil/);
     fireEvent.click(tile('Arborjet NUTRIROOT'));
     enterAmount('Arborjet NUTRIROOT 1 gal', 3);
     expect(screen.queryByRole('button', { name: /soil test|office review/ })).toBeNull();
@@ -293,11 +293,11 @@ describe('products', () => {
     await readyVisit(request);
     const blackout = tile('Palm Special 8-2-12');
     expect(blackout.disabled).toBe(false);
-    expect(within(blackout).getByText('N/P blackout warning (Jun 1–Sep 30) — recorded on visit')).toBeTruthy();
+    expect(blackout.textContent).toContain('Tap if applied');
+    expect(screen.getByText('N/P blackout, Jun 1 to Sep 30')).toBeTruthy();
     fireEvent.click(blackout);
     expect(blackout.getAttribute('aria-expanded')).toBe('true');
-    const editor = editorFor('Palm Special 8-2-12');
-    expect(within(editor).getByText('N/P blackout warning (Jun 1–Sep 30) — recorded on visit')).toBeTruthy();
+    expect(screen.getByText('N/P blackout, Jun 1 to Sep 30')).toBeTruthy();
     enterAmount('Palm Special 8-2-12', 4);
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);

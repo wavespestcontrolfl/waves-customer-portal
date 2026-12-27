@@ -372,10 +372,10 @@ describe('Sales', () => {
 it('Reviews: how many count, are paid and wait for pay, without an amount', async () => {
   await open('reviews');
   expect(rows('This month')).toEqual(['Verified reviews8', 'Paid5', 'Awaiting pay3']);
-  expect(rows('How reviews count')[1]).toBe('No monthly cap. Waves pays review bonuses through payroll. Reviews do not affect your quality score.');
+  expect(rows('How reviews count')).toEqual(['One Google review per customer, within 60 days of a visit or review request.', 'No monthly cap.']);
   expect(page()).not.toMatch(/\$/);
   cleanup();
   await open('reviews', { reviews: { ...BOARD.reviews, countedCount: 0, paidCount: 0, monthlyCapCount: 10 } });
   expect(rows('This month')).toEqual(['Verified reviews0']);
-  expect(rows('How reviews count')[1]).toMatch(/^Monthly cap of 10\. /);
+  expect(rows('How reviews count')[1]).toBe('Monthly cap of 10.');
 });

@@ -58,5 +58,8 @@ describe("protocol mix amounts", () => {
     // The Termidor label prints its own 100-gallon batch (78 fl oz), so the termite rows carry no computed rig column.
     expect(amounts("termite", 3, "Termidor SC").rig_100_gal).toBeUndefined();
     expect(amounts("termite", 3, "Termidor SC").bg_1_gal).toBe("0.8 fl oz (23.7 mL)");
+    // A pre-treat goes out of Tank #2 only: a full 110 gallons.
+    expect(amounts("termite", 7, "Termidor SC")).toEqual({ tank_110_2: "88 fl oz" });
+    expect(amounts("termite", 7, "Taurus SC")).toEqual({ tank_110_2: "88 fl oz" });
   });
 });

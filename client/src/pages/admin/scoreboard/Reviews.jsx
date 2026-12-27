@@ -13,8 +13,8 @@ export default function Reviews({ board }) {
         {waiting > 0 && <OpenRow name="Awaiting pay" value={String(waiting)} />}
       </RowCard>
       <SheetRows title="How reviews count" lines={[
-        'Waves credits verified Google reviews once per customer. The review must match a visit or review request within 60 days.',
-        `${monthlyCapCount ? `Monthly cap of ${monthlyCapCount}.` : 'No monthly cap.'} Waves pays review bonuses through payroll. Reviews do not affect your quality score.`,
+        'One Google review per customer, within 60 days of a visit or review request.',
+        monthlyCapCount ? `Monthly cap of ${monthlyCapCount}.` : 'No monthly cap.',
       ]} />
     </div>
   );

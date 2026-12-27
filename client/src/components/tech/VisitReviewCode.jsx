@@ -43,7 +43,7 @@ function ReviewCode({ visitId, url, texting, setTexting }) {
   return (
     <div className="flex flex-col gap-3 [&_h2]:!text-inherit [&_p]:!text-inherit">
       <LinkCode name="Scan to leave a Google review" getUrl={() => url} />
-      {canText && <Button variant="secondary" className="tech-visit-action tech-visit-wide" onClick={() => setTexting(true)}>Text the link</Button>}
+      {canText && <Button variant="primary" className="tech-visit-action tech-visit-wide" onClick={() => setTexting(true)}>Text the link</Button>}
     </div>
   );
 }

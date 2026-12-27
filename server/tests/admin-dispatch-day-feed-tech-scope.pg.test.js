@@ -24,8 +24,7 @@ const { etDateString, addETDays } = require('../utils/datetime-et');
 
 // Validate the URL's own database name (the path component), not merely a
 // substring anywhere in the connection string — a query param or username
-// containing "waves_audit_" must not satisfy this guard (matches the
-// sibling admin-ical-history-tech-authz.pg.test.js guard).
+// containing "waves_audit_" must not satisfy this guard.
 function isPrivateAuditClone(databaseUrl) {
   if (!databaseUrl) return false;
   try {

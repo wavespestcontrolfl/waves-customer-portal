@@ -195,7 +195,7 @@ function AttachedPhotos({ photos, loading, loadError, onReload, marksSupported, 
   if (loadError) return <>
     {title('')}
     <ActionFeedback error className="tech-visit-feedback">{loadError}</ActionFeedback>
-    <Button variant="secondary" className="tech-visit-action" onClick={onReload}>Retry</Button>
+    <Button variant="primary" className="tech-visit-action" onClick={onReload}>Retry</Button>
   </>;
   return <>
     {title(` (${photos.length})`)}
@@ -209,7 +209,7 @@ function AttachedPhotos({ photos, loading, loadError, onReload, marksSupported, 
           </a>
           <div className="flex flex-wrap gap-2">
             {/* Existing marking gate and eligible photo types stay authoritative. */}
-            {marksSupported && MARKABLE_PHOTO_TYPES.has(photo.photo_type) && <Button variant="secondary" className="tech-visit-action" aria-label="Mark spots" onClick={(event) => { event.currentTarget.focus(); onMark(photo); }}>Mark</Button>}
+            {marksSupported && MARKABLE_PHOTO_TYPES.has(photo.photo_type) && <Button variant="primary" className="tech-visit-action" aria-label="Mark spots" onClick={(event) => { event.currentTarget.focus(); onMark(photo); }}>Mark</Button>}
             {photo.staged && <Button variant="ghost" className="tech-visit-action" disabled={locked} aria-label={`Delete ${photo.photo_type} photo`} onClick={() => { onError(''); remove(photo); }}>Delete</Button>}
           </div>
         </article>)}

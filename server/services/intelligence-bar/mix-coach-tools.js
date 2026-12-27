@@ -219,7 +219,7 @@ function runSoilDrench(input) {
 function runRigsAndOrder(input) {
   const safety = checkRigSafety(input);
   if (safety) return safety;
-  const speak = 'Active chemical rigs: 110-gallon Tank 1 for lawn at 2 gallons per 1,000, 110-gallon Tank 2 for separately quoted tree jobs at 4 gallons per 1,000, 4-gallon FlowZone backpack, and 1-gallon B and G. Tree and shrub visits use FlowZone 2 or 3, never a 110-gallon tank. The 65-gallon tank is fresh water only. Follow WALES mix order: pre-fill water, conditioner, dry powders, flowables, solutions, emulsifiable concentrates, then surfactants last.';
+  const speak = 'Active chemical rigs: 110-gallon Tank 1 for lawn at 2 gallons per 1,000, 110-gallon Tank 2 for termite pre-treats at the label volume and for separately quoted tree jobs at 4 gallons per 1,000, 4-gallon FlowZone backpack, and 1-gallon B and G. Tree and shrub visits use FlowZone 2 or 3, never a 110-gallon tank. The 65-gallon tank is fresh water only. Follow WALES mix order: pre-fill water, conditioner, dry powders, flowables, solutions, emulsifiable concentrates, then surfactants last.';
   return {
     calc: 'rigs_and_order',
     inputs: {},

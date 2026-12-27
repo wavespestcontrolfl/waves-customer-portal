@@ -344,7 +344,7 @@ function BaitVisitProblem({ name, submission }) {
     <>
       <ActionFeedback error className="tech-visit-feedback">{`${name} is not finished. ${prompt?.message || error || storageWarning}`}</ActionFeedback>
       {action
-        ? <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={() => action[1]()}>{action[0]}</Button>
+        ? <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={() => action[1]()}>{action[0]}</Button>
         : <p className="tech-visit-muted">Open it from the schedule to finish it.</p>}
     </>
   );

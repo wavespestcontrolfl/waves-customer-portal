@@ -70,7 +70,7 @@ import {
   SEND_LABEL,
 } from './FastCompleteParts';
 import VisitTipAndPost, { useTipAndPost } from './VisitTipAndPost';
-import ProductList, { useOpenProduct } from './ProductList';
+import ProductList, { ProductNote, useOpenProduct } from './ProductList';
 import ProductsHead from './ProductsHead';
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
@@ -631,7 +631,7 @@ function SheetBody({ service, operatorId, request, ctx, submission, locked, dict
       <div className="tech-visit-body">
         <ActionFeedback error className="tech-visit-feedback tech-visit-loading">{ctx.loadError}</ActionFeedback>
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
         </div>
       </div>
     );
@@ -758,7 +758,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
         coverProps={picker.coverProps}
       >
         {stockRow && !locked && (
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
         )}
       </CompleteFooter>
       {picker.sheet}
@@ -828,7 +828,7 @@ function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
         <h3 className="tech-visit-section-title">Photos</h3>
         <span className="tech-visit-muted">{`${count} added`}</span>
       </div>
-      <div className="tech-ts-slots">
+      <div className="tech-ts-slots u-scroll-strip" role="group" aria-label="Photos">
         {PHOTO_SLOTS.filter((slot) => !slot.retired || photos.slots[slot.key]).map((slot) => (
           <PhotoSlot
             key={slot.key}
@@ -845,7 +845,7 @@ function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
       </div>
       {photos.analysis.error && <p className="tech-visit-muted" role="status">{photos.analysis.error}</p>}
       {!result && hasRequiredPhotos(photos.list) && (
-        <Button aria-label="Analyze photos" type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={photos.analysis.busy} disabled={locked || photos.busy} onClick={photos.analyze}>Analyze</Button>
+        <Button aria-label="Analyze photos" type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={photos.analysis.busy} disabled={locked || photos.busy} onClick={photos.analyze}>Analyze</Button>
       )}
       {result && (
         <div className="tech-ts-findings">
@@ -911,7 +911,7 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
       {eligibleMonthRows.length > 0 && (
         <Button
           type="button"
-          variant="secondary"
+          variant="primary"
           className="tech-visit-action tech-visit-wide"
           disabled={locked}
           onClick={applyMonthMix}
@@ -920,7 +920,7 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
         </Button>
       )}
       <ProductList
-        suggested rows={rows} locked={locked} openId={openId} onOpen={setOpenId} detail={(row) => tileDetail(row, shown)}
+        suggested rows={rows} locked={locked} openId={openId} onOpen={setOpenId} detail={tileDetail}
         onActive={(row, active) => updateRow(row.productId, { active })}
         notice={(row) => (
           <ProductNotices
@@ -945,25 +945,26 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
 }
 
 // A product tile names what goes on the record. A suggestion starts off; a
-// product in the N/P summer blackout displays its warning and can still be
-// selected so the technician is never blocked from recording what was applied.
-function tileDetail(row, warnings) {
+// product in the N/P summer blackout has its warning under the products
+// (ProductNotices) and can still be selected, so the technician is never
+// blocked from recording what was applied.
+function tileDetail(row) {
   if (row.active && row.gallonRate) return spotAmountText(inUsageUnit(row));
   if (row.active) return hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
-  if (warnings && row.npBlackout) return NP_BLACKOUT_TEXT;
-  return warnings && row.heldReason ? `Held: ${String(row.heldReason).replace(/\.\s*$/, '')}` : 'Tap if applied';
+  return 'Tap if applied';
 }
 
-// The label, county and held lines for a product on the visit: in sight whether or not its line is open.
+// The label, county and held lines for a product, in sight whether or not it is open. They stand under the row of products, so each
+// names its own. One not used yet says only what to know before using it.
 function ProductNotices({ row, neonicLine, heldLine: held, warnings }) {
-  const notes = useWarned()([neonicLine, held]).filter(Boolean);
+  const notes = useWarned()(row.active ? [neonicLine, held] : [held]).filter(Boolean);
   const shown = useProductWarnings();
   return (
     <>
-      {notes.map((note) => <p key={note} className="tech-visit-muted" role="status">{note}</p>)}
-      {shown && row.npBlackout && <p className="tech-visit-warning" role="status"><WarningIcon /> {NP_BLACKOUT_TEXT}</p>}
-      {shown && warnings.map((warning) => (
-        <p key={`${warning.type}-${warning.productId}-${warning.message}`} className="tech-visit-warning" role="status"><WarningIcon /> {warning.message}</p>
+      {notes.map((note) => <ProductNote key={note} name={row.name}>{note}</ProductNote>)}
+      {shown && row.npBlackout && <ProductNote name={row.name} warning>N/P blackout, Jun 1 to Sep 30</ProductNote>}
+      {shown && row.active && warnings.map((warning) => (
+        <ProductNote key={`${warning.type}-${warning.productId}-${warning.message}`} name={row.name} warning>{warning.message}</ProductNote>
       ))}
     </>
   );

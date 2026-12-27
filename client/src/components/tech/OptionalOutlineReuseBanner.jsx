@@ -81,7 +81,7 @@ export default function OptionalOutlineReuseBanner({ reusableOutline, outlineReu
           {isSkipped ? 'Use outline' : 'Skip this visit'}
         </Button>
         {onEdit && (
-          <Button type="button" size="sm" variant="secondary" disabled={disabled} onClick={onEdit}>Edit</Button>
+          <Button type="button" size="sm" variant="primary" disabled={disabled} onClick={onEdit}>Edit</Button>
         )}
       </span>
     </div>
