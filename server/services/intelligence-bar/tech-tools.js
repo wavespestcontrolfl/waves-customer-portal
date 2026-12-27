@@ -689,7 +689,8 @@ function pickFor(forTech, rows, productName, aliasProducts) {
   if (!forTech) return { product, result };
   if (product?.tech_selectable === false) return { result: { error: `"${productName}" is not a product technicians use. Do not apply it. Ask the office.`, hidden: true } };
   const hidden = new Set([...rows, ...aliasProducts].filter((row) => row.tech_selectable === false).map((row) => row.name));
-  return { product, result: result?.candidates ? { ...result, candidates: result.candidates.filter((name) => !hidden.has(name)) } : result };
+  const lists = ['candidates', 'retired_matches'].filter((key) => result?.[key]).map((key) => [key, result[key].filter((name) => !hidden.has(name))]);
+  return { product, result: result && { ...result, ...Object.fromEntries(lists) } };
 }
 
 // Nothing has that name: the close spellings to ask about, never a rate for one of them.

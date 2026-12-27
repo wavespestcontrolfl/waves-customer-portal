@@ -84,6 +84,14 @@ function collectUniqueDocs(byDoc, rows) {
   }
 }
 
+const wordsOf = (text) => String(text || '').toLowerCase().split(/[^a-z0-9.]+/).filter(Boolean);
+// The question means this product: it has its brand word ("PT" is a maker's prefix), and another word of its name or no other
+// product here of that brand. "Which bait" names none.
+function asksFor(words, title, otherTitles) {
+  const [brand, ...rest] = wordsOf(title).filter((word) => word !== 'pt');
+  return words.has(brand) && (rest.some((word) => words.has(word)) || !otherTitles.some((other) => wordsOf(other).includes(brand)));
+}
+
 function assertActive(context, stage) {
   context?.signal?.throwIfAborted();
   context?.assertActive?.(stage);
@@ -471,20 +479,23 @@ ${liveIndex}`,
 
       const byDoc = new Map();
       const techProducts = new Map();
-      let nearHidden = false;
-      const words = new Set(q.toLowerCase().split(/[^a-z0-9.]+/));
-      const isNamed = (doc) => String(doc.title).toLowerCase().split(/[^a-z0-9.]+/).every((word) => words.has(word));
-      // Adds what a search found, less the products hidden from technicians. When it found one of those, another product stays
-      // only if the question has its whole name: its rate must not stand in for the hidden one's.
+      const words = new Set(wordsOf(q));
+      const isProduct = (doc) => scope.technicianOnly && doc.source === 'product_catalog';
+      const hidden = [];
+      // Adds what a search found, less the products hidden from technicians. When the question names one of those, another product
+      // stays only if its whole name is in the question too: its rate must not stand in for the hidden one's.
       const collect = async (terms, label) => {
         const found = new Map();
         collectUniqueDocs(found, await runRead(execution, chunkFtsRows(terms, allowedSources), label));
         if (scope.technicianOnly) (await this.loadTechProducts([...found.values()], execution)).forEach((verified, id) => techProducts.set(id, verified));
-        const isProduct = (doc) => scope.technicianOnly && doc.source === 'product_catalog';
-        const isHidden = (doc) => isProduct(doc) && !techProducts.has(String(doc.sourceId));
-        nearHidden = nearHidden || [...found.values()].some(isHidden);
-        found.forEach((doc, key) => { if (!isHidden(doc) && !byDoc.has(key)) byDoc.set(key, doc); });
-        if (nearHidden) byDoc.forEach((doc, key) => { if (isProduct(doc) && !isNamed(doc)) byDoc.delete(key); });
+        found.forEach((doc, key) => {
+          if (isProduct(doc) && !techProducts.has(String(doc.sourceId))) hidden.push(doc.title);
+          else if (!byDoc.has(key)) byDoc.set(key, doc);
+        });
+        const visible = [...byDoc.values()].filter(isProduct).map((doc) => doc.title);
+        if (hidden.some((title) => asksFor(words, title, visible))) {
+          byDoc.forEach((doc, key) => { if (isProduct(doc) && !wordsOf(doc.title).every((word) => words.has(word))) byDoc.delete(key); });
+        }
       };
       await collect(q, 'knowledge direct corpora');
       if (byDoc.size < MAX_DIRECT_DOCS) {

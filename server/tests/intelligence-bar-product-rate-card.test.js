@@ -75,6 +75,8 @@ test('a hidden product is not offered to a technician as a choice, and nothing i
   mockCatalog = [{ name: 'Alpine Fly Bait', active: true, tech_selectable: false }, { name: 'Alpine WSG', active: true, tech_selectable: true, label_verified_at: VERIFIED }];
   expect(await ask({ product_name: 'alpine' }, TECH)).toMatchObject({ ambiguous: true, candidates: ['Alpine WSG'] });
   expect((await ask({ product_name: 'alpine' })).candidates).toEqual(['Alpine Fly Bait', 'Alpine WSG']);
+  mockCatalog = [{ name: 'Alpine Fly Bait', active: false, tech_selectable: false }];
+  expect((await ask({ product_name: 'alpine' }, TECH)).retired_matches).toEqual([]);
 });
 
 test('an mL rate is never read out', async () => {
