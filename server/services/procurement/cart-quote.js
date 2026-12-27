@@ -15,7 +15,7 @@ const { gateEnvValue, techCartOrdersLive, officeCartOrdersLive } = require('../.
 const { restockMeta } = require('../inventory-restock-queue');
 const { SOURCE_TECH_CART } = require('./live-restock-request');
 const { isOtherBranch, branchLabel } = require('./siteone-branches');
-const { whyWords, orderFixes, tellStopped } = require('./cart-stop');
+const { whyWords, needsHand, tellStopped } = require('./cart-stop');
 
 const QUOTE_MS = 2 * 3600 * 1000;
 const quoteOf = (row) => restockMeta(row.metadata).quote || null;
@@ -98,16 +98,16 @@ async function runQuotes({ conn = db, adapter, env = process.env, now = () => ne
   return answers;
 }
 
-/** What the office's cart shows for these lines: `{ id, state, count, totalCents, payCard, inStock, short, branchId, branch, why, name }`, or null when there is nothing to show. `again`: a new Order is all it takes. */
+/** What the office's cart shows for these lines: `{ id, state, count, totalCents, payCard, inStock, short, branchId, branch, why, name }`, or null when there is nothing to show. `byHand`: a new Order cannot fix it. */
 function quoteView(rows, { names, blocked = () => null, now = new Date() }) {
   const quote = liveQuote(rows, now);
   const stop = quote?.state === 'stopped' ? quote : rows.map((row) => restockMeta(row.metadata).stop).find(Boolean);
-  const about = stop && (!stop.requestId || names.has(stop.requestId)) ? { why: whyWords(stop.why), name: names.get(stop.requestId) || null, again: orderFixes(stop.why) } : { why: null, name: null };
-  if (!quote) return about.why ? { id: null, state: 'stopped', ...about } : null;
+  const about = stop && (!stop.requestId || names.has(stop.requestId)) ? { why: whyWords(stop.why), name: names.get(stop.requestId) || null } : { why: null, name: null };
+  if (!quote) return about.why ? { id: null, state: 'stopped', byHand: needsHand({ state: 'stopped', why: stop.why }), ...about } : null;
   const { id, state, count, totalCents = null, payCard, inStock = null, branchStoreId: branchId } = quote;
   const over = state === 'ready' ? blocked(totalCents) : null;
   const short = rows.filter((row) => restockMeta(row.metadata).quote.short).map((row) => names.get(row.id));
-  return { id, state, count, totalCents, payCard, inStock, short, branchId, branch: branchLabel(branchId), ...about, ...(over ? { state: 'blocked', why: whyWords(over), name: null } : {}) };
+  return { id, state, count, totalCents, payCard, inStock, short, branchId, branch: branchLabel(branchId), byHand: needsHand(quote), ...about, ...(over ? { state: 'blocked', why: whyWords(over), name: null, byHand: true } : {}) };
 }
 
 module.exports = { askedQuote, liveQuote, waitingQuotes, runQuotes, quoteView };

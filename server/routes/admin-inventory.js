@@ -3335,7 +3335,7 @@ router.get('/restock-requests', async (req, res, next) => {
       ...(isAdmin ? {} : { createdBy: req.technicianId || null }),
     });
     if (isAdmin) {
-      const byPortal = new Set(await require('../services/procurement/tech-cart').portalOrderIds(data.requests.filter((r) => r.status === 'open').map((r) => r.id)));
+      const byPortal = new Set(await require('../services/procurement/tech-cart').portalOrderIds(data.requests));
       data.requests = data.requests.map((r) => (byPortal.has(r.id) ? { ...r, portalOrders: true } : r));
     }
     if (req.query.includeUsual === '1') {

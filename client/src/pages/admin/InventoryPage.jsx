@@ -2181,9 +2181,7 @@ function RestockRequestRow({
     </BesideProductPhoto>
   );
   const toBuy = canAuthor && request.status === "open" && !orderOutstanding(request.order);
-  // The portal can order it (owner 2026-12-26): Order opens the cart, which asks the store, and Bought is under the line.
-  // What an invoice already brought is not ordered again.
-  const byPortal = toBuy && request.portalOrders && !request.cameIn?.enough;
+  // `portalOrders`, from the server (owner 2026-12-26): Order opens the cart, which asks the store, and Bought is under the line.
   const name = request.shortName || request.productName;
   const bought = <Button variant="primary" disabled={busy} aria-label={`Bought ${name}`} onClick={() => runAction(request, "mark_ordered")}>Bought</Button>;
   const stateDay = request.boughtAt || request.closedAt;
@@ -2193,7 +2191,7 @@ function RestockRequestRow({
         <button type="button" className="inv-row-toggle u-focus-ring" aria-expanded={open} onClick={() => setOpen((was) => !was)}>{words}</button>
       ) : words}
       {toBuy ? (
-        byPortal ? <Button variant="primary" aria-label={`Order ${name}`} onClick={() => navigate("/admin/schedule?cart=1")}>Order</Button> : bought
+        request.portalOrders ? <Button variant="primary" aria-label={`Order ${name}`} onClick={() => navigate("/admin/schedule?cart=1")}>Order</Button> : bought
       ) : (
         <span className="text-ink-secondary">{REQUEST_STATE[request.status]}{stateDay ? ` ${shortDay(stateDay)}` : ""}</span>
       )}
@@ -2203,7 +2201,7 @@ function RestockRequestRow({
           {request.order && <RestockOrderOutcome request={request} evidence={evidence} loadEvidence={loadEvidence} />}
           <RestockActions
             request={request} draft={draft} setReceiveDrafts={setReceiveDrafts} busy={busy}
-            runAction={runAction} askThenEnd={askThenEnd} onVendorCancel={onVendorCancel} bought={byPortal && bought}
+            runAction={runAction} askThenEnd={askThenEnd} onVendorCancel={onVendorCancel} bought={request.portalOrders && bought}
           />
         </div>
       )}

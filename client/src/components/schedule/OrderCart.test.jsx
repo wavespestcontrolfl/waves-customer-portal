@@ -284,13 +284,13 @@ describe('the order cart', () => {
     expect(await byHand({ orderStores: [] })).toBe(true);
     expect(await byHand({ mac: 'offline' })).toBe(true);
     expect(await byHand({ mac: 'failing' })).toBe(true);
-    expect(await byHand(quote('stopped', { why: 'Not in stock' }))).toBe(true);
+    expect(await byHand(quote('stopped', { why: 'Not in stock', byHand: true }))).toBe(true);
     // Nothing wrong with the product or the store: Order alone, with why it stopped.
-    expect(await byHand(quote('stopped', { why: 'A setting changed', again: true }))).toBe(false);
+    expect(await byHand(quote('stopped', { why: 'A setting changed', byHand: false }))).toBe(false);
     expect(screen.getByText('A setting changed')).toBeTruthy();
     expect(screen.getByRole('button', { name: /^Order from North Supply/ })).toBeTruthy();
-    expect(await byHand({ mac: 'failing', ...quote('stopped', { why: 'A setting changed', again: true }) })).toBe(true);
-    expect(await byHand(quote('blocked', { totalCents: 40000, why: 'Over the limit for one order' }))).toBe(true);
+    expect(await byHand({ mac: 'failing', ...quote('stopped', { why: 'A setting changed', byHand: false }) })).toBe(true);
+    expect(await byHand(quote('blocked', { totalCents: 40000, why: 'Over the limit for one order', byHand: true }))).toBe(true);
     expect(await byHand({}, [line('a', 'Synthetic spray'), line('b', 'Synthetic gel', { costCents: null })])).toBe(true);
   });
 

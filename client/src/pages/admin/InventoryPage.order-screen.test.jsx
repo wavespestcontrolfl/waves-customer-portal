@@ -72,13 +72,11 @@ describe('the office', () => {
   it('where the portal can order, the line says Order and opens the cart; Bought waits under the line', async () => {
     data.requests = [
       request({ portalOrders: true }),
-      request({ id: 'r-2', shortName: 'Synthetic dust', portalOrders: true, cameIn: { amountText: '1 \u00d7 16 fl oz', on: '2026-12-21', enough: true } }),
-      request({ id: 'r-3', shortName: 'Synthetic gel' }),
+      request({ id: 'r-2', shortName: 'Synthetic dust' }),
     ];
     mount('admin');
     const list = await screen.findByRole('list', { name: 'To buy' });
-    // What already came in is never ordered again, and another store has no Order.
-    expect(within(list).getAllByRole('button', { name: /^(Order|Bought) / }).map((b) => b.getAttribute('aria-label'))).toEqual(['Order Synthetic bait', 'Bought Synthetic dust', 'Bought Synthetic gel']);
+    expect(within(list).getAllByRole('button', { name: /^(Order|Bought) / }).map((b) => b.getAttribute('aria-label'))).toEqual(['Order Synthetic bait', 'Bought Synthetic dust']);
     fireEvent.click(within(list).getByRole('button', { name: /^Synthetic bait/ }));
     fireEvent.click(within(list).getByRole('button', { name: 'Bought Synthetic bait' }));
     await waitFor(() => expect(posts(`/restock-requests/${ASK}/action`)).toEqual([{ action: 'mark_ordered' }]));

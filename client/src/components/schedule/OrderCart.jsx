@@ -49,8 +49,8 @@ function StoreGroup({ group, only, trouble, readAt, stockOrders, onBought, onOrd
   const priced = lines.filter((line) => line.costCents != null && !line.plusShipping);
   const byPortal = Boolean(onOrder) && priced.length > 0;
   // Where Order can do it, Bought and Open are left out (owner 2026-12-26). They come back when it cannot: the Mac is in
-  // trouble, the store or the portal said no (not a stop that a new Order fixes, `again`), or a line has no full price. Bought by hand anyway: the store's invoice clears the line, or minus does.
-  const needHand = !byPortal || Boolean(trouble) || priced.length < lines.length || answer?.state === 'blocked' || (answer?.state === 'stopped' && !answer.again);
+  // trouble, the store or the portal said no and a new Order cannot fix it (`byHand`, from the server), or a line has no full price. Bought by hand anyway: the store's invoice clears the line, or minus does.
+  const needHand = !byPortal || Boolean(trouble) || priced.length < lines.length || Boolean(answer?.byHand);
   const saving = priced.some((line) => stockOrders.stateOf({ ...line, ordersReadAt: readAt }).busy);
   // Open is right of Bought: a second tap that lands late opens the store and never marks anything bought.
   const hand = needHand && <>

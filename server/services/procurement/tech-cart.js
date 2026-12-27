@@ -215,8 +215,9 @@ async function orderOfficeCart({ requestIds, shownCents, branchId = null, now = 
   });
 }
 
-/** Of these open requests, the ones Order in the office's cart would send to the store: the Inventory list says Order on them. */
-async function portalOrderIds(ids, { now = new Date() } = {}) {
+/** Of the Inventory list's requests, the ones Order in the office's cart would send to the store: it says Order on them. Never what an invoice already brought. */
+async function portalOrderIds(listed, { now = new Date() } = {}) {
+  const ids = listed.filter((request) => request.status === 'open' && !request.cameIn?.enough).map((request) => request.id);
   if (!ids.length || !officeCartOrdersLive()) return [];
   const lines = (await readCartLines(officeOpen(requests(db)).whereIn('prr.id', ids), { now })).filter(isBuyable);
   const storeIds = [...new Set(lines.map((line) => line.store.id))];

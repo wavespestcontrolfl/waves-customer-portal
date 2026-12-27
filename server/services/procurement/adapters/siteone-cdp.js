@@ -777,6 +777,7 @@ const paymentLabel = (run, selector) => poll(run.page, async () => { await asser
 
 async function choosePayAtBranch(run) {
   const { page, evidence } = run;
+  evidence.payment = 'pay_at_branch';
   const label = await paymentLabel(run, SELECTORS.payAtBranchLabel);
   if (!label) throw new RefusedError('not_pay_at_branch', 'SiteOne checkout: no Pay at Branch choice appeared', evidence);
   await assertNoPaymentPrompt(page, evidence);
@@ -791,6 +792,7 @@ async function choosePayAtBranch(run) {
 // The one card SITEONE_SAVED_CARD names, picked from the store's own list and proven picked. It never falls back to Pay at Branch.
 async function chooseSavedCard(run) {
   const { page, evidence, card } = run;
+  evidence.payment = 'saved_card';
   const label = await paymentLabel(run, SELECTORS.cardLabel);
   if (!label) throw new RefusedError('not_saved_card', 'SiteOne checkout: no card choice appeared', evidence);
   const radio = await oneAttached(page, SELECTORS.cardRadio, 'card radios', evidence);
@@ -1187,7 +1189,7 @@ async function drive(args, opts, steps, { dryRun }) {
   // robot's Chrome), which the owner confirms with SITEONE_CART_ISOLATED=true.
   if (env.SITEONE_CART_ISOLATED !== 'true') throw runLevel('siteone cdp: SITEONE_CART_ISOLATED=true is required (the robot\'s own SiteOne login, not a cart shared with the phone app) — nothing was added or clicked');
   const card = savedCard(env);
-  const evidence = { adapter: 'siteone-cdp', dryRun, payment: card ? 'saved_card' : 'pay_at_branch' };
+  const evidence = { adapter: 'siteone-cdp', dryRun };
   // A { ok: false } verdict is an ordinary refusal. The cap check THROWING is
   // the environment's problem (run-level), never a parked order.
   const priceOnFileMicros = lines.length === 1 ? Number(args.priceOnFileMicros) || null : null; // a total over several items has no one price to check
