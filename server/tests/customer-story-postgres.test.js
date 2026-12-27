@@ -204,6 +204,8 @@ jest.setTimeout(30000);
     const { conflicts, homes } = await story();
     expect(conflicts).toEqual([]);
     expect(homes[0].visits.find((v) => v.id === soon).on_hold).toBe(true);
+    await db('scheduled_services').where({ id: soon }).update({ status: 'skipped' });
+    expect((await story()).homes[0].visits.find((v) => v.id === soon)).not.toHaveProperty('on_hold');
   });
 
   test('the card tells two like visits apart by home, and by id when even that is the same', async () => {

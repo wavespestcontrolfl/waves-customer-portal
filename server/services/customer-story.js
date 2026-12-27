@@ -140,7 +140,7 @@ async function loadCustomerStory(conn, customerId, { now = new Date() } = {}) {
   const homeOf = (row) => { const home = homes.find((one) => one.id === row.property_id); return home && visitStampMatchesHome(row, home) ? home.id : null; };
   const visits = visitsRead.slice(0, MAX_VISITS).map((row) => ({
     id: row.id, home: homeOf(row), booked_at: homeOf(row) ? null : [row.service_address_line1, row.service_address_line2, row.service_address_city].filter(Boolean).join(', '), date: etCalendarDayOf(row.scheduled_date), time: row.window_start ? String(row.window_start).slice(0, 5) : null, service: row.service_type, status: row.status,
-    open: OPEN.includes(row.status), on_hold: rowIsHeld(row) || null, price: row.estimated_price, arrived: at(row.arrived_at || row.check_in_time), customer_confirmed: OPEN.includes(row.status) ? Boolean(row.customer_confirmed) : null,
+    open: OPEN.includes(row.status), on_hold: (OPEN.includes(row.status) && rowIsHeld(row)) || null, price: row.estimated_price, arrived: at(row.arrived_at || row.check_in_time), customer_confirmed: OPEN.includes(row.status) ? Boolean(row.customer_confirmed) : null,
     visit_note: row.notes, office_note: row.internal_notes,
   }));
   const bills = billsRead.slice(0, MAX_BILLS).map((row) => ({
