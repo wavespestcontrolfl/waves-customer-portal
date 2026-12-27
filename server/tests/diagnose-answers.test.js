@@ -65,13 +65,28 @@ test.each([...oneProduct.filter(comparable), ...mixes])('%s stays inside its lab
 });
 
 // Rates by the trunk, hedge, spot or yard, and labels kept as words, were read by hand. A new one joins this list only after the same.
-test('names every amount this test cannot compare by itself', () => {
-  expect(oneProduct.filter((one) => !comparable(one)).map(([name]) => name.split(' ')[0])).toEqual([
-    'yellow-nutsedge', 'palm-aphid', 'royal-palm-bug', 'palm-leaf-spots', 'tea-scale',
-    'florida-wax-scale', 'cycad-aulacaspis-scale', 'ficus-whitefly', 'spiraling-whitefly', 'anthracnose',
-    'leaf-spot-fungi', 'oleander-caterpillar', 'ghost-ant', 'white-footed-ant', 'pharaoh-ant',
-    'german-cockroach', 'paper-wasp', 'yellowjacket', 'silverfish',
-  ]);
+test('holds every amount it cannot compare to the one read by hand', () => {
+  expect(Object.fromEntries(parts.filter(([name]) => oneProduct.some((one) => one[0] === name && !comparable(one))).map(([, part, row]) => [row.slug, part.amount]))).toEqual({
+    'yellow-nutsedge': '0.0305 oz (0.86 g) per 1,000 sq ft',
+    'palm-aphid': '1.92 fl oz per gallon',
+    'royal-palm-bug': '7 g per inch of trunk width at chest height',
+    'palm-leaf-spots': '0.551 fl oz (16.2 mL) per 1,000 sq ft',
+    'tea-scale': '0.4 fl oz per foot of shrub height',
+    'florida-wax-scale': '0.4 fl oz per foot of shrub height',
+    'cycad-aulacaspis-scale': '0.4 fl oz per foot of cycad height',
+    'ficus-whitefly': '1 oz per foot of hedge height for every 100 ft of hedge',
+    'spiraling-whitefly': '0.21 oz (5.9 g) per inch of trunk width at chest height',
+    anthracnose: '0.06 oz (1.7 g) per gallon',
+    'leaf-spot-fungi': '0.06 oz (1.7 g) per gallon',
+    'oleander-caterpillar': '2 tsp per gallon',
+    'ghost-ant': '0.5 g per spot along the trail',
+    'white-footed-ant': '0.5 g per spot along the trail',
+    'pharaoh-ant': '0.5 g per spot along the trail',
+    'german-cockroach': '3 spots (0.5 g each) per 10 linear ft',
+    'paper-wasp': 'Spray until the nest is wet, from 6 to 15 ft',
+    yellowjacket: '3 grams per square yard at nest entrance',
+    silverfish: 'up to 2 oz per 10 ft in cracks and voids',
+  });
 });
 
 test('keeps products off the lawns and pests their labels leave out', () => {
@@ -91,7 +106,8 @@ test('keeps to our own yearly limits where they are tighter than the label', () 
   expect(lawn).toContain('Dylox 6.2 G: spreader visits only');
   expect(lawn).toContain('At most 2 applications per lawn per calendar year');
   parts.filter(([, { products }]) => products.includes('Dylox 6.2 G Granular Insecticide')).forEach(([, { limits }]) => expect(limits).toContain('2 a year on a lawn at most'));
-  expect(use('large-patch').repeat).toContain('2 in a row at most');
+  ['large-patch', 'gray-leaf-spot'].forEach((slug) => expect(use(slug).repeat).toContain('with a fungicide from another group'));
+  expect(ANSWERS.find(({ slug }) => slug === 'chinch-bug').where).toContain('Do the can count first');
   // Bermuda removal is a paid step of the lawn program with its own mix, so Diagnose never gives one.
   expect(ANSWERS.find(({ slug }) => slug === 'bermudagrass')).toMatchObject({ answer: 'adam', line: expect.stringContaining('bermuda removal add-on, in April and June') });
   ['doveweed', 'purple-nutsedge', 'yellow-nutsedge', 'crabgrass'].forEach((slug) => expect(use(slug).limits).toContain('No rain or watering for 24 hours after'));

@@ -31,7 +31,7 @@ export default function DiagnoseAnswer({ answer }) {
   const { line, opens = [] } = answer;
   return <UiSurface density="touch" className="text-16">
     {answer.answer === "use" && <Use answer={answer} />}
-    {answer.answer === "adam" && <div style={RED}>Do not treat or quote it. Finish the visit.</div>}
+    {answer.answer === "adam" && <div style={RED}>{answer.urgent ? "Do not treat or quote it. Call Adam now." : "Do not treat or quote it. Finish the visit."}</div>}
     {line && <div>{line}</div>}
     {opens.length > 0 && <div className={QUIET}>{opens.join(", ")}</div>}
   </UiSurface>;

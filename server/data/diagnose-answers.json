@@ -27,7 +27,7 @@
   "answer": "use",
   "check": "Part the grass at the edge",
   "sign": "Tiny black bugs, white wings",
-  "where": "Over the patch and its edge. St. Augustine only.",
+  "where": "Do the can count first. Then over the patch and its edge. St. Augustine only.",
   "use": {
    "products": [
     "Arena 50 WDG"
@@ -68,8 +68,8 @@
     "unit": "fl oz/1,000 sq ft",
     "quote": "Brown Patch (Rhizoctonia solani) and other Rhizoctonia (R. spp.) diseases such as Large Patch, Zoysia Patch, Leaf & Sheath Spot (R. zeae) | 1.5-3 fl oz product per 1,000 sq ft | 14-28 days. For Large Patch of all warm-season turfgrasses, make 1 or 2 applications in the fall prior to infection or when conditions are favorable for infection."
    },
-   "repeat": "14 to 28 days, 2 in a row at most, then a fungicide from another group",
-   "limits": "23.75 fl oz per 1,000 sq ft a year at most. Artavia, Heritage and Headway count together for 2 in a row. Our lawn program uses Artavia, then Velista, for this"
+   "repeat": "14 to 28 days, with a fungicide from another group",
+   "limits": "Never right after Artavia, Heritage or Headway: they are one group. 23.75 fl oz per 1,000 sq ft a year at most. Our lawn program uses Artavia, then Velista, for this"
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/LH044",
@@ -370,8 +370,8 @@
     "unit": "fl oz/1,000 sq ft",
     "quote": "Gray Leaf Spot (Pyricularia grisea) | 1.5-3 fl oz product per 1,000 sq ft | 14-28 days"
    },
-   "repeat": "14 to 28 days, 2 in a row at most, then a fungicide from another group",
-   "limits": "Our lawn program uses Artavia for this"
+   "repeat": "14 to 28 days, with a fungicide from another group",
+   "limits": "Never right after Artavia, Heritage or Headway: they are one group. Our lawn program uses Artavia for this"
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/PP126",
@@ -559,7 +559,8 @@
   "answer": "adam",
   "check": "Stand clear. Look for soft, dark trunk",
   "sign": "Dark rot at a cut, or the top fell off",
-  "line": "No cure. The trunk can snap.",
+  "line": "Keep people, pets and cars clear. The palm can fall without warning.",
+  "urgent": true,
   "sources": [
    "https://ask.ifas.ufl.edu/publication/PP143",
    "https://ipm.ucanr.edu/PMG/PESTNOTES/pn74148.html"
@@ -636,7 +637,7 @@
   "answer": "adam",
   "check": "Look at the crown",
   "sign": "Crown leans or falls over",
-  "line": "No product saves an infested palm.",
+  "line": "Stay out from under it. The top can fall. No product saves it.",
   "sources": [
    "https://edis.ifas.ufl.edu/publication/IN139"
   ]
@@ -1338,7 +1339,7 @@
  {
   "slug": "fire-ant",
   "answer": "use",
-  "check": "Tap the mound with a stick",
+  "check": "Look at the mound. Do not touch it",
   "sign": "Fluffy mound, no hole on top",
   "where": "Over the dry lawn.",
   "never": "Never on wet grass.",
@@ -1556,7 +1557,7 @@
  {
   "slug": "black-widow",
   "answer": "use",
-  "check": "Look under the belly",
+  "check": "Look at the belly. Do not touch it",
   "sign": "Shiny black, red hourglass",
   "where": "Where webs attach, cracks and eaves. Pull webs first.",
   "never": "Never near storm drains.",
@@ -1703,8 +1704,8 @@
  {
   "slug": "millipede",
   "answer": "use",
-  "check": "Touch it",
-  "sign": "Rolls into a coil",
+  "check": "Look at its shape. Do not touch it",
+  "sign": "Dark, round and long, or in a coil",
   "where": "Outside wall and a band around the house.",
   "never": "Never spray inside for them.",
   "use": {

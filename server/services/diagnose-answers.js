@@ -14,10 +14,11 @@ const SECTIONS = { lawn: 'Lawn', palms: 'Palms', shrubs: 'Shrubs' };
 const sectionOf = (slug) => SECTIONS[Object.keys(SECTIONS).find((key) => LOOK_FOR[key].some((one) => one.slug === slug))] || 'Pest';
 // What each grass changes comes from the lawn program's own rules, read as they are now.
 const grassLines = (slug, part) => (sectionOf(slug) !== 'Lawn' ? [] : [...new Set((part?.products || []).flatMap((name) => Object.values(grassNotes(name) || {}).map(({ text }) => text)))]);
-// He approves the grass lines too, so a grass rule that changes sends its answers back to him.
+const namesOf = (slugs) => slugs.map((slug) => approvedStaffEntry(slug)?.common_name).filter(Boolean);
+// He approves the names and the grass lines too, so one that changes sends its answers back to him.
 const BY_SLUG = new Map(ANSWERS.map((row) => {
   const grass = grassLines(row.slug, row.use);
-  return [row.slug, { ...row, grass, hash: approvalContentHash({ ...row, grass }) }];
+  return [row.slug, { ...row, grass, hash: approvalContentHash({ ...row, grass, names: namesOf([row.slug, ...(row.opens || [])]) }) }];
 }));
 const approvals = () => db('diagnose_answer_approvals');
 
@@ -43,8 +44,8 @@ const withProducts = (part, products) => part && {
   }),
 };
 const shape = (row, products) => ({
-  slug: row.slug, answer: row.answer, check: row.check, sign: row.sign, where: row.where, first: row.first, never: row.never, line: row.line,
-  opens: (row.opens || []).map((slug) => approvedStaffEntry(slug)?.common_name).filter(Boolean),
+  slug: row.slug, answer: row.answer, check: row.check, sign: row.sign, where: row.where, first: row.first, never: row.never, line: row.line, urgent: row.urgent,
+  opens: namesOf(row.opens || []),
   use: row.use && { ...withProducts(row.use, products), grass: row.grass }, better: row.better && { ...withProducts(row.better, products), line: row.better.line },
   hash: row.hash,
 });

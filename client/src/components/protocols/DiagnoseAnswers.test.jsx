@@ -15,11 +15,12 @@ const GHOST = { slug: "ghost-ant", hash: "h1", section: "Pest", name: "Ghost Ant
 const MAGNESIUM = { ...GHOST, slug: "magnesium", hash: "h2", section: "Palms", name: "Magnesium", never: undefined, better: { line: "Works better.", amount: "3 lb per palm", limits: "Six weeks from fertilizer", products: [{ id: null, name: "Kieserite", ready: false }] } };
 const SMUT = { slug: "smut", hash: "h3", section: "Palms", name: "False Smut", answer: "leave", check: "Rub a bump", sign: "Stays on", line: "Leave it. It only marks the leaves.", approved: true };
 const BUTT_ROT = { slug: "rot", hash: "h4", section: "Palms", name: "Butt Rot", answer: "adam", check: "Look low", sign: "Hard shelf", line: "No cure.", approved: false };
+const FALLING = { ...BUTT_ROT, slug: "falling", name: "Trunk Rot", urgent: true };
 const reply = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 let saves;
 beforeEach(() => {
   saves = async () => reply({ success: true });
-  adminFetch.mockReset().mockImplementation((path, options) => (options ? saves(path, options) : Promise.resolve(reply({ answers: [GHOST, MAGNESIUM, SMUT, BUTT_ROT] }))));
+  adminFetch.mockReset().mockImplementation((path, options) => (options ? saves(path, options) : Promise.resolve(reply({ answers: [GHOST, MAGNESIUM, SMUT, BUTT_ROT, FALLING] }))));
 });
 afterEach(cleanup);
 const show = async (section) => { render(<DiagnoseAnswers />); fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${section}`) })); };
@@ -28,7 +29,7 @@ const line = (name) => within(screen.getByRole("region", { name }));
 it("counts what is approved in each service and shows a line as the technician will read it", async () => {
   await show("Pest");
   expect(screen.getByRole("button", { name: /^Pest/ })).toHaveTextContent("0 of 1 approved");
-  expect(screen.getByRole("button", { name: /^Palms/ })).toHaveTextContent("1 of 3 approved");
+  expect(screen.getByRole("button", { name: /^Palms/ })).toHaveTextContent("1 of 4 approved");
   expect(line("Ghost Ant").getAllByText("Advion Ant Bait Gel")[0]).toBeVisible();
   for (const text of ["Dark head, pale body and legs", "0.5 g per spot", "Along the trail.", "Never spray on the bait.", "Again: After 7 days", "Limits: Twice a year", "Not on Bahia."]) expect(line("Ghost Ant").getByText(text)).toBeVisible();
 });
@@ -61,6 +62,7 @@ it("shows a product we do not carry, one to leave and one for Adam", async () =>
   expect(line("Magnesium").getByText("Limits: Six weeks from fertilizer")).toBeVisible();
   expect(line("False Smut").getByText("Leave it. It only marks the leaves.")).toBeVisible();
   expect(line("Butt Rot").getByText("Do not treat or quote it. Finish the visit.")).toBeVisible();
+  expect(line("Trunk Rot").getByText("Do not treat or quote it. Call Adam now.")).toBeVisible();
 });
 
 it("shows nothing to a login that is not the owner's, and says so when the list cannot load", async () => {
