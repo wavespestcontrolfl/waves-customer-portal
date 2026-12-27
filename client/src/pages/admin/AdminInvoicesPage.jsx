@@ -1177,8 +1177,7 @@ export default function AdminInvoicesPage() {
       {tab === "list" && (<>
         <ZelleNoticesCard hidden={section !== "all"} showToast={showToast} refreshKey={noticesRefreshKey} onRefresh={handleZelleRefresh} />
         <CheckDepositsSection
-          section={section}
-          adminFetch={adminFetch}
+          section={section} adminFetch={adminFetch}
           adminUpload={adminUpload}
           showToast={showToast}
           refreshKey={listRefreshKey}
@@ -1585,7 +1584,6 @@ function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0, hidden = false
         const selectionHint = noticeSelectionHint(ordered.length > 0, selected, selectedExact);
         const pickerLabel = `Invoice for ${n.payer_name || "payer"} ${noticeAmount(n)}`;
         const alert = NOTICE_ALERT_REASONS.has(n.park_reason);
-        const emptyText = noticeEmptyCandidatesText(n);
         return (
           <div
             key={n.id}
@@ -1620,7 +1618,7 @@ function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0, hidden = false
               </div>
               <ZelleNoticePaidHint notice={n} />
             </div>
-            <div className="min-w-0 empty:hidden md:empty:block">
+            <div className="min-w-0">
               {ordered.length ? (
                 <Field
                   className="min-w-0"
@@ -1646,11 +1644,11 @@ function ZelleNoticesCard({ showToast, onRefresh, refreshKey = 0, hidden = false
                   </Select>
                 </Field>
               ) : (
-                emptyText && <div className="text-ui-body text-ink-secondary">{emptyText}</div>
+                <div className="text-ui-body text-ink-secondary">{noticeEmptyCandidatesText(n)}</div>
               )}
               {selectionHint && <div style={{ marginTop: 4 }} className="text-ui-body text-ink-secondary">{selectionHint}</div>}
             </div>
-            <div className={cn("grid gap-2", ordered.length > 0 && "grid-cols-2")}>
+            <div className="grid auto-cols-fr grid-flow-col gap-2">
               <TapButton
                 disabled={pending}
                 onClick={() => ignore(n)}
@@ -8185,6 +8183,7 @@ function FollowupPanel({ invoiceId, showToast }) {
       </div>
     );
   const seq = data.sequence;
+  const status = seq?.status;
   const steps = data.steps || [];
   const nextStep = seq ? steps[seq.step_index] : null;
   const combinedSummary = combinedReminderSummary(data.customerSchedule);
@@ -8207,10 +8206,10 @@ function FollowupPanel({ invoiceId, showToast }) {
   return (
     <RowPanel
       title="Reminders"
-      aside={FOLLOWUP_STATUS_WORDS[seq?.status] && <Badge>{FOLLOWUP_STATUS_WORDS[seq.status]}</Badge>}
+      aside={FOLLOWUP_STATUS_WORDS[status] && <Badge>{FOLLOWUP_STATUS_WORDS[status]}</Badge>}
     >
       {confirmDialog}
-      {!seq && combinedSummary && (
+      {!seq && (
         <div
           style={{
             marginBottom: 10,
@@ -8261,7 +8260,7 @@ function FollowupPanel({ invoiceId, showToast }) {
           )}
         </div>
       )}
-      {seq?.status === "active" && (
+      {status === "active" && (
         <div className="u-mobile-slider u-action-row flex gap-2">
           <TapButton disabled={busy} onClick={sendNow}>
             Send next now
@@ -8281,7 +8280,7 @@ function FollowupPanel({ invoiceId, showToast }) {
           </TapButton>
         </div>
       )}
-      {(seq?.status === "paused" || seq?.status === "autopay_hold") && (
+      {(status === "paused" || status === "autopay_hold") && (
         <div className="grid grid-cols-2 gap-2 md:max-w-md">
           <TapButton disabled={busy} onClick={() => act("resume")}>
             Resume
