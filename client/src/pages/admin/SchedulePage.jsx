@@ -19240,7 +19240,7 @@ export function CompletionPanel({
   const mixNotes = [quietLimit(taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
     countChecked: protocolCompletionDefaultsSettled, service,
-  })), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults }), missedPicksNote(service.id, isLawn, products, selectedProducts)].filter(Boolean);
+  })), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults }), missedPicksNote(service.id, service.serviceType, products, selectedProducts)].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";

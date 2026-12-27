@@ -39,7 +39,7 @@ async function saveRead({ technicianId, visitId, line, photos, result }) {
 }
 
 /** What the person did with their own read: the row they opened ('not-sure' too) and after how long, `used`, the rows whose
- *  answer is on the visit now, and `ownerSlug`, the name the owner saved for it, which opening another row never changes. */
+ *  Use is on in Diagnose (what went down is the visit's own record), and `ownerSlug`, the name the owner saved for it, which opening another row never changes. */
 async function noteRead({ id, technicianId, tapped, seconds, used, ownerSlug }) {
   const own = reads().where({ id, technician_id: technicianId });
   const kept = Array.isArray(used) ? await own.clone().first('shown') : null;

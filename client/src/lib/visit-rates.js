@@ -3,6 +3,7 @@
 // How strong this visit mixed each product: the Low, Medium or High a technician slid to on the visit's mix sheets, or the one the sheet
 // opened at. The finish screen records that strength (owner 2026-12-26). Kept on the phone for two days, so a reload between the mixing
 // and the finish does not lose it; it holds ids and rates only, and signing out clears it (adminAuth.js).
+import { detectServiceCategory } from './service-colors';
 import { VISIT_RATES_KEY } from './visit-rates-key';
 
 const KEEP_MS = 48 * 60 * 60 * 1000;
@@ -82,14 +83,14 @@ export function settleVisitPicks(visitId, line, here) {
   return { picked: picks, takenBack: added.filter((id) => !picks.includes(id)) };
 }
 
-/** The pest finish screen also closes rodent, termite and mosquito stops, which no Diagnose pick is for. */
-export const pestPickLine = (serviceType) => (!/\bpest\b/i.test(serviceType || "") && /rodent|\brats?\b|mouse|mice|\bmoles?\b|bird\s*box|\btrap|termite|\bwdo\b|bora|trelona|foam|mosquito/i.test(serviceType || "") ? null : "pest");
+const WORK = { lawn: "lawn", tree: "tree_shrub", pest: "pest" };
+/** The work a Diagnose pick can be for on this visit, or null: a rodent, termite or mosquito stop takes none. Pest named first is pest
+ *  work, as the server reads it (detectServiceLine). */
+export const pickLineFor = (serviceType) => (/\bpest\b.*\b(rodent|termite)\b/i.test(serviceType || "") ? "pest" : WORK[detectServiceCategory(serviceType)] || null);
 
-/** The full form fills in its own products, so it only names what was picked in Diagnose and is not on it yet. Null when nothing is, or
- *  when it was picked for other work: `isLawn`, whether this form is a lawn's. */
-export function missedPicksNote(visitId, isLawn, products, onForm) {
-  const { picks = [], line } = keptFor(picksOf(visitId));
-  if ((line === "lawn") !== Boolean(isLawn)) return null;
+/** The full form fills in its own products, so it only names what was picked in Diagnose for this work and is not on it yet, or null. */
+export function missedPicksNote(visitId, serviceType, products, onForm) {
+  const picks = visitPicks(visitId, pickLineFor(serviceType));
   const has = new Set((onForm || []).map((row) => idKey(row.productId)));
   const names = (products || []).filter(({ id }) => picks.includes(idKey(id)) && !has.has(idKey(id))).map(({ name }) => name);
   return names.length ? `Picked in Diagnose and not added yet: ${names.join(", ")}.` : null;

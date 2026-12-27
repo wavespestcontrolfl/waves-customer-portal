@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from "vitest";
-import { atVisitRate, keepVisitPick, keepVisitRates, missedPicksNote, pestPickLine, settleVisitPicks, visitGallonRate, visitPicks, visitRate, visitRateIn } from "./visit-rates";
+import { atVisitRate, keepVisitPick, keepVisitRates, missedPicksNote, pickLineFor, settleVisitPicks, visitGallonRate, visitPicks, visitRate, visitRateIn } from "./visit-rates";
 import { VISIT_RATES_KEY } from "./visit-rates-key";
 import { atMixedRate, gallonsPatch, perGallonOf } from "./spray-gallons";
 import { applyPropertySizedPestRows, pestFeetInUse, pestGallonsPatches } from "./fast-complete-dosage";
@@ -41,11 +41,11 @@ it("a pick, or a finish screen opening, never keeps an old rate going longer", (
 
 it("names what was picked in Diagnose and is not on the full form", () => {
   const products = [{ id: "G", name: "Gel" }, { id: "B", name: "Bait" }];
-  expect(missedPicksNote("v1", false, products, [])).toBeNull();
+  expect(missedPicksNote("v1", "Quarterly Pest Control", products, [])).toBeNull();
   keepVisitPick("v1", "pest", "G");
-  expect(missedPicksNote("v1", false, products, [{ productId: "B" }])).toBe("Picked in Diagnose and not added yet: Gel.");
-  expect(missedPicksNote("v1", false, products, [{ productId: "G" }])).toBeNull();
-  expect(missedPicksNote("v1", true, products, [])).toBeNull(); // the visit is a lawn now
+  expect(missedPicksNote("v1", "Quarterly Pest Control", products, [{ productId: "B" }])).toBe("Picked in Diagnose and not added yet: Gel.");
+  expect(missedPicksNote("v1", "Quarterly Pest Control", products, [{ productId: "G" }])).toBeNull();
+  expect(missedPicksNote("v1", "Lawn Care", products, [])).toBeNull(); // the visit is a lawn now
 });
 
 it("a visit changed to other work forgets what its old picks put on the sheet", () => {
@@ -55,8 +55,8 @@ it("a visit changed to other work forgets what its old picks put on the sheet", 
   expect(settleVisitPicks("v1", "lawn", ["G"])).toEqual({ picked: ["l"], takenBack: [] });
 });
 
-it.each([["Quarterly Pest Control", "pest"], ["Pest & Rodent Control", "pest"], ["Cockroach Control Service", "pest"], ["Wasp Nest Removal", "pest"], ["Bed Bug Treatment", "pest"], ["Rodent Bait Stations", null], ["Termite Bait Station", null], ["Mosquito Treatment", null]])("%s takes Diagnose picks for %s", (service, line) => {
-  expect(pestPickLine(service)).toBe(line);
+it.each([["Quarterly Pest Control", "pest"], ["Pest & Rodent Control", "pest"], ["Cockroach Control Service", "pest"], ["Wasp Nest Removal", "pest"], ["Bed Bug Treatment", "pest"], ["Rodent Pest Control", null], ["Lawn Fungicide Treatment", "lawn"], ["Tree & Shrub Fertilization", "tree_shrub"], ["Rodent Bait Stations", null], ["Termite Bait Station", null], ["Mosquito Treatment", null]])("%s takes Diagnose picks for %s", (service, line) => {
+  expect(pickLineFor(service)).toBe(line);
 });
 
 it("records the gallons sprayed at the strength on the slider", () => {

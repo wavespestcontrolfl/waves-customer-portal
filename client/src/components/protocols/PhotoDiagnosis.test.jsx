@@ -191,6 +191,13 @@ it("a wrong photo comes off after a read, and nothing is read again by itself", 
   expect(sent("/tech/snap-id/read")).toHaveLength(1);
 });
 
+it("the only photo comes off after a read too", async () => {
+  await diagnose({ line: "pest" });
+  await tap("Remove photo 1");
+  expect(screen.queryByRole("img")).toBeNull();
+  expect(button("Add photo")).toBeEnabled();
+});
+
 it("two names with one product: taking it back under either takes it off both", async () => {
   result.rows = [GHOST, { ...GHOST, slug: "white-footed-ant", name: "White-footed Ant" }];
   await diagnose({ line: "pest", visitId: "v1" });

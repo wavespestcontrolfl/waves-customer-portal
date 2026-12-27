@@ -12,7 +12,7 @@ import YearUse from "../admin/YearUse";
 import { PestPhotoThumb } from "../tech/PestPhotos";
 import { ActionFeedback, Button } from "../ui";
 import DiagnoseAnswer from "./DiagnoseAnswer";
-import { Photos, useDiagnosis } from "./DiagnoseSheet";
+import { PhotoTile, Photos, useDiagnosis } from "./DiagnoseSheet";
 import { Found, GRASSES, LabelJob } from "./IdentifySheet";
 import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
 
@@ -166,7 +166,7 @@ function PhotoPicker({ photos, busy, read, onAdd, onRemove, onRead }) {
     {/* No capture on the input, so a phone offers its camera and its photos. */}
     <input ref={input} type="file" accept="image/*" multiple aria-label="Photos to diagnose" hidden onChange={onFiles} />
     {beside ? <div className="grid grid-cols-3 gap-3">
-      <img src={photos[0].previewUrl} alt="Photo 1" className="block aspect-square w-full rounded-[14px] object-cover" />
+      <PhotoTile photo={photos[0]} number={1} onRemove={photos.length === 1 && !busy && onRemove} />
       <div className="col-span-2 flex flex-col justify-between gap-2"><h3 className="m-0 text-18 font-medium">{headingOf(read.result)}</h3>{add}</div>
       {photos.length > 1 && <div className="col-span-3"><Photos photos={photos} onRemove={!busy && onRemove} /></div>}
     </div> : <>{add}{photos.length > 0 && <Photos photos={photos} onRemove={!busy && onRemove} />}</>}
