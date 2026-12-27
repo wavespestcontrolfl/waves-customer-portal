@@ -159,6 +159,36 @@ postgres('billing-recovery dismissal on migrated PostgreSQL', () => {
     expect((await pending).status).toBe(200);
   });
 
+  // Whether a payer takes a visit off this list follows payer.resolveForInvoice: an
+  // inactive payer bills nobody, so its unbilled visit is the customer's and must list.
+  test.each([
+    ['no payer', null, {}, true],
+    ['an active payer on the visit', true, { on: 'visit' }, false],
+    ['an active payer on the customer', true, { on: 'customer' }, false],
+    ['an inactive payer on the visit', false, { on: 'visit' }, true],
+    ['an inactive payer on the customer', false, { on: 'customer' }, true],
+    ['an active customer payer and a self-pay visit', true, { on: 'customer', selfPay: true }, true],
+  ])('GET /leaks with %s', async (_name, active, { on, selfPay = false }, listed) => {
+    require('../services/autopay-eligibility').autopayActivePredicate.mockReturnValue({ sql: '(? = 1)', binding: 0 });
+    await mockTransaction('service_records').insert({
+      id: ids.record, customer_id: ids.customer, scheduled_service_id: ids.visit,
+      service_date: '2026-10-20', service_type: 'Synthetic visit', status: 'completed',
+    });
+    let payerId = null;
+    if (active !== null) [{ id: payerId }] = await mockTransaction('payers').insert({ display_name: 'Synthetic payer', active }).returning('id');
+    if (on === 'customer') await mockTransaction('customers').where({ id: ids.customer }).update({ payer_id: payerId });
+    await mockTransaction('scheduled_services').where({ id: ids.visit }).update({
+      completed_at: new Date(Date.now() - 86400000), estimated_price: 333, self_pay_override: selfPay, ...(on === 'visit' && { payer_id: payerId }),
+    });
+    const body = await (await fetch(`${baseUrl}/billing-recovery/leaks?days=30`)).json();
+    const ours = [...body.leaks, ...body.needs_review].filter((row) => row.scheduled_service_id === ids.visit);
+    expect(ours).toHaveLength(listed ? 1 : 0);
+    const { payerId: owes } = await require('../services/payer').resolveForInvoice({
+      database: mockTransaction, customerId: ids.customer, scheduledServiceId: ids.visit, throwOnError: true,
+    });
+    expect(!owes).toBe(listed);
+  });
+
   // "Bill made, never sent": GET /unsent-drafts on real PostgreSQL. HAS_INVOICE_SQL
   // keeps drafts off the leak list, so this separate list is their only home.
   describe('GET /unsent-drafts', () => {

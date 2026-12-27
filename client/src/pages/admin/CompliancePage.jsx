@@ -368,11 +368,11 @@ function PersonCard({ token, technician, onEdit, onOpen }) {
     </div>
     <ActionSlider label={`Actions for ${technician.name}`} actions={[
       { key: "edit", label: "Edit license", onClick: (event) => onEdit(event, technician) },
-      { key: "application", label: "ID application", loading: applying, onClick: downloadApplication },
-      { key: "certificates", label: "Certificates", onClick: (event) => onOpen(event, { Dialog: CertificatesDialog, technician }) },
-      { key: "courses", label: "Course hours", onClick: (event) => onOpen(event, { Dialog: CourseHoursDialog, technician }) },
-      technician.idCard && { key: "log", label: "Training log", onClick: (event) => onOpen(event, { Dialog: TrainingLogDialog, technician }) },
-      technician.idCard && { key: "record", label: "Print record", onClick: (event) => onOpen(event, { Dialog: TrainingRecordDialog, technician }) },
+      { key: "application", label: "ID application", variant: "row", loading: applying, onClick: downloadApplication },
+      { key: "certificates", label: "Certificates", variant: "row", onClick: (event) => onOpen(event, { Dialog: CertificatesDialog, technician }) },
+      { key: "courses", label: "Course hours", variant: "row", onClick: (event) => onOpen(event, { Dialog: CourseHoursDialog, technician }) },
+      technician.idCard && { key: "log", label: "Training log", variant: "row", onClick: (event) => onOpen(event, { Dialog: TrainingLogDialog, technician }) },
+      technician.idCard && { key: "record", label: "Print record", variant: "row", onClick: (event) => onOpen(event, { Dialog: TrainingRecordDialog, technician }) },
     ]} />
     {applyError && <ActionFeedback error>{applyError}</ActionFeedback>}
   </CardBody></Card>;

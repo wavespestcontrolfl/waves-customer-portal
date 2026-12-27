@@ -18,7 +18,7 @@ export const FREE_REASONS = [
 
 // The shared shell: one save at a time, and a refused save keeps the popup open
 // with what was typed. The page mounts a popup per visit, so each opens fresh.
-function VisitDialog({ visit, title, effect, saveLabel, failure, onSave, onClose, children }) {
+function VisitDialog({ visit, title, saveLabel, failure, onSave, onClose, children }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const busyRef = useRef(false);
@@ -42,7 +42,7 @@ function VisitDialog({ visit, title, effect, saveLabel, failure, onSave, onClose
       <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
       <DialogBody>
         <p className="text-ui-body text-ink-secondary mb-3">
-          {visit.customer} · {visit.service_type} · {fmtMoney(visit.price)}. {effect}
+          {visit.customer} · {visit.service_type} · {fmtMoney(visit.price)}
         </p>
         <fieldset disabled={busy} className="min-w-0 m-0 p-0 border-0 space-y-3">{children}</fieldset>
         {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
@@ -73,7 +73,7 @@ export function MarkFreeDialog({ visit, onSave, onClose }) {
     return onSave(detail ? `${reason} — ${detail}` : reason);
   };
   return (
-    <VisitDialog visit={visit} title="Mark visit as intentionally free" effect="This records the visit as no-cost — no invoice is created."
+    <VisitDialog visit={visit} title="Mark free"
       saveLabel="Mark free" failure="Could not record disposition" onSave={save} onClose={onClose}>
       <Field label="Reason">
         <Select value={reason} onChange={(e) => setReason(e.target.value)}>
@@ -96,7 +96,7 @@ export function BilledElsewhereDialog({ visit, onSave, onClose }) {
     await onSave(invoiceNumber, note);
   };
   return (
-    <VisitDialog visit={visit} title="Billed on another invoice" effect="Name the invoice that already bills this visit. The visit leaves this list and keeps its revenue. If that invoice is voided later, the visit comes back here. For a duplicate row or a visit that never happened, use Mark free instead."
+    <VisitDialog visit={visit} title="Billed elsewhere"
       saveLabel="Save" failure="Could not record the covering invoice" onSave={save} onClose={onClose}>
       <Field label="Invoice number">
         <Input value={number} onChange={(e) => setNumber(e.target.value)} placeholder="WPC-2026-0000" autoComplete="off" />

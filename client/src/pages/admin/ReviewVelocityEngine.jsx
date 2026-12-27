@@ -1401,7 +1401,7 @@ function Pipeline({
                           }}
                           aria-label="Call via Waves"
                           title="Call via Waves"
-                          variant="primary"
+                          variant="row"
                           className="h-11 w-11 px-0 sm:h-9 sm:w-9"
                         >
                           <Phone size={12} strokeWidth={1.75} />
@@ -1417,7 +1417,7 @@ function Pipeline({
                               { layout: "sheet" },
                             );
                           }}
-                          aria-label="SMS"
+                          variant="row" aria-label="SMS"
                           title={`SMS ${c.phoneF || c.phone}`}
                           className="h-11 w-11 px-0 sm:h-9 sm:w-9"
                         >
@@ -1446,7 +1446,7 @@ function Pipeline({
                       {sequencesEnabled && c.cadenceable && !c.sequence && (
                         <Button
                           type="button"
-                          disabled={isStartingCadence}
+                          variant="row" disabled={isStartingCadence}
                           title="Start a review cadence"
                           onClick={(e) => {
                             e.stopPropagation();
@@ -1458,7 +1458,7 @@ function Pipeline({
                         </Button>
                       )}
                       <Button
-                        type="button"
+                        type="button" variant="row"
                         onClick={(e) => {
                           e.stopPropagation();
                           setDrawerCust(c);

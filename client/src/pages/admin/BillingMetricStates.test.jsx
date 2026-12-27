@@ -35,7 +35,7 @@ it("keeps pending and failed recovery totals unknown while preserving successful
   expect(screen.getByText("No outstanding balances.")).toBeInTheDocument();
   fail = false;
   fireEvent.click(tab("Visits"));
-  fireEvent.click(screen.getByRole("button", { name: "Show older visits" }));
+  fireEvent.click(screen.getByRole("button", { name: "Load older visits" }));
   await screen.findByText("No uninvoiced visits in the last 365 days.");
   expect(tab("Visits")).toHaveTextContent("Visits 0");
   expect(screen.queryByText(/0 visits/)).not.toBeInTheDocument();

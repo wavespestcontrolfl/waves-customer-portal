@@ -228,7 +228,7 @@ period can be: "this_week", "last_week", "this_month", "last_month", "this_quart
   },
   {
     name: 'get_outstanding_balances',
-    description: `Get outstanding balance summary: total owed, overdue invoices, aging breakdown, top debtors. Use for "who owes us money?" or "what's outstanding?"`,
+    description: `Get outstanding balance summary: total owed, overdue invoices, aging breakdown, top debtors. A row with a payer is owed by that payer, not by the customer. Use for "who owes us money?" or "what's outstanding?"`,
     input_schema: {
       type: 'object',
       properties: {
@@ -1364,6 +1364,7 @@ async function getOutstandingBalances(input) {
   const invoices = await excludeInternalCustomers(
     db({ i: 'invoices' })
       .leftJoin({ c: 'customers' }, 'i.customer_id', 'c.id')
+      .leftJoin({ p: 'payers' }, 'i.payer_id', 'p.id')
       .whereNull('i.paid_at')
       .whereNull('i.archived_at')
       .whereNotIn('i.status', ['draft', ...INVOICE_UNCOLLECTIBLE_STATUSES])
@@ -1374,6 +1375,8 @@ async function getOutstandingBalances(input) {
       db.raw('GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0) as amount_due'),
       'c.id as customer_id', 'c.first_name', 'c.last_name',
       'c.waveguard_tier', 'c.phone',
+      // Who owes a payer-billed invoice: the name frozen on the bill first, as the invoice itself shows it.
+      db.raw("CASE WHEN i.payer_id IS NOT NULL THEN COALESCE(NULLIF(i.payer_snapshot->>'display_name', ''), NULLIF(i.payer_snapshot->>'company_name', ''), p.display_name) END as payer_name"),
     )
     .orderByRaw('GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0) desc');
 
@@ -1408,7 +1411,8 @@ async function getOutstandingBalances(input) {
       invoice_id: row.id,
       invoice_number: row.invoice_number,
       customer_id: row.customer_id,
-      customer: `${row.first_name} ${row.last_name}`,
+      customer: [row.first_name, row.last_name].filter(Boolean).join(' '),
+      payer: row.payer_name || null, // set = this payer owes the bill, not the customer
       tier: row.waveguard_tier,
       phone: row.phone,
       amount: parseFloat(row.amount_due || 0),
