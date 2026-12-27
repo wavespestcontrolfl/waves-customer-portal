@@ -177,4 +177,4 @@ async function diagnosePhotos({ images, line = '', grassType = '' } = {}) {
   };
 }
 
-module.exports = { diagnosePhotos, MAX_PHOTOS };
+module.exports = { GRASSES, checkRequest, diagnosePhotos, textOf, textResult, MAX_PHOTOS };

@@ -272,9 +272,9 @@ function ReviewRow({ review, onLabeled, onStale }) {
       {yesNo && <CorrectionReasonChips value={reason} onChange={setReason} disabled={!!busy} label="If wrong, why?" />}
 
       <div className="flex flex-wrap gap-2">
-        <Button variant="secondary" disabled={!!busy} loading={busy === "jev_right" ? true : undefined} onClick={() => submit("jev_right")}>{modelName(review)} right</Button>
+        <Button disabled={!!busy} loading={busy === "jev_right" ? true : undefined} onClick={() => submit("jev_right")}>{modelName(review)} right</Button>
         {yesNo && (
-          <Button variant="secondary" disabled={!!busy} loading={busy === "jev_wrong" ? true : undefined} onClick={() => submit("jev_wrong")}>{modelName(review)} wrong</Button>
+          <Button disabled={!!busy} loading={busy === "jev_wrong" ? true : undefined} onClick={() => submit("jev_wrong")}>{modelName(review)} wrong</Button>
         )}
         <Button variant="ghost" disabled={!!busy} loading={busy === "unclear" ? true : undefined} onClick={() => submit("unclear")}>Unclear</Button>
       </div>
@@ -285,7 +285,7 @@ function ReviewRow({ review, onLabeled, onStale }) {
       {conflict && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-14 text-alert-fg">
           <span>Already labeled ({String(conflict.status).replace(/_/g, " ")}) — replace?</span>
-          <Button variant="danger" disabled={!!busy} onClick={() => submit(conflict.verdict, true)}>Replace</Button>
+          <Button disabled={!!busy} onClick={() => submit(conflict.verdict, true)}>Replace</Button>
           <Button variant="ghost" disabled={!!busy} onClick={() => setConflict(null)}>Cancel</Button>
         </div>
       )}
@@ -418,7 +418,7 @@ export default function TypedDecisionsReviewPage({ embedded = false } = {}) {
         </div>
       )}
       {hasMore && reviews.length > 0 && (
-        <Button variant="secondary" loading={loadingMore ? true : undefined} onClick={loadOlder}>Load</Button>
+        <Button loading={loadingMore ? true : undefined} onClick={loadOlder}>Load</Button>
       )}
     </UiSurface>
   );

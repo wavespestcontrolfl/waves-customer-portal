@@ -1,11 +1,10 @@
 // Actionable arrival-alert header & Waves press-1 Call button inside MobileAppointmentDetailSheet (owner 2026-12-19).
 import { Phone } from 'lucide-react';
+import { buttonStyles } from '../ui';
 
-const BTN_PRIMARY = 'flex-1 rounded-sm border border-solid border-transparent bg-[#065A8C] hover:bg-[#054A73] text-white font-bold u-focus-ring disabled:opacity-50';
-const BTN_SECONDARY = 'flex-1 rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-bold u-focus-ring disabled:opacity-50';
+const ALERT_BTN = buttonStyles({ density: 'comfortable', className: 'flex-1' });
 // Every alert action shares one size; each row splits its width evenly and never wraps.
 const ALERT_BTN_STYLE = { boxSizing: 'border-box', minWidth: 0, minHeight: 44, padding: '10px 8px', fontSize: 15, whiteSpace: 'nowrap' };
-const BTN_SUBTLE = 'flex-1 rounded-sm bg-zinc-50 text-zinc-900 border border-hairline border-solid border-zinc-200 font-medium u-focus-ring disabled:opacity-50';
 
 function AlertBanner({ title, stage, serviceType, when, disabled, onDismiss }) {
   const overdue = Number(stage) === 2;
@@ -51,7 +50,7 @@ export function CustomerCallAction({ callAction, hidden = false }) {
   return (
     <div className="mt-2">
       <button type="button" data-testid="detail-waves-call-btn" onClick={callAction.onCall} disabled={callAction.busy}
-        className={`w-full ${BTN_SECONDARY} inline-flex items-center justify-center gap-2`} style={{ padding: '12px 16px', fontSize: 15, minHeight: 44 }}>
+        className={`w-full ${ALERT_BTN} gap-2`} style={{ padding: '12px 16px', fontSize: 15, minHeight: 44 }}>
         <Phone size={16} aria-hidden="true" />
         {callAction.busy ? 'Calling…' : `Call${callAction.lineLabel ? ` (${callAction.lineLabel})` : ''}`}
       </button>
@@ -63,11 +62,11 @@ export function CustomerCallAction({ callAction, hidden = false }) {
 function PrimaryAlertButtons({ onQuickMove, onMessage, callAction, disabled }) {
   return (
     <div className="flex gap-2" data-testid="arrival-alert-primary-actions">
-      {onQuickMove && <button type="button" disabled={disabled} onClick={onQuickMove} className={BTN_PRIMARY} style={ALERT_BTN_STYLE}>Move</button>}
-      {onMessage && <button type="button" disabled={disabled} onClick={onMessage} className={BTN_SECONDARY} style={ALERT_BTN_STYLE}>Message</button>}
+      {onQuickMove && <button type="button" disabled={disabled} onClick={onQuickMove} className={ALERT_BTN} style={ALERT_BTN_STYLE}>Move</button>}
+      {onMessage && <button type="button" disabled={disabled} onClick={onMessage} className={ALERT_BTN} style={ALERT_BTN_STYLE}>Message</button>}
       {callAction?.canCall && (
         <button type="button" data-testid="arrival-alert-call-btn" onClick={callAction.onCall} disabled={disabled || callAction.busy}
-          className={`${BTN_SECONDARY} inline-flex items-center justify-center gap-1.5`} style={ALERT_BTN_STYLE}>
+          className={`${ALERT_BTN} gap-1.5`} style={ALERT_BTN_STYLE}>
           <Phone size={15} aria-hidden="true" />{callAction.busy ? 'Calling…' : 'Call'}
         </button>
       )}
@@ -85,8 +84,8 @@ export default function ArrivalAlertHeader({ arrivalAlert, wrapAction = null, sa
       <PrimaryAlertButtons onQuickMove={run(onQuickMove || (canMoveHere ? onMoveHere : null))} onMessage={run(onMessage)} callAction={callAction} disabled={savingNote} />
       {(onEnRoute || onOpenFullStop) && (
         <div className="flex gap-2 mt-2">
-          {onEnRoute && <button type="button" disabled={savingNote} onClick={run(onEnRoute)} className={`${BTN_SECONDARY} font-medium`} style={ALERT_BTN_STYLE}>En route</button>}
-          {onOpenFullStop && <button type="button" disabled={savingNote} onClick={run(onOpenFullStop)} className={BTN_SUBTLE} style={ALERT_BTN_STYLE}>Open full stop</button>}
+          {onEnRoute && <button type="button" disabled={savingNote} onClick={run(onEnRoute)} className={ALERT_BTN} style={ALERT_BTN_STYLE}>En route</button>}
+          {onOpenFullStop && <button type="button" disabled={savingNote} onClick={run(onOpenFullStop)} className={ALERT_BTN} style={ALERT_BTN_STYLE}>Open full stop</button>}
         </div>
       )}
       <CallStatusLines callAction={callAction} />

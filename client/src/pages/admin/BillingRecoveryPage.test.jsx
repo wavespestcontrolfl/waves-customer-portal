@@ -155,7 +155,8 @@ describe("BillingRecoveryPage tabs and search", () => {
     };
     for (const [words, [visits, drafts, unpaid, atRisk]] of Object.entries(expected)) {
       search(words);
-      expect([words, ...tabNames()]).toEqual([words, `Visits ${visits}`, `Drafts ${drafts}`, `Unpaid ${unpaid}`, `Risk ${atRisk}`]);
+      const name = (label, count) => (count ? `${label} ${count}` : label); // no row of zeros
+      expect([words, ...tabNames()]).toEqual([words, name("Visits", visits), name("Drafts", drafts), name("Unpaid", unpaid), name("Risk", atRisk)]);
     }
     expect(screen.getByText("No match in the last 90 days.")).toBeInTheDocument();
     search("");

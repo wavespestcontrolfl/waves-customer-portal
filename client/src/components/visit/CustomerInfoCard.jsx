@@ -214,7 +214,7 @@ const IDLE = { busy: false, error: '', confirming: null };
 
 function RemoveCheck({ removes, disabled, onYes, onNo }) {
   return (
-    <div role="alert" style={{ marginTop: 10, padding: 10, borderRadius: 4, border: `1px solid ${C.border}`, background: C.card }}>
+    <div role="alert" style={{ marginTop: 10, padding: 10, borderRadius: 'var(--corner-control, 4px)', border: `1px solid ${C.border}`, background: C.card }}>
       <p style={{ ...mutedStyle, margin: 0, color: C.text }}>This removes {removes.join(' and ')} from the file.</p>
       <div style={rowStyle}>
         <button type="button" disabled={disabled} onClick={onYes} style={{ ...primaryBtn, opacity: disabled ? 0.6 : 1 }}>Remove and save</button>

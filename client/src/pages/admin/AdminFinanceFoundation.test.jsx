@@ -512,7 +512,7 @@ describe("Finance workflow preservation", () => {
     open(TaxPage);
     await taxSection("Setup", "Taxability");
     const control = await screen.findByRole("button", {
-      name: /Example pest control/,
+      name: "Change Example pest control",
     });
     fireEvent.click(control);
     const question = await screen.findByRole("dialog");
@@ -526,7 +526,7 @@ describe("Finance workflow preservation", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Change tax status" }));
     await screen.findByRole("alert");
     await waitFor(() => expect(control).toBeEnabled());
-    expect(control).toHaveTextContent("Taxable");
+    expect(control.closest(".money-card")).toHaveTextContent("Taxable");
     expect(requests.find((r) => r.key === key).body).toEqual({
       isTaxable: false,
     });
@@ -575,19 +575,21 @@ describe("Finance workflow preservation", () => {
       "Could not load expenses",
     );
     expect(
-      screen.queryByText("Total expenses", { exact: true }),
+      screen.queryByText("Deductible", { exact: true }),
     ).not.toBeInTheDocument();
-    overrides.delete("GET /api/admin/tax/expenses");
+    overrides.set("GET /api/admin/tax/expenses", () =>
+      response({ total: 1, expenses: [], summary: [{ category: "Example", total: 40, deductible: 25 }] }),
+    );
     fireEvent.click(
       screen.getByRole("button", { name: "Retry", exact: true }),
     );
-    await screen.findByText("Total expenses", { exact: true });
+    await screen.findByText("Deductible", { exact: true });
   });
   it.each([
-    [{}, "0"],
+    [{}, null],
     [{ matched_expense: 2, matched_payout: 3 }, "5"],
   ])(
-    "keeps unavailable matched counts distinct from a loaded total (%j)",
+    "shows no matched count while counts are unavailable, or when there are none (%j)",
     async (counts, expected) => {
       const key = "GET /api/admin/tax/bank-import/status";
       overrides.set(key, () => response({ enabled: true, counts: {} }));
@@ -602,25 +604,20 @@ describe("Finance workflow preservation", () => {
       await screen.findByRole("button", { name: "Import", exact: true });
       const release = hold(key);
       await taxSection("Expenses", "Import");
-      const matched = within(
-        (await screen.findByText("Matched", { exact: true })).parentElement,
-      );
-      expect(matched.getByText("—", { exact: true })).toBeInTheDocument();
+      expect(screen.queryByText("Matched", { exact: true })).not.toBeInTheDocument();
       await act(async () =>
         release(response({ error: "Counts unavailable" }, 503)),
       );
       const error = await screen.findByRole("alert");
       expect(error).toHaveTextContent("Counts unavailable");
-      expect(matched.getByText("—", { exact: true })).toBeInTheDocument();
+      expect(screen.queryByText("Matched", { exact: true })).not.toBeInTheDocument();
       overrides.set(key, () => response({ enabled: true, counts }));
       fireEvent.click(
         within(error).getByRole("button", { name: "Retry", exact: true }),
       );
-      await waitFor(() =>
-        expect(
-          matched.getByText(expected, { exact: true }),
-        ).toBeInTheDocument(),
-      );
+      await waitFor(() => expect(screen.queryByText("Counts unavailable", { exact: false })).not.toBeInTheDocument());
+      if (expected === null) expect(screen.queryByText("Matched", { exact: true })).not.toBeInTheDocument();
+      else expect(within((await screen.findByText("Matched", { exact: true })).parentElement).getByText(expected, { exact: true })).toBeInTheDocument();
     },
   );
   it("does not append an old page while a new bank-import filter is loading", async () => {
@@ -707,7 +704,7 @@ describe("Finance workflow preservation", () => {
     open(TaxPage);
     await taxSection("Expenses", "Import");
     expect(await screen.findByText(/The bank changed this to \$12\.34 debit on 2026-09-06 — unlink to apply it\./)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Changed by bank 2" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Changed by bank (2)" })).toBeInTheDocument();
     expect(screen.getByText(/\$8\.00 debit on 2026-09-04 — edit the expense created from this row to match, then dismiss\./)).toBeInTheDocument();
     const apply = screen.getAllByRole("button", { name: "Apply bank's change" });
     expect(apply).toHaveLength(1); // only the unlinked row

@@ -1,6 +1,7 @@
 // Anti-slop mobile/quick controls for New Quote (owner 2026-12-01):
-// plain Roboto 400/700, 4px corners, #065A8C active state, zero Lucide icons,
+// plain Roboto 400/700, blue marks a picked plan, zero Lucide icons,
 // zero pills, zero em-dashes.
+import { Button } from '../ui';
 
 export const TOP_PLAN_PICKS = [
   { key: 'svcPest', label: 'General Pest' },
@@ -17,14 +18,13 @@ export function RestoredQuoteDraftNotice({ restoredAt, onDiscard }) {
       className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-hairline border-zinc-300 bg-zinc-50 px-3 py-2 text-14 text-zinc-900"
     >
       <span>Restored unsent quote draft from this device.</span>
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        density="comfortable"
         onClick={onDiscard}
-        className="rounded-sm border border-hairline border-[#065A8C] bg-white px-3 text-14 font-bold text-[#065A8C] hover:bg-zinc-50 u-focus-ring"
-        style={{ minHeight: 44 }}
       >
         Discard
-      </button>
+      </Button>
     </div>
   );
 }
@@ -43,7 +43,7 @@ export function QuickTopPlansBar({ form, onToggle }) {
               onClick={() => onToggle(key)}
               className={
                 selected
-                  ? 'rounded-sm border border-solid border-[#065A8C] bg-[#065A8C] px-3 text-14 font-bold text-white hover:bg-[#054A73] u-focus-ring'
+                  ? 'rounded-sm border border-solid border-[var(--waves-ocean)] bg-[var(--waves-ocean)] px-3 text-14 font-bold text-[var(--surface-primary)] u-focus-ring'
                   : 'rounded-sm border border-solid border-zinc-300 bg-white px-3 text-14 font-bold text-zinc-900 hover:bg-zinc-50 u-focus-ring'
               }
               style={{ minHeight: 44 }}

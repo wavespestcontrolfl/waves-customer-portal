@@ -63,7 +63,7 @@ export default function GlassesCommandsCard() {
       <ul className="m-0 p-0 list-none">{others.map((phone) => (
         <li key={phone.id} className="mt-3 flex items-center justify-between gap-3 text-14 text-ink-primary">
           <span>On {state.inApp ? "another" : "an"} iPhone since {formatETDate(phone.since, { month: "short", day: "numeric", year: undefined })}</span>
-          <Button variant="secondary" className="shrink-0 whitespace-nowrap" disabled={busy} onClick={() => shutOut(phone.id)}>Turn off</Button>
+          <Button variant="ghost" className="shrink-0 whitespace-nowrap" disabled={busy} onClick={() => shutOut(phone.id)}>Turn off</Button>
         </li>
       ))}</ul>
     </section>

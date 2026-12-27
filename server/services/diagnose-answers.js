@@ -6,8 +6,12 @@
 const db = require('../models/db');
 const ANSWERS = require('../data/diagnose-answers.json');
 const LOOK_FOR = require('../data/stop-look-for.json');
-const { grassNotes } = require('../config/grass-notes');
+const { grassNotes, lawnGrassNote } = require('../config/grass-notes');
+const { COUNTED_NAME_SOURCE } = require('../../shared/taurus-concentration.cjs');
 const { approvalContentHash } = require('./species-catalog-approval');
+const logger = require('./logger');
+const { yearUseForProduct, yearUseOf } = require('./product-card-facts');
+const { orderStateFor } = require('./inventory-restock-queue');
 const { approvedStaffEntry, staffEntry } = require('./species-staff-entry');
 
 const SECTIONS = { lawn: 'Lawn', palms: 'Palms', shrubs: 'Shrubs' };
@@ -60,6 +64,70 @@ async function allAnswers() {
   }));
 }
 
+// ── What a technician reads ──
+
+const SECTIONS_OF = { pest: ['Pest'], lawn: ['Lawn'], tree_shrub: ['Palms', 'Shrubs'] };
+const LAWN_GRASSES = ['st_augustine', 'bermuda', 'zoysia', 'bahia'];
+// An answer whose own words name the only lawn it is for. A test holds this to the words.
+const ONLY_ON = { 'chinch-bug': ['st_augustine'] };
+const COUNTED_YEARLY = new RegExp(COUNTED_NAME_SOURCE, 'i');
+// Off a visit a lawn with no grass picked is taken to be St. Augustine (owner 2026-12-26).
+const lawnOf = (visit) => (visit.id ? visit : { grassType: visit.grassType || 'st_augustine' });
+
+// Why an approved product still waits for Adam on this stop: the problem is another service's, the lawn's grass is not one known grass or
+// the product stays off it, or the home may have no room left this year for a strong Taurus spray.
+function waitsForAdam({ slug, section, use: { products } }, visit) {
+  if (visit.id && !(SECTIONS_OF[visit.line] || []).includes(section)) return true;
+  const { grassType } = lawnOf(visit);
+  if (section === 'Lawn' && (!(ONLY_ON[slug] || LAWN_GRASSES).includes(grassType) || products.some(({ name }) => grassNotes(name)?.[grassType]?.stop))) return true;
+  return !visit.taurusHigh && products.some(({ name }) => COUNTED_YEARLY.test(name));
+}
+
+// How much of each product's yearly limit this stop's property has used, with this amount on top: a warning, never a block (owner
+// 2026-10-30). Off a stop there is no property to count.
+// One product can be on two answers at two rates, so each is counted by its own amount.
+const yearKey = (id, { amount }) => `${id} ${amount}`;
+async function yearUses(parts, visit) {
+  const each = parts.flatMap((part) => part.products.map(({ id }) => ({ id, key: yearKey(id, part), proposed: lawnRate(part.amount) })));
+  const read = ({ id, proposed }) => yearUseForProduct(db, visit.row, id, proposed).catch((err) => {
+    logger.warn(`[diagnose-answers] yearly use not read: ${err.code || err.name}`);
+    return yearUseOf({ blocks: [{}] }); // says it could not be checked
+  });
+  return visit.row ? new Map(await Promise.all(each.map(async (one) => [one.key, await read(one)]))) : new Map();
+}
+// "0.22 oz (6.2 g) per 1,000 sq ft" as the limit read takes it.
+function lawnRate(amount) {
+  const [, rate, unit] = /^([\d.]+) (fl oz|oz|lb)(?: \([^)]*\))? per 1,000 sq ft/.exec(amount || '') || [];
+  return rate ? { ratePer1000: Number(rate), unit } : null;
+}
+
+function technicianPart(part, section, visit, { orders, years }) {
+  return {
+    ...part,
+    grass: section === 'Lawn' ? part.products.map(({ name }) => lawnGrassNote(name, lawnOf(visit))).filter(Boolean) : [],
+    products: part.products.map(({ id, name }) => ({ id, name, order: orders.get(String(id)) || null, yearUse: years.get(yearKey(id, part)) || null })),
+  };
+}
+
+const allReady = (part) => Boolean(part?.products.every(({ ready }) => ready));
+
+/** What to do about each problem on this stop, by slug. Nothing the owner has not approved as it reads now: that is Ask Adam. */
+async function answersFor(slugs, visit) {
+  const rows = slugs.map((slug) => BY_SLUG.get(slug)).filter(Boolean);
+  const approved = rows.length ? new Map((await approvals().whereIn('slug', slugs).select('slug', 'content_hash')).map((row) => [row.slug, row.content_hash])) : new Map();
+  const mine = rows.filter((row) => approved.get(row.slug) === row.hash);
+  const products = await productsByName(mine);
+  const shaped = new Map(mine.map((row) => [row.slug, { ...shape(row, products), section: sectionOf(row.slug) }]));
+  const parts = [...shaped.values()].flatMap(({ use, better }) => [use, better].filter(allReady));
+  const ids = [...new Set(parts.flatMap((part) => part.products.map(({ id }) => id)))];
+  const [orders, years] = await Promise.all([orderStateFor(ids, visit.viewer), yearUses(parts, visit)]);
+  return new Map(slugs.map((slug) => {
+    const { hash: _hash, use, better, ...answer } = shaped.get(slug) || {};
+    if (!answer.answer || (use && (!allReady(use) || waitsForAdam({ slug, section: answer.section, use }, visit)))) return [slug, { answer: 'adam', check: answer.check, sign: answer.sign }];
+    return [slug, { ...answer, use: use && technicianPart(use, answer.section, visit, { orders, years }), better: allReady(better) ? technicianPart(better, answer.section, visit, { orders, years }) : null }];
+  }));
+}
+
 /** Approves an answer as the owner read it: `hash` is that reading's, so one that changed since is refused. */
 async function approveAnswer({ slug, hash, by }) {
   const row = BY_SLUG.get(slug);
@@ -76,4 +144,8 @@ async function holdAnswer({ slug }) {
   return { statusCode: 200, success: true };
 }
 
-module.exports = { allAnswers, approveAnswer, holdAnswer };
+/** Would a technician do, or be told, anything different? The names and the signs aside, two answers either read the same or do not. */
+const actOf = ({ slug: _slug, check: _check, sign: _sign, section: _section, ...rest }) => JSON.stringify(rest, (key, value) => (['order', 'yearUse'].includes(key) ? undefined : value));
+const sameAct = (one, other) => actOf(one) === actOf(other);
+
+module.exports = { allAnswers, answersFor, approveAnswer, holdAnswer, sameAct };

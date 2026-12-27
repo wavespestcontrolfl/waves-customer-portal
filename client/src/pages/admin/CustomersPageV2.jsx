@@ -418,14 +418,7 @@ function CustomerDirectoryView({
         ) : filteredSorted.length === 0 ? (
           <Card>
             <CardBody className="p-12 text-center">
-              <div className="text-14 text-ink-primary mb-1">
-                No customers found
-              </div>{" "}
-              <div className="text-ui-body text-ink-tertiary">
-                {isAdmin
-                  ? "Try another search or list, or add a new customer"
-                  : "Try another search"}
-              </div>{" "}
+              <div className="text-14 text-ink-primary">No customers found</div>
             </CardBody>{" "}
           </Card>
         ) : (
@@ -445,7 +438,7 @@ function CustomerDirectoryView({
           /></HoldUntilFresh>
         )}
         {/* Pagination */}
-          <TablePagination
+          {(totalCustomers > 0 || filteredSorted.length > 0) && <TablePagination
             label="Customers"
             page={page}
             totalPages={totalPages}
@@ -455,7 +448,7 @@ function CustomerDirectoryView({
             itemLabel={searchActive ? "exact matches" : "customers"}
             onPageChange={setPage}
             onPageSizeChange={setPageSize}
-          />
+          />}
         </>}
       </>
     )

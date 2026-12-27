@@ -4,20 +4,26 @@ import { EPA_REG_PATTERN, productLabelLink } from "../../lib/product-label";
 import { ProductPicture, Section, gearPicture } from "../schedule/SlideParts";
 import { Slide } from "../schedule/SlideRow";
 import PdfActions from "../PdfActions";
+import ProductDocumentLink from "../ProductDocumentLink";
 import { Button } from "../ui";
 import SheetRows, { InfoSheet } from "./SheetRows";
 
-export function DocLink({ href, children }) {
-  return <a href={href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-16 font-medium text-[var(--waves-ocean)] no-underline u-focus-ring">{children}</a>;
+/** A link's look. `document` is what ProductDocumentLink opens inside the portal; without one it is a link to `href`. */
+export function DocLink({ href, document = { product: {} }, children }) {
+  return <ProductDocumentLink {...document} url={href} className="inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-left text-16 font-medium text-[var(--waves-ocean)] no-underline u-focus-ring">{children}</ProductDocumentLink>;
 }
+
+/** What an SOP's product is to the viewer, for one of its documents. */
+export const documentsOf = ({ id, product, name, sections }) => (type, page) => ({ product: { id, name: product || name, labelSections: sections }, type, page });
 
 export function ProductLinks({ product }) {
   const label = productLabelLink({ labelUrl: product.labelUrl, epaRegNumber: product.epa });
+  const document = documentsOf(product);
   return <>
     {product.documentNote && <p className="m-0 mb-1">{product.documentNote}</p>}
     <span className="flex flex-wrap items-center gap-x-5">
-      {label ? <DocLink href={label.href}>{product.archived ? "Archived label" : label.text}</DocLink> : <span>No label on file</span>}
-      {product.sdsUrl ? <DocLink href={product.sdsUrl}>SDS</DocLink> : <span>No SDS on file</span>}
+      {label ? <DocLink href={label.href} document={document(product.labelUrl && "label")}>{product.archived ? "Archived label" : label.text}</DocLink> : <span>No label on file</span>}
+      {product.sdsUrl ? <DocLink href={product.sdsUrl} document={document("sds")}>SDS</DocLink> : <span>No SDS on file</span>}
     </span>
   </>;
 }

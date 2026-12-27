@@ -342,7 +342,7 @@ function StatusBar({ status, applying, onApply }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <strong className="flex-1 min-w-[180px]">
-        {status.inbox} rows to review · {status.rules} rules{status.income ? ` · ${status.income} income` : ""}
+        {[status.inbox > 0 && `${status.inbox} to review`, status.income > 0 && `${status.income} income`].filter(Boolean).join(" · ")}
       </strong>
       <Button disabled={applying} onClick={onApply}>
         {applying ? "Applying…" : "Apply rules now"}
@@ -377,17 +377,17 @@ function InboxNotices({ status, view, notice, loadError, categoryError, onRetryC
     <>
       {status.unexamined > 0 && (
         <div className="text-sm text-ink-secondary">
-          {plural(status.unexamined, "row waits", "rows wait")} for the matcher (next sync). A row is shown here only after the matcher found nothing already booked for it.
+          {plural(status.unexamined, "row waits", "rows wait")} for the next sync.
         </div>
       )}
       {status.bankImport > 0 && (
         <div className="text-sm text-ink-secondary">
-          {plural(status.bankImport, "row waits", "rows wait")} in Bank Import: each may match an expense or payout that is already booked, so the link decision is made there.
+          {plural(status.bankImport, "row waits", "rows wait")} for you in Import.
         </div>
       )}
       {view === "income" && (
         <div className="text-sm text-ink-secondary">
-          Receipts outside the processor. They are not in the P&amp;L or any report. Record each one as an invoice and payment, or it waits here for the return engine.
+          These are not in the P&amp;L or any report. Record each one as an invoice and payment.
         </div>
       )}
       {notice && <div className="text-sm text-ink-secondary">{notice}</div>}

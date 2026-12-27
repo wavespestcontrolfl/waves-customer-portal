@@ -6,6 +6,7 @@ import {
   saveOfflineQuoteNote,
   useOfflineStatus,
 } from '../../lib/adminOfflineCore';
+import { Button } from '../ui';
 import { quoteDraftStaffScope } from '../../lib/quoteDraftAutosave';
 
 const SERVICE_FLAG_LABELS = [
@@ -145,14 +146,12 @@ export default function OfflineQuoteNotesBar({
             <span className="font-bold">Offline mode: </span>
             Pricing and quote sending require a live connection. Capture customer notes here and price online.
           </div>
-          <button
-            type="button"
+          <Button
+            density="comfortable"
             onClick={handleSaveOfflineNote}
-            className="rounded-sm border-0 bg-[#065A8C] px-4 text-14 font-bold text-white hover:bg-[#054A73] u-focus-ring"
-            style={{ minHeight: 44 }}
           >
             Save offline note
-          </button>
+          </Button>
         </div>
       )}
       {statusMessage && (
@@ -186,22 +185,19 @@ export default function OfflineQuoteNotesBar({
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
+                <Button
+                  density="comfortable"
                   onClick={() => handleLoadNote(note)}
-                  className="rounded-sm border border-hairline border-[#065A8C] bg-white px-3 text-14 font-bold text-[#065A8C] hover:bg-zinc-50 u-focus-ring"
-                  style={{ minHeight: 44 }}
                 >
                   Load into quote
-                </button>
-                <button
-                  type="button"
+                </Button>
+                <Button
+                  variant="ghost"
+                  density="comfortable"
                   onClick={() => handleRemoveNote(note.id)}
-                  className="rounded-sm border border-hairline border-zinc-300 bg-white px-3 text-14 font-bold text-zinc-900 hover:bg-zinc-50 u-focus-ring"
-                  style={{ minHeight: 44 }}
                 >
                   Remove
-                </button>
+                </Button>
               </div>
             </div>
           ))}

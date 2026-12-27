@@ -2,7 +2,7 @@
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { Button, Input, Select, Switch, Textarea, Badge, Card, CardHeader, CardTitle, CardBody } from '../../components/ui';
+import { Button, Input, Select, Switch, Textarea, Badge, Card, CardHeader, CardTitle, CardBody, UiSurface } from '../../components/ui';
 import {
   ArrowLeft, Plus, Trash2, Download, Building2, Loader2,
   Send as SendIcon, Link as LinkIcon, CheckCircle2, Copy,
@@ -180,7 +180,7 @@ function savedBusinessRules(proposal, businessRules) {
   return out;
 }
 function RowTaxNotice({ text }) {
-  return text ? <div className="col-span-full basis-full text-12 text-zinc-700" role="note" data-testid="row-tax-warning">{text}</div> : null;
+  return text ? <div className="col-span-full basis-full text-14 text-zinc-700" role="note" data-testid="row-tax-warning">{text}</div> : null;
 }
 
 const roundMoney = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -357,7 +357,7 @@ function canMarkProposalWon(est) {
   return est.showOneTimeOption !== true;
 }
 
-const LABEL = 'text-11 uppercase tracking-label text-zinc-500';
+const LABEL = 'text-14 text-zinc-500';
 // A field label shown only below md, where the desktop column headers are hidden.
 const PHONE_LABEL = `${LABEL} mb-1 block md:hidden`;
 
@@ -1546,29 +1546,29 @@ function CommercialProposalEditor() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center gap-2 py-24 text-13 text-zinc-500">
+      <UiSurface className="flex items-center justify-center gap-2 py-24 text-14 text-zinc-500">
         <Loader2 size={16} className="animate-spin" /> Loading proposal…
-      </div>
+      </UiSurface>
     );
   }
 
   if (loadError) {
     return (
-      <div className="max-w-3xl mx-auto px-4 py-10">
-        <div className="text-13 text-alert-fg bg-alert-bg border border-hairline border-alert-fg/30 rounded px-3 py-2">
+      <UiSurface className="max-w-3xl mx-auto px-4 py-10">
+        <div className="text-14 text-alert-fg bg-alert-bg border border-hairline border-alert-fg/30 rounded px-3 py-2">
           {loadError}
         </div>
         <Button variant="ghost" className="mt-4" onClick={() => navigate('/admin/estimates')}>
           <ArrowLeft size={15} /> Back
         </Button>
-      </div>
+      </UiSurface>
     );
   }
 
   const statusLabel = STATUS_LABELS[estimate?.status] || estimate?.status || 'Draft';
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-5">
+    <UiSurface className="max-w-6xl mx-auto px-4 py-5">
       {dialog}
       {/* Header */}
       <AdminCommandHeader
@@ -1591,7 +1591,7 @@ function CommercialProposalEditor() {
       />
       <div className="flex flex-wrap items-center gap-3 mb-5">
         {estimate?.address && (
-          <div className="min-w-0 text-13 text-zinc-500 truncate">{estimate.address}</div>
+          <div className="min-w-0 text-14 text-zinc-500 truncate">{estimate.address}</div>
         )}
         <div className="ml-auto flex items-center gap-2">
           <Badge tone={estimate?.status === 'accepted' ? 'strong' : 'neutral'}>{statusLabel}</Badge>
@@ -1601,12 +1601,12 @@ function CommercialProposalEditor() {
       </div>
 
       {locked && (
-        <div className="mb-4 text-13 text-zinc-600 bg-zinc-50 border border-hairline border-zinc-200 rounded px-3 py-2">
+        <div className="mb-4 text-14 text-zinc-600 bg-zinc-50 border border-hairline border-zinc-200 rounded px-3 py-2">
           {locked}
         </div>
       )}
       {error && (
-        <div className="mb-4 text-13 text-alert-fg bg-alert-bg border border-hairline border-alert-fg/30 rounded px-3 py-2">
+        <div className="mb-4 text-14 text-alert-fg bg-alert-bg border border-hairline border-alert-fg/30 rounded px-3 py-2">
           {error}
         </div>
       )}
@@ -1659,7 +1659,7 @@ function CommercialProposalEditor() {
                       <span className={LABEL}>Tax rate — taxable lines only</span>
                       <div className="mt-1 flex items-center gap-2">
                         <span data-testid="tax-rate-chip"
-                          className="inline-flex min-w-0 items-center h-11 md:h-9 px-3 rounded-sm border border-hairline border-zinc-300 bg-zinc-50 text-14 md:text-13 tabular-nums text-zinc-900">
+                          className="inline-flex min-w-0 items-center h-11 md:h-9 px-3 rounded-sm border border-hairline border-zinc-300 bg-zinc-50 text-14 tabular-nums text-zinc-900">
                           <span className="truncate">
                             {locked
                               ? `${formatPct(currentPct)}%${suggestedPct != null && Math.abs(currentPct - suggestedPct) < 0.0001 && suggestedTaxSource ? ` · ${suggestedTaxSource}` : ''}`
@@ -1673,12 +1673,12 @@ function CommercialProposalEditor() {
                     </>
                   )}
                   {showTaxInput && suggestedPct != null && (
-                    <button type="button" className="mt-1 block bg-transparent border-0 p-0 cursor-pointer text-12 text-zinc-600 underline underline-offset-2" onClick={applySuggestedTax}>
+                    <button type="button" className="mt-1 block bg-transparent border-0 p-0 cursor-pointer text-14 text-zinc-600 underline underline-offset-2" onClick={applySuggestedTax}>
                       Use {suggestedTaxLabel}
                     </button>
                   )}
                   {showTaxInput && suggestedPct == null && (
-                    <span className="mt-1 block text-12 text-zinc-500">The county rate could not be looked up. Enter the rate.</span>
+                    <span className="mt-1 block text-14 text-zinc-500">The county rate could not be looked up. Enter the rate.</span>
                   )}
                 </div>
                 <div className="block">
@@ -1691,13 +1691,13 @@ function CommercialProposalEditor() {
                     </Select>
                   </label>
                   {(buildingUse || !locked) && (
-                    <span className="mt-1 block text-12 text-zinc-500">
+                    <span className="mt-1 block text-14 text-zinc-500">
                       {BUILDING_USE_OPTIONS.find((option) => option.value === buildingUse)?.note
                         || 'Pick before saving. It sets which rows carry sales tax.'}
                     </span>
                   )}
                   {differingTaxRows > 0 && (
-                    <span className="mt-1 block text-12 text-zinc-700" role="note" data-testid="row-tax-summary">
+                    <span className="mt-1 block text-14 text-zinc-700" role="note" data-testid="row-tax-summary">
                       Taxable differs from the usual tax rule on {plural(differingTaxRows, 'row')}.
                       Visit bills do not read the box, so they may not match the quote there.
                     </span>
@@ -1717,7 +1717,7 @@ function CommercialProposalEditor() {
                 >
                   <ClipboardList size={15} className="text-zinc-500" />
                   <CardTitle>Prospect research</CardTitle>
-                  <span className="text-11 uppercase tracking-label text-zinc-400">internal — never sent</span>
+                  <span className="text-14 text-zinc-400">internal — never sent</span>
                   <span className="ml-auto text-zinc-400">
                     {briefOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                   </span>
@@ -1739,7 +1739,7 @@ function CommercialProposalEditor() {
                       ].filter(([, v]) => v != null && v !== '').map(([label, value]) => (
                         <div key={label}>
                           <div className={LABEL}>{label}</div>
-                          <div className="text-13 text-zinc-700 mt-0.5">{String(value)}</div>
+                          <div className="text-14 text-zinc-700 mt-0.5">{String(value)}</div>
                         </div>
                       ))}
                     </div>
@@ -1749,7 +1749,7 @@ function CommercialProposalEditor() {
                       <div className={LABEL}>Suggested programs (unpriced)</div>
                       <ul className="mt-1 space-y-1">
                         {prospectBrief.servicePrograms.map((p, i) => (
-                          <li key={i} className="text-13 text-zinc-700">
+                          <li key={i} className="text-14 text-zinc-700">
                             <span className="text-zinc-900">{p.name}</span>
                             {p.cadence && <span className="text-zinc-500"> · {p.cadence.replace('_', '-')}</span>}
                             {p.scope && <span className="text-zinc-500"> — {p.scope}</span>}
@@ -1763,7 +1763,7 @@ function CommercialProposalEditor() {
                       <div className={LABEL}>Risk factors</div>
                       <ul className="mt-1 space-y-1 list-disc pl-4">
                         {prospectBrief.riskFactors.map((r, i) => (
-                          <li key={i} className="text-13 text-zinc-700">{r}</li>
+                          <li key={i} className="text-14 text-zinc-700">{r}</li>
                         ))}
                       </ul>
                     </div>
@@ -1773,7 +1773,7 @@ function CommercialProposalEditor() {
                       <div className={LABEL}>Walkthrough checklist</div>
                       <ul className="mt-1 space-y-1 list-disc pl-4">
                         {prospectBrief.walkthroughChecklist.map((r, i) => (
-                          <li key={i} className="text-13 text-zinc-700">{r}</li>
+                          <li key={i} className="text-14 text-zinc-700">{r}</li>
                         ))}
                       </ul>
                     </div>
@@ -1783,13 +1783,13 @@ function CommercialProposalEditor() {
                       <div className={LABEL}>Open questions</div>
                       <ul className="mt-1 space-y-1 list-disc pl-4">
                         {prospectBrief.openQuestions.map((r, i) => (
-                          <li key={i} className="text-13 text-zinc-700">{r}</li>
+                          <li key={i} className="text-14 text-zinc-700">{r}</li>
                         ))}
                       </ul>
                     </div>
                   )}
                   {prospectBrief.researchedAt && (
-                    <div className="text-11 text-zinc-400">
+                    <div className="text-14 text-zinc-400">
                       Researched {new Date(prospectBrief.researchedAt).toLocaleString('en-US', { timeZone: 'America/New_York' })} ET
                     </div>
                   )}
@@ -1802,7 +1802,7 @@ function CommercialProposalEditor() {
             title="Property scope" open={openSections.scope} onToggle={() => toggleSection('scope')}
             summary={scopeSummary} bodyClassName="space-y-2"
           >
-            <div className="text-12 text-zinc-500">
+            <div className="text-14 text-zinc-500">
               Optional — facts the proposal was scoped against (buildings, units, turf sq ft,
               device counts). Shown on the proposal when filled in.
             </div>
@@ -1836,10 +1836,7 @@ function CommercialProposalEditor() {
 
           {programsState.length === 0 ? (
             !locked && (
-              <div className="flex flex-wrap items-center gap-3 rounded-md border border-hairline border-zinc-200 bg-white px-4 py-3">
-                <span className="flex-1 min-w-[200px] text-13 text-zinc-600">
-                  Price by service program (a price per application) instead of building line items?
-                </span>
+              <div className="flex flex-wrap items-center gap-3">
                 {programChooserOpen ? programChooser : (
                   <Button size="sm" onClick={() => setProgramChooserOpen(true)}>
                     <Plus size={14} /> Add program
@@ -1853,7 +1850,7 @@ function CommercialProposalEditor() {
               summary={`${plural(programsState.length, 'program')} · ${money(programsAnnual)}/yr`}
               bodyClassName="space-y-3"
             >
-              <div className="text-12 text-zinc-500">
+              <div className="text-14 text-zinc-500">
                 Per-service programs with per-application pricing — when any program is priced, programs
                 replace the building line items as the recurring itemization (use &ldquo;Covers&rdquo; for
                 building labels). Annual totals derive from price × frequency.
@@ -1925,9 +1922,9 @@ function CommercialProposalEditor() {
                           checked={p.taxable} disabled={!!locked} aria-label="Taxable program"
                           onChange={(v) => patchProgram(idx, { taxable: v, taxTouched: true })}
                         />
-                        <span className="text-13 text-zinc-600">Taxable</span>
+                        <span className="text-14 text-zinc-600">Taxable</span>
                       </div>
-                      <span className="flex h-11 md:h-7 items-center text-13 text-zinc-700 tabular-nums shrink-0">
+                      <span className="flex h-11 md:h-7 items-center text-14 text-zinc-700 tabular-nums shrink-0">
                         {money(roundMoney((Number(p.pricePerApplication) || 0) * (Math.round(Number(p.frequencyPerYear)) || 0)))}/yr
                       </span>
                       {!locked && (
@@ -1987,7 +1984,7 @@ function CommercialProposalEditor() {
           )}
 
           {programsMode && (
-            <div className="flex flex-wrap items-center gap-3 text-13 text-zinc-600 bg-zinc-50 border border-hairline border-zinc-200 rounded px-3 py-2">
+            <div className="flex flex-wrap items-center gap-3 text-14 text-zinc-600 bg-zinc-50 border border-hairline border-zinc-200 rounded px-3 py-2">
               <span className="flex-1 min-w-[240px]">
                 Service programs are the recurring itemization — the building line-item editor is hidden and
                 building lines are not saved alongside programs. Use each program&rsquo;s &ldquo;Covers&rdquo; field for building labels.
@@ -2028,8 +2025,8 @@ function CommercialProposalEditor() {
 
                 <CardBody className="space-y-2">
                   {/* Column headers (desktop) */}
-                  <div className={`hidden md:grid ${showUnitColumn ? 'grid-cols-[repeat(14,minmax(0,1fr))]' : 'grid-cols-12'} gap-2 px-0.5`}>
-                    <span className={`${showUnitColumn ? 'col-span-2' : 'col-span-4'} ${LABEL}`}>Service description</span>
+                  <div className={`hidden md:grid ${showUnitColumn ? 'grid-cols-[repeat(16,minmax(0,1fr))]' : 'grid-cols-12'} gap-2 px-0.5`}>
+                    <span className={`col-span-4 ${LABEL}`}>Service description</span>
                     <span className={`${showUnitColumn ? 'col-span-2' : 'col-span-1'} ${LABEL}`}>Qty</span>
                     {showUnitColumn && <span className={`col-span-2 ${LABEL}`}>Unit</span>}
                     <span className={`col-span-2 ${LABEL}`}>Unit price</span>
@@ -2040,8 +2037,8 @@ function CommercialProposalEditor() {
                   </div>
 
                   {b.lineItems.map((li, lii) => (
-                    <div key={lii} className={`grid grid-cols-2 ${showUnitColumn ? 'md:grid-cols-[repeat(14,minmax(0,1fr))]' : 'md:grid-cols-12'} gap-2 items-end md:items-center border-b border-hairline border-zinc-100 md:border-0 pb-2 md:pb-0`}>
-                      <label className={`block col-span-2 ${showUnitColumn ? 'md:col-span-2' : 'md:col-span-4'}`}>
+                    <div key={lii} className={`grid grid-cols-2 ${showUnitColumn ? 'md:grid-cols-[repeat(16,minmax(0,1fr))]' : 'md:grid-cols-12'} gap-2 items-end md:items-center border-b border-hairline border-zinc-100 md:border-0 pb-2 md:pb-0`}>
+                      <label className={`block col-span-2 md:col-span-4`}>
                         <span className={PHONE_LABEL}>Service description</span>
                         <Input
                           size="sm" placeholder="Service description"
@@ -2089,16 +2086,16 @@ function CommercialProposalEditor() {
                       <div className="col-span-1 md:col-span-1 flex h-11 md:h-auto md:justify-center items-center gap-2" title="Taxable line">
                         <Switch checked={li.taxable} disabled={!!locked} aria-label="Taxable line"
                           onChange={(v) => updateLine(bi, lii, { taxable: v })} />
-                        <span className="md:hidden text-13 text-zinc-600">Taxable</span>
+                        <span className="md:hidden text-14 text-zinc-600">Taxable</span>
                       </div>
                       <div
-                        className={`col-span-1 ${showUnitColumn ? 'md:col-span-2' : 'md:col-span-1'} text-right text-13 tabular-nums text-zinc-700`}
+                        className={`col-span-1 ${showUnitColumn ? 'md:col-span-2' : 'md:col-span-1'} text-right text-14 tabular-nums text-zinc-700`}
                         title={li.frequency === 'one_time' ? 'One-time amount' : `${money(lineAnnual(li))} per year`}
                       >
                         <span className={PHONE_LABEL}>Amount</span>
                         {money(lineAmount(li))}
                         {li.frequency !== 'one_time' && (
-                          <span className="text-11 text-zinc-400">/{FREQUENCY_OPTIONS.find((f) => f.value === li.frequency)?.perYear === 12 ? 'mo' : 'visit'}</span>
+                          <span className="text-14 text-zinc-400">/{FREQUENCY_OPTIONS.find((f) => f.value === li.frequency)?.perYear === 12 ? 'mo' : 'visit'}</span>
                         )}
                       </div>
                       <div className="col-span-1 md:col-span-1 flex justify-end">
@@ -2118,7 +2115,7 @@ function CommercialProposalEditor() {
                         <Plus size={14} /> Add line item
                       </Button>
                     )}
-                    <span className="ml-auto text-12 text-zinc-500 tabular-nums">
+                    <span className="ml-auto text-14 text-zinc-500 tabular-nums">
                       Recurring {money(sub.annual)}/yr · One-time {money(sub.oneTime)}
                     </span>
                   </div>
@@ -2167,7 +2164,7 @@ function CommercialProposalEditor() {
             title="Corrective work (one-time)" open={openSections.corrective} onToggle={() => toggleSection('corrective')}
             summary={correctiveSummary} bodyClassName="space-y-3"
           >
-            <div className="text-12 text-zinc-500">
+            <div className="text-14 text-zinc-500">
               Optional — one-time remediation separated from the recurring programs.
               Amounts count toward the one-time and first-year totals.
             </div>
@@ -2195,7 +2192,7 @@ function CommercialProposalEditor() {
                       checked={w.taxable} disabled={!!locked} aria-label="Taxable work"
                       onChange={(v) => patchCorrective(idx, { taxable: v })}
                     />
-                    <span className="text-13 text-zinc-600">Taxable</span>
+                    <span className="text-14 text-zinc-600">Taxable</span>
                   </div>
                   {!locked && (
                     <Button variant="ghost" size="sm" title="Remove work item" aria-label="Remove work item"
@@ -2244,7 +2241,7 @@ function CommercialProposalEditor() {
                 onChange={(e) => { setValidThrough(e.target.value); markEdit(); }} />
               <span className="block mt-1 text-zinc-600">Prices remain valid through the end of this date, including resends. Leave blank for the standard seven days after sending. For a bid hold, enter the date required by the solicitation.</span>
             </label>}
-            <div className="text-12 text-zinc-500 mb-2">
+            <div className="text-14 text-zinc-500 mb-2">
               Optional — structured terms shown as their own section on the proposal.
               Free-text terms below become &ldquo;Additional terms&rdquo; once any of these are set.
             </div>
@@ -2284,7 +2281,7 @@ function CommercialProposalEditor() {
                   <option value={NET60_PAYMENT_TERMS} disabled={!estimate?.billByInvoice}>Net-60</option>
                 </Select>
                 {!estimate?.billByInvoice && (
-                  <span className="mt-1 block text-11 text-zinc-400">
+                  <span className="mt-1 block text-14 text-zinc-400">
                     {autopayEnabled
                       ? 'Auto Pay charges the saved card or bank account after each service. Net terms require Bill by invoice.'
                       : 'Requires Bill by invoice — for manually billed agreements, put payment language in Additional terms.'}
@@ -2295,7 +2292,7 @@ function CommercialProposalEditor() {
                   contractual sentence can never silently truncate on save
                   (codex #3297 r2). */}
               {!hasRecurring && (
-                <p className="text-12 text-zinc-500 sm:col-span-2">
+                <p className="text-14 text-zinc-500 sm:col-span-2">
                   One-time work: no term applies. Term picks show when the proposal has a recurring program.
                 </p>
               )}
@@ -2318,10 +2315,10 @@ function CommercialProposalEditor() {
                       </Select>
                     </label>
                     {choice === 'standard' && key !== 'initialTermMonths' && (
-                      <p className="mt-1 text-12 text-zinc-500">{standardTermText(key)}</p>
+                      <p className="mt-1 text-14 text-zinc-500">{standardTermText(key)}</p>
                     )}
                     {choice === 'none' && (
-                      <p className="mt-1 text-12 text-zinc-500">
+                      <p className="mt-1 text-14 text-zinc-500">
                         Not on the proposal. Pick Standard or Custom.
                       </p>
                     )}
@@ -2342,7 +2339,7 @@ function CommercialProposalEditor() {
                     {/* GATE_COMMERCIAL_PROPOSAL_SIGN on (the status line exists): typed
                         wording that differs from the standard blocks online signing. */}
                     {choice === 'custom' && commercialAgreement && termChoiceOf(key, commercialTerms[key]) === 'custom' && (
-                      <p className="mt-1 text-12 text-zinc-500">Custom wording turns off online signing for this proposal.</p>
+                      <p className="mt-1 text-14 text-zinc-500">Custom wording turns off online signing for this proposal.</p>
                     )}
                   </div>
                 );
@@ -2423,7 +2420,7 @@ function CommercialProposalEditor() {
                 ['One-time', totals.oneTime],
                 ...(totals.totalTax > 0 ? [['Tax (taxable lines)', totals.totalTax]] : []),
               ].map(([label, value]) => (
-                <div key={label} className="flex items-center justify-between text-13">
+                <div key={label} className="flex items-center justify-between text-14">
                   <span className="text-zinc-500">{label}</span>
                   <span className="tabular-nums text-zinc-900">{money(value)}</span>
                 </div>
@@ -2448,7 +2445,7 @@ function CommercialProposalEditor() {
               </Button>
 
               {!locked && fixedDeadlinePassed && (
-                <p className="text-13 text-zinc-600">The bid validity date has passed. Save a later Valid through date before sending or marking this proposal won.</p>
+                <p className="text-14 text-zinc-600">The bid validity date has passed. Save a later Valid through date before sending or marking this proposal won.</p>
               )}
               {!locked && !fixedDeadlinePassed && (
                 <Button className="w-full" onClick={sendProposal} disabled={sending || saving}>
@@ -2476,7 +2473,7 @@ function CommercialProposalEditor() {
 
           {(estimate?.sentAt || estimate?.viewedAt) && (
             <Card>
-              <CardBody className="space-y-1 text-12 text-zinc-500">
+              <CardBody className="space-y-1 text-14 text-zinc-500">
                 {estimate?.sentAt && <div>Sent {new Date(estimate.sentAt).toLocaleString()}</div>}
                 {estimate?.viewedAt && <div>Viewed {new Date(estimate.viewedAt).toLocaleString()}</div>}
                 {estimate?.acceptedAt && <div>Won {new Date(estimate.acceptedAt).toLocaleString()}</div>}
@@ -2502,7 +2499,7 @@ function CommercialProposalEditor() {
               <div className={LABEL}>First-year total</div>
               <div className="text-14 tabular-nums text-zinc-900">
                 <span className="font-medium">{money(totals.firstYearTotal)}</span>
-                <span className="text-12 text-zinc-500"> · {money(totals.monthlyEquivalent)}/mo</span>
+                <span className="text-14 text-zinc-500"> · {money(totals.monthlyEquivalent)}/mo</span>
               </div>
             </div>
             {!locked && (
@@ -2514,6 +2511,6 @@ function CommercialProposalEditor() {
           </div>
         </div>
       )}
-    </div>
+    </UiSurface>
   );
 }

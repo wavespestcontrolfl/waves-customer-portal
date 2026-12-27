@@ -2,12 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import {
   Bot,
-  Camera,
   CheckCircle2,
   ChevronDown,
   ExternalLink,
-  FileText,
-  Phone,
   RefreshCw,
   Send,
   Sparkles,
@@ -18,7 +15,7 @@ import { TierMark } from "../../components/admin/TierShield";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { useIntelligenceBar } from "../../hooks/useIntelligenceBar";
 import { adminFetch } from "../../utils/admin-fetch";
-import { cn, Button, Card, CardHeader, Input, SearchInput, Textarea, UiSurface, Dialog, DialogHeader, DialogTitle, DialogBody } from "../../components/ui";
+import { cn, Badge, Button, Card, CardHeader, Input, SearchInput, Textarea, UiSurface, Dialog, DialogHeader, DialogTitle, DialogBody } from "../../components/ui";
 import PendingActionsCard from "../../components/admin/PendingActionsCard";
 import AskBarTools from "../../components/admin/AskBarTools";
 import { WavesFace } from "../../components/WavesIcons";
@@ -27,12 +24,6 @@ import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
 import { EstimateSendProvider, useEstimateSend } from "../../components/admin/EstimateSendDialog";
 
 const BUILD_PROMPT = "Build the estimate from all available evidence. If this is a recognized customer, preserve current services and price only requested additions using the selected lead account context. Verify property facts, protocols, inventory, presentation sections, and per-line margin, then propose the draft for my confirmation.";
-
-function formatGuardrailLaborRate(value) {
-  const rate = Number(value);
-  if (!Number.isFinite(rate) || rate <= 0) return "$35";
-  return Number.isInteger(rate) ? `$${rate}` : `$${rate.toFixed(2)}`;
-}
 
 // Failed-channel retry state persisted per estimate — the server does not
 // record per-channel outcomes, so without this a refresh or revisit after a
@@ -554,63 +545,54 @@ export function LearningPanel({ leadId, user, memories, onReload }) {
   };
 
   return (
-    <details className="group">
-      <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between px-4 py-3 text-ui-body font-medium text-zinc-900">
-        Controlled learning
-        <ChevronDown size={18} className="transition-transform group-open:rotate-180" aria-hidden="true" />
-      </summary>
-      <div className="space-y-4 border-t border-zinc-200 p-4">
-        <p className="text-ui-body leading-6 text-zinc-600">
-          A correction in this chat applies immediately to this estimate. Save repeatable rules here; the agent uses them only after an admin approves them.
-        </p>
-        <Textarea
-          aria-label="Learning rule"
-          value={rule}
-          onChange={(event) => setRule(event.target.value)}
-          placeholder="Example: For this HOA, verify irrigated turf area separately from common-area parcel size."
-          className="w-full min-h-24"
-        />
-        <Input
-          aria-label="Rationale (optional)"
-          value={rationale}
-          onChange={(event) => setRationale(event.target.value)}
-          placeholder="Why this should become a repeatable rule (optional)"
-          className="w-full"
-        />
-        <Button
-          type="button"
-          disabled={saving || rule.trim().length < 12}
-          onClick={submitCandidate}
-          className=""
-        >
-          {saving ? "Saving…" : "Save learning candidate"}
-        </Button>
-        {message && <div className="text-ui-body text-zinc-700">{message}</div>}
-        {memories.length > 0 && (
-          <div className="space-y-2">
-            {memories.slice(0, 12).map((memory) => (
-              <div key={memory.id} className="rounded-sm border border-zinc-200 p-3">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <p className="text-ui-body leading-5 text-zinc-800">{memory.rule_text}</p>
-                  <span className="rounded-full bg-zinc-100 px-2 py-1 text-ui-body text-zinc-600">{memory.status}</span>
-                </div>
-                {user?.role === "admin" && memory.status === "pending" && (
-                  <>
-                    <div className="mt-3 flex gap-2">
-                      <Button variant="primary" type="button" disabled={reviewingId !== null} onClick={() => review(memory.id, "approved")} className="">Approve</Button>
-                      <Button variant="ghost" type="button" disabled={reviewingId !== null} onClick={() => review(memory.id, "rejected")} className="">Reject</Button>
-                    </div>
-                    {reviewError?.id === memory.id && (
-                      <div role="alert" className="mt-2 text-ui-body text-zinc-700">{reviewError.message}</div>
-                    )}
-                  </>
-                )}
+    <div className="space-y-4 p-4">
+      <Textarea
+        aria-label="Learning rule"
+        value={rule}
+        onChange={(event) => setRule(event.target.value)}
+        placeholder="Example: For this HOA, verify irrigated turf area separately from common-area parcel size."
+        className="w-full min-h-24"
+      />
+      <Input
+        aria-label="Rationale (optional)"
+        value={rationale}
+        onChange={(event) => setRationale(event.target.value)}
+        placeholder="Why this should become a repeatable rule (optional)"
+        className="w-full"
+      />
+      <Button
+        type="button"
+        disabled={saving || rule.trim().length < 12}
+        onClick={submitCandidate}
+        className=""
+      >
+        {saving ? "Saving…" : "Save learning candidate"}
+      </Button>
+      {message && <div className="text-ui-body text-zinc-700">{message}</div>}
+      {memories.length > 0 && (
+        <div className="space-y-2">
+          {memories.slice(0, 12).map((memory) => (
+            <div key={memory.id} className="rounded-sm border border-zinc-200 p-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <p className="text-ui-body leading-5 text-zinc-800">{memory.rule_text}</p>
+                <Badge tone="neutral">{memory.status}</Badge>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </details>
+              {user?.role === "admin" && memory.status === "pending" && (
+                <>
+                  <div className="mt-3 flex gap-2">
+                    <Button variant="primary" type="button" disabled={reviewingId !== null} onClick={() => review(memory.id, "approved")} className="">Approve</Button>
+                    <Button variant="ghost" type="button" disabled={reviewingId !== null} onClick={() => review(memory.id, "rejected")} className="">Reject</Button>
+                  </div>
+                  {reviewError?.id === memory.id && (
+                    <div role="alert" className="mt-2 text-ui-body text-zinc-700">{reviewError.message}</div>
+                  )}
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -1062,20 +1044,11 @@ export default function AgentEstimatePage() {
           </SectionCard>
 
           <SectionCard
-            title="Accuracy guardrails"
-            subtitle={`${formatGuardrailLaborRate(context?.pricing_policy?.loaded_labor_rate_per_hour)} loaded labor · 35% collected margin target`}
+            title="Learning rules"
           >
-            <div className="space-y-3 p-4 text-ui-body leading-5 text-zinc-700">
-              <div className="flex gap-2"><CheckCircle2 size={18} className="mt-0.5 shrink-0" aria-hidden="true" /> Pricing engine owns every dollar.</div>
-              <div className="flex gap-2"><FileText size={18} className="mt-0.5 shrink-0" aria-hidden="true" /> Protocol and inventory affect feasibility/review, never price.</div>
-              <div className="flex gap-2"><Camera size={18} className="mt-0.5 shrink-0" aria-hidden="true" /> Photo observations retain per-field confidence and occlusion notes.</div>
-              <div className="flex gap-2"><Phone size={18} className="mt-0.5 shrink-0" aria-hidden="true" /> Existing accounts supply current service/spend; only requested additions are priced.</div>
-            </div>
-            <div className="border-t border-zinc-200">
-              {/* key remounts the panel on lead switch so an in-progress rule
-                  draft can't be submitted with the wrong source_lead_id */}
-              <LearningPanel key={selectedLeadId || "none"} leadId={selectedLeadId} user={user} memories={memories} onReload={loadMemories} />
-            </div>
+            {/* key remounts the panel on lead switch so an in-progress rule
+                draft can't be submitted with the wrong source_lead_id */}
+            <LearningPanel key={selectedLeadId || "none"} leadId={selectedLeadId} user={user} memories={memories} onReload={loadMemories} />
           </SectionCard>
         </aside>
       </div>

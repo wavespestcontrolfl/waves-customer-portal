@@ -2,9 +2,10 @@
  * /api/tech/snap-id — Waves Vision "Snap-to-ID" Button (Pest / Weed / Label / Gate Code).
  *
  * Behind GATE_TECH_SNAP_ID (strict opt-in, ships dark).
- * Stateless: validates JPEG/PNG/WebP photo bytes, calls server/services/tech-snap-id.js,
- * and returns deterministic Waves protocol data from protocols.json. Never stores photos,
- * never reads/writes customer records, and never sends customer messages.
+ * /analyze and /diagnose are stateless: they validate JPEG/PNG/WebP photo bytes, return deterministic Waves
+ * protocol data from protocols.json, never store photos and never read or write customer records.
+ * /read (Diagnose from the approved library) reads the stop's grass and product history and keeps its photos
+ * one year for staff (services/diagnose-reads.js). None of them sends a customer message.
  */
 const express = require('express');
 const rateLimit = require('express-rate-limit');
@@ -17,6 +18,9 @@ const logger = require('../services/logger');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { SNAP_ID_MODE_LIST, analyzeSnapId } = require('../services/tech-snap-id');
 const { diagnosePhotos } = require('../services/tech-diagnose');
+const { readDiagnosis } = require('../services/diagnose-read');
+const { noteRead, saveRead } = require('../services/diagnose-reads');
+const { diagnoseVisit } = require('../services/diagnose-visit');
 
 // Shared express-rate-limit + rateLimitKey identity bucket (matches
 // server/services/dictation-upload.js) so a stuck client cannot bill unbounded
@@ -101,6 +105,45 @@ router.post('/diagnose', requireSnapIdGate, snapIdLimiter, async (req, res) => {
     return res.status(500).json({ error: 'Could not read the photos. Try again.' });
   }
 });
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const short = (value) => (typeof value === 'string' ? value.slice(0, 60) : '');
+// The owner's login only until its reads are proven on real photos (owner 2026-12-27: his phone first).
+const ownerFirst = (req, res, next) => (ibFullAccess(req) ? next() : res.status(404).json({ error: 'Not found' }));
+const answer = (what, run) => async (req, res) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const { status, ...body } = await run(req);
+    return res.status(status).json(body);
+  } catch (err) {
+    logger.error(`[tech-snap-id] ${what} failed (${safeErrorCode(err)})`);
+    return res.status(500).json({ error: 'That did not work. Try again.' });
+  }
+};
+
+// POST /api/tech/snap-id/read: what the photos could be, each with the approved answer for this stop. It counts as one read.
+router.post('/read', requireSnapIdGate, ownerFirst, snapIdLimiter, answer('read', async (req) => {
+  const { images, line, grassType, visitId } = req.body || {};
+  if (visitId && !UUID_RE.test(visitId)) return { status: 400, error: 'Invalid visit' };
+  const readAt = new Date().toISOString(); // an order changed after this shows as changed
+  const visit = visitId ? await diagnoseVisit(req, visitId) : null;
+  if (visitId && !visit) return { status: 404, error: 'That visit was not found.' };
+  const viewer = { isAdmin: req.techRole === 'admin', actorId: req.technicianId };
+  const outcome = await readDiagnosis({ images, line: short(line), grassType: short(grassType), visit, viewer });
+  if (!outcome.ok) return { status: outcome.status, error: outcome.error };
+  const { photos, result, line: readAs } = outcome;
+  // A label or a gate code is only read, never kept.
+  const id = result.text ? null : await saveRead({ technicianId: req.technicianId, visitId: visit?.id || null, line: readAs, photos, result });
+  return { status: 200, id, readAt, result };
+}));
+
+// PATCH /api/tech/snap-id/read/:id: what the person tapped on their own read, and the product they chose.
+router.patch('/read/:id', requireSnapIdGate, ownerFirst, answer('note', async (req) => {
+  const { tapped, seconds, usedProductId } = req.body || {};
+  if (!UUID_RE.test(req.params.id) || (usedProductId && !UUID_RE.test(usedProductId))) return { status: 400, error: 'Invalid id' };
+  const saved = await noteRead({ id: req.params.id, technicianId: req.technicianId, tapped, seconds, usedProductId });
+  return saved ? { status: 200, ok: true } : { status: 404, error: 'Not found' };
+}));
 
 router._resetRateLimiter = () => snapIdStore.resetAll();
 

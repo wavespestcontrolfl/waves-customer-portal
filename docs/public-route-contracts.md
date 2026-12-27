@@ -8704,8 +8704,8 @@ among projects with both `prep_token` and `prep_sent_at`; otherwise it uses
 the visit's `prep_token` only when the visit has `prep_sent_at`, or null.
 Under
 `GATE_FIRST_STOP_RUN_TEXT` (with `GATE_ONE_TEXT_PER_CUSTOMER_DAY`), only on the visit's own ET day, the holder payload also
-carries `runHomes` when the visit is in a run of the same customer's homes back to back
-(`services/first-stop-run.js`): one entry per visit still on the day, in order, with exactly `address` (street line),
+carries `runHomes` when the visit is in a run of the same customer's homes back to back, or of linked jobs
+(`GATE_LINKED_JOBS_ONE_INVOICE`; a job the office unlinked is in no run) (`services/first-stop-run.js`): one entry per visit still on the day, in order, with exactly `address` (street line),
 `service`, `windowStart` (null when the hour is not promised) and `state`; no ids, tokens, notes, access codes, city or
 coordinates. The link opens with no sign-in and is also sent to an account's service contacts, so the key is absent on
 any account with a service contact or a third-party payer (`linkReachesOnlyAccountHolder`, the add-a-service cards' rule),

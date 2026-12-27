@@ -1,0 +1,62 @@
+'use strict';
+
+// Every Diagnose read, kept one year for staff only (owner 2026-12-27): its photos, what it showed, what was tapped and how fast, and
+// the owner's own name for it. This is how the reads are proven before a technician is alone with them. Never a customer reader.
+const crypto = require('crypto');
+const db = require('../models/db');
+const logger = require('./logger');
+const PhotoService = require('./photos');
+
+const PREFIX = 'diagnose-reads/';
+const TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+const reads = () => db('diagnose_reads');
+const codeOf = (err) => err?.code || err?.name || 'Error';
+
+// Takes a read and its photos away. A photo that would not delete keeps its row, so the nightly sweep can still find it.
+async function removeRead(id, keys) {
+  const results = await Promise.allSettled(keys.map((key) => PhotoService.deletePhoto(key)));
+  return results.every(({ status }) => status === 'fulfilled') ? reads().where({ id }).del() : 0;
+}
+
+/** Keeps one read. A failure never loses the answer on the screen: it only goes unsaved, and the id is null. The row is written before
+ *  its photos, so no photo is ever in storage without a row that names it. */
+async function saveRead({ technicianId, visitId, line, photos, result }) {
+  const files = photos.map((photo) => ({ ...photo, key: `${PREFIX}${crypto.randomUUID()}.${TYPES[photo.mimeType]}` }));
+  const keys = files.map(({ key }) => key);
+  let id = null;
+  try {
+    [{ id }] = await reads().insert({
+      technician_id: technicianId, scheduled_service_id: visitId, line: line || null, photo_keys: JSON.stringify(keys),
+      shows: result.shows, shown: JSON.stringify(result.rows.map(({ slug, answer }) => ({ slug, answer: answer.answer }))), opened: result.open,
+    }).returning('id');
+    for (const { key, data, mimeType } of files) await PhotoService.putPhotoBuffer(key, Buffer.from(data, 'base64'), mimeType);
+    return id;
+  } catch (err) {
+    logger.warn(`[diagnose-reads] not saved: ${codeOf(err)}`);
+    if (id) await removeRead(id, keys).catch((gone) => logger.warn(`[diagnose-reads] not taken back: ${codeOf(gone)}`));
+    return null;
+  }
+}
+
+/** What the person did with their own read: the row they tapped ('not-sure' too) and after how long, and the product they chose. */
+async function noteRead({ id, technicianId, tapped, seconds, usedProductId }) {
+  const time = Number(seconds);
+  const change = {
+    ...(tapped && { tapped: String(tapped).slice(0, 80) }),
+    ...(tapped && time >= 0 && { seconds_to_tap: Math.min(Math.round(time * 10) / 10, 9999) }),
+    ...(usedProductId && { used_product_id: usedProductId }),
+  };
+  if (!Object.keys(change).length) return false;
+  return (await reads().where({ id, technician_id: technicianId }).update(change)) === 1;
+}
+
+/** Photos and reads over a year old go. A photo that would not delete keeps its read, so the next night tries again. */
+async function purgeOldReads({ limit = 200 } = {}) {
+  const old = await reads().whereRaw("created_at < now() - interval '1 year'").orderBy('created_at').limit(limit).select('id', 'photo_keys');
+  let gone = 0;
+  for (const { id, photo_keys: keys } of old) gone += await removeRead(id, keys);
+  if (gone) logger.info(`[diagnose-reads] removed ${gone} read(s) older than a year`);
+  return gone;
+}
+
+module.exports = { noteRead, purgeOldReads, saveRead };

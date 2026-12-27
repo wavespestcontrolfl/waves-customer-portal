@@ -5,9 +5,11 @@
 const crypto = require('crypto');
 const db = require('../models/db');
 const PhotoService = require('./photos');
+const { heldDocuments, heldColumns, documentLink } = require('./protocol-product-documents');
 const { readProductDocument } = require('./estimate-product-docs');
 
-const COLUMNS = { label: 'label_url', sds: 'sds_url' };
+const TYPES = ['label', 'sds'];
+const REFERENCE_ID = /^document-/;
 // SiteOne refuses a server's download, so the portal carries its own copy of this exact label (read 2026-12-23).
 const COPIES = {
   'https://www.siteone.com/medias/sys_master/PimProductImages/assets/ProductAssets/US/LESCO/labelAsset/d00001542-label/d00001542-label.pdf':
@@ -58,11 +60,16 @@ function readDocument(url, options) {
   return entry.bytes;
 }
 
-/** The catalog's address for a product's label or safety sheet, or null. */
-async function productDocumentUrl(productId, type) {
-  const column = Object.hasOwn(COLUMNS, type) ? COLUMNS[type] : null;
-  const product = column && await db('products_catalog').where({ id: productId }).first(column);
-  return product?.[column] || null;
+// A link can end in the page it opens at (#page=5): the file is the same.
+const fileOf = (url) => String(url).split('#')[0];
+
+/** The address the portal holds for a product's label or safety sheet, or null. `named` is the one the screen shows: when the portal no
+ *  longer holds it, the answer is null, never another edition. */
+async function productDocumentUrl(productId, type, named) {
+  if (!TYPES.includes(type)) return null;
+  const row = REFERENCE_ID.test(productId) ? null : await db('products_catalog').where({ id: productId }).first(heldColumns);
+  const held = heldDocuments(productId, type, row);
+  return (named ? held.find((url) => [url, documentLink(url)].map(fileOf).includes(fileOf(named))) : held[0]) || null;
 }
 
 module.exports = { copyKey, productDocumentUrl, readDocument };

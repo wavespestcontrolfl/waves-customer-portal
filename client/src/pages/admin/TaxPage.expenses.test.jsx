@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Tax > Expenses: Records is the year's total, and "Show 50 more" reads the next page of the same year.
+// Tax > Expenses: the footer counts the year's total, and "Show 50 more" reads the next page of the same year.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -34,7 +34,6 @@ const mount = () => render(<MemoryRouter><ExpensesTab /></MemoryRouter>);
 it('shows the total, pages to the end, and starts over when the year changes', async () => {
   mount();
   expect(await screen.findByText('50 of 120 shown')).toBeInTheDocument();
-  expect(screen.getByText('120')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Show 50 more' }));
   expect(await screen.findByText('100 of 120 shown')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Show 20 more' }));

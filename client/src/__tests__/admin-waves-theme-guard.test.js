@@ -341,3 +341,20 @@ describe('Waves Admin V2 theme & dark-mode guard (2026-12-19)', () => {
     expect(WAVES_CSS).toContain('html.admin-app[data-admin-theme="dark"]:has(.admin-shell-v2) [data-focused-box-mic="true"]');
   });
 });
+
+// Every admin card and control reads its corner from the two --corner-* values
+// (owner 2026-12-19: 14px cards). A customer page inside the admin app keeps its own.
+describe('admin corners', () => {
+  const css = readFileSync(resolve(SRC_ROOT, 'styles/admin-waves.css'), 'utf8');
+
+  it('rounds the shared Tailwind scale through the admin corner values', async () => {
+    const { default: config } = await import('../../tailwind.config.js');
+    const radius = config.theme.extend?.borderRadius || config.theme.borderRadius;
+    for (const step of ['DEFAULT', 'xs', 'sm']) expect(radius[step]).toMatch(/^var\(--corner-control, /);
+    for (const step of ['md', 'lg']) expect(radius[step]).toMatch(/^var\(--corner-panel, /);
+  });
+
+  it('sets the admin corners and leaves glass customer pages alone', () => {
+    expect(css).toMatch(/html\.admin-app:not\(\[data-glass-theme\]\), html:has\(\.admin-shell-v2\) \{\s*--corner-control: 10px;\s*--corner-panel: 14px;/);
+  });
+});

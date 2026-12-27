@@ -16,7 +16,7 @@ const resolveColors = (colors) => (colors ? { ...COLORS, ...colors } : COLORS);
 const makeStyles = (c) => ({
   label: { fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: c.text, margin: '16px 0 6px', fontFamily: "var(--tfx-font, 'Roboto', system-ui, sans-serif)" },
   framedLabel: { fontSize: 14, fontWeight: 500, lineHeight: 1.4, color: c.text, margin: '0 0 6px', fontFamily: "var(--tfx-font, 'Roboto', system-ui, sans-serif)" },
-  framedBox: { border: `1px solid ${c.border}`, borderRadius: 2, padding: '10px 12px', margin: '0 0 14px', fontSize: 14, lineHeight: 1.5, background: c.card, color: c.text },
+  framedBox: { border: `1px solid ${c.border}`, borderRadius: 'var(--corner-control, 2px)', padding: '10px 12px', margin: '0 0 14px', fontSize: 14, lineHeight: 1.5, background: c.card, color: c.text },
   muted: { fontSize: 14, color: c.muted, margin: '3px 0 0' },
   body: { fontSize: 14, color: c.text, margin: '2px 0 0', whiteSpace: 'pre-wrap' },
 });
@@ -39,7 +39,7 @@ function PhotoThumbs({ photos, border = COLORS.border }) {
           aria-label="Open customer photo"
           style={{ padding: 0, border: `1px solid ${border}`, borderRadius: 6, background: 'transparent', cursor: 'pointer', lineHeight: 0 }}
         >
-          <img src={photo.url} alt="Customer-sent photo" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 5, display: 'block' }} />
+          <img src={photo.url} alt="Customer-sent photo" style={{ width: 56, height: 56, objectFit: 'cover', borderRadius: 'var(--corner-control, 5px)', display: 'block' }} />
         </button>
       ))}
     </div>

@@ -39,7 +39,7 @@ function adminFetch(path, options = {}) {
 // Visit-cadence variants the tech can swap to at the door. These map to
 // serviceType strings the server already recognises (matches the pattern
 // used by estimate-converter + services-dropdown). Keeping the labels
-// short and Square-style — the full marketing names live elsewhere.
+// short — the full marketing names live elsewhere.
 // "Monthly" is a visit cadence, never a billing term (owner ruling 2026-09-01:
 // never bill monthly). Visits stamped by the old "Billed Monthly" label still
 // match the monthly pattern; "Bi-Monthly" does not.

@@ -5,6 +5,7 @@ import {
   VERIFIED_EMERGENCY_ROOMS, WAVES_OFFICE_CONTACT, downloadEmergencyVcard,
   facilityDirectionsHref, nearestErMapsHref,
 } from '../../constants/emergencyDirectory';
+import ProductDocumentLink from '../ProductDocumentLink';
 import useEmergencySosOutbox from '../../hooks/useEmergencySosOutbox';
 import { ActionFeedback, Button, buttonStyles, Field, Input, SearchInput, Tab, TabList, Tabs, UiSurface } from '../ui';
 
@@ -157,7 +158,7 @@ function ChemicalIndexSection({ sdsList, sdsQuery, setSdsQuery }) {
               </div>
             </div>
             {item.sdsUrl
-              ? <a className={buttonStyles({ density: 'comfortable', className: 'min-h-12 shrink-0 no-underline' })} href={item.sdsUrl} target="_blank" rel="noopener noreferrer">SDS</a>
+              ? <ProductDocumentLink product={item} type="sds" url={item.sdsUrl} className={buttonStyles({ density: 'comfortable', className: 'min-h-12 shrink-0 no-underline' })}>SDS</ProductDocumentLink>
               : <span className="text-14 text-zinc-500 shrink-0">No SDS link — use truck binder</span>}
           </div>
         ))}

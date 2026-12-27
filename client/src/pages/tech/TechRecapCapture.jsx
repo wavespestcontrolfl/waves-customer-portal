@@ -454,7 +454,7 @@ export default function TechRecapCapture({ service, request, staffId, recoverySt
   const visiblePendingFile = pendingFile?.serviceId === serviceId ? pendingFile.file : null;
   const captureDisabled = Boolean(uploading) + Boolean(failedUpload) + Boolean(restoringFor === serviceId) > 0;
   const captureState = captureDisabled ? { cursor: 'default', opacity: 0.65 } : { cursor: 'pointer', opacity: 1 };
-  const chip = { display: 'flex', alignItems: 'center', gap: 7, padding: '12px 10px', borderRadius: 4, background: C.bg, border: `1px solid ${C.border}`, color: C.text, fontSize: 14, fontWeight: 500, cursor: 'pointer', textAlign: 'left' };
+  const chip = { display: 'flex', alignItems: 'center', gap: 7, padding: '12px 10px', borderRadius: 'var(--corner-control, 4px)', background: C.bg, border: `1px solid ${C.border}`, color: C.text, fontSize: 14, fontWeight: 500, cursor: 'pointer', textAlign: 'left' };
 
   return (
     <div style={{ background: C.card, border: `0.5px solid ${C.border}`, borderRadius: 6, padding: 14, marginTop: 10 }}>
@@ -473,8 +473,8 @@ export default function TechRecapCapture({ service, request, staffId, recoverySt
       {items.length > 0 && (
         <div style={{ display: 'grid', gap: 8, marginBottom: 10 }}>
           {items.map((m) => (
-            <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 10, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 4, padding: 8 }}>
-              <div style={{ width: 38, height: 38, borderRadius: 4, background: C.bg, border: `1px solid ${C.border}`, flexShrink: 0 }} />
+            <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 10, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 'var(--corner-control, 4px)', padding: 8 }}>
+              <div style={{ width: 38, height: 38, borderRadius: 'var(--corner-control, 4px)', background: C.bg, border: `1px solid ${C.border}`, flexShrink: 0 }} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontSize: 14, fontWeight: 500, color: C.text, textTransform: 'capitalize' }}>{m.role}</div>
                 <div style={{ fontSize: 14, color: C.teal }}>“{m.caption}”</div>
@@ -495,15 +495,15 @@ export default function TechRecapCapture({ service, request, staffId, recoverySt
                 {failedUpload.file.name} · {ROLE_LABELS.get(failedUpload.role)}
               </div>
               <div style={{ display: 'flex', gap: 8, marginTop: 9 }}>
-                {failedUpload.retryable && <button type="button" onClick={() => upload(failedUpload)} style={{ flex: 1, minHeight: 44, padding: 10, borderRadius: 4, border: 'none', background: C.action, color: C.onAction, fontWeight: 500, fontSize: 14, cursor: 'pointer' }}>Retry</button>}
-                <button type="button" disabled={failedUpload.discardPending} onClick={discardFailedUpload} style={{ flex: 1, minHeight: 44, padding: 10, borderRadius: 4, border: `1px solid ${C.border}`, background: 'none', color: C.text, fontWeight: 500, fontSize: 14, cursor: 'pointer' }}>{discardButtonLabel(failedUpload)}</button>
+                {failedUpload.retryable && <button type="button" onClick={() => upload(failedUpload)} style={{ flex: 1, minHeight: 44, padding: 10, borderRadius: 'var(--corner-control, 4px)', border: 'none', background: C.action, color: C.onAction, fontWeight: 500, fontSize: 14, cursor: 'pointer' }}>Retry</button>}
+                <button type="button" disabled={failedUpload.discardPending} onClick={discardFailedUpload} style={{ flex: 1, minHeight: 44, padding: 10, borderRadius: 'var(--corner-control, 4px)', border: `1px solid ${C.border}`, background: 'none', color: C.text, fontWeight: 500, fontSize: 14, cursor: 'pointer' }}>{discardButtonLabel(failedUpload)}</button>
               </div>
             </>
           )}
         </div>
       )}
       <div style={{ display: 'flex', gap: 8 }}>
-        <button type="button" disabled={captureDisabled} onClick={openPicker(fileRef)} style={{ flex: 1, minHeight: 44, padding: 12, borderRadius: 4, border: 'none', background: C.action, color: C.onAction, fontWeight: 500, fontSize: 14, ...captureState }}>
+        <button type="button" disabled={captureDisabled} onClick={openPicker(fileRef)} style={{ flex: 1, minHeight: 44, padding: 12, borderRadius: 'var(--corner-control, 4px)', border: 'none', background: C.action, color: C.onAction, fontWeight: 500, fontSize: 14, ...captureState }}>
           {captureButtonLabel(uploading, failedUpload)}
         </button>
       </div>
@@ -520,7 +520,7 @@ export default function TechRecapCapture({ service, request, staffId, recoverySt
                 <button type="button" key={c.role} onClick={() => tag(c.role)} style={chip}><span style={{ width: 9, height: 9, borderRadius: '50%', background: C.teal, flexShrink: 0 }} />{c.label}</button>
               ))}
             </div>
-            {!showMore && <button type="button" onClick={() => setShowMore(true)} style={{ marginTop: 9, width: '100%', padding: 10, borderRadius: 4, background: 'none', border: `1px solid ${C.border}`, color: C.muted, fontSize: 14, cursor: 'pointer' }}>More</button>}
+            {!showMore && <button type="button" onClick={() => setShowMore(true)} style={{ marginTop: 9, width: '100%', padding: 10, borderRadius: 'var(--corner-control, 4px)', background: 'none', border: `1px solid ${C.border}`, color: C.muted, fontSize: 14, cursor: 'pointer' }}>More</button>}
           </div>
         </div>
       )}

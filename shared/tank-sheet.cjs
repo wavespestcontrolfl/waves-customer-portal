@@ -338,8 +338,8 @@ function mixBlocks(method, tankWarnings) {
 function productLinks(product) {
   const label = productLabelLink(product);
   return { links: [
-    label ? { text: "Product label", href: label.href } : { text: "Product label document not on file" },
-    product.sdsUrl ? { text: "Safety data sheet", href: product.sdsUrl } : { text: "SDS not on file" },
+    label ? { text: "Product label", href: label.href, type: label.source === "on_file" ? "label" : null } : { text: "Product label document not on file" },
+    product.sdsUrl ? { text: "Safety data sheet", href: product.sdsUrl, type: "sds" } : { text: "SDS not on file" },
   ] };
 }
 

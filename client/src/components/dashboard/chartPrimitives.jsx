@@ -139,7 +139,7 @@ export function SplitBar({ parts }) {
       <ul className="m-0 mt-2 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-14 text-ink-secondary">
         {parts.map((part) => (
           <li key={part.label} className="flex items-center gap-1.5">
-            <span aria-hidden="true" className="h-2.5 w-2.5 rounded-xs" style={{ background: part.color }} />
+            <span aria-hidden="true" className="h-2.5 w-2.5 rounded-[3px]" style={{ background: part.color }} />
             {part.label} <span className="font-medium text-zinc-900 u-nums">{part.value ?? part.amount}</span>
           </li>
         ))}

@@ -463,6 +463,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/tech/snap-id` | tech-snap-id |
 | POST | `/api/tech/snap-id/analyze` | tech-snap-id |
 | POST | `/api/tech/snap-id/diagnose` | tech-snap-id |
+| POST | `/api/tech/snap-id/read` | tech-snap-id |
+| PATCH | `/api/tech/snap-id/read/:id` | tech-snap-id |
 | POST | `/api/tech/social/generate` | tech-social |
 | GET | `/api/tech/social/locations` | tech-social |
 | POST | `/api/tech/social/publish` | tech-social |

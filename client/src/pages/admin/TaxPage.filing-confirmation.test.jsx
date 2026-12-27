@@ -109,17 +109,19 @@ it('asks for the amount first, then the confirmation number, when marking paid',
   expect(puts[0].body).toMatchObject({ status: 'paid', amountPaid: 120.5, confirmationNumber: 'PAY-1' });
 });
 
-it('keeps a Late filing in the open list with its status control; All caught up only when none is open', async () => {
+it('keeps a Late filing in the open list with its status control, and shows no Deadlines list once none is open', async () => {
   list = [{ ...filings[0], status: 'late' }, filings[1]];
   const first = render(<FilingCalendarTab />);
   await waitFor(() => expect(screen.getByText('Form 941 — Q1 2099')).toBeInTheDocument());
   expect(screen.getByLabelText('Filing status')).toHaveValue('late');
-  expect(screen.queryByText('All caught up!')).toBeNull();
+  expect(screen.getByText('Deadlines')).toBeInTheDocument();
   expect(screen.getByText('Completed (1)')).toBeInTheDocument();
   first.unmount();
   list = [filings[1]];
   render(<FilingCalendarTab />);
-  await waitFor(() => expect(screen.getByText('All caught up!')).toBeInTheDocument());
+  expect(await screen.findByText('Completed (1)')).toBeInTheDocument();
+  expect(screen.queryByText('Deadlines')).toBeNull();
+  expect(screen.queryByLabelText('Filing status')).toBeNull();
 });
 
 it('treats skipped filings as completed and hides skipped from payroll rows', async () => {

@@ -9,6 +9,12 @@ html.admin-app,
   --waves-gold-border: #e0bd00;
   --waves-gold-ink: #04395e;
 }
+/* The Tailwind rounded-* scale reads these, so no admin screen draws square corners.
+   A customer (glass) page previewed under /admin has no shell and keeps its own corners. */
+html.admin-app:not([data-glass-theme]), html:has(.admin-shell-v2) {
+  --corner-control: 10px;
+  --corner-panel: 14px;
+}
 .admin-shell-v2,
 html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *),
 html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-field, .tech-field *) {

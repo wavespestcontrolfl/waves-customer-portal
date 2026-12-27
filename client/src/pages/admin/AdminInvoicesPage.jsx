@@ -3942,7 +3942,7 @@ function ApplyCreditModal({
 }
 
 // ── Record Payment Modal ──
-// Square-parity flow: log cash / check / Zelle / other against an open
+// Log cash / check / Zelle / other against an open
 // invoice, mark it paid, and (by default) fire the receipt in the same
 // call. Reference field captures check #, Zelle confirmation, etc.
 // What is still owed on an invoice, in cents (the server's invoiceAmountDue: total, less account credit, less money already received).

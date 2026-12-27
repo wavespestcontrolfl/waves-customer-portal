@@ -115,7 +115,7 @@ function PeriodBadges({ sheet }) {
 }
 
 const DOR_FILING_NOTE = (
-  <div className="text-sm text-ink-secondary">File on the Florida Department of Revenue site and copy these numbers across. Enter the "less" lines as positive amounts, as shown.</div>
+  <div className="text-sm text-ink-secondary">On the Florida site, enter the "less" lines as positive amounts.</div>
 );
 
 function FilingBox({ sheet, busy, onMarkFiled }) {
@@ -128,7 +128,7 @@ function FilingBox({ sheet, busy, onMarkFiled }) {
     return (
       <>
         {DOR_FILING_NOTE}
-        <div className="text-sm text-ink-secondary">No filing calendar row for this period, so it cannot be marked filed here.</div>
+        <div className="text-sm text-ink-secondary">This period is not in Filings, so it cannot be marked filed here.</div>
       </>
     );
   }
