@@ -54,7 +54,7 @@ describe("ProtocolPanel mix previews", () => {
     await act(async () => { render(<ProtocolPanel service={service} onClose={() => {}} />); });
     const opener = await screen.findByRole('button', { name: 'SOP' });
     expect(screen.queryByText('September visit')).not.toBeInTheDocument(); // its steps are in the SOP
-    expect(screen.queryByText('Annual Protocol Calendar')).not.toBeInTheDocument();
+    expect(screen.queryByText('Full year')).not.toBeInTheDocument();
     opener.focus();
     fireEvent.click(opener);
     for (const text of ['September visit', 'Inspect the marked area.', 'Read the source notes.']) expect(within(screen.getByRole('dialog', { name: 'Service SOP' })).getByText(text)).toBeVisible();
@@ -79,8 +79,8 @@ describe("ProtocolPanel mix previews", () => {
     });
     render(<ProtocolPanel service={service} onClose={() => {}} />);
     const selected = within(await screen.findByRole("group", { name: "Selected product" }));
-    expect(selected.getByText("30 fl_oz")).toBeVisible();
-    expect(selected.getByText("60 fl_oz/tank")).toBeVisible();
+    expect(selected.getByText("30 fl oz")).toBeVisible();
+    expect(selected.getByText("60 fl oz/tank")).toBeVisible();
     expect(selected.queryByText("Optional preview")).not.toBeInTheDocument();
     expect(selected.queryByText(/999|1998/)).not.toBeInTheDocument();
     const rescue = within(screen.getByRole("group", { name: "Rescue product" }));
@@ -90,8 +90,8 @@ describe("ProtocolPanel mix previews", () => {
     expect(rescue.getByText("5.8 oz/tank")).toBeVisible();
     const premium = within(screen.getByRole("group", { name: "Premium product" }));
     expect(premium.getByText("Optional preview")).toBeVisible();
-    expect(premium.getByText("90 fl_oz")).toBeVisible();
-    expect(premium.getByText("180 fl_oz/tank")).toBeVisible();
+    expect(premium.getByText("90 fl oz")).toBeVisible();
+    expect(premium.getByText("180 fl oz/tank")).toBeVisible();
     // Previewing does not select products or submit applications.
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(fetch.mock.calls.every(([, options]) => !options.method || options.method === "GET")).toBe(true);
@@ -236,11 +236,11 @@ describe("ProtocolPanel independent request failures", () => {
     expect(screen.getByText("2.9 oz")).toBeVisible();
     expect(screen.getByText("5.8 oz/tank")).toBeVisible();
     expect(screen.getByText(/Fixture calibrated rig/)).toBeVisible();
-    expect(screen.queryByText("Annual Protocol Calendar")).not.toBeInTheDocument();
+    expect(screen.queryByText("Full year")).not.toBeInTheDocument();
 
     failProgram = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Annual Protocol Calendar")).toBeVisible();
+    expect(await screen.findByText("Full year")).toBeVisible();
     expect(screen.getByText("Current mix product")).toBeVisible();
     expect(screen.queryByText("Lawn protocol unavailable")).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

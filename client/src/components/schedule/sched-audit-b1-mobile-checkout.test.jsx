@@ -369,7 +369,7 @@ describe('Schedule & Dispatch audit Batch 1 — Mobile Checkout, Payment & Fast 
     const onClose = vi.fn();
 
     render(<MarkPrepaidModal service={SAMPLE_SERVICE} onClose={onClose} onSaved={() => {}} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Save prepayment' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     const closeBtn = screen.getByRole('button', { name: 'Close' });
     expect(closeBtn).toBeDisabled();

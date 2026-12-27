@@ -1051,7 +1051,7 @@ function fmtProtocolNumber(value, suffix = "") {
 // fl oz) on its own basis: nothing a tech sees is in mL (owner ruling
 // 2026-09-29), whatever unit a protocol product is given.
 function mixQuantityText(amount, unit) {
-  if (!isMlUnit(unit)) return `${fmtProtocolNumber(amount)} ${unit || ""}`;
+  if (!isMlUnit(unit)) return `${fmtProtocolNumber(amount)} ${String(unit || "").replace("_", " ")}`;
   const basis = String(unit).split("/").slice(1).join("/").trim();
   return `${formatMeasuredAmount(amount, "ml") || "— fl oz"}${basis ? `/${basis}` : ""}`;
 }
@@ -7582,6 +7582,7 @@ function currentETMonthNumber() {
 }
 
 const NO_TICKS = [];
+const templateMonth = ({ month }) => (month && month !== "Any" ? ` · ${month}` : "");
 
 const PROTOCOL_THEME = {
   bg: "var(--surface-page, #f3f7fa)",
@@ -7635,7 +7636,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
   const [lawnContext, setLawnContext] = useState({ trackKey: null, lawnSqft: null });
   const [serviceProtocol, setServiceProtocol] = useState(null);
   const [matchedProtocolVisit, setMatchedProtocolVisit] = useState(null);
-  const [protocolMatchReason, setProtocolMatchReason] = useState(null);
   const [productLabels, setProductLabels] = useState([]);
   const [loading, setLoading] = useState(true);
   // Job card (GATE_JOB_CARD): { enabled:false } from the server shows the older tabs instead of the one screen.
@@ -7792,7 +7792,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
     setLawnContext({ trackKey: null, lawnSqft: null });
     setServiceProtocol(null);
     setMatchedProtocolVisit(null);
-    setProtocolMatchReason(null);
 
     (async () => {
       const failedSections = [];
@@ -7858,7 +7857,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
       setLawnContext({ trackKey, lawnSqft, turf: profileResponse });
       setServiceProtocol(sp?.program || null);
       setMatchedProtocolVisit(sp?.matchedVisit || null);
-      setProtocolMatchReason(sp?.reason || null);
       setLoading(false);
     })().catch(() => {
       if (!cancelled) {
@@ -7888,13 +7886,12 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
 
   // Only without a job card (its gate off, or its read failed): the one screen has no tabs.
   const SECTIONS = [
-    ...(isLawn ? [{ id: "lawn_plan", label: "Plan", count: null }] : []),
+    ...(isLawn ? [{ id: "lawn_plan", label: "Plan" }] : []),
     ...(isLawn
       ? [
           {
             id: "lawn_protocol",
             label: "Lawn",
-            count: lawnProtocol?.visits?.length || null,
           },
         ]
       : []),
@@ -7902,10 +7899,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
       ? [
           {
             id: "service_protocol",
-            label: " Protocol",
-            count: matchedProtocolVisit
-              ? 1
-              : serviceProtocol?.visits?.length || null,
+            label: "Protocol",
           },
         ]
       : []),
@@ -8044,8 +8038,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                 fontWeight: active ? 600 : 500,
               }}
             >
-              {s.label.trim()}
-              {s.count !== null ? ` (${s.count})` : ""}
+              {s.label}
             </button>
           );
         })}
@@ -8055,7 +8048,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
         {loadErrors.length > 0 && !jobCardEnabled && !jobCardLoading && activeSection !== "lawn_plan" && (
           <div role="alert" style={{ border: `1px solid ${D.border}`, padding: 12, marginBottom: 16, fontSize: 14, color: D.text }}>
             <div>Could not load: {loadErrors.join(", ")}.</div>
-            <div style={{ marginTop: 4 }}>Available guidance is shown below.</div>
             <button
               type="button"
               onClick={() => { if (jobCardError) rereadCard(); setLoadAttempt((attempt) => attempt + 1); }}
@@ -8102,20 +8094,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
             {activeSection === "lawn_protocol" && isLawn && (
               <div>
                 {" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 4,
-                  }}
-                >
-                  {lawnProtocol?.name || "Lawn Protocol"}
-                </div>{" "}
-                <div style={{ fontSize: 14, color: D.muted, marginBottom: 12 }}>
-                  Current month products, mix math, tank calibration, and full
-                  annual calendar
-                </div>
                 {!lawnContext.trackKey ? (
                   <div
                     style={{
@@ -8230,8 +8208,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 fontSize: 14,
                                 fontWeight: 500,
                                 color: D.teal,
-                                textTransform: "uppercase",
-                                letterSpacing: 0.6,
                               }}
                             >
                               Visit {lawnMix.visit?.visit} — {lawnMix.month}
@@ -8320,7 +8296,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                   </div>{" "}
                                   <div
                                     style={{
-                                      fontSize: 10,
+                                      fontSize: 14,
                                       color: D.muted,
                                       lineHeight: 1.4,
                                     }}
@@ -8366,12 +8342,10 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 fontSize: 14,
                                 fontWeight: 500,
                                 color: D.muted,
-                                textTransform: "uppercase",
-                                letterSpacing: 0.6,
                                 marginBottom: 6,
                               }}
                             >
-                              Mixing Order
+                              Mixing order
                             </div>
                             {lawnMix.mixingOrder.map((step) => (
                               <div
@@ -8411,8 +8385,6 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 fontSize: 14,
                                 fontWeight: 500,
                                 color: D.muted,
-                                textTransform: "uppercase",
-                                letterSpacing: 0.6,
                                 marginBottom: 6,
                               }}
                             >
@@ -8454,7 +8426,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                             marginBottom: 8,
                           }}
                         >
-                          Annual Protocol Calendar
+                          Full year
                         </div>
                         {(lawnProtocol.visits || []).map((v) => (
                           <div
@@ -8487,7 +8459,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 Visit {v.visit} · {v.month}
                               </div>{" "}
                               <div style={{ fontSize: 14, color: D.muted }}>
-                                Legacy mat: ${v.material_cost || "—"}
+                                {v.material_cost ? `Materials $${v.material_cost}` : null}
                               </div>{" "}
                             </div>{" "}
                             <div
@@ -8516,7 +8488,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                             {stripLegacyBoilerplate(v.notes) && (
                               <div
                                 style={{
-                                  fontSize: 10,
+                                  fontSize: 14,
                                   color: D.muted,
                                   lineHeight: 1.4,
                                   marginTop: 6,
@@ -8547,17 +8519,11 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                       fontSize: 14,
                       fontWeight: 500,
                       color: D.heading,
-                      marginBottom: 4,
+                      marginBottom: 12,
                     }}
                   >
                     {serviceProtocol.name}
                   </div>{" "}
-                  <div
-                    style={{ fontSize: 14, color: D.muted, marginBottom: 12 }}
-                  >
-                    Best matching template first, with the full service-line
-                    protocol available below.
-                  </div>
                   {(serviceProtocol.notes || []).map((note, i) => (
                     <div
                       key={i}
@@ -8599,15 +8565,13 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                           {" "}
                           <div
                             style={{
-                              fontSize: 10,
+                              fontSize: 14,
                               fontWeight: 500,
                               color: D.teal,
-                              textTransform: "uppercase",
-                              letterSpacing: 0.6,
                               marginBottom: 3,
                             }}
                           >
-                            Matched Template
+                            This visit
                           </div>{" "}
                           <div
                             style={{
@@ -8616,47 +8580,24 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                               color: D.heading,
                             }}
                           >
-                            Template {matchedProtocolVisit.visit} ·{" "}
-                            {matchedProtocolVisit.month}
+                            Template {matchedProtocolVisit.visit}{templateMonth(matchedProtocolVisit)}
                           </div>{" "}
                           <div
                             style={{
-                              fontSize: 10,
+                              fontSize: 14,
                               color: D.muted,
                               marginTop: 2,
                             }}
                           >
-                            {matchedProtocolVisit.notes ||
-                              protocolMatchReason ||
-                              "Best match for this service"}
+                            {matchedProtocolVisit.notes}
                           </div>{" "}
                         </div>{" "}
-                        <div
-                          style={{
-                            textAlign: "right",
-                            fontSize: 10,
-                            color: D.muted,
-                            flexShrink: 0,
-                          }}
-                        >
-                          {" "}
-                          <div>
-                            Legacy Mat:{" "}
-                            {matchedProtocolVisit.material_cost || "inventory"}
-                          </div>{" "}
-                          <div>
-                            Labor:{" "}
-                            {matchedProtocolVisit.labor_cost || "standard"}
-                          </div>{" "}
                         </div>{" "}
-                      </div>{" "}
                       <div
                         style={{
                           fontSize: 14,
                           fontWeight: 500,
                           color: D.teal,
-                          textTransform: "uppercase",
-                          letterSpacing: 0.5,
                           marginBottom: 4,
                         }}
                       >
@@ -8680,13 +8621,11 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                               fontSize: 14,
                               fontWeight: 500,
                               color: D.muted,
-                              textTransform: "uppercase",
-                              letterSpacing: 0.5,
                               marginTop: 10,
                               marginBottom: 4,
                             }}
                           >
-                            Conditional / Follow-up
+                            Also
                           </div>{" "}
                           <div
                             style={{
@@ -8707,12 +8646,10 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                       fontSize: 14,
                       fontWeight: 500,
                       color: D.muted,
-                      textTransform: "uppercase",
-                      letterSpacing: 0.6,
                       margin: "12px 0 8px",
                     }}
                   >
-                    Full Program
+                    Full program
                   </div>
                   {(serviceProtocol.visits || [])
                     .filter(
@@ -8749,40 +8686,24 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 color: D.heading,
                               }}
                             >
-                              Template {v.visit} · {v.month}
+                              Template {v.visit}{templateMonth(v)}
                             </div>{" "}
                             <div
                               style={{
-                                fontSize: 10,
+                                fontSize: 14,
                                 color: D.muted,
                                 marginTop: 2,
                               }}
                             >
-                              {v.notes || "Standard service workflow"}
+                              {v.notes}
                             </div>{" "}
                           </div>{" "}
-                          <div
-                            style={{
-                              textAlign: "right",
-                              fontSize: 10,
-                              color: D.muted,
-                              flexShrink: 0,
-                            }}
-                          >
-                            {" "}
-                            <div>
-                              Legacy Mat: {v.material_cost || "inventory"}
-                            </div>{" "}
-                            <div>Labor: {v.labor_cost || "standard"}</div>{" "}
                           </div>{" "}
-                        </div>{" "}
                         <div
                           style={{
                             fontSize: 14,
                             fontWeight: 500,
                             color: D.teal,
-                            textTransform: "uppercase",
-                            letterSpacing: 0.5,
                             marginBottom: 4,
                           }}
                         >
@@ -8806,13 +8727,11 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                                 fontSize: 14,
                                 fontWeight: 500,
                                 color: D.muted,
-                                textTransform: "uppercase",
-                                letterSpacing: 0.5,
                                 marginTop: 10,
                                 marginBottom: 4,
                               }}
                             >
-                              Conditional / Follow-up
+                              Also
                             </div>{" "}
                             <div
                               style={{
