@@ -108,12 +108,12 @@ export function LitHours({ fits, best, minutesToTopPx, hourHeight }) {
         data-far={far || undefined}
         className={cn(
           'absolute pointer-events-none flex items-center justify-between rounded-xs border u-nums',
-          far ? 'border-warn-fg bg-warn-bg text-warn-fg' : 'border-zinc-900 bg-white text-zinc-900',
+          far ? 'border-warn-fg bg-warn-bg text-warn-fg' : 'border-[var(--waves-ocean)] bg-white text-zinc-900',
         )}
         style={{ top: minutesToTopPx(fit.startMin) + 3, height: hourHeight - 6, left: 6, right: 6, padding: '0 10px', fontSize: 14 }}
       >
         <span>{addsPhrase(fit)}</span>
-        {sameFit(fit, best) ? <span className="rounded-full bg-zinc-900 px-2 font-medium text-white">Best</span> : null}
+        {sameFit(fit, best) ? <span className="font-semibold text-[color:var(--waves-ocean)]">Best</span> : null}
       </div>
     );
   });

@@ -23,7 +23,7 @@ describe('DrivewayPresentModal', () => {
     expect(onClose).not.toHaveBeenCalled();
 
     // Second tap exits back to staff mode
-    fireEvent.click(getByText('Confirm Staff Return'));
+    fireEvent.click(getByText('Confirm Exit'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
