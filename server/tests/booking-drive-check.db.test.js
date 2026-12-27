@@ -105,6 +105,18 @@ postgres('booking drive check (real queries)', () => {
     expect((await leadAppointmentCheck(lead, booking)).drive.long).toBe(true);
   });
 
+  test('a visit at another address without a map point is never measured from the customer\'s main home', async () => {
+    const { flagLongDriveBooking } = require('../services/call-booking-long-drive');
+    const { loadDayStopPoints } = require('../services/scheduling/day-stop-points');
+    const south = await customer('Venice', { ...VENICE, address_line1: '12 Sample Ct', zip: '34285' });
+    const rental = await visit(south.id, '2098-03-20', '09:00', { service_address_line1: '900 Other Rd', service_address_city: 'Bradenton', service_address_zip: '34202' });
+    const home = await visit(south.id, '2098-03-20', '11:00', { service_address_line1: '12 Sample Court', service_address_city: 'Venice', service_address_zip: '34285' });
+    const points = Object.fromEntries((await loadDayStopPoints(db, { dateFrom: '2098-03-20', dateTo: '2098-03-20' })).map((stop) => [stop.id, stop.point]));
+    expect(points[rental.id]).toBeNull();
+    expect(points[home.id]).toEqual({ lat: VENICE.latitude, lng: VENICE.longitude });
+    expect(await flagLongDriveBooking({ callLogId: null, visit: rental })).toBe(false);
+  });
+
   test('a call-booked long drive files one card and leaves the visit alone', async () => {
     const { flagLongDriveBooking } = require('../services/call-booking-long-drive');
     const [call] = await db('call_log').insert({ direction: 'inbound', twilio_call_sid: `CA${randomUUID().replaceAll('-', '')}` }).returning('id');

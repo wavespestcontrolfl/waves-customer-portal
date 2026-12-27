@@ -2930,8 +2930,7 @@ async function showAgainReplay(id, actor) {
 // first card was approved in.
 async function prepareShownAgain(req, row, input, spoken = null) {
   const stored = row.params || {};
-  // A technician the server picked is picked again: the one on the old card may be busy now.
-  if (stored._booking_technician_picked) ['technician_id', 'technician_name'].forEach((key) => { delete input[key]; });
+  BookingTechnician.sayTechnicianAgain(stored, input);
   const task = spoken ? { id: spoken.id, runner_token: null, inherited: true } : null;
   const base = { req, context: row.context || null, requestStartedAt: new Date(), task };
   const sourcePin = { _ib_shown_from: String(row.id) };

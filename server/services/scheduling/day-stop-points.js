@@ -2,9 +2,11 @@
 
 /**
  * Every timed stop still to run between two dates, with where it is: what a drive estimate at a fixed time needs.
- * The visit's own pin comes first, then its property's, then the customer's. Reads only.
+ * The visit's own pin comes first, then its property's, then the customer's, unless the visit is
+ * stamped with a different address: no pin beats the wrong house. Reads only.
  */
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
+const { stampedDivergesSql } = require('../stamped-address');
 const { dateOnlyString } = require('../../utils/date-only');
 const { DAY_OPEN } = require('../auto-dispatch/candidate-slots');
 
@@ -29,6 +31,7 @@ function stopPoint(row) {
 
 /** [{ id, visitId, technicianId, date, startMin, point, city }]; an estimate hold that ran out is not a stop. */
 async function loadDayStopPoints(conn, { dateFrom, dateTo }) {
+  const home = (column) => conn.raw(`CASE WHEN NOT ${stampedDivergesSql('ss', 'c')} THEN c.${column} END as customer_${column}`);
   const rows = await conn('scheduled_services as ss')
     .leftJoin('customers as c', 'c.id', 'ss.customer_id').leftJoin('customer_properties as p', 'p.id', 'ss.property_id')
     .whereBetween('ss.scheduled_date', [dateFrom, dateTo])
@@ -36,7 +39,7 @@ async function loadDayStopPoints(conn, { dateFrom, dateTo }) {
     .where((q) => q.whereNull('ss.reservation_expires_at').orWhereRaw('ss.reservation_expires_at > NOW()'))
     .whereNotNull('ss.window_start')
     .select('ss.id', 'ss.visit_id', 'ss.technician_id', 'ss.scheduled_date', 'ss.window_start', 'ss.lat', 'ss.lng',
-      'p.latitude as property_latitude', 'p.longitude as property_longitude', 'c.latitude as customer_latitude', 'c.longitude as customer_longitude',
+      'p.latitude as property_latitude', 'p.longitude as property_longitude', home('latitude'), home('longitude'),
       'ss.service_address_city', 'p.city as property_city', 'c.city as customer_city');
   return (rows || []).map((r) => ({
     id: String(r.id), visitId: r.visit_id ? String(r.visit_id) : null,

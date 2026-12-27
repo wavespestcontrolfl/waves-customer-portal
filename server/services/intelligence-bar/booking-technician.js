@@ -26,6 +26,12 @@ function readSaidTechnician(toolName, params, actorId) {
   return Boolean(params.technician_id || params.technician_name);
 }
 
+/** Show again: a server pick is picked again (that technician may be busy now), and "leave it unassigned" is kept. */
+function sayTechnicianAgain(stored, input) {
+  if (stored._booking_technician_picked) ['technician_id', 'technician_name'].forEach((key) => { delete input[key]; });
+  if (stored._booking_leave_unassigned) input.technician_name = 'unassigned';
+}
+
 // A named property has its own pin; without one there is no drive number, never the main home's.
 async function placeOf(customerId, stamp) {
   if (stamp) return { lat: stamp.lat, lng: stamp.lng, zip: stamp.service_address_zip };
@@ -71,4 +77,4 @@ function bookingWords(preview) {
   };
 }
 
-module.exports = { readSaidTechnician, withTechnician, cardLines, bookingWords };
+module.exports = { readSaidTechnician, sayTechnicianAgain, withTechnician, cardLines, bookingWords };
