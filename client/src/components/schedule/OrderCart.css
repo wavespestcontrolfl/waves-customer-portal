@@ -12,7 +12,7 @@
 .order-cart-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; font-size: 14px; line-height: 1.45; }
 .order-cart-row + .order-cart-row { border-top: 1px solid var(--border-subtle, #e6eff6); }
 /* What the store's own checkout says, with Buy under it. */
-.order-cart-quote { display: grid; gap: 4px; margin-bottom: 8px; padding: 12px; font-size: 14px; line-height: 1.45; color: var(--text-primary); border: 1px solid var(--border-subtle, #e6eff6); border-radius: 14px; }
+.order-cart-quote { display: grid; gap: 4px; margin-bottom: 8px; font-size: 14px; line-height: 1.45; color: var(--text-primary); }
 .order-cart-quote > button { margin-top: 8px; }
 .order-cart-store > .ui-action-feedback { margin: 8px 0; }
 /* Keeps the names on one left edge when a product has no photo. */
@@ -29,3 +29,5 @@
 .product-row-action:empty { display: none; }
 .product-row-action > * { width: 100%; }
 .product-row-action > div { justify-content: space-between; }
+/* A notice above the first store keeps its distance. */
+.ui-action-feedback + .order-cart-store { margin-top: 12px; }

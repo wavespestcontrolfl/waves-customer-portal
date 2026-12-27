@@ -81,8 +81,8 @@ test('the sheet shows every field a protocol row can have', () => {
   const dir = path.join(__dirname, '../config');
   fs.readdirSync(dir).filter((file) => file.endsWith('.json')).forEach((file) => walk(JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'))));
   const shown = ['where', 'perGallon', 'dose', 'condition', 'sprayVolume', 'note', 'limit', 'labelRateMissing', 'tankSteps', 'oneOf', 'mixedWith', 'highNote'];
-  // The product itself, its number and stand-in, where the slider opens and what each tank is for (the amounts name the tank), and the sprayers: a wrong sprayer for this truck is in the row's calibration warnings.
-  const noWords = ['product', 'generic', 'epa', 'nonPesticide', 'sprayers', 'smallSprayer', 'startAt', 'tankUse'];
+  // The product itself, its number and stand-in, where the slider opens and what each tank is for (the amounts name the tank), the side and kind (`where` says both), and the sprayers: a wrong sprayer for this truck is in the row's calibration warnings.
+  const noWords = ['product', 'generic', 'epa', 'nonPesticide', 'sprayers', 'smallSprayer', 'startAt', 'tankUse', 'side', 'kind'];
   expect([...found].filter((key) => ![...shown, ...noWords].includes(key))).toEqual([]);
   expect(found.size).toBeGreaterThan(8);
 });

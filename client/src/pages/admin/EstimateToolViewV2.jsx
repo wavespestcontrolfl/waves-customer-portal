@@ -78,6 +78,9 @@ import { COMMERCIAL_SUITE_SOURCE_LABELS, sizedSuite } from "../../lib/commercial
 import PropertyLookupResult from "../../components/admin/PropertyLookupResult";
 import AreaAddOnsGroup, { PerApplicationPrice } from "../../components/admin/AreaAddOnsGroup";
 import { isFootprintFreeSelection } from "../../lib/estimate-footprint";
+import { isKnownSize, isSavedFill, keptFields, lawnSizeSource } from "../../lib/savedPropertyFacts";
+import useSavedSizes from "../../components/estimates/useSavedSizes";
+import { LawnSize } from "../../components/estimates/QuickEstimateParts";
 import {
   areaAddOnOption,
   pickedGrass,
@@ -751,7 +754,7 @@ function buildTurfRequestProfile(baseProfile, form) {
       form.bedArea,
       Number(baseProfile.estimatedBedAreaSf) || 0,
     ),
-    bedAreaSource: manualFields.includes("bedArea") && parseNonNegativeNumber(form.bedArea) !== undefined
+    bedAreaSource: isKnownSize(form, "bedArea") && parseNonNegativeNumber(form.bedArea) !== undefined
       ? "manual" : baseProfile.bedAreaSource,
     // Provenance for the server's footprintSizeEstimated flag (primary
     // review of PR #4840 r7 P2) — an operator who typed into the Home Sq Ft
@@ -3606,11 +3609,11 @@ function EstimateToolViewV2({
   // Sent with calculate and create only after the move's data seeded the form.
   const moveRequestId = moveMode && moveSeed.status === "ready" ? moveId : "";
 
-  const previousAddressRef = useRef(form.address);
+  const previousAddressRef = useRef(form.address); const savedSizes = useSavedSizes({ form, setForm, saved: [editEstimateId, editMode], lookingUp: lookupStatus.type === "loading", lookup: () => doLookup() });
   useEffect(() => {
     if (previousAddressRef.current === form.address) return;
     previousAddressRef.current = form.address;
-    unitLookupAddressRef.current = "";
+    unitLookupAddressRef.current = ""; savedSizes.forget();
     setLookupMeta(null);
     lookupSeqRef.current += 1;
     lookupAbortRef.current?.abort();
@@ -4959,7 +4962,7 @@ function EstimateToolViewV2({
             || /^(?:hoa|multifamily)/.test(String(form.commercialSubtype || "")))
             ? { wholeProperty: true } : {}),
           // The scope answer (server field `occupancy`), only once given.
-          ...(occupancyAnswer ? { occupancy: occupancyAnswer } : {}),
+          ...(occupancyAnswer ? { occupancy: occupancyAnswer } : {}), ...savedSizes.request,
         }),
         signal: lookupController.signal,
       });
@@ -4972,7 +4975,7 @@ function EstimateToolViewV2({
           type: "err",
           msg: data.errors.map((e) => e.message).join(", "),
         });
-        setSatelliteStatus({ type: "", msg: "" });
+        setSatelliteStatus({ type: "", msg: "" }); savedSizes.fill(data);
         return;
       }
 
@@ -4980,7 +4983,7 @@ function EstimateToolViewV2({
       // loses the parcel-scope area reads before anything reads them.
       const ep = scopeUnitParcelProfile(data.enriched);
       if (!ep) throw new Error("Property details were not returned. Try refreshing the records.");
-      setEnrichedProfile(ep);
+      setEnrichedProfile(ep); savedSizes.clear(data);
       setScopeConflict("");
       setLookupMeta({
         address,
@@ -5166,10 +5169,10 @@ function EstimateToolViewV2({
           }
           next._palmCountAuto = false;
         }
-        for (const key of f._manualFields || []) {
+        for (const key of keptFields(f)) {
           if (PROPERTY_FORM_FIELDS.includes(key)) next[key] = f[key];
         }
-        if (f._manualFields?.includes("palmCount")) next._palmCountAuto = false;
+        if (keptFields(f).includes("palmCount")) next._palmCountAuto = false;
         if (f._manualFields?.includes("termiteFootprintSqFt")) next._termiteFootprintAuto = false;
         if (f._manualFields?.includes("trenchingPerimeterLF")) next._trenchingPerimeterAuto = false;
         if (f._manualFields?.includes("boracareSqft")) next._boracareSqftAuto = false;
@@ -5186,7 +5189,7 @@ function EstimateToolViewV2({
       // price from pre-lookup inputs — and Save would persist that stale
       // engineRequest, which the server replays verbatim and *confirms*, so
       // no drift notice ever fires.
-      setEstimate(null);
+      setEstimate(null); savedSizes.fill(data);
       setSavedId(null);
       setSavedViewUrl(null);
 
@@ -6362,13 +6365,13 @@ function EstimateToolViewV2({
   })();
   const effectiveTurfSqFt =
     confirmedTurfSqFt ?? (aiTurfSqFt > 0 ? aiTurfSqFt : null) ?? lotEstimateTurfSqFt ?? 0;
-  const turfProvenance = describeTurfProvenance({ enrichedProfile, aiTurfSqFt, confirmedTurfSqFt, lotEstimateTurfSqFt, lookupStale: lookupTurfStale });
+  const turfProvenance = describeTurfProvenance({ enrichedProfile, aiTurfSqFt, confirmedTurfSqFt, lotEstimateTurfSqFt, lookupStale: lookupTurfStale, onFile: isSavedFill(form, "measuredTurfSf") });
   const turfDisplaySource = turfProvenance.displaySource;
   // What the area add-ons pre-fill from: the Bed Area box, and the same
   // Treatable Lawn Area the lawn services price on.
   const areaAddOnKnownAreas = buildKnownAreas({
     bedSqFt: form.bedArea,
-    manualFields: form._manualFields,
+    manualFields: form._manualFields, bedOnFile: isSavedFill(form, "bedArea"),
     lawnSqFt: effectiveTurfSqFt,
     turfSource: turfDisplaySource,
   });
@@ -6478,7 +6481,7 @@ function EstimateToolViewV2({
         onDiscardDraft={() => startNew("Discard this restored quote draft?")} onBack={async () => { if (!dirty || await confirmLeave()) onBack?.(); }}
         builder={{ form, set, toggle, ask, estimate, editMode, dirty, savedId, savedViewUrl, saveError, reopenNotice, lookupStatus, generating, saving, sending, isWalkup: isWalkupScope, quoteRequired: presentQuoteRequired,
           generate: doGenerate, save: () => doSave(), send: reviewAndSend, openProposalBuilder, lookup: doLookup, busy: generateBusy, loadError: editLoadError, retryLoad: () => setEditLoadAttempt((n) => n + 1),
-          profile: enrichedProfile, lawnSqFt: effectiveTurfSqFt, commercial: commercialDetected, scopeQuestion, scopeStaleNotice: SCOPE_STALE_NOTICE, answerScope, discountPresets, discountsReady, applyDiscount: applyDiscountPreset, flags: { newServices: estimatorNewServicesV1Available, misting: mistingAvailability.available === true, deadAnimal: deadAnimalAvailable },
+          profile: enrichedProfile, lawnSqFt: effectiveTurfSqFt, lawnSource: lawnSizeSource(form), commercial: commercialDetected, scopeQuestion, scopeStaleNotice: SCOPE_STALE_NOTICE, answerScope, discountPresets, discountsReady, applyDiscount: applyDiscountPreset, flags: { newServices: estimatorNewServicesV1Available, misting: mistingAvailability.available === true, deadAnimal: deadAnimalAvailable },
           who: { search: customerSearch, setSearch: setCustomerSearch, customers, leads: leadMatches, status: customerSearchStatus, leadStatus: leadSearchStatus, canChange: canUnlink && !moveMode, canPickLead: canChangeLeadLink, pickCustomer: (row) => applyCustomerLink(row, { adoptAddress: true }), pickLead: applyLeadLink } }}>
       <OfficeOnly hide={isWalkupScope}>{form.customerPhone && <Button variant="primary" className="mb-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}</OfficeOnly>
       <EstimateSections />
@@ -8266,7 +8269,7 @@ function EstimateToolViewV2({
                         options={pluggingSpacingOptions(turfPricingV2Available, form.plugSpacing)}
                       />
                     </Field>{" "}
-                  </div>{" "}
+                  </div>{" "}<LawnSize sqFt={effectiveTurfSqFt} source={lawnSizeSource(form)} />
                 </div>
               )}
               <AreaAddOnsGroup

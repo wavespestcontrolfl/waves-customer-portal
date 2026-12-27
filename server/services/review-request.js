@@ -7,6 +7,7 @@ const {
   addETDays,
   etDateString,
 } = require("../utils/datetime-et");
+const { dateOnlyString } = require("../utils/date-only");
 const { shortenOrPassthrough, existingShortUrlFor, allShortUrlsFor } = require("./short-url");
 
 // How long a composer's pre-provider claim ('sending' + claimed_at) counts
@@ -277,7 +278,7 @@ const { publicPortalUrl } = require("../utils/portal-url");
 const OUTREACH = require("./review-outreach-templates");
 const ASK_TOUCH_SQL = OUTREACH.ASK_TOUCH_SQL;
 const ASK_HISTORY = require("./review-ask-history");
-const { ASK_SPACING_MS, deliveredAskRows, lastDeliveredAskAt } = ASK_HISTORY;
+const { ASK_SPACING_MS, deliveredAskRows } = ASK_HISTORY;
 const REVIEW_RETRY_PERSISTENCE_FAILED = "review_retry_persistence_failed";
 // codex #4331 P1 (structural pass, finding 1): a reservation-write failure
 // on the FRESH-CREATE immediate-send path (sendSMS's freshCreate flag) has
@@ -290,7 +291,6 @@ const REVIEW_RETRY_PERSISTENCE_FAILED = "review_retry_persistence_failed";
 // very call created), the same contract REVIEW_RETRY_PERSISTENCE_FAILED
 // already has.
 const REVIEW_RESERVATION_PERSISTENCE_FAILED = "review_reservation_persistence_failed";
-const CAP_TOUCH_SQL = OUTREACH.CAP_TOUCH_SQL;
 // Trapping-family catalog keys (owner ruling 2026-08-06: "rodent/wildlife
 // should be deemed multiple visits") — multi-treatment REVIEW-CADENCE
 // semantics only. Deliberately NOT merged into TWO_TREATMENT_PACKAGE_KEYS:
@@ -527,17 +527,15 @@ function etDayWindow(value, backDays) {
   return { anchorStr: day, floorStr: new Date(floorMs).toISOString().slice(0, 10) };
 }
 
-// Rolling window for the 3-delivered-asks cap (owner policy 2026-07-30:
-// a never-engaging customer may get a fresh cadence at most every ~6 months).
-const ASK_CAP_WINDOW_DAYS = 180;
+// How far back the Reviews page counts asks, and how far back a trapping
+// follow-up looks for its opening visit. Not a limit on asks.
+const ASK_LOOKBACK_DAYS = 180;
 
 // Canonical opening paragraph for the cadence email — the template's
 // {{intro_paragraph}} default when no personalized draft verified. Keep in
 // lockstep with the seed copy in
 // migrations/20260806000001_review_email_intro_paragraph.js.
-// Same span as the review cooldown ("received a review request in the last
-// 30 days"): an inline row texted inside it is the one an Email-only Quick
-// Link would otherwise be refused for.
+// How long an inline row stays the one whose owed email copy is retried.
 const INLINE_EMAIL_RETRY_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 
 // One retry for a bookkeeping write that IS a send-once guard or the
@@ -733,6 +731,51 @@ async function disabledEmailEnrollmentReason(customerId, reviewChannel) {
   return null;
 }
 
+// A staff member already texted the review link for this very visit (a technician on site, before the finish):
+// the visit's automatic ask would be a second text for the same job, in either mode. A text for any earlier visit does
+// not count. A failed lookup asks nothing now and reads as a passing failure, so a recovery path can try again.
+async function staffTextedThisVisitReason({ customerId, serviceRecordId, scheduledServiceId }) {
+  try {
+    const record = scheduledServiceId || !serviceRecordId ? null
+      : await db("service_records").where({ id: serviceRecordId }).first("scheduled_service_id");
+    const visitId = scheduledServiceId || record?.scheduled_service_id;
+    const visit = visitId ? await db("scheduled_services").where({ id: visitId }).first("scheduled_date") : null;
+    if (!visit?.scheduled_date) return null;
+    const texted = await db("review_requests")
+      .where({ customer_id: customerId, triggered_by: "staff_review_text", service_date: dateOnlyString(visit.scheduled_date) })
+      .whereNotNull("sms_sent_at")
+      .first("id");
+    if (!texted) return null;
+    logger.info(`[review] Post-service ask skipped (customerId=${customerId} reason=staff_texted_this_visit)`);
+    return "staff_texted_this_visit";
+  } catch (err) {
+    logger.warn(`[review] staff-text lookup failed (customerId=${customerId}): ${err.message}`);
+    return "error";
+  }
+}
+
+// The composer's open draft for this customer, reused so there is only ever one live link. A draft older than the
+// "left a review" mark opens a finished page, so it is closed and the caller mints a new link; one being sent is kept.
+async function reusableComposerDraft(customer) {
+  const draft = await db("review_requests")
+    .where({ customer_id: customer.id, triggered_by: "auto_inline" })
+    .whereIn("status", ["pending", "sending"])
+    .whereNull("sms_sent_at")
+    .whereNull("scheduled_for")
+    .whereNull("service_record_id")
+    .orderBy("created_at", "desc")
+    .first();
+  if (!draft || !customer.has_left_google_review || !customer.review_marked_at
+    || ClickGuard.askNewerThanReviewMark(draft, customer)) return draft;
+  const closed = await db("review_requests").where({ id: draft.id, status: "pending" }).whereNull("sms_sent_at")
+    .whereNotExists(activeSendReservation)
+    .update({ status: "suppressed" });
+  return closed ? null : draft;
+}
+
+// A customer marked as having left a review is skipped, unless a staff member makes the send themselves
+// (allowReviewed, owner 2026-12-26).
+const reviewedAndSkipped = (customer, allowReviewed) => Boolean(customer.has_left_google_review && !allowReviewed);
 async function enrollSmsUnavailableReason(customerId, reviewChannel) {
   if (EMAIL_DISABLED_CHANNELS.has(reviewChannel)) return "email_review_requests_disabled";
   const [customer, prefs] = await Promise.all([
@@ -806,8 +849,9 @@ async function persistReresolvedPlan(seq, currentPlan, re) {
  * When the next sequence touch should fire. Base schedule is
  * started_at + step.day days; four corrections:
  *  - catch-up: a base time already in the past fires in ~60s, EXCEPT
- *  - the 3-day rule: a later step never fires sooner than 72h after the
- *    touch that just went out (`now` is the send moment);
+ *  - series pacing: a later step never fires sooner than 72h after the touch
+ *    of the SAME series that just went out (`now` is the send moment), so a
+ *    series that started late does not send its texts back to back;
  *  - evening cutoff (owner 2026-12-18): follow-up SMS steps never land
  *    outside 9:00 AM–5:00 PM ET (shifted to 10:00 AM ET);
  *  - weekdaysOnly steps land Mon-Fri (ET) — Sat/Sun shifts to Monday 10 AM.
@@ -824,11 +868,10 @@ function nextTouchRunAt({ startedAt, step, previousStep = null, now = new Date()
   const dayOffset = Number(step?.day) || 0;
   let at = baseNextTouchAt(startedAt, step, dayOffset, now);
   if (at <= now) at = new Date(now.getTime() + 60000);
-  // The 3-day rule spaces ASKS from the last ASK: a private no-link check-in
+  // The pacing is between ASKS: a private no-link check-in
   // an admin plan places on a later day keeps its own day (codex #4141 r2),
   // and an ask that follows a check-in is not pushed 72 h past the check-in
-  // (codex #4141 r4 P2) — the runner's delivered-ask re-check is the
-  // authority at dispatch. No previousStep = the step just sent was an ask.
+  // (codex #4141 r4 P2). No previousStep = the step just sent was an ask.
   const previousWasAsk = previousStep == null || OUTREACH.isAskTemplate(previousStep.templateKey);
   if (applySpacingFloor && dayOffset > 0 && previousWasAsk && OUTREACH.isAskTemplate(step?.templateKey)) {
     const minAt = new Date(now.getTime() + ASK_SPACING_MS);
@@ -1371,11 +1414,18 @@ function isHeldReportCandidate(seq) {
     && Date.now() - new Date(seq.started_at || 0).getTime() <= 24 * 3600000;
 }
 
+// A staff member may ask a customer who already left a review (owner 2026-12-26). Automatic asks still skip them,
+// and so does an ask that was already waiting when the review was marked.
+const STAFF_ASK_TRIGGERS = ["admin", "tech", "intelligence_bar"];
+function staffAskAfterReview(request, customer) {
+  return STAFF_ASK_TRIGGERS.includes(request.triggered_by) && ClickGuard.askNewerThanReviewMark(request, customer);
+}
+
 async function preSendSuppressionReason(request, customer) {
   // A staff member's text goes when they tap Send, never from a retry or the stranded-send cleanup.
   if (request.triggered_by === "staff_review_text") return "staff-text-not-retried";
   if (customer && customer.deleted_at) return "customer-deleted";
-  if (customer && customer.has_left_google_review) return "already-reviewed-flag";
+  if (customer && customer.has_left_google_review && !staffAskAfterReview(request, customer)) return "already-reviewed-flag";
   if (OUTREACH.isAskTemplate(request.template_key) && await isEmailOnlyReviewPref(request.customer_id)) return "email_review_channel";
   return null;
 }
@@ -1428,7 +1478,7 @@ const ReviewService = {
     // Manual triggers run gate-check + insert + send under the SAME
     // per-customer advisory lock sendGatedAsk uses — without it, concurrent
     // trigger/tech/IB requests (or one racing sendGatedAsk) could all pass
-    // the gates before any row is visible and send past the cap (pre-push
+    // the gates before any row is visible and send twice (pre-push
     // audit r1). Non-blocking: a second in-flight create is rejected. The
     // auto path stays lock-free — webhook retries rely on the idempotent
     // per-service-record dedupe, and a skipped lock would turn a retry that
@@ -1467,16 +1517,12 @@ const ReviewService = {
   }, customer) {
     // Manual triggers (/trigger, /tech-trigger, the intelligence-bar tool —
     // anything not the auto enrollment machinery, which carries its own
-    // cadence/cap guards) go through the SAME gate stack as sendGatedAsk, so
-    // no unscheduled path can out-ask the caps (codex #3285 r1 P1). Evaluated
-    // BEFORE the per-service-record dedupe: an at-cap / in-cadence /
-    // already-reviewed customer must not receive a resend either (pre-push
-    // audit r2). Throws a 409-shaped error the routes surface verbatim.
+    // cadence guards) go through the SAME gate stack as sendGatedAsk
+    // (codex #3285 r1 P1). Evaluated BEFORE the per-service-record dedupe: an
+    // in-cadence customer must not receive a resend either (pre-push audit r2). Throws a 409-shaped error the routes surface verbatim.
     const gateError = (gate) => {
       const messages = {
         in_cadence: "Customer is in an active review cadence — manage outreach from the cadence instead of a one-off send.",
-        at_cap: "Customer has already received 3 review requests in the last 6 months",
-        cooldown: "Customer received a review request in the last 30 days",
         already_queued: "A review request to this customer is already queued and will send automatically.",
       };
       return Object.assign(
@@ -1531,24 +1577,18 @@ const ReviewService = {
 
     let gate = { allowed: true };
     if (triggeredBy !== "auto") {
-      if (customer.has_left_google_review) {
-        throw Object.assign(
-          new Error("Customer is marked as already having left a Google review"),
-          { statusCode: 409, code: "already_reviewed" },
-        );
-      }
       gate = await this.checkUnscheduledAskGates(customerId);
     }
 
     if (existing) {
       // Pending-unsent resend: the one gate outcome it may pass through is
       // already_queued when the queued ask IS this row — dispatching it now
-      // is what the operator asked for. Any other blocker (cap, cooldown,
-      // cadence, a DIFFERENT queued ask) blocks the resend too.
+      // is what the operator asked for. Any other blocker
+      // (cadence, a DIFFERENT queued ask) blocks the resend too.
       if (!gate.allowed && !(gate.outcome === "already_queued" && gate.queuedId === existing.id)) {
         throw gateError(gate);
       }
-      const resendOutcome = await this.sendSMS(existing.id, { expectedPhone });
+      const resendOutcome = await this.sendSMS(existing.id, { expectedPhone, operatorInitiated: triggeredBy !== "auto" });
       if (resendOutcome && resendOutcome.refused === "approved_phone_drift") {
         // Park the queued row too (pre-push r17/r18 P1): left pending, the
         // scheduler would later send it WITHOUT the pin — to the very
@@ -1564,7 +1604,7 @@ const ReviewService = {
       }
       const fresh = (await db("review_requests").where({ id: existing.id }).first()) || existing;
       // Same truth as the fresh-row path (codex #4141 r4 P2): a resend held
-      // by the 3-day rule / send window / provider retry is queued, not sent.
+      // by an unresolved ask / send window / provider retry is queued, not sent.
       if (resendOutcome?.refused === "already_delivered") fresh.sendOutcome = alreadyDeliveredOutcome();
       else if (!deliveredOrDrifted(resendOutcome)) fresh.sendOutcome = unsentOutcome(resendOutcome);
       return fresh;
@@ -1663,7 +1703,7 @@ const ReviewService = {
     if (shouldSendImmediately) {
       let outcome;
       try {
-        outcome = await this.sendSMS(request.id, { expectedPhone, freshCreate: true });
+        outcome = await this.sendSMS(request.id, { expectedPhone, freshCreate: true, operatorInitiated: triggeredBy !== "auto" });
       } catch (err) {
         if ([
           "approved_phone_persistence_failed",
@@ -1671,15 +1711,15 @@ const ReviewService = {
           REVIEW_RESERVATION_PERSISTENCE_FAILED,
         ].includes(err?.code)) {
           // This call created the row and the provider was never entered.
-          // Remove it so creation-time cooldown readers do not block a retry.
+          // Remove it so the queued-ask check does not block a retry.
           await this._parkRequestVerified(request.id, { preferDelete: true });
         }
         throw err;
       }
-      // Not delivered — held by the 3-day rule, its lookup, the send window
+      // Not delivered — held by an unresolved ask, its lookup, the send window
       // or a provider retry. The row stays queued for the retry owner, and
       // the caller learns that it was NOT sent (codex #4141 r3 P2: the tech
-      // app was told sent:true for a text that could be 72 h out).
+      // app was told sent:true for a text still waiting).
       // A failure that could not even be queued (codex #4156 r1 P2), a
       // policy block or a suppression (r2 P2) are reported as such — never
       // as a held send some job will pick up, never as sent.
@@ -1688,8 +1728,7 @@ const ReviewService = {
       if (outcome && outcome.refused === "approved_phone_drift") {
         // Remove the row this very call created (pre-push r15 P1): left in
         // place it would later be sent by the scheduler to the unapproved
-        // number, and the 30-day cooldown would count a request that never
-        // happened. Fail closed (pre-push r17/r18 P1): delete, else durably
+        // number. Fail closed (pre-push r17/r18 P1): delete, else durably
         // suppress, else verify by re-read — and the thrown message claims
         // the cleanup only when it VERIFIABLY happened.
         const parked = await this._parkRequestVerified(request.id, { preferDelete: true });
@@ -1718,9 +1757,8 @@ const ReviewService = {
    * passes the sequence's started_at so a mid-cadence recheck only reacts to
    * manual asks sent AFTER enrollment (an operator who deliberately started
    * a sequence despite their own recent ask keeps that override).
-   * Fail-open on lookup errors (enroll anyway, warn): the cap/cooldown still
-   * bound total volume, and an sms_log blip must not silently kill every
-   * post-service enrollment.
+   * Fail-open on lookup errors unless failClosed: an sms_log blip must not
+   * retire a cadence.
    */
   async manualReviewAskSentRecently(customerId, { windowDays = 30, since = null, failClosed = false, returnAt = false, includeReservations = true } = {}) {
     try {
@@ -2063,7 +2101,7 @@ const ReviewService = {
             // trapPrior is null) — recover the line's premise history over
             // the ask-cap horizon so a rated/clicked opener still stands
             // the cadence down (codex #3243 r15 P1).
-            const w180 = etDayWindow(svc.scheduled_date, ASK_CAP_WINDOW_DAYS);
+            const w180 = etDayWindow(svc.scheduled_date, ASK_LOOKBACK_DAYS);
             const lineageRows = await db("scheduled_services as lp")
               .leftJoin("services as lpv", "lp.service_id", "lpv.id")
               .where("lp.customer_id", customerId)
@@ -2197,8 +2235,7 @@ const ReviewService = {
    *
    * GATE_REVIEW_SEQUENCES on  → start the multi-touch cadence (Day 0 SMS at
    *   the smart send window → Day 3 weekday SMS → Day 4 email). Idempotent
-   *   per customer (one active sequence), capped 3 asks / rolling 180 days,
-   *   30-day cooldown, all the per-customer suppressions.
+   *   per customer (one active sequence), all the per-customer suppressions.
    * GATE_REVIEW_SEQUENCES off → the legacy single scheduled ask
    *   (ReviewService.create), byte-for-byte the pre-rollout behavior.
    *
@@ -2229,8 +2266,9 @@ const ReviewService = {
     reportTextAnchor = null, isBackfill,
     askContext, firstTouchAtOverride, customReviewDelayDays, reviewChannel, reviewFollowupCount,
   }) {
-    const emailBlock = await disabledEmailEnrollmentReason(customerId, reviewChannel);
-    if (emailBlock) return { started: false, reason: emailBlock };
+    const earlySkip = await disabledEmailEnrollmentReason(customerId, reviewChannel)
+      || await staffTextedThisVisitReason({ customerId, serviceRecordId, scheduledServiceId });
+    if (earlySkip) return { started: false, reason: earlySkip };
     // Tap pause (owner 2026-11-02, reviews audit D3): a customer who tapped a tracked
     // review link in the last 180 days gets no automatic ask, in either mode. A link the customer
     // asked for (completion panel, or the visit record for a combined visit) still goes. A failed
@@ -2279,10 +2317,8 @@ const ReviewService = {
           .catch(() => null);
         if (sr) { svcType ||= sr.service_type; tName ||= sr.tech_name; }
       }
-      // Skip when SMS cannot send (email review requests disabled, opted out, no phone)
-      // or when the owner already asked this customer by hand.
-      const preSkip = (await enrollSmsUnavailableReason(customerId, reviewChannel))
-        || (await this.manualReviewAskSentRecently(customerId, { includeReservations: false }) && "manual_ask_recent");
+      // Skip when SMS cannot send (email review requests disabled, opted out, no phone).
+      const preSkip = await enrollSmsUnavailableReason(customerId, reviewChannel);
       if (preSkip) {
         logger.info(`[review] Post-service cadence skipped (customerId=${customerId} reason=${preSkip})`);
         return { started: false, reason: preSkip };
@@ -2500,7 +2536,7 @@ const ReviewService = {
       const reportTextAnchor = reportTextAnchorFromNotes(notes, { atPayment: true });
       // Legacy create() dedupes by service_record_id; the cadence path
       // dedupes per service record too (startReviewSequence) on top of the
-      // active-sequence + cap/cooldown guards — safe under webhook retries
+      // active-sequence guard — safe under webhook retries
       // and double-clicked payment forms alike.
       const result = await this.enrollPostService({
         customerId: invoice.customer_id,
@@ -2562,54 +2598,45 @@ const ReviewService = {
   },
 
   /**
-   * The 3-day rule at the shared sender (codex #4141 r2): a legacy queued
-   * ask (two completions for one customer create separate pending rows) or
-   * a retried row must not land inside 72 h of another delivered ask —
-   * including a staff-sent one with no request row. Returns the deferred
-   * outcome after pushing scheduled_for out, or null when the send may
-   * proceed. An unavailable lookup holds 30 min (fail closed). Asks only: a
-   * private no-link check-in (resolution_check / satisfaction_confirm)
-   * retrying through here is a support message. The hold is only real once
-   * scheduled_for is stored (codex #4141 r5 P1): an immediate row has
-   * scheduled_for = null and processScheduled never selects a null
-   * schedule, so a failed write propagates instead of reporting a queued
-   * send no job would pick up.
+   * Double-send guard at the shared sender: an ask must not go out while
+   * another ask to this customer has an unknown outcome. Returns the deferred
+   * outcome after pushing scheduled_for out 30 minutes, or null when the send
+   * may proceed. An unavailable lookup holds the same way (fail closed). Asks
+   * only: a private no-link check-in is a support message. The hold is only
+   * real once scheduled_for is stored (codex #4141 r5 P1): processScheduled
+   * never selects a null schedule, so a failed write propagates.
    */
-  async _askSpacingHold(request) {
+  async _unresolvedAskHold(request) {
     if (!OUTREACH.isAskTemplate(request.template_key)) return null;
     const requestId = request.id;
+    let deferred = "ask_unresolved";
     try {
-      const lastAsk = await lastDeliveredAskAt(request.customer_id, { excludeRequestId: requestId });
-      const manualAt = await this.manualReviewAskSentRecently(request.customer_id, {
-        since: new Date(Date.now() - ASK_SPACING_MS), failClosed: true, returnAt: true,
+      const unresolvedAt = await ASK_HISTORY.lastUnresolvedAskAt(request.customer_id, {
+        since: new Date(Date.now() - ASK_SPACING_MS), excludeRequestId: requestId,
       });
-      const anchorMs = Math.max(lastAsk ? lastAsk.getTime() : 0, manualAt ? manualAt.getTime() : 0);
-      if (!anchorMs || Date.now() - anchorMs >= ASK_SPACING_MS) return null;
-      const holdUntil = new Date(anchorMs + ASK_SPACING_MS);
-      const stored = await db("review_requests").where({ id: requestId, status: "pending" }).update({ scheduled_for: holdUntil });
-      if (!stored) throw new Error(`3-day rule hold could not be stored (requestId=${requestId})`);
-      logger.info(`[review] Held request for the 3-day rule (requestId=${requestId} until=${holdUntil.toISOString()})`);
-      return { deferred: "spacing", nextAllowedAt: holdUntil };
+      if (!unresolvedAt) return null;
     } catch (err) {
-      const retryAt = new Date(Date.now() + 30 * 60 * 1000);
-      try {
-        const stored = await db("review_requests").where({ id: requestId, status: "pending" }).update({ scheduled_for: retryAt });
-        if (!stored) throw new Error("pending request was lost");
-      } catch (retryErr) {
-        throw Object.assign(
-          new Error(`3-day rule lookup failed and the retry could not be stored (requestId=${requestId})`),
-          { cause: retryErr, code: REVIEW_RETRY_PERSISTENCE_FAILED },
-        );
-      }
-      logger.warn(`[review] 3-day rule lookup failed, holding request (requestId=${requestId}): ${err.message}`);
-      return { deferred: "spacing_lookup_unavailable", nextAllowedAt: retryAt };
+      deferred = "ask_lookup_unavailable";
+      logger.warn(`[review] unresolved-ask lookup failed (requestId=${requestId}): ${err.message}`);
     }
+    const retryAt = new Date(Date.now() + 30 * 60 * 1000);
+    try {
+      const stored = await db("review_requests").where({ id: requestId, status: "pending" }).update({ scheduled_for: retryAt });
+      if (!stored) throw new Error("pending request was lost");
+    } catch (retryErr) {
+      throw Object.assign(
+        new Error(`Review ask hold could not be stored (requestId=${requestId})`),
+        { cause: retryErr, code: REVIEW_RETRY_PERSISTENCE_FAILED },
+      );
+    }
+    logger.info(`[review] Held request (requestId=${requestId} reason=${deferred} until=${retryAt.toISOString()})`);
+    return { deferred, nextAllowedAt: retryAt };
   },
 
   /**
    * Send the review request SMS.
    */
-  async sendSMS(requestId, { expectedPhone = null, freshCreate = false } = {}) {
+  async sendSMS(requestId, { expectedPhone = null, freshCreate = false, operatorInitiated } = {}) {
     const request = await db("review_requests")
       .where({ id: requestId })
       .first();
@@ -2706,14 +2733,13 @@ const ReviewService = {
     // path deleting its row and the resend path parking its row, so the
     // scheduler cannot later text a number added meanwhile without the pin.
     // The pin outlives the in-process attempt (codex #4156 r3 P1): a row the
-    // 3-day rule holds for up to 72 h is re-sent by processScheduled with no
+    // unresolved-ask hold leaves waiting is re-sent by processScheduled with no
     // expectedPhone, so the approved number is read back from the row.
     const pin = expectedPhone || request.approved_phone || null;
     if (pin && String(contact.phone || "") !== String(pin)) {
       // No row mutation here (pre-push r15 P1): the caller decides — the
       // fresh-create path DELETES its just-created row (so the scheduler
-      // can never later send it to the unapproved number and the 30-day
-      // cooldown reads never count a request that never happened); the
+      // can never later send it to the unapproved number); the
       // pending-unsent resend path leaves the pre-existing row exactly as
       // it was.
       logger.info(`[review] Refused send (requestId=${requestId} reason=approved-phone-drift)`);
@@ -2745,10 +2771,9 @@ const ReviewService = {
       logger.info(`[review] Suppressed request (requestId=${requestId} reason=no-consented-sms-recipient)`);
       return;
     }
-    // The 3-day rule at the shared sender (codex #4141 r2) — asks only; the
-    // hold leaves the row pending with scheduled_for pushed out.
-    const spacingHold = await this._askSpacingHold(request);
-    if (spacingHold) return spacingHold;
+    // The hold leaves the row pending with scheduled_for pushed out.
+    const unresolvedHold = await this._unresolvedAskHold(request);
+    if (unresolvedHold) return unresolvedHold;
 
     // A never-sent ask may have waited through a long history outage. Renew
     // its expired token before dispatch, so the queued retry cannot text a
@@ -2853,8 +2878,7 @@ const ReviewService = {
     //
     // Per the prompt-hardening pass that landed in #522, review-request
     // eligibility lives in the upstream candidate-finder (no open
-    // complaint, no unresolved billing, opted in, no recent ask in
-    // cooldown). Here we just make sure the channel is permitted at
+    // complaint, no unresolved billing, opted in). Here we just make sure the channel is permitted at
     // send time — sms_enabled, suppression list, segment count, no
     // emoji / customer voice policy.
     let result = null;
@@ -2950,7 +2974,7 @@ const ReviewService = {
           purpose: "review_request",
           customerId: customer.id,
           identityTrustLevel: reviewSmsTrust(contact),
-          entryPoint: "review_request_send",
+          entryPoint: "review_request_send", operatorInitiated,
           metadata: {
             review_request_id: requestId,
             ...(usedCanonicalReviewTemplate ? { templateKey: "review_request" } : {}),
@@ -3374,16 +3398,16 @@ const ReviewService = {
    * operator's own send carries it (markInlineDelivered), so an abandoned
    * draft can never auto-text the customer two hours later.
    */
-  async createInline({ customerId, serviceRecordId, armSafetyNet = true }) {
+  async createInline({ customerId, serviceRecordId, armSafetyNet = true, allowReviewed }) {
     const customer = await db("customers").where({ id: customerId }).first();
     if (!customer) return null;
     // CSR flagged this customer as already-reviewed — caller treats null
     // as "skip the review suffix" so the completion SMS goes out clean.
-    if (customer.has_left_google_review) return null;
+    if (reviewedAndSkipped(customer, allowReviewed)) return null;
     // GATE_REVIEW_ASK_RESULTS_VISIT: no link rides the completion text before the results visit.
     if (serviceRecordId && await resultsVisitSkipFor({ customerId, serviceRecordId })) return null;
 
-    const consent = await this.reviewSmsAllowedNow(customerId);
+    const consent = await this.reviewSmsAllowedNow(customerId, { allowReviewed });
     if (!consent.allowed) {
       if (consent.reason === "prefs_unavailable") {
         logger.warn(`[review] Inline request skipped; prefs lookup failed (customerId=${customerId})`);
@@ -3402,14 +3426,7 @@ const ReviewService = {
     // second ask ride past the claim gate; reusing it hands back the same
     // token, whose send the claim gate then serializes.
     if (!serviceRecordId && !armSafetyNet) {
-      const existing = await db("review_requests")
-        .where({ customer_id: customerId, triggered_by: "auto_inline" })
-        .whereIn("status", ["pending", "sending"])
-        .whereNull("sms_sent_at")
-        .whereNull("scheduled_for")
-        .whereNull("service_record_id")
-        .orderBy("created_at", "desc")
-        .first();
+      const existing = await reusableComposerDraft(customer);
       if (existing) {
         const url = await buildReviewUrl(existing, customerId);
         return { url, requestId: existing.id, token: existing.token };
@@ -3896,8 +3913,10 @@ const ReviewService = {
    * sendCustomerMessage). FAIL CLOSED on a prefs read failure — the
    * composer's conversational send policy does not enforce review
    * preferences, so an unverified state must not text.
+   * allowReviewed: a send a staff member makes themselves may go to a
+   * customer who already left a review (owner 2026-12-26).
    */
-  async reviewSmsAllowedNow(customerId) {
+  async reviewSmsAllowedNow(customerId, { allowReviewed } = {}) {
     // Live CUSTOMER eligibility first — the same suppressions sendSMS
     // applies (soft-deleted, CSR already-reviewed flag); a draft can outlive
     // either change.
@@ -3910,7 +3929,7 @@ const ReviewService = {
       return { allowed: false, reason: "prefs_unavailable" };
     }
     if (!customer || customer.deleted_at) return { allowed: false, reason: "customer_deleted" };
-    if (customer.has_left_google_review) return { allowed: false, reason: "already_reviewed" };
+    if (reviewedAndSkipped(customer, allowReviewed)) return { allowed: false, reason: "already_reviewed" };
     if (prefs && prefs.review_request === false) return { allowed: false, reason: "review_off" };
     if (prefs && prefs.sms_enabled === false) return { allowed: false, reason: "sms_off" };
     if (prefs && prefs.review_request_channel === "email") return { allowed: false, reason: "email_only" };
@@ -4349,7 +4368,7 @@ const ReviewService = {
         // local logs, the provider, and an unfiltered provider pass) that
         // this ask's own sms_log reservation never reached the customer.
         // Left `sending`, that reservation still reads as a delivered ask to
-        // _askSpacingHold/lastManualAskAt for up to 72h, holding the very
+        // _unresolvedAskHold/lastManualAskAt for up to 72h, holding the very
         // retry this release just re-queued. An uncertain outcome
         // (evidence.unavailable) returns above and never reaches here, so
         // the conservative hold is untouched for every outcome but a proven
@@ -4578,9 +4597,8 @@ const ReviewService = {
         }, { recordHealth: false });
       } catch (rowErr) {
         // One row must never take the batch down with it. sendSMS now has
-        // throw paths of its own — _askSpacingHold raises
-        // REVIEW_RETRY_PERSISTENCE_FAILED when both the 3-day-rule hold write
-        // and its fallback retry write fail, and the pin-persistence write
+        // throw paths of its own — _unresolvedAskHold raises
+        // REVIEW_RETRY_PERSISTENCE_FAILED when the hold write fails, and the pin-persistence write
         // throws likewise — so a single row's DB trouble used to abort this
         // loop and leave every later due request unprocessed for the tick
         // (pre-push P1 on this merge). Count it held: nothing was delivered,
@@ -4589,7 +4607,7 @@ const ReviewService = {
         logger.error(`[review] Scheduled send threw (requestId=${request.id} code=${rowErr?.code || "n/a"} errType=${rowErr?.name || "Error"}): ${rowErr?.message}`);
         continue;
       }
-      // Only a delivered send counts (codex #4156 r1 P2): a 3-day-rule or
+      // Only a delivered send counts (codex #4156 r1 P2): an unresolved-ask or
       // send-window hold, a lookup deferral, a suppression or a skipped
       // lock left the customer without a message.
       if (out && out.sent === true) { sent++; continue; }
@@ -5012,14 +5030,15 @@ const ReviewService = {
     // the other one. Default false keeps the cadence's cross-channel fallback.
     strictChannel = false,
     // Quick Links manual composer send (owner 10-01 ruling "send anytime"):
-    // skips click guard and 72h spacing while preserving consent/opt-out,
-    // already-reviewed, and duplicate/unresolved send locks.
+    // skips the click guard while preserving consent/opt-out and
+    // duplicate/unresolved send locks. allowReviewed: a staff send may go to
+    // a customer who already left a review (owner 2026-12-26).
     // approvedPhone (staff review text): the full number the sender approved; any other recipient is refused.
-    staffComposer, askContext, eveningCutoff, approvedPhone,
+    staffComposer, askContext, eveningCutoff, approvedPhone, allowReviewed, operatorInitiated,
   }) {
     if (!customer || !customer.id) return { ok: false, reason: "no_customer", terminal: true };
     if (customer.deleted_at) return { ok: false, reason: "deleted", terminal: true };
-    if (customer.has_left_google_review) return { ok: false, reason: "already_reviewed", terminal: true };
+    if (reviewedAndSkipped(customer, allowReviewed)) return { ok: false, reason: "already_reviewed", terminal: true };
     // Send-time guard (services/review-click-guard.js): the customer already
     // tapped a tracked review link since this ask's visit. Runs inside the
     // review-send lock (the sequence runner / sendGatedAsk hold it) so it
@@ -5510,13 +5529,12 @@ const ReviewService = {
 
     const dispatch = () => actualChannel === "email"
       ? this._sendOutreachEmail({ request, customer, contact: emailContact, reviewUrl, techName, manageRetryVia, introParagraph: persistedBody })
-      : this._sendOutreachSms({ request, customer, contact, vars, templateId: smsTemplateId, customBody: persistedBody ?? customBody, manageRetryVia });
+      : this._sendOutreachSms({ request, customer, contact, vars, templateId: smsTemplateId, customBody: persistedBody ?? customBody, manageRetryVia, operatorInitiated });
     // The runner owns the sequence lock. Private check-ins are not asks.
     if (sequenceId != null || noLinkSend) return dispatch();
     const result = await require("./review-ask-dispatch").dispatchReviewAsk(
       customer.id,
       dispatch,
-      { skipSpacing: Boolean(staffComposer) },
     );
     if (!result?.code?.startsWith("REVIEW_")) return result;
     const nextAllowedAt = result.nextAllowedAt || new Date(Date.now() + 15 * 60000).toISOString();
@@ -5524,7 +5542,7 @@ const ReviewService = {
       // No provider was called and no worker owns an email retry. Remove the
       // fresh attempt so it cannot inflate email-touch/sent reporting.
       // Retried once (codex #4332 P2, r2): the delete is a fresh, healthy-DB
-      // write for REVIEW_ASK_SPACING/REVIEW_SEND_BUSY (both decided without
+      // write for REVIEW_SEND_UNRESOLVED/REVIEW_SEND_BUSY (both decided without
       // ever touching a flaky resource), so a retry clears the transient
       // blip that caused the first attempt to fail almost every time it can
       // occur at all. Only a genuine REVIEW_HISTORY_UNAVAILABLE outage is
@@ -5557,7 +5575,7 @@ const ReviewService = {
       { ...result, deliveryOutcome: "not_sent", deferred: true, nextAllowedAt }, manageRetryVia, "sms");
   },
 
-  async _sendOutreachSms({ request, customer, contact, vars, templateId, customBody, manageRetryVia }) {
+  async _sendOutreachSms({ request, customer, contact, vars, templateId, customBody, manageRetryVia, operatorInitiated }) {
     // Filled in by the handoff with the claim this attempt took, so any
     // bookkeeping below names THIS sender's claim and never another's.
     const sendClaim = {};
@@ -5678,7 +5696,7 @@ const ReviewService = {
         purpose: "review_request",
         customerId: customer.id,
         identityTrustLevel: reviewSmsTrust(contact),
-        entryPoint: "review_outreach_touch",
+        entryPoint: "review_outreach_touch", operatorInitiated,
         metadata: {
           ...(request.sequence_id ? { review_sequence_id: request.sequence_id } : {}),
           // Stamped onto the sms_log row at send time so the stranded-send
@@ -6197,7 +6215,7 @@ const ReviewService = {
 
   /**
    * A one-off ask about to text: a composer send mid-flight, or a queued
-   * ('pending', scheduled) ASK row. Independent of cap / cooldown / cadence.
+   * ('pending', scheduled) ASK row. Independent of the cadence.
    * Returns {outcome: 'in_flight'} | {outcome: 'already_queued', nextAllowedAt,
    * queuedId} | null.
    */
@@ -6477,17 +6495,15 @@ const ReviewService = {
    * The shared gate stack for an UNSCHEDULED review ask — used by
    * sendGatedAsk (admin one-off + portal satisfaction) AND by create() for
    * manual triggers (/trigger, /tech-trigger, the intelligence-bar tool), so
-   * no unscheduled path can out-ask the caps.
+   * every unscheduled path answers to the same checks. There is no waiting
+   * period or limit on how many asks (owner 2026-12-26).
    *
-   * Checks, in order (each fails CLOSED — a DB error throws rather than
-   * letting an at-cap / in-cooldown customer through):
+   * Checks, in order (each fails CLOSED — a DB error throws):
    *   - active-cadence block: an active cadence already owns this customer's
    *     review ASKS (its touches can sit 'deferred' where the queued-row check
    *     cannot see them). Only enforced while GATE_REVIEW_SEQUENCES is ON —
    *     with the gate off the cadence cron is frozen, and a stranded 'active'
    *     row must not lock the customer out forever (Codex P2, PR #3104 r4).
-   *   - lifetime 3-ask/180d cap and 30-day cooldown, channel-complete across
-   *     SMS + email (getDeliveredAskStats).
    *   - queued-ask reuse: a pending row scheduled for processScheduled() with
    *     no sent timestamp means a second attempt would queue ANOTHER row and
    *     both would send. Only a queued ASK blocks (ASK_TOUCH_SQL) — a deferred
@@ -6496,25 +6512,14 @@ const ReviewService = {
    * isAsk=false (private no-link check-ins) bypasses everything by design.
    *
    * staffComposer=true (the staff Messages composer's Quick Links review link
-   * only; owner ruling "send anytime"): skips the active-cadence block, the
-   * 30-day cooldown and the 3-in-180-day cap. The queued/in-flight checks still
-   * apply. Default false: every other caller is unchanged.
+   * only; owner ruling "send anytime"): skips the active-cadence block. The
+   * queued/in-flight checks still apply. Default false: every other caller is unchanged.
    *
    * @returns {{allowed: boolean, outcome?: string, nextAllowedAt?: *}}
    */
   async checkUnscheduledAskGates(customerId, { isAsk = true, staffComposer = false, allowActiveSequence, shownAskAt } = {}) {
     if (!isAsk) return { allowed: true };
     if (!staffComposer && !allowActiveSequence && await this._activeCadenceFor(customerId)) return { allowed: false, outcome: "in_cadence" };
-
-    if (!staffComposer) {
-      const thirtyDaysAgo = Date.now() - 30 * 86400000;
-      // No .catch → a DB error throws instead of silently reading as zero asks.
-      const stats = await this.getDeliveredAskStats(customerId);
-      if (stats.count >= 3) return { allowed: false, outcome: "at_cap" };
-      if (stats.lastAt && new Date(stats.lastAt).getTime() >= thirtyDaysAgo) {
-        return { allowed: false, outcome: "cooldown" };
-      }
-    }
 
     const pendingOneOff = await this._pendingOneOffAsk(customerId, { shownAskAt });
     if (pendingOneOff) return { allowed: false, ...pendingOneOff };
@@ -6528,19 +6533,17 @@ const ReviewService = {
    * Two callers: the admin one-off send (routes/admin-reviews.js) and the
    * customer-portal satisfaction prompt (routes/satisfaction.js). The portal
    * path used to text a BARE g.page link with no review_requests row at all, so
-   * those asks were invisible to the 3-ask cap, the 30-day cooldown, the
-   * already-reviewed flag, and the outreach funnel — a second review-ask
+   * those asks were invisible to the already-reviewed flag and the outreach
+   * funnel — a second review-ask
    * mechanism running beside this one. Both now land here.
    *
-   * Gates applied, in order (each one fails CLOSED — a DB error throws rather
-   * than letting an at-cap / in-cooldown customer through):
+   * Gates applied, in order (each one fails CLOSED — a DB error throws):
    *   - customer exists, is not archived, is not already marked as reviewed
+   *     (allowReviewed, a staff send, skips that last one)
    *   - has a consented SMS recipient
-   *   - per-customer advisory lock, so a double-tap can't slip two asks past
-   *     the cap
+   *   - per-customer advisory lock, so two sends can't run at once
    *   - not already owned by an active cadence (asks only; no-link check-ins
    *     are deliberately exempt)
-   *   - lifetime 3-ask/180d cap and 30-day cooldown (asks only)
    *   - an already-queued ask is reused rather than stacked
    *
    * Then delegates to sendOutreachTouch, which mints the token, writes the
@@ -6549,8 +6552,7 @@ const ReviewService = {
    *
    * @returns {{ outcome: string, requestId?: string, reviewUrl?: string,
    *   locationId?: string, nextAllowedAt?: *, code?: string, reason?: string }}
-   *   outcome ∈ sent | deferred | already_queued | in_cadence | at_cap |
-   *   cooldown | blocked | send_failed | concurrent | no_customer | archived |
+   *   outcome ∈ sent | deferred | already_queued | in_cadence | blocked | send_failed | concurrent | no_customer | archived |
    *   already_reviewed | no_contact
    */
   async sendGatedAsk({
@@ -6569,13 +6571,13 @@ const ReviewService = {
     skipLegacyFollowup = false,
     canonicalTemplate = false,
     strictChannel = false,
-    staffComposer, allowActiveSequence, technicianId, scheduledServiceId, approvedPhone, shownAskAt,
+    staffComposer, allowActiveSequence, technicianId, scheduledServiceId, approvedPhone, shownAskAt, allowReviewed,
   }) {
     const customer = customerArg
       || (customerId ? await db("customers").where({ id: customerId }).first() : null);
     if (!customer) return { outcome: "no_customer" };
     if (customer.deleted_at) return { outcome: "archived" };
-    if (customer.has_left_google_review) return { outcome: "already_reviewed" };
+    if (reviewedAndSkipped(customer, allowReviewed)) return { outcome: "already_reviewed" };
 
     const { resolveServiceContactSmsRecipient } = require("./recipient-optin");
     const contact = await resolveServiceContactSmsRecipient(customer);
@@ -6588,8 +6590,8 @@ const ReviewService = {
     // recordHealth: false — per-customer lock, not a scheduled job.
     const result = await runExclusive(`review-send:${cid}`, async () => {
       // Private no-link check-ins (resolution_check / satisfaction_confirm) are
-      // NOT review asks: they bypass the cap, the cooldown, the queued-ask
-      // reuse, and the active-cadence block. getDeliveredAskStats ignores them.
+      // NOT review asks: they bypass the queued-ask reuse and the
+      // active-cadence block.
       const isAsk = OUTREACH.isAskTemplate(templateId);
 
       const gate = await this.checkUnscheduledAskGates(cid, { isAsk, staffComposer: Boolean(staffComposer), allowActiveSequence, shownAskAt });
@@ -6651,7 +6653,8 @@ const ReviewService = {
         manageRetryVia,
         skipLegacyFollowup,
         canonicalTemplate,
-        strictChannel,
+        // Every caller is a staff member pressing Send, so the text goes at any hour (owner 2026-12-26).
+        strictChannel, allowReviewed, operatorInitiated: true,
         staffComposer: Boolean(staffComposer),
       });
 
@@ -6743,7 +6746,7 @@ const ReviewService = {
    * The customer's most recent still-live tokenized review link, or null.
    *
    * Used when an in-app "Leave a review" button needs a destination but no
-   * fresh ask was minted — the customer is at cap, in cooldown, or already in a
+   * fresh ask was minted — the customer is already in a
    * cadence. Reusing their live token keeps the click attributable instead of
    * dropping to an untracked g.page URL. Never returns an expired or already
    * redeemed token, and never mints one (a button render is not an ask).
@@ -6759,7 +6762,7 @@ const ReviewService = {
     const row = await db("review_requests")
       .where({ customer_id: customerId })
       .whereNotNull("token")
-      // Real review ASKS only (same predicate as getDeliveredAskStats): a
+      // Real review ASKS only (ASK_TOUCH_SQL): a
       // private no-link check-in row also has a token + sent stamp, and
       // exposing it as a CTA would attribute the click to a non-ask template
       // and corrupt the funnel (codex #3285 r4).
@@ -6847,8 +6850,7 @@ const ReviewService = {
    * finds another active cadence (the up-front lookup, and the two
    * unique-index race recoveries) returns through here so a "customer asked
    * for the link" capture is never lost (codex #4140 r4 P2, r9 P2). Only
-   * customer_requested is written: the schedule is not moved (a second ask
-   * inside the window is what the 3-day rule spaces) and updated_at is the
+   * customer_requested is written: the schedule is not moved and updated_at is the
    * runner's claim stamp (claimIsStale) and must not be refreshed. If the
    * winner settled before capture, retry enrollment with all gates intact.
    */
@@ -6872,7 +6874,7 @@ const ReviewService = {
   async startReviewSequence(options, captureRetries = 1) {
     const { customerId, plan, startedBy, locationId, serviceType, techName, serviceRecordId, scheduledServiceId = null, firstTouchAt = null, seriesFinal = false, customerRequested = null, askContext, decision = null } = options;
     const retryEnrollment = () => {
-      // Re-run caps and visit dedupe too: the settled winner may have sent.
+      // Re-run visit dedupe too: the settled winner may have sent.
       // Persistent contention must fail visibly, never claim a lost capture.
       if (captureRetries <= 0) throw new Error("Active review cadence changed during request capture");
       return this.startReviewSequence(options, captureRetries - 1);
@@ -6954,8 +6956,7 @@ const ReviewService = {
         // No new cadence starts, but "the customer asked for the link" is
         // still a fact about this customer (codex #4140 r4 P2): record who
         // asked and when on the ACTIVE cadence so the Reviews page shows the
-        // capture instead of dropping it. Its schedule is not moved — a
-        // second ask inside the window is what the 3-day rule (PR 3) spaces.
+        // capture instead of dropping it. Its schedule is not moved.
         // Only customer_requested is written: updated_at is the runner's
         // claim stamp (claimIsStale) and must not be refreshed here.
         return this._alreadyActive(active, customerRequested, retryEnrollment);
@@ -6992,24 +6993,6 @@ const ReviewService = {
       }
     }
 
-    // The first touch is an immediate ask, so enforce the same lifetime cap +
-    // 30-day cooldown as a one-off send (the candidate list already filters on
-    // these, but this endpoint can be hit directly / in bulk / racing a recent
-    // send). Counts asks across BOTH channels. Fail CLOSED — a DB blip must not
-    // let an at-cap / in-cooldown customer through (no .catch → it throws and
-    // the route records the customer as not-started). Day 3/4 still bypass cooldown.
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000);
-    // seriesFinal scopes the first-treatment exemption to THIS series'
-    // sequence ids (codex #3235 r4+r6 P1) — see getDeliveredAskStats.
-    const enrollExemptIds = seriesFinal
-      ? await this._seriesExemptSequenceIds(customerId, { serviceRecordId, scheduledServiceId })
-      : [];
-    const stats = await this.getDeliveredAskStats(customerId, { exemptSequenceIds: enrollExemptIds });
-    if (stats.count >= 3) return { started: false, reason: "at_cap" };
-    if (stats.lastAt && new Date(stats.lastAt).getTime() >= thirtyDaysAgo.getTime()) {
-      return { started: false, reason: "cooldown" };
-    }
-
     // Supersede any already-queued ASK (post-service auto, or a deferred
     // retry): otherwise processScheduled() would fire it AND the cadence's
     // Day-0 touch → a duplicate review request. Only ASKS are superseded — a
@@ -7027,7 +7010,7 @@ const ReviewService = {
     // and stopped as 'superseded', costing the customer every follow-up touch
     // (codex #4331 P1). The unresolved reservation IS the in-flight marker, so
     // skip those rows; they settle within the 72-hour sweep, and a delivered
-    // one is real evidence the spacing and standdown rules then act on.
+    // one is real evidence the standdown rules then act on.
     await supersedeQueuedAsks(customerId);
 
     const usePlan = Array.isArray(plan) && plan.length ? plan : OUTREACH.DEFAULT_SEQUENCE_PLAN;
@@ -7211,7 +7194,7 @@ const ReviewService = {
   // A due step runs under the same per-customer try-lock scheduled and one-off
   // ask dispatch take (codex #4141 r4 P1): the 'review-sequences' and
   // 'review-requests-scheduled' job locks are distinct, so two paths could read
-  // no recent delivery and both text inside 72 h. A held lock leaves the row
+  // no send in progress and both text at once. A held lock leaves the row
   // due; the next tick re-picks it.
   async _runSequenceStep(sequenceId) {
     const seq = await db("review_sequences").where({ id: sequenceId }).first();
@@ -7408,7 +7391,7 @@ const ReviewService = {
     }
     if (seq.current_step >= plan.length) return stop("completed");
     if (hasDisabledEmailAskContext(seq.ask_context)) return stop("email_disabled");
-    // The send-time guard also runs BEFORE the spacing / cap holds for an ask
+    // The send-time guard also runs BEFORE the unresolved-ask hold for an ask
     // step, so a click ends (or skips) it now instead of leaving it deferred for
     // days; sendOutreachTouch re-checks at the provider boundary.
     if (OUTREACH.isAskTemplate(plan[seq.current_step]?.templateKey)
@@ -7420,36 +7403,15 @@ const ReviewService = {
       const handled = await handleClick();
       if (handled) return handled;
     }
-    // Same-series exemption set, computed once for the cap check AND the
+    // Same-series exemption set, computed once for the
     // supersession check below (codex #3235 r2+r5+r6 P1s): the visit-1 ask
-    // of THIS sequence's own series never supersedes or caps its final
+    // of THIS sequence's own series never supersedes its final
     // cadence; any other sequence's ask still does.
     const runnerExemptIds = seq.series_final === true
       ? await this._seriesExemptSequenceIds(seq.customer_id, { serviceRecordId: seq.service_record_id, scheduledServiceId: seq.scheduled_service_id })
       : [];
     const runnerExempt = new Set(runnerExemptIds);
 
-    // Keep the whole cadence within the lifetime 3-ask cap: a customer who had
-    // 1-2 prior asks must not reach 4-5 via the cadence. Delivered ask touches
-    // (incl. this cadence's own) are counted, so the sequence stops once 3 is hit.
-    let askStats;
-    try {
-      // The persisted enrollment-time flag (codex #3235 r5 P1) gates the
-      // exemption; the exempt set is the SAME-SERIES sequence ids (r6 P1),
-      // so another series' first-treatment ask still counts here. The
-      // series-final cadence itself still delivers its full 3 (owner 1+3).
-      askStats = await this.getDeliveredAskStats(seq.customer_id, { exemptSequenceIds: runnerExemptIds });
-    } catch {
-      // Fail CLOSED: sendOutreachTouch does NOT enforce the lifetime cap, so a
-      // stats blip must defer the step (retry next tick), not send a 4th ask.
-      const nextEvalAt = new Date(Date.now() + 30 * 60 * 1000);
-      await db("review_sequences")
-        .where({ id: seq.id, status: "active" })
-        .update({ next_run_at: nextEvalAt, decision: sequenceDecision({ reason: "cap_stats_unavailable", nextEvalAt }), updated_at: new Date() })
-        .catch(() => {});
-      return { ran: false, deferred: true, reason: "cap_stats_unavailable" };
-    }
-    if (askStats.count >= 3) return stop("capped");
     try {
       const prefsStop = reviewPrefsStopReason(await db("notification_prefs").where({ customer_id: seq.customer_id }).first(), { isAsk: OUTREACH.isAskTemplate(plan[seq.current_step]?.templateKey) });
       if (prefsStop) return stop(prefsStop);
@@ -7479,28 +7441,27 @@ const ReviewService = {
     //    an operator may legitimately schedule the first touch up to 30 days
     //    out, and that step arrives just-due, never deeply overdue
     //    (Codex P2, r5). A NULL next_run_at (inline start) is brand new.
-    //  - superseded: an ask DELIVERED outside this sequence since 30 days ago
+    //  - superseded: an ask DELIVERED outside this sequence since it started
     //    (legacy path, manual one-off) means the customer was already
-    //    contacted — another touch inside the cooldown would double-ask.
+    //    contacted — the rest of this cadence would double-ask.
     const dueAtMs = seq.next_run_at ? new Date(seq.next_run_at).getTime() : null;
     if (dueAtMs != null && Number.isFinite(dueAtMs) && Date.now() - dueAtMs > 7 * 86400000) {
       return stop("stale");
     }
     if (OUTREACH.isEmailAskStep(plan[seq.current_step])) return skipStep("email_disabled");
     let recentAskRows = [];
-    let lastAskAt = null;
+    let unresolvedAskAt = null;
     let askLookupFailed = false;
     try {
-      const supersedeSince = new Date(Date.now() - 30 * 86400000);
       // Confirmed deliveries can permanently supersede a cadence. An
-      // unresolved legacy follow-up reservation is separate evidence: it
-      // holds the 72-hour spacing floor below but cannot prove delivery.
-      [recentAskRows, lastAskAt] = await Promise.all([
-        deliveredAskRows(seq.customer_id, { since: supersedeSince, includeReservations: false }),
-        lastDeliveredAskAt(seq.customer_id, { since: supersedeSince }),
+      // unresolved reservation is separate evidence: it holds the step below
+      // but cannot prove delivery.
+      [recentAskRows, unresolvedAskAt] = await Promise.all([
+        deliveredAskRows(seq.customer_id, { since: seq.started_at || seq.created_at, includeReservations: false }),
+        ASK_HISTORY.lastUnresolvedAskAt(seq.customer_id, { since: new Date(Date.now() - ASK_SPACING_MS) }),
       ]);
     } catch {
-      askLookupFailed = true; // hygiene check is best-effort; the 3-day rule fails closed (below)
+      askLookupFailed = true; // hygiene check is best-effort; an ask step fails closed (below)
     }
     const externallyAsked = recentAskRows.some(
       (r) => r.sequence_id !== seq.id
@@ -7512,12 +7473,11 @@ const ReviewService = {
     // Mid-cadence manual-ask standdown (codex #3235 r1 P1): the owner can
     // hand-send an ask AFTER enrollment (evening of a next-morning Day-0, or
     // between Day 0 and Day 4). Scoped to evidence since the sequence
-    // started. This standdown is distinct from the 72-hour dispatch floor:
-    // an operator-started cadence still needs spacing from earlier staff asks.
+    // started.
     let manualAskRecent = false;
     if (seq.started_at) {
       try {
-        // An ambiguous attempt enforces spacing below; it does not prove a
+        // An ambiguous attempt holds the step below; it does not prove a
         // staff send that should permanently retire this cadence.
         manualAskRecent = await this.manualReviewAskSentRecently(seq.customer_id, {
           since: seq.started_at, failClosed: true, includeReservations: false,
@@ -7546,45 +7506,29 @@ const ReviewService = {
       if (tapPaused) return stop("tap_pause");
     }
 
-    // The 3-day rule, re-checked at the dispatch boundary (owner ruling
-    // 2026-09-07): the schedule computed at the last send can be overtaken —
-    // a Day-0 held by the send window and sent late, a retry, a same-series
-    // first-treatment ask — so the last DELIVERED ask decides, not the plan.
-    // A held step keeps its place: next_run_at moves to lastSent + 72h (then
-    // the weekday shift), the decision says why, and nothing is dropped.
-    // Only an ask is spaced: a private no-link check-in an admin plan names
-    // (resolution_check / satisfaction_confirm) is a support message and
-    // must not wait 72 h behind the last ask (codex #4141 r1).
+    // Double-send guard: an ask whose outcome is not known yet holds the step
+    // (re-checked in 30 minutes), and so does a failed lookup. A private
+    // no-link check-in is a support message and is never held (codex #4141 r1).
     const step = plan[seq.current_step] || {};
     const stepIsAsk = OUTREACH.isAskTemplate(step.templateKey);
-    let manualAskAt = null;
-    if (stepIsAsk) {
-      try {
-        manualAskAt = await this.manualReviewAskSentRecently(seq.customer_id, {
-          since: new Date(Date.now() - ASK_SPACING_MS), failClosed: true, returnAt: true,
-        });
-      } catch {
-        askLookupFailed = true;
-      }
-    }
-    if (stepIsAsk && askLookupFailed) {
-      // No evidence is not "no ask": an unavailable lookup (either source)
-      // defers the step instead of sending inside the promised 72 h
-      // (codex #4141 r1 P1, r4 P1); a no-link check-in proceeds.
+    if (stepIsAsk && (askLookupFailed || unresolvedAskAt)) {
+      const reason = askLookupFailed ? "ask_lookup_unavailable" : "ask_unresolved";
       const nextEvalAt = new Date(Date.now() + 30 * 60 * 1000);
       await db("review_sequences")
         .where({ id: seq.id, status: "active" })
-        .update({ next_run_at: nextEvalAt, decision: sequenceDecision({ reason: "spacing_lookup_unavailable", nextEvalAt }), updated_at: new Date() });
-      return { ran: false, deferred: true, reason: "spacing_lookup_unavailable", retryAt: nextEvalAt };
+        .update({ next_run_at: nextEvalAt, decision: sequenceDecision({ reason, nextEvalAt }), updated_at: new Date() });
+      return { ran: false, deferred: true, reason, retryAt: nextEvalAt };
     }
-    const anchorMs = Math.max(lastAskAt ? lastAskAt.getTime() : 0, manualAskAt ? manualAskAt.getTime() : 0);
-    if (stepIsAsk && anchorMs && Date.now() - anchorMs < ASK_SPACING_MS) {
-      let spacedAt = new Date(anchorMs + ASK_SPACING_MS);
-      if (step.weekdaysOnly) spacedAt = shiftToWeekdayMorning(spacedAt);
-      await db("review_sequences")
-        .where({ id: seq.id, status: "active" })
-        .update({ next_run_at: spacedAt, decision: sequenceDecision({ reason: "spacing", plannedAt: spacedAt, nextEvalAt: spacedAt }), updated_at: new Date() });
-      return { ran: false, deferred: true, reason: "spacing", retryAt: spacedAt };
+    // Two asks of ONE series keep 3 days between them even with a private check-in in the middle, which
+    // nextTouchRunAt cannot see past. An ask from anywhere else never spaces this one (owner 2026-12-26).
+    const ownAskAt = stepIsAsk
+      ? ASK_HISTORY.latestDeliveredAt(recentAskRows.filter((r) => r.sequence_id === seq.id), { includeReservations: false }) : null;
+    if (ownAskAt && Date.now() - ownAskAt.getTime() < ASK_SPACING_MS) {
+      const spacedAt = new Date(ownAskAt.getTime() + ASK_SPACING_MS);
+      const next_run_at = step.weekdaysOnly ? shiftToWeekdayMorning(spacedAt) : spacedAt;
+      await db("review_sequences").where({ id: seq.id, status: "active" })
+        .update({ next_run_at, decision: sequenceDecision({ reason: "spacing", plannedAt: next_run_at, nextEvalAt: next_run_at }), updated_at: new Date() });
+      return { ran: false, deferred: true, reason: "spacing", retryAt: next_run_at };
     }
     const stepHold = await applyPreSendStepHolds(this, { seq, plan, step, stepIsAsk, skipStep });
     if (stepHold) return stepHold;
@@ -7737,7 +7681,7 @@ const ReviewService = {
    * Redeem enrollments parked while an opener's send was in flight (codex
    * #3243 r21 P2). At-most-once via delete-claim; already_active re-parks
    * with backoff (preserving the original parking time for the 24h age
-   * cap); any other non-start (dedupe, cap, engagement) is terminal.
+   * cap); any other non-start (dedupe, engagement) is terminal.
    */
   async _sweepDeferredEnrollments() {
     // Claim WITHOUT deleting (codex #3243 r23 P2): the parking row is the
@@ -7834,7 +7778,7 @@ const ReviewService = {
         }
         continue;
       }
-      // Terminal (dedupe, cap, engagement, resolver skip) — done with it.
+      // Terminal (dedupe, engagement, resolver skip) — done with it.
       await db("review_sequences").where({ id: row.id, status: "redeeming" }).del();
     }
     return { redeemed };
@@ -8303,55 +8247,10 @@ const ReviewService = {
     }
   },
 
-  /**
-   * Channel-complete "review asks delivered" stats for one customer — counts
-   * every review_requests row actually sent on SMS OR email (audit: the old
-   * sms_log-only count missed email asks, so a customer could exceed the cap /
-   * dodge the cooldown via email). Used by the cap + 30-day cooldown guards.
-   */
-  async getDeliveredAskStats(customerId, { exemptSequenceIds = [] } = {}) {
-    // Cap window (owner policy 2026-07-30): the 3-ask cap is a ROLLING
-    // 180-day window, not lifetime — a customer who never engages becomes
-    // eligible for a fresh cadence every ~6 months. `lastAt` (the 30-day
-    // cooldown input) is still all-time.
-    //
-    // Exemption scope (codex #3235 r4 P1 + r6 P1): a first-treatment ask is
-    // invisible to cap/cooldown ONLY when it belongs to the series whose
-    // final visit is enrolling — exemptSequenceIds carries that series'
-    // sequence ids (_seriesExemptSequenceIds). A template-key-only filter
-    // would also hide OTHER series' first asks and let back-to-back series
-    // reach 5 asks in the window. Rows are filtered in JS because the
-    // predicate needs the (key, sequence) pair, not a static SQL list.
-    const rows = await db("review_requests")
-      .where({ customer_id: customerId })
-      .whereRaw("(sms_sent_at IS NOT NULL OR sent_at IS NOT NULL)")
-      .whereRaw(ASK_TOUCH_SQL)
-      .select("template_key", "sequence_id", "sms_sent_at", "sent_at")
-      // The LATER channel: a Both row whose email leg was retried on day 29
-      // restarts the cooldown from the email, not the text (r13 P2).
-      .orderByRaw("GREATEST(sms_sent_at, sent_at) DESC")
-      .limit(200);
-    const exempt = new Set(exemptSequenceIds);
-    const counted = rows.filter((r) => !(
-      OUTREACH.CAP_EXEMPT_TEMPLATE_KEYS.includes(r.template_key)
-      && r.sequence_id && exempt.has(r.sequence_id)
-    ));
-    const windowStartMs = Date.now() - ASK_CAP_WINDOW_DAYS * 86400000;
-    const times = counted
-      .map((r) => Math.max(...[r.sms_sent_at, r.sent_at].filter(Boolean).map((v) => new Date(v).getTime())))
-      .filter((t) => Number.isFinite(t));
-    return {
-      count: times.filter((t) => t >= windowStartMs).length,
-      lastAt: times.length ? new Date(Math.max(...times)) : null,
-    };
-  },
-
-  /** Batched getDeliveredAskStats for the candidate list. */
+  /** Delivered review asks per customer (count in the last 180 days, date of the last) for the candidate list. */
   async getDeliveredAskStatsBatch(ids = []) {
     if (!ids.length) return {};
-    // Same rolling 180-day cap window as getDeliveredAskStats; last_at stays
-    // all-time (cooldown input).
-    const windowStart = new Date(Date.now() - ASK_CAP_WINDOW_DAYS * 86400000);
+    const windowStart = new Date(Date.now() - ASK_LOOKBACK_DAYS * 86400000);
     // ASK_TOUCH: the outreach candidate list has no series context, so it
     // counts every delivered ask including first-treatment ones (codex r4).
     const rows = await db("review_requests")
@@ -8735,7 +8634,6 @@ async function alreadyReviewedForVisit(serviceId, database = db) {
 }
 
 ReviewService.__private = {
-  lastDeliveredAskAt,
   retryAtForDeferredSend,
   isExplicitlyUncertainOutcome,
   calculateReviewSendPlan,

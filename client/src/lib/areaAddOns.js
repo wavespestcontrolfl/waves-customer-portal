@@ -450,19 +450,22 @@ export function savedAreaAddOnVisit(editSource) {
 // "Using AI" / "Lot estimate" label).
 const LAWN_SOURCE_TEXT = {
   Confirmed: "Confirmed lawn area",
+  "On file": "On file",
   "County aerial": "County aerial",
   "County estimate": "County records",
   "Using AI": "Property lookup",
 };
 
-export function buildKnownAreas({ bedSqFt, manualFields, lawnSqFt, turfSource }) {
+const bedSourceText = (entered, onFile) => (entered ? "Bed area entered" : onFile ? "On file" : "Property lookup");
+
+export function buildKnownAreas({ bedSqFt, manualFields, bedOnFile, lawnSqFt, turfSource }) {
   const bed = positiveNumber(bedSqFt);
   const lawn = positiveNumber(lawnSqFt);
   const bedEntered = Array.isArray(manualFields) && manualFields.includes("bedArea");
   return {
     bed: bed === null ? null : {
       sqft: Math.round(bed),
-      source: bedEntered ? "Bed area entered" : "Property lookup",
+      source: bedSourceText(bedEntered, bedOnFile),
       noun: "of beds",
       advice: "Change it if the beds are larger.",
     },

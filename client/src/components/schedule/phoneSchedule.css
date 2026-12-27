@@ -181,10 +181,12 @@
   will-change: transform;
   animation: schedule-status-ticker-scroll var(--ticker-duration, 24s) linear infinite;
 }
-.schedule-status-ticker:hover .schedule-status-ticker__track,
+/* A tap leaves a phone's hover and focus on the ticker, so only a mouse or a keyboard may hold it there. */
+@media (hover: hover) {
+  .schedule-status-ticker:hover .schedule-status-ticker__track { animation-play-state: paused; }
+}
 .schedule-status-ticker:active .schedule-status-ticker__track,
-.schedule-status-ticker:focus .schedule-status-ticker__track,
-.schedule-status-ticker:focus-within .schedule-status-ticker__track,
+.schedule-status-ticker:focus-visible .schedule-status-ticker__track,
 .schedule-status-ticker[data-paused="true"] .schedule-status-ticker__track {
   animation-play-state: paused;
 }

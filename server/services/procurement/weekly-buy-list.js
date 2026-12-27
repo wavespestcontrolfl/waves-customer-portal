@@ -44,6 +44,8 @@
  * N/P fertilizer is held June 1 - Sept 30 (fertilizer-blackout.js): listed, not bought.
  */
 const db = require('../../models/db');
+const logger = require('../logger');
+const { savepointRead } = require('../../utils/savepoint-read');
 const { manualCostsEnabled, manualTotal, vendorTotal } = require('../inventory-manual-price');
 const { etParts, etWeekStart, etDateString, addETDays } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
@@ -523,33 +525,24 @@ function findActiveDeal({ pricing = [], unit = null, dealEmail = null } = {}) {
   return null;
 }
 
-async function readRecentDealEmails(knex, productNames, now) {
-  if (!productNames.length || !knex?.schema?.hasTable) return new Map();
+// The live deal email to show beside each product, Map(product id -> deal): the shared reader's (siteone-deals-digest.js), one that
+// names the product before a store's offer on any order. In a savepoint, so a failed read never costs the list.
+async function readRecentDealEmails(knex, items, now) {
+  if (!items.length) return new Map();
   try {
-    if (!(await knex.schema.hasTable('emails'))) return new Map();
-    const { candidateEmailQuery, isDealEmail, matchProducts, extractOfferEndDate } = require('./siteone-deals-digest');
-    const since = new Date(now.getTime() - 14 * 86400e3);
-    const rows = await candidateEmailQuery(knex, since, now);
-    const today = etDateString(now);
-    const byName = new Map();
-    for (const row of rows || []) {
-      if (!isDealEmail(row)) continue;
-      const body = row.body_text || String(row.body_html || '').replace(/<[^>]*>/g, ' ');
-      const text = `${row.subject || ''}\n${body}`;
-      const endsAt = extractOfferEndDate(text, row.received_at);
-      if (endsAt && endsAt < today) continue;
-      for (const name of matchProducts(text, productNames, { limit: null })) {
-        if (!byName.has(name)) {
-          byName.set(name, {
-            vendorName: row.from_name || 'Vendor email',
-            subject: row.subject || 'Promo email',
-            endsAt: endsAt || null,
-          });
-        }
-      }
-    }
-    return byName;
-  } catch {
+    const { readLiveDeals, dealsOn } = require('./siteone-deals-digest');
+    const { live, catalog } = await savepointRead(knex, async (conn) => {
+      const found = await readLiveDeals({ conn, now });
+      return { live: found, catalog: found.length ? (await conn('products_catalog').where('active', true).select('name')).map((r) => r.name) : [] };
+    });
+    const best = (item) => {
+      const deals = dealsOn(live, { names: [item.name], stores: item.stores, catalog });
+      return deals.find((deal) => deal.namesItem) || deals[0];
+    };
+    return new Map(items.map((item) => [String(item.id), best(item)]).filter(([, deal]) => deal)
+      .map(([id, deal]) => [id, { vendorName: deal.store, subject: deal.subject || null, endsAt: deal.endsOn }]));
+  } catch (err) {
+    logger.warn(`[weekly-buy] deal emails not read, the list has none: ${err.message}`);
     return new Map();
   }
 }
@@ -744,15 +737,15 @@ async function readCatalog(knex, { ids, mixRows, now }) {
       'vendor_pricing.source_type', 'vendor_pricing.vendor_product_url', 'vendor_pricing.expires_at',
       'pv.name as vendor_name', 'pv.code as vendor_code')
     : [];
-  const dealEmails = await readRecentDealEmails(knex, rows.map((r) => r.name).filter(Boolean), now);
+  const pricingOf = (id) => pricing.filter((p) => String(p.product_id) === String(id));
+  const dealEmails = await readRecentDealEmails(knex, rows.map(({ id, name }) => ({ id, name, stores: pricingOf(id).map((p) => p.vendor_name).filter(Boolean) })), now);
   const onOrderProblems = new Set();
   const onOrderUnsettled = new Set();
   const onOrder = onOrderByProduct(await readOnOrder(knex, ids), new Map(rows.map((r) => [String(r.id), r.inventory_unit])), onOrderProblems, onOrderUnsettled);
   const floorKeyOf = new Map(mixRows.matched.map((m) => [String(m.product.id), m.entry.key]));
   const products = new Map(rows.map((row) => [String(row.id), toPlanProduct({
     row, now, floorKey: floorKeyOf.get(String(row.id)) || null, onOrder: onOrder.get(String(row.id)) || 0,
-    pricing: pricing.filter((p) => String(p.product_id) === String(row.id)),
-    dealEmail: dealEmails.get(row.name) || null,
+    pricing: pricingOf(row.id), dealEmail: dealEmails.get(String(row.id)) || null,
   })]));
   return { products, onOrderProblems, onOrderUnsettled };
 }

@@ -404,7 +404,7 @@ const EVERY_PAGE_TOOL_NAMES = Object.freeze([
 const QUICK_LINKS = 'search_quick_links';
 const PAGE_EXTRA_TOOL_NAMES = Object.freeze({
   customers: ['accept_estimate', 'book_plan_visits', 'send_estimate', QUICK_LINKS], dashboard: ['accept_estimate', 'book_plan_visits', 'send_estimate', QUICK_LINKS],
-  schedule: [QUICK_LINKS], dispatch: [QUICK_LINKS], seo: [QUICK_LINKS], blog: [QUICK_LINKS],
+  schedule: [QUICK_LINKS, 'get_product_info'], dispatch: [QUICK_LINKS, 'get_product_info'], procurement: ['get_product_info'], seo: [QUICK_LINKS], blog: [QUICK_LINKS],
   email: [QUICK_LINKS], reviews: [QUICK_LINKS], leads: [QUICK_LINKS],
 });
 

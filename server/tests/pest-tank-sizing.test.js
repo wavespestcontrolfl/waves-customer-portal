@@ -6,7 +6,7 @@ jest.mock('../services/taurus-yearly-count', () => ({ taurusYearlyCount: jest.fn
 
 const { loadCloseoutDosageHints } = require('../services/closeout-dosage-hints');
 const { taurusYearlyCount } = require('../services/taurus-yearly-count');
-const { pestSizingForCard } = require('../services/pest-tank-sizing');
+const { pestSizingForCard, withinTaurusYear } = require('../services/pest-tank-sizing');
 
 const visit = { id: 'v1', customer_id: 'c1', property_id: 'p1' };
 const dbWith = (row) => jest.fn(() => ({ where: () => ({ first: async () => row }) }));
@@ -36,4 +36,24 @@ test('another service, a readiness check and a failed read add nothing', async (
   expect(await pestSizingForCard(pest, dbh, { skip: true })).toEqual({});
   expect(dbh).not.toHaveBeenCalled();
   expect(await pestSizingForCard(pest, jest.fn(() => { throw new Error('down'); }))).toEqual({});
+});
+
+describe('the ant card offers High Taurus only at a home with room for it', () => {
+  const ants = require('../config/protocols.json').pest.visits.find(({ visit: number }) => number === 8);
+  const before = JSON.stringify(ants);
+  const taurus = (count) => withinTaurusYear(ants, { pestSizing: { taurusYearly: count } }).mixRates.find(({ product }) => product === 'Taurus SC');
+
+  test('room for High keeps both rates', () => expect(taurus({ eligible: true, eligibleHigh: true }).tankSteps).toEqual({ 4: [1.6, null, 3.2] }));
+
+  test.each([['one High and one Low this year', { eligible: true, eligibleHigh: false }], ['nothing left', { eligible: false, eligibleHigh: false }], ['a count that could not be read', null]])('%s: no High anywhere in the row', (_name, count) => {
+    expect(taurus(count).perGallon).toEqual({ amount: 0.4, unit: 'fl oz' });
+    expect(taurus(count)).not.toHaveProperty('tankSteps');
+    expect(taurus(count)).not.toHaveProperty('highNote');
+    expect(withinTaurusYear(ants, { pestSizing: { taurusYearly: count } }).mixRates.filter(({ product }) => product !== 'Taurus SC')).toEqual(ants.mixRates.filter(({ product }) => product !== 'Taurus SC'));
+    expect(JSON.stringify(ants)).toBe(before);
+  });
+
+  test('a card with no home size read has no High either', () => expect(withinTaurusYear(ants, {}).mixRates.at(-1)).not.toHaveProperty('tankSteps'));
+
+  test('a visit with no protocol card is left as it is', () => expect(withinTaurusYear(null, {})).toBeNull());
 });

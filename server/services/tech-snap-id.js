@@ -604,5 +604,6 @@ module.exports = {
   lookupWavesProtocol,
   buildProtocolDigest,
   normalizeSnapResult,
+  attachJugGuardIfNeeded,
   analyzeSnapId,
 };

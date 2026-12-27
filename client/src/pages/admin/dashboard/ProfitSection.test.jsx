@@ -23,16 +23,16 @@ const mount = (activeTechs, extra = {}) => render(
 it("hides the tech leaderboard until 3 technicians can be sent on visits", () => {
   for (const activeTechs of [null, 1, 2]) {
     mount(activeTechs);
-    expect(screen.queryByText("Tech leaderboard")).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Tech leaderboard/)).not.toBeInTheDocument();
     cleanup();
   }
   mount(3);
-  expect(screen.getByText("Tech leaderboard")).toBeInTheDocument();
+  expect(screen.getByText(/^Tech leaderboard/)).toBeInTheDocument();
 });
 
 it("keeps the leaderboard off with 3 technicians when no visit is complete yet", () => {
   mount(3, { leaderboard: [] });
-  expect(screen.queryByText("Tech leaderboard")).not.toBeInTheDocument();
+  expect(screen.queryByText(/^Tech leaderboard/)).not.toBeInTheDocument();
 });
 
 it("names the job-by-job margin apart from the books' gross margin", () => {

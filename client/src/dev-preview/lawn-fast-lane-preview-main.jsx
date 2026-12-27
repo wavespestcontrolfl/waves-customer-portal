@@ -13,7 +13,7 @@
  *   empty-products  a visit whose plan lists no products
  *   sod             new sod, day 5, whole lawn: the banner, the fertilizer and weed killer lines held
  *   sod-rooted      new sod, day 31: the "Sod mowed twice and does not lift" tick (the fake server saves it)
- *   gallons         photos confirmed, an October plan and the month's weed mix: tap the gallons (&places=1 asks where it went)
+ *   gallons         photos confirmed, an October plan and the month's weed mix: tap the gallons
  *   spots           December: known trouble areas on every side, and what can be added before any photo
  *   reservice       a lawn re-service: the same weed mix, and the last visit's products waiting for a tap
  *   one-time        a one-time lawn on a satellite-estimated size: photos optional, no condition, sprinklers or mowing day
@@ -89,7 +89,7 @@ const PLANNED = [
 const SOD_BAG = { productId: IDS.bag, name: 'LESCO 24-0-11 75% PolyPlus OPTI', applicationMethod: 'granular_broadcast', amount: 14.4, amountUnit: 'lb', treatedSqft: LAWN_SQFT, areaUnit: 'sqft', ratePer1000: 2.5, rateUnit: 'lb' };
 const OCTOBER = [
   { ...SOD_BAG, amount: 17.97, ratePer1000: 3.125 },
-  { productId: IDS.torque, name: 'Torque SC', applicationMethod: 'broadcast_spray', amount: 5.75, amountUnit: 'fl_oz', treatedSqft: LAWN_SQFT, areaUnit: 'sqft', ratePer1000: 1, rateUnit: 'fl_oz' },
+  { productId: IDS.torque, name: 'Torque SC', applicationMethod: 'broadcast_spray', amount: 5.75, amountUnit: 'fl_oz', treatedSqft: LAWN_SQFT, areaUnit: 'sqft', ratePer1000: 1, rateUnit: 'fl_oz', carrierGalPer1000: 2 },
 ];
 const WEED_ITEMS = [
   { productId: IDS.celsius, name: 'Celsius WG', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.085, rateUnit: 'oz', carrierGalPer1000: 2, gateNotes: [] },
@@ -100,17 +100,16 @@ const PLACE_LIST = [['front', 'Front'], ['back', 'Back'], ['left_side', 'Left si
 const WEED_IDS = WEED_ITEMS.map((item) => item.productId);
 const WEED_MIX = {
   mode: 'lead', productIds: WEED_IDS, groupProductIds: WEED_IDS, replacementProductId: null, note: null, surfactant: null, noAreaProductIds: [IDS.surfactant], tempF: 82,
-  ...(PLACES ? { byPlace: Object.fromEntries(PLACE_LIST.map(({ id }) => [id, { mode: 'lead', productIds: WEED_IDS, note: null }])) } : {}),
 };
 const KNOWN_AREAS = SPOTS
   ? [['front', 'chinch'], ['front', 'weeds'], ['back', 'weeds'], ['left_side', 'weeds'], ['right_side', 'weeds']].map(([place, type]) => ({
     id: `${place}-${type}`, place, placeLabel: PLACE_LIST.find(({ id }) => id === place).label, type, typeLabel: { chinch: 'Chinch bugs', weeds: 'Weeds' }[type], lastTreatedOn: '2026-11-22',
   }))
   : [];
-const FUNGUS_ITEMS = [['77777777-7777-4777-8777-000000000004', 'Velista', 0.3, 'oz'], ['77777777-7777-4777-8777-000000000003', 'Artavia 2 SC (Azoxy)', 0.77, 'fl_oz']]
-  .map(([productId, name, ratePer1000, rateUnit]) => ({ productId, name, applicationMethod: 'spot_treatment', amount: null, amountUnit: rateUnit, ratePer1000, rateUnit, gateNotes: [] }));
-const ARENA = { productId: '77777777-7777-4777-8777-000000000001', name: 'Arena 50 WDG', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.147, rateUnit: 'oz', gateNotes: [] };
-const CHINCH = { item: ARENA, note: null, rungIds: [ARENA.productId], byPlace: Object.fromEntries(PLACE_LIST.map(({ id }) => [id, { item: ARENA, note: null }])) };
+const FUNGUS_ITEMS = [['77777777-7777-4777-8777-000000000004', 'Velista', 0.5, 'oz'], ['77777777-7777-4777-8777-000000000003', 'Artavia 2 SC (Azoxy)', 0.77, 'fl_oz']]
+  .map(([productId, name, ratePer1000, rateUnit]) => ({ productId, name, applicationMethod: 'spot_treatment', amount: null, amountUnit: rateUnit, ratePer1000, rateUnit, carrierGalPer1000: 2, gateNotes: [] }));
+const ARENA = { productId: '77777777-7777-4777-8777-000000000001', name: 'Arena 50 WDG', applicationMethod: 'spot_treatment', amount: null, amountUnit: 'oz', ratePer1000: 0.147, rateUnit: 'oz', carrierGalPer1000: 4, gateNotes: [] };
+const CHINCH = { item: ARENA, note: null, rungIds: [ARENA.productId] };
 const plannedItems = () => {
   if (STATE === 'gallons' || SPOTS) return OCTOBER;
   if (STATE === 'empty-products' || ONE_TIME) return [];
@@ -208,7 +207,7 @@ const context = () => ({
   turfHeightCapture: SPOTS,
   mowDayCapture: true,
   plannedProducts: { source: 'plan', items: plannedItems(), ...(STATE === 'gallons' ? { addOns: WEED_ITEMS, month: 10, weedMix: WEED_MIX } : {}), ...(SPOTS ? { addOns: [...WEED_ITEMS, ...FUNGUS_ITEMS], month: 12, weedMix: WEED_MIX, chinch: CHINCH } : {}) },
-  ...(SPOTS ? { treatmentGuide: true } : {}), ...(STATE === 'gallons' || SPOTS ? { spotRules: true, ...(PLACES ? { troubleAreas: { v: 1, places: PLACE_LIST, known: KNOWN_AREAS, blocked: {} } } : {}) } : {}),
+  ...(SPOTS ? { treatmentGuide: true } : {}), ...(STATE === 'gallons' || SPOTS ? { spotRules: true, ...(PLACES ? { troubleAreas: { v: 1, places: [], known: KNOWN_AREAS, limitWarned: {} } } : {}) } : {}),
   plannedProductsUnavailable: null,
   methods: [
     { value: 'spot_treatment', label: 'Spot treatment', common: true, requiresSqft: false },

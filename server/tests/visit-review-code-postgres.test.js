@@ -49,7 +49,7 @@ postgres('the review code of a finished visit', () => {
     const { url } = await visitReviewCode(asTech(), visitId);
     expect(url).toMatch(/^https?:\/\/|^[a-z.]+\//);
     expect(sendCustomerMessage).not.toHaveBeenCalled();
-    expect(await Review.getDeliveredAskStats(customerId)).toMatchObject({ count: 0 });
+    expect((await Review.getDeliveredAskStatsBatch([customerId]))[customerId]?.count || 0).toBe(0);
     expect(await trx('review_requests').where({ customer_id: customerId }).whereNotNull('scheduled_for')).toEqual([]);
     expect((await visitReviewCode({ techRole: 'admin', technicianId: randomUUID() }, visitId)).url).toBeTruthy();
   });

@@ -137,6 +137,13 @@ describe('base prompt on /query', () => {
     expect(system).not.toContain('command center');
   });
 
+  test.each([['dispatch', 'admin'], ['tech', 'tech']])('on %s, a product that is not on the open card is looked up, never swapped for one that is', async (context, token) => {
+    scriptModelReply('ok');
+    await withServer((baseUrl) => postQuery(baseUrl, { prompt: 'arena in half a gallon', context }, token));
+    expect(systemOf()).toContain('call get_product_info before answering');
+    expect(systemOf()).toContain('Never put a product from the card in place of the name they said');
+  });
+
   test('an admin on an ordinary page still gets the owner prompt', async () => {
     scriptModelReply('ok');
     await withServer(async (baseUrl) => {

@@ -439,5 +439,5 @@ module.exports = {
   syntheticIntervalLimit,
   syntheticAmountLimit,
   V13_AMOUNT,
-  V13_COUNT_CAPS, V13_MORE_LIMITS, V13_LIMITS, v13CountCapFor, v13CapEntryFor, capIdMap, resetV13CapIdentity, withEntryCaps, applyV13CountCaps, syntheticCountLimit,
+  V13_COUNT_CAPS, V13_MORE_LIMITS, V13_LIMITS, capOf, v13CountCapFor, v13CapEntryFor, capIdMap, resetV13CapIdentity, withEntryCaps, applyV13CountCaps, syntheticCountLimit,
 };

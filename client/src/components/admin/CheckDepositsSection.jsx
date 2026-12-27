@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { useState, useEffect, useCallback, useRef } from "react";
 import { ChevronDown, ChevronUp, Image as ImageIcon } from "lucide-react";
-import { ActionFeedback, Badge, Button, Card, Dialog, DialogBody, DialogFooter, DialogTitle, Select, useConfirmDialog } from "../ui";
+import { ActionFeedback, Badge, Button, DialogHeader, Card, Dialog, DialogBody, DialogTitle, Select, useConfirmDialog } from "../ui";
 import { getAdminUser } from "../../lib/adminAuth";
 import { fmtMoney } from "../../lib/money";
 import { formatETDateOnly } from "../../lib/timezone";
@@ -29,13 +29,12 @@ function CheckPhotoDialog({ check, adminFetch, onClose }) {
   const label = [check.customer_name || "Paper check", check.check_number ? `#${check.check_number}` : null, fmtCents(check.amount_cents)].filter(Boolean).join(" · ");
   return (
     <Dialog open={true} onClose={onClose} layer={410}>
+      <DialogHeader onClose={onClose}><DialogTitle>{label}</DialogTitle></DialogHeader>
       <DialogBody className="space-y-3 text-ui-body text-zinc-900">
-        <DialogTitle>{label}</DialogTitle>
         {loading && <div className="text-ink-secondary">Loading photo…</div>}
         {error && <ActionFeedback error>{error}</ActionFeedback>}
         {url && <img src={url} alt={`Front of check ${check.check_number || ""}`.trim()} className="w-full max-h-[65vh] object-contain rounded-md border-hairline border-zinc-200 bg-zinc-50" />}
       </DialogBody>
-      <DialogFooter><Button variant="ghost" onClick={onClose}>Close</Button></DialogFooter>
     </Dialog>
   );
 }

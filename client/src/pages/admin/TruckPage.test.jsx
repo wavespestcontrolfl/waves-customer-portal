@@ -86,13 +86,29 @@ describe('TruckPage', () => {
   });
 
   it('each sprayer says the water its visits take, and how many lawns are not in it', async () => {
-    const gear = ['lawn_spray_gun', 'backpack_sprayer', 'mist_blower'].map((key) => ({ key, name: `Sample ${key}`, checklist: null }));
+    const gear = ['lawn_gun_tip', 'backpack_sprayer', 'mist_blower'].map((key) => ({ key, name: `Sample ${key}`, checklist: null }));
     fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ enabled: true, visits: [{ serviceId: '1', checkedAt: 'now', ordersReadAt: 'a', issues: [], products, stock: [], gear }] }) }));
     answers[`/admin/schedule?date=${etDateString()}`].services.pop();
-    answers['/tech/truck-day'].water = { t1: { gallons: { lawn_spray_gun: 26, backpack_sprayer: 0, bg_sprayer: 0 }, lawnsNotMeasured: 1 }, t2: { gallons: { lawn_spray_gun: 90 } } };
+    answers['/tech/truck-day'].water = { t1: { gallons: { lawn_gun_tip: 26, backpack_sprayer: 0, bg_sprayer: 0 }, lawnsNotMeasured: 1 }, t2: { gallons: { lawn_gun_tip: 90 } } };
     mount('technician');
     const bring = within(await screen.findByRole('list', { name: 'Bring' }));
-    expect(bring.getAllByRole('listitem').map((item) => item.textContent.replace(/\u00a0/g, ' '))).toEqual(['Sample lawn_spray_gun (26 gal of water)1 lawn not measured', 'Sample backpack_sprayer', 'Sample mist_blower']);
+    expect(bring.getAllByRole('listitem').map((item) => item.textContent.replace(/\u00a0/g, ' '))).toEqual(['Sample lawn_gun_tip (26 gal of water)1 lawn not measured', 'Sample backpack_sprayer', 'Sample mist_blower']);
+  });
+
+  it.each(['admin', 'technician'])('the %s sees a full tank, less for a top-off, and nothing past what the tank holds', async (role) => {
+    const tanks = [{ gallons: 38.53, products: [{ productId: 'n', name: 'Micros', perGallon: 3, unit: 'fl oz' }] }];
+    fetch.mockImplementation(async () => ({ ok: true, json: async () => ({ enabled: true, visits: [{ serviceId: '1', checkedAt: 'now', ordersReadAt: 'a', issues: [], products, stock: [], tanks }] }) }));
+    answers[`/admin/schedule?date=${etDateString()}`].services.pop();
+    answers['/tech/truck-day'].trucks.pop();
+    mount(role);
+    const rows = () => within(screen.getByRole('list', { name: 'Tank' })).getAllByRole('listitem').map((item) => item.textContent);
+    const water = await screen.findByLabelText('Water to add (gal)');
+    expect(rows()).toEqual(['Micros2.58 gal (330 fl oz)', 'Today uses38.5 gal']);
+    fireEvent.change(water, { target: { value: '40' } });
+    expect(rows()[0]).toBe('Micros120 fl oz');
+    fireEvent.change(water, { target: { value: '200' } });
+    expect(rows()[0]).toBe('Micros');
+    expect(screen.getByRole('alert').textContent).toBe('The tank holds 110 gal');
   });
 
   it('one truck out is open already; a low product is said once, and another day has its own things', async () => {

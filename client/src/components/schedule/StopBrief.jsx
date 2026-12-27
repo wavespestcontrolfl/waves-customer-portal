@@ -3,7 +3,7 @@
 // why we are here, what we promised, how to get in, the home's notes, what to collect, the customer's photos and requests, and past visits. One button, Details.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { Button, Sheet, SheetBody, SheetHeader, UiSurface } from '../ui';
+import { Button, CloseButton, Sheet, SheetBody, SheetHeader, UiSurface } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { accessLinesOf } from '../../lib/schedule-access';
@@ -293,7 +293,7 @@ export default function StopBriefSheet({ visit, dayServices, onOpenDetails, onCl
             <h2 className="m-0 text-18 font-semibold text-ink-primary [overflow-wrap:anywhere]">{visit.customerName || 'Visit'}</h2>
             <div className="text-14 text-ink-secondary">Brief</div>
           </div>
-          <Button variant="ghost" onClick={onClose}>Close</Button>
+          <CloseButton onClick={onClose} />
         </SheetHeader>
         <SheetBody className="bg-[var(--surface-page)]">
           <StopBrief services={services} onDraft={setDrafting} onOpenDetails={(service) => { onClose(); onOpenDetails(service); }} />

@@ -33,7 +33,6 @@ afterEach(cleanup);
 
 // A box's mic sits inside the box (owner 2026-12-24). AskBarTools and BoxWithTools put it there.
 const INSIDE_ITS_OWN_WAY = [
-  "components/schedule/NoTreatmentOption.jsx",
   "components/tech/ProjectFindingFieldInput.jsx",
   "components/tech/TapBar.jsx",
 ];

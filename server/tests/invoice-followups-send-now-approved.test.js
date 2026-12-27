@@ -688,20 +688,9 @@ describe('the card’s channels, text and recipients', () => {
     }
   });
 
-  test('the approved text re-checks the 8 PM Eastern window at dispatch; the page’s own send keeps its exemption', async () => {
-    const window = require('../services/messaging/send-window');
+  test('a confirmed send-now carries the staff marker, so no hours limit holds it (owner 2026-12-26)', async () => {
     await sendNow({ approved: APPROVED, report: true });
-    const barCheck = sendCustomerMessage.mock.calls[0][0].preDispatchCheck;
-    const spy = jest.spyOn(window, 'isWithinSendWindowET').mockReturnValue(false);
-    try {
-      expect(await barCheck({ channel: 'sms' })).toMatchObject({ ok: false, code: 'OUTSIDE_SEND_WINDOW' });
-      fresh(); install(); jest.clearAllMocks();
-      await sendNow();
-      const pageCheck = sendCustomerMessage.mock.calls[0][0].preDispatchCheck;
-      expect(await pageCheck({ channel: 'sms' })).toMatchObject({ ok: true });
-    } finally {
-      spy.mockRestore();
-    }
+    expect(sendCustomerMessage.mock.calls[0][0].operatorInitiated).toBe(true);
   });
 
   test('the page’s call (no approval) resolves the template itself and is not limited to a channel set', async () => {

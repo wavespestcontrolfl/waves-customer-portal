@@ -327,7 +327,7 @@ function CampaignRecord({ send: s, onClose }) {
   const [quiz, retryQuiz] = useRecordRead(s.has_quiz ? `/admin/newsletter/sends/${s.id}/quiz-results` : null);
   return (
     <Dialog open onClose={onClose}>
-      <DialogHeader>
+      <DialogHeader onClose={onClose}>
         <DialogTitle>{s.subject}</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-4">
@@ -353,9 +353,6 @@ function CampaignRecord({ send: s, onClose }) {
         <QuizResultsBreakdown data={quiz} />
         <FeedbackBreakdown data={detail} />
       </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>Close</Button>
-      </DialogFooter>
     </Dialog>
   );
 }

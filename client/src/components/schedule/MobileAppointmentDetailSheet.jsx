@@ -21,6 +21,7 @@
 //                      pre-filled (defaultCustomer prop).
 // Note save          → PATCH /admin/dispatch/:id/note (new endpoint).
 
+import { X } from 'lucide-react';
 import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -236,9 +237,9 @@ function VisitSheetHeader({ canEdit, onEdit, onClose, savingNote, openAfterSave 
         disabled={savingNote}
         aria-label="Close"
         className={buttonStyles({ density: 'comfortable', variant: 'ghost' })}
-        style={{ height: 44, padding: '0 18px', fontSize: 14 }}
+        style={{ height: 44, width: 44, padding: 0 }}
       >
-        Close
+        <X size={20} aria-hidden />
       </button>
       {canEdit && (
         <button

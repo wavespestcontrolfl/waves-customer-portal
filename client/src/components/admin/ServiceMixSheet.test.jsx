@@ -110,3 +110,63 @@ describe("a pest re-service where the customer mentioned spiders", () => {
     expect(mixTable([onslaught]).rows[0].amounts).toEqual({ bg_1_gal: "0.5 to 1 fl oz", flowzone_4_gal: "1.34 to 2.66 fl oz" });
   });
 });
+
+describe("a pest re-service where the customer mentioned ants", () => {
+  const ROOM = { high: 0, low: 1, count: 1, eligible: true, eligibleHigh: true };
+  const plan = protocols.pest.visits.find(({ visit }) => visit === 8);
+  const showAnts = ({ text = "Ants in the kitchen", taurusYearly = ROOM, visitId = null } = {}) => {
+    // The server cuts High from the Taurus row where the year has no room for it (pest-tank-sizing.js).
+    const cut = ({ tankSteps: _steps, highNote: _note, ...row }) => ({ ...row, perGallon: { amount: 0.4, unit: "fl oz" } });
+    const mixRates = plan.mixRates.map((row) => ({ ...(row.product === "Taurus SC" && !taurusYearly?.eligibleHigh ? cut(row) : row), productId: idOf(row.product) }));
+    const products = [...new Set(mixRates.map(({ product }) => product))].map((name) => ({ id: idOf(name), name, verdict: "ok" }));
+    render(<VisitRatesContext.Provider value={visitId}><ServiceMixSheet colors={{}} card={{ serviceLine: "pest", products, pestSizing: { taurusYearly }, notes: { customerRequest: { text } }, protocol: { procedure: { mixRates, forPest: "ants" }, addons: [] } }} /></VisitRatesContext.Provider>);
+  };
+  const side = (name) => within(screen.getByRole("heading", { name }).closest("section"));
+  const amount = (name) => side(name).getByText(/^Add /).textContent;
+  const slide = (name, at) => fireEvent.change(side(name).getByRole("slider"), { target: { value: String(at) } });
+  beforeEach(() => localStorage.clear());
+
+  it("outside is Taurus in the 4 gal at the two label rates, and Low is where it opens", () => {
+    showAnts();
+    expect(screen.getByText(/They mentioned ants\./)).toBeInTheDocument();
+    expect(amount("Outside")).toBe("Add 1.6 fl oz");
+    expect(side("Outside").getByText(/1,280 linear ft/)).toBeInTheDocument();
+    slide("Outside", 1);
+    expect(amount("Outside")).toBe("Add 3.2 fl oz");
+    expect(side("Outside").getByRole("alert")).toBeInTheDocument();
+  });
+
+  it("inside is 10 g for house ants with no slider, and 10, 15 or 20 g for carpenter ants", () => {
+    showAnts({ text: "Ants all over the house" });
+    expect(amount("Inside")).toBe("Add 10 g");
+    expect(side("Inside").queryByRole("slider")).toBeNull();
+    fireEvent.click(side("Inside").getByRole("button", { name: /Carpenter ants/ }));
+    expect([0, 1, 2].map((at) => { slide("Inside", at); return amount("Inside"); })).toEqual(["Add 10 g", "Add 15 g", "Add 20 g"]);
+    expect(side("Inside").getByText(/10 g packets are for Low only/)).toBeInTheDocument();
+    expect(side("Inside").getByText(/Not for Pharaoh ants/)).toBeInTheDocument();
+  });
+
+  it("opens on the ant the customer named, and going back to house ants takes the stronger rate off the finish", () => {
+    showAnts({ text: "Carpenter ants in the house", visitId: "visit-a" });
+    const kept = () => visitGallonRate("visit-a", "atticus-antapex-wsg")?.amount;
+    slide("Inside", 2);
+    expect(kept()).toBe(20);
+    fireEvent.click(side("Inside").getByRole("button", { name: /House ants/ }));
+    expect(kept()).toBe(10);
+  });
+
+  it("a home with no room for High is offered Low only; with no room at all, or no count, no amount", () => {
+    showAnts({ taurusYearly: { high: 1, low: 1, count: 2, eligible: true, eligibleHigh: false } });
+    expect(amount("Outside")).toBe("Add 1.6 fl oz");
+    expect(side("Outside").queryByRole("slider")).toBeNull();
+    expect(side("Outside").getByText("Low only: this home has had 2 Taurus treatments this year.")).toBeInTheDocument();
+    cleanup();
+    showAnts({ taurusYearly: { high: 2, low: 0, count: 2, eligible: false, eligibleHigh: false } });
+    expect(side("Outside").queryByText(/^Add /)).toBeNull();
+    expect(side("Outside").getByRole("alert")).toHaveTextContent("yearly label limit reached (2 this year)");
+    cleanup();
+    showAnts({ taurusYearly: null });
+    expect(side("Outside").queryByText(/^Add /)).toBeNull();
+    expect(amount("Inside")).toBe("Add 10 g");
+  });
+});

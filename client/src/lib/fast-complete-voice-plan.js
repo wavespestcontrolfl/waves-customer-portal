@@ -99,10 +99,34 @@ export function watchValue(watch, rowsByKey, form) {
   return WATCHERS[kind](rowsByKey.get(key));
 }
 
-/** The Checks still open: those not about a field the tech has since changed. */
+// ── Checks the product list already answers ───────────────────────────────
+// "A non-repellent solution" describes a spray and names none, and "this surfactant" is the one on the list (owner
+// 2026-12-26): neither is asked about once the list has it. Any other word ("the pink stuff") is still asked about.
+const POINTING_WORDS = 'a|an|another|the|this|that|some|our|my|of|other|same';
+const SPRAY_WORDS = 'non|repellent|nonrepellent|solution|spray|mix|mixture|product|products|treatment|liquid|chemical|chemicals|material|application';
+const DESCRIBED_SPRAY_RE = new RegExp(`^(?:(?:${POINTING_WORDS}) )*(?:${SPRAY_WORDS})(?: (?:${POINTING_WORDS}|${SPRAY_WORDS}))*$`);
+const DESCRIBED_SURFACTANT_RE = new RegExp(`^(?:(?:${POINTING_WORDS}|non|ionic|nonionic) )*surfactant(?: (?:solution|mix|product))?$`);
+const DESCRIPTION_REASONS = new Set(['unknown_product', 'ambiguous_product', 'product_said_not_filled']);
+const isSurfactant = (row) => /surfactant/i.test(row.name || '');
+
+function unclearCheck({ heard, reason }) {
+  const check = { text: `Heard ${quoted(heard || '…')} — ${plainReason(reason)}.` };
+  if (!DESCRIPTION_REASONS.has(reason)) return check;
+  const said = String(heard || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join(' ');
+  if (DESCRIBED_SURFACTANT_RE.test(said)) return { ...check, describes: 'surfactant' };
+  return DESCRIBED_SPRAY_RE.test(said) ? { ...check, describes: 'spray' } : check;
+}
+
+/** Whether what a Check describes is on the list now. The surfactant is no spray of its own; rodent bait is another visit's. */
+export function answeredByList(check, rows) {
+  if (!check.describes) return false;
+  return rows.some((row) => row.active !== false && !row.forBaitVisit && isSurfactant(row) === (check.describes === 'surfactant'));
+}
+
+/** The Checks still open: those the list does not answer, and not about a field the tech has since changed. */
 export function unresolvedChecks(checks, rows, form) {
   const rowsByKey = new Map(rows.map((row) => [String(row.productId), row]));
-  const open = checks.filter((check) => !check.watch || watchValue(check.watch, rowsByKey, form) === check.baseline);
+  const open = checks.filter((check) => !answeredByList(check, rows)).filter((check) => !check.watch || watchValue(check.watch, rowsByKey, form) === check.baseline);
   return open.length === checks.length ? checks : open;
 }
 
@@ -356,11 +380,12 @@ function addConfirms(plan) {
 export function planVoiceFill({ fill, rows, form, ctx, ops }) {
   const plan = newPlan({ rows, form, ctx, ops });
   for (const item of Array.isArray(fill?.unclear) ? fill.unclear : []) {
-    addCheck(plan, `Heard ${quoted(item.heard || '…')} — ${plainReason(item.reason)}.`);
+    plan.checks.push(unclearCheck(item));
   }
   for (const p of Array.isArray(fill?.products) ? fill.products : []) planProduct(plan, p);
   planVisit(plan, fill?.visit);
   addConfirms(plan);
+  plan.checks = plan.checks.filter((check) => !answeredByList(check, [...plan.rows.values()]));
   for (const check of [...plan.checks, ...plan.confirms]) {
     if (check.watch) check.baseline = watchValue(check.watch, plan.rows, plan.form);
   }
@@ -432,7 +457,7 @@ export function planLawnVoiceFill({ fill, rows, catalog, methods, makeRow }) {
   const products = new Map((catalog || []).map((product) => [String(product.id), product]));
   const plan = { added: [], patches: {}, heard: {}, checks: [], confirms: [] };
   for (const item of Array.isArray(fill?.unclear) ? fill.unclear : []) {
-    plan.checks.push({ text: `Heard ${quoted(item.heard || '…')} — ${plainReason(item.reason)}.` });
+    plan.checks.push(unclearCheck(item));
   }
   for (const p of Array.isArray(fill?.products) ? fill.products : []) {
     const key = String(p.productId);
@@ -463,5 +488,6 @@ export function planLawnVoiceFill({ fill, rows, catalog, methods, makeRow }) {
     const way = patch.method ? ` · ${titled(patch.method)}` : '';
     plan.confirms.push({ text: `${filled.name}${amount}${way}`, heard: p.heard, watch: key });
   }
+  plan.checks = plan.checks.filter((check) => !answeredByList(check, [...byKey.values()]));
   return plan;
 }

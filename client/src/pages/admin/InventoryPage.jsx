@@ -58,7 +58,7 @@ import { readStock } from "../../lib/dry-ounces";
 import {
   ActionFeedback,
   Badge,
-  Button,
+  Button, CloseButton,
   Card,
   Checkbox,
   Dialog,
@@ -652,7 +652,7 @@ function LawnFactsTab({ showToast }) {
 
       {editing && (
         <Dialog open size="lg" onClose={close} aria-label="Edit product fact">
-          <DialogHeader className="flex items-start justify-between gap-3"><DialogTitle className="min-w-0 [overflow-wrap:anywhere]">{editing.product?.name}</DialogTitle><Button variant="ghost" className="shrink-0" onClick={close}>Close</Button></DialogHeader>
+          <DialogHeader className="flex items-start justify-between gap-3"><DialogTitle className="min-w-0 [overflow-wrap:anywhere]">{editing.product?.name}</DialogTitle><CloseButton onClick={close} /></DialogHeader>
           <DialogBody>
           <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
           {editing.suggestedCopy && (
@@ -823,7 +823,7 @@ function LawnContentModulesTab({ showToast }) {
 
       {editing && (
         <Dialog open size="lg" onClose={close} aria-label="Edit content module">
-          <DialogHeader className="flex items-start justify-between gap-3"><DialogTitle className="min-w-0 [overflow-wrap:anywhere]">{editing.key}</DialogTitle><Button variant="ghost" className="shrink-0" onClick={close}>Close</Button></DialogHeader>
+          <DialogHeader className="flex items-start justify-between gap-3"><DialogTitle className="min-w-0 [overflow-wrap:anywhere]">{editing.key}</DialogTitle><CloseButton onClick={close} /></DialogHeader>
           <DialogBody>
           <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
           <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-[12px]">
@@ -2171,6 +2171,7 @@ function RestockRequestRow({
   request, startOpen, draft, setReceiveDrafts, busy, runAction, askThenEnd,
   canAuthor, evidence, loadEvidence, onVendorCancel,
 }) {
+  const navigate = useNavigate();
   const [open, setOpen] = useState(startOpen);
   const words = (
     <BesideProductPhoto as="span" productId={request.productId}>
@@ -2180,6 +2181,9 @@ function RestockRequestRow({
     </BesideProductPhoto>
   );
   const toBuy = canAuthor && request.status === "open" && !orderOutstanding(request.order);
+  // `portalOrders`, from the server (owner 2026-12-26): Order opens the cart, which asks the store, and Bought is under the line.
+  const name = request.shortName || request.productName;
+  const bought = <Button variant="primary" disabled={busy} aria-label={`Bought ${name}`} onClick={() => runAction(request, "mark_ordered")}>Bought</Button>;
   const stateDay = request.boughtAt || request.closedAt;
   return (
     <li className="inv-line items-center">
@@ -2187,7 +2191,7 @@ function RestockRequestRow({
         <button type="button" className="inv-row-toggle u-focus-ring" aria-expanded={open} onClick={() => setOpen((was) => !was)}>{words}</button>
       ) : words}
       {toBuy ? (
-        <Button variant="primary" disabled={busy} aria-label={`Bought ${request.shortName || request.productName}`} onClick={() => runAction(request, "mark_ordered")}>Bought</Button>
+        request.portalOrders ? <Button variant="primary" aria-label={`Order ${name}`} onClick={() => navigate("/admin/schedule?cart=1")}>Order</Button> : bought
       ) : (
         <span className="text-ink-secondary">{REQUEST_STATE[request.status]}{stateDay ? ` ${shortDay(stateDay)}` : ""}</span>
       )}
@@ -2197,7 +2201,7 @@ function RestockRequestRow({
           {request.order && <RestockOrderOutcome request={request} evidence={evidence} loadEvidence={loadEvidence} />}
           <RestockActions
             request={request} draft={draft} setReceiveDrafts={setReceiveDrafts} busy={busy}
-            runAction={runAction} askThenEnd={askThenEnd} onVendorCancel={onVendorCancel}
+            runAction={runAction} askThenEnd={askThenEnd} onVendorCancel={onVendorCancel} bought={request.portalOrders && bought}
           />
         </div>
       )}
@@ -2318,7 +2322,7 @@ function restockReadOnly(request) {
   return live ? "" : "Closed";
 }
 
-function RestockActions({ request, draft, setReceiveDrafts, busy, runAction, askThenEnd, onVendorCancel }) {
+function RestockActions({ request, draft, setReceiveDrafts, busy, runAction, askThenEnd, onVendorCancel, bought }) {
   const setDraft = (patch) =>
     setReceiveDrafts((prev) => ({
       ...prev,
@@ -2349,6 +2353,7 @@ function RestockActions({ request, draft, setReceiveDrafts, busy, runAction, ask
       </Field>
       {/* Buttons never stack (owner 2026-12-20): the three share one row that swipes when it is too narrow. */}
       <div className="col-span-full -m-1 flex gap-2 p-1 u-scroll-strip [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+        {bought}
         <Button variant="primary" disabled={busy} onClick={() => runAction(request, "receive")}>Receive</Button>
         <Button variant="primary" disabled={busy} onClick={() => askThenEnd(request, "close_counted")}>Close, already counted</Button>
         {cancelHere ? (
@@ -2679,7 +2684,7 @@ function ExpandedProduct({
           {labelRatesEnabled && <ProductLabelReview product={product} kind="rates" />}
         </div>
       )}
-      <Button variant="ghost" className="w-full xl:hidden" onClick={close}>Close</Button>
+      <CloseButton className="w-full xl:hidden" onClick={close} />
     </div>
   );
 }

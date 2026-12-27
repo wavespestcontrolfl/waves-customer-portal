@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { PayeeName } from "../../../components/admin/BrandLogo";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ActionFeedback, Button, Field, Input, Sheet, SheetBody, SheetHeader, TablePagination } from "../../../components/ui";
+import { ActionFeedback, Button, CloseButton, Field, Input, Sheet, SheetBody, SheetHeader, TablePagination } from "../../../components/ui";
 import { formatETDateOnly } from "../../../lib/timezone";
 import { getJson, formatCents } from "./api";
 
@@ -89,7 +89,7 @@ export default function AccountRegisterSheet({ account, statement, initialFrom =
           <h2 className="m-0 text-18 font-medium text-[var(--waves-navy)]">{account.name}</h2>
           <div className="text-14 text-[var(--text-secondary)]">Account {account.code}</div>
         </div>
-        <Button variant="ghost" onClick={onClose}>Close</Button>
+        <CloseButton onClick={onClose} />
       </SheetHeader>
       <SheetBody className="space-y-4">
         {register ? <RegisterTotal register={register} dated={Boolean(query.from)} periodOnly={statement === "pnl"} /> : null}

@@ -46,8 +46,11 @@ export function instructionsOf(mix) {
 export const needsWettingAgent = (mix) => mix.some(({ lawnDose }) => (lawnDose.conditions || []).some((text) => WETTING_AGENT.test(text)));
 
 const NAMED = { "Weed spots": /weed|crabgrass|dollarweed|spurge|clover|chamberbitter|broadleaf/i, "Large patch": /large patch|brown patch/i, Caterpillars: /caterpillar|armyworm|webworm/i, "Dry spots": /dry spot|drought|localized dry/i };
-/** The problems a photo's findings name ("Southern chinch bug activity"). */
+const slugOf = (name) => name.toLowerCase().replace(/\W+/g, "_");
+/** A photo read's own key for a problem ("weed_spots"), as the problem is called here. */
+export const problemName = (key) => key && PROBLEMS.find(([name]) => slugOf(name).startsWith(key))?.[0];
+/** The problems a photo's findings name ("Southern chinch bug activity"). One called as it is here is that one only. */
 export const forFindings = (groups, names) => groups.filter(({ problem }) => {
   const test = NAMED[problem] || PROBLEMS.find(([name]) => name === problem)?.[1];
-  return test && names.some((name) => test.test(name));
+  return test && names.some((name) => (PROBLEMS.some(([own]) => own === name) ? name === problem : test.test(name)));
 });

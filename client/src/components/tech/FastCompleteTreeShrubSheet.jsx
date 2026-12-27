@@ -80,6 +80,10 @@ import { rowsShowSpray } from '../../lib/spray-evidence';
 import { withPestCheck } from '../../lib/tree-shrub-pest-check';
 import { evaluateNeonicCap } from '../../lib/tree-shrub-neonic-cap';
 import { isGranularPalmFertilizer, suggestedTreeShrubDose } from '../../lib/fast-complete-dosage';
+import { inUsageUnit, spotAmountText } from '../../lib/lawn-sheet-rows';
+import { gallonsOf } from '../../lib/lawn-weed-gallons';
+import { atSprayedGallons, sprayAsk, tankRateOf } from '../../lib/spray-gallons';
+import SprayGallons from './SprayGallons';
 import FERTILIZER_EVIDENCE from '../../../../shared/tree-shrub-fertilizer-evidence.json';
 import { Button, Input, ActionFeedback, cn } from '../ui';
 import '../../styles/tech-workflow.css';
@@ -371,6 +375,9 @@ function useTreeShrubContext({ base, request, service }) {
   return { ...ctx, retry, refreshStock };
 }
 
+const gallonRateOf = (row, visitId) => (row.method === 'granular_broadcast' || row.needsArea ? null
+  : tankRateOf(row.product, { visitId, serviceLine: 'tree_shrub', method: row.method, dimension: row.dimension }));
+
 // The tech's own taps on the sheet's products. One product, one row.
 function useProductRows(ctx) {
   const [rows, setRows] = useState(ctx.rows);
@@ -407,7 +414,10 @@ function useProductRows(ctx) {
       return latest ? { ...row, product: { ...row.product, inventory_on_hand: latest.inventory_on_hand, inventory_unit: latest.inventory_unit } } : row;
     }));
   }, []);
-  return { rows, updateRow, addProduct, removeRow, applyStock };
+  // A spray kept by the gallon is entered in gallons (owner 2026-12-26); any other keeps its amount box.
+  const visitId = ctx.visit?.id;
+  const shown = useMemo(() => rows.map((row) => atSprayedGallons({ ...row, gallonRate: gallonRateOf(row, visitId) })), [rows, visitId]);
+  return { rows: shown, updateRow, addProduct, removeRow, applyStock };
 }
 
 const sameSet = (analyzed, photos) => analyzed.length === photos.length && analyzed.every((data, index) => data === photos[index].data);
@@ -451,7 +461,7 @@ function missingRequirement({ rows, photos, photoBusy, ctx, dictationPending }) 
     [photoBusy, 'Wait for the photo to finish loading.'],
     [awayWatchMissing, awayWatchMissing],
     [outOfStock, outOfStock && `${outOfStock.name} shows 0 in stock. Update inventory, then tap Check stock.`],
-    [missingAmount, missingAmount && `Enter the amount for ${missingAmount.name}.`],
+    [missingAmount, missingAmount && sprayAsk(missingAmount)],
     [missingArea, missingArea && `Enter the treated square feet for ${missingArea.name}.`],
   ].find(([missing]) => missing) || [];
   return reason;
@@ -497,7 +507,7 @@ function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tipF
     products: active.map((row) => {
       const { totalAmount, amountUnit } = submittedAmount(row.totalAmount, row.amountUnit);
       // The treated square feet (numeric, in sq ft) let the server hold a 13-0-13 row to the county cap.
-      return { productId: row.productId, applicationMethod: row.method, totalAmount, amountUnit, applicationArea: '', targets: [], ...(row.needsArea ? { areaValue: Number(row.areaValue), areaUnit: 'sqft' } : {}) };
+      return { productId: row.productId, applicationMethod: row.method, totalAmount, amountUnit, applicationArea: '', targets: [], ...(row.gallonRate && gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}), ...(row.needsArea ? { areaValue: Number(row.areaValue), areaUnit: 'sqft' } : {}) };
     }),
     structuredFindings: {
       type: 'tree_shrub',
@@ -928,6 +938,7 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
 // product in the N/P summer blackout displays its warning and can still be
 // selected so the technician is never blocked from recording what was applied.
 function tileDetail(row) {
+  if (row.active && row.gallonRate) return spotAmountText(inUsageUnit(row));
   if (row.active) return hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
   if (row.npBlackout) return NP_BLACKOUT_TEXT;
   return row.heldReason ? `Held: ${String(row.heldReason).replace(/\.\s*$/, '')}` : 'Tap if applied';
@@ -996,7 +1007,9 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
   return (
     <div className="tech-product-editor">
       <PalmDoseHelper row={row} form={form} setField={setField} locked={locked} />
-      <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />
+      {row.gallonRate
+        ? <SprayGallons row={row} locked={locked} onChange={onChange} />
+        : <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />}
       {row.needsArea && (
         <div>
           <label className="tech-product-editor-label" htmlFor={areaId}>{row.areaEstimated ? 'Treated square feet (estimate)' : 'Treated square feet'}</label>

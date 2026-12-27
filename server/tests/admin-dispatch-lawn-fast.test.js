@@ -579,51 +579,6 @@ describe('POST lawn-fast/sod-rooted', () => {
   });
 });
 
-// ?productIds= on the context and the treatment-guide reads (GATE_LAWN_TROUBLE_AREAS): the products the sheet names after a refused place.
-describe('the sheet names its spot products after a refused place', () => {
-  const GUIDE = '/:lawnFastServiceId/lawn-fast/treatment-guide';
-  const GATES = ['GATE_LAWN_FAST_COMPLETE', 'GATE_LAWN_TREATMENT_GUIDE', 'GATE_LAWN_TROUBLE_AREAS', 'GATE_LAWN_SPOT_RULES', 'GATE_LAWN_V13'];
-  const saved = Object.fromEntries(GATES.map((name) => [name, process.env[name]]));
-  const A = '00000000-0000-4000-8000-0000000000a1';
-  const B = '00000000-0000-4000-8000-0000000000b2';
-  const { buildLawnTreatmentGuide } = require('../services/lawn-fast-complete');
-  const admin = { techRole: 'admin', technicianId: 'admin-1' };
-  beforeEach(() => {
-    for (const name of GATES) process.env[name] = 'true';
-    mockDbCurrent = dbWithOwner('tech-1');
-    buildLawnFastContext.mockReset().mockResolvedValue({ ok: true, eligible: true });
-    buildLawnTreatmentGuide.mockReset().mockResolvedValue({ ok: true, v: 1, cards: [] });
-  });
-  afterEach(() => {
-    for (const name of GATES) { if (saved[name] === undefined) delete process.env[name]; else process.env[name] = saved[name]; }
-    mockDbCurrent = null;
-  });
-
-  test('uuids only, deduplicated, at most 20, handed to the context and the guide', async () => {
-    const many = Array.from({ length: 25 }, (_, i) => `00000000-0000-4000-8000-${String(i + 100).padStart(12, '0')}`);
-    await invoke('get', CONTEXT, { params, actor: admin, query: { productIds: `${A}, ${B.toUpperCase()},${A},not-a-uuid,` } });
-    expect(buildLawnFastContext).toHaveBeenCalledWith(VISIT, { technicianId: 'admin-1', productIds: [A, B] });
-    await invoke('get', GUIDE, { params, actor: admin, query: { assessmentId: 'x', productIds: many.join(',') } });
-    expect(buildLawnTreatmentGuide.mock.calls[0][0].productIds).toEqual(many.slice(0, 20));
-  });
-
-  test('no parameter, no uuid in it, or the places gate off: the builders are called exactly as before', async () => {
-    await invoke('get', CONTEXT, { params, actor: admin, query: {} });
-    await invoke('get', CONTEXT, { params, actor: admin, query: { productIds: 'nope' } });
-    expect(buildLawnFastContext.mock.calls.map((call) => call[1])).toEqual([{ technicianId: 'admin-1' }, { technicianId: 'admin-1' }]);
-    delete process.env.GATE_LAWN_TROUBLE_AREAS;
-    await invoke('get', CONTEXT, { params, actor: admin, query: { productIds: A } });
-    expect(buildLawnFastContext.mock.calls[2][1]).toEqual({ technicianId: 'admin-1' });
-    await invoke('get', GUIDE, { params, actor: admin, query: { assessmentId: 'x', productIds: A } });
-    expect(buildLawnTreatmentGuide.mock.calls[0][0]).toEqual({ serviceId: VISIT, assessmentId: 'x' });
-  });
-
-  test('weeds: only the known keys reach the guide', async () => {
-    await invoke('get', GUIDE, { params, actor: admin, query: { assessmentId: 'x', weeds: 'sedge,<b>,dollarweed' } });
-    expect(buildLawnTreatmentGuide.mock.calls[0][0].namedWeeds).toEqual(['dollarweed', 'sedge']);
-  });
-});
-
 // POST lawn-fast/prepare-recommendations (GATE_LAWN_REC_PREPARE, report speed plan step 4): the sheet names its products
 // before the Complete tap. Regression these guard: a paid model call started with the gate off, or for another
 // technician's visit.

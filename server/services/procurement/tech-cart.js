@@ -215,6 +215,16 @@ async function orderOfficeCart({ requestIds, shownCents, branchId = null, now = 
   });
 }
 
+/** Of the Inventory list's requests, the ones Order in the office's cart would send to the store: it says Order on them. Never what an invoice already brought. */
+async function portalOrderIds(listed, { now = new Date() } = {}) {
+  const ids = listed.filter((request) => request.status === 'open' && !request.cameIn?.enough).map((request) => request.id);
+  if (!ids.length || !officeCartOrdersLive()) return [];
+  const lines = (await readCartLines(officeOpen(requests(db)).whereIn('prr.id', ids), { now })).filter(isBuyable);
+  const storeIds = [...new Set(lines.map((line) => line.store.id))];
+  const able = await Promise.all(storeIds.map((id) => canAutoOrder({ vendorId: id, adapters: cartAdapters() })));
+  return lines.filter((line) => able[storeIds.indexOf(line.store.id)]).map((line) => line.requestId);
+}
+
 // The lines one quote covers, still in the office's cart or still asked for by a technician.
 const quotedLines = (quoteId) => (query) => query.whereRaw("prr.metadata->'quote'->>'id' = ?", [quoteId])
   .where((q) => q.where((own) => officeOpen(own)).orWhere((theirs) => asked(inCart(theirs))));
@@ -232,8 +242,8 @@ async function joinedSince(lines, now) {
   return cart.some((line) => ids.has(line.requestId)) && cart.length !== lines.length;
 }
 
-/** Buy, the second tap and the office's only: approves the store's own total, exactly as it was on the button. */
-async function buyQuote({ quoteId, totalCents, adminId, now = new Date() }) {
+/** Buy, the second tap and the office's only: approves the store's own total and `payCard`, the way to pay, exactly as they were shown. */
+async function buyQuote({ quoteId, totalCents, payCard = null, adminId, now = new Date() }) {
   const scope = quotedLines(quoteId);
   const lines = await priceShown({ ids: await scope(requests(db)).pluck('prr.id'), scope, now });
   if (!lines.every(isBuyable) || !(await portalOrders(lines))) throw refuse('The portal cannot order this now. Buy it at the store.', 'store_by_hand');
@@ -243,6 +253,8 @@ async function buyQuote({ quoteId, totalCents, adminId, now = new Date() }) {
     const rows = [...shown.rowOf.values()];
     const quote = liveQuote(rows, now);
     if (quote?.state !== 'ready' || quote.totalCents !== totalCents || String(quote.vendorId) !== lines[0].store.id) throw refuse('The price is too old or changed. Tap Order again.', 'quote_changed');
+    // A page from before cards were shown sends none: it said Pay at Branch.
+    if ((quote.payCard || null) !== (payCard || null)) throw refuse('The way to pay changed. Reload and check the cart.', 'quote_changed');
     const theirs = rows.some((row) => row.source === SOURCE_TECH_CART);
     if (!(theirs ? techCartOrdersLive() : officeCartOrdersLive())) throw refuse('Ordering is switched off.', 'switched_off');
     const over = overLimit(caps(), await monthlySpentCents(trx, { now }))(totalCents);
@@ -252,7 +264,7 @@ async function buyQuote({ quoteId, totalCents, adminId, now = new Date() }) {
     const shares = new Map(shareOut(totalCents, lines.map((line) => line.costCents)).map((cents, i) => [lines[i].requestId, cents]));
     // A line approved for a technician stays in their week.
     const ofTech = (line) => theirs || restockMeta(shown.rowOf.get(line.requestId).metadata).cart?.state === 'approved';
-    await save(trx, shown, (line) => ({ ...approvedCart(adminId, shares.get(line.requestId)), item: restockMeta(shown.rowOf.get(line.requestId).metadata).quote.item, ...(ofTech(line) ? {} : { office: true }) }), SOURCE_CART_ORDER, quote.branchStoreId);
+    await save(trx, shown, (line) => ({ ...approvedCart(adminId, shares.get(line.requestId)), item: restockMeta(shown.rowOf.get(line.requestId).metadata).quote.item, payCard: quote.payCard || null, ...(ofTech(line) ? {} : { office: true }) }), SOURCE_CART_ORDER, quote.branchStoreId);
     const ids = lines.map((line) => line.requestId);
     await closeDecidedAlerts(trx, ids, 'Approved');
     await tellMac(trx);
@@ -435,4 +447,4 @@ async function changeTechLine({ requestId, techId, count, sizeKey, expectedQuant
 
 const anyCartOrdersLive = () => officeCartOrdersLive() || techCartOrdersLive();
 
-module.exports = { anyCartOrdersLive, SOURCE_TECH_CART, WEEK_LIMIT_CENTS, techCartOrdersLive, officeCartOrdersLive, orderCart, orderOfficeCart, buyQuote, readOfficeOrders, waitingCartOrders, ORDER_CHANNEL, LISTENER_JOB, decideCart, readTechCart, readOfficeApprovals, changeTechLine, whyAsk };
+module.exports = { anyCartOrdersLive, SOURCE_TECH_CART, WEEK_LIMIT_CENTS, techCartOrdersLive, officeCartOrdersLive, orderCart, orderOfficeCart, buyQuote, portalOrderIds, readOfficeOrders, waitingCartOrders, ORDER_CHANNEL, LISTENER_JOB, decideCart, readTechCart, readOfficeApprovals, changeTechLine, whyAsk };

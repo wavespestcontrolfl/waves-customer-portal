@@ -383,7 +383,7 @@ describe('rate (mirrors the pest sheet)', () => {
     keepVisitRates(VISIT.id, { ['celsius']: { label: 'Low', amount: 2, unit: 'g', per: '1000', carrier: 2 } }, true);
     await openSheet();
     fireEvent.click(tile('Celsius WG'));
-    expect(within(editorFor('Celsius WG')).getByText('0.0705 oz')).toBeTruthy();
+    expect(within(editorFor('Celsius WG')).getByText('0.035 oz per gallon')).toBeTruthy();
   });
 
   test('a last-visit rate shows, labeled "last time", and goes out with its unit', async () => {
@@ -730,5 +730,58 @@ describe('the Weed spots card', () => {
     expect(within(cards()[0]).getByText(/^0\.17 oz Celsius/)).toBeTruthy();
     expect(within(cards()[1]).getByText('2.1 g Blindside')).toBeTruthy();
     expect(within(cards()[1]).getByText(MIXES[1].note)).toBeTruthy();
+  });
+});
+
+// Every other spray whose water is on file is entered in gallons too (owner 2026-12-26).
+describe('a spray entered in gallons', () => {
+  const SPRAYS = [{ productId: 'velista', name: 'Velista', ratePer1000: 0.5, rateUnit: 'oz', carrierGalPer1000: 2 }];
+  const products = [...CATALOG, { id: 'velista', name: 'Velista', category: 'fungicide', formulation: 'WDG' }, { id: 'tank', name: 'Tank Spray', category: 'insecticide', formulation: 'SC', default_rate_per_1000: 0.5, rate_unit: 'fl oz/gal', default_unit: 'fl oz/gal' }];
+  const last = (rows) => ({ ...CONTEXT.lastVisit, products: rows });
+  const recorded = (productId, name, extra = {}) => ({ productId, name, totalAmount: 1, amountUnit: 'oz', method: 'spot_treatment', areaValue: null, areaUnit: null, ...extra });
+  const open = async (rows, weedMix = { mixes: [], sprays: SPRAYS }) => {
+    const request = makeRequest({ context: { ...CONTEXT, products, weedMix, lastVisit: last(rows) } });
+    render(<FastCompleteLawnReserviceSheet service={SERVICE} request={request} onClose={() => {}} />);
+    await screen.findByRole('button', { name: new RegExp(`^${rows[0].name}`) });
+    return request;
+  };
+  const gallons = (name) => within(screen.getByRole('group', { name: `Gallons of ${name} sprayed` }));
+
+  test('a program spot spray shows its rate per gallon; the gallons replace last time\'s amount and go on the record with the program\'s rate', async () => {
+    const request = await open([recorded('velista', 'Velista')]);
+    fireEvent.click(tile('Velista'));
+    const editor = editorFor('Velista');
+    expect(within(editor).getByText('7.09 g per gallon')).toBeTruthy();
+    expect(within(editor).getByText('last time')).toBeTruthy();
+    expect(within(editor).queryByRole('spinbutton')).toBeNull();
+    fireEvent.click(gallons('Velista').getByRole('button', { name: '4' }));
+    expect(within(editor).queryByText('last time')).toBeNull();
+    expect(within(editor).getByText('4 gal · 28.4 g')).toBeTruthy();
+    const [sent] = (await completeBody(request)).products;
+    expect(sent).toMatchObject({ productId: 'velista', applicationMethod: 'spot_treatment', sprayedGallons: 4, totalAmount: 28.35, amountUnit: 'g', rate: 0.5, rateUnit: 'oz' });
+    expect(sent.areaValue ?? null).toBeNull();
+  });
+
+  test('a program spray with no rate of its own goes by the catalog\'s rate in the program\'s water', async () => {
+    const labeled = products.map((product) => (product.id === 'velista' ? { ...product, default_rate_per_1000: 0.5, rate_unit: 'oz' } : product));
+    const request = makeRequest({ context: { ...CONTEXT, products: labeled, weedMix: { mixes: [], sprays: [{ productId: 'velista', name: 'Velista', carrierGalPer1000: 2 }] }, lastVisit: last([recorded('velista', 'Velista')]) } });
+    render(<FastCompleteLawnReserviceSheet service={SERVICE} request={request} onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Velista/ }));
+    expect(within(editorFor('Velista')).getByText('7.09 g per gallon')).toBeTruthy();
+  });
+
+  test('a product kept by the gallon is entered in gallons, and Complete asks for them', async () => {
+    const request = await open([recorded('tank', 'Tank Spray', { totalAmount: null, amountUnit: null })]);
+    fireEvent.click(tile('Tank Spray'));
+    await waitFor(() => expect(screen.getByText('Pick how many gallons of Tank Spray you sprayed.')).toBeTruthy());
+    fireEvent.click(gallons('Tank Spray').getByRole('button', { name: '2' }));
+    expect((await completeBody(request)).products[0]).toMatchObject({ sprayedGallons: 2, totalAmount: 1, amountUnit: 'fl_oz', rate: 0.5, rateUnit: 'fl_oz/gal' });
+  });
+
+  test('no water on file: the amount box stays, and no gallons are guessed', async () => {
+    await open([recorded('velista', 'Velista')], null);
+    fireEvent.click(tile('Velista'));
+    expect(within(editorFor('Velista')).getByRole('spinbutton')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: /^Gallons of/ })).toBeNull();
   });
 });

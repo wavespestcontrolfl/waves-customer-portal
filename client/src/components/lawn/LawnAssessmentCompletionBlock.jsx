@@ -6,7 +6,6 @@
 // and FastCompleteLawnSheet.
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createVisitReview, visitReviewPayload } from "./LawnVisitReview";
-import { derivePreSprayPhotoBrief, formatComparisonTag } from "./derivePreSprayPhotoBrief";
 import { Button, Input, Select, UiSurface } from "../ui";
 
 import "./lawn-assessment-controls.css";
@@ -172,66 +171,6 @@ function ProblemSpotAnchorRow({ show = true, photos, shotList, troubleAnchor, di
       {troubleAnchor.zoomWarn && (
         <div role="status" className="text-14 text-zinc-700">{troubleAnchor.zoomWarn}</div>
       )}
-    </div>
-  );
-}
-
-function PreSprayPhotoBriefRecap({ result }) {
-  const brief = derivePreSprayPhotoBrief(result, { requireVisitRun: true });
-  if (!brief || brief.status !== "complete") return null;
-  const signals = Array.isArray(brief.signals) ? brief.signals : [];
-  const handChecks = Array.isArray(brief.handChecks) ? brief.handChecks : [];
-  const modelText = brief.model ? (brief.fallbackUsed ? `${brief.model} fallback` : brief.model) : "";
-  const comparisonTag = formatComparisonTag(brief);
-  return (
-    <div data-testid="lawn-prespray-brief-recap" className="rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] p-3 text-14 text-zinc-900">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium text-zinc-900">Arrival photo AI brief</span>
-        {modelText && <span className="text-14 text-zinc-500">{modelText}</span>}
-      </div>
-      {comparisonTag && <div data-testid="lawn-prespray-comparison-tag" className="mt-1 text-14 font-medium text-zinc-700">{comparisonTag}</div>}
-      {brief.needsCloseup && <div className="mt-1 text-14 text-zinc-700">Wide shots only — verify up close before curative spraying.</div>}
-      {signals.map((sig) => (
-        <div key={sig.code || sig.label} className="mt-1 text-14 text-zinc-900">
-          <span className="font-medium">{sig.label}</span>{sig.evidence ? ` — ${sig.evidence}` : ""}
-        </div>
-      ))}
-      {handChecks.length > 0 && (
-        <div className="mt-2">
-          <div className="text-14 font-medium text-zinc-700">Pre-spray check</div>
-          {handChecks.map((check, idx) => <div key={idx} className="text-14 text-zinc-900">• {check}</div>)}
-        </div>
-      )}
-      {brief.summary && <div className="mt-1 text-14 text-zinc-600">{brief.summary}</div>}
-    </div>
-  );
-}
-
-function AutoComparisonBanner({ status, onRunNow, disabled }) {
-  if (status === "idle") return null;
-  if (status === "running") {
-    return (
-      <div role="status" data-testid="lawn-auto-compare-status" className="rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-2 text-14 text-zinc-700">
-        Comparing today&apos;s photos against last visit with AI… You can keep working while this finishes.
-      </div>
-    );
-  }
-  if (status === "failed") {
-    return (
-      <div role="status" data-testid="lawn-auto-compare-status" className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-2 text-14 text-zinc-700">
-        <span>Photo AI comparison unavailable — you can still confirm the photos.</span>
-        <Button type="button" variant="secondary" className={PILL_OUTLINE} disabled={disabled} onClick={onRunNow}>
-          Retry AI
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <div role="status" data-testid="lawn-auto-compare-status" className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-2 text-14 text-zinc-700">
-      <span>AI photo comparison queued…</span>
-      <Button type="button" variant="secondary" className={PILL_OUTLINE} disabled={disabled} onClick={onRunNow}>
-        Compare now
-      </Button>
     </div>
   );
 }
@@ -718,8 +657,6 @@ function LawnAssessmentCompletionBlock({
       )}
       {!loading && (
         <>
-          <AutoComparisonBanner status={autoCompare.status} onRunNow={autoCompare.runNow} disabled={disabled || confirming} />
-          <PreSprayPhotoBriefRecap result={result} />
           <div className="flex gap-2">
             {confirmed ? (
               <div className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] px-3 text-14 font-medium text-zinc-900">

@@ -132,7 +132,7 @@ export function StubDialog({ call, check, onClose }) {
   }, [call, check.id]);
 
   return <Dialog open onClose={onClose} size="lg" className="pay-stub-dialog">
-    <DialogHeader className="waves-field-no-print"><DialogTitle>Pay stub for {check.name}</DialogTitle></DialogHeader>
+    <DialogHeader className="waves-field-no-print" onClose={onClose}><DialogTitle>Pay stub for {check.name}</DialogTitle></DialogHeader>
     <DialogBody className="pay-stub-dialog-body">
       {error && <p role="alert" className="text-ui-caption text-alert-fg">{error}</p>}
       {!stub && !error && <p role="status">Loading…</p>}
@@ -209,7 +209,6 @@ export function StubDialog({ call, check, onClose }) {
     </DialogBody>
     <DialogFooter className="waves-field-no-print">
       <div className="pay-stub-actions flex gap-2">
-        <Button type="button" variant="ghost" onClick={onClose}>Close</Button>
         <Button type="button" disabled={!stub} onClick={() => window.print()}>Print</Button>
       </div>
     </DialogFooter>

@@ -209,6 +209,8 @@ const PROMOTED_KITS = [
   // termite_spot_treatment resolves through the foam_drill protocol
   // (protocol-matcher.js; engine key termite_foam): same kit.
   { line: 'termite', keys: ['foam_drill_kit'], key: /foam|drill|termite_spot/i, name: /\b(foam|drill|termite\s*spot)\b/i },
+  // The soil probe and thermometer stay home on lawn care (owner 2026-12-26); the lawn assessment still measures with them.
+  { line: 'lawn', keys: ['soil_probe', 'soil_thermometer'], key: /^lawn_inspection$/i, name: /\blawn\s*(health\s*)?(assessment|inspection)\b/i },
 ];
 function promotedKeysFor(serviceType, serviceKey, lines = [], match = null) {
   const out = [];

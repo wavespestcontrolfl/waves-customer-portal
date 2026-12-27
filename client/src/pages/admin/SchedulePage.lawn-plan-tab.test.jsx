@@ -82,7 +82,6 @@ const cardFor = (url) => {
 
 function fixture(url) {
   const path = new URL(url, "http://localhost").pathname;
-  if (path.endsWith("/intelligence-bar/quick-actions")) return { actions: [] };
   if (path.endsWith("/job-card/products")) return { products: [{ id: "alpha", name: "Fixture alpha", category: "x" }] };
   if (path.endsWith("/job-card/mix")) return { enabled: true, amount: 1.5, unit: "oz", gallons: 110, sprayCheck: { verdict: "ok" }, rotationWarnings: [], tank: { calibrated: true } };
   if (path.includes("/protocols/job-card/")) return jobCardOff ? { enabled: false } : cardFor(url);

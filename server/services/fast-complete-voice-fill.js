@@ -863,7 +863,9 @@ const GENERIC_NAME_WORDS = new Set([
   'mouse', 'mice', 'ants', 'roaches', 'wasps', 'hornet', 'hornets', 'silverfish', 'earwig', 'earwigs', 'cricket', 'crickets',
   'scorpion', 'scorpions', 'bedbug', 'bedbugs', 'fly', 'flies', 'gnat', 'gnats', 'beetle', 'beetles',
 ]);
-const isDistinctiveWord = (word) => word.length >= 4 && /^[a-z]+$/.test(word) && !GENERIC_NAME_WORDS.has(word);
+// Small words inside a product's name ("Spray for the Home"): said alone they name nothing.
+const SMALL_NAME_WORDS = new Set(['the', 'and', 'for', 'with', 'from', 'your']);
+const isDistinctiveWord = (word) => word.length >= 4 && /^[a-z]+$/.test(word) && !GENERIC_NAME_WORDS.has(word) && !SMALL_NAME_WORDS.has(word);
 const hasLetters = (word) => /[a-z]/.test(word);
 const containsRun = (tokens, run) => run.length > 0 && tokens.some((_, i) => run.every((word, k) => tokens[i + k] === word));
 
@@ -906,17 +908,19 @@ function nameEvidence(product, tokens) {
     const nameTokens = tokensOf(name);
     const said = nameTokens.filter((t) => tokens.includes(t));
     const letters = said.filter((t) => hasLetters(t) && t.length > 2);
-    const whole = containsRun(tokens, nameTokens) || said.filter(hasLetters).length >= 2;
+    const twoWords = said.filter((t) => hasLetters(t) && !SMALL_NAME_WORDS.has(t)).length >= 2;
+    const whole = containsRun(tokens, nameTokens) || twoWords;
     const wholeStrong = (nameTokens.length >= 2 && containsRun(tokens, nameTokens))
       || (nameTokens.length === 1 && containsRun(tokens, nameTokens) && !COMMON_NAME_WORDS.has(nameTokens[0]))
-      || said.filter(hasLetters).length >= 2;
+      || twoWords;
     const named = whole || said.some(isDistinctiveWord);
     qualifies = qualifies || named;
     strong = strong || wholeStrong || said.some((t) => isDistinctiveWord(t) && !COMMON_NAME_WORDS.has(t));
     said.forEach((t) => words.add(t));
     if (named) tokens.forEach((t, i) => letters.includes(t) && spots.add(i));
   }
-  return { qualifies, weak: qualifies && !strong, words, runs: runsOf(spots) };
+  const runs = runsOf(spots).filter((run) => tokens.slice(run.start, run.end).some((t) => !SMALL_NAME_WORDS.has(t)));
+  return { qualifies, weak: qualifies && !strong, words, runs };
 }
 
 // An everyday word of a longer name ("the office asked us to suspend service")

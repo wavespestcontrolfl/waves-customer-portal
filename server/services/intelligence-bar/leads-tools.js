@@ -8,6 +8,7 @@
  */
 
 const db = require('../../models/db');
+const { matchingTotals } = require('./matching-totals');
 const logger = require('../logger');
 const { bridgeLeadFunnelStage, bridgeLeadsFunnelStage } = require('../lead-funnel-bridge');
 const { toE164, isValidNanpNumber } = require('../../utils/phone');
@@ -306,7 +307,7 @@ async function queryLeads(input, readCustomerIds = []) {
       last_activity: l.updated_at,
       notes: l.notes,
     })),
-    total: leads.length,
+    ...await matchingTotals(query, { returned: leads.length, limit }),
   };
 }
 
@@ -329,6 +330,7 @@ async function getStaleLeads(input, readCustomerIds = []) {
   }
 
   const leads = await query.orderBy('leads.updated_at', 'asc').limit(30);
+  const totals = await matchingTotals(query, { returned: leads.length, limit: 30 });
 
   return {
     stale_leads: leads.map(l => ({
@@ -342,9 +344,9 @@ async function getStaleLeads(input, readCustomerIds = []) {
       first_contact: l.first_contact_at,
       monthly_value: l.monthly_value ? parseFloat(l.monthly_value) : null,
     })),
-    total: leads.length,
+    ...totals,
     threshold_hours: hours_threshold,
-    note: leads.length > 0 ? `${leads.length} leads with no activity in ${hours_threshold}+ hours` : 'No stale leads — pipeline is fresh.',
+    note: leads.length > 0 ? `${totals.total} leads with no activity in ${hours_threshold}+ hours` : 'No stale leads — pipeline is fresh.',
   };
 }
 

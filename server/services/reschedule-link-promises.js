@@ -1474,6 +1474,12 @@ async function claimForDispatch(conn, row, context, { now, planned, link }) {
   }
 }
 
+// The link answers the customer's own call, so it goes at any hour while that contact is fresh (owner 2026-12-26);
+// an older promise waits for the 8 AM to 8 PM window.
+function calledRecently(conn, customer, now) {
+  return require('./messaging/recent-engagement').customerJustEngaged({ customerId: customer.id, phone: customer.phone, now }, conn);
+}
+
 async function dispatch(conn, row, context, { now, clock, send, buildLink, render, planned, evidenceSince }) {
   const { commitment, customer, visit } = context;
   const link = await (buildLink || require('./reschedule-link').buildRescheduleLink)(visit.id, { customerId: customer.id });
@@ -1490,6 +1496,8 @@ async function dispatch(conn, row, context, { now, clock, send, buildLink, rende
   row.related_scheduled_service_id = visit.id;
   row.related_customer_id = customer.id;
   let manual = null;
+  const recent = await calledRecently(conn, customer, now);
+  const windowOpen = (at) => recent || isWithinSendWindowET(at);
   // Set only by check()'s own floor recheck below, so the result handler can
   // defer to the SAME instant the check computed rather than recomputing it
   // (and risking a second, later `new Date()` landing on a different floor).
@@ -1503,7 +1511,7 @@ async function dispatch(conn, row, context, { now, clock, send, buildLink, rende
     // Rendering and lock acquisition can cross the send-window boundary.
     // Read the handoff clock afresh; tests may inject their own clock.
     const checkedAt = clock();
-    if (!isWithinSendWindowET(checkedAt)) return { ok: false, code: 'LINK_QUIET_HOURS', reason: 'Waiting for the next send window' };
+    if (!windowOpen(checkedAt)) return { ok: false, code: 'LINK_QUIET_HOURS', reason: 'Waiting for the next send window' };
     const live = await contextFor(database, commitment.id, checkedAt);
     if (live.reason || !sameVisitSnapshot(snapshot(live.visit), planned)) return { ok: false, code: 'LINK_SOURCE_CHANGED', reason: 'The discussed visit changed' };
     // holdBeforeSend rechecks the floor immediately before THIS call into
@@ -1530,7 +1538,7 @@ async function dispatch(conn, row, context, { now, clock, send, buildLink, rende
       .modify((query) => { if (database.isTransaction) query.forShare(); }).first('id');
     if (!activeAttempt) return { ok: false, code: 'LINK_SOURCE_CHANGED', reason: 'The promised-link attempt was superseded' };
 
-    if (!isWithinSendWindowET(clock())) return { ok: false, code: 'LINK_QUIET_HOURS', reason: 'Waiting for the next send window' };
+    if (!windowOpen(clock())) return { ok: false, code: 'LINK_QUIET_HOURS', reason: 'Waiting for the next send window' };
     return manual ? { ok: false, code: 'LINK_ALREADY_SENT', reason: 'The link was already sent' } : { ok: true };
   };
   try {
@@ -1644,7 +1652,7 @@ async function dispatch(conn, row, context, { now, clock, send, buildLink, rende
 // discussed visit changed under the plan, shadow mode only records, or the
 // send window is closed. Returns true when the row is settled for now.
 async function holdBeforeSend(conn, row, context, planned, now) {
-  const { call, visit } = context;
+  const { call, visit, customer } = context;
   const plan = { ...row.payload, call_generation: call.processing_generation, visit_snapshot: planned };
   if (row.status === 'review') {
     await conn('outbox_messages').where({ id: row.id }).update({ updated_at: now });
@@ -1671,12 +1679,13 @@ async function holdBeforeSend(conn, row, context, planned, now) {
       .update({ related_scheduled_service_id: visit.id, payload: plan, available_at: floor, updated_at: now });
     return true;
   }
+  const mayGo = isWithinSendWindowET(now) || await calledRecently(conn, customer, now);
   if (mode() === 'shadow') {
     await conn('outbox_messages').where({ id: row.id }).whereIn('status', ['pending', 'shadow']).update({ status: 'shadow', last_error: null,
-      related_scheduled_service_id: visit.id, payload: { ...plan, would_send_at: (isWithinSendWindowET(now) ? now : nextSendWindowOpenET(now)).toISOString() }, updated_at: now });
+      related_scheduled_service_id: visit.id, payload: { ...plan, would_send_at: (mayGo ? now : nextSendWindowOpenET(now)).toISOString() }, updated_at: now });
     return true;
   }
-  if (!isWithinSendWindowET(now)) {
+  if (!mayGo) {
     await conn('outbox_messages').where({ id: row.id }).whereIn('status', ['pending', 'shadow']).update({ status: 'pending',
       related_scheduled_service_id: visit.id, payload: plan, available_at: nextSendWindowOpenET(now), updated_at: now });
     return true;

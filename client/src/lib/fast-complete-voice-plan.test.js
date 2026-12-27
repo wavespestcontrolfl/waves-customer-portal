@@ -2,7 +2,7 @@
 // which it leaves alone, and which become Checks. Pure, so each rule is pinned
 // on its own; the sheet wiring is in FastCompleteSheet.voice-fill.test.jsx.
 import { describe, expect, test } from 'vitest';
-import { plainReason, planVoiceFill, unresolvedChecks } from './fast-complete-voice-plan';
+import { plainReason, planLawnVoiceFill, planVoiceFill, unresolvedChecks } from './fast-complete-voice-plan';
 
 const SPRAY = new Set(['spot_treatment', 'perimeter_spray']);
 const row = (id, over = {}) => ({
@@ -339,4 +339,37 @@ test('an amount the tech typed is kept even when it equals the starting amount',
 test('a way the fill sets on a product shows on its confirm', () => {
   const result = plan({ rows: [row('b', { catalogMethod: 'bait_placement', totalAmount: '2', amountUnit: 'gal' })], products: [product('b', { method: 'granular_broadcast' })] });
   expect(result.confirms.map((c) => c.text)).toEqual(['Product b — 2 gal · Granular broadcast']);
+});
+
+describe('a description the product list already answers (owner 2026-12-26)', () => {
+  const SURFACTANT = houseRow('s', { name: 'LESCO 90/10 Nonionic Surfactant' });
+  const unknown = (heard) => ({ heard, reason: 'unknown_product' });
+  const SPRAYS_SAID = ['a repellent solution', 'a non-repellent solution', 'another non-repellent solution'];
+  const lawn = (rows, unclear) => planLawnVoiceFill({ fill: { products: [], unclear }, rows, catalog: CATALOG, methods: [], makeRow: (item) => row(item.id) });
+
+  test('asks nothing once the list has a spray and the surfactant, on the pest and the lawn sheets', () => {
+    const unclear = [...SPRAYS_SAID.map(unknown), { heard: 'this surfactant', reason: 'ambiguous_product' }];
+    expect(plan({ rows: [houseRow('a'), SURFACTANT], unclear }).checks).toEqual([]);
+    expect(lawn([houseRow('a'), SURFACTANT], unclear).checks).toEqual([]);
+  });
+
+  test.each([['no products', []], ['only the surfactant', [SURFACTANT]], ['a product turned off', [houseRow('a', { active: false })]], ['another visit\'s bait', [houseRow('a', { forBaitVisit: true })]]])('a described spray is asked about with %s on the list', (_, rows) => {
+    expect(plan({ rows, unclear: [unknown(SPRAYS_SAID[0])] }).checks).toHaveLength(1);
+    expect(lawn(rows, [unknown(SPRAYS_SAID[0])]).checks).toHaveLength(1);
+  });
+
+  test('the surfactant is asked about until one is on the list', () => {
+    const { checks } = plan({ unclear: [{ heard: 'this surfactant', reason: 'ambiguous_product' }] });
+    expect(checks).toHaveLength(1);
+    expect(unresolvedChecks(checks, [houseRow('a')], FORM)).toHaveLength(1);
+    expect(unresolvedChecks(checks, [houseRow('a'), SURFACTANT], FORM)).toEqual([]);
+  });
+
+  test.each(['the pink stuff', 'the Talak', 'a gel', 'a herbicide', 'two ounces of a repellent solution', 'the LESCO surfactant'])('"%s" is still asked about', (heard) => {
+    expect(plan({ rows: [houseRow('a'), SURFACTANT], unclear: [unknown(heard)] }).checks).toHaveLength(1);
+  });
+
+  test('an amount that was not clear is still asked about', () => {
+    expect(plan({ unclear: [{ heard: 'the solution', reason: 'unclear_amount' }] }).checks).toHaveLength(1);
+  });
 });

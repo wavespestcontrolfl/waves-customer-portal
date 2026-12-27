@@ -555,17 +555,28 @@ function parseConcentrationPct(raw) {
 // ratePer1000 null and passes concentrationPct (+ carrierGalPer1000) so the sheet computes
 // the true per-gallon rate and applied fl oz from the spot area.
 function programRateFor(item, programRows) {
-  const row = programRows?.get(String(item.product.id));
-  if (!row || item.mix?.ratePer1000 != null) return {};
+  if (!programRows) return {};
+  const row = programRows.get(String(item.product.id));
+  const water = carrierFor(item, row);
+  if (!row || item.mix?.ratePer1000 != null) return water;
   if (row.gates?.concentration) {
     const concentrationPct = parseConcentrationPct(row.gates.concentration);
-    if (concentrationPct == null) return {};
+    if (concentrationPct == null) return water;
     const carrierGalPer1000 = Number(row.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : 2;
     return { concentrationPct, carrierGalPer1000 };
   }
-  if (!(Number(row.ratePer1000) > 0) || !row.rateUnit) return {};
-  // The water the rate goes down in: the weed mix is measured in gallons sprayed (ounces = gallons / carrier x rate).
-  return { ratePer1000: Number(row.ratePer1000), rateUnit: row.rateUnit, ...(Number(row.carrierGalPer1000) > 0 ? { carrierGalPer1000: Number(row.carrierGalPer1000) } : {}) };
+  if (!(Number(row.ratePer1000) > 0) || !row.rateUnit) return water;
+  return { ratePer1000: Number(row.ratePer1000), rateUnit: row.rateUnit, ...water };
+}
+
+// The water a spray's rate goes down in (owner 2026-12-26: every spray reads per gallon, amount = gallons / carrier x rate):
+// the plan's own tank where it sized one, else the staged row's. `{}` when neither names it: never a guessed default.
+function carrierFor(item, row) {
+  if (/granul/i.test(item.applicationMethod || '')) return {};
+  const { carrierGallons, treatedSqft } = item.mix || {};
+  const planned = Number(carrierGallons) > 0 && Number(treatedSqft) > 0 ? Number(carrierGallons) / (Number(treatedSqft) / 1000) : null;
+  const water = planned || Number(row?.carrierGalPer1000);
+  return water > 0 ? { carrierGalPer1000: Number(water.toFixed(3)) } : {};
 }
 
 // Large patch November cut and reclaimed water: a nitrogen line the plan sized for a reduced target (or left at its full rate on
@@ -578,10 +589,6 @@ function nitrogenNoteOf(item) {
   const texts = (Array.isArray(item.gateNotes) ? item.gateNotes : []).filter((note) => NITROGEN_NOTE_KEYS.includes(note?.key) && note.text).map((note) => note.text);
   return texts.length ? { gateNotes: texts } : {};
 }
-
-// GATE_LAWN_TROUBLE_AREAS: the places the yearly limits are judged at (lawn-trouble-areas.js), or null (gate off: every
-// decision is the lawn-wide one, as before).
-const limitPlaces = async (svc, knex) => (featureGates.lawnTroubleAreasLive() && await require('./lawn-trouble-areas').propertyOf(knex, svc) ? require('./lawn-trouble-areas').PLACE_IDS : null);
 
 // With the treatment guide live, a weed mix whose limit read failed carries the guide's one wording
 // (its products are released to the search, which the note names). The spot-rules note stands without it.
@@ -597,7 +604,7 @@ async function loadWeedMix({ addOns, svc, plan, knex, readFailures }) {
     const mixes = require('./lawn-weed-mix');
     const { isOneTimeLawnVisit } = require('./one-time-lawn-visit');
     const oneTime = await isOneTimeLawnVisit(svc, knex);
-    const weedMix = await mixes.buildWeedMix({ addOns: oneTime ? mixes.goToAddOns(addOns) : addOns, svc, structured: plan?.protocol?.structured, knex, places: await limitPlaces(svc, knex) });
+    const weedMix = await mixes.buildWeedMix({ addOns: oneTime ? mixes.goToAddOns(addOns) : addOns, svc, structured: plan?.protocol?.structured, knex });
     return weedMix ? { weedMix: unreadableWeedNote(weedMix) } : {};
   } catch (err) {
     logger.warn(`[lawn-fast] weed mix unavailable for ${svc.id}: ${err?.code || err?.name || 'Error'}`);
@@ -623,7 +630,7 @@ async function loadChinch({ loaded, sheet, svc, knex, readFailures, confirmedChi
   // profile does not match the property, the protocol is not the visit's) offers no chinch product.
   if (!featureGates.lawnTreatmentGuideLive() || !loaded.eligible) return {};
   try {
-    const chinch = await chinchOffer({ svc, structured: loaded.plan?.protocol?.structured, sheetAddOns: sheet.addOns, knex, places: await limitPlaces(svc, knex), confirmedChinchNymphs });
+    const chinch = await chinchOffer({ svc, structured: loaded.plan?.protocol?.structured, sheetAddOns: sheet.addOns, knex, confirmedChinchNymphs });
     return chinch ? { chinch } : {};
   } catch (err) {
     logger.warn(`[lawn-fast] chinch product unavailable for ${svc.id}: ${err?.code || err?.name || 'Error'}`);
@@ -728,32 +735,28 @@ async function mergeTakeAllProductIds({ guided, heldContext, loaded, sheet, read
   return { takeAllProductIds: [...new Set([...base, ...subIds])] };
 }
 
-function propagateSubstituteLimitState({ headwayId, subIds, limitWarned, unreadable, placeBlocked, placeBlockedTypes }) {
+function propagateSubstituteLimitState({ headwayId, subIds, limitWarned, unreadable }) {
   if (!headwayId || !subIds.length) return;
   const copyMap = (map) => {
     if (!map || !map[headwayId]) return;
     for (const subId of subIds) if (!map[subId]) map[subId] = map[headwayId];
   };
   copyMap(limitWarned);
-  copyMap(placeBlocked);
-  copyMap(placeBlockedTypes);
   if (unreadable.includes(headwayId)) {
     for (const subId of subIds) if (!unreadable.includes(subId)) unreadable.push(subId);
   }
 }
 
-async function buildGuideProductIds({ guide, candidates, rows, offers, chinch, weedMix, searched, takeAllMapped, knex }) {
+async function buildGuideProductIds({ guide, candidates, rows, offers, chinch, weedMix, takeAllMapped, knex }) {
   const takeAllCandidates = guide.takeAllAddOns(candidates, rows);
   const heldCandidates = guide.group11HeldAddOns(candidates, rows, { takeAllMapped });
   const subIds = await expandTakeAllSubstituteIds(takeAllCandidates, knex);
   const takeAll = [...new Set([...takeAllCandidates.map((c) => c.item.productId), ...heldCandidates.map((c) => c.item.productId), ...subIds])];
   const limitWarned = { ...guide.limitWarnedProducts({ offers, chinch, weedMix }) };
   const unreadable = [...guide.unreadableProductIds({ offers, chinch, weedMix })];
-  const placeBlocked = searched.blocked ? { ...searched.blocked } : searched.blocked;
-  const placeBlockedTypes = searched.types ? { ...searched.types } : searched.types;
   const headwayMatch = takeAllCandidates.find((c) => isHeadwayLiquidProduct((c.raw && c.raw.product) || c.item));
-  propagateSubstituteLimitState({ headwayId: headwayMatch ? headwayMatch.item.productId : null, subIds, limitWarned, unreadable, placeBlocked, placeBlockedTypes });
-  return { blocked: guide.blockedProductIds({ offers, chinch, weedMix }), limitWarned, unreadable, takeAll, placeBlocked, placeBlockedTypes };
+  propagateSubstituteLimitState({ headwayId: headwayMatch ? headwayMatch.item.productId : null, subIds, limitWarned, unreadable });
+  return { blocked: guide.blockedProductIds({ offers, chinch, weedMix }), limitWarned, unreadable, takeAll };
 }
 
 /**
@@ -779,15 +782,12 @@ async function troubleTypeIdsFor(svc, knex = db) {
   };
 }
 
-async function chinchOffer({ svc, structured, sheetAddOns, knex, places = null, confirmedChinchNymphs }) {
+async function chinchOffer({ svc, structured, sheetAddOns, knex, confirmedChinchNymphs }) {
   const guide = require('./lawn-treatment-guide');
-  const found = await guide.resolveChinch({ svc, structured, knex, places, confirmedChinchNymphs: confirmedChinchNymphs === true });
+  const found = await guide.resolveChinch({ svc, structured, knex, confirmedChinchNymphs: confirmedChinchNymphs === true });
   if (!found) return null;
-  // One item per product, however many places offer it.
-  const items = new Map();
   const itemFor = async (f) => {
     const key = String(f.productId).toLowerCase();
-    if (items.has(key)) return items.get(key);
     const planned = sheetAddOns.find((addOn) => String(addOn.productId).toLowerCase() === key);
     let item = planned;
     if (!item) {
@@ -807,6 +807,7 @@ async function chinchOffer({ svc, structured, sheetAddOns, knex, places = null, 
         areaUnit: null,
         ratePer1000: rate > 0 ? rate : null,
         rateUnit: rate > 0 ? staged.rate_unit || null : null,
+        ...(Number(staged.carrier_gal_per_1000) > 0 ? { carrierGalPer1000: Number(staged.carrier_gal_per_1000) } : {}),
         approvedForReport: entry.approvedForReport,
         wateringRule: entry.rule,
         wateringSummary: entry.ruleSummary,
@@ -816,7 +817,6 @@ async function chinchOffer({ svc, structured, sheetAddOns, knex, places = null, 
         gateNotes: typeof engine.v13GateNotes === 'function' ? engine.v13GateNotes(gates, { monthNumber: visitMonthOf(svc) }).map((note) => note.text) : [],
       };
     }
-    items.set(key, item);
     return item;
   };
   // The offer for one answer of the ladder: the add-on its tap opens (the month's own when the plan holds the product,
@@ -824,17 +824,12 @@ async function chinchOffer({ svc, structured, sheetAddOns, knex, places = null, 
   // technician adds), and why.
   const offerOf = async (f) => {
     const { rungIds, blockedIds, unreadableIds } = f;
-    // chinchOnlyIds exists only with the places gate live (see lawn-treatment-guide chinchOnlyIdsOf). limitedIds: the rungs
-    // whose own limit was read as forbidding (the sheet's search leaves out only these); absent when the limit read failed.
-    const only = { ...(f.chinchOnlyIds ? { chinchOnlyIds: f.chinchOnlyIds } : {}), ...(Array.isArray(f.limitedIds) ? { limitedIds: f.limitedIds } : {}), ...(f.limitMessages ? { limitMessages: f.limitMessages } : {}) };
+    // limitedIds: the rungs whose own limit was read as forbidding (the sheet's search leaves out only these); absent when the limit read failed.
+    const only = { ...(Array.isArray(f.limitedIds) ? { limitedIds: f.limitedIds } : {}), ...(f.limitMessages ? { limitMessages: f.limitMessages } : {}) };
     if (!f.productId) return { item: null, note: f.note, rungIds, blockedIds, unreadableIds, ...only };
     return { item: await itemFor(f), note: f.note, rungIds, blockedIds, unreadableIds, ...only };
   };
-  const top = await offerOf(found);
-  if (!found.byPlace) return top;
-  const byPlace = {};
-  for (const [place, answer] of Object.entries(found.byPlace)) byPlace[place] = await offerOf(answer);
-  return { ...top, byPlace };
+  return offerOf(found);
 }
 
 // The visit's month (1-12, ET).
@@ -944,6 +939,9 @@ async function requiresTetrinoScoutEvidence(svc, knex, tetrinoScout) {
   }
 }
 
+// What goes in the tank is on the sheet's per-gallon line, so these notes only repeat it (owner 2026-12-26). Every other note is kept.
+const MIX_NOTE_KEYS = ['tankMixWith', 'concentration'];
+
 // The plan's lists as the sheet reads them: `{ items, addOns }`, in the plan's order.
 async function sheetPlanned({ plan, items, addOns }, knex) {
   const rows = await loadCatalogRows([...items, ...addOns].map((item) => String(item.product.id)), knex);
@@ -978,7 +976,7 @@ async function sheetPlanned({ plan, items, addOns }, knex) {
       ...plannedItem(item),
       line: typeof item.raw === 'string' && item.raw.trim() ? item.raw.trim() : null,
       substituteFor: item.substitution?.originalProductName || null,
-      gateNotes: (Array.isArray(item.gateNotes) ? item.gateNotes : []).map((note) => note?.text).filter((text) => typeof text === 'string' && text),
+      gateNotes: (Array.isArray(item.gateNotes) ? item.gateNotes : []).filter((note) => !MIX_NOTE_KEYS.includes(note?.key)).map((note) => note?.text).filter((text) => typeof text === 'string' && text),
     })),
   };
 }
@@ -1030,7 +1028,7 @@ async function loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoSc
       ...guided,
       ...heldContext,
       ...governedHeld,
-      // GATE_LAWN_TROUBLE_AREAS: what the places' limit read needs (stripped from the payload by the context).
+      // GATE_LAWN_TROUBLE_AREAS: what the limit read needs (stripped from the payload by the context).
       ...(featureGates.lawnTroubleAreasLive() ? { troubleSeed: troubleSeedOf({ loaded, sheet, weed, chinch }) } : {}),
     };
   } catch (err) {
@@ -1040,16 +1038,15 @@ async function loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoSc
   }
 }
 
-// GATE_LAWN_TROUBLE_AREAS: the products whose limits the context reads per place (`blocked`), and the staged rows the
-// plan's limit reader needs. The weed group and the chinch rungs are left out: their decisions carry a place of their own
-// (weedMix.byPlace, chinch.byPlace).
+// GATE_LAWN_TROUBLE_AREAS: the spot products whose yearly limits the context reads (`limitWarned`), and the staged rows the
+// plan's limit reader needs. The weed group and the chinch rungs are left out: their decisions carry their own limit words.
 function troubleSeedOf({ loaded, sheet, weed, chinch }) {
   const decided = new Set([
     ...(weed.weedMix?.groupProductIds || []),
     ...(chinch.chinch?.rungIds || []),
   ].map((id) => String(id).toLowerCase()));
   const products = [...sheet.items, ...sheet.addOns]
-    .filter((item) => item.productId && !decided.has(String(item.productId).toLowerCase()))
+    .filter((item) => item.productId && item.applicationMethod === 'spot_treatment' && !decided.has(String(item.productId).toLowerCase()))
     .map((item) => ({ id: item.productId, name: item.name }));
   return { products, rows: require('./waveguard-plan-engine').v13ProtocolRows(loaded.plan?.protocol?.structured) };
 }
@@ -1206,7 +1203,7 @@ function loadHasPriorTreatmentZone(svc, knex) {
 
 const onSiteAtOf = (svc) => svc?.actual_start_time || svc?.arrived_at || svc?.check_in_time || null;
 
-async function buildLawnFastContext(serviceId, { knex = db, technicianId = null, productIds, sodAware, tetrinoScout, confirmedChinchNymphs } = {}) {
+async function buildLawnFastContext(serviceId, { knex = db, technicianId = null, sodAware, tetrinoScout, confirmedChinchNymphs } = {}) {
   const base = await resolveLawnFastEligibility(serviceId, knex);
   if (!base.ok) return { ok: false, reason: base.reason };
   const { svc, profile, reason, visitType, readFailures } = base;
@@ -1252,9 +1249,9 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
     // GATE_LAWN_SPOT_RULES: the sheet asks for a spot row's area (and holds Complete without
     // one). The key exists only while the gate is live, so gate off is byte-identical.
     ...(featureGates.lawnSpotRulesLive() ? { spotRules: true } : {}),
-    // GATE_LAWN_TROUBLE_AREAS: the closed list of places, the lawn's known trouble areas and the products a limit closes
-    // at a place (lawn-trouble-areas.js). The key exists only while the gate is live, so gate off is byte-identical.
-    ...await require('./lawn-trouble-areas').buildContextBlock({ knex, svc, seed: troubleSeed, readFailures, extraIds: productIds }),
+    // GATE_LAWN_TROUBLE_AREAS: the lawn's known trouble areas and the yearly-limit words of the plan's products
+    // (lawn-trouble-areas.js). The key exists only while the gate is live, so gate off is byte-identical.
+    ...await require('./lawn-trouble-areas').buildContextBlock({ knex, svc, seed: troubleSeed, readFailures }),
     // GATE_LAWN_TREATMENT_GUIDE: the sheet reads the "Suggested from this lawn" cards once the
     // assessment is confirmed (the treatment-guide route). Only a visit with a plan has any, and
     // the key exists only while the gate is live, so gate off is byte-identical.
@@ -1308,14 +1305,6 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
 
 // ── treatment guide ─────────────────────────────────────────────────────────
 
-// GATE_LAWN_TROUBLE_AREAS: the guide's per-place blocks with the products the sheet names (Search-added rows outside the month's recipe)
-// read per place too, in the context's shape; an entry the guide already read stands. `undefined` while the gate is off or nothing was read.
-async function withSearchedProducts({ svc, knex, rows, ids, known, knownTypes }) {
-  if (!featureGates.lawnTroubleAreasLive() || !Array.isArray(ids) || !ids.length) return { blocked: known, types: knownTypes };
-  const extra = await require('./lawn-trouble-areas').searchedPlaceBlocks({ knex, svc, rows, ids });
-  return { blocked: { ...extra.blocked, ...(known || {}) }, types: { ...extra.types, ...(knownTypes || {}) } };
-}
-
 // GATE_LAWN_TROUBLE_AREAS: the lawn's active take_all areas (a stored area is server-confirmed; a cleared one is not active), less the
 // places where the month's take-all product is closed by a limit. `[]` while the gate is off, as the card always had it; a failed read is
 // `[]` too (the check-only card, never a guess).
@@ -1323,7 +1312,7 @@ async function takeAllAreasOn({ svc, knex }) {
   if (!featureGates.lawnTroubleAreasLive()) return [];
   try {
     // Every mapped take-all area stays on the card: a place at its yearly limit warns, never closes (owner 2026-10-30); the
-    // sheet's place warning (placeBlocked) names the limit there.
+    // sheet's limit warning names it.
     return (await require('./lawn-trouble-areas').loadActive(knex, await require('./lawn-trouble-areas').propertyOf(knex, svc))).filter((area) => area.type === 'take_all');
   } catch (err) {
     logger.warn(`[lawn-fast] take-all areas unavailable for ${svc.id}: ${err?.code || err?.name || 'Error'}`);
@@ -1408,7 +1397,7 @@ async function fungicideHolds({ svc, knex }) {
  * not_found, not_eligible, not_confirmed, not_usable. A plan or limit read that fails throws (a 500:
  * the sheet then shows no cards and works as before).
  */
-async function buildLawnTreatmentGuide({ serviceId, assessmentId, knex = db, productIds = null, confirmedChinchNymphs, namedWeeds }) {
+async function buildLawnTreatmentGuide({ serviceId, assessmentId, knex = db, confirmedChinchNymphs, namedWeeds }) {
   if (!featureGates.lawnTreatmentGuideLive()) return { ok: false, reason: 'disabled' };
   if (!isUuid(assessmentId)) return { ok: false, reason: 'invalid_assessment' };
   const base = await resolveLawnFastEligibility(serviceId, knex);
@@ -1424,8 +1413,6 @@ async function buildLawnTreatmentGuide({ serviceId, assessmentId, knex = db, pro
     ok: true, v: 1, assessmentId: assessment.id, cards, weedMix, chinch, blockedProductIds: ids.blocked || [], limitWarned: ids.limitWarned || {}, unreadableProductIds: ids.unreadable || [], unreadableNote: guide.UNREADABLE_NOTE,
     // The take-all fungicide rows of the plan as read now (an assignment or a substitution may have changed them since the sheet opened).
     takeAllProductIds: ids.takeAll || [],
-    // GATE_LAWN_TROUBLE_AREAS: the per-place blocks this read found (the key exists only while the gate is live).
-    ...(ids.placeBlocked ? { placeBlocked: ids.placeBlocked, placeBlockedTypes: ids.placeBlockedTypes || {} } : {}),
   });
   // Only a recurring program visit has a plan, and so any product to suggest.
   const loaded = visitType === 'recurring' ? await loadPlan(svc, knex) : null;
@@ -1441,14 +1428,13 @@ async function buildLawnTreatmentGuide({ serviceId, assessmentId, knex = db, pro
   const { takeAllMapped, successiveHeld } = await fungicideHolds({ svc, knex });
   const chinchNymphs = confirmedChinchNymphsFrom({ confirmedChinchNymphs, assessment });
   const [offers, chinch] = await Promise.all([
-    guide.addOnOffers({ candidates, rows, svc, knex, places: await limitPlaces(svc, knex), takeAllMapped, successiveHeld }),
-    loaded.eligible ? chinchOffer({ svc, structured, sheetAddOns: sheet.addOns, knex, places: await limitPlaces(svc, knex), confirmedChinchNymphs: chinchNymphs }) : null,
+    guide.addOnOffers({ candidates, rows, svc, knex, takeAllMapped, successiveHeld }),
+    loaded.eligible ? chinchOffer({ svc, structured, sheetAddOns: sheet.addOns, knex, confirmedChinchNymphs: chinchNymphs }) : null,
   ]);
   // A read that throws fails the request (the sheet then follows the context's decisions); only a
   // missing run row, which a legacy assessment legitimately has, reads as no run.
   const run = (await require('./lawn-visit-runs').loadRun(assessment.id, knex)) || null;
-  const searched = await withSearchedProducts({ svc, knex, rows, ids: productIds, known: offers.placeBlocked, knownTypes: offers.placeTypes });
-  const guideIds = await buildGuideProductIds({ guide, candidates, rows, offers, chinch, weedMix, searched, takeAllMapped, knex });
+  const guideIds = await buildGuideProductIds({ guide, candidates, rows, offers, chinch, weedMix, takeAllMapped, knex });
   return result(guide.buildCards({
     signals: guide.signalsFromAssessment(assessment, run),
     month: visitMonthOf(svc),
@@ -1540,9 +1526,8 @@ function visitTypeRefusal(verdict, lawnFast) {
  * schedule or full form); a 400 missing/unconfirmed assessment is correctable
  * (confirm, then resubmit under a fresh key).
  *
- * With GATE_LAWN_TROUBLE_AREAS live the last check is the places: every spot-treatment row carries a place (400
- * lawn_place_required / lawn_place_invalid), and a take-all card row sits on a mapped one (lawn-trouble-areas.js
- * preflightPlaces). A yearly limit at the place is never refused: the sheet warns and the closeout audit tells the office.
+ * With GATE_LAWN_TROUBLE_AREAS live the last check is the places a sheet from before 2026-12-26 may still send: one off the
+ * closed list is refused (400 lawn_place_invalid, lawn-trouble-areas.js preflightPlaces); none is ever asked for. A yearly limit is never refused: the sheet warns and the closeout audit tells the office.
  *
  * An incomplete visit OUTCOME is not judged (nothing to confirm; the quick sheet
  * only submits completed), like the lawn assessment preflight.
@@ -1685,8 +1670,7 @@ async function preflightLawnFastCompletion({ knex = db, svc, lawnAssessmentId = 
   }
   // An empty list that claims "every planned product is held by new sod" is re-judged by the server
   // (lawn-sod-sheet.js checkNoProductNote), else the rest of the preflight:
-  // GATE_LAWN_TROUBLE_AREAS: every spot row names a closed-list place (lawn-trouble-areas.js preflightPlaces; a yearly limit
-  // there warns, never refuses; null while the gate is off).
+  // GATE_LAWN_TROUBLE_AREAS: a place a sheet still sends is on the closed list (lawn-trouble-areas.js preflightPlaces).
   return require('./lawn-sod-sheet').checkNoProductNote({
     knex, svc, products, technicianNotes,
     next: () => require('./lawn-trouble-areas').preflightPlaces({ knex, svc, products }),

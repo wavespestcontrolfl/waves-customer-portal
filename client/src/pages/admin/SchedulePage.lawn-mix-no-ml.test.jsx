@@ -30,7 +30,6 @@ describe('Service Protocol drawer lawn mix', () => {
   };
   function fixture(url) {
     const path = new URL(url, 'http://localhost').pathname;
-    if (path.endsWith('/intelligence-bar/quick-actions')) return { actions: [] };
     if (path.includes('/protocols/job-card/')) return { enabled: false };
     if (path.endsWith('/turf-profile')) return { profile: { track_key: 'A_St_Aug_Sun', lawn_sqft: 10000 } };
     if (path.endsWith('/photos/relevant')) return { photos: [] };
@@ -126,7 +125,6 @@ describe('Service Protocol drawer bermuda backpack mix order', () => {
   let withBermuda;
   function fixture(url) {
     const path = new URL(url, 'http://localhost').pathname;
-    if (path.endsWith('/intelligence-bar/quick-actions')) return { actions: [] };
     if (path.includes('/protocols/job-card/')) return { enabled: false };
     if (path.endsWith('/turf-profile')) return { profile: { track_key: 'A_St_Aug_Sun', lawn_sqft: 10000 } };
     if (path.endsWith('/photos/relevant')) return { photos: [] };

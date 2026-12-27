@@ -172,7 +172,6 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/intelligence-bar/execute` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/knowledge-gap` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/query` | admin-intelligence-bar |
-| GET | `/api/admin/intelligence-bar/quick-actions` | admin-intelligence-bar |
 | POST | `/api/admin/intelligence-bar/show-again` | admin-intelligence-bar |
 | GET | `/api/admin/intelligence-bar/tasks` | admin-intelligence-bar |
 | GET | `/api/admin/intelligence-bar/tasks/:id` | admin-intelligence-bar |
@@ -454,6 +453,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/services/:id/treatment-zone/suggest` | tech-track |
 | GET | `/api/tech/snap-id` | tech-snap-id |
 | POST | `/api/tech/snap-id/analyze` | tech-snap-id |
+| POST | `/api/tech/snap-id/diagnose` | tech-snap-id |
+| GET | `/api/tech/snap-id/lawn-products` | tech-snap-id |
 | POST | `/api/tech/social/generate` | tech-social |
 | GET | `/api/tech/social/locations` | tech-social |
 | POST | `/api/tech/social/publish` | tech-social |

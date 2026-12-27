@@ -20,7 +20,7 @@ function spend(feed) {
   if (!spent) return { say: "Nothing spent yet" };
   const known = feed.buckets.some((b) => b.budget > 0);
   return {
-    say: `${money(spent)} spent${budgetWords(feed.buckets, spent)}`,
+    say: `You spent ${money(spent)}${budgetWords(feed.buckets, spent)}`,
     unfinished: feed.unfinished, legend: [["Spent", CHART_BAR], ...(known ? [["Budget", CHART_BAR_SOFT]] : [])],
     line: feed.buckets.map((b) => ({
       ...timeOf(b, feed), amount: b.spend, soft: b.budget, text: compact(b.spend),

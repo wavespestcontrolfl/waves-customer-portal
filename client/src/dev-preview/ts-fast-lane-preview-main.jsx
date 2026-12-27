@@ -24,7 +24,7 @@ const CATALOG = [
   { id: 'heritage', name: 'Heritage G', category: 'fungicide', formulation: 'granular', frac_group: '11', tsFlags: { needsIracFrac: true } },
   { id: 'iron', name: 'Chelated Iron Plus', category: 'micronutrient', tsFlags: {} },
   { id: 'palmfert', name: 'Palm Special 8-2-12', category: 'fertilizer', tsFlags: { npBlackout: true } },
-  { id: 'oil', name: 'SuffOil-X', category: 'insecticide', tsFlags: { insectFamily: true, needsIracFrac: true } },
+  { id: 'oil', name: 'SuffOil-X', category: 'insecticide', default_rate_per_1000: 2, rate_unit: 'fl oz/gal', default_unit: 'fl oz/gal', tsFlags: { insectFamily: true, needsIracFrac: true } },
 ];
 const VISIT = {
   id: 'svc-preview', customerId: 'cust-preview', propertyId: 'prop-preview', catalogServiceId: 'cat-ts',
@@ -41,6 +41,7 @@ const CONTEXT = {
     { productId: 'heritage', method: 'soil_drench' },
     { productId: 'iron', method: 'foliar_spray' },
     { productId: 'palmfert', method: 'granular_broadcast' },
+    { productId: 'oil', method: 'foliar_spray' },
   ],
   lastVisit: { plantGroups: ['Palms', 'Shrubs'], areasTreated: ['Front landscape'], products: [] },
   warnings: [],

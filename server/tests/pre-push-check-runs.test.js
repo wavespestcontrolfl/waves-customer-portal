@@ -29,7 +29,7 @@ let root; let work; let home; let codeSha; let docsSha; let migrationSha;
 function cleanEnv(extra = {}) {
   const env = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (!/^(GIT_|SKIP_|CODEX_REVIEW|SPLIT_|WAVES_CHECK)/.test(key)) env[key] = value;
+    if (!/^(GIT_|SKIP_|CODEX_REVIEW|WAVES_CHECK)/.test(key)) env[key] = value;
   }
   return {
     ...env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0',
@@ -96,7 +96,7 @@ describe('pre-push check log', () => {
   test('ran: every check that looked at the commit leaves one line in the agreed form', () => {
     const run = push();
     expect(run.status).toBe(0);
-    expect(run.rows.map((r) => r.check).sort()).toEqual([...Object.keys(CHECK_SCRIPTS), 'split-cap'].sort());
+    expect(run.rows.map((r) => r.check).sort()).toEqual(Object.keys(CHECK_SCRIPTS).sort());
     for (const row of run.rows) {
       expect(row).toEqual({ epoch: expect.any(Number), check: row.check, result: 'ran', why: 'passed', sha: codeSha });
       expect(Math.abs(row.epoch - Date.now() / 1000)).toBeLessThan(120);
@@ -112,10 +112,8 @@ describe('pre-push check log', () => {
     expect(run.row('sql-identifiers')).toBeUndefined();
   });
 
-  test('blocked: the size cap', () => {
-    const run = push({ env: { SPLIT_BLOCK_LINES: '1', SPLIT_WARN_LINES: '0' }, sha: commit('big', 'server/b.js', 'a();\nb();\nc();\n') });
-    expect(run.status).toBe(1);
-    expect(run.row('split-cap')).toMatchObject({ result: 'blocked', why: '3 code lines, cap 1' });
+  test('a change of any size is pushed: there is no line limit', () => {
+    expect(push({ sha: commit('big', 'server/b.js', 'a();\n'.repeat(2000)) }).status).toBe(0);
   });
 
   test('skipped: a check that exits 0 without checking says so, and odd characters keep the line valid', () => {
@@ -168,7 +166,7 @@ describe('pre-push check log', () => {
     expect(push().row('sql-identifiers')).toBeUndefined();
     fs.rmSync(logFile());
     expect(push({ sha: docsSha, env: { SKIP_RELATED_TESTS: '1', SKIP_AI_FENCES: '1', SKIP_MIGRATION_GUARD: '1' } })
-      .rows.filter((r) => ['related-tests', 'ai-fences', 'migration-guard', 'split-cap'].includes(r.check))).toEqual([]);
+      .rows.filter((r) => ['related-tests', 'ai-fences', 'migration-guard'].includes(r.check))).toEqual([]);
   });
 
   test('GitHub runs the related tests: a normal push does not run them here and writes no line', () => {

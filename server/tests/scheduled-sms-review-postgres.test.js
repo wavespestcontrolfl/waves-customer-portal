@@ -45,15 +45,15 @@ postgres('queued review ask settlement against migrated PostgreSQL', () => {
     return row;
   }
 
-  test('a history hold refunds the claimed attempt while retaining unrelated metadata', async () => {
-    const deliveredAt = new Date(Date.now() - 3600000);
-    await message({ status: 'sent', created_at: deliveredAt });
+  test('an unresolved-ask hold refunds the claimed attempt while retaining unrelated metadata', async () => {
+    const openedAt = new Date(Date.now() - 3600000);
+    await message({ status: 'sending', created_at: openedAt, metadata: { review_ask_reservation: true } });
     const row = await message({ status: 'sending', metadata: { scheduled_sms_attempts: 3, parked_decision_ids: ['synthetic-parked'] } });
     const send = jest.fn();
-    expect(await dispatchScheduledSms(row, row.metadata, send)).toMatchObject({ scheduledHold: true, code: 'REVIEW_ASK_SPACING' });
+    expect(await dispatchScheduledSms(row, row.metadata, send)).toMatchObject({ scheduledHold: true, code: 'REVIEW_SEND_UNRESOLVED' });
     const saved = await trx('sms_log').where({ id: row.id }).first();
     expect(saved.status).toBe('scheduled');
-    expect(saved.scheduled_for.getTime()).toBe(deliveredAt.getTime() + 72 * 3600000);
+    expect(saved.scheduled_for.getTime()).toBeGreaterThan(Date.now() + 10 * 60000);
     expect(saved.metadata).toMatchObject({ scheduled_sms_attempts: 2, parked_decision_ids: ['synthetic-parked'] });
     expect(send).not.toHaveBeenCalled();
   });

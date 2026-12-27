@@ -11,6 +11,7 @@ const SUMMARY = { display: "flex", alignItems: "center", justifyContent: "space-
 
 /** One slider for a whole mix. `steps` are the label's rates, lowest first. */
 export function RateSlider({ steps, step, onStep, name }) {
+  if (steps.length < 2) return null; // one fixed rate: nothing to slide
   return (
     <div style={{ margin: "4px 0 8px" }}>
       <input type="range" min={0} max={steps.length - 1} step={1} value={step} aria-label={`${name} rate`} aria-valuetext={steps[step].label}

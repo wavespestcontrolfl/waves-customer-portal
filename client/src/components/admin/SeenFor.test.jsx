@@ -49,3 +49,29 @@ it("a spider re-service: a photo of a spider gives the visit's own choices, in t
   expect(own.getByText("Add 2.13 fl oz")).toBeVisible();
   expect(visitGallonRate("v7", "Demand CS").amount).toBeCloseTo(0.5325, 3);
 });
+
+const antVisit = (taurusYearly) => {
+  const { mixRates, forPest } = protocols.pest.visits.find(({ visit }) => visit === 8);
+  return { serviceId: "v8", serviceLine: "pest", strip: { program: "Pest Re-service" }, notes: { customerRequest: { text: "Ants in the kitchen" } }, pestSizing: { taurusYearly }, protocol: { enabled: true, procedure: { mixRates: mixRates.map((row) => ({ ...row, productId: row.product })), forPest }, addons: [] }, products: [...new Set(mixRates.map(({ product }) => product))].map((name) => ({ id: name, name, verdict: "ok" })) };
+};
+const antPage = (visit) => render(<VisitRatesContext.Provider value="v8"><ServiceMixSheet card={visit} colors={{}} /><div data-testid="photo"><SeenFor card={visit} names={["Florida Carpenter Ant"]} /></div></VisitRatesContext.Provider>);
+
+it("an ant re-service: a carpenter ant rate picked in Diagnose turns the visit's sheet to carpenter ants at that rate", () => {
+  antPage(antVisit({ count: 0, eligible: true, eligibleHigh: true }));
+  const inside = within(screen.getByRole("heading", { name: "Inside" }).closest("section"));
+  expect(inside.getByText("Add 10 g")).toBeVisible();
+  fireEvent.change(within(screen.getByTestId("photo")).getByRole("slider", { name: /Antapex/ }), { target: { value: "2" } });
+  expect(inside.getByRole("button", { name: /Carpenter ants/ })).toHaveAttribute("aria-pressed", "true");
+  expect(inside.getByText("Add 20 g")).toBeVisible();
+  expect(visitGallonRate("v8", "Atticus Antapex WSG").amount).toBe(20);
+  fireEvent.click(inside.getByRole("button", { name: /House ants/ }));
+  expect(inside.getByText("Add 10 g")).toBeVisible();
+  expect(visitGallonRate("v8", "Atticus Antapex WSG").amount).toBe(10);
+});
+
+it("an ant re-service with no Taurus left this year: Diagnose gives the reason and no amount", () => {
+  antPage(antVisit({ count: 4, eligible: false, eligibleHigh: false }));
+  const photo = within(screen.getByTestId("photo"));
+  expect(photo.getByText("Skip Taurus: yearly label limit reached (4 this year).")).toBeVisible();
+  expect(photo.queryByText(/fl oz/)).toBeNull();
+});

@@ -554,6 +554,20 @@ html.admin-app .admin-auth-page {
     background: var(--surface-page);
   }
 }
+/* Phone: the Schedule day totals (.schedule-status-header) pin 16px under the
+   top bar, and the cards showed through that gap. Same band, MAIN_PADDING[1]. */
+@media (max-width: 767px) {
+  .admin-shell-v2 .admin-main:has(.schedule-status-header)::before {
+    content: "";
+    display: block;
+    position: sticky;
+    top: -16px;
+    z-index: 19;
+    height: 16px;
+    margin: -16px -16px 0;
+    background: var(--surface-page);
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .admin-shell-v2 .admin-main {
     scroll-behavior: smooth;

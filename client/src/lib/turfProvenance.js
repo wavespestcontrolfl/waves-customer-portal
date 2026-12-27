@@ -106,6 +106,7 @@ export function describeTurfProvenance({
   confirmedTurfSqFt,
   lotEstimateTurfSqFt,
   lookupStale = false,
+  onFile = false,
   nowMs = Date.now(),
 }) {
   const aiSf = positiveInt(aiTurfSqFt);
@@ -117,8 +118,8 @@ export function describeTurfProvenance({
   return {
     pixelActive,
     badgeLabel: resolveBadgeLabel({ pixelActive, countyPriorActive, aiSf, lotSf }),
-    displaySource: resolveDisplaySource({ confirmed, pixelActive, countyPriorActive, aiSf, lotSf }),
-    sourceDetail: resolveSourceDetail({ confirmed, pixelActive, countyPriorActive, pixel, aiSf, lotSf }),
+    displaySource: onFile ? "On file" : resolveDisplaySource({ confirmed, pixelActive, countyPriorActive, aiSf, lotSf }),
+    sourceDetail: onFile ? "On file" : resolveSourceDetail({ confirmed, pixelActive, countyPriorActive, pixel, aiSf, lotSf }),
     disagreementWarning: buildDisagreementWarning({ pixelActive, confirmed, pixel, aiSf }),
     pendingNote: buildPendingNote({ pixelActive, confirmed, diag, nowMs }),
   };

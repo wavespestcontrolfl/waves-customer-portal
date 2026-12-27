@@ -4816,10 +4816,9 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // job_complete notification — the same two suppressions the
     // issued-invoice closeout gets. In-process callers only; strictly `true`.
     const systemQuietCloseout = completionInput.systemQuietCloseout === true;
-    // "This mode never mints" for both invoice deciders below: a formless
-    // closeout (the issued-invoice closeout, whose invoice IS the visit's, or a
-    // no-treatment closeout), a bait station inspection only and a system quiet closeout (nobody's bill).
-    const { findingsWaived, formlessCloseout, neverMints } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile });
+    // neverMints holds for both invoice deciders below: a formless closeout (issued-invoice or no-treatment),
+    // a bait station inspection only and a system quiet closeout (nobody's bill).
+    const { findingsWaived, formOwed, bannedReportWords, formlessCloseout, neverMints, customerWords, unsentReport } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile, serviceType: svc.service_type });
     const quietCloseoutActivity = !!issuedInvoiceCloseout || systemQuietCloseout;
     const typedFindingsType = issuedInvoiceCloseout ? null : (completionProfile?.findingsType || null);
     const typedIndicator = typedFindingsType
@@ -4852,7 +4851,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
       // assessment on customer-copy rules would strand valid internal
       // notes — same reasoning as the caption gate's fresh-consultation
       // skip below.
-      if (!typedFindingsType && !isIncompleteVisit && !isInternalOnlyCompletion) {
+      if (!formOwed && !isIncompleteVisit && !isInternalOnlyCompletion) {
         const untypedCopySources = [
           ...(Array.isArray(observations) ? observations : []),
           ...(Array.isArray(recommendations) ? recommendations : []),
@@ -4872,7 +4871,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             : []),
         ];
         const untypedViolations = [...new Set(
-          untypedCopySources.flatMap((entry) => ActivityIndicators.findBannedCustomerCopy(entry)),
+          untypedCopySources.flatMap((entry) => bannedReportWords(entry)),
         )];
         if (untypedViolations.length) {
           return {
@@ -4942,7 +4941,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           },
         };
       }
-      if (typedFindingsType && !findingsWaived && structuredFindings == null) {
+      if (formOwed && structuredFindings == null) {
         return {
           status: 422,
           body: {
@@ -7191,7 +7190,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
         // — on timeout (or error) we fall back to the deterministic recap.
         // A frozen report note is the customer copy: the recap (and its text)
         // is that screened note, so no model reads the raw note for a recap.
-        let effectiveCustomerRecap = reportNotePick ? reportNotePick.text : customerRecap;
+        let effectiveCustomerRecap = reportNotePick ? reportNotePick.text : customerWords;
         // An invoice-issued closeout has no form, no products and no
         // application evidence behind it, and renders no report — a
         // generated recap would spend an LLM call (plus its six-second
@@ -8153,7 +8152,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
             customerRequestedReview: (isIncompleteVisit || isInternalOnlyCompletion || (isBackfillCompletion && !lateCloseReviewKept)) ? null : (customerRequestedReview || null),
             incompleteReason,
             customerConcernText: concernText || null,
-            customerRecap: effectiveCustomerRecap || null,
+            customerRecap: effectiveCustomerRecap || null, ...unsentReport,
             timeOnSite: packetDurationAllocation ? packetDurationAllocation.allocatedMinutes : (effectiveTimeOnSite || null),
             ...(packetDurationAllocation ? {
               visitDurationAllocation: {

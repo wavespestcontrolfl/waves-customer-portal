@@ -139,18 +139,19 @@ async function buildBuyPlan(input) {
     lines: [
       `Buy ${products(priced.length)} from ${store.name}${at ? ` ${at}` : ''} for ${usd(quote.totalCents)}`,
       ...listLines(priced),
+      quote.payCard && `Charged online to the card saved at the store, ${quote.payCard}`,
       quote.short.length > 0 && `The store does not show enough of: ${quote.short.join(', ')}. It is still ordered`,
       'If the store asks for more than this at checkout, or it is not ordered within 2 hours, nothing is bought and it goes back to the cart',
       leftLine(left),
       MAC[mac],
     ].filter(Boolean),
-    _version: { store: store.id, quote: quote.id, cents: quote.totalCents, lines: pin(priced), short: quote.short },
+    _version: { store: store.id, quote: quote.id, cents: quote.totalCents, payCard: quote.payCard, lines: pin(priced), short: quote.short },
     note: 'PREVIEW ONLY: nothing was bought.',
   };
 }
 
 async function commitBuy(version, context) {
-  await cart().buyQuote({ quoteId: version.quote, totalCents: version.cents, adminId: context.technicianId });
+  await cart().buyQuote({ quoteId: version.quote, totalCents: version.cents, payCard: version.payCard, adminId: context.technicianId });
   return { success: true, amount: usd(version.cents), note: 'Approved and sent to be ordered. The store has not confirmed it yet: the cart on Schedule shows when it is ordered, or why it was not.' };
 }
 

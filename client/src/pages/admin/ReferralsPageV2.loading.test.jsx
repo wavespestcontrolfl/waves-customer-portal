@@ -58,7 +58,7 @@ describe("Referrals page: one Overview", () => {
       }[key] || {});
     }));
     const { container } = renderPage("/admin/referrals?tab=analytics");
-    expect(await screen.findByText("3 referrals in December, the most of these 2 months")).toBeInTheDocument();
+    expect(await screen.findByText("December brought the most referrals, 3 of 4")).toBeInTheDocument();
     expect(screen.getByText("25% of referrals become customers")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Overview" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByRole("button", { name: "Analytics" })).toBeNull();

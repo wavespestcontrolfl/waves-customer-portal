@@ -19,6 +19,7 @@ const logger = require('../logger');
 const { gateEnvValue } = require('../../config/feature-gates');
 const { restockMeta } = require('../inventory-restock-queue');
 const { isOtherBranch } = require('./siteone-branches');
+const { savedCard } = require('./siteone-saved-card');
 const { tellStopped } = require('./cart-stop');
 const { askedQuote } = require('./cart-quote');
 const dispatch = require('./order-dispatch');
@@ -120,7 +121,8 @@ async function claimOrder(trx, orderId, { registry, env, now, onlyAdapters }) {
   const requests = await orderRows(trx, orderId).orderBy('id').forUpdate();
   if (!requests.length) throw Object.assign(new Error('nothing to order'), { leave: true });
   if (requests.length !== cartOf(requests[0]).order.count) throw stopped('cart_changed');
-  if (cartOf(requests[0]).testRun !== isTestRun(env)) throw stopped('switch_changed');
+  // Approved for a test or for real, and for one way to pay: never bought as another. An approval that names no card was shown Pay at Branch.
+  if (requests.map(cartOf).some((cart) => cart.testRun !== isTestRun(env) || (cart.payCard || null) !== savedCard(env))) throw stopped('switch_changed');
   const lines = [];
   for (const request of requests) {
     const claim = await dispatch.claimRequest(trx, { requestId: request.id, registry, now, onlyAdapters, env, cartOrder: true });

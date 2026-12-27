@@ -386,6 +386,17 @@ describe('reserviceWeedMix: the month\'s mix for a sheet with no plan', () => {
     capped(LEAD, REPL);
     expect((await read()).mixes.map((mix) => mix.items[0].productId)).toEqual([LEAD]);
   });
+  // Owner 2026-12-26: the sheet enters every spot spray in gallons, so it needs each one's rate and water.
+  test('the month\'s other spot sprays ride along with their rate and water; one with no water on file does not', async () => {
+    const other = (id, name) => ({ productId: id, productName: name, applicationMode: 'spot', gates: {} });
+    protocols.summarizeProtocolContext.mockReturnValue({ products: [other('p-vel', 'Velista'), other('p-lab', 'Label Rate'), other('p-dry', 'No Water')] });
+    engine.v13ProtocolRows.mockReturnValue(new Map([
+      ['p-vel', { ratePer1000: 0.5, rateUnit: 'oz', carrierGalPer1000: 2, gates: {} }],
+      ['p-lab', { ratePer1000: null, rateUnit: 'label_rate', carrierGalPer1000: 4, gates: {} }],
+      ['p-dry', { ratePer1000: 0.5, rateUnit: 'oz', carrierGalPer1000: null, gates: {} }],
+    ]));
+    expect(await read()).toEqual({ mixes: [], sprays: [{ productId: 'p-vel', name: 'Velista', ratePer1000: 0.5, rateUnit: 'oz', carrierGalPer1000: 2 }, { productId: 'p-lab', name: 'Label Rate', carrierGalPer1000: 4 }] });
+  });
   test('no mix (the sheet keeps its product boxes): a gate off, no grass on file, no staged weed rows, a failed read', async () => {
     gates.lawnSpotRulesLive.mockReturnValueOnce(false);
     expect(await read()).toBeNull();

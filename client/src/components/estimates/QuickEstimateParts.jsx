@@ -6,6 +6,7 @@ import { WavesFace } from '../WavesIcons';
 import AskBarTools from '../admin/AskBarTools';
 import DictationButton from '../tech/DictationButton';
 import { Button, Input, SearchInput, cn } from '../ui';
+import { lawnSizeText } from '../../lib/savedPropertyFacts';
 import { SERVICE_GROUPS } from '../../lib/estimateServiceCatalog';
 import { searchServices } from '../../lib/estimateSpeech';
 
@@ -165,6 +166,9 @@ export function Ask({ title, question, answers = [], children }) {
     </div>
   );
 }
+
+// The whole lawn, beside a question about part of it.
+export const LawnSize = ({ sqFt, source }) => (sqFt > 0 ? <div className="mt-1 text-14 text-ink-secondary">Lawn: {lawnSizeText(sqFt, source)}</div> : null);
 
 export function NumberAnswer({ label, start = '', onSave }) {
   const [value, setValue] = useState(String(start || ''));

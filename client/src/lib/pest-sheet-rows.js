@@ -10,8 +10,6 @@ import { flOzNumber } from './mix-amount';
 import { PER_GALLON, gallonsText, pestHomeSize, pickedFeetByStop, shownFeetByStop } from './pest-tanks';
 import { gallonsPatch, perGallonOf } from './spray-gallons';
 
-export const PEST_GALLON_CHOICES = [[0.5, '½'], [0.75, '¾'], [1, '1'], [2, '2'], [4, '4'], [6, '6'], [8, '8']];
-
 // The protocol's indoor spray where ants are active: 10 g per gallon.
 const INSIDE_SPRAY = { match: /\bantapex\b/i, gramsPerGal: 10 };
 // Crosscheck's label: 1 fl oz per 1,000 sq ft, on the 6 ft band.

@@ -31,9 +31,9 @@ vi.mock('../../hooks/useSavedFastCompletions', async (original) => ({ ...(await 
 const today = etDateString();
 const here = { id: 'v1', customerName: 'Dana Sample', technicianId: 't1', address: '100 Example Lane', serviceType: 'Pest Control', status: 'on_site', scheduledDate: today,
   completionProfile: { category: 'pest_control', serviceKey: 'pest_control_quarterly', findingsType: null }, fastCompleteReportEnabled: true, propertyId: null };
-const mount = () => {
+const mount = ({ role = 'technician', entry = '/admin/dispatch' } = {}) => {
   adminFetch.mockImplementation(async () => ({ date: today, services: [here], technicians: [], techSummary: [], products: [], types: [] }));
-  render(<MemoryRouter initialEntries={['/admin/dispatch']}><Routes><Route element={<Outlet context={{ user: { id: 't1', role: 'technician' } }} />}><Route path="*" element={<DispatchPageV2 />} /></Route></Routes></MemoryRouter>);
+  render(<MemoryRouter initialEntries={[entry]}><Routes><Route element={<Outlet context={{ user: { id: 't1', role } }} />}><Route path="*" element={<DispatchPageV2 />} /></Route></Routes></MemoryRouter>);
 };
 beforeEach(() => {
   saved.attempts = new Map();
@@ -57,6 +57,14 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: 'Full form' }));
   expect(screen.queryByText(/Long form/)).toBeNull();
   expect(await screen.findByRole('button', { name: 'Open Closeout' })).toBeInTheDocument();
+});
+
+it('opens the closeout an office link names over today, though its visit is on another day', async () => {
+  saved.attempts = new Map([['gone', { serviceId: 'gone', summary: 'Closeout', storedAt: 1 }]]);
+  saved.kind = 'report';
+  mount({ role: 'admin', entry: `/admin/dispatch?tab=schedule&date=${today}&savedCloseout=gone` });
+  expect(await screen.findByText(/^Pest for gone, report true/)).toBeInTheDocument();
+  expect(screen.queryByText('Closeouts not sent')).toBeNull();
 });
 
 it('opens the closeout of the stop the person is at when they say "Close stop"', async () => {

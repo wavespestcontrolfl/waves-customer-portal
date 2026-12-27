@@ -10,7 +10,7 @@ import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
 import { typedPatch } from '../../lib/fast-complete-voice-plan';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { pestHomeSize, pickedFeetByStop, shownFeetByStop } from '../../lib/pest-tanks';
-import { LEVEL_NAMES, PEST_GALLON_CHOICES, crosscheckWarning, eachGallon, gallonsPatches, levelPatches, pestAmountText, pestTankOf, rateText, sharesGallons, tapPatches, visitFeet } from '../../lib/pest-sheet-rows';
+import { LEVEL_NAMES, crosscheckWarning, eachGallon, gallonsPatches, levelPatches, pestAmountText, pestTankOf, rateText, sharesGallons, tapPatches, visitFeet } from '../../lib/pest-sheet-rows';
 import { needsLabel } from '../../lib/spray-gallons';
 import AmountTile, { useAmountTap } from './AmountTile';
 import { AmountEntry, Chip } from './FastCompleteParts';
@@ -78,7 +78,7 @@ function SprayLine({ row, rows, each, editing, locked, onChange, onScale }) {
       {!sharesGallons(rows, row) && (
         <>
           {row.levels && <LevelPicker row={row} rows={rows} each={each} locked={locked} onScale={onScale} />}
-          <GallonsPicker quiet row={row} ask="Gallons sprayed" options={row.gallonChoices || PEST_GALLON_CHOICES} planned={row.plannedGallons || null} showPlan locked={locked} onChange={pick} />
+          <GallonsPicker quiet row={row} ask="Gallons sprayed" options={row.gallonChoices} planned={row.plannedGallons || null} showPlan locked={locked} onChange={pick} />
         </>
       )}
       {(editing || row.amountTyped) && <AmountEntry id={id} row={row} locked={locked} oneUnit onChange={({ totalAmount }) => onChange(typedPatch(row, totalAmount))} />}

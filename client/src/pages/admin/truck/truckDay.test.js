@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amountText, buildTruckRows } from './truckDay';
+import { amountText, buildTruckRows, tankAmount } from './truckDay';
 
 const visit = (id, over = {}) => ({ id, technicianId: 't1', technicianName: 'Sam', status: 'confirmed', serviceType: 'Lawn', windowStart: '08:00:00', customerId: `c-${id}`, ...over });
 const check = (over = {}) => ({ checkedAt: 'now', issues: [], stock: [], products: [{ productId: 'p1', name: 'Product A', need: 0.6, unit: 'oz' }], ordersReadAt: 'read', ...over });
@@ -25,6 +25,22 @@ describe('truck day', () => {
     expect(sam.bring).toEqual([{ key: 'bg_sprayer', name: 'B&G sprayer', photo: 'photo' }]);
     expect(sam.tools).toEqual(['Flashlight']);
     expect(row([visit('a')], { a: check({ gear: null }) }).bring).toEqual([]);
+  });
+
+  it('lawns with the same mix share one tank, another strength is its own, and the tip no longer says the water', () => {
+    const mix = (gallons, perGallon = 3) => check({ tanks: [{ gallons, products: [{ productId: 'n', name: 'Micros', perGallon, unit: 'fl oz' }] }], gear: [{ key: 'lawn_gun_tip', name: 'Tip', checklist: null }] });
+    const truckDay = { trucks: [truck()], water: { t1: { gallons: { lawn_gun_tip: 40 }, lawnsNotMeasured: 1 } } };
+    const sam = row([visit('a'), visit('b'), visit('c'), visit('d', { status: 'completed' })], { a: mix(15), b: mix(10), c: mix(8, 1), d: mix(99) }, truckDay);
+    expect(sam.tanks.map(({ gallons, products }) => [gallons, products[0].perGallon])).toEqual([[25, 3], [8, 1]]);
+    expect(sam.bring[0]).toMatchObject({ gallons: undefined, lawnsNotMeasured: undefined });
+    expect(sam.lawnsNotMeasured).toBe(1);
+    expect(row([visit('a')], { a: check({ gear: [{ key: 'lawn_gun_tip', name: 'Tip', checklist: null }] }) }, truckDay).bring[0]).toMatchObject({ gallons: 40, lawnsNotMeasured: 1 });
+  });
+
+  it('a tank amount follows the water, and a gallon or more is said both ways', () => {
+    const micros = { perGallon: 3, unit: 'fl oz' };
+    expect([110, 40, 0, NaN].map((water) => tankAmount(micros, water))).toEqual(['2.58 gal (330 fl oz)', '120 fl oz', '', '']);
+    expect(tankAmount({ perGallon: 0.25, unit: 'fl oz' }, 110)).toBe('27.5 fl oz');
   });
 
   it('stops on the way for low gas and for a store with an order waiting, not for what is only short', () => {
