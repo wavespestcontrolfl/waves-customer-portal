@@ -31,9 +31,10 @@ async function mostFor(route, pictures) {
   return costs.includes(null) ? null : Math.max(...costs);
 }
 
+// A read counts, whole, in the month it last ran: a video filmed on the 31st may be read, or read again, on the 1st.
 async function monthCents(conn, now = new Date()) {
   const start = parseETDateTime(`${etDateString(now).slice(0, 7)}-01T00:00`);
-  const { cents } = await conn(TABLE).where('created_at', '>=', start).sum({ cents: 'cost_cents' }).first();
+  const { cents } = await conn(TABLE).where('updated_at', '>=', start).sum({ cents: 'cost_cents' }).first();
   return Number(cents) || 0;
 }
 
@@ -43,7 +44,7 @@ function book(id, cents, conn = db) {
   return conn.transaction(async (trx) => {
     await trx.raw("SELECT pg_advisory_xact_lock(hashtext('visit-capture-budget'))");
     if (await monthCents(trx) + cents > capCents()) return false;
-    await trx(TABLE).where({ id }).increment('cost_cents', cents);
+    await trx(TABLE).where({ id }).update({ cost_cents: trx.raw('cost_cents + ?', [cents]), updated_at: trx.fn.now() });
     return true;
   });
 }

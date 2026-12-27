@@ -50,6 +50,7 @@ postgres('video and photos on Complete service', () => {
   const { normalizeModelId } = require('../services/llm-cost');
   const { etDateString } = require('../utils/datetime-et');
   const { MAX_BYTES, checkVideo, keepStations } = require('../services/visit-capture');
+  const budget = require('../services/visit-capture/budget');
   const { saveStationMap } = require('../services/station-map-save');
   const { wordsOf } = require('../services/visit-capture/media');
   const app = express();
@@ -213,6 +214,16 @@ postgres('video and photos on Complete service', () => {
     open();
     expect((await Promise.all(both)).map((reply) => reply.status).sort()).toEqual([200, 409]);
     expect(mockAsk).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts a read in the month it runs, not the month it was filmed', async () => {
+    process.env.VISIT_CAPTURE_MONTH_CAP_CENTS = String(await budget.monthCents(db) + 100);
+    const lastMonth = new Date(Date.now() - 40 * 86400000);
+    const filmed = { scheduled_service_id: visitId, work: 'trapping', created_at: lastMonth, updated_at: lastMonth };
+    const [one, two] = await db('visit_captures').insert([filmed, filmed]).returning('id');
+    expect(await budget.book(one.id, 60)).toBe(true);
+    expect(await budget.book(two.id, 60)).toBe(false);
+    expect(await cost()).toBe(60);
   });
 
   it('says so when no model answers, and keeps the most it may have cost', async () => {
