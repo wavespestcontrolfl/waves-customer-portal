@@ -164,6 +164,7 @@ it("something that stings shows its warning by name whatever is tapped", async (
 
 it.each([
   ["another grass than the answers are for", { line: "lawn" }, "bahia", "Check the grass. It looks like Bahia."],
+  ["more than one grass", { line: "lawn" }, "mixed", "Check the grass. It looks like more than one kind."],
   ["the same grass", { line: "lawn" }, "st_augustine", null],
   ["a grass that cannot be told", { line: "lawn" }, "unknown", null],
   ["a lawn behind a pest", { line: "pest" }, "bahia", null],

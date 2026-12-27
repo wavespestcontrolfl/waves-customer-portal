@@ -136,6 +136,7 @@ function Rows({ read, photos, visitId, line, isAdmin }) {
   );
 }
 
+const SEEN_GRASSES = { ...GRASSES, mixed: "more than one kind" };
 // What the photos show, under the photo and the one thing to check by hand. `lawnGrass`: the one the lawn answers are for.
 function Answer({ read, photos, visitId, line, isAdmin }) {
   const { shows, rows, text, grass: seen, lawnGrass } = read.result;
@@ -145,7 +146,7 @@ function Answer({ read, photos, visitId, line, isAdmin }) {
     {shows === "unreadable" && <ActionFeedback error>Could not see enough. Take closer photos.</ActionFeedback>}
     {shows === "nothing_wrong" && <ActionFeedback>Nothing wrong in these photos.</ActionFeedback>}
     {safety.length > 0 && <div role="alert" className="space-y-2 text-14" style={RED}>{safety.map((row) => <div key={row.slug}><strong>{row.name}:</strong> {row.safety}</div>)}</div>}
-    {lawnGrass && GRASSES[seen] && seen !== lawnGrass && <ActionFeedback error>{`Check the grass. It looks like ${GRASSES[seen]}.`}</ActionFeedback>}
+    {lawnGrass && SEEN_GRASSES[seen] && seen !== lawnGrass && <ActionFeedback error>{`Check the grass. It looks like ${SEEN_GRASSES[seen]}.`}</ActionFeedback>}
     <Rows read={read} photos={photos} visitId={visitId} line={line} isAdmin={isAdmin} />
   </>;
 }
