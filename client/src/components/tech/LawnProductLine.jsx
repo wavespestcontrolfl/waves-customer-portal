@@ -5,23 +5,25 @@
 import React, { useId } from 'react';
 import { Input } from '../ui';
 import AmountTile, { useAmountTap } from './AmountTile';
+import { ProductNote } from './ProductList';
 
 /**
  * `state`: 'on', 'off' (taken off, crossed out) or 'waiting' (offered, not used yet). `children` may be a function of whether the amount
- * was tapped; `onAmountTap`: what that tap does besides.
+ * was tapped; `onAmountTap`: what that tap does besides. `notes`: what must stay in sight, open or not.
  */
-export default function LawnProductLine({ row, state, detail, locked, onTap, onAmountTap, children }) {
+export default function LawnProductLine({ row, state, detail, locked, onTap, onAmountTap, notes = [], children }) {
   const off = state === 'off';
-  const { groupRef, editing, tap, shut } = useAmountTap();
+  const { groupRef, open, editing, tap, shut } = useAmountTap(row.productId);
   return (
     <div ref={groupRef} role="group" aria-label={row.name} className="tech-product-line">
       <AmountTile
-        row={row} detail={off ? 'Not used' : detail} off={off} added={state === 'on'} disabled={locked}
+        productId={row.productId} row={row} detail={off ? 'Not used' : detail} off={off} added={state === 'on'} disabled={locked}
         ariaProps={{ 'aria-pressed': state === 'on', 'aria-label': state === 'on' ? undefined : `${row.name} — not used` }}
         onClick={() => { shut(); onTap?.(); }}
         onAmount={state === 'on' ? () => { onAmountTap?.(); tap(); } : undefined}
       />
-      {!off && children && <div className="tech-product-line-editor">{typeof children === 'function' ? children(editing) : children}</div>}
+      {!off && open && children && <div className="tech-product-line-editor">{typeof children === 'function' ? children(editing) : children}</div>}
+      {!off && notes.map((note) => <ProductNote key={note} name={row.name}>{note}</ProductNote>)}
     </div>
   );
 }

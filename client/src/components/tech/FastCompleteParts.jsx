@@ -771,8 +771,8 @@ export function MethodSection({ row, methods, locked, onChange, footnote = null,
 // line under it (an amount, "Tap if applied"), and the zero-stock flag. Each
 // sheet decides its own detail text, the states that dim or mark the tile and
 // its aria attributes (`ariaProps`: pressed for a toggle, expanded for a tile
-// that opens an editor).
-export function ProductTileButton({ tileRef, row, detail, off = false, added = false, editing = false, ariaProps, disabled, onClick }) {
+// that opens an editor). `planned`: its gallons are the plan's, not tapped yet.
+export function ProductTileButton({ tileRef, row, detail, off = false, added = false, editing = false, planned = false, ariaProps, disabled, onClick }) {
   return (
     <Button
       ref={tileRef}
@@ -782,6 +782,7 @@ export function ProductTileButton({ tileRef, row, detail, off = false, added = f
         'tech-visit-product--off': off,
         'tech-visit-product--added': added,
         'tech-visit-product--editing': editing,
+        'tech-visit-product--planned': planned,
       })}
       disabled={disabled}
       onClick={onClick}
@@ -803,7 +804,7 @@ export function OtherProductButton({ buttonRef, locked, onClick, hasPicker, expa
       <Button
         ref={buttonRef}
         type="button"
-        variant="secondary"
+        variant="primary"
         className="tech-visit-action tech-visit-wide"
         disabled={locked}
         onClick={onClick}
@@ -976,7 +977,7 @@ export function RecoveredCompletion({ submission }) {
       <div className="tech-visit-body">
         <ActionFeedback error className="tech-visit-feedback">{submission.error}</ActionFeedback>
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={submission.recheck}>Retry</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={submission.recheck}>Retry</Button>
         </div>
       </div>
     );

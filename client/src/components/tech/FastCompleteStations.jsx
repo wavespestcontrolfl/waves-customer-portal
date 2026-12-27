@@ -268,7 +268,7 @@ function ReadActions({ checks, view, locked }) {
         <p className="tech-visit-muted">Tap Try again below to read your note again. Or mark each station that needs it, then confirm.</p>
       )}
       {view.handButton && (
-        <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={checks.confirmByHand}>
+        <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={checks.confirmByHand}>
           Stations checked by hand
         </Button>
       )}

@@ -12,7 +12,6 @@ import "./lawn-assessment-controls.css";
 
 // Same spot, same view: the photo slider compares Front across visits (owner 2026-12-22).
 const SAME_SPOT_HINT = "Stand where you stood last time. Keep some driveway in view.";
-const PILL_OUTLINE = "lawn-assessment-action lawn-assessment-outline";
 
 function formatShortDate(day) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(day || ""))) return "";
@@ -129,7 +128,7 @@ export default function LawnSideBySideSlots({
 
   return (
     <>
-      <ul data-testid="lawn-shot-list" aria-label="Lawn photo shots" className="m-0 flex list-none flex-col gap-2 p-0">
+      <ul data-testid="lawn-shot-list" aria-label="Lawn photo shots" className="lawn-shot-slides u-scroll-strip">
         {slots.map((shot) => {
           const added = slotSatisfied(photos, shot);
           const keys = shot.keys || [shot.key];
@@ -142,20 +141,19 @@ export default function LawnSideBySideSlots({
             <li
               key={shot.key}
               data-testid={`lawn-shot-${shot.key}`}
-              className={`flex flex-col gap-2 rounded-[12px] border px-3 py-2 ${added ? "border-[#111111] bg-[#F5F5F5]" : "border-[#E5E5E5] bg-white"}`}
+              className={`lawn-shot-slide flex flex-col gap-2 rounded-[14px] border p-3 ${prior || today ? "lawn-shot-slide--photo" : ""} ${added ? "border-[#111111] bg-[#F5F5F5]" : "border-[#E5E5E5] bg-white"}`}
             >
-              <header className="flex items-center gap-2">
-                <div className="min-w-0 flex-1">
+              <header className="flex flex-1 flex-col gap-3">
+                <div className="flex-1">
                   <div className="text-14 font-medium text-zinc-900">
                     {shot.label}
                     {added ? " (added)" : (shot.required ? " · Required" : " · Optional")}
                   </div>
                   <div className="sr-only">{shot.key === "front" && prior ? SAME_SPOT_HINT : shot.instruction}</div>
                 </div>
-                {/* Beside last visit's photo, "+ Today" is the add button. */}
-                {(!prior || today) && <Button
-                  variant="secondary"
-                  className={PILL_OUTLINE}
+                {/* Beside last visit's photo, "+ Today" is the add button. A full slot has none. */}
+                {(!prior || today) && !(today && shotIsFull(photos, shot.key)) && <Button
+                  className="lawn-assessment-action w-full"
                   aria-label={`Add photo for ${shot.label}`}
                   disabled={addDisabled}
                   onClick={onAdd}
@@ -174,12 +172,12 @@ export default function LawnSideBySideSlots({
                 onRemoveToday={onRemovePhoto}
                 onZoom={setZoomed}
               />
-              {shot.key === "trouble" && troubleRow}
             </li>
           );
         })}
-        {gaugeRow}
       </ul>
+      {slots.some((shot) => shot.key === "trouble") && troubleRow}
+      {gaugeRow}
       <SideBySideZoomModal photo={zoomed} onClose={() => setZoomed(null)} />
     </>
   );

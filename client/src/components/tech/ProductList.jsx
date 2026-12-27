@@ -2,13 +2,17 @@
 //
 // The products on every completion sheet (owner 2026-12-24): one line each with its amount. A tap highlights the line and
 // opens its amount under it, one at a time; "Didn't use" takes it off the visit, and a tap on one taken off puts it back.
-import React, { useEffect, useId, useRef, useState } from 'react';
-import { Button } from '../ui';
+// On a phone the products slide in one row and what a tap opens goes under the row (owner 2026-12-27).
+import React, { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import useIsMobile from '../../hooks/useIsMobile';
+import { hasAmount } from '../../lib/fast-complete-products';
+import { gallonsOf } from '../../lib/lawn-weed-gallons';
+import { Button, cn } from '../ui';
 import { ProductTileButton } from './FastCompleteParts';
 
 /** Which line is open. One the technician adds opens itself: its amount is the next thing to enter. */
-export function useOpenProduct(rows) {
-  const [openId, setOpenId] = useState(null);
+export function useOpenProduct(rows, first = null) {
+  const [openId, setOpenId] = useState(first);
   const known = useRef(null);
   useEffect(() => {
     const added = known.current ? rows.filter((row) => row.added && row.active !== false && !known.current.has(row.productId)) : [];
@@ -16,6 +20,48 @@ export function useOpenProduct(rows) {
     if (added.length === 1) setOpenId(added[0].productId);
   }, [rows]);
   return [openId, setOpenId];
+}
+
+/** Gallons that are only planned: they count as sprayed once tapped (owner 2026-12-24). */
+export const onlyPlanned = (row) => !!row.plannedGallons && !gallonsOf(row);
+
+const SlidesContext = createContext(null);
+
+/** On a phone, the product a line stands for: whether it is the open one, and opening or shutting it. Null where every line stands open. */
+export function useSlide(productId) {
+  const slides = useContext(SlidesContext);
+  return slides && { open: slides.openId === productId, setOpen: (on) => slides.setOpenId(on ? productId : null) };
+}
+
+// The row itself: on a phone the products slide, with a count above once they no longer all show.
+function SlideShell({ count, className, children }) {
+  return (
+    <div className="tech-product-slider">
+      {count > 2 && <p className="tech-product-count tech-visit-muted">{`${count} products`}</p>}
+      <div className={cn('tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-product-slides', className)} style={{ '--tech-products': count }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The products of the sheets whose lines stand open (pest, lawn, mosquito, termite, Bora-Care). On a phone they slide, and one is open
+ * under the row at a time: first one that still needs its amount or its gallons tapped, then the one just added. `rows`: `{ productId, active }`, in order.
+ */
+export function ProductSlides({ rows, children }) {
+  const phone = useIsMobile();
+  const [first] = useState(() => rows.find((row) => row.active !== false && (!hasAmount(row) || onlyPlanned(row)))?.productId ?? null);
+  const [openId, setOpenId] = useOpenProduct(rows.map((row) => ({ ...row, added: true })), first);
+  const slides = useMemo(() => (phone ? { openId, setOpenId } : null), [phone, openId, setOpenId]);
+  if (!rows.length) return null;
+  return <SlidesContext.Provider value={slides}><SlideShell count={rows.length} className="tech-pest-lines">{children}</SlideShell></SlidesContext.Provider>;
+}
+
+/** What must stay in sight under a product, open or not. On a phone it stands under the row, so it names its product there. */
+export function ProductNote({ name, warning = false, children }) {
+  const phone = useIsMobile();
+  return <p className={warning ? 'tech-visit-warning' : 'tech-visit-muted'} role="status">{phone && `${name}: `}{children}</p>;
 }
 
 // Focus back on the line once what was open under it closes and nothing else took it.
@@ -33,6 +79,8 @@ function useFocusBack(open) {
 function ProductLine({ row, id, open, locked, detail, notice, suggested, editor, more, onTap, onRemove }) {
   const active = row.active !== false;
   const tileRef = useFocusBack(open);
+  // One the technician adds lands at the end of the row: bring it into view.
+  useEffect(() => { if (open) tileRef.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); }, [open]);
   const [showMore, setShowMore] = useState(false);
   useEffect(() => { if (!open) setShowMore(false); }, [open]);
   return (
@@ -42,7 +90,7 @@ function ProductLine({ row, id, open, locked, detail, notice, suggested, editor,
         ariaProps={{ 'aria-expanded': open, 'aria-controls': open ? id : undefined, 'aria-label': active ? undefined : `${row.name} — ${suggested ? detail : 'not used'}` }}
         onClick={onTap}
       />
-      {active && notice}
+      {(active || suggested) && notice}
       {open && (
         <div id={id} className="tech-product-line-editor">
           {editor}
@@ -61,7 +109,7 @@ function ProductLine({ row, id, open, locked, detail, notice, suggested, editor,
 
 /**
  * `detail(row)`: the line's right side. `editor(row)`: its amount fields. `notice(row)`: what must stay in sight (a label
- * limit). `more(row)`: the exact amount and rate, behind "Different mix". `onActive(row, on)`: on or off the visit; without it a line has only its editor's own Remove. `suggested`: lines
+ * limit), for a suggestion not used yet too. `more(row)`: the exact amount and rate, behind "Different mix". `onActive(row, on)`: on or off the visit; without it a line has only its editor's own Remove. `suggested`: lines
  * start off, waiting for a tap, so they are not struck through. A row with `toggles` (an optional extra) comes off with a tap on
  * its open line, so it has no "Didn't use".
  */
@@ -75,7 +123,7 @@ export default function ProductList({ rows, locked, openId, onOpen, detail, edit
   };
   if (!rows.length) return null;
   return (
-    <div className={`tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines${suggested ? ' tech-product-lines--suggested' : ''}`}>
+    <SlideShell count={rows.length} className={suggested && 'tech-product-lines--suggested'}>
       {rows.map((row) => (
         <ProductLine
           key={row.productId} row={row} id={editorId} open={isOpen(row)} locked={locked} suggested={suggested}
@@ -83,6 +131,6 @@ export default function ProductList({ rows, locked, openId, onOpen, detail, edit
           onRemove={onActive && !row.added && !row.toggles ? () => { onActive(row, false); onOpen(null); } : null}
         />
       ))}
-    </div>
+    </SlideShell>
   );
 }

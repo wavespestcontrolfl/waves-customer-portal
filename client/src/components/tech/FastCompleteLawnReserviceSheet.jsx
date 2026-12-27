@@ -70,6 +70,7 @@ import {
   SEND_LABEL,
 } from './FastCompleteParts';
 import LawnProductLine from './LawnProductLine';
+import { ProductSlides } from './ProductList';
 import ProductsHead from './ProductsHead';
 import {
   NoteProductsFill, ProductHeardLines, VoiceFillReview, useLawnVoiceFill, useNoteClip,
@@ -526,7 +527,7 @@ function SheetBody({ service, request, ctx, submission, locked, dictationPending
       <div className="tech-visit-body">
         <ActionFeedback error className="tech-visit-feedback tech-visit-loading">{ctx.loadError}</ActionFeedback>
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>
         </div>
       </div>
     );
@@ -636,7 +637,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
         coverProps={picker.coverProps}
       >
         {stockRow && !locked && (
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
         )}
       </CompleteFooter>
       {picker.sheet}
@@ -673,20 +674,19 @@ function ProductsSection({ ctx, products, locked, fullForm, other, popover, sear
   const plainLine = (row) => (
     <LawnProductLine
       key={row.productId} row={row} state={row.active ? 'on' : 'waiting'} detail={activeText(row)} locked={locked}
-      onTap={() => (row.active ? updateRow(row.productId, { active: false }) : activate(row.productId))}
+      onTap={() => (row.active ? updateRow(row.productId, { active: false }) : activate(row.productId))} notes={row.active ? warningsOf(row) : []}
     >
       {row.active && <ProductEditor row={row} methods={ctx.methods} sqft={needsSqft(ctx, row)} rate={rateOf(row, ctx.visit)} locked={locked} onChange={(patch) => updateRow(row.productId, patch)} fullForm={fullForm} />}
-      {row.active && warningsOf(row).map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
     </LawnProductLine>
   );
   return (
     <section className="tech-visit-choice-section">
       <ProductsHead search={search} />
       {!rows.length && !ctx.weedMixes.length && <p className="tech-visit-muted">No earlier lawn visit products on record. Add what you applied.</p>}
-      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-pest-lines">
+      <ProductSlides rows={[...ctx.weedMixes.map((mix) => ({ productId: mixKeyOf(mix.items), active: false })), ...rows.filter((row) => !isMixRow(row))]}>
         {ctx.weedMixes.map((mix) => <WeedMixLine key={mixKeyOf(mix.items)} mix={mix} ctx={ctx} products={products} locked={locked} warningsOf={warningsOf} />)}
         {rows.filter((row) => !isMixRow(row)).map(plainLine)}
-      </div>
+      </ProductSlides>
       {heardLines}
       {!search && <OtherProductButton {...other} popover={popover} />}
     </section>

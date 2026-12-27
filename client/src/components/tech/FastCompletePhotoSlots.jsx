@@ -120,7 +120,7 @@ export function PhotoSlot({ slot, photo, last, busy, error, locked, onFile, onCl
         </div>
         <Button
           type="button"
-          variant="secondary"
+          variant="primary"
           className="tech-visit-action"
           aria-label={`${photo ? 'Retake' : 'Add'} ${slot.label} photo`}
           aria-describedby={captionId}

@@ -181,7 +181,7 @@ describe('gate on', () => {
     fireEvent.change(input, { target: { files: [file('a')] } });
     const select = await screen.findByLabelText('Slot for photo 1');
     expect(select.value).toBe('close_up');
-    expect(screen.getByRole('button', { name: 'Add photo for Close-up' }).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Add photo for Close-up' })).toBeNull();
   });
 
   it('one photo per shot (the newest pick wins) but two for a problem area', async () => {
@@ -252,7 +252,7 @@ describe('gate on', () => {
     await screen.findByLabelText('Slot for photo 2');
     expect(screen.getByLabelText('Slot for photo 1').value).toBe('trouble');
     expect(screen.getByLabelText('Slot for photo 2').value).toBe('trouble');
-    expect(screen.getByRole('button', { name: 'Add photo for Problem spot' }).disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Add photo for Problem spot' })).toBeNull();
   });
 
   it('bounds a big pick before decoding: 10 files with 1 slot left decodes only 1 and the rest are named', async () => {

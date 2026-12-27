@@ -17,7 +17,7 @@ export function TreatmentZoneMapSection({ eligible, traced, hasCurrent, hasPrior
         disabled={disabled}
         onEdit={onOpen}
       />
-      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={disabled} onClick={onOpen}>
+      <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={disabled} onClick={onOpen}>
         {savedHere ? 'Edit (optional)' : 'Outline (optional)'}
       </Button>
     </section>

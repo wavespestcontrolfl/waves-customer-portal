@@ -3,6 +3,7 @@ import { Input } from '../ui';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsText } from '../../lib/pest-tanks';
 import AmountTile, { useAmountTap } from './AmountTile';
+import { ProductSlides } from './ProductList';
 import { Chip } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
 import SlideRow from './SlideRow';
@@ -339,18 +340,20 @@ function mixDetail(state, row) {
   return state.concentrateGal && mixGallonsOf(state) ? `${gallonsText(mixGallonsOf(state))} mixed` : 'How much?';
 }
 
+const BORA_LINE = 'bora-care';
+
 // Bora-Care's own line: how strong, how many gallons of mix, and the concentrate and water in them.
 function BoraCareLine({ state, row, planned, locked, onMix, onTile }) {
-  const { groupRef, tap } = useAmountTap();
+  const { groupRef, open, tap } = useAmountTap(BORA_LINE);
   const on = row?.active === true;
   const mix = findDilutionOption(state.dilutionLabel);
   return (
     <div ref={groupRef} role="group" aria-label="Bora-Care" className="tech-product-line">
       <AmountTile
-        row={row || { name: 'Bora-Care' }} detail={mixDetail(state, row)} off={!!row && !on} added={on} disabled={locked}
+        productId={BORA_LINE} row={row || { name: 'Bora-Care' }} detail={mixDetail(state, row)} off={!!row && !on} added={on} disabled={locked}
         ariaProps={{ 'aria-pressed': on }} onClick={onTile} onAmount={on ? () => { onMix({ gallonsOther: true }); tap(); } : undefined}
       />
-      {(on || !row) && (
+      {(on || !row) && open && (
         <div className="tech-product-line-editor">
           <p className="tech-visit-muted">Water to Bora-Care · 1 gal covers 400 sq ft</p>
           <SlideRow role="group" aria-label="Water to Bora-Care">
@@ -371,9 +374,9 @@ export default function BoraCareFastCompleteSection({ state, hints, row = null, 
   return (
     <section aria-label="Bora-Care treatment details">
       <AtticFloorField state={state} locked={locked} onChange={patch} />
-      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-pest-lines">
+      <ProductSlides rows={[{ ...row, productId: BORA_LINE }]}>
         <BoraCareLine state={state} row={row} planned={plannedMixGallons(state, hints)} locked={locked} onMix={onMix} onTile={onTile} />
-      </div>
+      </ProductSlides>
       <div role="group" aria-labelledby="boracare-notice" className="tech-notice-row">
         <p id="boracare-notice" className="tech-product-editor-label">Notice posted</p>
         <SlideRow>

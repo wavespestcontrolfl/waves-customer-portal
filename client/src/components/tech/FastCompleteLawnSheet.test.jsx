@@ -2097,11 +2097,11 @@ describe('text size and look', () => {
     expect(small).toEqual([]);
   });
 
-  test('one admin look: Confirm assessment and Retake match admin monochrome pills, and nothing is green', async () => {
+  test('one admin look: Confirm assessment and Retake are both action buttons, and nothing is green', async () => {
     await openSheet();
     await analyzeOnly();
     expect(screen.getAllByRole('button', { name: 'Confirm photos' })[0].className).toContain('bg-zinc-900');
-    expect(screen.getByRole('button', { name: 'Retake' }).className).toContain('bg-white');
+    expect(screen.getByRole('button', { name: 'Retake' }).className).toContain('ui-btn-primary');
     await confirm();
     // The confirmed state is a neutral row, not a green box.
     expect(screen.getByText('Photos confirmed').className).toContain('bg-[#F5F5F5]');
