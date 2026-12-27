@@ -314,7 +314,7 @@ describe("Contracts Templates search-only list & direct send flow", () => {
     ]);
   });
 
-  it("uses search inputs with accessible labels, shared primary actions, ghost toggles, and preserved channel selection", async () => {
+  it("uses blank search inputs with accessible labels, shared primary actions, ghost toggles, and preserved channel selection", async () => {
     const templateSearch = screen.getByLabelText("Search templates");
     expect(templateSearch).toHaveAttribute("type", "search");
     expect(templateSearch).toHaveAttribute("placeholder", "Search");

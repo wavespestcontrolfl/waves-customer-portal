@@ -27,6 +27,8 @@ const LICENSES = Object.freeze({
 function photoProblems(record) {
   const problems = [];
   if (!/^[a-z0-9-]+$/.test(record?.id || '')) problems.push('id');
+  // An AI picture (owner 2026-12-26) has no photographer or license to name, and may not claim one.
+  if (record?.aiMade) return problems.concat(['author', 'license', 'source'].filter((field) => record[field]));
   if (!String(record?.author || '').trim()) problems.push('author');
   if (!Object.hasOwn(LICENSES, record?.license || '')) problems.push('license');
   if (!/^https:\/\/\S+$/.test(record?.source || '')) problems.push('source');
@@ -38,7 +40,14 @@ const PHOTOS = RECORDS.filter((record) => photoProblems(record).length === 0);
 const PHOTO_IDS = new Set(PHOTOS.map((photo) => photo.id));
 
 function photosForSpecies(slug) {
-  return PHOTOS.filter((photo) => photo.slug === slug).map((photo) => ({
+  return PHOTOS.filter((photo) => photo.slug === slug).map((photo) => (photo.aiMade ? {
+    id: photo.id,
+    caption: photo.caption,
+    closeRelative: null,
+    aiMade: true,
+    width: photo.width,
+    height: photo.height,
+  } : {
     id: photo.id,
     caption: photo.caption,
     closeRelative: photo.closeRelative || null,

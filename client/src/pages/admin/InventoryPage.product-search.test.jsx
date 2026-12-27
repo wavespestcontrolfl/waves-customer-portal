@@ -48,7 +48,7 @@ async function mount(query = 'tab=products') {
 }
 
 describe('Products search', () => {
-  it('is one box that says Search, with no category dropdown beside it', async () => {
+  it('is one blank box, with no category dropdown beside it', async () => {
     await mount();
     const box = screen.getByRole('searchbox', { name: 'Search' });
     expect(box).toHaveAttribute('placeholder', 'Search');

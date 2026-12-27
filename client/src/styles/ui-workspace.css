@@ -347,7 +347,7 @@ button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-
 @media (prefers-reduced-motion: reduce) { .ui-talk-bar__spin { animation: none; } .ui-talk-bar__bar { transition: none; } }
 
 /* Waves AI: the box at the top of every admin page (GlobalCommandPalette.jsx). The Schedule search is the same box
-   (ScheduleClientSearch.jsx). Both say their name and show their mic at rest. */
+   (ScheduleClientSearch.jsx). Each says its name and shows its mic at rest. */
 .ask-bar {
   box-sizing: border-box; width: 100%; max-width: 1300px; margin: 0 auto 14px;
   border: 1px solid var(--waves-border-strong, var(--border-strong, #bfd2e2)); border-radius: 16px;

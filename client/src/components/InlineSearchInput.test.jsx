@@ -8,7 +8,7 @@ import { InlineSearchInput } from "./InlineSearchInput";
 afterEach(cleanup);
 
 describe("InlineSearchInput", () => {
-  it("renders a decorative Waves face with an accessible name and a gray hint, and forwards ref/onChange", () => {
+  it("renders a decorative Waves face with accessible name and a gray Search, and forwards ref/onChange", () => {
     const ref = createRef();
     const onChange = vi.fn();
     const { container } = render(

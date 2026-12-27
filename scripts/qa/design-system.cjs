@@ -198,7 +198,7 @@ async function main() {
       await page.mouse.move(0, 0);
       assert.equal(await button(groups, "Site").getAttribute("aria-current"), "page");
       assert.equal(await button(states, "Open").getAttribute("aria-current"), "page");
-      assert.equal(await search.getAttribute("placeholder"), null);
+      assert.equal(await search.getAttribute("placeholder"), "Search");
       assert.equal(await fill(button(notes, "Add note")), "rgb(255, 215, 0)");
       assert.equal(await fill(button(notes, "Edit note")), "rgb(255, 215, 0)");
       assert.notEqual(await fill(button(notes, "Archive note")), "rgb(255, 215, 0)");

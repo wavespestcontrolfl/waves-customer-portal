@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { ITEM_BY_KEY, STATUS, STATUS_ORDER, STATUS_LABEL, itemStatus, daysBetween } from "@bid-kit-catalog";
 import { REFERENCE_TARGET, kitKeysForLine } from "@bid-checklist-kit-map";
 

@@ -54,16 +54,42 @@ it("says plainly when a file does not come, and passes on the server's own reaso
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Too many PDF exports."));
 });
 
-it("the open file fits the screen again when the phone is turned", async () => {
+// The pages take the width of the sheet they lie on.
+async function openFile(wide) {
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
-  let wide = 700;
-  const box = vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => wide);
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => wide.now);
   render(<PdfViewer title="Sheet" pdf={pdf} onClose={() => {}} />);
-  const page = await screen.findByRole("img", { name: "Page 1" });
-  expect(page.style.width).toBe("700px");
-  wide = 350;
+  return (await screen.findByRole("img", { name: "Page 1" })).parentElement;
+}
+const endFile = () => { vi.restoreAllMocks(); vi.unstubAllGlobals(); };
+
+it("the open file fits the screen again when the phone is turned", async () => {
+  const wide = { now: 700 };
+  const sheet = await openFile(wide);
+  expect(sheet.style.width).toBe("700px");
+  wide.now = 350;
   fireEvent(window, new Event("resize"));
-  await waitFor(() => expect(page.style.width).toBe("350px"));
-  box.mockRestore();
-  vi.unstubAllGlobals();
+  await waitFor(() => expect(sheet.style.width).toBe("350px"));
+  endFile();
+});
+
+it("two fingers enlarge the file and not the app, up to three times; one finger only scrolls", async () => {
+  const sheet = await openFile({ now: 300 });
+  const pages = screen.getByRole("group", { name: "Pages" });
+  const fingers = (gap) => ({ touches: [{ clientX: 100, clientY: 50 }, { clientX: 100 + gap, clientY: 50 }] });
+  // fireEvent answers false once the browser's own answer to the touch was stopped.
+  expect(fireEvent.touchMove(pages, { touches: [{ clientX: 100, clientY: 50 }] })).toBe(true);
+  fireEvent.touchStart(pages, fingers(40));
+  expect(fireEvent.touchMove(pages, fingers(80))).toBe(false);
+  fireEvent.touchEnd(pages, { touches: [] });
+  expect(sheet.style.width).toBe("600px");
+  fireEvent.touchStart(pages, fingers(40));
+  fireEvent.touchMove(pages, fingers(400));
+  fireEvent.touchEnd(pages, { touches: [] });
+  expect(sheet.style.width).toBe("900px");
+  expect(screen.getByRole("button", { name: "Larger" })).toBeDisabled();
+  tap("Smaller");
+  expect(sheet.style.width).toBe("600px");
+  expect(fireEvent(pages, new Event("gesturestart", { bubbles: true, cancelable: true }))).toBe(false);
+  endFile();
 });

@@ -260,7 +260,7 @@ it("the bell about two neighborhoods that may be one place opens Review, where t
   expect(screen.getByRole("button", { name: "Review" })).toHaveAttribute("aria-current", "page");
 });
 
-it("uses a single clean search box with no Shared access clutter", async () => {
+it("uses a single clean search box with no placeholder or Shared access clutter", async () => {
   rawAdminFetch.mockImplementation(() => response(ALL));
   renderPage();
   await screen.findByText("Synthetic Oaks");

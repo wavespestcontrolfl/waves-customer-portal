@@ -6,7 +6,7 @@
 // to the rules a machine can read:
 //   rule 2  no retired `secondary` / `danger` button variants, no red fill, and
 //           confirm steps use `useConfirmDialog`, not the browser's own pop-ups
-//   rule 6  search goes through `SearchInput` and adds no placeholder text of its own
+//   rule 6  search goes through `SearchInput` and carries no placeholder text
 // Unmarked files are not checked, so in-flight work on other screens stays
 // green. Add the marker in the same PR that converts the file.
 import { readdirSync, readFileSync, statSync } from 'node:fs';

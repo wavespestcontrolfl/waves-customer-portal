@@ -9,36 +9,87 @@ import { downloadPdfBlob } from "./staffDocuments/common";
 import { ActionFeedback, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from "./ui";
 
 const ZOOMS = [1, 1.5, 2, 3];
+const MOST = ZOOMS[ZOOMS.length - 1];
+// Several pages are on screen at once, so each gets less than a page shown alone: iOS closes an app that takes too much memory.
+const PAGE_PIXELS = 4e6;
 
-// A page is drawn when it comes near and gives its memory back when it leaves: phones run out of it.
-function Page({ pdf, number, width, shape }) {
+// Giving a canvas no width gives its memory back at once.
+function show(holder, canvas) {
+  for (const old of holder.querySelectorAll("canvas")) old.width = 0;
+  holder.replaceChildren(...(canvas ? [canvas] : []));
+}
+
+// A page is drawn when it comes near and gives its memory back when it leaves. At another size it stays, stretched, until it is drawn again.
+function Page({ pdf, number, width, shape, frame }) {
   const holder = useRef(null);
+  const [near, setNear] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
-    let drawing = null;
-    const clear = () => {
-      drawing?.abort();
-      drawing = null;
-      for (const canvas of holder.current?.querySelectorAll("canvas") || []) canvas.width = 0;
-      holder.current?.replaceChildren();
-    };
-    const draw = () => {
-      const { signal } = drawing = new AbortController();
-      setFailed(false);
-      drawPage(pdf, number, width, signal).then((canvas) => {
-        if (signal.aborted) return;
-        Object.assign(canvas.style, { display: "block", width: "100%" });
-        holder.current.replaceChildren(canvas);
-      }, () => { if (!signal.aborted) setFailed(true); });
-    };
-    const near = new IntersectionObserver(([entry]) => { clear(); if (entry.isIntersecting) draw(); }, { rootMargin: "600px" });
-    near.observe(holder.current);
-    return () => { near.disconnect(); clear(); };
-  }, [pdf, number, width]);
+    const box = holder.current;
+    const watch = new IntersectionObserver((entries) => setNear(entries[entries.length - 1].isIntersecting), { root: frame.current, rootMargin: "200px" });
+    watch.observe(box);
+    return () => { watch.disconnect(); show(box, null); };
+  }, [frame]);
+  useEffect(() => {
+    if (!near) { show(holder.current, null); return undefined; }
+    const drawing = new AbortController();
+    const { signal } = drawing;
+    setFailed(false);
+    drawPage(pdf, number, width, signal, PAGE_PIXELS).then((canvas) => {
+      if (signal.aborted) { canvas.width = 0; return; }
+      Object.assign(canvas.style, { display: "block", width: "100%" });
+      show(holder.current, canvas);
+    }, () => { if (!signal.aborted) setFailed(true); });
+    return () => drawing.abort();
+  }, [pdf, number, width, near]);
   return <>
     {failed && <ActionFeedback error>This page did not draw.</ActionFeedback>}
-    <div ref={holder} role="img" aria-label={`Page ${number}`} className="border border-hairline border-zinc-200 bg-[white]" style={{ width, aspectRatio: shape }} />
+    <div ref={holder} role="img" aria-label={`Page ${number}`} className="border border-hairline border-zinc-200 bg-[white]" style={{ aspectRatio: shape }} />
   </>;
+}
+
+const spread = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+const middle = ([a, b], box) => ({ x: (a.clientX + b.clientX) / 2 - box.left, y: (a.clientY + b.clientY) / 2 - box.top });
+
+// Two fingers enlarge the pages, not the whole app, which iOS closes for the memory that takes. The spot between them stays between them.
+// Listeners are native: React's touchmove is passive and could not stop the app from growing too.
+function usePinch(frame, sheet, zoom, width, onZoom) {
+  const live = useRef(null);
+  live.current = { zoom, width, onZoom };
+  useEffect(() => {
+    const box = frame.current;
+    const dialog = box.closest('[role="dialog"]');
+    let start = null;
+    const down = ({ touches }) => {
+      if (touches.length !== 2) return;
+      const at = middle(touches, box.getBoundingClientRect());
+      start = { spread: spread(touches), zoom: live.current.zoom, x: box.scrollLeft + at.x, y: box.scrollTop + at.y };
+      start.now = start.zoom;
+    };
+    const move = (event) => {
+      if (!start || event.touches.length !== 2) return;
+      event.preventDefault();
+      start.now = Math.min(MOST, Math.max(1, start.zoom * (spread(event.touches) / start.spread)));
+      const at = middle(event.touches, box.getBoundingClientRect());
+      sheet.current.style.width = `${live.current.width * start.now}px`;
+      box.scrollLeft = start.x * (start.now / start.zoom) - at.x;
+      box.scrollTop = start.y * (start.now / start.zoom) - at.y;
+    };
+    const up = () => { if (start) live.current.onZoom(start.now); start = null; };
+    const still = (event) => event.preventDefault();
+    box.addEventListener("touchstart", down, { passive: true });
+    box.addEventListener("touchmove", move, { passive: false });
+    box.addEventListener("touchend", up);
+    box.addEventListener("touchcancel", up);
+    dialog.addEventListener("gesturestart", still);
+    return () => {
+      box.removeEventListener("touchstart", down);
+      box.removeEventListener("touchmove", move);
+      box.removeEventListener("touchend", up);
+      box.removeEventListener("touchcancel", up);
+      dialog.removeEventListener("gesturestart", still);
+    };
+  }, [frame, sheet]);
 }
 
 function usePdf(blob) {
@@ -76,7 +127,8 @@ function printPdf(blob) {
 export default function PdfViewer({ title, pdf: { blob, filename }, onClose }) {
   const { pdf, shape, failed } = usePdf(blob);
   const frame = useRef(null);
-  const [zoom, setZoom] = useState(0);
+  const sheet = useRef(null);
+  const [zoom, setZoom] = useState(1);
   const [width, setWidth] = useState(0);
   const [error, setError] = useState("");
   // A phone that is turned gives the pages another width.
@@ -87,16 +139,17 @@ export default function PdfViewer({ title, pdf: { blob, filename }, onClose }) {
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
   }, [pdf]);
+  usePinch(frame, sheet, zoom, width, setZoom);
   const act = (run) => async () => { setError(""); try { await run(); } catch { setError("That did not work. Try again."); } };
   return (
     <Dialog open size="lg" layer={130} aria-label={title} onClose={onClose}>
       <DialogHeader onClose={onClose}><DialogTitle>{title}</DialogTitle></DialogHeader>
-      <DialogBody className="[scrollbar-gutter:stable]">
+      <DialogBody className="flex min-h-0 flex-col overflow-hidden">
         {failed && <ActionFeedback error>Could not open this file here. Download it instead.</ActionFeedback>}
         {!pdf && !failed && <ActionFeedback>Loading</ActionFeedback>}
-        <div ref={frame} tabIndex={0} role="group" aria-label="Pages" className="overflow-x-auto u-focus-ring">
-          <div className="grid w-max gap-3">
-            {width > 0 && Array.from({ length: pdf.numPages }, (_, i) => <Page key={i} pdf={pdf} number={i + 1} width={width * ZOOMS[zoom]} shape={shape} />)}
+        <div ref={frame} tabIndex={0} role="group" aria-label="Pages" className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable] u-focus-ring" style={{ touchAction: "pan-x pan-y" }}>
+          <div ref={sheet} className="grid gap-3" style={{ width: width * zoom }}>
+            {width > 0 && Array.from({ length: pdf.numPages }, (_, i) => <Page key={i} pdf={pdf} number={i + 1} width={width * zoom} shape={shape} frame={frame} />)}
           </div>
         </div>
       </DialogBody>
@@ -107,8 +160,8 @@ export default function PdfViewer({ title, pdf: { blob, filename }, onClose }) {
             { key: "download", label: "Download", onClick: act(() => downloadPdfBlob(blob, filename)) },
             canSharePdf() && { key: "share", label: "Share", onClick: act(() => sharePdf({ blob, filename })) },
             canPrint() && { key: "print", label: "Print", onClick: () => printPdf(blob) },
-            { key: "larger", label: "Larger", disabled: !pdf || zoom === ZOOMS.length - 1, onClick: () => setZoom(zoom + 1) },
-            { key: "smaller", label: "Smaller", disabled: !pdf || zoom === 0, onClick: () => setZoom(zoom - 1) },
+            { key: "larger", label: "Larger", disabled: !pdf || zoom >= MOST, onClick: () => setZoom(ZOOMS.find((size) => size > zoom)) },
+            { key: "smaller", label: "Smaller", disabled: !pdf || zoom <= 1, onClick: () => setZoom(ZOOMS.findLast((size) => size < zoom)) },
           ]} />
         </div>
       </DialogFooter>

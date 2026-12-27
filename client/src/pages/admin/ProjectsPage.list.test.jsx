@@ -62,7 +62,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("Reports list", () => {
-  it("asks for one list and shows a search box instead of filters", async () => {
+  it("asks for one list and shows a blank search box instead of filters", async () => {
     mount();
     await screen.findByText("Customer a");
     expect(asked.filter((path) => path.startsWith("/admin/projects?"))).toEqual(["/admin/projects?limit=500&offset=0"]);

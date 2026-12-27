@@ -8,7 +8,7 @@ import { SearchInput } from './SearchInput';
 afterEach(cleanup);
 
 describe('SearchInput', () => {
-  it('marks an empty search box with the Waves face, a gray "Search", an accessible name and no visible label', () => {
+  it('marks an empty search box with the Waves face, a gray "Search" whatever the caller passes, an accessible name and no visible label', () => {
     const onChange = vi.fn();
     const { container } = render(
       <SearchInput value="" onChange={onChange} type="text" placeholder="Search invoices" />,
@@ -26,7 +26,7 @@ describe('SearchInput', () => {
     expect(onChange).toHaveBeenCalledOnce();
   });
 
-  it('keeps the gray "Search" before, during and after a tap, and still tells the screen', () => {
+  it('keeps the gray "Search" while the box is tapped, and still tells the screen', () => {
     const onFocus = vi.fn();
     const onBlur = vi.fn();
     render(<SearchInput value="" onChange={() => {}} onFocus={onFocus} onBlur={onBlur} />);

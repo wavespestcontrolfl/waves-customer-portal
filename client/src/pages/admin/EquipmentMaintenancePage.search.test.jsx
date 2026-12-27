@@ -40,7 +40,7 @@ const cards = () => screen.getAllByRole('button', { expanded: false }).map((butt
 const inputAfter = (label) => screen.getByText(label).parentElement.querySelector('input');
 
 describe('search and filters', () => {
-  it('search is a labelled box that narrows the cards by any word on the row', async () => {
+  it('search is a blank, labelled box that narrows the cards by any word on the row', async () => {
     mount();
     await screen.findByText(TRUCK.name);
     const search = screen.getByRole('searchbox', { name: 'Search equipment' });

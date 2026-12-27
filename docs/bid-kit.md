@@ -30,9 +30,9 @@ A document counts only with a file (a typed number alone leaves it **missing**);
 - Sign-off is refused while an item is missing, expired, or has no expiry date when its catalog entry says it expires ("Add the expiry date first"), and for a version that changed since the page loaded (reload and look again).
 - Status is computed, never stored, first match wins: missing, expired, needs expiry, needs permission (a reference with no permission date), needs sign-off, expiring (complete and signed off, but expires within 30 days), ready. The summary counts ready and expiring together as ready, and shows the expiring-soon count beside it ("14 of 31 ready · 2 expiring soon").
 
-## Facts sheet
+## Facts
 
-The Facts sheet view lists each fact value and each paper's number and expiry date with a Copy button, for filling flat agency forms by hand. It never shows a file, a key or a link.
+The Facts view (`?tab=kit&view=facts`) lists each saved fact value and each paper's number and expiry date with a Copy button, for filling flat agency forms by hand. Facts nobody has signed off sit together under "Not signed off". It never shows a file, a key or a link.
 
 ## A file that may be left behind
 

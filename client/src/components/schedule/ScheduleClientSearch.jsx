@@ -133,8 +133,7 @@ function MoreVisits({ page, total, more, onMore }) {
   );
 }
 
-// The same box as Waves AI above the page, but it says "Search" and shows its mic
-// before it is tapped (owner 2026-12-24). The plus joins once it is in use.
+// The same box as Waves AI above the page. It shows its mic before it is tapped (owner 2026-12-24). The plus joins once it is in use.
 const SEARCH_WORDS = { channel: 'search' };
 
 function VisitSearchBox({ inputRef, query, setQuery, onType, inUse, onClear }) {
