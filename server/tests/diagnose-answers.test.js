@@ -40,7 +40,7 @@ const mixes = parts.filter(([, part]) => Array.isArray(part.label)).flatMap(([na
   const [, from, to, ounces] = /^([\d.]+)(?: to ([\d.]+))? (fl oz|oz|g)/.exec(part.amount.replace(/\s*\([^)]*\)/g, '').split(' + ')[i]);
   return [`${name} ${epa}`, { low: Number(from), high: Number(to || from), unit: ounces }, { low: low ?? 0, high, unit: /^(fl oz|oz|g)/.exec(unit)[0] }];
 }));
-test('reads every tank mix from the words shown', () => { expect(mixes).toHaveLength(4); mixes.forEach(([, ours, label]) => expect(ours.unit).toBe(label.unit)); });
+test('reads every tank mix from the words shown', () => { expect(mixes).toHaveLength(2); mixes.forEach(([, ours, label]) => expect(ours.unit).toBe(label.unit)); });
 test('puts the flea tank down at the gallon its Tekko limit was worked out for', () => {
   const { use } = ANSWERS.find(({ slug }) => slug === 'cat-flea');
   expect(use.amount).toMatch(/ per gallon, 1 gallon per 1,000 sq ft$/); // label: 1 fl oz over 1,500 sq ft
@@ -78,8 +78,7 @@ test('keeps products off the lawns and pests their labels leave out', () => {
   const use = (slug) => ANSWERS.find((row) => row.slug === slug).use;
   expect(use('white-footed-ant').products).not.toContain('Taurus SC'); // not on that label
   expect(ANSWERS.filter(({ slug, answer }) => /termite/.test(slug) && answer !== 'adam')).toEqual([]);
-  // Fusilade II alone kills St. Augustine.
-  expect(parts.filter(([, { products }]) => products.length === 1 && /Fusilade/.test(products[0]))).toEqual([]);
+  expect(parts.filter(([, { products }]) => /Fusilade|Recognition/.test(products.join()))).toEqual([]); // the bermuda removal step's own
 });
 
 test('keeps to our own yearly limits where they are tighter than the label', () => {
@@ -93,10 +92,9 @@ test('keeps to our own yearly limits where they are tighter than the label', () 
   expect(lawn).toContain('At most 2 applications per lawn per calendar year');
   parts.filter(([, { products }]) => products.includes('Dylox 6.2 G Granular Insecticide')).forEach(([, { limits }]) => expect(limits).toContain('2 a year on a lawn at most'));
   expect(use('large-patch').repeat).toContain('2 in a row at most');
-  const { grassNotes } = require('../config/grass-notes');
-  const [, varieties] = /Not (on ProVista, Captiva or Seville)/.exec(grassNotes('Recognition Post Emergent Herbicide').st_augustine.text);
-  expect(ANSWERS.find(({ slug }) => slug === 'bermudagrass').never).toContain(`Never ${varieties}`);
-  ['bermudagrass', 'doveweed', 'purple-nutsedge', 'yellow-nutsedge', 'crabgrass'].forEach((slug) => expect(use(slug).limits).toContain('No rain or watering for 24 hours after'));
+  // Bermuda removal is a paid step of the lawn program with its own mix, so Diagnose never gives one.
+  expect(ANSWERS.find(({ slug }) => slug === 'bermudagrass')).toMatchObject({ answer: 'adam', line: expect.stringContaining('bermuda removal add-on, in April and June') });
+  ['doveweed', 'purple-nutsedge', 'yellow-nutsedge', 'crabgrass'].forEach((slug) => expect(use(slug).limits).toContain('No rain or watering for 24 hours after'));
   const spot = ANSWERS.find(({ slug }) => slug === 'mole-cricket');
   expect(lawn).toContain('A spot is baited once a year, at 3 lb');
   expect([spot.where, spot.use.repeat]).toEqual(['On the tunnels only, late in the day, on dry grass.', 'Once a year on each spot']);
