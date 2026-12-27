@@ -7,6 +7,7 @@ export const SPRAYERS = [
   { key: "mist_blower_3_7_gal", label: "Mist Blower 3.7 gal", gallons: 3.7 },
   { key: "flowzone_4_gal", label: "FlowZone 4 gal", gallons: 4 },
   { key: "rig_100_gal", label: "Rig 100 gal", gallons: 100 },
+  { key: "tank_110_2", label: "Tank #2 110 gal", gallons: 110 },
 ];
 
 const ML_PER_FL_OZ = 29.5735;

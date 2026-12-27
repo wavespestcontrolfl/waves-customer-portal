@@ -5091,7 +5091,7 @@
           "enhanced": false,
           "premium": true
         },
-        "notes": "Preconstruction compliance is state-audited (FL s. 482.0815). Verify FDACS new-construction product approval and notice filing before spraying. Tell the customer / builder: do not disturb treated fill before pouring the slab, and schedule the final perimeter grade treatment right after final grading.",
+        "notes": "Spray the soil with the Udor on Tank #2: coarse tip, under 25 PSI at the nozzle while spraying. Preconstruction compliance is state-audited (FL s. 482.0815). Verify FDACS new-construction product approval and notice filing before spraying. Tell the customer / builder: do not disturb treated fill before pouring the slab, and schedule the final perimeter grade treatment right after final grading.",
         "mixRates": [
           {
             "product": "Termidor SC",
@@ -5101,8 +5101,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "tank_110_2"
             ],
             "sprayVolume": "Horizontal: 1.0 to 1.5 gal per 10 sq ft; vertical/footers: 4 gal per 10 linear ft per ft of depth; plumbing/utility penetrations: 1 gal per sq ft. 100 gal tank: 78 fl oz (label table); 110 gal rig: 88 fl oz",
             "limit": "Verify on current FDACS new-construction approved termiticide list; never weaker than 0.8 fl oz per gal (0.06%)",
@@ -5117,8 +5116,7 @@
               "unit": "fl oz"
             },
             "sprayers": [
-              "bg_1_gal",
-              "flowzone_4_gal"
+              "tank_110_2"
             ],
             "sprayVolume": "Horizontal: 1.0 to 1.5 gal per 10 sq ft; vertical/footers: 4 gal per 10 linear ft per ft of depth; plumbing/utility penetrations: 1 gal per sq ft. 100 gal tank: 78 fl oz (label table); 110 gal rig: 88 fl oz",
             "limit": "Verify on current FDACS new-construction approved termiticide list; never weaker than 0.8 fl oz per gal (0.06%)",
