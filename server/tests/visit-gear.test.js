@@ -79,6 +79,13 @@ describe('visit gear', () => {
     expect(photos.flowzone_battery).not.toBe(photos.backpack_sprayer);
   });
 
+  test('every gear has a picture, and two tools that look alike have their own', () => {
+    const photos = gearPhotos();
+    expect(Object.keys(GEAR).filter((key) => !photos[key])).toEqual([]);
+    expect(photos.driver).not.toBe(photos.drill);
+    expect(photos.bait_station_key).not.toBe(photos.station_key);
+  });
+
   test('the bait gun leaves the pest checklist and nothing else does', () => {
     const bait = { item: 'Sample gel', required: true };
     const groups = [{ category: 'Baits', items: [bait, { item: 'Bait gun', required: true, kit_key: 'bait_gun' }] }, { category: 'Tools', items: [{ item: 'Flashlight', kit_key: 'flashlight' }] }];

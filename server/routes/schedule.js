@@ -618,12 +618,13 @@ router.post('/:id/confirm', async (req, res, next) => {
 });
 
 // =========================================================================
-function buildRescheduleRequestInsert(customerId, service, scope, preferredDate, notes) {
+function buildRescheduleRequestInsert(req, service, scope, preferredDate, notes) {
+  const contactSender = require('../services/service-contact-events').contactSenderOf(req.contactSession);
   const propertyId = service.property_id
     ? String(service.property_id)
     : (scope?.property?.is_primary === true && scope.property.id ? String(scope.property.id) : null);
   return {
-    customer_id: customerId,
+    customer_id: req.customerId,
     category: 'schedule_change',
     subject: `Reschedule request: ${normalizeServiceType(service.service_type)}`,
     description: [
@@ -635,7 +636,9 @@ function buildRescheduleRequestInsert(customerId, service, scope, preferredDate,
     photos: JSON.stringify([]),
     status: 'new',
     source: 'customer_portal_reschedule',
-    ...(propertyId ? { metadata: JSON.stringify({ propertyId, scheduledServiceId: String(service.id) }) } : {}),
+    ...(propertyId || contactSender ? { metadata: JSON.stringify({
+      ...(propertyId ? { propertyId, scheduledServiceId: String(service.id) } : {}), contactSender,
+    }) } : {}),
   };
 }
 
@@ -756,7 +759,7 @@ router.post('/:id/reschedule', async (req, res, next) => {
       let request;
       if (!deduped) {
         [request] = await trx('service_requests')
-          .insert(buildRescheduleRequestInsert(req.customerId, service, scope, preferredDate, notes))
+          .insert(buildRescheduleRequestInsert(req, service, scope, preferredDate, notes))
           .returning('*');
       }
 

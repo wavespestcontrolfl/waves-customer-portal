@@ -292,17 +292,17 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
   const customerIneligible = {
     ...customer,
     id: "customer-33",
-    name: "Alex Cooldown",
+    name: "Alex Blocked",
     firstName: "Alex",
     phone: "+19415550133",
     city: "Sarasota",
     locationId: "sarasota",
     sendable: false,
     cadenceable: false,
-    eligibilityReasons: ["cooldown"],
+    eligibilityReasons: ["in_sequence"],
   };
 
-  it("Pipeline Send requires confirmation, blocks double-click, sets sendable=false after delivery, and guards Cadence double-click", async () => {
+  it("Pipeline Send requires confirmation, blocks double-click, allows the next ask after delivery, and guards Cadence double-click", async () => {
     let resolveSend;
     let resolveCadence;
     const sendPosts = [];
@@ -347,10 +347,11 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     resolveSend();
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    // After delivery, Send stays disabled because sendable became false.
+    // After delivery the next ask needs no wait (owner 2026-12-26); it still asks for confirmation first.
     await waitFor(() =>
-      expect(within(row).getByRole("button", { name: "Send" })).toBeDisabled(),
+      expect(within(row).getByRole("button", { name: "Send" })).toBeEnabled(),
     );
+    expect(sendPosts).toHaveLength(1);
 
     // Cadence double-click only fires one POST while in flight.
     const cadenceBtn = within(row).getByRole("button", { name: "Cadence" });
@@ -387,14 +388,12 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     expect(sheet).not.toHaveTextContent(/is what sends|private recovery inbox|Never|unknown|Stage|google\.com/);
     expect(within(sheet).queryByText("Asked")).toBeNull();
 
-    // Sending a review ask updates the still-open drawer live.
+    // Sending a review ask updates the still-open drawer live, and the next ask needs no wait.
     const sendBtn = within(sheet).getByRole("button", { name: "Send" });
     fireEvent.click(sendBtn);
-    await waitFor(() =>
-      expect(within(sheet).getByRole("button", { name: "Send" })).toBeDisabled(),
-    );
-    expect(sheet).toHaveTextContent(/Asked within the last 30 days/);
-    expect(sheet).toHaveTextContent(/Asked\s*1×, last /);
+    await waitFor(() => expect(sheet).toHaveTextContent(/Asked\s*1×, last /));
+    await waitFor(() => expect(within(sheet).getByRole("button", { name: "Send" })).toBeEnabled());
+    expect(sheet).not.toHaveTextContent(/last 30 days/);
   });
 
   it("the sheet warns before a review ask to a customer whose last rating was low, not before a private check-in", async () => {
@@ -424,9 +423,9 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
           ] },
     ))));
     const { rerender } = render(<ReviewVelocityEngine view="pipeline" />);
-    const cooled = (await screen.findByText("Alex Cooldown")).closest("tr");
-    expect(within(cooled).getByRole("button", { name: "Send" })).toBeDisabled();
-    expect(cooled).toHaveTextContent("Asked within the last 30 days");
+    const blocked = (await screen.findByText("Alex Blocked")).closest("tr");
+    expect(within(blocked).getByRole("button", { name: "Send" })).toBeDisabled();
+    expect(blocked).toHaveTextContent("Already in an active cadence");
     expect(screen.getByText("Sam Optedout").closest("tr")).toHaveTextContent("Opted out of review texts");
     rerender(<ReviewVelocityEngine view="log" />);
     expect(await screen.findByText("Review request sent to Sam Feed (text, by staff)")).toBeInTheDocument();
@@ -469,7 +468,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     // Clear location filter back to All Locations.
     fireEvent.change(screen.getByLabelText("Filter by location"), { target: { value: "all" } });
     expect(await screen.findByText("Taylor Example")).toBeInTheDocument();
-    expect(screen.getByText("Alex Cooldown")).toBeInTheDocument();
+    expect(screen.getByText("Alex Blocked")).toBeInTheDocument();
 
     // Select All checks header checkbox; clicking Clear unchecks it.
     const selectAll = screen.getByLabelText("Select all customers");
@@ -496,7 +495,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     fireEvent.click(within(modal).getByRole("button", { name: "Send to 2" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    // Only the 2 sendable customers received POSTs (Alex Cooldown was skipped).
+    // Only the 2 sendable customers received POSTs (Alex Blocked was skipped).
     const sentIds = fetchSpy.mock.calls
       .filter(([u, o]) => String(u).endsWith("/admin/reviews/send-request") && o?.method === "POST")
       .map(([, o]) => JSON.parse(o.body).customerId);

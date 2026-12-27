@@ -13,11 +13,9 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../utils/cron-lock', () => ({ ...jest.requireActual('../utils/cron-lock'), runExclusive: jest.fn(async (_name, work) => work()) }));
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn() }));
-jest.mock('../services/messaging/send-window', () => ({ ...jest.requireActual('../services/messaging/send-window'), isWithinSendWindowET: jest.fn(() => true) }));
 
 const { randomUUID } = require('node:crypto');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
-const { isWithinSendWindowET } = require('../services/messaging/send-window');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const Review = require('../services/review-request');
 const staffText = require('../services/staff-review-text');
@@ -57,12 +55,11 @@ postgres('review text from the app', () => {
     trx = await database.transaction();
     mockHandle.trx = trx;
     sendCustomerMessage.mockReset().mockImplementation(async () => ({ sent: true, deliveryOutcome: 'accepted', providerMessageId: `SM${randomUUID().replace(/-/g, '')}` }));
-    isWithinSendWindowET.mockReturnValue(true);
     matt = await tech('Sample Alpha');
     other = await tech('Sample Bravo');
     office = { techRole: 'admin', technicianId: await tech('Sample Office') };
   });
-  afterEach(() => trx.rollback());
+  afterEach(() => { jest.restoreAllMocks(); return trx.rollback(); });
   afterAll(() => database?.destroy());
 
   test('a technician texts his own visit: one text, one link, his name on the request, no Day-3 reminder', async () => {
@@ -133,17 +130,17 @@ postgres('review text from the app', () => {
     expect((await staffText.prepare(asTech(matt), { visitId: open })).cannotSend).toBeNull();
   });
 
-  test('a review text the office typed by hand counts: the technician waits 30 days, the office sees when', async () => {
+  test('a review text the office typed since the visit counts for the technician; the office sees when', async () => {
     const id = await customer();
     const visitId = await visit(id, matt, { scheduled_date: day(-3) });
     const typed = (daysAgo) => trx('sms_log').where({ customer_id: id }).del().then(() => add('sms_log', {
       customer_id: id, direction: 'outbound', from_phone: '+19415550100', to_phone: '+19415550142', status: 'delivered',
       message_body: 'Would you leave us a Google review?', created_at: addETDays(new Date(), -daysAgo), updated_at: addETDays(new Date(), -daysAgo),
     }));
-    await typed(20);
+    await typed(1);
     expect((await staffText.prepare(asTech(matt), { visitId })).cannotSend).toMatch(/already went out/);
     expect(await staffText.prepare(office, { visitId })).toMatchObject({ cannotSend: null, lastAsked: expect.any(String) });
-    await typed(35);
+    await typed(5); // before this visit
     expect((await staffText.prepare(asTech(matt), { visitId })).cannotSend).toBeNull();
   });
 
@@ -344,12 +341,12 @@ postgres('review text from the app', () => {
     expect(texts()).toBe(2);
   });
 
-  test('the 30-day limit holds for a technician on a new visit', async () => {
+  test('a text for an earlier visit, even yesterday, does not hold a technician on a new visit (owner 2026-12-26)', async () => {
     const id = await customer();
-    await add('review_requests', { customer_id: id, token: randomUUID(), status: 'sent', sms_sent_at: addETDays(new Date(), -10), sent_at: addETDays(new Date(), -10) });
+    await add('review_requests', { customer_id: id, token: randomUUID(), status: 'sent', sms_sent_at: addETDays(new Date(), -1), sent_at: addETDays(new Date(), -1) });
     const visitId = await visit(id, matt);
-    expect((await refusal(sendIt(asTech(matt), { visitId }))).message).toMatch(/already went out/);
-    expect(texts()).toBe(0);
+    await sendIt(asTech(matt), { visitId });
+    expect(texts()).toBe(1);
   });
 
   test('a second tap after a slow answer does not text twice, for the office either', async () => {
@@ -380,18 +377,59 @@ postgres('review text from the app', () => {
     expect(texts()).toBe(1);
   });
 
-  test('before the visit is finished: the text goes, and completion starts no automatic text', async () => {
+  test.each([['cadences on', true], ['cadences off', false]])('before the visit is finished: the text goes, and completion starts no automatic text (%s)', async (_label, on) => {
+    jest.replaceProperty(require('../config/feature-gates').gates, 'reviewSequences', on);
     const id = await customer();
     const visitId = await visit(id, matt, { status: 'on_site' });
     await sendIt(asTech(matt), { visitId });
     const started = await Review.enrollPostService({ customerId: id, scheduledServiceId: visitId, serviceType: 'Pest Control', techName: 'Sample Alpha', technicianId: matt });
-    expect(started).toMatchObject({ started: false, reason: 'cooldown' });
+    expect(started).toMatchObject({ started: false, reason: 'staff_texted_this_visit' });
     expect(await trx('review_sequences').where({ customer_id: id })).toEqual([]);
+    expect(await trx('review_requests').where({ customer_id: id })).toHaveLength(1);
     expect(texts()).toBe(1);
   });
 
+  describe('an open Quick Links draft', () => {
+    const hoursAgo = (h) => new Date(Date.now() - h * 3600000);
+    const draftFor = (id, patch) => add('review_requests', { customer_id: id, token: randomUUID().replace(/-/g, ''), status: 'pending', triggered_by: 'auto_inline', ...patch });
+    const mint = (id) => Review.createInline({ customerId: id, armSafetyNet: false, allowReviewed: true });
+
+    test('older than the "left a review" mark is closed, and the new link is newer than the mark', async () => {
+      const id = await customer({ has_left_google_review: true, review_marked_at: hoursAgo(1) });
+      const old = await draftFor(id, { created_at: hoursAgo(2) });
+      const { requestId } = await mint(id);
+      expect(requestId).not.toBe(old);
+      expect((await trx('review_requests').where({ id: old }).first()).status).toBe('suppressed');
+      expect((await mint(id)).requestId).toBe(requestId);
+    });
+
+    test.each([
+      ['made after the mark', { created_at: hoursAgo(0.5) }],
+      ['being sent right now', { created_at: hoursAgo(2), status: 'sending', claimed_at: new Date() }],
+    ])('%s is reused', async (_label, patch) => {
+      const id = await customer({ has_left_google_review: true, review_marked_at: hoursAgo(1) });
+      const draft = await draftFor(id, patch);
+      expect((await mint(id)).requestId).toBe(draft);
+      expect((await trx('review_requests').where({ id: draft }).first()).status).toBe(patch.status || 'pending');
+    });
+  });
+
+  test('a staff text for an earlier visit does not stop the next visit\'s automatic text', async () => {
+    const id = await customer();
+    await sendIt(asTech(matt), { visitId: await visit(id, matt, { scheduled_date: day(-1) }) });
+    const visitId = await visit(id, matt);
+    const started = await Review.enrollPostService({ customerId: id, scheduledServiceId: visitId, serviceType: 'Pest Control', techName: 'Sample Alpha', technicianId: matt });
+    expect(started).toMatchObject({ started: true });
+  });
+
+  test.each([['a technician', () => asTech(matt)], ['the office', () => office]])(
+    'a customer marked as already reviewed can still be texted by %s (owner 2026-12-26)', async (_label, who) => {
+      const visitId = await visit(await customer({ has_left_google_review: true }), matt);
+      await sendIt(who(), { visitId });
+      expect(texts()).toBe(1);
+    });
+
   test.each([
-    ['already reviewed', { has_left_google_review: true }, null, /already left a review/],
     ['no number', { phone: '' }, null, /no mobile number/],
     ['review texts off', {}, { review_request: false }, /turned off review texts/],
   ])('nobody is texted: %s', async (_label, patch, prefs, reason) => {
@@ -405,11 +443,9 @@ postgres('review text from the app', () => {
     expect(texts()).toBe(0);
   });
 
-  test('outside 8 AM to 8 PM nothing is sent or left waiting', async () => {
-    isWithinSendWindowET.mockReturnValue(false);
-    const id = await customer();
-    expect((await refusal(sendIt(asTech(matt), { visitId: await visit(id, matt) }))).message).toMatch(/8 AM to 8 PM/);
-    expect([texts(), (await trx('review_requests').where({ customer_id: id })).length]).toEqual([0, 0]);
+  test('a review text sent by hand carries the staff marker, so it goes at any hour (owner 2026-12-26)', async () => {
+    await sendIt(asTech(matt), { visitId: await visit(await customer(), matt) });
+    expect(sendCustomerMessage.mock.calls[0][0].operatorInitiated).toBe(true);
   });
 
   test('a number that changed after the screen opened is not texted', async () => {

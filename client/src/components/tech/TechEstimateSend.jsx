@@ -15,7 +15,6 @@ const RETRY = 'Something went wrong. Try again.';
 function outcomeOf(err) {
   if (!err.status) return { text: UNKNOWN, reread: true };
   if (err.status === 404) return { text: 'This estimate is no longer in your list.', gone: true };
-  if (err.code === 'outside_hours') return { text: err.message, keep: true };
   if (['office_sends', 'office_first', 'already_sent'].includes(err.code)) return { text: err.message, reread: true };
   if (err.status >= 500) return { text: UNKNOWN, reread: true };
   return { text: err.message || RETRY, keep: true };

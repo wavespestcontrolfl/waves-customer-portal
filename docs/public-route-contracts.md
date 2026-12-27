@@ -9923,7 +9923,7 @@ page from a review-request link. The 1-10 rating, its feedback form and the AI
 review writer are retired (owner ruling 2026-09-29): the page GET returns
 `reviewUrl` — ALWAYS the tracked `/api/rate/:token/go` link (whatever
 GATE_REVIEW_DIRECT_LINK says), null for a customer already
-marked as a reviewer — and the page shows one "Open Google" button; going to
+marked as a reviewer (unless the link was made after the mark) — and the page shows one "Open Google" button; going to
 Google is always the customer's own click. `POST /:token/score`, `/:token/submit`
 and `/:token/generate-review` no longer exist (404). Finalized (legacy-rated)
 requests answer `alreadySubmitted` with no button. Pre-limiter `noStore`
@@ -9942,14 +9942,16 @@ EVERY later review-ask path for the customer in one click (`ReviewService.stopFu
 email on the FIRST tracked click only (`sendReferralInviteEmail`, trigger
 `google_review_click`, once per customer; owner ruling 2026-09-29; never
 delays or breaks the redirect; bot fetches, expired, finalized and
-already-reviewed requests send nothing), and 302s to the location's GBP review
+already-reviewed requests older than the reviewer mark send nothing), and 302s to the location's GBP review
 URL — every failure path degrades to the /rate page, and the ONLY redirect
 targets are config/locations.js googleReviewUrl values (never
 request-derived). ONE deliberate non-failure carve-out (owner ruling,
 2026-08-07 review audit): an EXPIRED but otherwise-valid, non-finalized
 token still 302s to the GBP review URL while recording NOTHING — a willing
 reviewer tapping an old text is not a failure case; finalized asks and
-already-reviewed customers still degrade to /rate. No auth beyond the review-request token; picks nearest GBP
+already-reviewed customers still degrade to /rate, except on a link made after
+the customer was marked as a reviewer (`askNewerThanReviewMark`: staff chose to ask again, owner 2026-12-26), which opens Google
+and whose /rate page shows the button. No auth beyond the review-request token; picks nearest GBP
 by geocoded address. The bare `/api/rate` mount is not itself a route — only
 the token-scoped family is public).
 `/api/reports/project/:token/fdacs-pdf` (read-only; streams the filled, signed

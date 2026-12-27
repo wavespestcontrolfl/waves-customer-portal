@@ -62,11 +62,11 @@ describe('search_knowledge_base leaves an mL label rate out of a tech answer', (
     expect(snippet).toBe(content);
   });
 
-  test('the snippet is still the first 300 characters of the page', async () => {
-    const content = `Default Rate: 5-10 ml/gal\n${'🐝 pollinator note. '.repeat(40)}`;
+  test('a long page with no word of the question is its first 1,500 characters', async () => {
+    const content = `Default Rate: 5-10 ml/gal\n${'🐝 pollinator note. '.repeat(120)}`;
     mockKbRows = [{ id: 1, title: 'Long', content }];
     const [snippet] = await snippets();
-    expect(Array.from(snippet)).toHaveLength(300);
+    expect(Array.from(snippet)).toHaveLength(1500);
     expect(snippet.startsWith('🐝 pollinator note.')).toBe(true);
   });
 
@@ -86,13 +86,13 @@ describe('search_knowledge_base leaves an mL label rate out of a tech answer', (
     const content = `**Pest Control Protocol**\n${steps}`;
     mockKbRows = [
       { id: 1, title: 'Pest Control Protocol', category: 'protocols', content },
-      { id: 2, title: 'Sample Kelp', content: `${'kelp note. '.repeat(60)}` },
+      { id: 2, title: 'Sample Kelp', content: `${'kelp note. '.repeat(200)}` },
     ];
     const [protocol, product] = await snippets();
     expect(content.length).toBeGreaterThan(300);
     expect(content.length).toBeLessThan(2500);
     expect(protocol).toBe(content);
-    expect(Array.from(product)).toHaveLength(300);
+    expect(Array.from(product)).toHaveLength(1500);
   });
 
   test('a protocol page longer than 2,500 characters is cut at 2,500', async () => {

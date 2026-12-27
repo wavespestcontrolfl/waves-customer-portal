@@ -10,7 +10,6 @@ const { isValidNanpNumber, toE164, phoneMatchDigits } = require('../utils/phone'
 const { parseMetaObj, isStandaloneMessageRow } = require('../utils/call-link-override');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { lockSmsPhone } = require('../utils/customer-comms-lock');
-const { websiteLineRefusal } = require('./website-line-contact');
 const { resolveVisitContact, isOnSiteSmsBlocked, phoneKeyOf } = require('./onsite-contact');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -105,9 +104,6 @@ async function handleOnSiteSmsSend(req, res, next, anchorVisitId = null) {
     const { to } = req.body;
     const target = await resolveAdminOnSiteTarget({ req, onSiteVisitId, to, checkSmsBlocked: true });
     if (target.error) return sendError(res, target.status, target.error, target.code);
-
-    const websiteBlock = await websiteLineRefusal(env.fromNumber, target.phone);
-    if (websiteBlock) return sendError(res, 400, websiteBlock, 'WEBSITE_LINE_FIRST_CONTACT');
 
     const policyErr = await checkOnSiteSmsBodyPolicy(env.cleanBody, target.phone);
     if (policyErr) return sendError(res, policyErr.status, policyErr.error);

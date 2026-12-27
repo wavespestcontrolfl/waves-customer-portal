@@ -383,6 +383,18 @@ function reminderSendWindowHold(channel, { smsEnabled = true } = {}) {
   return !isWithinSendWindowET();
 }
 
+// The confirmation's hold: someone it is addressed to who was just in touch gets it at any hour (owner 2026-12-26).
+// The shared sender judges each number again, and safeSendAppointment queues the others for the window's open.
+async function confirmationHeldForMorning(customerId, channel, prefs) {
+  if (!reminderSendWindowHold(channel, { smsEnabled: prefs.smsEnabled })) return false;
+  const customer = await db('customers').where({ id: customerId }).first();
+  if (!customer) return true;
+  const { customerJustEngaged } = require('./messaging/recent-engagement');
+  const { allowedContacts } = await resolveNoticeContacts(customer, prefs.raw, 'confirmation', 'appointment_confirmation');
+  const inTouch = await Promise.all(allowedContacts.map((contact) => customerJustEngaged({ customerId, phone: contact.phone })));
+  return !inTouch.includes(true);
+}
+
 // Office-lane hand-off with a VERIFIED result (codex on-merge round):
 // notification-service catches persistence errors and resolves null, so a
 // bare call can log a successful hand-off while no notification exists —
@@ -3514,7 +3526,7 @@ async function deliverConfirmation(record, { scheduledServiceId, customerId, app
       // request, owner rulings 2026-08-29 and 2026-11-02): the customer chose
       // the moment, so the account holder's text goes now. The sweep's later
       // re-calls never pass it and stay inside the window.
-      if (!customerInitiated && reminderSendWindowHold(confirmationChannel, { smsEnabled: prefs.smsEnabled })) {
+      if (!customerInitiated && await confirmationHeldForMorning(customerId, confirmationChannel, prefs)) {
         // 'both': the customer's requested EMAIL is not subject to the SMS
         // window — send it NOW and defer only the SMS leg via the unmarked
         // row. Idempotent per occurrence, so the sweep's replay (which

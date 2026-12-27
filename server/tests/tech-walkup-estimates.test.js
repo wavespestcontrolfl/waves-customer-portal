@@ -324,7 +324,7 @@ jest.mock('../routes/estimate-public', () => ({
   }),
 }));
 
-const { checkSendWindow, hasValidWalkupConsentExemption } = require('../services/messaging/validators/send-window');
+const { checkSendWindow } = require('../services/messaging/validators/send-window');
 const { findCustomersAtAddress } = require('../services/customer-address-match');
 const walkup = require('../services/tech-walkup-estimates');
 const { sweepUnsentWalkupIntakes, claimIntakeForUnsentAlert } = require('../services/tech-walkup-alerts');
@@ -396,77 +396,14 @@ afterAll(() => {
   process.env = ORIG_ENV;
 });
 
-describe('GUARD 1: any-hour SMS exemption (send-window + twilio isStillValid boundary)', () => {
-  const nightNow = new Date('2026-12-21T03:30:00.000Z');
-  const consentWithin2h = new Date(nightNow.getTime() - 45 * 60 * 1000).toISOString();
-  const consentPast2h = new Date(nightNow.getTime() - (2 * 60 * 60 * 1000 + 1000)).toISOString();
+describe('GUARD 1: a walk-up estimate text goes at any hour', () => {
+  const night = (entryPoint) => checkSendWindow(
+    { channel: 'sms', audience: 'lead', to: '+19415550199', entryPoint }, {}, {}, new Date('2026-12-21T03:30:00.000Z'),
+  );
 
-  const baseInput = (overrides = {}) => ({
-    channel: 'sms',
-    audience: 'lead',
-    to: '+19415550199',
-    entryPoint: 'tech_walkup_estimate_send',
-    walkupConsentExemption: {
-      intakeId: INTAKE_ID,
-      consentAt: consentWithin2h,
-      consentedPhone: '+19415550199',
-      firstSendOnly: true,
-      typedByTech: false,
-    },
-    ...overrides,
-  });
-
-  test('allows first walk-up estimate SMS outside quiet hours strictly inside 2h for the consented phone', () => {
-    expect(checkSendWindow(baseInput(), {}, {}, nightNow)).toEqual({ ok: true });
-    expect(hasValidWalkupConsentExemption(baseInput(), nightNow)).toBe(true);
-  });
-
-  test('BLOCKS after 2 hours from consent_at (quiet hours hold)', () => {
-    const input = baseInput({
-      walkupConsentExemption: { ...baseInput().walkupConsentExemption, consentAt: consentPast2h },
-    });
-    const verdict = checkSendWindow(input, {}, {}, nightNow);
-    expect(verdict.ok).toBe(false);
-    expect(verdict.code).toBe('QUIET_HOURS_HOLD');
-  });
-
-  test('BLOCKS second send (firstSendOnly !== true) outside quiet hours', () => {
-    const input = baseInput({
-      walkupConsentExemption: { ...baseInput().walkupConsentExemption, firstSendOnly: false },
-    });
-    const verdict = checkSendWindow(input, {}, {}, nightNow);
-    expect(verdict.ok).toBe(false);
-    expect(verdict.code).toBe('QUIET_HOURS_HOLD');
-  });
-
-  test('BLOCKS when phone was edited (to !== consentedPhone)', () => {
-    const verdict = checkSendWindow(baseInput({ to: '+19415550188' }), {}, {}, nightNow);
-    expect(verdict.ok).toBe(false);
-    expect(verdict.code).toBe('QUIET_HOURS_HOLD');
-  });
-
-  test('BLOCKS follow-up / non-walkup entryPoints even if exemption object is attached', () => {
-    const verdict = checkSendWindow(baseInput({ entryPoint: 'estimate_followup_cron' }), {}, {}, nightNow);
-    expect(verdict.ok).toBe(false);
-    expect(verdict.code).toBe('QUIET_HOURS_HOLD');
-  });
-
-  test('BLOCKS when typedByTech is true', () => {
-    const input = baseInput({
-      walkupConsentExemption: { ...baseInput().walkupConsentExemption, typedByTech: true },
-    });
-    const verdict = checkSendWindow(input, {}, {}, nightNow);
-    expect(verdict.ok).toBe(false);
-    expect(verdict.code).toBe('QUIET_HOURS_HOLD');
-  });
-
-  test('twilio.js isStillValid boundary re-check rejects if 2h window lapses before SDK handoff', () => {
-    const input = baseInput();
-    let clockTime = new Date(Date.parse(consentWithin2h) + 119 * 60 * 1000);
-    const isStillValid = () => checkSendWindow(input, {}, {}, clockTime)?.ok === true;
-    expect(isStillValid()).toBe(true);
-    clockTime = new Date(Date.parse(consentWithin2h) + 121 * 60 * 1000);
-    expect(isStillValid()).toBe(false);
+  test('the technician pressed Send, so it goes (owner 2026-12-26); an automatic follow-up still waits', () => {
+    expect(night('tech_walkup_estimate_send')).toEqual({ ok: true });
+    expect(night('estimate_followup_cron')).toMatchObject({ ok: false, code: 'QUIET_HOURS_HOLD' });
   });
 });
 
@@ -1603,7 +1540,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     expect(mockState.createEstimateCalls[0].body.leadId).toBeUndefined();
   });
 
-  test('P1-1 & P1-2: typed_by_tech enforces email-only automated follow-ups via server-owned tech_walkup_intakes row, and office delivery consumes first-send SMS exemption', async () => {
+  test('P1-1: typed_by_tech enforces email-only automated follow-ups via server-owned tech_walkup_intakes row', async () => {
     const now = new Date('2026-12-21T02:30:00.000Z');
     const typedIntake = {
       id: INTAKE_ID,
@@ -1643,21 +1580,6 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
       customerId: CUST_ID,
       to: '+19415550122',
     }, null, null, mockDb)).toEqual({ ok: true });
-
-    // P1-2: Office sent the estimate first (intake.send_count is still 0, but estimate.sent_at / deliveryHistory is populated).
-    const normalIntake = {
-      ...typedIntake,
-      typed_by_tech: false,
-      send_count: 0,
-      first_sent_at: null,
-      consent_at: new Date(now.getTime() - 15 * 60 * 1000),
-    };
-    const officeDeliveredEstimate = makeSendableEstimateRow({
-      customer_phone: '+19415550122',
-      status: 'sent',
-      sent_at: new Date(now.getTime() - 5 * 60 * 1000),
-    });
-    expect(walkup.buildWalkupSendExemption(normalIntake, officeDeliveredEstimate, now)).toBeNull();
   });
 
   test('P1-4 & P1-5: address-match failure blocks automatic creator credit + alerts office; null alert receipt releases unsent claim', async () => {

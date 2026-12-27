@@ -122,9 +122,14 @@ function pinFirst(docs, pinKeys) {
   return [...docs.filter((d) => pins.has(d.key)), ...docs.filter((d) => !pins.has(d.key))];
 }
 
-const applySources = (qb, sources) => {
+// `eligible`: { [source]: () => a query for the ids this reader may see }. It narrows BEFORE every cap, so records the
+// reader cannot see never take the places of ones they can. A source it does not name is not narrowed.
+const applySources = (qb, sources, eligible = null) => {
   let query = qb;
   if (RETIRED_SOURCES.length) query = query.whereNotIn('source', RETIRED_SOURCES);
+  for (const [source, ids] of Object.entries(eligible || {})) {
+    query = query.where((either) => either.whereNot('source', source).orWhereIn('source_id', ids()));
+  }
   return sources ? query.whereIn('source', sources) : query;
 };
 const toListItem = (r) => ({ key: docKey(r.source, r.source_id), source: r.source, sourceId: r.source_id, title: r.title, snippet: r.content, metadata: r.metadata });
@@ -145,32 +150,32 @@ function cappedCandidates(inner, scoreSql, bindings) {
     .limit(CHUNK_FETCH_LIMIT);
 }
 
-function vectorRows(literal, sources) {
+function vectorRows(literal, sources, eligible) {
   return cappedCandidates(
-    applySources(db('knowledge_embeddings'), sources)
+    applySources(db('knowledge_embeddings'), sources, eligible)
       .whereNotNull('embedding')
       .whereRaw('1 - (embedding <=> ?::vector) >= ?', [literal, MIN_VECTOR_SIMILARITY]),
     '(1 - (embedding <=> ?::vector))', [literal],
   );
 }
 
-function chunkFtsRows(query, sources) {
+function chunkFtsRows(query, sources, eligible) {
   return cappedCandidates(
-    applySources(db('knowledge_embeddings'), sources)
+    applySources(db('knowledge_embeddings'), sources, eligible)
       .whereRaw("search_vector @@ websearch_to_tsquery('english', ?)", [query]),
     "ts_rank(search_vector, websearch_to_tsquery('english', ?))", [query],
   );
 }
 
-async function vectorList(query, sources) {
-  const embedded = await embedQuery(query);
+async function vectorList(query, sources, { eligible, embedTimeoutMs }) {
+  const embedded = await embedQuery(query, { timeoutMs: embedTimeoutMs });
   if (!embedded.ok) return { list: [], usedVector: false, reason: embedded.reason };
-  const rows = await vectorRows(toVectorLiteral(embedded.vector), sources);
+  const rows = await vectorRows(toVectorLiteral(embedded.vector), sources, eligible);
   return { usedVector: true, list: rows.map(toListItem) };
 }
 
-async function chunkFtsList(query, sources) {
-  return (await chunkFtsRows(query, sources)).map(toListItem);
+async function chunkFtsList(query, sources, eligible) {
+  return (await chunkFtsRows(query, sources, eligible)).map(toListItem);
 }
 
 // The pinned catalog docs the fused lists did not surface (a query whose
@@ -198,11 +203,11 @@ function normalizeAllowedSources(sources) {
 }
 
 /**
- * hybridKnowledgeSearch(query, { limit, sources }) →
+ * hybridKnowledgeSearch(query, { limit, sources, eligible, visibleToTechsOnly, embedTimeoutMs }) →
  *   { results: [{ source, sourceId, title, snippet, score, lists }], usedVector }
  * or null when the search cannot run at all (caller falls back to lane A1).
  */
-async function hybridKnowledgeSearch(query, { limit = 15, sources = null } = {}) {
+async function hybridKnowledgeSearch(query, { limit = 15, sources = null, eligible, visibleToTechsOnly, embedTimeoutMs } = {}) {
   const q = String(query || '').trim();
   if (!q) return null;
   // null = every active source. An empty/all-retired list is a caller bug or retired
@@ -213,10 +218,10 @@ async function hybridKnowledgeSearch(query, { limit = 15, sources = null } = {})
 
   try {
     const [vector, chunkFts, unified] = await Promise.all([
-      vectorList(q, allow).catch((err) => { logger.warn(`[knowledge-index] vector list failed: ${err.message}`); return { list: [], usedVector: false }; }),
-      chunkFtsList(q, allow).catch((err) => { logger.warn(`[knowledge-index] chunk FTS list failed: ${err.message}`); return []; }),
+      vectorList(q, allow, { eligible, embedTimeoutMs }).catch((err) => { logger.warn(`[knowledge-index] vector list failed: ${err.message}`); return { list: [], usedVector: false }; }),
+      chunkFtsList(q, allow, eligible).catch((err) => { logger.warn(`[knowledge-index] chunk FTS list failed: ${err.message}`); return []; }),
       (wants('kb')
-        ? KnowledgeBridge.unifiedSearch(q, { limit: LIST_LIMIT, trustedOnly: true })
+        ? KnowledgeBridge.unifiedSearch(q, { limit: LIST_LIMIT, trustedOnly: true, visibleToTechsOnly })
         : Promise.resolve({ claudeopedia: [], wiki: [] }))
         .catch((err) => { logger.warn(`[knowledge-index] unified list failed: ${err.message}`); return { claudeopedia: [], wiki: [] }; }),
     ]);

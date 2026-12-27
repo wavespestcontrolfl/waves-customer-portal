@@ -11,8 +11,7 @@
  *  - A NEW person (no customer id) needs the technician's confirmation that the person asked for the estimate by text
  *    (`askedForText: true`). The portal stores the time (text_request_confirmed_at) and hands it to the text as its consent
  *    basis (source tech_estimate_on_site_request). A customer on his route needs none.
- *  - The window: the text goes 8 AM to 8 PM ET only (entry point tech_estimate_send is fenced like moving_auto_send), checked
- *    here first so nothing is claimed outside it. A held estimate stays a draft he can send later.
+ *  - No hours limit: the technician chose the moment (owner 2026-12-26; validators/send-window.js).
  *  - The claim: draft to sending under a row lock (the office route's own claim predicates, the same SQL fragments), so a
  *    second tap while the first is sending answers 409 already_sent and the provider is called once.
  *  - A text that does not go is never retried from the phone. The estimate is parked as send_failed (the office can send it
@@ -23,7 +22,6 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const Price = require('./tech-estimate-price');
-const { isWithinSendWindowET } = require('./messaging/send-window');
 const { nanpPhoneProblem } = require('../utils/phone');
 const { SERVER_PRICING_AUTHORITY_SQL, GATED_SEND_AUTHORITY_SQL, gatedSendAuthorityPredicateApplies } = require('./pricing-authority-gate');
 const {
@@ -41,7 +39,6 @@ const refuse = {
   alreadySent: () => new PriceRefusal(409, 'This estimate was already sent.', { code: 'already_sent' }),
   noMobile: () => new PriceRefusal(422, 'This estimate has no mobile number. Ask the office to send it.', { code: 'office_sends' }),
   needsText: () => new PriceRefusal(400, 'Confirm that the person asked for the estimate by text.', { code: 'needs_text_request' }),
-  outsideHours: () => new PriceRefusal(409, 'Texts go out between 8 AM and 8 PM. Send it then, or ask the office.', { code: 'outside_hours' }),
   officeSends: (status = 422) => new PriceRefusal(status, 'The text did not go. The office will send it.', { code: 'office_sends' }),
 };
 
@@ -205,7 +202,6 @@ async function claimForSend(req, id, body, ctx) {
     const unsendable = sendabilityRefusal(row);
     if (unsendable) throw unsendable;
     await verifyLockedRowRaiseOwnership(trx, row, lockedCustomerIds, ctx);
-    if (!isWithinSendWindowET(clock.now())) throw refuse.outsideHours();
     const [claimed] = await claimable(trx, id).update({ status: 'sending', send_method: 'sms', updated_at: clock.now() }).returning('*');
     if (!claimed) throw refuse.alreadySent();
     const consentAt = row.customer_id ? null : clock.now();
@@ -214,7 +210,6 @@ async function claimForSend(req, id, body, ctx) {
   });
 }
 
-const smsHeld = (result) => result?.channels?.sms?.code === 'QUIET_HOURS_HOLD';
 const wasUncertain = (result, error) => (error
   ? !(Number(error.statusCode) >= 400 && Number(error.statusCode) < 500)
   : result?.uncertain === true || Object.values(result?.channels || {}).some((ch) => ch && ch.uncertain));
@@ -232,11 +227,6 @@ async function deliver(claimed, consentAt) {
   } catch (error) {
     return { error };
   }
-}
-
-// The window held the text at its edge: the draft goes back, still his to send.
-async function releaseHeld(id) {
-  await db('estimates').where({ id, status: 'sending' }).update({ status: 'draft', send_method: null, updated_at: clock.now() });
 }
 
 // Nothing (or nothing certain) went. The draft is parked as send_failed, which the office can send and the phone cannot.
@@ -308,17 +298,13 @@ async function ownerLine(req, claimed) {
   }
 }
 
-// What the shared sender did, as the phone's answer. Sent: the stamp, the audit event and the owner line. Held by the
-// window: back to a draft. Anything else: parked for the office, and the office bell rings.
+// What the shared sender did, as the phone's answer. Sent: the stamp, the audit event and the owner line.
+// Anything else: parked for the office, and the office bell rings.
 async function settle(req, claimed, { result, error }) {
   if (result && result.sent) {
     await recordSent(req, claimed);
     const fresh = await db('estimates').where({ id: claimed.id }).first('status', 'sent_at');
     return { id: claimed.id, status: fresh?.status || 'sent', sentAt: fresh?.sent_at || null };
-  }
-  if (!error && smsHeld(result)) {
-    await releaseHeld(claimed.id);
-    throw refuse.outsideHours();
   }
   const uncertain = wasUncertain(result, error);
   await parkForOffice(claimed.id, uncertain ? 'tech_send_uncertain' : 'tech_send_not_sent');

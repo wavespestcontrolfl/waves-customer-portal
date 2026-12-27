@@ -23,8 +23,6 @@ jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMe
 jest.mock('../services/inbound-sms-read', () => ({ markInboundSmsRead: jest.fn(async () => ({})) }));
 const mockSendOwnerReply = jest.fn(async () => ({ outcome: 'sent', applicationId: 'app-1' }));
 jest.mock('../services/recruiting-comms', () => ({ sendOwnerReply: (...a) => mockSendOwnerReply(...a), errorSummary: (e) => (e && e.name) || 'Error' }));
-const mockWebsiteLineRefusal = jest.fn(async () => null);
-jest.mock('../services/website-line-contact', () => ({ websiteLineRefusal: (...a) => mockWebsiteLineRefusal(...a) }));
 
 const express = require('express');
 const db = require('../models/db');
@@ -43,7 +41,7 @@ beforeAll(async () => {
   await new Promise((r) => { server = app.listen(0, r); }); base = `http://127.0.0.1:${server.address().port}`;
 });
 afterAll(() => new Promise((r) => server.close(r)));
-beforeEach(() => { mockSendOwnerReply.mockClear(); mockSendCustomerMessage.mockClear(); mockWebsiteLineRefusal.mockReset(); mockWebsiteLineRefusal.mockResolvedValue(null); });
+beforeEach(() => { mockSendOwnerReply.mockClear(); mockSendCustomerMessage.mockClear(); });
 
 async function reply(role, messageType) {
   db.mockImplementation((table) => (table === 'messages' ? original(messageType) : original(messageType)));
@@ -96,23 +94,7 @@ describe('a staff reply on a website-only line thread', () => {
     return fetch(`${base}/api/admin/dashboard/inbox/m-1/reply`, { method: 'POST', headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' }, body: JSON.stringify({ body: 'Thanks, see you then' }) });
   };
 
-  test('checks the line against the number the reply goes to, and refuses a number that never contacted it', async () => {
-    mockWebsiteLineRefusal.mockResolvedValueOnce('That line is shown only on a Waves website.');
-    const res = await replyOnWebLineThread();
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'That line is shown only on a Waves website.', code: 'WEBSITE_LINE_FIRST_CONTACT' });
-    expect(mockWebsiteLineRefusal).toHaveBeenCalledWith(WEB_LINE, CURRENT_PHONE);
-    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-  });
-
-  test('a check that cannot read fails closed: an error answer, and nothing is sent', async () => {
-    mockWebsiteLineRefusal.mockRejectedValueOnce(Object.assign(new Error('The website-only line contact check could not read the message and call logs'), { code: 'WEBSITE_LINE_UNVERIFIED' }));
-    const res = await replyOnWebLineThread();
-    expect(res.status).toBeGreaterThanOrEqual(500);
-    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-  });
-
-  test('sends from the thread line when that number contacted it', async () => {
+  test('sends from the thread line, with no check on whether that number ever contacted it (owner 2026-12-26)', async () => {
     const res = await replyOnWebLineThread();
     expect(res.status).toBe(200);
     expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);

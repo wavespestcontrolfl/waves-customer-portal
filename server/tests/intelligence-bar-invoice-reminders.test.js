@@ -20,7 +20,6 @@ const { approvalDigest } = require('../utils/approval-digest');
 const db = require('../models/db');
 const Invoices = require('../routes/admin-invoices');
 const Wiring = require('../services/customer-dunning/wiring');
-const SendWindow = require('../services/messaging/send-window');
 const CollectionHold = require('../services/collections/collection-hold');
 const CustomerCredit = require('../services/customer-credit');
 const SmsTemplates = require('../routes/admin-sms-templates');
@@ -102,7 +101,6 @@ beforeEach(() => {
   spies = [
     jest.spyOn(Wiring, 'customerScheduleSummary').mockResolvedValue(null),
     jest.spyOn(Wiring, 'customerScheduleSummaryForInvoice').mockResolvedValue(null),
-    jest.spyOn(SendWindow, 'isWithinSendWindowET').mockReturnValue(true),
     jest.spyOn(CollectionHold, 'customerHasActiveMessagingHoldChecked').mockResolvedValue(false),
     jest.spyOn(CustomerCredit, 'autoApplyWouldApply').mockResolvedValue(false),
     jest.spyOn(SmsTemplates, 'getTemplate').mockResolvedValue('Hi Robin, a friendly reminder about your $129.00 invoice: [pay link]'),
@@ -498,7 +496,6 @@ describe('send_invoice_reminder_now', () => {
   });
 
   test.each([
-    ['outside the 8 AM to 8 PM window', () => SendWindow.isWithinSendWindowET.mockReturnValue(false), 'outside_send_window'],
     ['a paused reminder', () => { state.invoice_followup_sequences[0].status = 'paused'; }, 'wrong_reminder_state'],
     ['a stopped reminder', () => { state.invoice_followup_sequences[0].status = 'stopped'; }, 'wrong_reminder_state'],
     ['no reminder sequence', () => { state.invoice_followup_sequences = []; }, 'no_reminders'],
@@ -520,10 +517,10 @@ describe('send_invoice_reminder_now', () => {
     expect(Invoices.sendReminderNowFromBar).not.toHaveBeenCalled();
   });
 
-  test('the same refusals hold at Confirm, so a card cannot outlive the window', async () => {
+  test('the same refusals hold at Confirm, so a card cannot outlive a hold', async () => {
     const card = await call('send_invoice_reminder_now');
-    SendWindow.isWithinSendWindowET.mockReturnValue(false);
-    expect(await confirm('send_invoice_reminder_now', card)).toMatchObject({ code: 'outside_send_window', preview_changed: true });
+    CollectionHold.customerHasActiveMessagingHoldChecked.mockResolvedValue(true);
+    expect(await confirm('send_invoice_reminder_now', card)).toMatchObject({ code: 'collection_hold', preview_changed: true });
     expect(Invoices.sendReminderNowFromBar).not.toHaveBeenCalled();
   });
 

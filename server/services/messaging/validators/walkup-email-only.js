@@ -6,7 +6,7 @@
  *
  * Cheap pre-guard: runs zero DB queries unless the send carries estimate or
  * walk-up context (`estimateId`, `estimateIds`, `purpose === 'estimate_followup'`,
- * an estimate/walkup `entryPoint`, or `walkupConsentExemption`). Ordered after
+ * or an estimate/walkup `entryPoint`). Ordered after
  * visit/number holds in `sendCustomerMessage` so hold codes keep precedence, and
  * fails closed on lookup errors ONLY when the send is tied to a walk-up intake.
  */
@@ -55,7 +55,7 @@ function hasExplicitEstimateRefs(input) {
 
 function isExplicitWalkupInput(input) {
   if (!input) return false;
-  if (input.walkupConsentExemption || input.metadata?.walkupIntakeId) return true;
+  if (input.metadata?.walkupIntakeId) return true;
   const ep = String(input.entryPoint || '').toLowerCase();
   return ep.includes('walkup');
 }

@@ -344,6 +344,8 @@ describe('the Mac run', () => {
     expect(liveStopReason({ ...on, SITEONE_BOT_DRY_RUN: 'true' }, launch)).toMatch(/changed since launch/);
     expect(liveStopReason({ ...on, SITEONE_BOT_DRY_RUN: 'false ' }, launch)).toMatch(/changed since launch/); // a dry run now: no trim
     expect(liveStopReason({ ...on, SITEONE_CART_ISOLATED: 'true' }, launch)).toMatch(/SITEONE_CART_ISOLATED changed/);
+    expect(liveStopReason({ ...on, SITEONE_SAVED_CARD: 'Spark-4321' }, launch)).toMatch(/SITEONE_SAVED_CARD changed/);
+    expect(liveStopReason(on, { ...launch, SITEONE_SAVED_CARD: 'Spark-4321' })).toMatch(/SITEONE_SAVED_CARD changed/);
     // Technician ordering switched off while the Mac is at the checkout stops that order.
     expect(liveStopReason({ ...on, GATE_TECH_CART_ORDERS: 'false' }, { ...launch, GATE_TECH_CART_ORDERS: 'true' })).toMatch(/GATE_TECH_CART_ORDERS changed/);
     expect(liveStopReason({ ...on, GATE_OFFICE_CART_ORDERS: 'false' }, { ...launch, GATE_OFFICE_CART_ORDERS: 'true' })).toMatch(/GATE_OFFICE_CART_ORDERS changed/);

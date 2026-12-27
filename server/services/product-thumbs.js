@@ -165,6 +165,12 @@ const ALSO = {
   'wd-40': ['wd 40 spray can'],
   'xerographic-copy-paper': ['xerographic copy paper ream'],
   'yeahome-4-in-1-staple-gun': ['yeahome 4 in 1 staple gun yellow'],
+  // The last blanks (owner 2026-12-26). The two LESCO jugs show their own printed label: SiteOne's photos are of another jug and a tote.
+  'lesco-chelated-am': ['lesco chelated am micros turf ornamental liquid micronutrient'],
+  'kobalt-trenching-spade': ['shovel blue handle orange blade'],
+  'sskzchh-trailer-ladder-rack': ['sskzchh trailer ladder rack steel side mount pair 400 lb'],
+  // A look-alike: no shop shows a LENOX pack.
+  'oscillating-multi-tool-blades': ['lenox oscillating multi tool blades pack'],
 };
 
 const wordsOf = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();

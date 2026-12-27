@@ -46,7 +46,9 @@ describe('the equipment on a SOP', () => {
     const sop = await openSop(ROACH);
     expect(names(sop)).toEqual(['B&G sprayer', 'Hoover vacuum', 'Glue boards (optional)', 'Flashlight']);
     expect(sop.gear[0].photo).toMatch(/^data:image\/webp;base64,/);
-    expect(sop.gear.find((item) => item.key === 'vacuum').photo).toBeNull();
+    const unknown = [{ service_line: 'tree_shrub', checklist_items: [{ category: 'Tools', items: [{ item: 'Sample tool', required: true, kit_key: 'sample_tool' }] }] }];
+    const tree = await openSop(TREE, { checklists: unknown });
+    expect(tree.gear.find((item) => item.key === 'sample_tool').photo).toBeNull();
   });
 
   test('a general pest SOP brings the tools of its checklist', async () => {
