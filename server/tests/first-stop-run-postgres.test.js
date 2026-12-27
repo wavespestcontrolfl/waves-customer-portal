@@ -38,6 +38,7 @@ jest.setTimeout(120000);
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { gates } = require('../config/feature-gates');
 const GATES = ['GATE_FIRST_STOP_RUN_TEXT', 'GATE_ONE_TEXT_PER_CUSTOMER_DAY', 'GATE_APP_PROPERTY_SCOPE', 'GATE_APP_PROPERTY_TEXTS'];
+const LINKED = 'GATE_LINKED_JOBS_ONE_INVOICE';
 const TODAY = etDateString();
 
 postgres('one text for a run of homes', () => {
@@ -48,7 +49,7 @@ postgres('one text for a run of homes', () => {
   const savedEnv = {};
 
   beforeAll(async () => {
-    GATES.forEach((g) => { savedEnv[g] = process.env[g]; });
+    [...GATES, LINKED].forEach((g) => { savedEnv[g] = process.env[g]; });
     mockPg = knex({ client: 'pg', connection, pool: { min: 0, max: 6 } });
     TrackTransitions = require('../services/track-transitions');
     trackRunHomes = require('../routes/track-public')._test.runHomes;
@@ -57,6 +58,7 @@ postgres('one text for a run of homes', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     GATES.forEach((g) => { process.env[g] = 'true'; });
+    delete process.env[LINKED];
     gates.techArrivedSms = true;
     sendCustomerMessage.mockImplementation(async () => {
       const sid = `SM${randomUUID().replace(/-/g, '')}`;
@@ -69,7 +71,7 @@ postgres('one text for a run of homes', () => {
   afterEach(() => { gates.techArrivedSms = false; });
 
   afterAll(async () => {
-    GATES.forEach((g) => { if (savedEnv[g] === undefined) delete process.env[g]; else process.env[g] = savedEnv[g]; });
+    [...GATES, LINKED].forEach((g) => { if (savedEnv[g] === undefined) delete process.env[g]; else process.env[g] = savedEnv[g]; });
     if (!mockPg) return;
     await mockPg('audit_log').whereIn('resource_id', made.rows).del();
     await mockPg('audit_log').where({ action: 'track.one_text_per_day.bounced' })
@@ -147,7 +149,7 @@ postgres('one text for a run of homes', () => {
     for (const row of [a, b, d]) outcomes.push((await enRoute(row)).smsOutcome);
     expect(outcomes).toEqual(['sent', 'covered', 'covered']); // 'covered' = no office-side bell or push either
     expect(sentFor()).toEqual([a.id]);
-    expect(sent()[0].body).toMatch(/^Hi Jordan, Alex.* from Waves is on the way\.\n\n/);
+    expect(sent()[0].body).toMatch(/^Hi Jordan, Alex.* from Waves is on the way for your 3 services\.\n\n/);
     expect(sent()[0].body).toContain(`/track/${a.track_view_token}`);
     expect(sent()[0].body).not.toMatch(/homes|Example Court/);
   });
@@ -166,7 +168,7 @@ postgres('one text for a run of homes', () => {
     for (const row of rows) { await enRoute(row); await onSite(row); }
     expect(sentFor()).toEqual([rows[0].id]);
     expect(sentFor('tech_arrived')).toEqual([rows[0].id]);
-    expect(sent('tech_arrived')[0].body).toMatch(/is here for your Quarterly Pest Control\.$/);
+    expect(sent('tech_arrived')[0].body).toMatch(/is here for your 3 services\.$/);
   });
 
   test('every home quiet: silent', async () => {
@@ -320,6 +322,138 @@ postgres('one text for a run of homes', () => {
     expect(await prefsForVisit(row, c.id, a.id, 'test')).toMatchObject({ tech_en_route: false, service_reminder_24h: false });
     expect(await prefsForVisit(row, c.id, a.id, 'test', undefined, { trackText: 'en_route' }))
       .toMatchObject({ tech_en_route: true, tech_arrived: false, service_reminder_24h: false });
+  });
+
+  // Owner 2026-12-27: linked jobs (the Same-day jobs box) get one text each way, from whichever home is tapped or reached first.
+  describe('linked jobs', () => {
+    const detector = require('../services/gps-arrival-detector');
+    const HOMES = [[27.4386, -82.3719], [27.4486, -82.3719], [27.4586, -82.3719]];
+    const at = (home) => ({ lat: HOMES[home][0], lng: HOMES[home][1] });
+    const job = (c, home, start, more = {}) => visit(c, home, start, { estimated_price: 100, ...at(home), ...more });
+    const perVisit = (homes, more = {}) => makeCustomer(homes, { extra: { billing_mode: 'per_visit' }, ...more });
+    const choose = (rows, linked) => mockPg('linked_day_choices').insert(rows.map((r) => ({ scheduled_service_id: r.id, service_date: TODAY, linked })));
+    const states = async (rows) => {
+      const found = await mockPg('scheduled_services').whereIn('id', rows.map((r) => r.id)).select('id', 'track_state');
+      return rows.map((r) => found.find((f) => f.id === r.id).track_state);
+    };
+    // The truck stops (or, engineOff false, rolls by) at a point, as the Bouncie receiver reports it.
+    const truck = (point, current, { engineOff = true } = {}) => {
+      const now = new Date().toISOString();
+      return detector.maybeMarkArrivedFromGps({
+        techStatus: { tech_id: tech, current_job_id: current?.id ?? null, ...point, location_updated_at: now },
+        point: { ...point, reported_at: now, speed_mph: engineOff ? 0 : 10, ...(engineOff ? { engine_off: true, ignition: false } : { ignition: true }) },
+      });
+    };
+    beforeEach(() => { process.env[LINKED] = 'true'; });
+
+    test('linked by hand with a gap and another customer between: one text each way, whichever is tapped first', async () => {
+      const c = await perVisit(['own_home', RENTAL, 'family_home']);
+      const other = await makeCustomer(['own_home']);
+      const rows = [await job(c, 0, '08:00'), await job(c, 1, '12:00'), await job(c, 2, '16:00')];
+      await visit(other, 0, '10:00');
+      await choose(rows, true);
+      for (const row of [rows[2], rows[0], rows[1]]) { await enRoute(row); await onSite(row); }
+      expect(sentFor()).toEqual([rows[2].id]);
+      expect(sent()[0].body).toMatch(/ from Waves is on the way for your 3 services\.\n\n/);
+      expect(sentFor('tech_arrived')).toEqual([rows[2].id]);
+      expect(sent('tech_arrived')[0].body).toMatch(/ from Waves is here for your 3 services\.$/);
+    });
+
+    test('a job the office unlinked gets its own texts, and is not counted', async () => {
+      const c = await perVisit(['own_home', 'family_home', 'own_home']);
+      const rows = [await job(c, 0, '08:00'), await job(c, 1, '09:00'), await job(c, 2, '10:00')];
+      await choose(rows.slice(0, 2), true); await choose([rows[2]], false);
+      for (const row of rows) await enRoute(row);
+      expect(sentFor()).toEqual([rows[0].id, rows[2].id]);
+      expect(sent()[0].body).toMatch(/on the way for your 2 services\./);
+      expect(sent()[1].body).toMatch(/is on the way\.\n/);
+      expect((await trackRunHomes(rows[0])).runHomes).toHaveLength(2);
+      expect(await trackRunHomes(rows[2])).toEqual({});
+    });
+
+    test('two linked jobs at one home are counted; with the linked switch off the text names the service', async () => {
+      const c = await perVisit(['own_home']);
+      const rows = [await job(c, 0, '08:00'), await job(c, 0, '09:00')];
+      await onSite(rows[0]);
+      expect(sent('tech_arrived')[0].body).toMatch(/is here for your 2 services\.$/);
+      delete process.env[LINKED];
+      tech = await makeTech();
+      const d = await perVisit(['own_home']);
+      const [first] = [await job(d, 0, '08:00'), await job(d, 0, '09:00')];
+      await onSite(first);
+      expect(sent('tech_arrived')[1].body).toMatch(/is here for your Quarterly Pest Control\.$/);
+    });
+
+    test('a tenant on the account: linked homes keep their own texts', async () => {
+      const c = await perVisit(['own_home', 'family_home'], { extra: {
+        billing_mode: 'per_visit', service_contact_name: 'Casey Tenant', service_contact_phone: '+19415550199', service_contact_role: 'tenant',
+      } });
+      const rows = [await job(c, 0, '08:00'), await job(c, 1, '09:00')];
+      for (const row of rows) await enRoute(row);
+      expect(new Set(sentFor())).toEqual(new Set(rows.map((r) => r.id)));
+      expect(sent().some((m) => /services/.test(m.body))).toBe(false);
+    });
+
+    test('the several-services text switched off falls back to the standard one; the standard one off silences both', async () => {
+      const c = await perVisit(['own_home', 'family_home']);
+      const [a] = [await job(c, 0, '08:00'), await job(c, 1, '09:00')];
+      const turn = (key, on) => mockPg('sms_templates').where({ template_key: key }).update({ is_active: on });
+      const twilio = require('../services/twilio');
+      const send = () => twilio.sendTechEnRoute(c.id, 'Alex Example', 5, null, { scheduledServiceId: a.id, serviceLabel: '2 services' });
+      try {
+        await turn('linked_jobs_en_route', false);
+        await send();
+        expect(sent()[0].body).toMatch(/is on the way\.\n/);
+        await turn('linked_jobs_en_route', true); await turn('tech_en_route', false);
+        await send();
+        expect(sent()).toHaveLength(1);
+      } finally {
+        await turn('linked_jobs_en_route', true); await turn('tech_en_route', true);
+      }
+    });
+
+    test('one tap, parked at another home: that home is marked, one text, and the rest follow with no tap', async () => {
+      const c = await perVisit(['own_home', RENTAL, 'family_home']);
+      const rows = [await job(c, 0, '08:00'), await job(c, 1, '09:00'), await job(c, 2, '10:00')];
+      await enRoute(rows[0]);
+      expect(await truck(at(1), rows[0])).toMatchObject({ ok: true, serviceId: rows[1].id });
+      expect(await states(rows)).toEqual(['en_route', 'on_property', 'scheduled']);
+      expect(sentFor('tech_arrived')).toEqual([rows[1].id]);
+      expect(sent('tech_arrived')[0].body).toMatch(/is here for your 3 services\.$/);
+      expect(await truck(at(2), rows[1])).toMatchObject({ ok: true, serviceId: rows[2].id }); // the second is not closed yet
+      expect(await truck(at(0), null)).toMatchObject({ ok: true, serviceId: rows[0].id }); // closed: no current job
+      expect(await states(rows)).toEqual(['on_property', 'on_property', 'on_property']);
+      expect(sent('tech_arrived')).toHaveLength(1);
+      expect(sent()).toHaveLength(1);
+    });
+
+    test('next door: the truck still at a reached home marks no neighbor, and a slow drive past marks nothing', async () => {
+      const c = await perVisit(['own_home', 'family_home']);
+      const near = { lat: 27.4389, lng: -82.3719 }; // about 33 m up the street
+      const rows = [await job(c, 0, '08:00'), await job(c, 1, '09:00', near)];
+      await enRoute(rows[0]);
+      expect(await truck({ lat: 27.43885, lng: -82.3719 }, rows[0], { engineOff: false })).toMatchObject({ ok: false, reason: 'nearer_linked_home' });
+      expect(await truck(at(0), rows[0])).toMatchObject({ ok: true });
+      expect(await truck(at(0), rows[0])).toMatchObject({ ok: false });
+      expect(await truck(at(0), null)).toMatchObject({ ok: false, reason: 'linked_home_already_reached' });
+      expect(await states(rows)).toEqual(['on_property', 'scheduled']);
+    });
+
+    test('no arrival without a tap today, for an unlinked home, for another technician, or with a switch off', async () => {
+      const c = await perVisit(['own_home', 'family_home', 'own_home']);
+      const rows = [await job(c, 0, '08:00'), await job(c, 1, '09:00'), await job(c, 2, '10:00')];
+      await choose(rows.slice(0, 2), true); await choose([rows[2]], false);
+      expect(await truck(at(1), null)).toMatchObject({ ok: false });
+      await enRoute(rows[0]);
+      expect(await truck(at(2), rows[0])).toMatchObject({ ok: false });
+      process.env[LINKED] = 'false';
+      expect(await truck(at(1), rows[0])).toMatchObject({ ok: false, reason: 'engine_off_outside_radius' });
+      process.env[LINKED] = 'true';
+      await mockPg('scheduled_services').where({ id: rows[1].id }).update({ technician_id: await makeTech() });
+      expect(await truck(at(1), rows[0])).toMatchObject({ ok: false, reason: 'engine_off_outside_radius' });
+      expect(await states(rows)).toEqual(['en_route', 'scheduled', 'scheduled']);
+      expect(sent('tech_arrived')).toEqual([]);
+    });
   });
 
   describe('the list on the tracker page', () => {

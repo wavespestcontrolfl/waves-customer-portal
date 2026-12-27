@@ -4,6 +4,8 @@ const trackTransitions = require('./track-transitions');
 const { ensureCustomerGeocoded } = require('./geocoder');
 const { recordAuditEvent } = require('./audit-log');
 const { stampedAddressDiverges } = require('./stamped-address');
+const { linkedIdsToWatch } = require('./linked-day-arrival');
+const { etDateString } = require('../utils/datetime-et');
 const { isStaffMaintenanceEnabled } = require('../middleware/staff-maintenance');
 
 const SETTINGS_KEYS = [
@@ -666,6 +668,54 @@ async function markAndAudit({ service, techStatus, destination, distance, point,
   }
 }
 
+// ---- Linked jobs (owner 2026-12-27: one En route tap for the group, "regardless of what home we show up to first") ----
+// The other homes of a linked group are watched too. Only the engine turning off marks one the technician did not tap (a
+// slow drive past is no arrival), and only the nearest home of the group counts.
+
+// When the group was last worked today: the point must be later than that, as it must be later than a tapped En route.
+function lastWorkedToday(services) {
+  const today = etDateString();
+  const stamps = services.flatMap((s) => [s.en_route_at, s.arrived_at])
+    .filter((at) => at && etDateString(new Date(at)) === today).map(timestampMs);
+  return stamps.length ? new Date(Math.max(...stamps)).toISOString() : null;
+}
+
+/**
+ * The home of the technician's linked group the truck is at: { service, destination, distance, started }, or null when
+ * there is no such group today or the truck is outside every home's radius. A home already reached is not the answer
+ * while the technician is on the way to a tapped one; otherwise it is, so a truck still in its driveway marks no
+ * neighbor. A failed read is null: the tapped visit is judged alone, as before.
+ */
+async function nearestLinkedHome({ techStatus, config }) {
+  try {
+    const ids = await linkedIdsToWatch(db, techStatus.tech_id, techStatus.current_job_id);
+    const services = (await Promise.all(ids.map(loadCurrentService))).filter(Boolean);
+    const isTapped = (s) => s.id === techStatus.current_job_id && isEnRouteService(s);
+    const candidates = services.some(isTapped) ? services.filter(isOpenWithoutArrival) : services;
+    const rank = (s) => (isTapped(s) || !isOpenWithoutArrival(s) ? 0 : 1);
+    const [nearest] = candidates.map((service) => ({ service, destination: extractDestination(service) }))
+      .filter((home) => home.destination)
+      .map((home) => ({ ...home, distance: distanceMeters(techStatus.lat, techStatus.lng, home.destination.lat, home.destination.lng) }))
+      .sort((a, b) => a.distance - b.distance || rank(a.service) - rank(b.service));
+    if (!nearest || nearest.distance > config.radiusMeters) return null;
+    return { ...nearest, started: lastWorkedToday(services) };
+  } catch (err) {
+    logger.warn(`[gps-arrival] linked jobs unreadable for technician ${techStatus.tech_id}: ${err.message}`);
+    return null;
+  }
+}
+
+// The engine went off at a linked home other than the current job: this call's answer, or null to judge the current job.
+async function arrivalAtLinkedHome({ techStatus, point, config }) {
+  if (point?.engine_off !== true) return null;
+  const home = await nearestLinkedHome({ techStatus, config });
+  if (!home || home.service.id === techStatus.current_job_id) return null;
+  if (!isOpenWithoutArrival(home.service)) return { ok: false, reason: 'linked_home_already_reached' };
+  const timing = validateSampleTiming({ techStatus, point, service: { en_route_at: home.started } });
+  if (!timing.ok) return { ok: false, reason: timing.reason };
+  return markAndAudit({ ...home, techStatus, point, config, decision: { arrived: true, reason: 'engine_off_at_linked_home' } });
+}
+
 async function maybeMarkArrivedFromGps({ techStatus, point, configOverride = null } = {}) {
   // The live-tracking Bouncie receiver stays online during Staff maintenance
   // so customer maps and raw location freshness keep working. Its arrival
@@ -685,7 +735,8 @@ async function maybeMarkArrivedFromGps({ techStatus, point, configOverride = nul
   if (!config.enabled) return { ok: false, reason: 'disabled' };
 
   const currentJobId = techStatus?.current_job_id;
-  if (!currentJobId) return { ok: false, reason: 'no_current_job' };
+  // Between two linked homes there is no current job: only the engine turning off can say which one this is.
+  if (!currentJobId && point?.engine_off !== true) return { ok: false, reason: 'no_current_job' };
 
   if (engineOffWithoutPosition(point)) {
     await recordEngineOffNoPosition({ techStatus, point, config });
@@ -701,6 +752,10 @@ async function maybeMarkArrivedFromGps({ techStatus, point, configOverride = nul
     await recordSupersededSample({ techStatus, point, config });
     return { ok: false, reason: 'stale_location_sample' };
   }
+
+  const linkedArrival = await arrivalAtLinkedHome({ techStatus, point, config });
+  if (linkedArrival) return linkedArrival;
+  if (!currentJobId) return { ok: false, reason: 'no_current_job' };
 
   let service;
   try {
@@ -743,6 +798,12 @@ async function maybeMarkArrivedFromGps({ techStatus, point, configOverride = nul
       reason: decision.reason,
       distanceMeters: distance,
     };
+  }
+
+  // Rolling slowly past the tapped home to a nearer linked one: the engine turning off decides which it is.
+  if (point?.engine_off !== true) {
+    const nearest = await nearestLinkedHome({ techStatus, config });
+    if (nearest && nearest.service.id !== service.id) return { ok: false, reason: 'nearer_linked_home', distanceMeters: distance };
   }
 
   return markAndAudit({ service, techStatus, destination, distance, point, decision, config });

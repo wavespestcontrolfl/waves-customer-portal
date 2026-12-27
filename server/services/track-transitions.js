@@ -588,12 +588,12 @@ async function claimAndSendEnRoute({ svc, serviceId, opts, staleFieldClears = {}
       }
       const coveredPhones = initEnRouteCoveredPhones();
       let senderRan = false;
-      const result = await sendTrackTextOnce(svc, 'en_route', () => {
+      const result = await sendTrackTextOnce(svc, 'en_route', (extra) => {
         senderRan = true;
         return TwilioService.sendTechEnRoute(svc.customer_id, techName, etaMinutes, trackToken, {
           operatorInitiated: ['tech', 'admin'].includes(String(opts.actorType || '')),
           notificationEventKey: enRouteNotificationKey(svc, attemptAt),
-          scheduledServiceId: svc.id, ...enRouteOnSiteOpt(coveredPhones),
+          scheduledServiceId: svc.id, ...enRouteOnSiteOpt(coveredPhones), ...extra,
         });
       }, { fence: attemptFence, technicianId: svc.technician_id });
       enRouteCtx = await finalizeEnRouteOnSite(svc, { senderRan, coveredByRun: result?.coveredByRun, coveredPhones, techName, etaMinutes });

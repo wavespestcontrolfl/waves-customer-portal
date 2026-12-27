@@ -174,6 +174,14 @@ async function dispatchGroupedSiblingEnRoute(row, ctx = null) {
   await vr.notifyGroupedSiblingAdminOnSite({ scheduledServiceId: row.id, kind: 'en_route', customerId: row.customer_id, coveredPhones: inputs.coveredPhones, context, includeSelf: !ctx });
 }
 
+// The on-the-way text. One that speaks for several jobs (`serviceLabel`, "3 services", one-text-per-day.js) has its own
+// template. The standard one still decides whether a text goes out at all, and stands in when that one is off or missing.
+async function enRouteBody(vars, serviceLabel, context) {
+  const standard = await smsTemplatesRouter.getTemplate("tech_en_route", vars, context);
+  if (!standard || !serviceLabel) return standard;
+  return (await smsTemplatesRouter.getTemplate("linked_jobs_en_route", { ...vars, service_type: serviceLabel }, context)) || standard;
+}
+
 function enRouteContactTrackVars(customerContact, customer, contact, trackClause, trackUrl) {
   return customerContact.enRouteTrackerVarsForContact(customer, contact, { trackClause, trackUrl });
 }
@@ -2138,7 +2146,7 @@ const fallbackProvenanceStamp = (opts) => ({
    * Phase 1 callers always pass a token (minted by migration backfill);
    * legacy callers that pass nothing still get a sensible bodyless message.
    */
-  async sendTechEnRoute(customerId, techName, etaMinutes, trackToken = null, { operatorInitiated = false, notificationEventKey = null, scheduledServiceId = null, onSiteCoveredPhones = null } = {}) {
+  async sendTechEnRoute(customerId, techName, etaMinutes, trackToken = null, { operatorInitiated = false, notificationEventKey = null, scheduledServiceId = null, onSiteCoveredPhones = null, serviceLabel = null } = {}) {
     const customer = await db("customers").where({ id: customerId }).first();
     // The visit's NON-primary saved property owns the en-route toggle (app
     // property scope, PR 3; enforced under GATE_APP_PROPERTY_TEXTS, shadow-
@@ -2265,12 +2273,12 @@ const fallbackProvenanceStamp = (opts) => ({
         const firstName = firstNameFrom(contact.name) || customer.first_name || "";
         let body = null;
         if (typeof smsTemplatesRouter.getTemplate === "function") {
-          body = await smsTemplatesRouter.getTemplate("tech_en_route", {
+          body = await enRouteBody({
             first_name: firstName,
             tech_name: customerTechName,
             eta_line: etaLine,
             ...enRouteContactTrackVars(customerContact, customer, contact, trackClause, trackUrl),
-          }, { workflow: "tech_en_route", entity_type: "customer", entity_id: customerId });
+          }, serviceLabel, { workflow: "tech_en_route", entity_type: "customer", entity_id: customerId });
         }
         if (!body) {
           logger.warn(
