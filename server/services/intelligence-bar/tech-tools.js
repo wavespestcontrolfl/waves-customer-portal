@@ -135,6 +135,20 @@ Use for: "how do I treat chinch bugs in St. Augustine?", "what causes brown patc
     },
   },
   {
+    name: 'search_staff_documents',
+    description: `Search the company's staff documents: policies, step-by-step procedures (SOPs) and forms, as issued and in force now. It holds only the ones this person can open.
+Use for: "what's the policy on time off?", "what do I do after a spill?", "can I take the truck home?", "what are the paid holidays?"
+Say which document and section the answer is from. If results do not answer it, pick the closest title in documents and call again with document set to it. If nothing covers it, say the staff documents do not cover it and to ask the office; never fill in a rule yourself. It cannot sign or fill in anything.`,
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'What to search for' },
+        document: { type: 'string', description: 'Exact title from an earlier result, to read that whole document' },
+      },
+      required: ['query'],
+    },
+  },
+  {
     name: 'get_my_truck_kit',
     description: `What rides on the tech's own truck: every item, any open missing/damaged alert, when the last truck check was and whether one is due, and today's tool gaps ("Not on your truck").
 Use for: "what's on my truck?", "is my truck check due?", "am I missing anything for today?"`,
@@ -272,6 +286,7 @@ const TECH_TOOL_HANDLERS = {
   get_mix_sheet: (input, { techId, technician }) => getMixSheet(input, { techId, technician }),
   check_customer_status: (input, { techId, technician }) => checkCustomerStatus(input, techId, { technician }),
   search_knowledge_base: (input, { forTech, technician }) => searchKnowledgeBase(input.query, { forTech, technician }),
+  search_staff_documents: (input, { technician }) => require('./staff-document-search').searchStaffDocuments(input, { technician }),
   get_weather_conditions: (_input, { techId }) => getWeatherConditions(techId),
   get_my_truck_kit: (_input, { techContext }) => getMyTruckKit(techContext),
   get_lawn_stop_context: (input, { techId, technician, forTech }) => require('./lawn-field-tools').getLawnStopContext(input, {

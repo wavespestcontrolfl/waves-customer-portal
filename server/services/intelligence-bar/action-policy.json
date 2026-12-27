@@ -2090,6 +2090,14 @@
     "approval": null,
     "scope": "broad"
   },
+  "search_staff_documents": {
+    "module": "tech-tools.js",
+    "domain": "tech",
+    "kind": "read",
+    "role": "technician_or_admin",
+    "approval": null,
+    "scope": "broad"
+  },
   "search_messages": {
     "module": "comms-tools.js",
     "domain": "comms",

@@ -400,7 +400,7 @@ const SCOPE_SNAPSHOT = {
     // Operator free text passed through verbatim (a name or address can be
     // typed into any of these): technician notes and call snippets, restock
     // reasons, the pricing changelog, estimate service_interest, lost reasons.
-    'get_estimate_funnel', 'get_lost_analysis', 'get_restock_queue', 'recent_pricing_changes', 'search_field_intelligence', 'search_knowledge_base',
+    'get_estimate_funnel', 'get_lost_analysis', 'get_restock_queue', 'recent_pricing_changes', 'search_field_intelligence', 'search_knowledge_base', 'search_staff_documents',
     // customers.lead_source is operator free text ("Referral — <name>"); commit
     // messages and PR titles are developer free text where customer details
     // have appeared (AGENTS.md).

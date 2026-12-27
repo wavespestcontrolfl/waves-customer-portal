@@ -132,6 +132,7 @@ describe('base prompt on /query', () => {
     expect(system).toContain('TECH FIELD PORTAL CONTEXT');
     expect(system).not.toContain('create_customer');
     expect(system).not.toContain('contact@wavespestcontrol.com');
+    expect(system).toContain('Search the staff documents the technician can open');
     expect(system).not.toContain('get_call_log');
     expect(system).not.toContain('create_customer_link');
     expect(system).not.toContain('command center');

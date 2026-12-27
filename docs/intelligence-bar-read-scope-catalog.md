@@ -177,6 +177,8 @@ old list).
   can be tied to a customer), and vendor-invoice rows carry sender names,
   addresses and subjects like the other email readers. Mileage and activity
   readers return aggregates only and stay `none`.
+- `search_staff_documents` is `broad`: issued staff documents are operator text (`staff-document-search.js`).
+  It reads only what the login can open on the Staff documents page, never signatures or filled-in forms.
 - `search_field_intelligence`, `search_knowledge_base`, `get_restock_queue`,
   `recent_pricing_changes`, `get_estimate_funnel` and `get_lost_analysis` are `broad` (self-sweep of
   every `none` reader after round 11): each returns operator free text

@@ -24,6 +24,10 @@ test.each(['How much Arena goes in half a gallon?', "What's the Arena rate"])('%
   expect(registry.initialTools('dispatch', scope).map(t => t.name)).toContain('get_product_info');
 });
 
+test.each(["What's our policy on time off?", 'What are the paid holidays'])('%s: a company-rule question finds the staff documents', (prompt) => {
+  expect(likelyTools({ prompt, scope: { ...scope, context: 'customers' } }).map(d => d.name)).toContain('search_staff_documents');
+});
+
 test('a gate code question does not offer the switch tools', () => {
   expect(pick('What is the gate code for this house?')).toEqual([]);
 });
