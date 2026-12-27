@@ -1,0 +1,169 @@
+// Diagnose: photos become a short list from the approved library, and only an approved answer is ever attached (owner 2026-12-27).
+jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/inventory-restock-queue', () => ({ orderStateFor: jest.fn() }));
+const mockRows = { diagnose_answer_approvals: [], products_catalog: [] };
+jest.mock('../models/db', () => {
+  const db = (table) => {
+    const query = { whereIn: () => query, where: () => query, select: async () => mockRows[table] };
+    return query;
+  };
+  return db;
+});
+
+const { dispatchWithFallback } = require('../services/llm/call');
+const { orderStateFor } = require('../services/inventory-restock-queue');
+const { readDiagnosis } = require('../services/diagnose-read');
+const { PROBLEMS, opensAlone, withLookAlikes } = require('../services/diagnose-library');
+const { allAnswers } = require('../services/diagnose-answers');
+const ANSWERS = require('../data/diagnose-answers.json');
+
+const PHOTO = { data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46]).toString('base64'), mediaType: 'image/jpeg' };
+const viewer = { isAdmin: true, actorId: 'o' };
+const productsOf = ({ use, better }) => [use, better].flatMap((part) => (part?.products || []).map((name, i) => ({ name, epa: [part.label].flat()[i]?.epa })));
+// The two looks, through the dispatcher's own rule: an answer the caller refuses is never returned as good.
+const looks = (...answers) => {
+  const left = [...answers];
+  dispatchWithFallback.mockImplementation(async (_policy, _payload, { validate }) => {
+    const json = left.shift();
+    return json && !validate({ json }) ? { ok: true, json } : { ok: false };
+  });
+};
+const picked = (picks, over) => ({ shows: 'problem', grass: 'unknown', picks, text_name: '', text: '', ...over });
+const best = (...pairs) => ({ best: pairs.map(([slug, sure]) => ({ slug, sure })) });
+const read = (over) => readDiagnosis({ images: [PHOTO], viewer, ...over });
+const rowNamed = ({ result }, slug) => result.rows.find((row) => row.slug === slug);
+
+async function approve(...slugs) {
+  const lines = await allAnswers();
+  mockRows.diagnose_answer_approvals = lines.filter(({ slug }) => slugs.includes(slug)).map(({ slug, hash }) => ({ slug, content_hash: hash }));
+}
+
+beforeEach(async () => {
+  jest.clearAllMocks();
+  orderStateFor.mockResolvedValue(new Map());
+  const names = new Map(ANSWERS.flatMap(productsOf).map(({ name, epa }) => [name, epa]));
+  mockRows.products_catalog = [...names].map(([name, epa], i) => ({ id: `p${i}`, name, tech_selectable: true, epa_reg_number: epa }));
+  await approve(...ANSWERS.map(({ slug }) => slug));
+});
+
+test('two looks: the whole approved list, then the picks beside what they are mistaken for', async () => {
+  looks(picked(['ghost-ant', 'made-up-ant']), best(['ghost-ant', 'likely'], ['made-up-ant', 'yes'], ['pharaoh-ant', 'no']));
+  const { ok, result } = await read();
+  expect(ok).toBe(true);
+  const [first, second] = dispatchWithFallback.mock.calls.map(([, payload]) => payload.system);
+  expect(first).toContain('ghost-ant | ');
+  expect(first).not.toMatch(/Advion|0\.5 g/);
+  expect(second).toContain('## ghost-ant');
+  expect(second).toContain('## pharaoh-ant'); // ghost ant's own page never names it: the link is written on the other side
+  expect(result.rows.map(({ slug }) => slug)).toEqual(['ghost-ant', 'pharaoh-ant']);
+  expect(rowNamed({ result }, 'ghost-ant')).toMatchObject({ note: 'Dark head, pale body and legs', answer: { answer: 'use', use: { amount: '0.5 g per spot along the trail', products: [{ name: 'Advion Ant Bait Gel' }] } } });
+  expect(result.check).toBe('Look at the body color');
+});
+
+test('rows read A to Z, never by how sure the model is', async () => {
+  looks(picked(['white-footed-ant']), best(['white-footed-ant', 'likely'], ['ghost-ant', 'no']));
+  expect((await read()).result.rows.map(({ name }) => name)).toEqual(['Ghost Ant', 'White-Footed Ant'].map((name) => expect.stringMatching(new RegExp(`^${name}$`, 'i'))));
+});
+
+test('a line he has not approved, or approved and then changed, is Ask Adam with none of its words', async () => {
+  for (const approvals of [[], [{ slug: 'ghost-ant', content_hash: 'an older reading' }]]) {
+    mockRows.diagnose_answer_approvals = approvals;
+    looks(picked(['ghost-ant']), best(['ghost-ant', 'yes']));
+    const outcome = await read();
+    expect(rowNamed(outcome, 'ghost-ant').answer).toEqual({ answer: 'adam' });
+    expect(outcome.result.check).toBeNull();
+    expect(JSON.stringify(outcome.result)).not.toMatch(/Advion|0\.5 g|Dark head, pale body and legs/);
+  }
+});
+
+test('a product hidden from technicians is never shown: Ask Adam, or the better pick left out', async () => {
+  const kieserite = mockRows.products_catalog.find(({ name }) => name === 'Kieserite');
+  kieserite.tech_selectable = false;
+  mockRows.products_catalog.find(({ name }) => name === 'PT Wasp-Freeze II').tech_selectable = false;
+  looks(picked(['paper-wasp', 'magnesium-deficiency-palm']), best(['paper-wasp', 'likely'], ['magnesium-deficiency-palm', 'no']));
+  const outcome = await read();
+  expect(rowNamed(outcome, 'paper-wasp').answer.answer).toBe('adam');
+  expect(rowNamed(outcome, 'magnesium-deficiency-palm').answer).toMatchObject({ answer: 'use', better: null });
+  expect(JSON.stringify(outcome.result)).not.toMatch(/Wasp-Freeze|Kieserite/);
+});
+
+test('a brown patch always shows all four, and none of them opens by itself', async () => {
+  looks(picked(['large-patch']), best(['large-patch', 'yes']));
+  const { result } = await read();
+  expect(result.rows.map(({ slug }) => slug).sort()).toEqual(['chinch-bug', 'drought-irrigation-stress', 'large-patch', 'take-all-root-rot']);
+  expect(result.open).toBeNull();
+});
+
+describe('opens by itself', () => {
+  const openOf = async (...pairs) => { looks(picked(pairs.map(([slug]) => slug)), best(...pairs)); return (await read()).result.open; };
+  test('only when the sign is seen and nothing else is as sure', async () => {
+    expect(await openOf(['ghost-ant', 'yes'], ['pharaoh-ant', 'no'])).toBe('ghost-ant');
+    expect(await openOf(['ghost-ant', 'likely'])).toBeNull();
+    expect(await openOf(['ghost-ant', 'yes'], ['pharaoh-ant', 'yes'])).toBeNull();
+  });
+  test('never when a look-alike would change what to do, or a photo cannot settle it', () => {
+    expect(opensAlone('graphiola-false-smut')).toBe(false);
+    expect(opensAlone('large-patch')).toBe(false);
+    expect([...PROBLEMS.keys()].filter(opensAlone).length).toBeGreaterThan(20);
+  });
+  test('never when the second look failed', async () => {
+    looks(picked(['ghost-ant']));
+    const { result } = await read();
+    expect(result.rows).toHaveLength(1);
+    expect(result.open).toBeNull();
+  });
+});
+
+describe('on a visit', () => {
+  const visit = { id: 'v1', grassType: 'st_augustine', otherGrasses: [], cultivar: null, taurusHigh: true };
+  const answerOn = async (slug, line, over) => { looks(picked([slug]), best([slug, 'likely'])); return rowNamed(await read({ line, visit: { ...visit, ...over } }), slug).answer; };
+  test('another service\'s problem is Ask Adam', async () => {
+    expect((await answerOn('ghost-ant', 'pest')).answer).toBe('use');
+    expect((await answerOn('ghost-ant', 'lawn')).answer).toBe('adam');
+    expect((await answerOn('mealybug', 'tree_shrub')).answer).toBe('use');
+    expect((await answerOn('mealybug', 'pest')).answer).toBe('adam');
+  });
+  test('a lawn product waits when the grass is not known or the label keeps off it', async () => {
+    expect(await answerOn('doveweed', 'lawn')).toMatchObject({ answer: 'use' });
+    expect((await answerOn('doveweed', 'lawn', { grassType: null })).answer).toBe('adam');
+    expect((await answerOn('doveweed', 'lawn', { grassType: 'bahia' })).answer).toBe('adam');
+  });
+  test('a strong Taurus spray waits unless this home has room for it this year', async () => {
+    expect((await answerOn('carpenter-ant', 'pest')).answer).toBe('use');
+    expect((await answerOn('carpenter-ant', 'pest', { taurusHigh: false })).answer).toBe('adam');
+  });
+  test('off a visit the home is not known, so Taurus waits', async () => {
+    looks(picked(['carpenter-ant']), best(['carpenter-ant', 'likely']));
+    expect(rowNamed(await read({ line: 'pest' }), 'carpenter-ant').answer.answer).toBe('adam');
+  });
+});
+
+test('termites are never a product, whatever is approved', async () => {
+  looks(picked(['drywood-termite']), best(['drywood-termite', 'yes']));
+  expect(rowNamed(await read(), 'drywood-termite').answer).toMatchObject({ answer: 'adam' });
+});
+
+test('something that stings carries its safety line', async () => {
+  looks(picked(['fire-ant']), best(['fire-ant', 'likely']));
+  expect(rowNamed(await read(), 'fire-ant').safety).toMatch(/Stings burn/);
+});
+
+test('nothing on the list fits: no rows, and no second look is paid for', async () => {
+  looks(picked([]));
+  expect((await read()).result).toMatchObject({ shows: 'problem', rows: [], open: null });
+  expect(dispatchWithFallback).toHaveBeenCalledTimes(1);
+});
+
+test('a label is read as Identify reads it; an answer off the list, or no photo, is refused', async () => {
+  looks(picked([], { shows: 'label', text_name: 'LESCO Crosscheck Plus', text: 'EPA Reg. No. 10404-120' }));
+  expect((await read()).result.text).toMatchObject({ category: 'label', name: 'LESCO Crosscheck Plus' });
+  looks(picked(['not-a-slug']));
+  expect(await read()).toMatchObject({ ok: false, status: 503 });
+  expect(await readDiagnosis({ images: [], viewer })).toMatchObject({ ok: false, status: 400 });
+});
+
+test('the look-alikes of every pick fit in one look', () => {
+  expect(withLookAlikes(['ghost-ant'], 10)).toContain('pharaoh-ant');
+  expect(withLookAlikes([...PROBLEMS.keys()].slice(0, 5), 10)).toHaveLength(10);
+});

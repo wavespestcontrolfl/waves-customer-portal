@@ -6,8 +6,10 @@
 const db = require('../models/db');
 const ANSWERS = require('../data/diagnose-answers.json');
 const LOOK_FOR = require('../data/stop-look-for.json');
-const { grassNotes } = require('../config/grass-notes');
+const { grassNotes, lawnGrassNote } = require('../config/grass-notes');
+const { COUNTED_NAME_SOURCE } = require('../../shared/taurus-concentration.cjs');
 const { approvalContentHash } = require('./species-catalog-approval');
+const { orderStateFor } = require('./inventory-restock-queue');
 const { approvedStaffEntry, staffEntry } = require('./species-staff-entry');
 
 const SECTIONS = { lawn: 'Lawn', palms: 'Palms', shrubs: 'Shrubs' };
@@ -60,6 +62,48 @@ async function allAnswers() {
   }));
 }
 
+// ── What a technician reads ──
+
+const SECTIONS_OF = { lawn: ['Lawn'], tree_shrub: ['Palms', 'Shrubs'] };
+const COUNTED_YEARLY = new RegExp(COUNTED_NAME_SOURCE, 'i');
+// Off a visit a lawn is taken to be St. Augustine (owner 2026-12-26).
+const lawnOf = (visit) => (visit.id ? visit : { grassType: 'st_augustine' });
+
+// Why an approved product still waits for Adam on this stop: the problem is another service's, the lawn's grass is not known or the
+// product stays off it, or the home may have no room left this year for a strong Taurus spray.
+function waitsForAdam(section, products, visit) {
+  if (visit.id && !(SECTIONS_OF[visit.line] || ['Pest']).includes(section)) return true;
+  const { grassType } = lawnOf(visit);
+  if (section === 'Lawn' && (!grassType || products.some(({ name }) => grassNotes(name)?.[grassType]?.stop))) return true;
+  return !visit.taurusHigh && products.some(({ name }) => COUNTED_YEARLY.test(name));
+}
+
+function technicianPart(part, section, visit, orders) {
+  return {
+    ...part,
+    grass: section === 'Lawn' ? part.products.map(({ name }) => lawnGrassNote(name, lawnOf(visit))).filter(Boolean) : [],
+    products: part.products.map(({ id, name }) => ({ id, name, order: orders.get(String(id)) || null })),
+  };
+}
+
+const allReady = (part) => Boolean(part?.products.every(({ ready }) => ready));
+
+/** What to do about each problem on this stop, by slug. Nothing the owner has not approved as it reads now: that is Ask Adam. */
+async function answersFor(slugs, visit) {
+  const rows = slugs.map((slug) => BY_SLUG.get(slug)).filter(Boolean);
+  const approved = rows.length ? new Map((await approvals().whereIn('slug', slugs).select('slug', 'content_hash')).map((row) => [row.slug, row.content_hash])) : new Map();
+  const mine = rows.filter((row) => approved.get(row.slug) === row.hash);
+  const products = await productsByName(mine);
+  const shaped = new Map(mine.map((row) => [row.slug, { ...shape(row, products), section: sectionOf(row.slug) }]));
+  const ids = [...shaped.values()].flatMap(({ use, better }) => [use, better].filter(allReady).flatMap((part) => part.products.map(({ id }) => id)));
+  const orders = await orderStateFor([...new Set(ids)], visit.viewer);
+  return new Map(slugs.map((slug) => {
+    const { hash: _hash, use, better, ...answer } = shaped.get(slug) || {};
+    if (!answer.answer || (use && (!allReady(use) || waitsForAdam(answer.section, use.products, visit)))) return [slug, { answer: 'adam', check: answer.check, sign: answer.sign }];
+    return [slug, { ...answer, use: use && technicianPart(use, answer.section, visit, orders), better: allReady(better) ? technicianPart(better, answer.section, visit, orders) : null }];
+  }));
+}
+
 /** Approves an answer as the owner read it: `hash` is that reading's, so one that changed since is refused. */
 async function approveAnswer({ slug, hash, by }) {
   const row = BY_SLUG.get(slug);
@@ -76,4 +120,4 @@ async function holdAnswer({ slug }) {
   return { statusCode: 200, success: true };
 }
 
-module.exports = { allAnswers, approveAnswer, holdAnswer };
+module.exports = { allAnswers, answersFor, approveAnswer, holdAnswer };
