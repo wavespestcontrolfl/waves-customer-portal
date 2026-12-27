@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Admin audit 2026-12-19 (Equipment, Maintenance tab): search comes before the
 // filters, the Status filter offers only what the list holds, an asset nobody
-// rated says so, and the two forms say why they will not save. Synthetic rows only.
+// rated shows no condition, and the two forms say why they will not save. Synthetic rows only.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
@@ -99,20 +99,15 @@ describe('search and filters', () => {
     expect(screen.getByRole('combobox', { name: 'Category' })).toHaveValue('');
   });
 
-  it('lays the cards out in columns of at least 340 px on a wide screen', async () => {
-    mount();
-    const card = (await screen.findByText(TRUCK.name)).closest('[class*="p-4"]');
-    expect(card.parentElement.className).toContain('minmax(340px,1fr)');
-  });
 });
 
 describe('condition', () => {
-  it('an asset nobody rated says Not rated, and sorts after the rated ones', async () => {
+  it('an asset nobody rated shows no condition, and sorts after the rated ones', async () => {
     mount();
-    await screen.findByText(REEL.name);
-    const reelCard = screen.getByText(REEL.name).closest('[class*="p-4"]');
-    expect(within(reelCard).getByText('Not rated')).toBeInTheDocument();
-    expect(within(reelCard).queryByText('5/10')).not.toBeInTheDocument();
+    const row = (await screen.findByText(REEL.name)).closest('li');
+    expect(within(row).queryByText(/Condition/)).not.toBeInTheDocument();
+    expect(screen.getByText('Condition 3/10').className).toContain('text-alert-fg');
+    expect(screen.getByText('Condition 6/10').className).not.toContain('text-alert-fg');
     fireEvent.change(screen.getByRole('combobox', { name: 'Sort by' }), { target: { value: 'condition' } });
     expect(cards()).toEqual([SPRAYER.name, TRUCK.name, REEL.name]);
   });

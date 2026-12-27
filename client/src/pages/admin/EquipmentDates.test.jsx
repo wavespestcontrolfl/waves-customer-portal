@@ -36,9 +36,8 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 async function openVerification() {
   const view = render(<EquipmentCalibrationPanel />);
-  await screen.findByRole('option', { name: /Synthetic rig/ });
-  fireEvent.change(view.container.querySelector('select'), { target: { value: id } });
-  fireEvent.click(await screen.findByRole('button', { name: 'Verify Calibration', exact: true }));
+  fireEvent.click(await screen.findByRole('button', { name: /Synthetic rig/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Verify', exact: true }));
   return view;
 }
 
@@ -51,10 +50,10 @@ describe('Equipment calendar dates', () => {
   it('preserves purchase, warranty, due and mileage days while formatting actual timestamps in Eastern time', async () => {
     render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
     const name = await screen.findByText(asset.name, { exact: true });
-    expect(screen.getByText('(11/1/2026)')).toBeInTheDocument();
+    expect(screen.getByText('Next: Next inspection, 11/1/2026')).toBeInTheDocument();
     fireEvent.click(name);
     expect(await screen.findByText('1/1/2026', { exact: true })).toBeInTheDocument();
-    expect(screen.getByText('Expires 3/8/2026')).toBeInTheDocument();
+    expect(screen.getByText('3/8/2026', { exact: true })).toBeInTheDocument();
     expect(screen.getByText('12/31/2026', { exact: true })).toBeInTheDocument();
     expect(screen.getByText('12/31/2025', { exact: true })).toBeInTheDocument();
     expect(await screen.findByText('1/2/2026', { exact: true })).toBeInTheDocument();
@@ -80,10 +79,10 @@ describe('Equipment calendar dates', () => {
     ['2026-11-01', '2026-11-01T17:00:00.000Z'],
   ])('serializes noon Eastern on %s with the correct daylight-saving offset', async (day, expected) => {
     const view = await openVerification();
-    fireEvent.change(measuredInput('Measured sqft'), { target: { value: '1000' } });
-    fireEvent.change(measuredInput('Measured gallons'), { target: { value: '2' } });
+    fireEvent.change(measuredInput('Square feet sprayed'), { target: { value: '1000' } });
+    fireEvent.change(measuredInput('Gallons used'), { target: { value: '2' } });
     fireEvent.change(view.container.querySelector('input[type="date"]'), { target: { value: day } });
-    fireEvent.click(screen.getByRole('button', { name: 'Mark Field Verified', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
     await waitFor(() => expect(requests.some(r => r.options.method === 'POST')).toBe(true));
     const write = requests.find(r => r.options.method === 'POST');
     expect(JSON.parse(write.options.body)).toEqual({
@@ -95,6 +94,6 @@ describe('Equipment calendar dates', () => {
   it('treats calibration expiry and verification values as timestamps', async () => {
     await openVerification();
     expect(screen.getByText('3/8/2026', { exact: true })).toBeInTheDocument();
-    expect(screen.getByText('Verified 12/31/2025', { exact: true })).toBeInTheDocument();
+    expect(screen.getByText('12/31/2025', { exact: true })).toBeInTheDocument();
   });
 });

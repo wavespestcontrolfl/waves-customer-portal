@@ -15,6 +15,7 @@ const { etDateString, etParts, addETDays } = require('../utils/datetime-et');
 const { runBoundedPool, effectivePoolConcurrency } = require('../utils/bounded-pool');
 const techProjection = require('../services/equipment-tech-projection');
 const { sendCharts } = require('../services/chart-window');
+const { productThumb } = require('../services/product-thumbs');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 // These reports feed the owner-only Costs workspace. The shared fleet
@@ -176,7 +177,7 @@ router.get('/', async (req, res, next) => {
     const equipment = await query;
 
     // Enrich with next maintenance info (2 batch queries instead of 3*N N+1)
-    const enriched = await enrichEquipmentWithMaintenance(db, equipment);
+    const enriched = (await enrichEquipmentWithMaintenance(db, equipment)).map(eq => ({ ...eq, photoUrl: productThumb(eq.name) }));
 
     // A technician gets operational columns only (no purchase, book, tax or
     // maintenance-cost figures).
