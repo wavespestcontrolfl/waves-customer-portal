@@ -1,10 +1,9 @@
 'use strict';
 
 // The approved Pest ID problems as Diagnose reads them: the one list a photo may be named from, what each is mistaken for read both
-// ways, and which can open by itself (owner 2026-12-27). A look-alike link is often written on one side only.
+// ways, and which a photo can settle (owner 2026-12-27). A look-alike link is often written on one side only.
 const catalog = require('./species-catalog');
 const { isApproved } = require('./species-catalog-approval');
-const ANSWERS = require('../data/diagnose-answers.json');
 
 const NOT_PROBLEMS = new Set(['host_plant', 'turfgrass']);
 const all = catalog.listEntries();
@@ -26,15 +25,10 @@ for (const entry of all) {
 }
 const lookAlikesOf = (slug) => [...(LOOK_ALIKES.get(slug) || new Map())];
 
-// What a technician would do about it: a problem with no answer is Ask Adam.
-const ACTS = new Map(ANSWERS.map((row) => [row.slug, [row.answer, ...(row.use?.products || []), row.use?.amount].filter(Boolean).join('|')]));
-const actOf = (slug) => ACTS.get(slug) || 'adam';
-
-/** May this problem's answer open by itself? Only when a photo can settle it against every look-alike and none of them changes what to do. */
-function opensAlone(slug) {
+/** Can a photo settle this problem against every look-alike? */
+function photoSettles(slug) {
   const settledBy = PROBLEMS.get(slug)?.condition?.required_signature?.confirmable_by;
-  if (settledBy && settledBy !== 'photo') return false;
-  return lookAlikesOf(slug).every(([other, photo]) => photo && actOf(other) === actOf(slug));
+  return (!settledBy || settledBy === 'photo') && lookAlikesOf(slug).every(([, photo]) => photo);
 }
 
 /** The whole list for the first look: "slug | name | scientific name | main sign". */
@@ -56,4 +50,4 @@ function detailText(slug) {
   ].join('\n');
 }
 
-module.exports = { PROBLEMS, detailText, listText, opensAlone, withLookAlikes };
+module.exports = { PROBLEMS, detailText, listText, lookAlikesOf, photoSettles, withLookAlikes };

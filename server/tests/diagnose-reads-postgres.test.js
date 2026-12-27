@@ -57,6 +57,13 @@ describeDb('saved Diagnose reads (PostgreSQL)', () => {
     expect(await mockPg('diagnose_reads').where({ technician_id: mine })).toEqual([]);
   });
 
+  test('a photo that would not store or delete keeps the row that names it, for the sweep', async () => {
+    PhotoService.putPhotoBuffer.mockRejectedValue(new Error('no'));
+    PhotoService.deletePhoto.mockRejectedValue(new Error('no'));
+    expect(await save()).toBeNull();
+    expect((await mockPg('diagnose_reads').where({ technician_id: mine }).first()).photo_keys).toHaveLength(1);
+  });
+
   test('a year old goes with its photos; a newer one, and one whose photo would not delete, stay', async () => {
     const [old, stuck, fresh] = [await save(), await save(), await save()];
     await mockPg('diagnose_reads').whereIn('id', [old, stuck]).update({ created_at: mockPg.raw("now() - interval '366 days'") });

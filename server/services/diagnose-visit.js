@@ -1,10 +1,10 @@
 'use strict';
 
-// What a stop changes about a Diagnose answer: its lawn's grass, and whether its home still has room this year for a strong Taurus
-// spray. A technician reaches only their own current visits.
+// What a stop changes about a Diagnose answer: its service, its own property's grass, and whether its home still has room this year for
+// a strong Taurus spray. A technician reaches only their own current visits.
 const db = require('../models/db');
-const { visitGrassProfile } = require('./job-card-lawn-grass');
-const { loadCustomerGrassContext } = require('./lawn-grass-context');
+const { loadVisitGrassProfile } = require('./lawn-product-grass-warnings');
+const { detectServiceLine } = require('./service-report/service-line-configs');
 const { taurusYearlyCount } = require('./taurus-yearly-count');
 const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
 
@@ -12,12 +12,9 @@ const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
 async function diagnoseVisit(req, visitId) {
   const visit = await technicianCurrentVisitFilter(req, db('scheduled_services')).where('scheduled_services.id', visitId).first('scheduled_services.*');
   if (!visit) return null;
-  const [grass, patches, taurus] = await Promise.all([
-    loadCustomerGrassContext(visit.customer_id, db, { strict: true }).catch(() => null),
-    visitGrassProfile({ serviceId: visit.id, customerId: visit.customer_id }, db).catch(() => null),
-    taurusYearlyCount(visit),
-  ]);
-  return { id: visit.id, grassType: grass?.grassType || grass?.trackKey || null, otherGrasses: patches?.otherGrasses || [], cultivar: patches?.cultivar || null, taurusHigh: taurus?.eligibleHigh === true };
+  const [grass, taurus] = await Promise.all([loadVisitGrassProfile(visit, db, { strict: true }).catch(() => null), taurusYearlyCount(visit)]);
+  const line = detectServiceLine(visit.service_type);
+  return { id: visit.id, line: line === 'palm' ? 'tree_shrub' : line, grassType: grass?.grassType || null, otherGrasses: grass?.otherGrasses || [], cultivar: grass?.cultivar || null, taurusHigh: taurus?.eligibleHigh === true };
 }
 
 module.exports = { diagnoseVisit };

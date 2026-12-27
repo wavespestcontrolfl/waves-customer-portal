@@ -14,7 +14,7 @@ jest.mock('../models/db', () => {
 const { dispatchWithFallback } = require('../services/llm/call');
 const { orderStateFor } = require('../services/inventory-restock-queue');
 const { readDiagnosis } = require('../services/diagnose-read');
-const { PROBLEMS, opensAlone, withLookAlikes } = require('../services/diagnose-library');
+const { PROBLEMS, photoSettles, withLookAlikes } = require('../services/diagnose-library');
 const { allAnswers } = require('../services/diagnose-answers');
 const ANSWERS = require('../data/diagnose-answers.json');
 
@@ -29,7 +29,7 @@ const looks = (...answers) => {
     return json && !validate({ json }) ? { ok: true, json } : { ok: false };
   });
 };
-const picked = (picks, over) => ({ shows: 'problem', grass: 'unknown', picks, text_name: '', text: '', ...over });
+const picked = (picks, over) => ({ shows: 'problem', grass: 'unknown', picks, text_name: '', text: '', no_writing: [1], ...over });
 const best = (...pairs) => ({ best: pairs.map(([slug, sure]) => ({ slug, sure })) });
 const read = (over) => readDiagnosis({ images: [PHOTO], viewer, ...over });
 const rowNamed = ({ result }, slug) => result.rows.find((row) => row.slug === slug);
@@ -98,14 +98,18 @@ test('a brown patch always shows all four, and none of them opens by itself', as
 describe('opens by itself', () => {
   const openOf = async (...pairs) => { looks(picked(pairs.map(([slug]) => slug)), best(...pairs)); return (await read()).result.open; };
   test('only when the sign is seen and nothing else is as sure', async () => {
-    expect(await openOf(['ghost-ant', 'yes'], ['pharaoh-ant', 'no'])).toBe('ghost-ant');
-    expect(await openOf(['ghost-ant', 'likely'])).toBeNull();
-    expect(await openOf(['ghost-ant', 'yes'], ['pharaoh-ant', 'yes'])).toBeNull();
+    expect(await openOf(['white-footed-ant', 'yes'], ['ghost-ant', 'no'])).toBe('white-footed-ant');
+    expect(await openOf(['white-footed-ant', 'likely'])).toBeNull();
+    expect(await openOf(['white-footed-ant', 'yes'], ['ghost-ant', 'yes'])).toBeNull();
   });
-  test('never when a look-alike would change what to do, or a photo cannot settle it', () => {
-    expect(opensAlone('graphiola-false-smut')).toBe(false);
-    expect(opensAlone('large-patch')).toBe(false);
-    expect([...PROBLEMS.keys()].filter(opensAlone).length).toBeGreaterThan(20);
+  test('never when a photo cannot settle it', () => {
+    expect(photoSettles('bed-bug')).toBe(false);
+    expect([...PROBLEMS.keys()].filter(photoSettles).length).toBeGreaterThan(20);
+  });
+  test('never when a look-alike reads any differently on this stop', async () => {
+    expect(await openOf(['ghost-ant', 'yes'])).toBeNull(); // pharaoh ant: the same bait and amount, but spraying splits them
+    await approve('white-footed-ant');
+    expect(await openOf(['white-footed-ant', 'yes'])).toBeNull(); // ghost ant is not approved yet
   });
   test('never when the second look failed', async () => {
     looks(picked(['ghost-ant']));
@@ -116,8 +120,8 @@ describe('opens by itself', () => {
 });
 
 describe('on a visit', () => {
-  const visit = { id: 'v1', grassType: 'st_augustine', otherGrasses: [], cultivar: null, taurusHigh: true };
-  const answerOn = async (slug, line, over) => { looks(picked([slug]), best([slug, 'likely'])); return rowNamed(await read({ line, visit: { ...visit, ...over } }), slug).answer; };
+  const visit = { id: 'v1', line: 'pest', grassType: 'st_augustine', otherGrasses: [], cultivar: null, taurusHigh: true };
+  const answerOn = async (slug, line, over) => { looks(picked([slug]), best([slug, 'likely'])); return rowNamed(await read({ line: 'pest', visit: { ...visit, line, ...over } }), slug).answer; };
   test('another service\'s problem is Ask Adam', async () => {
     expect((await answerOn('ghost-ant', 'pest')).answer).toBe('use');
     expect((await answerOn('ghost-ant', 'lawn')).answer).toBe('adam');
@@ -127,7 +131,7 @@ describe('on a visit', () => {
   test('a lawn product waits when the grass is not known or the label keeps off it', async () => {
     expect(await answerOn('doveweed', 'lawn')).toMatchObject({ answer: 'use' });
     expect((await answerOn('doveweed', 'lawn', { grassType: null })).answer).toBe('adam');
-    expect((await answerOn('doveweed', 'lawn', { grassType: 'bahia' })).answer).toBe('adam');
+    for (const grassType of ['bahia', 'mixed', 'unknown', 'centipede']) expect((await answerOn('doveweed', 'lawn', { grassType })).answer).toBe('adam');
   });
   test('a strong Taurus spray waits unless this home has room for it this year', async () => {
     expect((await answerOn('carpenter-ant', 'pest')).answer).toBe('use');
@@ -136,6 +140,16 @@ describe('on a visit', () => {
   test('off a visit the home is not known, so Taurus waits', async () => {
     looks(picked(['carpenter-ant']), best(['carpenter-ant', 'likely']));
     expect(rowNamed(await read({ line: 'pest' }), 'carpenter-ant').answer.answer).toBe('adam');
+  });
+});
+
+describe('photos that may be kept', () => {
+  const kept = async (over) => { looks(picked(['ghost-ant'], over), best(['ghost-ant', 'likely'])); return (await read({ images: [PHOTO, PHOTO] })).photos.length; };
+  test('only when every one is sure to show no label and no code', async () => {
+    expect(await kept({ no_writing: [1, 2] })).toBe(2);
+    expect(await kept({ no_writing: [1] })).toBe(0);
+    expect(await kept({ no_writing: undefined })).toBe(0);
+    expect(await kept({ shows: 'unreadable', no_writing: [1, 2] })).toBe(0);
   });
 });
 

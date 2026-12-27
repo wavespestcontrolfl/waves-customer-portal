@@ -65,16 +65,17 @@ async function allAnswers() {
 // ── What a technician reads ──
 
 const SECTIONS_OF = { lawn: ['Lawn'], tree_shrub: ['Palms', 'Shrubs'] };
+const LAWN_GRASSES = ['st_augustine', 'bermuda', 'zoysia', 'bahia'];
 const COUNTED_YEARLY = new RegExp(COUNTED_NAME_SOURCE, 'i');
 // Off a visit a lawn is taken to be St. Augustine (owner 2026-12-26).
 const lawnOf = (visit) => (visit.id ? visit : { grassType: 'st_augustine' });
 
-// Why an approved product still waits for Adam on this stop: the problem is another service's, the lawn's grass is not known or the
-// product stays off it, or the home may have no room left this year for a strong Taurus spray.
+// Why an approved product still waits for Adam on this stop: the problem is another service's, the lawn's grass is not one known grass or
+// the product stays off it, or the home may have no room left this year for a strong Taurus spray.
 function waitsForAdam(section, products, visit) {
   if (visit.id && !(SECTIONS_OF[visit.line] || ['Pest']).includes(section)) return true;
   const { grassType } = lawnOf(visit);
-  if (section === 'Lawn' && (!grassType || products.some(({ name }) => grassNotes(name)?.[grassType]?.stop))) return true;
+  if (section === 'Lawn' && (!LAWN_GRASSES.includes(grassType) || products.some(({ name }) => grassNotes(name)?.[grassType]?.stop))) return true;
   return !visit.taurusHigh && products.some(({ name }) => COUNTED_YEARLY.test(name));
 }
 
@@ -120,4 +121,8 @@ async function holdAnswer({ slug }) {
   return { statusCode: 200, success: true };
 }
 
-module.exports = { allAnswers, answersFor, approveAnswer, holdAnswer };
+/** Would a technician do, or be told, anything different? The names and the signs aside, two answers either read the same or do not. */
+const actOf = ({ slug: _slug, check: _check, sign: _sign, section: _section, ...rest }) => JSON.stringify(rest, (key, value) => (key === 'order' ? undefined : value));
+const sameAct = (one, other) => actOf(one) === actOf(other);
+
+module.exports = { allAnswers, answersFor, approveAnswer, holdAnswer, sameAct };

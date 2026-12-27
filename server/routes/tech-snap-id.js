@@ -131,9 +131,9 @@ router.post('/read', requireSnapIdGate, ownerFirst, snapIdLimiter, answer('read'
   const viewer = { isAdmin: req.techRole === 'admin', actorId: req.technicianId };
   const outcome = await readDiagnosis({ images, line: short(line), grassType: short(grassType), visit, viewer });
   if (!outcome.ok) return { status: outcome.status, error: outcome.error };
-  const { photos, result } = outcome;
+  const { photos, result, line: readAs } = outcome;
   // A label or a gate code is only read, never kept.
-  const id = result.text ? null : await saveRead({ technicianId: req.technicianId, visitId: visit?.id || null, line: short(line), photos, result });
+  const id = result.text ? null : await saveRead({ technicianId: req.technicianId, visitId: visit?.id || null, line: readAs, photos, result });
   return { status: 200, id, readAt, result };
 }));
 

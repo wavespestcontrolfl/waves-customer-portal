@@ -12,23 +12,28 @@ const TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const reads = () => db('diagnose_reads');
 const codeOf = (err) => err?.code || err?.name || 'Error';
 
-/** Keeps one read. A failure never loses the answer on the screen: it only goes unsaved, and the id is null. */
+// Takes a read and its photos away. A photo that would not delete keeps its row, so the nightly sweep can still find it.
+async function removeRead(id, keys) {
+  const results = await Promise.allSettled(keys.map((key) => PhotoService.deletePhoto(key)));
+  return results.every(({ status }) => status === 'fulfilled') ? reads().where({ id }).del() : 0;
+}
+
+/** Keeps one read. A failure never loses the answer on the screen: it only goes unsaved, and the id is null. The row is written before
+ *  its photos, so no photo is ever in storage without a row that names it. */
 async function saveRead({ technicianId, visitId, line, photos, result }) {
-  const kept = [];
+  const files = photos.map((photo) => ({ ...photo, key: `${PREFIX}${crypto.randomUUID()}.${TYPES[photo.mimeType]}` }));
+  const keys = files.map(({ key }) => key);
+  let id = null;
   try {
-    for (const { data, mimeType } of photos) {
-      const key = `${PREFIX}${crypto.randomUUID()}.${TYPES[mimeType]}`;
-      kept.push(key);
-      await PhotoService.putPhotoBuffer(key, Buffer.from(data, 'base64'), mimeType);
-    }
-    const [row] = await reads().insert({
-      technician_id: technicianId, scheduled_service_id: visitId, line: line || null, photo_keys: JSON.stringify(kept),
+    [{ id }] = await reads().insert({
+      technician_id: technicianId, scheduled_service_id: visitId, line: line || null, photo_keys: JSON.stringify(keys),
       shows: result.shows, shown: JSON.stringify(result.rows.map(({ slug, answer }) => ({ slug, answer: answer.answer }))), opened: result.open,
     }).returning('id');
-    return row.id;
+    for (const { key, data, mimeType } of files) await PhotoService.putPhotoBuffer(key, Buffer.from(data, 'base64'), mimeType);
+    return id;
   } catch (err) {
     logger.warn(`[diagnose-reads] not saved: ${codeOf(err)}`);
-    await Promise.allSettled(kept.map((key) => PhotoService.deletePhoto(key)));
+    if (id) await removeRead(id, keys).catch((gone) => logger.warn(`[diagnose-reads] not taken back: ${codeOf(gone)}`));
     return null;
   }
 }
@@ -49,10 +54,7 @@ async function noteRead({ id, technicianId, tapped, seconds, usedProductId }) {
 async function purgeOldReads({ limit = 200 } = {}) {
   const old = await reads().whereRaw("created_at < now() - interval '1 year'").orderBy('created_at').limit(limit).select('id', 'photo_keys');
   let gone = 0;
-  for (const { id, photo_keys: keys } of old) {
-    const results = await Promise.allSettled(keys.map((key) => PhotoService.deletePhoto(key)));
-    if (results.every(({ status }) => status === 'fulfilled')) gone += await reads().where({ id }).del();
-  }
+  for (const { id, photo_keys: keys } of old) gone += await removeRead(id, keys);
   if (gone) logger.info(`[diagnose-reads] removed ${gone} read(s) older than a year`);
   return gone;
 }
