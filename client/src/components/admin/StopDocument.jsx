@@ -2,9 +2,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import StopSheet from './StopSheet';
 import { InlineSearchInput } from '../InlineSearchInput';
+import usePinch from '../../hooks/usePinch';
 import { drawPage, findInDocument, marksOnPage, openProductDocument } from '../../lib/pdfDocument';
 
 const ZOOMS = [1, 1.5, 2, 3];
+const MOST = ZOOMS[ZOOMS.length - 1];
 const row = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 };
 const asLink = (D) => ({ ...D.action, flex: 1, boxSizing: 'border-box', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', textDecoration: 'none' });
 
@@ -32,15 +34,17 @@ function putCanvas(holder, canvas) {
 }
 
 // One page, drawn to the sheet's width times `zoom`, with the searched words marked. A larger page scrolls inside its frame.
-// Until it is drawn the page before stays, dimmed, so the sheet does not jump.
-function DocumentPage({ pdf, page, zoom, words, D }) {
+// Until it is drawn the page before stays, dimmed, so the sheet does not jump. At another size the page and its marks stay as they are.
+function DocumentPage({ pdf, page, zoom, onZoom, words, D }) {
   const frameRef = useRef(null);
+  const sheetRef = useRef(null);
   const holderRef = useRef(null);
   const [state, setState] = useState({ marks: [], status: 'drawing' });
+  usePinch({ frame: frameRef, sheet: sheetRef, zoom, most: MOST, onZoom });
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    setState({ marks: [], status: 'drawing' });
+    setState((before) => ({ ...before, marks: before.page === page && before.words === words ? before.marks : [], status: 'drawing' }));
     (async () => {
       try {
         const [canvas, marks] = await Promise.all([
@@ -50,7 +54,7 @@ function DocumentPage({ pdf, page, zoom, words, D }) {
         if (signal.aborted) return;
         Object.assign(canvas.style, { display: 'block', width: '100%' });
         putCanvas(holderRef.current, canvas);
-        setState({ marks, status: 'drawn' });
+        setState({ marks, page, words, status: 'drawn' });
       } catch {
         if (signal.aborted) return;
         putCanvas(holderRef.current, null);
@@ -62,8 +66,8 @@ function DocumentPage({ pdf, page, zoom, words, D }) {
   const showFirst = useCallback((mark) => mark?.scrollIntoView?.({ block: 'center', inline: 'center' }), []);
   return <>
     {state.status === 'failed' && <p role="alert">This page did not draw.</p>}
-    <div ref={frameRef} tabIndex={0} role="group" aria-label={`Page ${page}`} aria-busy={state.status === 'drawing'} style={{ overflowX: 'auto', border: `1px solid ${D.border}` }}>
-      <div style={{ position: 'relative', width: `${zoom * 100}%`, opacity: state.status === 'drawing' ? 0.2 : 1 }}>
+    <div ref={frameRef} tabIndex={0} role="group" aria-label={`Page ${page}`} aria-busy={state.status === 'drawing'} style={{ overflowX: 'auto', touchAction: 'pan-x pan-y', border: `1px solid ${D.border}` }}>
+      <div ref={sheetRef} style={{ position: 'relative', width: `${zoom * 100}%`, opacity: state.status === 'drawing' && state.page !== page ? 0.2 : 1 }}>
         <div ref={holderRef} />
         {state.marks.map((mark, index) => <span key={index} ref={index === 0 ? showFirst : undefined} data-testid="found-words" style={{ position: 'absolute', ...mark, background: D.action.background, opacity: 0.4 }} />)}
       </div>
@@ -150,7 +154,7 @@ function DocumentSheet({ product, type, title, url, onClose, D }) {
   const sections = (type === 'label' && product.labelSections) || [];
   const { pdf, failed, retry } = useProductDocument(product.id, type);
   const [page, setPage] = useState(sections.length === 1 ? sections[0].page : 1);
-  const [zoom, setZoom] = useState(0);
+  const [zoom, setZoom] = useState(1);
   const [found, setFound] = useState(null);
   const total = pdf?.numPages || 0;
   const shown = Math.min(page, total);
@@ -161,10 +165,10 @@ function DocumentSheet({ product, type, title, url, onClose, D }) {
       {pdf && <>
         {sections.length > 0 && <div style={row}>{sections.map((section) => <button key={section.title} type="button" onClick={() => setPage(section.page)} style={D.action}>{section.title}, page {section.page}</button>)}</div>}
         <DocumentSearch pdf={pdf} page={shown} found={found} setFound={setFound} onPage={setPage} D={D} />
-        <DocumentPage pdf={pdf} page={shown} zoom={ZOOMS[zoom]} words={found?.words || ''} D={D} />
+        <DocumentPage pdf={pdf} page={shown} zoom={zoom} onZoom={setZoom} words={found?.words || ''} D={D} />
         <div style={row}>
-          <Step label="Larger" blocked={zoom === ZOOMS.length - 1} onClick={() => setZoom(zoom + 1)} D={D} />
-          <Step label="Smaller" blocked={zoom === 0} onClick={() => setZoom(zoom - 1)} D={D} />
+          <Step label="Larger" blocked={zoom >= MOST} onClick={() => setZoom(ZOOMS.find((size) => size > zoom))} D={D} />
+          <Step label="Smaller" blocked={zoom <= 1} onClick={() => setZoom(ZOOMS.findLast((size) => size < zoom))} D={D} />
         </div>
       </>}
       {pdf && <Download pdf={pdf} name={`${title.replace(/[\\/:*?"<>|]+/g, '')}.pdf`} D={D} />}

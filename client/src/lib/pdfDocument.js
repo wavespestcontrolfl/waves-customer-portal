@@ -63,8 +63,8 @@ export async function marksOnPage(pdf, number, words) {
   });
 }
 
-// iPhones show a canvas over about 16 million pixels blank.
-const MAX_PIXELS = 12e6;
+// iOS closes an app that takes too much memory, and the page before stays until the next one is drawn.
+const MAX_PIXELS = 6e6;
 
 /** One page as its own new canvas, `cssWidth` wide: PDF.js refuses two drawings on one canvas. `signal` stops it. */
 export async function drawPage(pdf, number, cssWidth, signal, maxPixels = MAX_PIXELS) {

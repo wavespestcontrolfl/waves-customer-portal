@@ -5,10 +5,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 import PdfActions from "./PdfActions";
 import PdfViewer from "./PdfViewer";
+import { drawPage } from "../lib/pdfDocument";
 
 vi.mock("../lib/pdfDocument", () => ({
   openPdfBlob: async () => ({ numPages: 1, getPage: async () => ({ getViewport: () => ({ width: 612, height: 792 }) }), loadingTask: { destroy() {} } }),
-  drawPage: async () => document.createElement("canvas"),
+  drawPage: vi.fn(async () => document.createElement("canvas")),
 }));
 
 const pdf = { blob: new Blob(["%PDF-"]), filename: "sheet.pdf" };
@@ -54,9 +55,8 @@ it("says plainly when a file does not come, and passes on the server's own reaso
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Too many PDF exports."));
 });
 
-// The pages take the width of the sheet they lie on.
 async function openFile(wide) {
-  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("IntersectionObserver", class { constructor(seen) { this.seen = seen; } observe() { this.seen([{ isIntersecting: true }]); } disconnect() {} });
   vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(() => wide.now);
   render(<PdfViewer title="Sheet" pdf={pdf} onClose={() => {}} />);
   return (await screen.findByRole("img", { name: "Page 1" })).parentElement;
@@ -65,11 +65,12 @@ const endFile = () => { vi.restoreAllMocks(); vi.unstubAllGlobals(); };
 
 it("the open file fits the screen again when the phone is turned", async () => {
   const wide = { now: 700 };
-  const sheet = await openFile(wide);
-  expect(sheet.style.width).toBe("700px");
+  await openFile(wide);
+  const drawnWide = () => drawPage.mock.lastCall?.[2];
+  await waitFor(() => expect(drawnWide()).toBe(700));
   wide.now = 350;
   fireEvent(window, new Event("resize"));
-  await waitFor(() => expect(sheet.style.width).toBe("350px"));
+  await waitFor(() => expect(drawnWide()).toBe(350));
   endFile();
 });
 
@@ -82,14 +83,14 @@ it("two fingers enlarge the file and not the app, up to three times; one finger 
   fireEvent.touchStart(pages, fingers(40));
   expect(fireEvent.touchMove(pages, fingers(80))).toBe(false);
   fireEvent.touchEnd(pages, { touches: [] });
-  expect(sheet.style.width).toBe("600px");
+  expect(sheet.style.width).toBe("200%");
   fireEvent.touchStart(pages, fingers(40));
   fireEvent.touchMove(pages, fingers(400));
   fireEvent.touchEnd(pages, { touches: [] });
-  expect(sheet.style.width).toBe("900px");
+  expect(sheet.style.width).toBe("300%");
   expect(screen.getByRole("button", { name: "Larger" })).toBeDisabled();
   tap("Smaller");
-  expect(sheet.style.width).toBe("600px");
+  expect(sheet.style.width).toBe("200%");
   expect(fireEvent(pages, new Event("gesturestart", { bubbles: true, cancelable: true }))).toBe(false);
   endFile();
 });

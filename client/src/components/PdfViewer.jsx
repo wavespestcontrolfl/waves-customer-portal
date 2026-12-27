@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 // A PDF inside the portal, page under page. PDF.js draws it, since a phone shows only the first page of one in a frame.
 import { useEffect, useRef, useState } from "react";
+import usePinch from "../hooks/usePinch";
 import { drawPage, openPdfBlob } from "../lib/pdfDocument";
 import { isNativeApp } from "../native/nativeFile";
 import ActionSlider from "./admin/ActionSlider";
@@ -46,50 +47,6 @@ function Page({ pdf, number, width, shape, frame }) {
     {failed && <ActionFeedback error>This page did not draw.</ActionFeedback>}
     <div ref={holder} role="img" aria-label={`Page ${number}`} className="border border-hairline border-zinc-200 bg-[white]" style={{ aspectRatio: shape }} />
   </>;
-}
-
-const spread = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-const middle = ([a, b], box) => ({ x: (a.clientX + b.clientX) / 2 - box.left, y: (a.clientY + b.clientY) / 2 - box.top });
-
-// Two fingers enlarge the pages, not the whole app, which iOS closes for the memory that takes. The spot between them stays between them.
-// Listeners are native: React's touchmove is passive and could not stop the app from growing too.
-function usePinch(frame, sheet, zoom, width, onZoom) {
-  const live = useRef(null);
-  live.current = { zoom, width, onZoom };
-  useEffect(() => {
-    const box = frame.current;
-    const dialog = box.closest('[role="dialog"]');
-    let start = null;
-    const down = ({ touches }) => {
-      if (touches.length !== 2) return;
-      const at = middle(touches, box.getBoundingClientRect());
-      start = { spread: spread(touches), zoom: live.current.zoom, x: box.scrollLeft + at.x, y: box.scrollTop + at.y };
-      start.now = start.zoom;
-    };
-    const move = (event) => {
-      if (!start || event.touches.length !== 2) return;
-      event.preventDefault();
-      start.now = Math.min(MOST, Math.max(1, start.zoom * (spread(event.touches) / start.spread)));
-      const at = middle(event.touches, box.getBoundingClientRect());
-      sheet.current.style.width = `${live.current.width * start.now}px`;
-      box.scrollLeft = start.x * (start.now / start.zoom) - at.x;
-      box.scrollTop = start.y * (start.now / start.zoom) - at.y;
-    };
-    const up = () => { if (start) live.current.onZoom(start.now); start = null; };
-    const still = (event) => event.preventDefault();
-    box.addEventListener("touchstart", down, { passive: true });
-    box.addEventListener("touchmove", move, { passive: false });
-    box.addEventListener("touchend", up);
-    box.addEventListener("touchcancel", up);
-    dialog.addEventListener("gesturestart", still);
-    return () => {
-      box.removeEventListener("touchstart", down);
-      box.removeEventListener("touchmove", move);
-      box.removeEventListener("touchend", up);
-      box.removeEventListener("touchcancel", up);
-      dialog.removeEventListener("gesturestart", still);
-    };
-  }, [frame, sheet]);
 }
 
 function usePdf(blob) {
@@ -139,7 +96,7 @@ export default function PdfViewer({ title, pdf: { blob, filename }, onClose }) {
     window.addEventListener("resize", fit);
     return () => window.removeEventListener("resize", fit);
   }, [pdf]);
-  usePinch(frame, sheet, zoom, width, setZoom);
+  usePinch({ frame, sheet, zoom, most: MOST, onZoom: setZoom });
   const act = (run) => async () => { setError(""); try { await run(); } catch { setError("That did not work. Try again."); } };
   return (
     <Dialog open size="lg" layer={130} aria-label={title} onClose={onClose}>
@@ -148,7 +105,7 @@ export default function PdfViewer({ title, pdf: { blob, filename }, onClose }) {
         {failed && <ActionFeedback error>Could not open this file here. Download it instead.</ActionFeedback>}
         {!pdf && !failed && <ActionFeedback>Loading</ActionFeedback>}
         <div ref={frame} tabIndex={0} role="group" aria-label="Pages" className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable] u-focus-ring" style={{ touchAction: "pan-x pan-y" }}>
-          <div ref={sheet} className="grid gap-3" style={{ width: width * zoom }}>
+          <div ref={sheet} className="grid gap-3" style={{ width: `${zoom * 100}%` }}>
             {width > 0 && Array.from({ length: pdf.numPages }, (_, i) => <Page key={i} pdf={pdf} number={i + 1} width={width * zoom} shape={shape} frame={frame} />)}
           </div>
         </div>
