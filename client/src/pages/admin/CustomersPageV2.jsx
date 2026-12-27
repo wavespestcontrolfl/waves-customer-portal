@@ -438,7 +438,7 @@ function CustomerDirectoryView({
           /></HoldUntilFresh>
         )}
         {/* Pagination */}
-          {totalCustomers > 0 && <TablePagination
+          {(totalCustomers > 0 || filteredSorted.length > 0) && <TablePagination
             label="Customers"
             page={page}
             totalPages={totalPages}
