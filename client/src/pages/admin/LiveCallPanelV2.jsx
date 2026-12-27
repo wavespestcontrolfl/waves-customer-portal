@@ -230,14 +230,13 @@ function formatTouchLabel(recent) {
 
 function CallerBriefBlock({ brief }) {
   if (!brief) return null;
-  const stageLabel = brief.stage ? String(brief.stage).replace(/_/g, " ") : "";
   const touchLabel = formatTouchLabel(brief.recent_48h);
   const estimates = Array.isArray(brief.open_estimates) ? brief.open_estimates : [];
   const notes = Array.isArray(brief.property_notes) ? brief.property_notes : [];
   return (
     <div className="space-y-1" data-testid="live-call-caller-brief">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        {stageLabel && <span className="font-medium capitalize text-zinc-900">{stageLabel}</span>}
+        {brief.stage && <span className="font-medium capitalize text-zinc-900">{String(brief.stage).replace(/_/g, " ")}</span>}
         <TierMark tier={brief.tier} />
         {brief.address && <span className="text-zinc-700">{brief.address}</span>}
         {brief.lawn_sqft && <span className="text-zinc-500">{`${brief.lawn_sqft.toLocaleString()} sq ft lawn`}</span>}

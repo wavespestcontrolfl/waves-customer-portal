@@ -201,8 +201,7 @@ function InboundReferralCard({ item, step2, onDone, onResult }) {
         </Link>
         <div className="text-ink-secondary">
           {item.city ? `${item.city} · ` : ""}
-          <TierMark tier={item.plan.tier} />
-          {` ${fd(item.plan.monthlyRate)}/mo · `}
+          <TierMark tier={item.plan.tier} />{` ${fd(item.plan.monthlyRate)}/mo · `}
           {item.creditsNow ? "plan visit done" : "no completed plan visit yet"}
         </div>
       </div>

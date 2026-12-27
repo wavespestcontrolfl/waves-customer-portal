@@ -726,8 +726,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
       {/* Matched customer */}
       {review.matchedCustomer && (
         <div className="flex items-center gap-2 text-ui-body text-zinc-900 mb-[12px]">
-          <span className="min-w-0 break-words">Matched: {review.matchedCustomer.name}</span>
-          <TierMark tier={review.matchedCustomer.tier} />
+          Matched: {review.matchedCustomer.name} <TierMark tier={review.matchedCustomer.tier} />
         </div>
       )}
 

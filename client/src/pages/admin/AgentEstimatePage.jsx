@@ -296,9 +296,7 @@ export function CustomerAccountPanel({ account, profile }) {
           // rendering that sum under "per application" quotes two $100
           // contracts as $200. Itemize instead — same treatment the estimate
           // builder's panel applies to the same payload.
-          const perProperty = Array.isArray(service.contracts) && service.contracts.length > 1
-            ? service.contracts
-            : [];
+          const perProperty = service.contracts?.length > 1 ? service.contracts : [];
           return (
             <div key={service.key} className="border-b border-zinc-100 px-3 py-3 last:border-b-0">
               <div className="flex flex-wrap items-center justify-between gap-2">
