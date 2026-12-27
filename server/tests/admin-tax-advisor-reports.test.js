@@ -51,6 +51,7 @@ const mockDb = jest.fn((table) => {
       if (table === 'tax_exemptions') return { count: 0 };
       return null;
     }),
+    catch: (reject) => b.then((rows) => rows, reject),
     then: (resolve, reject) => {
       if (table === 'tax_filing_calendar' && state.filings === null) return Promise.reject(new Error('calendar offline')).then(resolve, reject);
       if (table === 'tax_filing_calendar') return Promise.resolve(dueSide || state.filings || []).then(resolve, reject);

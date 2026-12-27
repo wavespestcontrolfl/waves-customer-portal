@@ -22,7 +22,6 @@ import {
 } from "../../components/ui";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import useIsMobile from "../../hooks/useIsMobile";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import {
   ChevronRight,
@@ -1273,7 +1272,7 @@ export function ExpensesTab() {
             <ListRow
               key={e.id}
               label={<PayeeName of={e.vendorName || e.description}>{e.description}</PayeeName>}
-              facts={[fmtD(e.expenseDate), e.vendorName !== e.description && e.vendorName, e.categoryName]}
+              facts={[...new Set([fmtD(e.expenseDate), e.vendorName, e.categoryName])].filter((fact) => fact !== e.description)}
               right={<RowValue>{fmtM(e.amount)}</RowValue>}
             />
           ))}
