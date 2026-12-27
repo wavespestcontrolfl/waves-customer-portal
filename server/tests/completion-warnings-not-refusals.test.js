@@ -139,6 +139,8 @@ describe('the findings only the office hears of', () => {
       expect(spec.link).toBe('/admin/customers?customerId=customer-1');
     }
     expect(calls.map(([, spec]) => spec.action)).toEqual(['review Celsius WG yearly amount', 'review Recognition yearly amount', 'review a product used during a ban', 'review an insect product used near bees', 'review yearly nitrogen on a lawn', 'review nitrogen not counted on a lawn', 'review Fixture SC label rate', 'review Fixture WG uses in a row']);
+    // A shared total: the product took part in it, and may be under its own maximum.
+    expect(calls[0][1].why).toBe('With Celsius WG, this property is over a yearly maximum.');
     const details = calls.map(([, , opts]) => opts.detail);
     expect(details[0]).toContain('Check 4 oz on Sep 26, 2026');
     expect(details[0]).not.toContain('Warning only');

@@ -71,7 +71,7 @@ function savedRuleFindings({ blackout, nLimit, manager, treeShrub }) {
 const plainSum = (message) => message.replace(/ — LIMIT REACHED/, '').replace(/ ?\(warning only\)/, '').replace(/ ?Warning only\.$/, '');
 
 const WHY = {
-  [YEARLY_SUM_TYPE]: (name) => `${name} is over its yearly maximum at this property.`,
+  [YEARLY_SUM_TYPE]: (name) => `With ${name}, this property is over a yearly maximum.`,
   [BERMUDA_RATE_TYPE]: () => 'Recognition is over its yearly label maximum on this lawn.',
   [BAN_TYPE]: () => 'A product was recorded on a date when a local rule bans it.',
   [NITROGEN_TYPE]: () => 'This visit put the lawn over its nitrogen limit for the year.',
