@@ -84,7 +84,7 @@ describe("110-gallon tank reference", () => {
   });
 
   it("opens and downloads the PDF of the request its plan came from", async () => {
-    render(<ProtocolTankSheet plan={fixture()} pdfPath="/admin/protocols/lawn-mix?month=9&pdf=1" />);
+    render(<ProtocolTankSheet plan={{ ...fixture(), pdfUrl: "/api/admin/protocols/lawn-mix?month=9&pdf=1" }} />);
     fireEvent.click(screen.getByRole("button", { name: "Download" }));
     await waitFor(() => expect(savePdfBlob).toHaveBeenCalledWith(expect.any(Blob), "waves-lawn-mix-sep.pdf"));
     expect(adminFetch).toHaveBeenCalledWith("/admin/protocols/lawn-mix?month=9&pdf=1");

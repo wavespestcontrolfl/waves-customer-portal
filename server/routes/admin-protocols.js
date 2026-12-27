@@ -1326,9 +1326,9 @@ async function settleSheetCatchUp(items, { v13Active, scheduled, v13Rows, nutrie
   return { items: items.filter((item) => !roundsCatchUp.isCatchUpItem(item)), warnings: [] };
 }
 
-// The sheet, or with ?pdf=1 the same sheet as a PDF. A track with no safety rules of its own has the ones the screen shows for it.
+// The sheet, with the address of its PDF: the same request with pdf=1, which answers that same sheet as a PDF. A track with no safety rules of its own has the ones the screen shows for it.
 async function sendLawnMix(req, res, plan) {
-  if (req.query.pdf !== '1') return res.json(plan);
+  if (req.query.pdf !== '1') return res.json({ ...plan, pdfUrl: `/api/admin/protocols/lawn-mix?${new URLSearchParams({ ...req.query, pdf: '1' })}` });
   const { key } = plan.track;
   const { buffer, filename } = await tankSheetPdf(plan, lawnProtocols()[key].safety_rules || TRACK_SAFETY_RULES[key] || []);
   res.setHeader('Cache-Control', 'private, no-store');

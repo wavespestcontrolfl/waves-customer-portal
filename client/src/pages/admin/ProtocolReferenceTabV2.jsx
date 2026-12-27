@@ -1230,7 +1230,7 @@ export default function ProtocolReferenceTabV2() {
     setMixError("");
     adminFetch(`/admin/protocols/lawn-mix?${params.toString()}`)
       .then((d) => {
-        if (!cancelled) setMixPlan({ ...d, pdfPath: `/admin/protocols/lawn-mix?${params.toString()}&pdf=1` });
+        if (!cancelled) setMixPlan(d);
       })
       .catch((error) => {
         if (!cancelled) {
@@ -1435,7 +1435,7 @@ export default function ProtocolReferenceTabV2() {
               </Card>
             ) : (
               mixPlan && <>
-                <ProtocolTankSheet plan={mixPlan} safetyRules={safetyRules} pdfPath={mixPlan.pdfPath} />
+                <ProtocolTankSheet plan={mixPlan} safetyRules={safetyRules} />
                 <Button variant="ghost" aria-expanded={showDetailedMix} className="w-full justify-center" onClick={() => setShowDetailedMix((value) => !value)}>
                   {showDetailedMix ? "Hide application details" : "Application details & conditional products"}
                 </Button>

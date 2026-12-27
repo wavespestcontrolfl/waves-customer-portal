@@ -39,12 +39,11 @@ function Block({ block }) {
   return <TextRow><p className={cn("m-0", TONES[block.tone])}>{block.text}</p></TextRow>;
 }
 
-/** `pdfPath` is the request the plan came from, as a PDF. */
-export default function ProtocolTankSheet({ plan, safetyRules = [], pdfPath }) {
+export default function ProtocolTankSheet({ plan, safetyRules = [] }) {
   const sheet = buildTankSheet(plan, safetyRules);
   return (
     <UiSurface density="comfortable" className="space-y-5 text-16 text-zinc-900">
-      {pdfPath && <PdfActions key={pdfPath} title={sheet.title} getPdf={() => fetchPdf(pdfPath)} />}
+      {plan.pdfUrl && <PdfActions key={plan.pdfUrl} title={sheet.title} getPdf={() => fetchPdf(plan.pdfUrl.replace(/^\/api/, ""))} />}
       {sheet.sections.map(({ title, productId, amount, blocks }, index) => (
         <RowCard key={`${title}-${index}`} title={title}>
           {amount && <OpenRow picture={<ProductPhotoById productId={productId} size={44} />} name={amount} />}

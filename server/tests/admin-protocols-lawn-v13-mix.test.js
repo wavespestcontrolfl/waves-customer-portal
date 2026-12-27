@@ -124,7 +124,8 @@ test('March tank sheet: Nutra-TECH is the v13 6 fl oz per 1,000, not the catalog
   expect(dim2.jobMix).toMatchObject({ ratePer1000: 0.5, rateSource: 'protocol_rate', amount: 5 });
 });
 
-test('?pdf=1 answers the same sheet as a PDF, under the same request', async () => {
+test('?pdf=1 answers the same sheet as a PDF, at the address the sheet gives', async () => {
+  expect((await lawnMix({ month: '3', lawnSqft: '5000' })).pdfUrl).toMatch(/^\/api\/admin\/protocols\/lawn-mix\?(?=.*month=3)(?=.*lawnSqft=5000).*pdf=1$/);
   const res = { json: jest.fn(), setHeader: jest.fn(), send: jest.fn() };
   const next = jest.fn();
   await handler({ query: { track: 'bermuda', month: '3', pdf: '1' } }, res, next);
