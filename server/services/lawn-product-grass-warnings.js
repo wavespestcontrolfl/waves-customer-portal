@@ -447,6 +447,7 @@ async function resolveProfileMatch(svc, scopeKey, knex) {
   return { matched: keyMatches(customer), verifiedPropertyId: null };
 }
 
+// A lookup that failed throws: loadVisitGrassProfile answers it for its caller.
 async function resolveVerifiedProfilePropertyId(svc, knex) {
   if (!svc?.service_address_line1 && !svc?.source_estimate_id) {
     return { matched: true, verifiedPropertyId: svc?.property_id || null };
@@ -455,7 +456,7 @@ async function resolveVerifiedProfilePropertyId(svc, knex) {
   const { resolveVisitPropertyScope } = require('./service-report/visit-property-scope');
   let failed = false;
   const scope = await resolveVisitPropertyScope(svc, knex, { onLookupFailure: () => { failed = true; } });
-  if (failed) return { matched: false, verifiedPropertyId: null };
+  if (failed) throw new Error('visit property not read');
   if (!scope?.hasEvidence) return { matched: true, verifiedPropertyId: svc?.property_id || null };
   if (!scope.key) return { matched: false, verifiedPropertyId: null };
   return resolveProfileMatch(svc, scope.key, knex);

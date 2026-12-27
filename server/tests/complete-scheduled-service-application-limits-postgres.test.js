@@ -330,6 +330,8 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
     await visitOf(f, 'Quarterly Pest Control');
     const strong = await catalogRow(f, { name: 'Fixture Perimeter', max_label_rate_per_1000: 1, rate_unit: 'fl_oz' });
     const exact = await catalogRow(f, { name: 'Fixture Exact', max_label_rate_per_1000: 0.7346, rate_unit: 'fl_oz' });
+    const mix = await catalogRow(f, { name: 'Fixture Mix', use_site_rates: JSON.stringify([
+      { site: 'home', basis: 'per_gallon', unit: 'fl oz', rateMax: 1, serviceLines: ['pest'] }, { site: 'soil', basis: 'per_gallon', unit: 'fl oz', rateMax: 3, serviceLines: ['termite'] }]) });
     const tank = await catalogRow(f, { name: 'Fixture Tank', max_label_rate_per_1000: 1, rate_unit: 'fl_oz' });
     const bait = await catalogRow(f, { name: 'Fixture Bait' });
     await mockPg('product_limits').insert({ product_id: bait.id, match_type: 'product', limit_type: 'min_interval_days', limit_value: 365, limit_unit: 'days', severity: 'hard_block' });
@@ -338,21 +340,23 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
       const input = { serviceId: f.serviceId, idempotencyKey: randomUUID(), actor: { techRole: 'admin', technicianId: f.techId, technician: null }, body: body({ products: [
         product(f, { productId: strong.id, rate: 1.4, rateUnit: 'fl_oz', totalAmount: 1.4, amountUnit: 'fl_oz' }),
         product(f, { productId: exact.id, rate: 0.7346, rateUnit: 'fl_oz', totalAmount: 0.7346, amountUnit: 'fl_oz' }),
+        product(f, { productId: mix.id, rate: 2, rateUnit: 'fl_oz/gal', totalAmount: 2, amountUnit: 'fl_oz' }),
         product(f, { productId: tank.id, rate: 4, rateUnit: 'oz', totalAmount: 4, amountUnit: 'oz' }),
         product(f, { productId: bait.id, rate: 1, rateUnit: 'lb', totalAmount: 1, amountUnit: 'lb' }),
       ] }) };
       const { completeScheduledService } = require('../services/complete-scheduled-service');
       expect((await completeScheduledService(input)).status).toBe(200);
       const rung = await labelBells(f);
-      expect(rung.map((row) => row.metadata.limitType).sort()).toEqual(['label_rate', 'min_interval_days']);
-      expect(rung.find((row) => row.metadata.limitType === 'label_rate').metadata).toMatchObject({ productId: strong.id });
+      expect(rung.map((row) => row.metadata.limitType).sort()).toEqual(['label_rate', 'label_rate', 'min_interval_days']);
+      expect(rung.filter((row) => row.metadata.limitType === 'label_rate').map((row) => row.metadata.productId).sort()).toEqual([strong.id, mix.id].sort());
+      expect(rung.find((row) => row.metadata.productId === mix.id).detail).toMatch(/2 fl oz a gallon is over the label maximum of 1 fl oz a gallon/);
       await mockPg('service_completion_attempts').where({ service_id: f.serviceId }).update({ status: 'side_effects_pending' });
       expect((await completeScheduledService(input)).status).toBe(200);
-      expect(await labelBells(f)).toHaveLength(2);
+      expect(await labelBells(f)).toHaveLength(3);
     } finally {
       await cleanup(f);
       await mockPg('product_limits').where({ product_id: bait.id }).del();
-      await mockPg('products_catalog').whereIn('id', [strong.id, exact.id, tank.id, bait.id]).del();
+      await mockPg('products_catalog').whereIn('id', [strong.id, exact.id, mix.id, tank.id, bait.id]).del();
     }
   });
 
@@ -389,6 +393,33 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
     } finally {
       for (const one of [f, g, h]) { await mockPg('customer_turf_profiles').where({ customer_id: one.customerId }).del(); await cleanup(one); }
       await mockPg('products_catalog').whereIn('id', [zylam.id, drive.id]).del();
+    }
+  });
+
+  test('a lawn visit with no plan and no turf profile: nitrogen during its own city\'s ban rings; a ban that could not be read says so', async () => {
+    delete process.env.GATE_LAWN_V13;
+    const f = await seedLawnVisit({ priorApplications: 0 });
+    const g = await seedLawnVisit({ priorApplications: 0 });
+    const feed = await catalogRow(f, { name: 'Fixture Feed', category: 'fertilizer', analysis_n: 46 });
+    const [rule] = await mockPg('municipality_ordinances').insert({ jurisdiction_name: `Fixture Town ${f.serviceKey}`, jurisdiction_type: 'city', city: `Town ${f.serviceKey}`, restricted_start_month: 1, restricted_start_day: 1,
+      restricted_end_month: 12, restricted_end_day: 31, restricted_nitrogen: true, source_url: 'https://example.invalid', source_name: 'Fixture', source_checked_at: '2026-01-01' }).returning('*');
+    const feeding = (one) => complete(one, { products: [product(one, { productId: feed.id, rate: 1, rateUnit: 'lb', totalAmount: 1, amountUnit: 'lb' })] });
+    try {
+      for (const one of [f, g]) await mockPg('scheduled_services').where({ id: one.serviceId }).update({ service_address_line1: '100 Fixture Street', service_address_city: `Town ${f.serviceKey}`, service_address_zip: '34201' });
+      expect((await feeding(f)).status).toBe(200);
+      expect((await labelBells(f)).map((row) => row.metadata.limitType)).toEqual(['product_ban']);
+      const real = mockPg;
+      const execute = real.client._query;
+      jest.spyOn(real.client, '_query').mockImplementation(function failOrdinances(connection, query) {
+        return query.sql.includes('from "municipality_ordinances"') ? Promise.reject(new Error('synthetic')) : execute.call(this, connection, query);
+      });
+      expect((await feeding(g)).status).toBe(200);
+      jest.restoreAllMocks();
+      expect((await labelBells(g)).map((row) => row.metadata.code)).toEqual(['application_limit_check_unavailable']);
+    } finally {
+      await cleanup(f); await cleanup(g);
+      await mockPg('municipality_ordinances').where({ id: rule.id }).del();
+      await mockPg('products_catalog').where({ id: feed.id }).del();
     }
   });
 

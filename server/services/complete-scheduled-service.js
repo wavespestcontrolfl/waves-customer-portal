@@ -1507,15 +1507,16 @@ function freezeReportProductFacts({ productIds, submitted = [], catalogById, pla
   return facts;
 }
 
-async function actualProductBlackoutBlocks(svc, submittedProducts = [], database = db) {
+// `read`: how a query that fails is answered: with the fallback, or (savepointRead) with the error.
+async function actualProductBlackoutBlocks(svc, submittedProducts = [], database = db, read = failSoftRead) {
   const productIds = [...new Set((submittedProducts || []).map((p) => p.productId).filter(Boolean))];
   if (!productIds.length) return [];
 
   // Sequential: savepoints on one transaction connection cannot interleave.
-  const profile = await failSoftRead(database, (k) => k('customer_turf_profiles')
+  const profile = await read(database, (k) => k('customer_turf_profiles')
     .where({ customer_id: svc.customer_id, active: true })
     .first(), null);
-  const catalogProducts = await failSoftRead(database, (k) => k('products_catalog')
+  const catalogProducts = await read(database, (k) => k('products_catalog')
     .whereIn('id', productIds)
     .select('id', 'name', 'analysis_n', 'analysis_p'), []);
 
@@ -1523,7 +1524,7 @@ async function actualProductBlackoutBlocks(svc, submittedProducts = [], database
   // the profile, and stands alone for a lawn with none; a county-less profile falls back to the treated address's
   // county via address-county).
   const jurisdiction = resolveOrdinanceJurisdiction(svc, profile);
-  const ordinances = await failSoftRead(database, (k) => getApplicableOrdinances(k, jurisdiction), []);
+  const ordinances = await read(database, (k) => getApplicableOrdinances(k, jurisdiction), []);
   if (!ordinances.length) return [];
 
   const productById = new Map(catalogProducts.map((product) => [String(product.id), product]));
@@ -2507,14 +2508,6 @@ async function submittedProductLimitFindings({ svc, productIds = [], serviceDate
 // a lawn visit's under GATE_LAWN_V13.
 const hostAudited = (svc) => detectServiceLine(svc.service_type) !== 'lawn' || require('../config/feature-gates').lawnV13Live?.() === true;
 
-// The local bans on what a lawn visit with no saved plan check recorded, in the shape that check saves.
-async function recordedLawnBans(svc, record) {
-  if (detectServiceLine(svc.service_type) !== 'lawn') return null;
-  const ids = await failSoftRead(db, (k) => k('property_application_history').where({ service_record_id: record.id }).whereNull('retracted_at').whereNotNull('product_id').distinct('product_id'), []);
-  const blocks = await actualProductBlackoutBlocks({ ...svc, scheduled_date: record.service_date || svc.scheduled_date }, ids.map((row) => ({ productId: row.product_id })));
-  return { advisory: true, blocks };
-}
-
 // Product id -> every place its recorded rows name (a row names a list of places; a row with none is left out: it is judged lawn-wide).
 function placesByProduct(rows) {
   const out = new Map();
@@ -2804,9 +2797,12 @@ async function notifyOfficeOfLimitFindings({ svc, record, findings }) {
 // The yearly amounts, the rule warnings the completion saved, and the label limits of what the visit recorded: one alert each.
 async function notifyOfficeOfRuleFindings({ svc, record, yearlyFindings, saved }) {
   const approved = officeFindings.approvedHighRates(saved.manager);
-  const labelFindings = (await require('./completion-label-audit').recordedLabelFindings({ svc, record, database: db }))
+  const labelFindings = (await require('./completion-label-audit').recordedLabelFindings({
+    svc, record, database: db,
+    bansOn: saved.blackout ? null : (k, visit, ids) => actualProductBlackoutBlocks(visit, ids.map((productId) => ({ productId })), k, savepointRead),
+  }))
     .filter((finding) => finding.code !== 'high_rate_warning' || !approved.has(String(finding.productId)));
-  const ruleFindings = officeFindings.savedRuleFindings({ ...saved, blackout: saved.blackout || await recordedLawnBans(svc, record) });
+  const ruleFindings = officeFindings.savedRuleFindings(saved);
   await notifyOfficeOfLimitFindings({ svc, record, findings: officeFindings.oneEach([...yearlyFindings, ...ruleFindings, ...labelFindings]) });
 }
 
