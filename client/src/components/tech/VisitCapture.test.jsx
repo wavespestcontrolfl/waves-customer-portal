@@ -108,6 +108,13 @@ describe('trapping', () => {
     expect(saveVisitPhotos.mock.calls[0][1]).toHaveLength(2);
   });
 
+  test('Close asks before it loses a pin that was moved', async () => {
+    openTraps({ maps: [mapWith(pin(1, 'Attic'))] });
+    fireEvent.click(await screen.findByRole('button', { name: 'pin 1' }));
+    fireEvent.click(button('Close'));
+    expect(await screen.findByText('Discard unsaved changes?')).toBeTruthy();
+  });
+
   test('off, the sheet is as it was', async () => {
     openTraps({ offer: { enabled: false } });
     expect(await screen.findByText('No traps on the map')).toBeTruthy();
@@ -135,12 +142,16 @@ describe('the buttons', () => {
     const onSlot = vi.fn(() => true);
     show({ request }, { onSlot });
     const film = new File(['x'], 'lap.mov', { type: 'video/quicktime' });
+    // The portal's security policy (server/index.js) lets a page fetch no data: link.
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('blocked'); }));
     fireEvent.change(await screen.findByLabelText('Video file'), { target: { files: [film] } });
     await screen.findByText('The talking could not be heard.', {}, { timeout: 9000 });
     const upload = request.mock.calls.find(([path]) => path.includes('/video'));
     expect(upload[0]).toContain('/video?work=lawn');
     expect(upload[1].body).toBe(film);
+    vi.unstubAllGlobals();
     expect(onSlot).toHaveBeenCalledExactlyOnceWith('front', expect.any(File));
+    expect(onSlot.mock.calls[0][1].size).toBe('still'.length);
     expect(saveVisitPhotos.mock.calls[0][1].map((photo) => photo.caption)).toEqual(['Thin by the oak']);
   });
 

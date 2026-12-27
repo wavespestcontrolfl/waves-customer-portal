@@ -12,7 +12,7 @@
 // be tapped off. Whether traps were set or checked is worked out, not asked, and the
 // tech rates no activity level (owner 2026-12-24). One box counts the Victor traps taken from
 // inventory, below zero when some go back (owner 2026-12-24: "do minus on it, -3").
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useContext, useEffect, useId, useRef } from 'react';
 import {
   RODENT_TRAPPING_TYPE, countText, countsAsked, countsWithMap, readTrappingNote, trapEntries, trapVisitFor, trappingFindings, trapsUsedLabel, workFor,
   trapsUsedOf, trapsUsedText,
@@ -23,6 +23,7 @@ import { VisitOutcomeChoice } from './FastCompleteStationInspection';
 import TrapMapCard, { TrapCaptureCard } from './FastCompleteTrapMap';
 import useVisitCapture from '../../hooks/useVisitCapture';
 import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
+import { SheetEditedContext } from './FastCompleteHeaderParts';
 import { Button, Input } from '../ui';
 
 const WORK = 'rodent trapping';
@@ -77,7 +78,10 @@ function TrappingForm(props) {
   });
   const savesMap = capture.enabled;
   const Card = savesMap ? TrapCaptureCard : TrapMapCard;
-  // Unsaved pins hold Close only where the map has its own Save.
+  // Unsaved pins hold Close where the map has its own Save; here Close asks first.
+  const edited = useContext(SheetEditedContext);
+  const mapEdits = traps.map.count;
+  useEffect(() => { if (mapEdits) edited(); }, [mapEdits, edited]);
   const mapOpen = traps.map.open && !savesMap;
   useEffect(() => { onMapOpen(mapOpen); return () => onMapOpen(false); }, [mapOpen, onMapOpen]);
   const record = () => ({

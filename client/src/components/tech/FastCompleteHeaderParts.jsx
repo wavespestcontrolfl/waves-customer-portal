@@ -6,6 +6,8 @@ import React, { createContext, useContext } from 'react';
 // { open, disabled }; no `open` (a page that mounts no details sheet, or a saved visit) = no button,
 // or `fallback` in its place.
 export const VisitDetailsContext = createContext(null);
+// Tells the sheet it holds work that Close would lose, for a change no input or button press shows it (useFastCompleteCloseGuard).
+export const SheetEditedContext = createContext(() => {});
 
 export function VisitDetailsAction({ className = 'tech-visit-header-link', children = 'Details', fallback = null }) {
   const details = useContext(VisitDetailsContext);

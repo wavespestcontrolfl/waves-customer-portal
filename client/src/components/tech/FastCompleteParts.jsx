@@ -30,7 +30,7 @@ import TapBar, { TapTools } from './TapBar';
 import FastCompleteProductPicker from './FastCompleteProductPicker';
 import { Plus } from 'lucide-react';
 import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
-import { HeaderMetaLines, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
+import { HeaderMetaLines, SheetEditedContext, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import '../../styles/tech-workflow.css';
@@ -169,6 +169,7 @@ export function FastCompleteFrame({
   confirmingDiscard = false,
   onKeepEditing,
   onDiscardAndClose,
+  markDirty,
   children,
 }) {
   const { portalClasses, inspectionAttr } = useTechSurfacePortal(darkSurface);
@@ -207,7 +208,9 @@ export function FastCompleteFrame({
           </div>
         )}
         <div style={{ display: 'contents' }} {...(confirmingDiscard ? { 'aria-hidden': true, inert: '' } : {})}>
-          <VisitDetailsContext.Provider value={details}>{children}</VisitDetailsContext.Provider>
+          <SheetEditedContext.Provider value={markDirty}>
+            <VisitDetailsContext.Provider value={details}>{children}</VisitDetailsContext.Provider>
+          </SheetEditedContext.Provider>
         </div>
       </section>
     </UiSurface>
@@ -274,8 +277,8 @@ export function useFastCompleteCloseGuard({ blocked = false, skipConfirm = false
 
   return {
     requestClose,
-    markDirty,
     frameProps: {
+      markDirty,
       onInputCapture: markFormEdit,
       onChangeCapture: markFormEdit,
       onClickCapture: markSelectionClick,

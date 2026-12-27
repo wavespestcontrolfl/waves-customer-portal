@@ -1,6 +1,7 @@
 // A visit's video or photos, read by AI to fill in its Complete service form (GATE_VISIT_CAPTURE; off, the server answers
 // 404 and nothing shows). The work goes on if the sheet closes, and the sheet picks it up when it opens again.
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { SheetEditedContext } from '../components/tech/FastCompleteHeaderParts';
 import { completionPhotoFromUrl, prepareCompletionPhoto } from '../lib/completion-photo';
 import { holdForRecapUpload } from '../lib/recapUploads';
 import { saveVisitPhotos } from '../lib/glasses-stop-photos';
@@ -40,13 +41,14 @@ export function foundIn(capture, taken) {
   };
 }
 
-const fileOf = async ({ data, name }) => new File([await (await fetch(data)).blob()], name, { type: 'image/jpeg' });
+// Not fetch(): the portal's security policy blocks it for a data: link.
+const fileOf = ({ data, name }) => new File([Uint8Array.from(atob(data.split(',')[1]), (char) => char.charCodeAt(0))], name, { type: 'image/jpeg' });
 
 // Each picture goes to the named photo it fits, if the sheet has that one open, and the rest onto the visit.
 async function keepPictures(serviceId, pictures, onSlot) {
   const rest = [];
   for (const picture of pictures) {
-    const file = await fileOf(picture);
+    const file = fileOf(picture);
     if (!(picture.slot && await onSlot?.(picture.slot, file))) rest.push({ file, caption: picture.caption, capturedAt: picture.capturedAt });
   }
   return saveVisitPhotos(serviceId, rest);
@@ -66,7 +68,9 @@ export default function useVisitCapture({ serviceId, request, work, onNote, onPl
   const use = useRef();
   use.current = { onNote, onPlaces, onSlot };
 
+  const edited = useContext(SheetEditedContext);
   const deliver = async (found) => {
+    edited();
     if (found.note) use.current.onNote(found.note);
     if (found.places.length) use.current.onPlaces?.(found);
     const unsaved = await keepPictures(serviceId, found.pictures, use.current.onSlot);
