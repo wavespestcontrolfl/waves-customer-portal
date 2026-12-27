@@ -1475,15 +1475,13 @@ function callerReached(s) {
   return c.quote ? 'Estimate was sent' : null;
 }
 
-// The voicemail's customer has a visit that completed after the call on the same Eastern
-// day ("Stuck Alert Fixes" F3; the real case: the tech arrived at 10:17, the
-// customer left a voicemail about the visit at 10:20 and the visit completed). The
-// reason is the missed-call lane's wording for the same fact. Voice items only (the
-// email class falls back to callerReached, never to this).
+// The bell's customer had a visit move after it on the same Eastern day: En route pressed, arrived or completed (owner
+// 2026-12-27: "en route should clear voicemail alerts too"). The reason is the missed-call lane's wording for the same
+// fact. Voicemail and promise-chaser bells only.
 let visitUnderwayResolution;
 function visitWentAhead(s) {
   const c = s.contact;
-  if (!c || !contactAfter(c, c.visitRanAt)) return null;
+  if (!c || !contactAfter(c, c.visitMovedAt)) return null;
   visitUnderwayResolution ||= require('./missed-call-bell').VISIT_UNDERWAY_RESOLUTION;
   return visitUnderwayResolution;
 }
@@ -1557,10 +1555,7 @@ function portalItemAnswered(s) {
 // customer's visit moved that day, En route included (owner 2026-12-27: "a missed call alert should clear ... emails,
 // text messages, whatever ... en route needs to count"). The promise itself stays open on the Promises list.
 function chasedCallerReached(s) {
-  const c = s.contact;
-  if (!c) return null;
-  return personContactReason(c)
-    || (contactAfter(c, c.visitMovedAt) ? require('./missed-call-bell').VISIT_UNDERWAY_RESOLUTION : null);
+  return (s.contact && personContactReason(s.contact)) || visitWentAhead(s);
 }
 
 // Non-assessment live bookings per customer (latest created_at) — used by

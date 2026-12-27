@@ -1918,7 +1918,7 @@ describe('customer-contact classes', () => {
     };
 
     describe('voicemail: the visit went ahead', () => {
-      const ran = { visitRanAt: at(30) };
+      const ran = { visitMovedAt: at(30) };
 
       test('it closes with the missed-call lane\'s wording', async () => {
         expect(await judged(voicemail(), ran)).toMatchObject({ cls: 'voicemail_callback', reason: VISIT_RESOLUTION });
@@ -1927,15 +1927,15 @@ describe('customer-contact classes', () => {
 
       test('it applies only when no contact witness does, and only after the call (a visit before it, or no visit, closes nothing)', async () => {
         for (const [over, reason] of [
-          [{ backAt: at(20), visitRanAt: at(30) }, 'A person called back'],
-          [{ inAt: at(20), visitRanAt: at(30) }, 'A person answered their call'],
-          [{ textAt: at(20), visitRanAt: at(30) }, 'Answered by text'],
-          [{ visitAt: at(20), visitRanAt: at(30) }, 'A visit was booked'],
-          [{ quote: true, visitRanAt: at(30) }, 'Estimate was sent'],
-          [{ visitRanAt: at(30) }, VISIT_RESOLUTION],
-          [{ visitRanAt: at(-5) }, null],
-          [{ visitRanAt: T0 }, null],
-          [{ visitRanAt: null }, null],
+          [{ backAt: at(20), visitMovedAt: at(30) }, 'A person called back'],
+          [{ inAt: at(20), visitMovedAt: at(30) }, 'A person answered their call'],
+          [{ textAt: at(20), visitMovedAt: at(30) }, 'Answered by text'],
+          [{ visitAt: at(20), visitMovedAt: at(30) }, 'A visit was booked'],
+          [{ quote: true, visitMovedAt: at(30) }, 'Estimate was sent'],
+          [{ visitMovedAt: at(30) }, VISIT_RESOLUTION],
+          [{ visitMovedAt: at(-5) }, null],
+          [{ visitMovedAt: T0 }, null],
+          [{ visitMovedAt: null }, null],
         ]) expect((await judged(voicemail(), over)).reason).toBe(reason);
       });
 
@@ -2632,7 +2632,7 @@ describe('customer-contact classes', () => {
         expect(await noted(textNote(), { textAt: at(20) }, at(-30))).toMatchObject({ reason: null });
         expect(await noted(textNote(), { textAt: at(20) }, T0)).toMatchObject({ reason: null });
         // a booking, a quote and a bare call are not answers
-        expect(await noted(textNote(), { visitAt: at(20), quote: true, visitRanAt: at(20), staffActionAt: at(20) }, at(30))).toMatchObject({ reason: null });
+        expect(await noted(textNote(), { visitAt: at(20), quote: true, visitMovedAt: at(20), staffActionAt: at(20) }, at(30))).toMatchObject({ reason: null });
       });
 
       test('a visit witness that fails to load is no verdict: the bell stays open and the re-arm pass leaves a closed one alone', async () => {

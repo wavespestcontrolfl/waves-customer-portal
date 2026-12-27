@@ -103,12 +103,12 @@ describe('voicemail-callback-reminder', () => {
     ];
     mockLoadContactBundles
       .mockResolvedValueOnce(new Map([
-        ['n-wait', { anchor, backAt: before, textAt: null, inAt: null, replyAt: null, visitRanAt: null }],
-        ['n-other-cb', { anchor, backAt: null, textAt: null, inAt: null, replyAt: null, visitRanAt: null }],
-        ['n-email', { anchor, backAt: null, textAt: null, inAt: null, replyAt: null, visitRanAt: null }],
+        ['n-wait', { anchor, backAt: before, textAt: null, inAt: null, replyAt: null, visitMovedAt: null }],
+        ['n-other-cb', { anchor, backAt: null, textAt: null, inAt: null, replyAt: null, visitMovedAt: null }],
+        ['n-email', { anchor, backAt: null, textAt: null, inAt: null, replyAt: null, visitMovedAt: null }],
         ['n-quote', { anchor, quote: true }],
         ['n-cb', { anchor, backAt: after }],
-        ['n-visit', { anchor, visitRanAt: after }],
+        ['n-visit', { anchor, visitMovedAt: after }],
       ]))
       .mockResolvedValueOnce(new Map([
         ['n-wait', { anchor, replyAt: before }],
