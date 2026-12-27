@@ -329,6 +329,7 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
     const f = await seedLawnVisit({ priorApplications: 0 });
     await visitOf(f, 'Quarterly Pest Control');
     const strong = await catalogRow(f, { name: 'Fixture Perimeter', max_label_rate_per_1000: 1, rate_unit: 'fl_oz' });
+    const exact = await catalogRow(f, { name: 'Fixture Exact', max_label_rate_per_1000: 0.7346, rate_unit: 'fl_oz' });
     const tank = await catalogRow(f, { name: 'Fixture Tank', max_label_rate_per_1000: 1, rate_unit: 'fl_oz' });
     const bait = await catalogRow(f, { name: 'Fixture Bait' });
     await mockPg('product_limits').insert({ product_id: bait.id, match_type: 'product', limit_type: 'min_interval_days', limit_value: 365, limit_unit: 'days', severity: 'hard_block' });
@@ -336,6 +337,7 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
       await earlier(f, bait.id, 'Quarterly Pest Control', jan1());
       const input = { serviceId: f.serviceId, idempotencyKey: randomUUID(), actor: { techRole: 'admin', technicianId: f.techId, technician: null }, body: body({ products: [
         product(f, { productId: strong.id, rate: 1.4, rateUnit: 'fl_oz', totalAmount: 1.4, amountUnit: 'fl_oz' }),
+        product(f, { productId: exact.id, rate: 0.7346, rateUnit: 'fl_oz', totalAmount: 0.7346, amountUnit: 'fl_oz' }),
         product(f, { productId: tank.id, rate: 4, rateUnit: 'oz', totalAmount: 4, amountUnit: 'oz' }),
         product(f, { productId: bait.id, rate: 1, rateUnit: 'lb', totalAmount: 1, amountUnit: 'lb' }),
       ] }) };
@@ -350,7 +352,7 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
     } finally {
       await cleanup(f);
       await mockPg('product_limits').where({ product_id: bait.id }).del();
-      await mockPg('products_catalog').whereIn('id', [strong.id, tank.id, bait.id]).del();
+      await mockPg('products_catalog').whereIn('id', [strong.id, exact.id, tank.id, bait.id]).del();
     }
   });
 

@@ -56,6 +56,10 @@ const BAN_WORDS = {
   tree_shrub_np_blackout: () => 'Nitrogen and phosphorus are banned on trees and shrubs here from June 1 through September 30, and a fertilizer was recorded.',
 };
 
+// The products an admin approved above their label rate at the closeout.
+const approvedHighRates = (manager) => new Set(!manager || manager.advisory ? [] : (manager.blocks || [])
+  .filter((block) => block?.code === 'high_rate_application').map((block) => String(block.productId)));
+
 function savedRuleFindings({ blackout, nLimit, manager, treeShrub }) {
   const treeBlocks = { advisory: true, blocks: treeShrub };
   const bans = [...savedBlocks(blackout, Object.keys(BAN_WORDS)), ...savedBlocks(treeBlocks, Object.keys(BAN_WORDS))];
@@ -117,6 +121,7 @@ const DETAIL = {
 };
 
 module.exports = {
+  approvedHighRates,
   HIGH_RATE_TYPE, FIPRONIL_TYPE, NEONIC_TYPE, GRASS_TYPE,
   yearlySumFindings, bermudaRateFindings, savedRuleFindings, notAlreadyRung, oneEach, WHY, ACTION, DETAIL,
 };

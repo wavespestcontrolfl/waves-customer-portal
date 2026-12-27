@@ -30,13 +30,16 @@ const recordedRows = (k, recordId) => k('property_application_history as pah')
 
 const unitWords = (unit) => String(unit || '').replace(/_/g, ' ');
 
+// A recorded rate is kept to three decimals and a label maximum to four, so half a thousandth over is still at the maximum.
+const ROUNDING = 0.00051;
+
 // Only a rate written in the label's own unit is judged. An area add-on's row has its own rate check (area-addon-governed-rate.js),
 // and so has 13-0-13 (tree-shrub-ornamental-fertilizer.js).
 function rateFindings(rows) {
   const highest = new Map();
   for (const row of rows) {
     const [rate, max] = [Number(row.application_rate), Number(row.max_label_rate_per_1000)];
-    if (row.area_addon_key || /13-0-13/.test(row.name) || !(max > 0) || !(rate > max * (1 + 1e-6))) continue;
+    if (row.area_addon_key || /13-0-13/.test(row.name) || !(max > 0) || !(rate > max + ROUNDING)) continue;
     if (rateUnitsMatch(row.rate_unit, row.label_unit) && !(highest.get(row.product_id)?.rate >= rate)) highest.set(row.product_id, { row, rate, max });
   }
   return [...highest.values()].map(({ row, rate, max }) => ({
@@ -56,13 +59,14 @@ async function fipronilFindings(k, { svc, day }) {
   return [{ code: 'yearly_fipronil_warning', limitType: FIPRONIL_TYPE, productName: 'Fipronil', high: all.high, low: all.low, message: 'Fipronil is over its yearly label limit at this home.' }];
 }
 
-async function neonicFindings(k, { svc, record, day, rows }) {
+async function neonicFindings(k, { svc, record, day }) {
   if (!svc.property_id) return []; // no one bed area, and the history would span every home
   const ledger = require('./tree-shrub-neonic-ledger');
   const year = await ledger.loadNeonicLedgerRows(k, { ...svc, id: null }, day);
-  const mine = year.filter((row) => row.service_record_id === record.id).map((row) => row.product_name);
+  // The visit's own products, by the name and ingredient frozen when they were recorded.
+  const mine = year.filter((row) => row.service_record_id === record.id);
   if (!mine.length) return [];
-  const catalog = rows.filter((row) => mine.includes(row.name)).map((row) => ({ id: row.product_id, name: row.name, active_ingredient: year.find((entry) => entry.product_name === row.name).active_ingredient }));
+  const catalog = mine.map((row) => ({ id: row.product_id, name: row.product_name, active_ingredient: row.active_ingredient }));
   return ledger.computeNeonicLedger({ rows: year, bedSqft: await ledger.loadBedSqft(k, svc), catalog }).flatMap(({ key, label, usedShare, capByProduct }) => {
     const counted = capByProduct.find((product) => product.maxApplications && product.applicationsUsed > product.maxApplications);
     const overAmount = capByProduct.length > 0 && usedShare > 1 + 1e-6;
@@ -80,7 +84,7 @@ async function neonicFindings(k, { svc, record, day, rows }) {
 async function grassFindings(k, { svc, rows }) {
   if (detectServiceLine(svc.service_type) !== 'lawn') return [];
   const grass = require('./lawn-product-grass-warnings');
-  const profile = await grass.loadVisitGrassProfile(svc, k);
+  const profile = await grass.loadVisitGrassProfile(svc, k, { strict: true });
   const seen = new Map(rows.map((row) => [row.product_id, row.name]));
   return [...seen].flatMap(([productId, productName]) => {
     const held = grass.productNotForGrass(productName, profile);

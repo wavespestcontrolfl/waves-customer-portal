@@ -1518,10 +1518,9 @@ async function actualProductBlackoutBlocks(svc, submittedProducts = [], database
   const catalogProducts = await failSoftRead(database, (k) => k('products_catalog')
     .whereIn('id', productIds)
     .select('id', 'name', 'analysis_n', 'analysis_p'), []);
-  if (!profile) return [];
 
   // Same jurisdiction resolution as the plan (stamped visit address outranks
-  // the profile; a county-less profile falls back to the treated address's
+  // the profile, and stands alone for a lawn with none; a county-less profile falls back to the treated address's
   // county via address-county).
   const jurisdiction = resolveOrdinanceJurisdiction(svc, profile);
   const ordinances = await failSoftRead(database, (k) => getApplicableOrdinances(k, jurisdiction), []);
@@ -2804,7 +2803,9 @@ async function notifyOfficeOfLimitFindings({ svc, record, findings }) {
 
 // The yearly amounts, the rule warnings the completion saved, and the label limits of what the visit recorded: one alert each.
 async function notifyOfficeOfRuleFindings({ svc, record, yearlyFindings, saved }) {
-  const labelFindings = await require('./completion-label-audit').recordedLabelFindings({ svc, record, database: db });
+  const approved = officeFindings.approvedHighRates(saved.manager);
+  const labelFindings = (await require('./completion-label-audit').recordedLabelFindings({ svc, record, database: db }))
+    .filter((finding) => finding.code !== 'high_rate_warning' || !approved.has(String(finding.productId)));
   const ruleFindings = officeFindings.savedRuleFindings({ ...saved, blackout: saved.blackout || await recordedLawnBans(svc, record) });
   await notifyOfficeOfLimitFindings({ svc, record, findings: officeFindings.oneEach([...yearlyFindings, ...ruleFindings, ...labelFindings]) });
 }

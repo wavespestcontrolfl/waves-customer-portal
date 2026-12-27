@@ -23,8 +23,8 @@ function normalizeOtherGrasses(value) {
   return OTHER_GRASSES.filter((name) => list.includes(name));
 }
 
-async function profileAppliesToProperty(knex, customerId, propertyId) {
-  const scope = await require('./lawn-bermuda-removal').profilePropertyScope(knex, customerId, propertyId || null, false);
+async function profileAppliesToProperty(knex, customerId, propertyId, strict = false) {
+  const scope = await require('./lawn-bermuda-removal').profilePropertyScope(knex, customerId, propertyId || null, strict);
   return scope.ok === true || (scope.count === 0 && !propertyId);
 }
 
@@ -508,22 +508,28 @@ async function loadSecondaryPropertyGrass(customerId, verifiedPropertyId, knex) 
   return row?.lawn_type ? buildResolvedProfile(null, row.lawn_type) : { grassType: null, otherGrasses: [] };
 }
 
-async function loadVisitGrassProfile(svc, knex) {
+async function readVisitGrassProfile(svc, knex, strict) {
+  const { matched, verifiedPropertyId } = await resolveVerifiedProfilePropertyId(svc, knex);
+  if (!matched) return { grassType: null, otherGrasses: [] };
+  if (!(await profileAppliesToProperty(knex, svc.customer_id, verifiedPropertyId, strict))) {
+    return await loadSecondaryPropertyGrass(svc.customer_id, verifiedPropertyId, knex);
+  }
+  const found = await require('./customer-pricing-ai').loadTurfProfile(knex, svc.customer_id, { strict: true });
+  const profile = normalizeProfileObject(found);
+  const hasProfileGrass = Boolean(normalizeGrassType(profile?.grass_type) || normalizeGrassType(profile?.track_key));
+  const legacyRow = hasProfileGrass || typeof knex !== 'function'
+    ? null
+    : await knex('customers').where({ id: svc.customer_id }).first('lawn_type');
+  return buildResolvedProfile(profile, legacyRow?.lawn_type || null);
+}
+
+// `strict`: a read that failed throws, so it is not taken for a lawn with no grass on file.
+async function loadVisitGrassProfile(svc, knex, { strict = false } = {}) {
   if (!svc?.customer_id || !knex) return { grassType: null, otherGrasses: [] };
   try {
-    const { matched, verifiedPropertyId } = await resolveVerifiedProfilePropertyId(svc, knex);
-    if (!matched) return { grassType: null, otherGrasses: [] };
-    if (!(await profileAppliesToProperty(knex, svc.customer_id, verifiedPropertyId))) {
-      return await loadSecondaryPropertyGrass(svc.customer_id, verifiedPropertyId, knex);
-    }
-    const found = await require('./customer-pricing-ai').loadTurfProfile(knex, svc.customer_id, { strict: true });
-    const profile = normalizeProfileObject(found);
-    const hasProfileGrass = Boolean(normalizeGrassType(profile?.grass_type) || normalizeGrassType(profile?.track_key));
-    const legacyRow = hasProfileGrass || typeof knex !== 'function'
-      ? null
-      : await knex('customers').where({ id: svc.customer_id }).first('lawn_type');
-    return buildResolvedProfile(profile, legacyRow?.lawn_type || null);
+    return await readVisitGrassProfile(svc, knex, strict);
   } catch (err) {
+    if (strict) throw err;
     logger.warn?.(`[lawn-product-grass-warnings] profile load skipped for visit ${svc?.id}: ${err.message}`);
     return { grassType: null, otherGrasses: [] };
   }
