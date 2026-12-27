@@ -11,9 +11,15 @@ const { approvalContentHash } = require('./species-catalog-approval');
 const { approvedStaffEntry } = require('./species-staff-entry');
 const { photosForSpecies } = require('./species-library-photos');
 
-const BY_SLUG = new Map(ANSWERS.map((row) => [row.slug, { ...row, hash: approvalContentHash(row) }]));
 const SECTIONS = { lawn: 'Lawn', palms: 'Palms', shrubs: 'Shrubs' };
 const sectionOf = (slug) => SECTIONS[Object.keys(SECTIONS).find((key) => LOOK_FOR[key].some((one) => one.slug === slug))] || 'Pest';
+// What each grass changes comes from the lawn program's own rules, read as they are now.
+const grassLines = (slug, part) => (sectionOf(slug) !== 'Lawn' ? [] : [...new Set((part?.products || []).flatMap((name) => Object.values(grassNotes(name) || {}).map(({ text }) => text)))]);
+// He approves the grass lines too, so a grass rule that changes sends its answers back to him.
+const BY_SLUG = new Map(ANSWERS.map((row) => {
+  const grass = grassLines(row.slug, row.use);
+  return [row.slug, { ...row, grass, hash: approvalContentHash({ ...row, grass }) }];
+}));
 const approvals = () => db('diagnose_answer_approvals');
 
 // The product rows an answer names, by the product list's own name.
@@ -28,10 +34,8 @@ const sameLabel = (product, label) => !label || String(product.epa_reg_number ||
 
 // What the owner reads, product rows included. A product that is not on the list, is hidden from technicians, or now carries another
 // label says so.
-// What each grass changes comes from the lawn program's own rules, read as they are now.
-const grassLines = (names) => [...new Set(names.flatMap((name) => Object.values(grassNotes(name) || {}).map(({ text }) => text)))];
-const withProducts = (part, products, lawn) => part && {
-  amount: part.amount, repeat: part.repeat, limits: part.limits, grass: lawn ? grassLines(part.products) : [],
+const withProducts = (part, products) => part && {
+  amount: part.amount, repeat: part.repeat, limits: part.limits,
   products: part.products.map((name, i) => {
     const product = products.get(name);
     return { id: product?.id || null, name, ready: Boolean(product?.tech_selectable) && sameLabel(product, [part.label].flat()[i]) };
@@ -40,7 +44,7 @@ const withProducts = (part, products, lawn) => part && {
 const shape = (row, products) => ({
   slug: row.slug, answer: row.answer, check: row.check, sign: row.sign, where: row.where, first: row.first, never: row.never, line: row.line,
   opens: (row.opens || []).map((slug) => approvedStaffEntry(slug)?.common_name).filter(Boolean),
-  use: withProducts(row.use, products, sectionOf(row.slug) === 'Lawn'), better: row.better && { ...withProducts(row.better, products), line: row.better.line },
+  use: row.use && { ...withProducts(row.use, products), grass: row.grass }, better: row.better && { ...withProducts(row.better, products), line: row.better.line },
   hash: row.hash,
 });
 

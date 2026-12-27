@@ -135,7 +135,7 @@
     }
    ],
    "repeat": "42 days apart, 2 a calendar year at most",
-   "limits": "CitraBlue or an unknown St. Augustine: spray a 3 x 3 ft patch first and watch it for 3 to 4 weeks"
+   "limits": "CitraBlue or an unknown St. Augustine: spray a 3 x 3 ft patch first and watch it for 3 to 4 weeks. No rain or watering for 24 hours after"
   },
   "sources": [
    "https://sodsolutionspro.com/revolutionizing-turfgrass-management-recognitions-impact-on-bermudagrass-control/",
@@ -162,7 +162,7 @@
     "quote": "Weeds controlled at 0.113 oz (3.2 g) of product per 1,000 sq ft ... Doveweed Murdannia nudiflora"
    },
    "repeat": "Once more, 2 to 4 weeks later, at the low rate only",
-   "limits": "0.17 oz per 1,000 sq ft a year at most, so after this only one low spray (0.057 oz) is left"
+   "limits": "0.17 oz per 1,000 sq ft a year at most, so after this only one low spray (0.057 oz) is left. No rain or watering for 24 hours after"
   },
   "sources": [
    "https://hgic.clemson.edu/factsheet/doveweed/",
@@ -190,7 +190,7 @@
     "quote": "apply this product at 1.25 ounces (0.9375 ounce active ingredient) per acre after weeds have reached the 3- to 8-leaf stage of growth."
    },
    "repeat": "In 4 to 10 weeks if it comes back",
-   "limits": "St. Augustine can yellow for a while"
+   "limits": "St. Augustine can yellow for a while. No rain or watering for 24 hours after"
   },
   "sources": [
    "https://www.cambridge.org/core/journals/weed-technology/article/purple-nutsedge-cyperus-rotundus-and-falsegreen-kyllinga-kyllinga-gracillima-control-in-bermudagrass-turf/D7D41474E54A59A0D4B0F20121BA3F36",
@@ -218,7 +218,7 @@
     "quote": "Apply SEDGEHAMMER as a postemergence spray at 2/3 - 1 1/3 oz/A (0.031 - 0.062 lb ai/A) using a properly calibrated sprayer after nutsedge has reached the 3 - 8 leaf stage of growth, for control of purple and yellow nutsedge"
    },
    "repeat": "6 weeks later if it comes back",
-   "limits": "5.33 oz an acre a year at most. No rain for 4 hours. No mowing 2 days before or after"
+   "limits": "5.33 oz an acre a year at most. No mowing 2 days before or after. No rain or watering for 24 hours after"
   },
   "sources": [
    "https://turf.caes.uga.edu/content/dam/caes-subsite/georgiaturf/docs/pcrp2026/2026_Weed_Postemergence.pdf",
@@ -245,8 +245,8 @@
     "unit": "pt/acre",
     "quote": "For preemergence grass and broadleaf weed control, apply CSI 21-405 Dimension 2EW as single or sequential application at 1 to 2 pints (0.25 to 0.5 lb active ingredient) per acre. When applied at 2 pints per acre this product has demonstrated postemergent crabgrass control through the 3 to 5 tiller stage of growth in the western, southern and transition regions where warm-season turfgrasses are the predominate species."
    },
-   "repeat": "Sequential in 5 to 10 weeks if needed",
-   "limits": "Max 2 pt/A per app, 6 pt/A/yr; safe on St. Augustine, Bahia, Zoysia, Bermuda (not Tifgreen 328); add 0.25% NIS; delay watering 6 hr."
+   "repeat": "5 to 10 weeks later if needed",
+   "limits": "2 pints an acre each time and 6 pints an acre a year at most. Not on Tifgreen 328 bermuda. Add 0.25% surfactant. No rain or watering for 24 hours after"
   },
   "sources": [
    "https://edis.ifas.ufl.edu/publication/EP141",

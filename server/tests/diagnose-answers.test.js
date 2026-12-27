@@ -96,6 +96,7 @@ test('keeps to our own yearly limits where they are tighter than the label', () 
   const { grassNotes } = require('../config/grass-notes');
   const [, varieties] = /Not (on ProVista, Captiva or Seville)/.exec(grassNotes('Recognition Post Emergent Herbicide').st_augustine.text);
   expect(ANSWERS.find(({ slug }) => slug === 'bermudagrass').never).toContain(`Never ${varieties}`);
+  ['bermudagrass', 'doveweed', 'purple-nutsedge', 'yellow-nutsedge', 'crabgrass'].forEach((slug) => expect(use(slug).limits).toContain('No rain or watering for 24 hours after'));
   const spot = ANSWERS.find(({ slug }) => slug === 'mole-cricket');
   expect(lawn).toContain('A spot is baited once a year, at 3 lb');
   expect([spot.where, spot.use.repeat]).toEqual(['On the tunnels only, late in the day, on dry grass.', 'Once a year on each spot']);
