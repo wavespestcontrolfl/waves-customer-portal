@@ -34,7 +34,7 @@
 // /admin/dispatch/:id/lawn-reservice/fast-context (404 {enabled:false} when the
 // gate is off, 409 when the visit is no longer a lawn re-service: this visit
 // then needs the full form).
-import { atVisitRate, visitRateIn } from '../../lib/visit-rates';
+import { atVisitRate, keepVisitPick, visitRateIn } from '../../lib/visit-rates';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
 import useVisitPicks from './useVisitPicks';
@@ -345,6 +345,7 @@ function useProductRows(ctx) {
     return amounts;
   }, [ctx.lastVisit]);
   const updateRow = useCallback((productId, patch) => {
+    if (patch.active === false) keepVisitPick(ctx.visit?.id, productId, false);
     setRows((prev) => prev.map((row) => {
       if (row.productId !== productId) return row;
       const next = {
@@ -369,7 +370,7 @@ function useProductRows(ctx) {
     setRows((prev) => prev.map((row) => (row.productId === productId ? { ...row, active: true } : row)));
   }, []);
   const addProduct = useCallback((product) => {
-    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [
+    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev.map((row) => (row.productId === product.id ? { ...row, active: true } : row)) : [
       ...prev,
       {
         ...productRow(product, { last: lastAmounts[String(product.id)] || null, added: true, ctx }),

@@ -4,7 +4,7 @@
 // only with Diagnose. Staff only; for now only the owner's login has it.
 import React, { useEffect, useRef, useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
-import { keepVisitPick, keepVisitRates, visitPicks } from "../../lib/visit-rates";
+import { keepVisitPick, visitPicks } from "../../lib/visit-rates";
 import { uuid } from "../../utils/ibSession";
 import { OrderControl } from "../schedule/StockOrderRow";
 import { useStockOrders } from "../schedule/StockOrders";
@@ -31,20 +31,13 @@ async function readPhotos(photos, ask) {
 // Kept beside the read: what was tapped, how fast, and what was used. A note that does not land never stops the work.
 const noteRead = ({ id }, body) => (id ? adminFetch(`/tech/snap-id/read/${id}`, { method: "PATCH", body }).then((res) => res.ok, () => false) : Promise.resolve(false));
 
-// "0.55 oz (15.5 g) per 1,000 sq ft" is a strength the finish screen can record. "0.5 g per spot" is not one.
-function rateOf(amount) {
-  const [, size, unit, per] = /^([\d.]+) (fl oz|oz|g|lb)(?: \([^)]*\))? per (gallon|1,000 sq ft)\b/.exec(amount || "") || [];
-  return size ? { label: "Diagnose", amount: Number(size), unit, per: per === "gallon" ? "gallon" : "1000" } : null;
-}
-
-// Use: the products start on the visit's finish screen, where the technician sets what really went down.
+// Use: the products start on the visit's finish screen, which works out its own amount from the sprayer and the area; the technician
+// sets what really went down. The strength here is never carried over: it can pass the label's limit on that visit.
 function UseButton({ visitId, use, onUse }) {
   const ids = use.products.map(({ id }) => id);
   const [used, setUsed] = useState(() => ids.every((id) => visitPicks(visitId).includes(String(id).toLowerCase())));
   const tap = () => {
     ids.forEach((id) => keepVisitPick(visitId, id, !used));
-    const rate = ids.length === 1 && rateOf(use.amount);
-    if (!used && rate) keepVisitRates(visitId, { [ids[0]]: rate }, true);
     if (!used) onUse(ids[0]);
     setUsed(!used);
   };
@@ -178,7 +171,8 @@ export default function PhotoDiagnosis({ line = "", grass = "st_augustine", visi
       <PhotoPicker photos={photos} busy={busy} read={read} onAdd={add} onRemove={remove} onRead={() => diagnose(ask)} />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       <div ref={answers} tabIndex={-1} aria-live="polite" className="space-y-5 outline-none empty:hidden">{read && <Answer key={read.shownAt} read={read} photos={photos} grass={lawnGrass} visitId={visitId} isAdmin={isAdmin} />}</div>
-      {read?.result.shows === "label" && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} onJob={setJob} onCheck={() => diagnose({ ...ask, line: job.serviceType, grassType: job.grassType })} />]} />}
+      {/* On a visit the read already checked the label for that visit. */}
+      {read?.result.shows === "label" && !visitId && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} onJob={setJob} onCheck={() => diagnose({ ...ask, line: job.serviceType, grassType: job.grassType })} />]} />}
       {read && other}
     </InfoSheet>
   );

@@ -80,18 +80,18 @@ it("Use puts the product on the visit's finish screen, and a second tap takes it
   await tap(/^Ghost Ant/);
   await tap("Use");
   expect(visitPicks("v1")).toEqual(["gel"]);
-  expect(visitRate("v1", "GEL")).toBeNull(); // a spot of gel is not a strength
   expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ usedProductId: "GEL" });
   await tap("Added");
   expect(visitPicks("v1")).toEqual([]);
 });
 
-it("Use keeps the approved strength for the finish screen", async () => {
+it("Use never changes the strength the visit was mixed at", async () => {
   result.rows = [FIRE];
   await diagnose({ line: "pest", visitId: "v1" });
   await tap(/^Fire Ant/);
   await tap("Use");
-  expect(visitRate("v1", "BAIT")).toMatchObject({ amount: 0.55, unit: "oz", per: "1000" });
+  expect(visitPicks("v1")).toEqual(["bait"]);
+  expect(visitRate("v1", "BAIT")).toBeNull();
   expect(screen.queryByRole("button", { name: /^Order/ })).toBeNull(); // nothing to order it with
 });
 
@@ -185,6 +185,13 @@ it("a label is read with its text and can be checked for a job", async () => {
   expect(screen.getByText("LESCO Crosscheck Plus")).toBeVisible();
   expect(within(screen.getByRole("region", { name: "Check for" })).getByRole("button", { name: "Check" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Not sure" })).toBeNull();
+});
+
+it("on a visit a label is read for that visit, with no other job to pick", async () => {
+  Object.assign(result, { shows: "label", rows: [], text: { category: "label", name: "LESCO Crosscheck Plus", confidence: "medium", extractedText: "EPA Reg. No. 10404-120", safetyNotes: [], fieldGuidance: [] } });
+  await diagnose({ line: "pest", visitId: "v1" });
+  expect(screen.getByText("LESCO Crosscheck Plus")).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Check for" })).toBeNull();
 });
 
 it("another photo drops the answer; a read that failed keeps the photos", async () => {

@@ -52,6 +52,7 @@ import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { CustomerContact } from './FastCompleteLawnSheet';
 import useVisitPicks from './useVisitPicks';
+import { keepVisitPick } from '../../lib/visit-rates';
 import { ProductWarning, useProductWarnings, useWarned } from '../ProductWarnings';
 import VisitPhotoReview from './VisitPhotoReview';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
@@ -390,16 +391,17 @@ function useProductRows(ctx) {
   const [rows, setRows] = useState(ctx.rows);
   const lastAmounts = useMemo(() => lastAmountsOf(ctx.lastVisit), [ctx.lastVisit]);
   const updateRow = useCallback((productId, patch) => {
+    if (patch.active === false) keepVisitPick(ctx.visit?.id, productId, false);
     setRows((prev) => prev.map((row) => (row.productId === productId
       // An amount the tech changed is no longer last time's.
       ? { ...row, ...patch, ...('totalAmount' in patch || 'amountUnit' in patch ? { fromLast: false } : {}) }
       : row)));
-  }, []);
+  }, [ctx.visit?.id]);
   const addProduct = useCallback((product) => {
     const flags = flagsOf(product);
     const monthHoldReason = ctx.monthProductHolds.find((item) => item.name === product.name)?.reason || '';
     const heldReason = monthHoldReason || flags.nutriRootHoldReason || '';
-    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [
+    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev.map((row) => (row.productId === product.id ? { ...row, active: row.active || !flags.nutriRootHoldReason } : row)) : [
       ...prev,
       {
         ...productRow(product, {

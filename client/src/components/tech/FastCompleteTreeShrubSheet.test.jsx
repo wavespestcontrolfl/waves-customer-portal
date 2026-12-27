@@ -6,6 +6,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { isOnVisit, openLine } from './productLinesTestKit';
+import { keepVisitPick, visitPicks } from '../../lib/visit-rates';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
 import { ProductWarningsProvider } from '../ProductWarnings';
 import { prepareCompletionPhoto } from '../../lib/completion-photo';
@@ -157,6 +158,16 @@ async function readyVisit(request) {
 }
 
 describe('products', () => {
+  test('a month product picked with Use in Diagnose starts on; taken off, it is forgotten', async () => {
+    keepVisitPick('svc-ts', 'merit');
+    await openSheet();
+    expect(isOnVisit('Merit 2F')).toBe(true);
+    expect(isOnVisit('Heritage G')).toBe(false);
+    fireEvent.click(within(editorFor('Merit 2F')).getByRole('button', { name: /Didn.t use/ }));
+    expect(isOnVisit('Merit 2F')).toBe(false);
+    expect(visitPicks('svc-ts')).toEqual([]);
+  });
+
   test('a month product with last time\'s amount starts on; one with a warning, a blackout or no amount starts off', async () => {
     const request = await openSheet();
     expect(isOnVisit('Chelated Iron Plus')).toBe(true);
