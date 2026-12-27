@@ -8228,7 +8228,6 @@ function FollowupPanel({ invoiceId, showToast }) {
           }}
           className="text-ui-body text-ink-secondary"
         >
-          {" "}
           <div>
             Reminders sent:{" "}
             <span className="font-medium">{seq.touches_sent}</span> of{" "}
