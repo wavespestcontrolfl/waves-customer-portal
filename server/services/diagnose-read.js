@@ -116,6 +116,7 @@ const lawnGrassOf = ({ line, grassType, onVisit, rows }) => {
 // off a stop, where Diagnose was opened (`asked`) counts until something is picked.
 // `pickJob`: whether there is something to pick; off a stop there always is.
 function textFor(json, stop, asked, job) {
+  if (!['label', 'gate_code'].includes(json.shows)) return { text: null, pickJob: false };
   const { line, grassType } = stop || {};
   const said = job || (stop ? {} : asked);
   return {
@@ -134,12 +135,11 @@ async function readDiagnosis({ images, line: askedLine = '', grassType: askedGra
   if (!answer?.ok) return { ok: false, status: 503, error: 'Could not read the photos. Try again.' };
   const { json } = answer;
   const problem = json.shows === 'problem' ? await problemResult(photos, json, { ...visit, line, grassType, viewer }) : { check: null, open: null, rows: [] };
-  const isText = json.shows === 'label' || json.shows === 'gate_code';
   return {
     ok: true,
     line,
     photos: mayKeep(json, photos) ? photos : [],
-    result: { shows: json.shows, grass: GRASSES.includes(json.grass) ? json.grass : 'unknown', lawnGrass: lawnGrassOf({ line, grassType, onVisit: Boolean(visit), rows: problem.rows }), text: null, ...problem, ...(isText && textFor(json, visit, { line, grassType }, labelJob)) },
+    result: { shows: json.shows, grass: GRASSES.includes(json.grass) ? json.grass : 'unknown', lawnGrass: lawnGrassOf({ line, grassType, onVisit: Boolean(visit), rows: problem.rows }), ...problem, ...textFor(json, visit, { line, grassType }, labelJob) },
   };
 }
 
