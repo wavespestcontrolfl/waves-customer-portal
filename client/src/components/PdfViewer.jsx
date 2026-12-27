@@ -99,7 +99,8 @@ export default function PdfViewer({ title, pdf: { blob, filename }, onClose }) {
   usePinch({ frame, sheet, zoom, most: MOST, onZoom: setZoom });
   const act = (run) => async () => { setError(""); try { await run(); } catch { setError("That did not work. Try again."); } };
   return (
-    <Dialog open size="lg" layer={130} aria-label={title} onClose={onClose}>
+    // Over whatever opened it, an SOP over a visit's panel (1100) included.
+    <Dialog open size="lg" layer={1150} aria-label={title} onClose={onClose}>
       <DialogHeader onClose={onClose}><DialogTitle>{title}</DialogTitle></DialogHeader>
       <DialogBody className="flex min-h-0 flex-col overflow-hidden">
         {failed && <ActionFeedback error>Could not open this file here. Download it instead.</ActionFeedback>}

@@ -14,7 +14,7 @@ import VisitTextsSection from '../../pages/tech/VisitTextsSection';
 import { fmtMoney, stopCollectSummary, visitMoneySummary } from '../../pages/tech/visitBrief';
 import CustomerInfoCard from '../visit/CustomerInfoCard';
 import HomeNoteSection from '../../pages/tech/HomeNoteSection';
-import { visitNoteRows } from './VisitNotes';
+import { visitNoteRows, withCardNotes } from './VisitNotes';
 import { NOT_OCCUPYING } from './openHours';
 import { groupServicesIntoStops } from '../../pages/tech/routeStops';
 import StopBriefPhotos, { customerPhotoSets } from './StopBriefPhotos';
@@ -284,13 +284,14 @@ function More({ services, memberBits, byService, loaded, failed, onSaved, onOpen
 }
 
 // `access`: how to get in, first. `children`: the products, equipment, safety and steps of the visit, between what to know and the rest.
-export function StopBrief({ services, access = null, onOpenDetails, children = null }) {
+// `card`: the tapped visit's job card, once read.
+export function StopBrief({ services, card = null, access = null, onOpenDetails, children = null }) {
   const { byService, loaded, failed, reload } = useStopBriefs(services);
   const memberBits = services.map((service) => {
     const { facts, accessFlags, brief } = byService[service.id]?.brief || {};
     return { service, facts, accessFlags, wdo: brief?.type === 'wdo_inspection' ? brief.brief : null };
   });
-  const rows = briefRows(services, memberBits, byService, useProductWarnings());
+  const rows = briefRows([withCardNotes(services[0], card), ...services.slice(1)], memberBits, byService, useProductWarnings());
   return (
     <UiSurface density="touch">
       {access}

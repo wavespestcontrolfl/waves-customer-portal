@@ -65,7 +65,7 @@ export function VisitSopSheet({ visit, layer, onClose }) {
   const sop = detail.data?.available ? detail.data : null;
   return <ServiceSopSheet service={sop?.service || { name: serviceName(visit) }} detail={detail} retry={() => setAttempt((n) => n + 1)}
     layer={layer} onClose={onClose} getPdf={() => fetchPdf(sop.service.pdfUrl.replace(/^\/api/, ""))}
-    after={sop && <><StepReport sop={sop} visitId={visit.id} /><SopPhotos line={photoLine(sop.service.category)} /></>} />;
+    after={sop && <><StepReport sop={sop} visitId={visit.id} /><SopPhotos line={photoLine(sop.service.category)} layer={layer} /></>} />;
 }
 
 /** One SOP button per service on the stop, named by its service when there are several. */

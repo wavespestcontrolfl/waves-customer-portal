@@ -7449,7 +7449,7 @@ function tickFor(p, products, lawn) {
   };
 }
 
-// What changes the spraying: the sensitivity, the visit's "do not spray" and service warnings and the pets. From the schedule the brief above has said them all.
+// What changes the spraying: the sensitivity, the visit's "do not spray" and service warnings and the pets. From the schedule the brief above says them, from this same card.
 function JobCardCareful({ notes, service, dayServices, D }) {
   if (dayServices) return null;
   const careful = visitNoteRows(service).filter((row) => row.warn);
@@ -7617,10 +7617,10 @@ function ProtocolPanelClose({ onClose, D }) {
   );
 }
 
-function VisitFrame({ service, dayServices, onOpenDetails, onClose, children }) {
+function VisitFrame({ service, card, dayServices, onOpenDetails, onClose, children }) {
   const access = <><OnSiteContactSection service={service} className="mb-3" /><ScheduleAccessSection service={service} variant="card" /></>;
   if (!dayServices) return <>{access}{children}</>;
-  return <StopBrief services={membersOf(service, dayServices)} access={access} onOpenDetails={(visit) => { onClose(); onOpenDetails(visit); }}>{children}</StopBrief>;
+  return <StopBrief services={membersOf(service, dayServices)} card={card} access={access} onOpenDetails={(visit) => { onClose(); onOpenDetails(visit); }}>{children}</StopBrief>;
 }
 
 export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, initialSection = null, onLawnSaved }) {
@@ -8044,7 +8044,7 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
         })}
       </div>}
       {/* Content, led by who lets them in and the codes, as on Details (owner 2026-12-27). */}
-      <div style={{ padding: "16px 20px" }}><VisitFrame service={service} dayServices={dayServices} onOpenDetails={onOpenDetails} onClose={onClose}>
+      <div style={{ padding: "16px 20px" }}><VisitFrame service={service} card={jobCard} dayServices={dayServices} onOpenDetails={onOpenDetails} onClose={onClose}>
         {loadErrors.length > 0 && !jobCardEnabled && !jobCardLoading && activeSection !== "lawn_plan" && (
           <div role="alert" style={{ border: `1px solid ${D.border}`, padding: 12, marginBottom: 16, fontSize: 14, color: D.text }}>
             <div>Could not load: {loadErrors.join(", ")}.</div>

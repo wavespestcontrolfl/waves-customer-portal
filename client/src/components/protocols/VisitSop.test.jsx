@@ -3,7 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import VisitSopButtons from "./VisitSop";
+import VisitSopButtons, { VisitSopSheet } from "./VisitSop";
 import SopStepReports from "./SopStepReports";
 import { forgetProductPhotos } from "../../lib/productPhotos";
 
@@ -54,6 +54,22 @@ describe("SOP on the visit", () => {
     open(async () => answer(sop), photos);
     expect(await screen.findByText("Photos did not load.")).toBeInTheDocument();
     expect(screen.getByText("Treat the outside")).toBeInTheDocument();
+  });
+
+  it("over a visit's panel, what it opens is over it: its PDF and its photos", async () => {
+    const card = { id: "ph1", name: "Fixture Roach", caption: "Adult", photoUrl: "data:image/webp;base64,x", looksLike: [], confusedWith: [] };
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      if (String(url).includes("/protocols/photos")) return answer({ photos: [card] });
+      if (!String(url).includes("pdf=1")) return answer(sop);
+      return { ...answer({}), blob: async () => new Blob(), headers: new Headers({ "Content-Type": "application/pdf", "Content-Disposition": 'attachment; filename="sop.pdf"' }) };
+    }));
+    render(<VisitSopSheet visit={{ id: "v1", serviceType: "Fixture Pest Service" }} layer={1100} onClose={() => {}} />);
+    const layerOf = (name) => Number(screen.getByRole("dialog", { name }).closest('[style*="z-index"]').style.zIndex);
+    fireEvent.click(await screen.findByRole("button", { name: /^Fixture Roach/ }));
+    expect(layerOf("Fixture Roach")).toBeGreaterThanOrEqual(1100);
+    fireEvent.click(screen.getByRole("button", { name: "Open", hidden: true }));
+    await screen.findByRole("dialog", { name: "Fixture Pest Service" });
+    expect(layerOf("Fixture Pest Service")).toBeGreaterThan(1100);
   });
 
   it("names each service when a stop has several", () => {

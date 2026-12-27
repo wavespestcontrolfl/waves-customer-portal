@@ -283,6 +283,16 @@ it('shows no Do on site block on an ordinary visit', async () => {
   expect(screen.queryByText('Do on site')).toBeNull();
 });
 
+it('shows the sensitivity and pets the job card just read over what the schedule loaded this morning', () => {
+  adminFetch.mockResolvedValue({ facts: {} });
+  const visit = { ...VISIT, propertyAlerts: [{ type: 'chemical', text: 'Old allergy' }, { type: 'pet', text: 'Old dog' }, { type: 'service_pref', text: 'Skip eave/cobweb sweep' }] };
+  const card = { serviceId: VISIT.id, notes: { chemicalSensitivity: 'Asthma in the home', pets: null, petsSecured: 'Cat in the garage' } };
+  const rowsWith = (read) => { render(<MemoryRouter><StopBrief services={[visit]} card={read} onOpenDetails={vi.fn()} /></MemoryRouter>);
+    const rows = [...document.querySelectorAll('.stop-brief-row')].map((el) => el.textContent); cleanup(); return rows; };
+  expect(rowsWith(card)).toEqual(['SensitivityAsthma in the home', 'ServiceSkip eave/cobweb sweep', 'PetsCat in the garage', 'PetsOld dog']);
+  expect(rowsWith({ ...card, serviceId: 'another' })).toEqual(['SensitivityOld allergy', 'ServiceSkip eave/cobweb sweep', 'PetsOld dog']);
+});
+
 it('adds a note about the home', async () => {
   adminFetch.mockImplementation(async (path, options) => (options?.method === 'PUT'
     ? { note: { id: 'n1', revision: 1, body: 'Key under the pot' } } : { facts: {}, homeNote: { customerId: 'c1', note: null } }));
