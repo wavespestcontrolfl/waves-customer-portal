@@ -5,7 +5,6 @@ import { MemoryRouter } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import HeldVisitsStrip from './HeldVisitsStrip';
-import { useUnassignedVisits } from './UnassignedVisits';
 import { showScheduleSaveNotice } from '../../components/schedule/ScheduleSaveNotice';
 import { adminFetch } from '../../utils/admin-fetch';
 
@@ -26,8 +25,8 @@ const caller = {
 };
 
 function Card({ onAssigned = () => {}, heldVisits = [], ...props }) {
-  const unassigned = useUnassignedVisits({ enabled: true, refreshKey: 0, services: [], onAssigned, ...props });
-  return <MemoryRouter><HeldVisitsStrip heldVisits={heldVisits} onBook={() => {}} {...unassigned} /></MemoryRouter>;
+  const page = { phoneDay: true, isAdminRole: true, offlineSnapshotAt: null, data: null, refreshKey: 0, onAssigned, ...props };
+  return <MemoryRouter><HeldVisitsStrip heldVisits={heldVisits} onBook={() => {}} page={page} /></MemoryRouter>;
 }
 const serve = (visits, assign = async () => ({ success: true })) => vi.mocked(adminFetch)
   .mockImplementation((path, options) => (path === '/admin/schedule/unassigned' ? Promise.resolve({ visits }) : assign(path, options)));
@@ -82,15 +81,15 @@ describe('the unassigned visits of the Schedule card', () => {
     const { rerender } = render(<Card />);
     await screen.findByText('Vera Venice');
     expect(screen.getByText('Nobody can take it that day')).toBeInTheDocument();
-    rerender(<Card services={[{ id: 'visit-1', technicianId: 'tech-1' }]} />);
+    rerender(<Card data={{ services: [{ id: 'visit-1', technicianId: 'tech-1' }] }} />);
     expect(screen.queryByText('Vera Venice')).not.toBeInTheDocument();
   });
 
-  it('is never asked for, or shown, when it is off; an empty list draws no card', async () => {
+  it('is never asked for from a schedule saved for offline; an empty list draws no card', async () => {
     serve([]);
-    const { container, rerender } = render(<Card enabled={false} />);
+    const { container, rerender } = render(<Card offlineSnapshotAt="2026-12-26T12:00:00Z" />);
     expect(adminFetch).not.toHaveBeenCalled();
-    rerender(<Card enabled />);
+    rerender(<Card />);
     await waitFor(() => expect(adminFetch).toHaveBeenCalled());
     expect(container).toBeEmptyDOMElement();
   });

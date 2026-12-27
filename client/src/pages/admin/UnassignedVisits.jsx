@@ -78,8 +78,10 @@ export function UnassignedVisit({ visit, onAssign }) {
   );
 }
 
-// The list and its one action. `services` is the day on screen: a visit given out there leaves the card at once.
-export function useUnassignedVisits({ enabled, refreshKey, services, onAssigned }) {
+// The list and its one action, from what the Schedule page knows: a phone's day view, for the office, with a live
+// schedule. `data` is the day on screen: a visit given out there leaves the card at once.
+export function useUnassignedVisits({ phoneDay, isAdminRole, offlineSnapshotAt, data, refreshKey, onAssigned }) {
+  const enabled = Boolean(phoneDay && isAdminRole && !offlineSnapshotAt);
   const [visits, setVisits] = useState([]);
   const [round, failed] = useReadAgain();
   useEffect(() => {
@@ -95,6 +97,6 @@ export function useUnassignedVisits({ enabled, refreshKey, services, onAssigned 
     if (saved?.warnings?.length) showScheduleSaveNotice(`Assigned.\n\n${saved.warnings.join('\n\n')}`);
     onAssigned();
   }, [onAssigned]);
-  const given = new Set((services || []).filter((service) => service.technicianId).map((service) => service.id));
+  const given = new Set((data?.services || []).filter((service) => service.technicianId).map((service) => service.id));
   return { unassigned: enabled ? visits.filter((visit) => !given.has(visit.id)) : [], onAssign };
 }

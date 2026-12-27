@@ -27,7 +27,7 @@ import { Button, buttonStyles, cn } from '../../components/ui';
 import '../../components/schedule/phoneSchedule.css';
 import { callViaBridge } from '../../components/admin/CallBridgeLink';
 import HeldBestTime from './HeldBestTime';
-import { SlideHead, UnassignedVisit, shortTime } from './UnassignedVisits';
+import { SlideHead, UnassignedVisit, shortTime, useUnassignedVisits } from './UnassignedVisits';
 import { etDateString, formatETDate, formatETDateOnly, formatETTime } from '../../lib/timezone';
 
 // Same deep link the notification triggers and the Follow-through cards use.
@@ -182,7 +182,8 @@ function Caller({ row, ...actions }) {
   );
 }
 
-export default function HeldVisitsStrip({ heldVisits, onBook, onDismiss, unassigned = [], onAssign }) {
+export default function HeldVisitsStrip({ heldVisits, onBook, onDismiss, page = {} }) {
+  const { unassigned, onAssign } = useUnassignedVisits(page);
   // The row whose Book is loading its customer. A newer press on another row takes over
   // (the page opens the form only for the newest press), so only the newest press clears it.
   const [opening, setOpening] = useState(null);

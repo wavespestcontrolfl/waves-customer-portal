@@ -105,7 +105,6 @@ import fastCompleteOperatorOf from "../../lib/fastCompleteOperator";
 import useSpokenCloseStop from "../../components/schedule/useSpokenCloseStop";
 import useLiveRoute from "../../components/schedule/useLiveRoute";
 import HeldVisitsStrip, { heldVisitFormDefaults } from "./HeldVisitsStrip";
-import { useUnassignedVisits } from "./UnassignedVisits";
 import DispatchStagedHoldStrip, {
   confirmEnRoute,
   shouldMarkCompletionStatusDone,
@@ -1618,9 +1617,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
 
   const onDayBoard = viewMode === "day";
   const phoneDay = isMobile && Boolean(verifiedRole) && onDayBoard;
-  const unassigned = useUnassignedVisits({
-    enabled: phoneDay && isAdminRole && !offlineSnapshotAt, refreshKey: scheduleRefreshKey, services: data?.services, onAssigned: refreshScheduleSilently,
-  });
   const { shown, fresh, ready, held } = dayStateOf({ data, date, loading, error, offlineSnapshotAt, isMobile });
   const dayReady = onDayBoard && ready;
   useTabReady("schedule", dayReady, !offlineSnapshotAt);
@@ -1887,7 +1883,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         <div className="flex flex-col">
           <ScheduleStatusBar hidden={isMobile} weather={dayWeather} />
           <SavedCloseouts operatorId={fastCompleteOperatorId} services={services} sheetOpen={fastSheetOpen} onOpen={openSavedCloseout} listed={!isAdminRole} loading={loading} />
-          <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} {...unassigned} />
+          <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} page={{ phoneDay, isAdminRole, offlineSnapshotAt, data, refreshKey: scheduleRefreshKey, onAssigned: refreshScheduleSilently }} />
           {!offlineSnapshotAt && (
             <CalendarRemindersStrip
               date={date} isAdmin={isAdminRole} currentUserId={fastCompleteOperatorId} request={adminFetch}
