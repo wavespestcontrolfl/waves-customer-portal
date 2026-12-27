@@ -70,7 +70,8 @@ maybeDescribe('technician follow-ups (live Postgres)', () => {
     expect(answer.held).toEqual([expect.objectContaining({ id: held, customerName: 'Pat Synthetic', daysOnHold: 0 })]);
     expect(answer.alerts.map((row) => [row.id, row.closed_to_tech]).sort()).toEqual([[toBook, false], [oldCard, true]].sort());
     expect(answer.alerts[0].payload).toEqual({ incompleteReason: 'Dog in the yard' });
-    const said = JSON.stringify(answer);
+    // Not their ids: a random one can hold the digits of the price.
+    const said = JSON.stringify(answer).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '');
     for (const secret of ['4821', '5555550100', '117', 'inv-1', 'secret', '"amount"']) expect(said).not.toContain(secret);
   });
 
