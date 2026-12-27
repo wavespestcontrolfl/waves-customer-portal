@@ -23,3 +23,12 @@ test('a grass read that failed is an error to a strict caller and an empty profi
   await expect(loadVisitGrassProfile(svc, failing, { strict: true })).rejects.toThrow('synthetic');
   await expect(loadVisitGrassProfile(svc, failing)).resolves.toEqual({ grassType: null, otherGrasses: [] });
 });
+
+test('a visit whose rows could not be read is one "could not be checked" finding', async () => {
+  const { recordedLabelFindings } = require('../services/completion-label-audit');
+  const failing = () => { throw new Error('synthetic'); };
+  failing.isTransaction = true;
+  failing.transaction = async (read) => read(failing);
+  await expect(recordedLabelFindings({ svc: { service_type: 'Lawn Care' }, record: { id: 'r1' }, database: failing }))
+    .resolves.toEqual([expect.objectContaining({ code: 'application_limit_check_unavailable' })]);
+});

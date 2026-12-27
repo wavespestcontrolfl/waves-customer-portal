@@ -2799,7 +2799,8 @@ async function notifyOfficeOfRuleFindings({ svc, record, yearlyFindings, saved }
   const approved = officeFindings.approvedHighRates(saved.manager);
   const labelFindings = (await require('./completion-label-audit').recordedLabelFindings({
     svc, record, database: db,
-    bansOn: saved.blackout ? null : (k, visit, ids) => actualProductBlackoutBlocks(visit, ids.map((productId) => ({ productId })), k, savepointRead),
+    // A saved check of the plan alone does not say what was put down.
+    bansOn: saved.blackout?.blocks?.some(({ code }) => /^actual_/.test(code)) ? null : (k, visit, ids) => actualProductBlackoutBlocks(visit, ids.map((productId) => ({ productId })), k, savepointRead),
   }))
     .filter((finding) => finding.code !== 'high_rate_warning' || !approved.has(String(finding.productId)));
   const ruleFindings = officeFindings.savedRuleFindings(saved);

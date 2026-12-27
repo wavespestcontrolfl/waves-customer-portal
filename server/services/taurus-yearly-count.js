@@ -182,7 +182,7 @@ function taurusEligible({ high, low }, { rate = 'low' } = {}) {
 }
 
 /** The ledger answer for one calendar year. Rejects when the read fails. */
-async function yearAnswer(knex, visit, bounds) {
+async function yearRows(knex, visit, bounds) {
   const result = await knex.raw(LEDGER_SQL, {
     customerId: visit.customer_id,
     propertyId: visit.property_id || null,
@@ -198,7 +198,11 @@ async function yearAnswer(knex, visit, bounds) {
   });
   const rows = result?.rows;
   if (!Array.isArray(rows)) throw new Error('no rows');
-  const { high, low } = tallyApplications(rows);
+  return rows;
+}
+
+async function yearAnswer(knex, visit, bounds) {
+  const { high, low } = tallyApplications(await yearRows(knex, visit, bounds));
   return {
     high, low, count: high + low, year: bounds.year,
     eligible: taurusEligible({ high, low }), eligibleHigh: taurusEligible({ high, low }, { rate: 'high' }),
@@ -332,7 +336,7 @@ async function projectTaurusEligibility(visits, { knex = db, now = new Date() } 
 }
 
 module.exports = {
-  taurusYearlyCount, projectTaurusEligibility, taurusEligible, yearAnswer, yearBoundsOf, applicationConcentration, etYearBounds,
+  taurusYearlyCount, projectTaurusEligibility, taurusEligible, yearRows, tallyApplications, yearBoundsOf, applicationConcentration, etYearBounds,
   TAURUS_LOW_RATE_SINCE, TAURUS_NAME_PATTERN, TAURUS_EPA_PATTERN,
   TERMITE_METHOD_PATTERN, TERMITE_KEY_PATTERN, TERMITE_SERVICE_PATTERN, NON_LIQUID_TERMITE_PATTERN,
 };

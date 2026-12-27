@@ -27,7 +27,8 @@ const recordedRows = (k, recordId) => k('property_application_history as pah')
   .join('products_catalog as pc', 'pc.id', 'pah.product_id')
   .where({ 'pah.service_record_id': recordId }).whereNull('pah.retracted_at')
   .orderBy('pah.id')
-  .select('pah.product_id', 'pah.application_rate', 'pah.rate_unit', 'pah.area_addon_key', 'pc.name', 'pc.max_label_rate_per_1000', 'pc.rate_unit as label_unit', 'pc.use_site_rates');
+  .select('pah.product_id', 'pah.application_rate', 'pah.rate_unit', 'pah.area_addon_key', 'pc.name', 'pc.max_label_rate_per_1000', 'pc.rate_unit as label_unit',
+    'pc.use_site_rates', 'pc.label_verified_at', 'pc.service_lines', 'pc.default_rate', 'pc.default_unit');
 
 // "fl_oz/gal" is a strength; "fl_oz" and "fl_oz/1000sf" are both an amount on 1,000 sq ft. Another basis (a spot, a placement) is not judged.
 function rateBasis(rawUnit) {
@@ -36,11 +37,13 @@ function rateBasis(rawUnit) {
   return unit && basis ? { unit, basis } : null;
 }
 
-// The most the label allows in the rate's own unit: the catalog's maximum on 1,000 sq ft, or for a strength the highest of the
-// label uses on file for this kind of visit (of every use when none names it). Null = nothing on file to judge by.
+// The most the label allows in the rate's own unit: the catalog's maximum on 1,000 sq ft, else the highest of the label uses on
+// file for this kind of visit (of every use when none names it). Zero = nothing on file to judge by.
 function labelMaxFor(row, { unit, basis }, serviceLine) {
-  if (basis === '1k') return rateUnitsMatch(unit, rateBasis(row.label_unit)?.unit) ? Number(row.max_label_rate_per_1000) : null;
-  const uses = resolveProductUseSites({ use_site_rates: row.use_site_rates }, { serviceLine }).sites.filter((use) => use.basis === 'per_gallon' && rateUnitsMatch(use.unit, unit));
+  const catalogMax = basis === '1k' && rateUnitsMatch(unit, rateBasis(row.label_unit)?.unit) ? Number(row.max_label_rate_per_1000) : 0;
+  if (catalogMax > 0) return catalogMax;
+  const siteBasis = basis === 'gal' ? 'per_gallon' : 'per_1000';
+  const uses = resolveProductUseSites(row, { serviceLine }).sites.filter((use) => use.basis === siteBasis && rateUnitsMatch(use.unit, unit));
   const here = uses.filter((use) => use.matchesServiceLine);
   return Math.max(0, ...(here.length ? here : uses).map((use) => Number(use.rateMax) || 0));
 }
@@ -64,37 +67,46 @@ function rateFindings(rows, serviceLine) {
 }
 
 // The label year is a calendar year: this visit's own application must fit beside every other one of that year.
-async function fipronilFindings(k, { svc, day }) {
-  const { yearAnswer, yearBoundsOf, taurusEligible } = require('./taurus-yearly-count');
-  const bounds = yearBoundsOf(Number(day.slice(0, 4)));
-  const all = await yearAnswer(k, { ...svc, id: null }, bounds);
-  const others = await yearAnswer(k, svc, bounds);
-  if (all.count === others.count) return []; // none on this visit
+async function fipronilFindings(k, { svc, record, day }) {
+  const { yearRows, tallyApplications, yearBoundsOf, taurusEligible } = require('./taurus-yearly-count');
+  const rows = await yearRows(k, { ...svc, id: null }, yearBoundsOf(Number(day.slice(0, 4))));
+  const earlier = rows.filter((row) => row.service_record_id !== record.id);
+  if (earlier.length === rows.length) return []; // none on this visit
+  const all = tallyApplications(rows);
+  const others = tallyApplications(earlier);
   if (taurusEligible(others, { rate: all.high > others.high ? 'high' : 'low' })) return [];
   return [{ code: 'yearly_fipronil_warning', limitType: FIPRONIL_TYPE, productName: 'Fipronil', high: all.high, low: all.low, message: 'Fipronil is over its yearly label limit at this home.' }];
 }
 
+// One ingredient on the beds this year. A total that cannot be worked out (no bed area, an amount or a strength missing) is said to
+// be unchecked; a trunk injection is dosed by the tree and has no bed total.
+function neonicFinding({ key, label, usedShare, unsized, capByProduct, uncapped }) {
+  const unlisted = uncapped.some((product) => !product.injection);
+  if (!capByProduct.length && !unlisted) return [];
+  const counted = capByProduct.find((product) => product.maxApplications && product.applicationsUsed > product.maxApplications);
+  const overAmount = capByProduct.length > 0 && usedShare > 1 + 1e-6;
+  const unknown = !overAmount && (usedShare === null || unsized > 0 || unlisted) ? [UNCHECKED] : [];
+  if (!counted && !overAmount) return unknown;
+  const named = counted || capByProduct[0];
+  return [{
+    code: 'yearly_neonic_warning', limitType: NEONIC_TYPE, productId: named.productId, productName: named.name, dedupeId: key,
+    message: [
+      overAmount && `The beds have had ${Math.round(usedShare * 100)}% of the ${label.toLowerCase()} the label allows in a year.`,
+      counted && `${counted.name} was applied ${counted.applicationsUsed} times this year. The label allows ${counted.maxApplications}.`,
+    ].filter(Boolean).join(' '),
+  }, ...unknown];
+}
+
 async function neonicFindings(k, { svc, record, day }) {
-  if (!svc.property_id) return []; // no one bed area, and the history would span every home
   const ledger = require('./tree-shrub-neonic-ledger');
   const year = await ledger.loadNeonicLedgerRows(k, { ...svc, id: null }, day);
   // The visit's own products, by the name and ingredient frozen when they were recorded.
   const mine = year.filter((row) => row.service_record_id === record.id);
   if (!mine.length) return [];
   const catalog = mine.map((row) => ({ id: row.product_id, name: row.product_name, active_ingredient: row.active_ingredient }));
-  return ledger.computeNeonicLedger({ rows: year, bedSqft: await ledger.loadBedSqft(k, svc), catalog }).flatMap(({ key, label, usedShare, capByProduct }) => {
-    const counted = capByProduct.find((product) => product.maxApplications && product.applicationsUsed > product.maxApplications);
-    const overAmount = capByProduct.length > 0 && usedShare > 1 + 1e-6;
-    if (!counted && !overAmount) return [];
-    const named = counted || capByProduct[0];
-    return [{
-      code: 'yearly_neonic_warning', limitType: NEONIC_TYPE, productId: named.productId, productName: named.name, dedupeId: key,
-      message: [
-        overAmount && `The beds have had ${Math.round(usedShare * 100)}% of the ${label.toLowerCase()} the label allows in a year.`,
-        counted && `${counted.name} was applied ${counted.applicationsUsed} times this year. The label allows ${counted.maxApplications}.`,
-      ].filter(Boolean).join(' '),
-    }];
-  });
+  // No home on the visit: there is no one bed area, and the history spans every home of the customer.
+  const read = svc.property_id ? { rows: year, bedSqft: await ledger.loadBedSqft(k, svc) } : { rows: mine, bedSqft: null };
+  return ledger.computeNeonicLedger({ ...read, catalog }).flatMap(neonicFinding);
 }
 
 async function grassFindings(k, { svc, rows }) {
@@ -119,7 +131,7 @@ async function recordedLabelFindings({ svc, record, database, bansOn = null }) {
       findings.push(...await savepointRead(database, read));
     } catch (err) {
       logger.warn(`[label-audit] ${name} not checked for record ${record.id}: ${err?.code || err?.name || 'error'}`);
-      if (!findings.includes(UNCHECKED)) findings.push(UNCHECKED);
+      findings.push(UNCHECKED);
     }
   };
   let rows = [];
@@ -132,7 +144,7 @@ async function recordedLabelFindings({ svc, record, database, bansOn = null }) {
   if (bansOn && detectServiceLine(svc.service_type) === 'lawn') {
     await check('bans', async (k) => savedRuleFindings({ treeShrub: [], blackout: { advisory: true, blocks: await bansOn(k, { ...svc, scheduled_date: visit.day }, rows.map((row) => row.product_id)) } }));
   }
-  return findings;
+  return [...new Set(findings)]; // UNCHECKED once
 }
 
 module.exports = { recordedLabelFindings };

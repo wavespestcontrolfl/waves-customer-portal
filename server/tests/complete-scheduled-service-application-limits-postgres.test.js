@@ -332,6 +332,8 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
     const exact = await catalogRow(f, { name: 'Fixture Exact', max_label_rate_per_1000: 0.7346, rate_unit: 'fl_oz' });
     const mix = await catalogRow(f, { name: 'Fixture Mix', use_site_rates: JSON.stringify([
       { site: 'home', basis: 'per_gallon', unit: 'fl oz', rateMax: 1, serviceLines: ['pest'] }, { site: 'soil', basis: 'per_gallon', unit: 'fl oz', rateMax: 3, serviceLines: ['termite'] }]) });
+    const site = await catalogRow(f, { name: 'Fixture Site', use_site_rates: JSON.stringify([{ site: 'yard', basis: 'per_1000', unit: 'fl oz', rateMax: 1, serviceLines: ['pest'] }]) });
+    const band = await catalogRow(f, { name: 'Fixture Band', default_rate: '0.5-1', default_unit: 'fl_oz/gal', label_verified_at: new Date('2026-01-01'), service_lines: JSON.stringify(['pest']) });
     const tank = await catalogRow(f, { name: 'Fixture Tank', max_label_rate_per_1000: 1, rate_unit: 'fl_oz' });
     const bait = await catalogRow(f, { name: 'Fixture Bait' });
     await mockPg('product_limits').insert({ product_id: bait.id, match_type: 'product', limit_type: 'min_interval_days', limit_value: 365, limit_unit: 'days', severity: 'hard_block' });
@@ -341,22 +343,24 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
         product(f, { productId: strong.id, rate: 1.4, rateUnit: 'fl_oz', totalAmount: 1.4, amountUnit: 'fl_oz' }),
         product(f, { productId: exact.id, rate: 0.7346, rateUnit: 'fl_oz', totalAmount: 0.7346, amountUnit: 'fl_oz' }),
         product(f, { productId: mix.id, rate: 2, rateUnit: 'fl_oz/gal', totalAmount: 2, amountUnit: 'fl_oz' }),
+        product(f, { productId: site.id, rate: 2, rateUnit: 'fl_oz', totalAmount: 2, amountUnit: 'fl_oz' }),
+        product(f, { productId: band.id, rate: 1.5, rateUnit: 'fl_oz/gal', totalAmount: 2, amountUnit: 'fl_oz' }),
         product(f, { productId: tank.id, rate: 4, rateUnit: 'oz', totalAmount: 4, amountUnit: 'oz' }),
         product(f, { productId: bait.id, rate: 1, rateUnit: 'lb', totalAmount: 1, amountUnit: 'lb' }),
       ] }) };
       const { completeScheduledService } = require('../services/complete-scheduled-service');
       expect((await completeScheduledService(input)).status).toBe(200);
       const rung = await labelBells(f);
-      expect(rung.map((row) => row.metadata.limitType).sort()).toEqual(['label_rate', 'label_rate', 'min_interval_days']);
-      expect(rung.filter((row) => row.metadata.limitType === 'label_rate').map((row) => row.metadata.productId).sort()).toEqual([strong.id, mix.id].sort());
+      expect(rung.map((row) => row.metadata.limitType).sort()).toEqual([...Array(4).fill('label_rate'), 'min_interval_days']);
+      expect(rung.filter((row) => row.metadata.limitType === 'label_rate').map((row) => row.metadata.productId).sort()).toEqual([strong.id, mix.id, site.id, band.id].sort());
       expect(rung.find((row) => row.metadata.productId === mix.id).detail).toMatch(/2 fl oz a gallon is over the label maximum of 1 fl oz a gallon/);
       await mockPg('service_completion_attempts').where({ service_id: f.serviceId }).update({ status: 'side_effects_pending' });
       expect((await completeScheduledService(input)).status).toBe(200);
-      expect(await labelBells(f)).toHaveLength(3);
+      expect(await labelBells(f)).toHaveLength(5);
     } finally {
       await cleanup(f);
       await mockPg('product_limits').where({ product_id: bait.id }).del();
-      await mockPg('products_catalog').whereIn('id', [strong.id, exact.id, mix.id, tank.id, bait.id]).del();
+      await mockPg('products_catalog').whereIn('id', [strong.id, exact.id, mix.id, site.id, band.id, tank.id, bait.id]).del();
     }
   });
 
@@ -384,6 +388,8 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
       expect((await complete(f, { products: [product(f, { productId: zylam.id, rate: 1, rateUnit: 'fl_oz', totalAmount: 1, amountUnit: 'fl_oz' })] })).status).toBe(200);
       const [beds] = await mockPg('notifications').whereRaw("metadata->>'customerId' = ? and metadata->>'limitType' = 'yearly_neonic'", [f.customerId]);
       expect(beds.metadata.message).toBe('Zylam was applied 4 times this year. The label allows 3.');
+      // No bed area on file: the yearly amount is unknown, and that is said.
+      expect((await labelBells(f)).map((row) => row.metadata.code).sort()).toEqual(['application_limit_check_unavailable', 'yearly_neonic_warning']);
       for (const [lawn, grass] of [[g, 'st_augustine'], [h, 'bermuda']]) {
         await mockPg('customer_turf_profiles').insert({ customer_id: lawn.customerId, active: true, lawn_sqft: 1000, grass_type: grass });
         expect((await complete(lawn, { products: [product(lawn, { productId: drive.id, rate: 1, rateUnit: 'fl_oz' })] })).status).toBe(200);
