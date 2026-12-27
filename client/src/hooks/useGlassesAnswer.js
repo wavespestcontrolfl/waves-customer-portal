@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { adminFetch } from '../lib/adminFetch';
 
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const LAST = '/admin/glasses/last'; // without a command: the newest
+const NEWEST = 'newest';
 const PAGE_LOADS_WITHIN_MS = 15 * 1000;
 
 /**
@@ -38,18 +38,18 @@ export default function useGlassesAnswer(sessionId, epochRef, pageResetsRef, sho
     const spoken = search.get('spoken');
     const newest = search.get('ask') === 'latest';
     if (UUID.test(spoken) || newest) {
-      wanted.current = UUID.test(spoken) ? `${LAST}?command=${spoken}` : LAST;
+      wanted.current = UUID.test(spoken) ? spoken : NEWEST;
       search.delete('spoken');
       if (newest) search.delete('ask');
       navigate({ pathname: location.pathname, search: search.toString(), hash: location.hash }, { replace: true });
       return;
     }
-    const address = wanted.current;
-    if (!address) return;
+    const command = wanted.current;
+    if (!command) return;
     wanted.current = null;
     const now = { path: location.pathname, until: Date.now() + PAGE_LOADS_WITHIN_MS, his: his() };
     tap.current = now;
-    adminFetch(address)
+    adminFetch(`/admin/glasses/last${command === NEWEST ? '' : `?command=${command}`}`)
       .then((response) => (response.ok ? response.json() : {}))
       .catch(() => ({}))
       .then(({ last, running }) => {
