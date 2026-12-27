@@ -30,6 +30,12 @@ it('asks the question in plain words, keeps the warning outside the fold and the
   expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull();
 });
 
+it('has no fold when the words already say the whole contract', () => {
+  render(<PendingActionsCard actions={[{ ...action, contract: { ...contract, plain: { ...plain, whole: true } } }]} />);
+  expect(screen.queryByText('Show details')).toBeNull();
+  expect(screen.getByText('Pat Lee is already booked at 12 PM that day.')).toBeVisible();
+});
+
 it('says what happened after the tap, and still echoes the contract hash', async () => {
   const fetch = await tap({ success: true, outcome: 'completed', result: {} });
   expect(await screen.findByText("Done. Sam's visit is moved.")).toBeVisible();

@@ -157,16 +157,20 @@ const SHOW_AGAIN_TOOLS = new Set(["adjust_stock"]);
 // An expired card that was never decided. A stock card can be proposed afresh
 // by the server (Show again). A task's card is proposed afresh by continuing
 // its task, so it points at the task's Continue action. Every other card
-// keeps the earlier rule: ask again. `waiting`: a spoken request still waiting
+// keeps the earlier rule: ask again. `inTask`: false, or { onRefresh } when the task must be read again first. `waiting`: a spoken request still waiting
 // (VoiceWaiting), where every card can be shown again or dropped.
 function ExpiredControls({ tool, reshowing, onShowAgain, onDrop, inTask, waiting }) {
   if (!waiting && (inTask || !SHOW_AGAIN_TOOLS.has(tool))) {
     return (
-      <div className="text-[14px] font-medium text-zinc-500">
-        {inTask
-          ? "Expired — this proposal is no longer confirmable. Continue the request to get a fresh card."
-          : "Expired — this proposal is no longer confirmable. Ask again to re-propose it."}
-      </div>
+      <>
+        <div className="text-[14px] font-medium text-zinc-500">
+          {inTask
+            ? `This card expired. ${inTask.onRefresh ? "Refresh" : "Continue"} to get a new one.`
+            : "Expired — this proposal is no longer confirmable. Ask again to re-propose it."}
+        </div>
+        {/* Continue shows once the task is read again after the card ended. */}
+        {inTask.onRefresh && <Button variant="primary" density="comfortable" type="button" className="mt-2" onClick={inTask.onRefresh}>Refresh</Button>}
+      </>
     );
   }
   return (

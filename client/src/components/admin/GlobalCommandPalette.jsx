@@ -67,7 +67,6 @@ function IntelligenceTaskCard(props) {
 import { createRequestIdentity, definitiveFailure, ibSessionId } from "../../utils/ibSession";
 import { STREAM_TYPE, isStreamed, readAskStream } from "../../utils/askStream";
 import { retainTaskReceipt } from "../../utils/ibTaskReceipts";
-import ToolActivityList from "./ToolActivityList";
 import AskCustomerCard, { useAskLive } from "./AskCustomerCard";
 import { renderAnswerInline } from "./answerInline";
 import { usesOfficeMessages } from "../../hooks/useStaffRole";
@@ -1147,15 +1146,15 @@ function IntelligenceResponse({ response, activity, task, onNavigate, canCall })
   const hasActions = task && (task.pendingActions?.length || task.receipts?.length);
   const prose = <div style={{ fontSize: 14, lineHeight: 1.65, color: '#27272A' }}>{renderMarkdown(response, onNavigate, canCall)}</div>;
   // A failure is never folded away under an earlier request's card.
-  const plain = !hasActions || /^(Error|Status unavailable): /.test(response || "");
-  return <>
-    {plain && prose}
-    {(hasActions || activity.length > 0) && <details style={{ marginTop: 12, fontSize: 14, color: '#52525B' }}>
-      <summary style={{ minHeight: 44, cursor: 'pointer', paddingTop: 8 }}>Execution details</summary>
-      <ToolActivityList items={activity} variant="light" />
-      {!plain && prose}
-    </details>}
-  </>;
+  // Neither is an answer about a step that did not work.
+  const plain = !hasActions || /^(Error|Status unavailable): /.test(response || "") || activity.some((step) => step?.status === "error");
+  if (plain || !response) return prose;
+  return (
+    <details style={{ marginTop: 12, fontSize: 14, color: '#52525B' }}>
+      <summary style={{ minHeight: 44, cursor: 'pointer', paddingTop: 8 }}>Full answer</summary>
+      {prose}
+    </details>
+  );
 }
 
 // Tap-to-answer buttons under the reply that asked "which value?". A tap

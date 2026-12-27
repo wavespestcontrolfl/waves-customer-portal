@@ -29,12 +29,12 @@ it('resolves one task through selection, confirmation, receipt, continuation and
   const view = render(<IntelligenceBarShell context="dispatch" onAfterSubmit={after} responseSlot={data => data?.marker && <span>{data.marker}</span>} />);
   fireEvent.change(screen.getByPlaceholderText(/Questions/), { target: { value: 'Update this customer' } });
   fireEvent.keyDown(screen.getByPlaceholderText(/Questions/), { key: 'Enter' });
-  fireEvent.click(await screen.findByRole('button', { name: /Synthetic Selected — 100 Test Street/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /Synthetic Selected, 100 Test Street/ }));
   expect(await screen.findByText('preserved-slot')).toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: 'Confirm', exact: true })).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'Confirm', exact: true }));
   expect(await screen.findByText('✓ Done')).toBeInTheDocument();
-  fireEvent.click(await screen.findByRole('button', { name: 'Continue request' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
   expect(await screen.findByText('Request finished.')).toBeInTheDocument();
   expect(after).toHaveBeenCalledWith(expect.objectContaining({ confirmedAction: true, toolCalls: [{ name: 'update_customer' }] }));
   const query = fetch.mock.calls.find(([url]) => url.endsWith('/query'));
@@ -60,7 +60,7 @@ it('resolves one task through selection, confirmation, receipt, continuation and
 it('keeps the known task when status retrieval fails and ignores a response after unmount', async () => {
   let settle;
   const fetch = vi.fn(async url => {
-    if (url.endsWith('/query')) return ok({ taskId: 'task-a', taskTarget: target, response: 'Known task', pendingActions: [action] });
+    if (url.endsWith('/query')) return ok({ taskId: 'task-a', taskState: 'running', taskTarget: target, response: 'Known task', pendingActions: [action] });
     if (url.includes('/tasks/task-a?')) return new Promise(resolve => { settle = resolve; });
     return ok({ actions: [], tasks: [] });
   });
@@ -68,12 +68,12 @@ it('keeps the known task when status retrieval fails and ignores a response afte
   const view = render(<IntelligenceBarShell context="dispatch" />);
   fireEvent.change(screen.getByPlaceholderText(/Questions/), { target: { value: 'Update this customer' } });
   fireEvent.keyDown(screen.getByPlaceholderText(/Questions/), { key: 'Enter' });
-  fireEvent.click(await screen.findByRole('button', { name: 'Refresh status' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }));
   await act(async () => settle({ ok: false, status: 503, json: async () => ({ error: 'Unavailable' }) }));
   expect(await screen.findByText('Status unavailable: Unavailable')).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Synthetic Selected' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Confirm', exact: true })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
   view.unmount();
   render(<IntelligenceBarShell context="dispatch" />);
   await act(async () => settle(ok({ taskId: 'task-a', response: 'Late unmounted task' })));

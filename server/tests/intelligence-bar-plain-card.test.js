@@ -206,3 +206,9 @@ test('a draft bill for a visit that already has one keeps the warning above the 
   expect(card.lines).toContain(warning);
   expect(card.lines.join()).not.toMatch(/Creates a DRAFT|No card is charged and/);
 });
+
+test('only a text drops the details fold, and its words still name the person, the number and the message', () => {
+  const card = plainCard({ toolName: 'send_sms', params: { message: 'Running late.' }, preview: { pinned_recipient: { name: 'Sam Rivera', phone_last4: '0100' } }, contract: contractOf({ notifies_customer: true, irreversible: true }) });
+  expect(card).toMatchObject({ whole: true, title: 'Text Sam Rivera?', quote: 'Running late.', lines: ['Goes to the number ending 0100.'] });
+  Object.keys(PREVIEWS).forEach((toolName) => expect(plainCard({ toolName, ...PREVIEWS[toolName], contract: contractOf() }).whole).toBeUndefined());
+});

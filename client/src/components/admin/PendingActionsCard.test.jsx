@@ -107,12 +107,16 @@ test('remounting after clarification keeps the original expiration deadline', ()
   vi.useFakeTimers();
   vi.setSystemTime(1000000);
   const first = render(<PendingActionsCard actions={[{ ...action, receivedAt: 1000000 }]} variant="light" />);
-  expect(screen.getByText('Expires in 10:00')).toBeTruthy();
+  expect(screen.queryByText(/Expires in/)).toBeNull(); // the clock is quiet until two minutes are left
   first.unmount();
+  vi.setSystemTime(1500000);
+  const late = render(<PendingActionsCard actions={[{ ...action, receivedAt: 1000000 }]} variant="light" />);
+  expect(screen.getByText('Expires in 1:40')).toBeTruthy();
+  late.unmount();
   vi.setSystemTime(1600001);
   render(<PendingActionsCard actions={[{ ...action, receivedAt: 1000000 }]} variant="light" />);
   expect(screen.queryByRole('button', { name: 'Confirm' })?.disabled ?? true).toBe(true);
-  expect(screen.queryByText('Expires in 10:00')).toBeNull();
+  expect(screen.queryByText(/Expires in/)).toBeNull();
 });
 
 test('resolved cards do not offer another confirmation after a follow-up', () => {
@@ -248,7 +252,6 @@ test.each(['light', 'dark'])('an expired card offers Show again and puts the fre
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ pending_action_id: action.id });
   expect(screen.queryByRole('button', { name: 'Show again' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled();
-  expect(screen.getByText('Expires in 10:00')).toBeInTheDocument();
 });
 
 test('a card that runs out of time while open offers Show again; a refusal stays on the expired card', async () => {
@@ -316,8 +319,11 @@ test('Show again cannot be sent twice while its request is in flight', async () 
 });
 
 test('an expired task card points to the task Continue action instead of Show again', () => {
-  render(<PendingActionsCard actions={[{ ...stockAction, receipt: { outcome: 'expired', result: null } }]} variant="light" inTask />);
-  expect(screen.getByText(/Continue the request to get a fresh card/)).toBeInTheDocument();
+  const onRefresh = vi.fn();
+  render(<PendingActionsCard actions={[{ ...stockAction, receipt: { outcome: 'expired', result: null } }]} inTask={{ onRefresh }} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+  expect(screen.getByText(/This card expired. Refresh to get a new one/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Show again' })).toBeNull();
 });
 
