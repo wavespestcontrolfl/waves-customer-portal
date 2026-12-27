@@ -25,6 +25,7 @@ const DAYS_BACK = 60;
 const DAYS_AHEAD = 60;
 const MAX_VISITS = 40;
 const MAX_BILLS = 20;
+const MAX_QUOTES = 3;
 const NOTE_CHARS = 400;
 
 const note = (mask, value) => {
@@ -95,6 +96,14 @@ async function readPromises(conn, customerId, now, masker) {
   return { weOwe: masked(weOwe), customerWaiting: masked(customerWaiting) };
 }
 
+// Newest quotes: whether one is still open, never what it says.
+async function readQuotes(conn, customerId) {
+  const rows = await conn('estimates').where({ customer_id: customerId }).whereNull('archived_at').orderBy('created_at', 'desc').limit(MAX_QUOTES)
+    .select('id', 'status', 'sent_at', 'expires_at', 'accepted_at', 'declined_at');
+  const on = (value) => (value ? etDateString(new Date(value)) : null);
+  return rows.map((row) => compact({ id: row.id, status: row.status, sent: on(row.sent_at), expires: on(row.expires_at), accepted: on(row.accepted_at), declined: on(row.declined_at) }));
+}
+
 async function readLastContact(conn, customerId) {
   const newest = (query) => query.where({ customer_id: customerId }).orderBy('created_at', 'desc').first('created_at');
   const [fromThem, fromStaff, call] = await Promise.all([
@@ -134,7 +143,7 @@ function findConflicts({ visits, bills, decisions, today }) {
 }
 
 /**
- * @returns {{ homes, visits_without_home, bills, decisions, open_promises, waiting_on_us, last_contact, conflicts, gaps, note }}
+ * @returns {{ homes, visits_without_home, bills, quotes, decisions, open_promises, waiting_on_us, last_contact, conflicts, gaps, note }}
  */
 async function loadCustomerStory(conn, customerId, { now = new Date() } = {}) {
   const today = etDateString(now);
@@ -149,13 +158,14 @@ async function loadCustomerStory(conn, customerId, { now = new Date() } = {}) {
   // Read once for every free text here. When it cannot be read, those sources are gaps: no text is shown unmasked.
   const masker = codeMasker(conn, customerId);
   masker.catch(() => {});
-  const [homes, visitsRead, billsRead, decisions, promises, lastContact] = await Promise.all([
+  const [homes, visitsRead, billsRead, decisions, promises, lastContact, quotes] = await Promise.all([
     read('homes', () => readHomes(conn, customerId, masker), []),
     read('visits', () => readVisits(conn, customerId, today, masker), []),
     read('bills', () => readBills(conn, customerId, now, masker), []),
     read('owner decisions', () => listDecisions(conn, customerId), []),
     read('open promises', () => readPromises(conn, customerId, now, masker), { weOwe: [], customerWaiting: [] }),
     read('last contact', () => readLastContact(conn, customerId), {}),
+    read('quotes', () => readQuotes(conn, customerId), []),
   ]);
   if (visitsRead.length > MAX_VISITS) gaps.push(`Only the ${MAX_VISITS} latest visits are here.`);
   if (billsRead.length > MAX_BILLS) gaps.push(`Only the ${MAX_BILLS} newest bills are here.`);
@@ -178,7 +188,7 @@ async function loadCustomerStory(conn, customerId, { now = new Date() } = {}) {
       visits: visits.filter((visit) => visit.home === home.id).map(shown),
     })),
     visits_without_home: visits.filter((visit) => !visit.home).map(shown),
-    bills: bills.map(compact), decisions, last_contact: lastContact,
+    bills: bills.map(compact), quotes, decisions, last_contact: lastContact,
     open_promises: promises.weOwe.map(({ description, since, source }) => ({ description, since, source })),
     waiting_on_us: promises.customerWaiting.map(({ description, since }) => ({ description, since })),
     conflicts: findConflicts({ visits, bills, decisions, today }), gaps,

@@ -339,7 +339,8 @@ async function withCustomers(page, rowsById) {
   });
 }
 
-// What the owner already decided about that customer (customer-decisions.js), so nobody is told to do the opposite. Admins only.
+// What the owner already decided about that customer (customer-decisions.js), so nobody is told to do the opposite. Admins only. A sent row
+// keeps to trusted facts (sentAlertView), and these lines hold typed words, so it goes without them.
 // The list still answers when they cannot be read, and says so.
 async function withOwnerDecisions(page, warnings, role = 'admin') {
   if (role !== 'admin') return page;
@@ -348,7 +349,7 @@ async function withOwnerDecisions(page, warnings, role = 'admin') {
     warnings.push({ source: 'customer_decisions', error: 'unavailable' });
     return new Map();
   });
-  return page.map((item) => (lines.has(String(item.customer?.id)) ? { ...item, ownerSaid: lines.get(String(item.customer.id)) } : item));
+  return page.map((item) => (!item.sent && lines.has(String(item.customer?.id)) ? { ...item, ownerSaid: lines.get(String(item.customer.id)) } : item));
 }
 
 // Exact: `claude` is what Claude may fix alone. `either` (Claude drafts, a person approves)

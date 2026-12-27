@@ -54,6 +54,7 @@ jest.setTimeout(30000);
       `customer_properties (${owned}, active boolean DEFAULT true, is_primary boolean DEFAULT false, label text, address_line1 text, address_line2 text, city text, zip text, neighborhood_id uuid)`,
       `scheduled_services (${owned}, service_address_line1 text, service_address_line2 text, service_address_city text, service_address_zip text, property_id uuid, scheduled_date date, window_start time, service_type text, status text, estimated_price numeric, notes text, internal_notes text, arrived_at timestamptz, check_in_time timestamptz, customer_confirmed boolean, held_at timestamptz)`,
       `invoices (${owned}, invoice_number text, title text, total numeric, status text, service_date date, scheduled_service_id uuid, payer_id uuid, scheduled_send_error text, sent_at timestamptz, sms_sent_at timestamptz)`,
+      `estimates (${owned}, status text, sent_at timestamptz, expires_at timestamptz, accepted_at timestamptz, declined_at timestamptz, archived_at timestamptz)`,
       `invoice_followup_sequences (${owned}, invoice_id uuid, status text, next_touch_at timestamptz, step_index int DEFAULT 0, anchor_at timestamptz)`,
       `sms_log (${owned}, direction text, status text, message_type text, metadata jsonb, admin_user_id uuid, from_phone text)`,
       `call_log (${owned}, direction text, duration_seconds int)`,
@@ -199,6 +200,12 @@ jest.setTimeout(30000);
     expect((await story()).conflicts).toEqual([expect.stringMatching(/^Lawn .*"Stop them all"/)]);
     await one('invoice_followup_sequences', { customer_id: jane, invoice_id: await bill({ sent_at: addETDays(new Date(), -16) }), status: 'active', step_index: 1, next_touch_at: addETDays(new Date(), -9) });
     expect((await story()).bills[0].reminders_start >= dayAt(0)).toBe(true); // the next step, not the day gone by
+  });
+
+  test('a quote says whether it is still open; an archived one is left out', async () => {
+    await one('estimates', { customer_id: jane, status: 'declined', sent_at: addETDays(new Date(), -9), declined_at: addETDays(new Date(), -2) });
+    await one('estimates', { customer_id: jane, status: 'sent', archived_at: new Date() });
+    expect((await story()).quotes).toEqual([{ id: expect.any(String), status: 'declined', sent: dayAt(-9), declined: dayAt(-2) }]);
   });
 
   test('nothing is saved when the customer or a named record changed after the plan', async () => {

@@ -57,6 +57,7 @@ jest.mock('../services/customer-decisions', () => ({ decisionLines: (...args) =>
 
 const NotificationService = require('../services/notification-service');
 const { computeDashboardAlerts } = require('../services/dashboard-alerts');
+const { SENT_TO_CLAUDE_CLASS } = require('../services/admin-alert-routing');
 const { listNeedsMe, mapAlertRow, decodeCursor } = require('../services/needs-me');
 const router = require('../routes/admin-needs-me');
 
@@ -523,10 +524,13 @@ test('a raw alert with no label is unsorted: listed after the work, no guessed s
 
 test('an alert carries what the owner already decided about its customer, and an unreadable source is a warning, never silence', async () => {
   mockRows = [row(), row({ id: 'n2' })];
-  mockCustomers = new Map([['n1', { id: UUID, name: 'Jane Doe' }], ['n2', { id: 'c-2', name: 'Bob Roe' }]]);
+  mockCustomers = new Map([['n1', { id: UUID, name: 'Jane Doe' }], ['n2', { id: 'c-2', name: 'Bob Roe' }], ['n3', { id: UUID, name: 'Jane Doe' }]]);
   mockDecisionLines.mockResolvedValueOnce(new Map([[UUID, ['Dec 24, owner said about invoice A-1: "hold" (do not charge)']]]));
   const { items } = await listNeedsMe({});
   expect(items.filter((item) => item.ownerSaid).map((item) => item.id)).toEqual(['n1']);
+  mockRows = [row({ id: 'n3', metadata: { claudeQueue: SENT_TO_CLAUDE_CLASS } })];
+  mockDecisionLines.mockResolvedValueOnce(new Map([[UUID, ['typed words']]]));
+  expect(JSON.stringify((await listNeedsMe({})).items)).not.toContain('typed words');
   mockDecisionLines.mockRejectedValueOnce(new Error('down'));
   expect((await listNeedsMe({})).warnings).toContainEqual({ source: 'customer_decisions', error: 'unavailable' });
   mockDecisionLines.mockClear();
