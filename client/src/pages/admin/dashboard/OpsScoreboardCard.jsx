@@ -37,17 +37,17 @@ function voicemailMetrics(aiCalls) {
 
 function driveMetrics(drive) {
   if (!drive || drive.error) return { value: "—", sub: "drive data unavailable" };
-  if (drive.share == null) return null;
+  if (drive.share == null && !(drive.completedStops > 0) && !(drive.vanDrivingMiles > 0)) return null;
   const miles = drive.vanDrivingMiles > 0 ? ` · ${fmtInt(Math.round(drive.vanDrivingMiles))} van mi` : "";
   return {
-    value: `${(Math.round(drive.share * 10) / 10).toFixed(1)}m`,
+    value: drive.share == null ? "—" : `${(Math.round(drive.share * 10) / 10).toFixed(1)}m`,
     sub: `${fmtInt(drive.timedStops || 0)}/${fmtInt(drive.completedStops || 0)} timed stops${miles}`,
   };
 }
 
 function bookingMetrics(bookings) {
   if (!bookings || bookings.error) return { value: "—", sub: "booking data unavailable" };
-  if (bookings.share == null) return null;
+  if (bookings.share == null && !(bookings.aiPendingReview > 0)) return null;
   const pending = bookings.aiPendingReview > 0 ? ` · ${fmtInt(bookings.aiPendingReview)} pending` : "";
   return {
     value: pctText(bookings.share),

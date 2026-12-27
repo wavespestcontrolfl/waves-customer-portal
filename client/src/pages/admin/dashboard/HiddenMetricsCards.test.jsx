@@ -36,6 +36,9 @@ describe("OpsScoreboardCard", () => {
     expect(hasOps(quiet)).toBe(false);
     expect(hasOps({ ...quiet, customerPickerConversion: { numerator: 0, denominator: 4, share: 0 } })).toBe(true);
     expect(hasOps({ ...quiet, customerPickerConversion: { error: "unavailable" } })).toBe(true);
+    // Van miles and bookings waiting for review count without a share of their own.
+    expect(hasOps({ ...quiet, driveMinutesPerStop: { share: null, vanDrivingMiles: 40 } })).toBe(true);
+    expect(hasOps({ ...quiet, bookingsWithoutStaff: { share: null, aiPendingReview: 2 } })).toBe(true);
   });
 
   it("handles degraded sub-metrics without crashing", () => {

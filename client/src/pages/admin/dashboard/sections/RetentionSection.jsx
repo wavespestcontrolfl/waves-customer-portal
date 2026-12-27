@@ -33,10 +33,11 @@ function ReportQualityTile({ reportEngagement }) {
   const reserviced = both("reserviced");
   const rate = visits > 0 ? Math.round((reserviced / visits) * 1000) / 10 : null;
   const openRate = reportEngagement?.total?.open_rate_pct;
+  // No visit is 14 days old yet: the opens stand alone.
+  if (rs && rate == null) return <KnownTile known={openRate} label="Reports Opened" value={`${openRate}%`} sub="last 30d" />;
   const openNote = openRate != null ? `${openRate}% reports opened` : "report opens unavailable";
   return (
-    <KnownTile
-      known={reportEngagement ? rate : 0}
+    <KpiTile
       label="14d Re-Service (30d)"
       n={visits || null}
       value={rate != null ? `${rate}%` : "—"}
