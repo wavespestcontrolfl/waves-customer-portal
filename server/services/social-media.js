@@ -3013,7 +3013,7 @@ const SocialMediaService = {
         if (issues.length) {
           logger.warn(`[social] Content validation failed for ${p.key}: ${issuesForLog(issues)}`);
           platformResults.push({
-            platform: p.key, success: false, error: `${VALIDATION_ERROR_PREFIX}${maskPhones(issues[0])}`, validationIssues: issues.map(maskPhones),
+            platform: p.key, success: false, error: `${VALIDATION_ERROR_PREFIX}${maskPhones(issues[0])}`, validationIssues: issues.map(maskPhones), linkCard: linkedinCardIssues(p.key, link, title, description).length > 0,
           });
           continue;
         }
@@ -3031,7 +3031,7 @@ const SocialMediaService = {
         const linkedinMetaVerdict = linkedinMetaText ? await judgeCopyOnce(linkedinMetaText) : null;
         if (linkedinMetaVerdict && linkedinMetaVerdict.ok && !linkedinMetaVerdict.compliant) {
           logger.warn(`[social] Compliance judge rejected linkedin article metadata: ${linkedinMetaVerdict.violations.join('; ')}`);
-          platformResults.push({ platform: 'linkedin', success: false, skipped: true, error: `Compliance judge: ${linkedinMetaVerdict.violations[0] || 'violation'}` });
+          platformResults.push({ platform: 'linkedin', success: false, skipped: true, linkCard: true, error: `Compliance judge: ${linkedinMetaVerdict.violations[0] || 'violation'}` });
           continue;
         }
         if (verdict.ok && !verdict.compliant) {

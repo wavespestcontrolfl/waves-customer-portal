@@ -104,7 +104,7 @@ function storedList(value) {
 // channels in platforms_posted with results, and the next tick reads them; it
 // records like a typed scheduled post instead. A saved draft takes no GBP image
 // (GBP takes only an approved card), so it posts to GBP text-only. Every other
-// scheduled row gets only the postId.
+// scheduled row reuses the image an earlier try saved on it, so a retry never pays for a new one.
 function storedPostOptions(social, { dryRun = false } = {}) {
   const postId = dryRun ? {} : { postId: social.id };
   if (social.source_type === SERIES_SOURCE_TYPE) {
@@ -124,9 +124,9 @@ function storedPostOptions(social, { dryRun = false } = {}) {
       ...postId,
     };
   }
-  if (social.source_type !== SAVED_DRAFT.source_type) return postId;
   const imageUrl = httpUrlOrNull(social.image_url);
-  return { ...(imageUrl ? { imageUrl } : {}), noAiImage: true, ...postId };
+  const image = imageUrl ? { imageUrl } : {};
+  return social.source_type === SAVED_DRAFT.source_type ? { ...image, noAiImage: true, ...postId } : { ...image, ...postId };
 }
 
 function parseCalendarStart(value) {

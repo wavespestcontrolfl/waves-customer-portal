@@ -42,8 +42,9 @@ const sitesOf = (entries) => [...new Set(entries.map((entry) => entry.platform).
 const postedResults = (post) => resultsOf(post).filter((entry) => entry.success === true);
 
 // Never offer a site the post is already on: a second copy would go up there.
+// Nor one that refused the link's own title or description: a new caption cannot change those.
 const openSites = (post) => {
-  const done = sitesOf(postedResults(post));
+  const done = sitesOf(resultsOf(post).filter((entry) => entry.success === true || entry.linkCard === true));
   return sitesOf(resultsOf(post)).filter((site) => !done.includes(site));
 };
 

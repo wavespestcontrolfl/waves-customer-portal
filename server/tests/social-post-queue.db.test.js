@@ -126,6 +126,24 @@ postgres('the Social page list of posts', () => {
     await dismissPost(id);
   });
 
+  test('a typed post tried again reuses the picture the first try saved', async () => {
+    const image = 'https://cdn.example.com/social-media/post-1.jpg';
+    await db('social_media_posts').where({ id }).update({ source_type: 'scheduled', video_url: null, image_url: image, publish_status: 'failed', status: 'failed' });
+    await fixPost(id, { captions: { instagram: CAPTIONS.instagram } });
+    answer(REJECTED);
+    await scheduler.processScheduledPosts();
+    expect(mockPublish.mock.calls.at(-1)[0]).toMatchObject({ postId: id, imageUrl: image });
+  });
+
+  test('LinkedIn is not offered again when it refused the link card, which a caption cannot change', async () => {
+    const card = { platform: 'linkedin', success: false, linkCard: true, error: 'Compliance judge: promises a permanent fix' };
+    await db('social_media_posts').where({ id }).update({ publish_status: 'compliance_rejected', status: 'compliance_rejected', platforms_posted: JSON.stringify([card, { platform: 'facebook', success: false, error: 'x' }]) });
+    expect(Object.keys((await listPosts()).notPosted.find((post) => post.id === id).captions)).toEqual(['facebook']);
+    await expect(fixPost(id, { captions: { linkedin: 'New words' } })).rejects.toMatchObject({ statusCode: 400 });
+    await db('social_media_posts').where({ id }).update({ platforms_posted: JSON.stringify([card]) });
+    expect((await listPosts()).notPosted.find((post) => post.id === id).captions).toEqual({});
+  });
+
   test('a dismissed post leaves the list, closes its bell and can no longer be fixed', async () => {
     answer(REJECTED);
     await scheduler.processScheduledPosts();
