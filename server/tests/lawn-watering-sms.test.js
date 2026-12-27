@@ -1011,6 +1011,7 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
     'GATE_LAWN_WATERING_RULE',
     'GATE_LAWN_WATERING_TEXT_HOURS',
     'GATE_LAWN_WATERING_TEXT_VOICE',
+    'GATE_LAWN_WEED_ONLY_TEXT',
     'GATE_LAWN_WATERING_FORECAST',
     'GATE_LAWN_WATERING_TEXT_FORECAST',
     'IRRIGATION_RESTRICTION_POLICY',
@@ -1281,5 +1282,45 @@ describe('GATE_LAWN_WATERING_TEXT_VOICE: natural tech-voice + people-and-pets ke
     const one = await sendVoice({ db });
     expect(one.body).toBe('Lawn watering: Water about 1/4 inch Fri morning between 4 and 6 AM, even on an off day.');
     expect(db).not.toHaveBeenCalled();
+  });
+
+  describe('GATE_LAWN_WEED_ONLY_TEXT', () => {
+    const celsius = () => frozen({
+      state: 'hold', lines: ['Skip your turf watering until Fri 6 PM.'], waterInBy: null, waterInByLabel: null, waterInInches: null,
+      holdUntil: parseETDateTime('2026-11-13T18:00').toISOString(), holdUntilLabel: 'Fri 6 PM', holdUntilPlanLabel: 'Fri 6 PM and the spray has dried',
+      products: [{ name: 'Celsius WG', mode: 'hold', source: 'owner' }],
+    });
+    const PETS = "Keep people and pets off the lawn until it's dry.";
+
+    test('on: a Celsius visit gets its own text, with the keep-off line even when no drying rule was frozen', async () => {
+      process.env.GATE_LAWN_WEED_ONLY_TEXT = 'true';
+      const out = await sendVoice({ instruction: celsius(), reentryRule: null });
+      expect(out.body).toBe(`Hey, it's Matt with Waves. I treated weeds in your lawn today. ${PETS} No watering until Fri 6 PM.`);
+    });
+
+    test('on: an adjusted return time points at the report', async () => {
+      process.env.GATE_LAWN_WEED_ONLY_TEXT = 'true';
+      const out = await sendVoice({ instruction: celsius(), reentryRule: 'dry', reentryAdjusted: true });
+      expect(out.body).toContain('Check your report for when people and pets can go back on the lawn.');
+    });
+
+    test('on: a missing voice template, or one staff made longer, never loses the keep-off line', async () => {
+      process.env.GATE_LAWN_WEED_ONLY_TEXT = 'true';
+      const noVoice = await sendVoice({ instruction: celsius(), reentryRule: null, getTemplate: jest.fn(async (key, vars) => (key === 'lawn_watering_instruction_voice' ? null : `Lawn watering: ${vars.watering_lines}`)) });
+      expect(noVoice.body).toBe(`Lawn watering: I treated weeds in your lawn today. ${PETS} No watering until Fri 6 PM.`);
+      const long = await sendVoice({ instruction: celsius(), reentryRule: null, getTemplate: jest.fn(async (_key, vars) => `${vars.watering_lines} ${'Thank you. '.repeat(30)}`) });
+      expect(long.body).toContain(PETS);
+      const none = await sendVoice({ instruction: celsius(), reentryRule: null, getTemplate: jest.fn(async () => null) });
+      expect(none.result).toEqual({ status: 'skip_no_template' });
+    });
+
+    test('off, or another product on the visit: the general text stands', async () => {
+      delete process.env.GATE_LAWN_WEED_ONLY_TEXT;
+      const general = `Hey, it's Matt with Waves. ${PETS} Hold off watering until Fri 6 PM and it's dry.`;
+      expect((await sendVoice({ instruction: celsius(), reentryRule: 'dry' })).body).toBe(general);
+      process.env.GATE_LAWN_WEED_ONLY_TEXT = 'true';
+      const mixed = { ...celsius(), products: [{ name: 'Celsius WG', mode: 'hold' }, { name: 'Certainty Turf Herbicide', mode: 'hold' }] };
+      expect((await sendVoice({ instruction: mixed, reentryRule: 'dry' })).body).toBe(general);
+    });
   });
 });

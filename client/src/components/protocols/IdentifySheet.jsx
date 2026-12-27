@@ -9,19 +9,19 @@ import PestPhotoForm from "./PestPhotoForm";
 import SheetRows, { CopyText, InfoSheet, OpenRow, RowCard } from "./SheetRows";
 
 const SERVICES = { lawn: "Lawn care", tree_shrub: "Tree & shrub", pest: "Pest", termite: "Termite", rodent: "Rodent", mosquito: "Mosquito" };
-const GRASSES = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia" };
-const LEVELS = { high: "High", medium: "Medium", low: "Low" };
+export const GRASSES = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia" };
+export const LEVELS = { high: "High", medium: "Medium", low: "Low" };
 const OFFLINE = "Check your connection and try again.";
 
-/** What the server says about Identify for this login, or null while it is off, not known yet or out of reach. */
+/** What the server says about the photo tools for this login: undefined until it answers, null when they are off or out of reach. */
 export function useIdentify() {
-  const [identify, setIdentify] = useState(null);
+  const [identify, setIdentify] = useState();
   useEffect(() => {
     const controller = new AbortController();
     adminFetch("/tech/snap-id", { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
-      .then((answer) => { if (answer?.enabled && !controller.signal.aborted) setIdentify(answer); })
-      .catch(() => {});
+      .then((answer) => { if (!controller.signal.aborted) setIdentify(answer?.enabled ? answer : null); })
+      .catch(() => { if (!controller.signal.aborted) setIdentify(null); });
     return () => controller.abort();
   }, []);
   return identify;
@@ -61,7 +61,7 @@ function usePhotoReader() {
 const options = (list) => Object.entries(list).map(([value, name]) => <option key={value} value={value}>{name}</option>);
 
 // The job a product label is checked for, and on a lawn its grass.
-function LabelJob({ job, onJob, busy, onCheck }) {
+export function LabelJob({ job, onJob, busy, onCheck }) {
   const lawn = job.serviceType === "lawn";
   return (
     <div className="space-y-3">
@@ -103,7 +103,7 @@ function OurProtocol({ protocol }) {
 }
 
 // What a label warns about comes right under its name: that is the question a jug is photographed for.
-function Found({ result }) {
+export function Found({ result }) {
   const { protocol } = result;
   const label = result.category === "label";
   const rules = [...result.safetyNotes, ...(protocol?.safetyRules || []), protocol?.approvedProducts?.length > 0 && protocol.labelReminder];
@@ -120,7 +120,7 @@ function Found({ result }) {
 }
 
 // The owner may keep this photo as an example in the Pest ID list, for a pest or a lawn finding only.
-function SaveExample({ file, result }) {
+export function SaveExample({ file, result }) {
   const [step, setStep] = useState("");
   if (!["pest", "weed_lawn"].includes(result.category)) return null;
   if (step === "saved") return <ActionFeedback>Saved. Approve it in Pest ID photos.</ActionFeedback>;
@@ -130,8 +130,11 @@ function SaveExample({ file, result }) {
   </>;
 }
 
-/** `line` is the service line of the view it was opened from, and starts a label check. */
-export default function IdentifySheet({ line = "", canSaveExample = false, onClose }) {
+// On a visit, what it is and what that visit has for it; off one, how to treat it too.
+const Result = ({ result, use }) => (use ? <><Found result={{ ...result, protocol: null }} />{use([result.name])}</> : <Found result={result} />);
+
+/** `line` is the service line of the view it was opened from, and starts a label check. `use(names)`: on a visit, what that visit has for it. */
+export default function IdentifySheet({ title = "Identify", mode = "auto", line = "", canSaveExample = false, use, layer, onClose }) {
   const { busy, error, retry, photo, result, read } = usePhotoReader();
   const [job, setJob] = useState({ serviceType: line, grassType: "" });
   const [checking, setChecking] = useState(false);
@@ -148,15 +151,15 @@ export default function IdentifySheet({ line = "", canSaveExample = false, onClo
   const labelJob = (onCheck) => <LabelJob job={job} onJob={setJob} busy={busy} onCheck={onCheck} />;
 
   return (
-    <InfoSheet title="Identify" onClose={onClose}>
+    <InfoSheet title={title} layer={layer} onClose={onClose}>
       <input ref={input} type="file" accept="image/*" aria-label="Photo to identify" hidden onChange={onFile} />
-      <Button className="w-full" loading={Boolean(busy)} onClick={() => take({ mode: "auto" })}>{busy ? "Reading" : "Take photo"}</Button>
+      <Button className="w-full" loading={Boolean(busy)} onClick={() => take({ mode })}>{busy ? "Reading" : "Take photo"}</Button>
       {error && <ActionFeedback error onRetry={retry}>{error}</ActionFeedback>}
       {photo && <img src={photo.part.previewUrl} alt="" className="block max-h-[200px] max-w-full rounded-[14px]" />}
-      <div aria-live="polite" className="space-y-5 empty:hidden">{result && <Found result={result} />}</div>
+      <div aria-live="polite" className="space-y-5 empty:hidden">{result && <Result result={result} use={use} />}</div>
       {result?.category === "label" && <SheetRows title="Check for" lines={[labelJob(() => read(photo, check))]} />}
       {result && canSaveExample && <SaveExample key={result.name} file={photo.file} result={result} />}
-      {!photo && <RowCard title="Reads">
+      {!photo && !use && <RowCard title="Reads">
         <OpenRow name="Pest" onOpen={() => take({ mode: "pest" })} />
         <OpenRow name="Weed or lawn" onOpen={() => take({ mode: "weed_lawn" })} />
         <OpenRow name="Product label" expanded={checking} onOpen={() => setChecking(!checking)}><div className="px-4 pb-4">{labelJob(() => take(check))}</div></OpenRow>

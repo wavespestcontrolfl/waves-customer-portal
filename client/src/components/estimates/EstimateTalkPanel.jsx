@@ -3,11 +3,12 @@ import { useState } from 'react';
 import { directionsHref } from '../../lib/directionsHref';
 import { discountLines, priceRows } from '../../lib/estimatePriceRows';
 import { serviceByKey } from '../../lib/estimateServiceCatalog';
+import { lawnSizeText } from '../../lib/savedPropertyFacts';
 import { MapsMark } from '../admin/brandMarks';
 import PricingRow from '../admin/PricingRow';
 import ScopeQuestionPrompt from '../admin/ScopeQuestionPrompt';
 import { ActionFeedback, Button, Card } from '../ui';
-import { Ask, Figure, NoteBox, NumberAnswer, PickRow, RULES, ServiceList, SwipeRow, TalkBox } from './QuickEstimateParts';
+import { Ask, Figure, LawnSize, NoteBox, NumberAnswer, PickRow, RULES, ServiceList, SwipeRow, TalkBox } from './QuickEstimateParts';
 import useQuickEstimate from './useQuickEstimate';
 
 /**
@@ -82,7 +83,8 @@ const countText = (count) => (count ? `${count} a year` : '');
 function rowFacts(service, row, tool) {
   const facts = [countText(row.count)];
   if (row.yearly) facts.push('Price for a year');
-  if (service.lines[0] === 'lawn_care' && tool.lawnSqFt > 0) facts.push(`${tool.lawnSqFt.toLocaleString('en-US')} sq ft`);
+  if (service.lines[0] === 'lawn_care') facts.push(lawnSizeText(tool.lawnSqFt, tool.lawnSource));
+  facts.push(row.limit);
   if (row.missing) facts.push('No price');
   return facts.filter(Boolean).join(', ');
 }
@@ -137,8 +139,8 @@ function QuestionCard({ question, tool, quick }) {
   const save = (value) => (service ? quick.answer(service.key, { [question.field]: value }) : tool.set(question.field, value));
   return (
     <Ask title={service?.label} question={question.label} answers={(question.options || []).map((option) => ({ label: option.label, onPick: () => save(option.value) }))}>
+      {question.field === 'plugArea' && <LawnSize sqFt={tool.lawnSqFt} source={tool.lawnSource} />}
       {question.number && <NumberAnswer key={question.field} label={question.label} onSave={save} />}
-      {question.size && tool.lookupStatus.type === 'err' && <Button variant="primary" className="mt-2 min-h-[48px]" onClick={() => tool.lookup()}>Look up</Button>}
     </Ask>
   );
 }
@@ -255,6 +257,7 @@ function Problems({ tool, quick }) {
   return (
     <>
       {tool.loadError && <ActionFeedback error onRetry={tool.retryLoad}>{tool.loadError}</ActionFeedback>}
+      {quick.services.length > 0 && tool.lookupStatus.type === 'err' && <ActionFeedback error onRetry={() => tool.lookup()}>Property lookup failed</ActionFeedback>}
       {quick.price.problem && <ActionFeedback error onRetry={quick.price.retry}>{quick.price.problem}</ActionFeedback>}
       {tool.reopenNotice && <ActionFeedback>{tool.reopenNotice}</ActionFeedback>}
       {tool.saveError && <ActionFeedback error>{tool.saveError}</ActionFeedback>}

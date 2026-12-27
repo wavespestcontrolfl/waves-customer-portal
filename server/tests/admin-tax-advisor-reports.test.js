@@ -82,7 +82,7 @@ jest.mock('../services/pnl-report', () => ({
   outflowTransactionsQuery: jest.fn(),
   computeQuarterlyEstimate: jest.fn(),
 }));
-jest.mock('../services/invoice-helpers', () => ({ invoiceAmountDue: jest.fn(), invoiceWithdrawnFromCustomer: jest.fn() }));
+jest.mock('../services/invoice-helpers', () => ({ ...jest.requireActual('../services/invoice-helpers'), invoiceAmountDue: jest.fn(), invoiceWithdrawnFromCustomer: jest.fn() }));
 jest.mock('../services/expense-categorizer', () => ({ autoCategorizeExpense: jest.fn(), categoryDeductibleAmount: jest.fn() }));
 jest.mock('../services/bouncie-mileage', () => ({ getIrsRate: jest.fn(() => 0.7) }));
 jest.mock('../services/bank-import', () => ({}));

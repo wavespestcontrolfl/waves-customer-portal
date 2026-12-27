@@ -12,7 +12,10 @@ jest.mock('../services/weather-forecast', () => {
 
 jest.mock('../services/push-notifications', () => ({ sendToAdminUser: jest.fn().mockResolvedValue({ sent: 1 }) }));
 
+jest.mock('../services/job-card', () => ({ visitDryNeed: jest.fn().mockResolvedValue(null) }));
+
 const db = require('../models/db');
+const { visitDryNeed } = require('../services/job-card');
 const PushService = require('../services/push-notifications');
 const { getHourlyRainOutlook, getNwsActiveAlerts } = require('../services/weather-forecast');
 const StormWatch = require('../services/storm-watch');
@@ -458,5 +461,56 @@ describe('storm-watch sweep', () => {
     expect(notifInsert.mock.calls[0][0].type).toBe('weather_safety_advisory');
     expect(notifInsert.mock.calls[0][0].message).toContain('High Heat');
     expect(notifInsert.mock.calls[0][0].message).toContain('High Wind');
+  });
+});
+
+// Owner 2026-12-26: the alert looks up to 4 hours ahead, by the products on the visit.
+describe('rain inside a product\'s dry time', () => {
+  beforeEach(() => { jest.clearAllMocks(); getNwsActiveAlerts.mockResolvedValue([]); visitDryNeed.mockResolvedValue({ hours: 4, product: 'Demand CS' }); });
+  const rainIn = (hoursAhead, rainChance = 70) => getHourlyRainOutlook.mockResolvedValue([0, 1, 2, 3, 4, 5].map((i) => ({
+    startTime: new Date(NOON_ET.getTime() + i * 3600_000).toISOString(), rainChance: i === hoursAhead ? rainChance : 10, temperatureF: 80, relativeHumidity: 50, windMph: 5,
+  })));
+
+  test('rain 3 hours out alerts a visit whose product needs 4 dry hours, naming the hour and the product', async () => {
+    const { notifInsert } = wireDb({ stops: [stop()] });
+    rainIn(3);
+    expect(await StormWatch.sweep(NOON_ET)).toEqual({ checked: 1, alerted: 1 });
+    const row = notifInsert.mock.calls[0][0];
+    expect(row).toMatchObject({ type: 'storm_watch_alert', message: '70% chance of rain at 3 PM near your 1:30 PM Venice stop. Demand CS needs 4 hours to dry.' });
+    expect(JSON.parse(row.payload)).toMatchObject({ rain_chance: 70, has_thunder: false });
+  });
+
+  test.each([
+    ['the products dry in 2 hours', 3, { hours: 2, product: 'Alpine WSG' }],
+    ['nothing on the visit needs dry time', 3, null],
+    ['the rain is past 4 hours, even for a 24-hour product', 4, { hours: 24, product: 'Blindside' }],
+  ])('no alert when %s', async (_name, ahead, need) => {
+    const { notifInsert } = wireDb({ stops: [stop()] });
+    visitDryNeed.mockResolvedValue(need);
+    rainIn(ahead);
+    expect(await StormWatch.sweep(NOON_ET)).toEqual({ checked: 1, alerted: 0 });
+    expect(notifInsert).not.toHaveBeenCalled();
+  });
+
+  test('no likely rain: the visit\'s products are never read', async () => {
+    wireDb({ stops: [stop()] });
+    rainIn(3, 55);
+    await StormWatch.sweep(NOON_ET);
+    expect(visitDryNeed).not.toHaveBeenCalled();
+  });
+
+  test('a failed product read sends nothing and does not stop the sweep', async () => {
+    const { notifInsert } = wireDb({ stops: [stop()] });
+    visitDryNeed.mockRejectedValue(new Error('catalog down'));
+    rainIn(3);
+    expect(await StormWatch.sweep(NOON_ET)).toEqual({ checked: 1, alerted: 0 });
+    expect(notifInsert).not.toHaveBeenCalled();
+  });
+
+  test('a technician told in the last 4 hours is not told again', async () => {
+    const { notifInsert } = wireDb({ stops: [stop()], alertedTechIds: ['tech-1'] });
+    rainIn(3);
+    await StormWatch.sweep(NOON_ET);
+    expect(notifInsert).not.toHaveBeenCalled();
   });
 });

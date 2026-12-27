@@ -24,10 +24,12 @@ function bridgeRows(month) {
   ];
 }
 
-export default function MrrBridgeCard({ bridge }) {
+export default function MrrBridgeCard({ bridge, month: picked, onMonth }) {
   return (
     <PlanMovement
       months={bridge?.months}
+      month={picked}
+      onMonth={onMonth}
       rowsOf={bridgeRows}
       footerOf={(month) => (
         <>

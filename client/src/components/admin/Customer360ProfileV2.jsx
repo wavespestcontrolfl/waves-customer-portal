@@ -27,6 +27,7 @@ import {
   Link2,
   PenLine,
   ShieldCheck,
+  X,
 } from "lucide-react";
 import { customerEstimateHref } from "./StickyActionBar";
 import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessCodePanels";
@@ -57,7 +58,7 @@ import { Textarea,
   Card,
   CardBody,
   Badge,
-  Button,
+  Button, CloseButton,
   Checkbox,
   buttonStyles,
   UiSurface,
@@ -1300,17 +1301,14 @@ function ElectronicAuthorizationContractV2({
                   {auditContract?.title || "Contract"} · {auditLoading ? "Loading events" : `${auditEvents.length} event${auditEvents.length === 1 ? "" : "s"}`}
                 </div>
               </div>
-              <Button
-                variant="ghost"
+              <CloseButton
                 onClick={() => {
                   setAuditContractId("");
                   setAuditContract(null);
                   setAuditEvents([]);
                   setAuditErr("");
                 }}
-              >
-                Close
-              </Button>
+              />
             </div>
             {auditErr && (
               <div className="mb-3 rounded-md border-hairline border-zinc-200 bg-alert-bg px-3 py-2 text-14 text-alert-fg">
@@ -4598,7 +4596,7 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
       size="md"
       aria-label="Cancel signup and refund deposit"
     >
-      <DialogHeader>
+      <DialogHeader onClose={onClose} closeDisabled={running}>
         <DialogTitle>Cancel signup &amp; refund deposit</DialogTitle>
       </DialogHeader>
       <DialogBody className="text-14 text-ink-primary">
@@ -4695,16 +4693,16 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
           <div className="mt-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">{runErr}</div>
           )}
       </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose} disabled={running}>
-            {result ? "Close" : "Close without cancelling"}
-          </Button>
-          {preview?.eligible && !result && (
-          <Button onClick={confirm} disabled={running}>
+      {!result && (
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={running}>Close without cancelling</Button>
+          {preview?.eligible && (
+            <Button onClick={confirm} disabled={running}>
               {running ? "Working…" : `Cancel & refund ${fmtCurrency(preview.refundTotal)} now`}
             </Button>
           )}
-      </DialogFooter>
+        </DialogFooter>
+      )}
     </Dialog>
   );
 }
@@ -4843,7 +4841,7 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
 
   return (
     <Dialog open onClose={() => !running && onClose?.()} size="md">
-      <DialogHeader>
+      <DialogHeader onClose={onClose} closeDisabled={running}>
         <DialogTitle>Refund payment</DialogTitle>
       </DialogHeader>
       <DialogBody className="text-14 text-ink-primary">
@@ -4926,23 +4924,14 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
             </div>
           )}
       </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose} disabled={running}>
-            {done ? "Close" : "Cancel"}
+      {!done && (
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={running}>Cancel</Button>
+          <Button onClick={confirm} disabled={running || !amountValid}>
+            {running ? "Refunding…" : amountValid ? `Refund ${fmtCurrency(enteredCents / 100)}` : "Refund"}
           </Button>
-          {!done && (
-            <Button
-              onClick={confirm}
-              disabled={running || !amountValid}
-            >
-              {running
-                ? "Refunding…"
-                : amountValid
-                  ? `Refund ${fmtCurrency(enteredCents / 100)}`
-                  : "Refund"}
-            </Button>
-          )}
-      </DialogFooter>
+        </DialogFooter>
+      )}
     </Dialog>
   );
 }
@@ -8060,7 +8049,7 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
       )}
       {contacts.map((contact) => {
         const open = openSlot === contact.slot;
-        const [way, look] = open ? ["Close", "ghost"] : ["Edit", "primary"];
+        const [way, look, face] = open ? ["Close", "ghost", <X key="x" size={20} aria-hidden />] : ["Edit", "primary", "Edit"];
         return (
           <div key={contact.slot} className="px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md mb-2">
             <div className="flex items-start justify-between gap-2">
@@ -8078,7 +8067,7 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                 )}
               </div>
               {isAdmin && contact.phone && (
-                <Button variant={look} onClick={() => { setSaveErr(""); setOpenSlot(open ? null : contact.slot); }} aria-label={`${way} notification choices for ${contact.name || `contact ${contact.slot}`}`}>{way}</Button>
+                <Button variant={look} onClick={() => { setSaveErr(""); setOpenSlot(open ? null : contact.slot); }} aria-label={`${way} notification choices for ${contact.name || `contact ${contact.slot}`}`}>{face}</Button>
               )}
             </div>
             {open && (

@@ -10,6 +10,7 @@ import FoldCard from "../FoldCard";
 import RouteCalculators from "../RouteCalculators";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import EbitdaBridgeCard from "../EbitdaBridgeCard";
+import { ebitdaHead, techHead } from "../section-headlines";
 
 // Hidden until the time clock has shifts.
 function PaidHourTile({ data }) {
@@ -101,7 +102,6 @@ export default function ProfitSection({
   onRetry,
 }) {
   const feed = (key, value, label) => ({ value, label, onRetry, pending: pending[key] });
-  const month = ebitda?.period;
   return (
     <DashboardSection id="profit" title="Profit">
       <div className="mb-4 md:mb-5">
@@ -110,11 +110,7 @@ export default function ProfitSection({
         </KpiStrip>
       </div>
 
-      <ChartCard
-        title="Adjusted EBITDA bridge"
-        sub={month ? `this month · ${month.elapsedDays} of ${month.daysInMonth} days` : "this month"}
-        className="mb-4 md:mb-5"
-      >
+      <ChartCard {...ebitdaHead(ebitda)} className="mb-4 md:mb-5">
         <DashboardFeed {...feed("ebitda", ebitda, "profitability")}>
           <EbitdaBridgeCard bridge={ebitda} />
         </DashboardFeed>
@@ -129,7 +125,7 @@ export default function ProfitSection({
       {/* Hidden until the 3rd technician is hired (owner 2026-12-21; the owner is tech 1). An empty list = no
           completed visits yet, so no card. A missing or null list = the read failed, and the card says so. */}
       {kpis?.financial?.activeTechs >= LEADERBOARD_MIN_TECHS && kpis.leaderboard?.length !== 0 && (
-        <FoldCard title="Tech leaderboard" sub={kpis.periodLabel}>
+        <FoldCard {...techHead(kpis.leaderboard, kpis.periodLabel)}>
           <DashboardFeed value={kpis.leaderboard} label="tech leaderboard" onRetry={onRetry}>
             <TechLeaderboardBars leaderboard={kpis.leaderboard} />
           </DashboardFeed>

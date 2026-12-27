@@ -128,7 +128,7 @@ function reservationMetadata(row) {
 // undelivered, blocked, canceled…) is a real message and returns false. This
 // is the spacing-evidence predicate: a reply reservation is NOT a review ask.
 // Deliberately UNBOUNDED by age — every caller of this narrow predicate
-// (review-ask-history.js's lastManualAskAt, _askSpacingHold) already scopes
+// (review-ask-history.js's lastManualAskAt, _unresolvedAskHold) already scopes
 // its own lookback window (typically ASK_SPACING_MS itself), so bounding it
 // here too would just duplicate that window in a second place.
 function isUnresolvedReviewAskReservation(row) {
@@ -314,7 +314,7 @@ async function reserveForRequest({ trx, request, to, body, fromPhone, extraMetad
     // attempt whose spacing math is already over — reusing its stale
     // created_at as-is would compute a NEW retryAt in the past
     // (uncertain-outcome handling adds ASK_SPACING_MS to reservedAt), and
-    // lastManualAskAt / _askSpacingHold would anchor the next hold on a
+    // lastManualAskAt / _unresolvedAskHold would anchor the next hold on a
     // timestamp from an attempt that ended a long time ago, WHILE this new
     // attempt is relying on the same row as its own in-flight marker. (This
     // is purely a spacing-correctness fix — the row is excluded from

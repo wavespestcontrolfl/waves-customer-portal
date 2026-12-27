@@ -298,7 +298,7 @@ it('an admin still sees the revenue chip on the Schedule tab', async () => {
   vi.mocked(adminFetch).mockResolvedValue({ services: [{ id: 's1', status: 'confirmed', estimatedPrice: 1234, customerName: 'Pat Example', windowStart: '09:00', windowEnd: '10:00', scheduledDate: '2026-09-12' }], technicians: [], products: [], types: [] });
   const { container } = render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 /></MemoryRouter>);
   await screen.findByText(/services/);
-  expect(container.textContent).toMatch(/\$1,234\s*revenue/);
+  expect(container.textContent).toMatch(/\$1,234\.00\s*revenue/);
 });
 
 it.each(['Week', 'Month', 'List', '5-Day'])('a phone shows the day alone, and %s left open on a wide screen is still there on it', async (name) => {

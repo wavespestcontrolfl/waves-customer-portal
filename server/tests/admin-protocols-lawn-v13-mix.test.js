@@ -727,9 +727,9 @@ describe('the tank sheet fill amounts on the v13 program', () => {
     expect(arena.jobMix).toBeNull();
     expect(arena.tankAmounts).toMatchObject({
       planState: 'spot', bigTank: false, per100Gal: null, fixedCarrierGalPer1000: 4, fixedCarrierSource: 'line',
-      // The label-rate row states no rate: the recipe line's 0.147 oz, never the catalog's 0.29 oz.
-      ratePer1000: 0.147, rateSource: 'recipe_line_rate',
-      backpack4Gal: { amount: 0.147, amountUnit: 'oz', metricAmount: 4.2, metricUnit: 'g', carrierGalPer1000: 4, carrierSource: 'line' },
+      // The label-rate row states no rate: the recipe line's 6.2 g (0.2187 oz), never the catalog's 0.29 oz.
+      ratePer1000: 0.2187, rateSource: 'recipe_line_rate',
+      backpack4Gal: { amount: 0.219, amountUnit: 'oz', metricAmount: 6.2, metricUnit: 'g', carrierGalPer1000: 4, carrierSource: 'line' },
       // The FlowZone puts out 1.33, not the line's 4 gal: the card says how to put the dose on; the spot row needs no big-tank check.
       volumeChecks: [{ use: null, sprayerName: 'FlowZone Typhoon Backpack', labelGalPer1000: 4, sprayerGalPer1000: 1.33 }],
     });

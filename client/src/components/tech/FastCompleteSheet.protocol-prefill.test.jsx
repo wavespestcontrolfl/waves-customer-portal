@@ -8,6 +8,7 @@ vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" a
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
 
 import FastCompleteSheet from './FastCompleteSheet';
+import { keepVisitRates } from '../../lib/visit-rates';
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -169,6 +170,34 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     const dialog = screen.getByRole('group', { name: 'Delta Dust' });
     expect(within(dialog).getByLabelText('How much?').value).toBe('');
     expect(within(dialog).getByRole('button', { name: 'Spot treatment' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  test('a spider re-service opens with nothing recorded, and a tapped product is recorded alone at the strength mixed', async () => {
+    const svc = {
+      id: 'svc-spider', customerName: 'Pat Jones', serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', status: 'confirmed',
+    };
+    const pick = (id, name, cardStartRate) => ({ id, name, cardStartRate, completionApplicationMethod: 'spot_treatment' });
+    const request = mockSheetRequest({
+      service: svc,
+      defaultProducts: {
+        programKey: 'pest', matchedVisit: { visit: 7, reason: 'reservice_spiders' }, source: 'none', products: [],
+        pickerProducts: [pick('poly', 'Suspend Polyzone', 0.75), pick('cc', 'LESCO Crosscheck Plus', 0.33)],
+      },
+    });
+    keepVisitRates('svc-spider', { poly: { label: 'High', amount: 1.5, unit: 'fl_oz', per: 'gallon' } }, true);
+    render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
+
+    const pill = await screen.findByRole('button', { name: '+ Suspend Polyzone' });
+    expect(screen.queryByRole('group', { name: 'Suspend Polyzone' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'LESCO Crosscheck Plus' })).toBeNull();
+    fireEvent.click(pill);
+    expect(screen.getByRole('group', { name: 'Suspend Polyzone' })).toBeTruthy();
+    const line = screen.getByRole('group', { name: 'Suspend Polyzone' });
+    expect(line.textContent).toContain('1.5 fl oz per gallon');
+    fireEvent.click(within(line).getByRole('button', { name: /^1( gal)?$/ }));
+    expect(screen.getByRole('group', { name: 'Suspend Polyzone' }).textContent).toContain('1 gal · 1.5 fl oz');
+    expect(screen.queryByRole('group', { name: 'LESCO Crosscheck Plus' })).toBeNull();
+    expect(screen.getByRole('button', { name: '+ LESCO Crosscheck Plus' })).toBeTruthy();
   });
 
   test('explicitly blank cardStartRate leaves seeded and picker tank rate blank instead of catalog band floor', async () => {

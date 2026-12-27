@@ -60,15 +60,18 @@ function byOrder(a, b) {
   return at < 0 ? a.common_name.localeCompare(b.common_name) : left[at] - right[at];
 }
 
-/** The approved problems of a stop's service that peak in its month, the ones to check first on top. */
-function problemsForStop({ serviceLine, programKey, scheduledDate }) {
+// A fire ant call gets its own yard card, so on the ant re-service its kinds come last.
+const ownCard = (entry, group) => Number(group === 'ants' && /fire[- ]ant/i.test(entry.slug));
+
+/** The approved problems of a stop's service that peak in its month, the ones to check first on top. `group`: the pest the customer named, whose kinds are listed in any month instead. */
+function problemsForStop({ serviceLine, programKey, scheduledDate, group = null }) {
   const line = serviceLine === 'lawn' ? 'lawn' : PROGRAM_LINES.has(programKey) && programKey;
   const month = Number(String(scheduledDate || '').slice(5, 7));
   if (!line || !month) return [];
   return catalog.listEntries()
     .filter((entry) => entry.service?.line === line && PROBLEM_KINDS.has(entry.kind) && RANGE.includes(entry.range)
-      && (entry.peak_months || []).includes(month) && isApproved(entry))
-    .sort(byOrder)
+      && (group ? entry.group === group : (entry.peak_months || []).includes(month)) && isApproved(entry))
+    .sort((a, b) => ownCard(a, group) - ownCard(b, group) || byOrder(a, b))
     .map((entry) => ({ id: entry.slug, name: entry.common_name, sign: entry.traits?.[0] || null, photo: photosForSpecies(entry.slug)[0]?.id || null }));
 }
 

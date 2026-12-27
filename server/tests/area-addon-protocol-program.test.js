@@ -50,7 +50,7 @@ describe('the area_addon program', () => {
   test('the label facts are exactly the numbers the owner rulings fixed', () => {
     const facts = Object.fromEntries(program.visits.map((v) => [Object.values(v.lineMeta)[0].catalogProductHints[0], v.labelFacts]));
     expect(facts['Snapshot 2.5TG']).toMatchObject({ rate: expect.stringContaining('3.45 lb per 1,000 sq ft of bed'), limit: expect.stringMatching(/600 lb per acre.*12 months.*60 days/) });
-    expect(facts['Arena 50 WDG']).toMatchObject({ rate: expect.stringContaining('0.147 oz per 1,000 sq ft'), limit: expect.stringMatching(/8 weeks.*2 applications/), safety: expect.stringContaining('2028-12-31'), requiresGrass: 'st_augustine' });
+    expect(facts['Arena 50 WDG']).toMatchObject({ rate: expect.stringContaining('6.2 g per 1,000 sq ft'), limit: expect.stringMatching(/^Once a year.*8\.3 g per 1,000 sq ft/), safety: expect.stringContaining('blooming plants'), requiresGrass: 'st_augustine' });
     expect(facts['Arena 50 WDG'].rate).toContain('4 gal of water per 1,000 sq ft');
     expect(facts['Topchoice Granular Insecticide']).toMatchObject({ rate: expect.stringContaining('2 lb per 1,000 sq ft'), limit: 'Once per 12 months.', safety: expect.stringMatching(/Restricted-use/) });
     expect(facts['Acelepryn Insecticide']).toMatchObject({ rate: expect.stringContaining('0.184 fl oz per 1,000 sq ft'), limit: 'Once in 12 months.', safety: null });
@@ -111,7 +111,7 @@ describe('the governed rate as numbers (Codex round 8): one place, pinned to the
   // The rate and unit cost each AREA_ADDONS comment states for the material assumption (materialPer1000).
   const STATED = {
     area_addon_bed_pre_emergent: { text: '3.45 lb/1,000 ($2.99/lb)', unitCost: 2.99 },
-    area_addon_lawn_insect_spot: { text: '0.147 oz/1,000 (6.4 oz/acre, $7.42/oz)', unitCost: 7.42 },
+    area_addon_lawn_insect_spot: { text: '(0.2203 oz) per 1,000 (9.6 oz/acre, $7.42/oz)', unitCost: 7.42, said: '6.2 g' },
     area_addon_fire_ant_yard: { text: '2 lb/1,000 ($1.83/lb)', unitCost: 1.83 },
     area_addon_lawn_insect_preventive: { text: '0.184 fl oz/1,000 ($14.14/fl oz)', unitCost: 14.14 },
     area_addon_hardscape_weed: { text: '16 fl oz/1,000 ($1.155/fl oz)', unitCost: 1.155 },
@@ -122,8 +122,11 @@ describe('the governed rate as numbers (Codex round 8): one place, pinned to the
     const governed = governedRateFor(serviceKey);
     const visit = program.visits.find((v) => Object.values(v.lineMeta)[0].catalogProductHints[0] === governed.productName);
     // The number is in the text the card prints, in the unit the text uses.
+    // Arena is weighed in grams (owner 2026-12-26): its text says 6.2 g, the number stays in ounces.
     const unitText = governed.rateUnit.replace('_', ' ');
-    expect(visit.labelFacts.rate).toMatch(new RegExp(`(^|\\s)${governed.ratePer1000} ${unitText}\\b`));
+    const said = STATED[serviceKey].said || `${governed.ratePer1000} ${unitText}`;
+    if (STATED[serviceKey].said) expect(parseFloat(said)).toBeCloseTo(governed.ratePer1000 * 28.3495, 0);
+    expect(visit.labelFacts.rate).toMatch(new RegExp(`(^|\\s)${said}\\b`));
     expect(['lb', 'oz', 'fl_oz']).toContain(governed.rateUnit);
     // ... and in the pricer's own comment, whose unit cost times the rate is the material cost of the tier.
     expect(constantsSource).toContain(STATED[serviceKey].text);
@@ -170,7 +173,7 @@ describe('Codex round 8: "Once a year (April)" was declared but never enforced -
   test('the technician-instruction lines are worded as instructions, not as limits the system claims to enforce', () => {
     const byProduct = Object.fromEntries(program.visits.map((v) => [Object.values(v.lineMeta)[0].catalogProductHints[0], v]));
     expect(byProduct['Snapshot 2.5TG'].labelFacts.safety).toMatch(/^Technician instruction: clear existing weeds/);
-    expect(byProduct['Arena 50 WDG'].labelFacts.safety).toMatch(/^Technician instruction: carry the Florida FIFRA 2\(ee\) sheet/);
+    expect(byProduct['Arena 50 WDG'].labelFacts.safety).toBe('Keep it off blooming plants. Children and pets off until the spray has dried.');
     expect(byProduct['Roundup QuikPro SC'].labelFacts.safety).toContain('Technician instruction: apply to hard surfaces and bare ground only');
     expect(byProduct['Roundup QuikPro SC'].notes).toMatch(/^Technician instruction: apply to hard surfaces/);
     expect(byProduct['Snapshot 2.5TG'].notes).toMatch(/^Technician instruction:/);

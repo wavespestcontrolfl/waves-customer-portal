@@ -784,6 +784,22 @@ describe('auto-growing composer', () => {
     expect(screen.queryByText('Earlier reply')).not.toBeInTheDocument();
   });
 
+  // iOS Safari never focuses a tapped button: focus goes to the focusable page frame around the box, before the click.
+  it.each([['Show last answer', 'Earlier reply'], ['History', 'No previous conversations yet.']])('an iPhone tap on %s opens it', async (name, shown) => {
+    fetchMock.mockImplementation(async url => (url.includes('/threads/latest')
+      ? ok({ thread: { id: 'thread-a', lastSeq: 2, conversationHistory: [{ role: 'user', content: 'Earlier ask' }, { role: 'assistant', content: 'Earlier reply' }] } })
+      : ok({ tasks: [], threads: [] })));
+    render(<MemoryRouter><main tabIndex={-1}><GlobalCommandPalette /></main></MemoryRouter>);
+    act(() => screen.getByLabelText('Ask Waves AI').focus());
+    const button = await screen.findByRole('button', { name });
+    fireEvent.pointerDown(button);
+    fireEvent.pointerUp(button);
+    act(() => screen.getByRole('main').focus());
+    expect(button).toBeInTheDocument();
+    fireEvent.click(button);
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+  });
+
   it('moves into a record open over the page and back, keeping the unsent question', async () => {
     let setSlotOpen;
     function Slot() { const { setAskSlot } = useIntelligenceBarActions(); return <div data-testid="record" ref={setAskSlot} />; }

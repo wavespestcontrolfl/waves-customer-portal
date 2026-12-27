@@ -240,6 +240,10 @@ limits of the remaining routes are unchanged. An already open older page reads
 the missing keys as "nothing to show".
 
 Settings audit customer-report hardening (owner-approved 2026-12-21, ungated):
+- **A visit closed with No treatment needed (`/api/reports/:token/data` + PDF, ungated, owner 2026-12-26):** no field, auth
+  or header change. `summary` carries the words the technician wrote (screened at completion for banned wording and access codes),
+  or, with none, "We inspected your lawn today and did not apply a treatment." ("property" on other services). Photos added there
+  are in `photos` like any completion photo. With no words, no report email is queued. Records closed before it are unchanged.
 - **A visit the customer declined (`/api/reports/:token/data`, `/ask` + PDF, ungated,
   2026-12-24):** when `visitOutcome` is `customer_declined`, every typed card
   (primary and companion) returns the "Service was not completed today." result
@@ -3339,7 +3343,7 @@ add-on carry, beside the existing fields: `addOnKey`, `catalogServiceKey` (`area
 (`sanitizePublicOneTimeBreakdown`). Several add-ons on one estimate are ONE visit: the `copy` visit bullet reads "Priced as its own visit" on the add-on that carries the drive, "Done on the same visit as your other add-on treatments" on the others of an own visit, and "Priced for the same visit as your other booked service" when the group rides a service; a row stored before `carriesVisitDrive` existed keeps "Priced as its own visit". An add-on row never unlocks a service-details packet
 (`GET /:token/service-details/...`): the lawn guide still needs a recurring lawn line or a listed one-time lawn row.
 
-**Area add-on yearly limits (`GATE_AREA_ADDONS` on; owner ruling 2026-10-08, add-on-only).** The applications of an add-on's product at the property in any 12 months, program applications and add-on visits already booked and not done included, are limited per add-on (`AREA_ADDONS.items`: Snapshot 4 in 12 months and 60 days apart, Arena 2 and 56 days apart, Topchoice 1, Acelepryn 1, Roundup QuikPro SC 2, web sweep none). The limit only ever holds the ADD-ON; a program visit is never blocked. Three public effects, none of them for an estimate with no add-on:
+**Area add-on yearly limits (`GATE_AREA_ADDONS` on; owner ruling 2026-10-08, add-on-only).** The applications of an add-on's product at the property in any 12 months, program applications and add-on visits already booked and not done included, are limited per add-on (`AREA_ADDONS.items`: Snapshot 4 in 12 months and 60 days apart, Arena 1, Topchoice 1, Acelepryn 1, Roundup QuikPro SC 2, web sweep none). The limit only ever holds the ADD-ON; a program visit is never blocked. Three public effects, none of them for an estimate with no add-on:
 - A stored add-on row whose limit was reached when it was quoted is an unpriced custom-quote row in `pricing.oneTimeBreakdown` / `quoteRequiredItems` (the estimator's save only), with `customQuoteReason` `area_addon_yearly_limit_reached` (or `area_addon_history_unavailable` when the history could not be read) and a `detail` naming the last application date and the next allowed day. The customer page reads the reason as "This treatment was applied at your property too recently to repeat — Waves will confirm what can be scheduled and the price before it’s finalized." The dates are the property's own treatment history, shown to the person who holds the estimate link.
 - `PUT /:token/accept` rechecks every sold (priced) add-on inside the accept transaction, after the customer lock, before the estimate is marked accepted. History can change between the quote and the accept (a program visit applies the product, or another estimate books the add-on), so a limit now reached answers HTTP 409 `{ "error": "One of the add-on treatments on this estimate was applied at your property too recently to repeat. Please contact our office and we will confirm what can be scheduled.", "code": "AREA_ADDON_YEARLY_LIMIT_REACHED" }`, and a history that cannot be read answers HTTP 409 `{ "error": "We could not confirm the treatment history for the add-ons on this estimate. Please contact our office and we will finish booking.", "code": "AREA_ADDON_HISTORY_UNAVAILABLE" }` (fail closed for the chemical add-ons; the web sweep alone reads nothing). Nothing is written. The day judged is the held slot's date when the accept books one, else today.
 - `POST /:token/reserve` runs the same recheck inside the reserve transaction (`revalidateEstimate`) and answers the same two 409 bodies before any hold is kept.
@@ -9919,7 +9923,7 @@ page from a review-request link. The 1-10 rating, its feedback form and the AI
 review writer are retired (owner ruling 2026-09-29): the page GET returns
 `reviewUrl` — ALWAYS the tracked `/api/rate/:token/go` link (whatever
 GATE_REVIEW_DIRECT_LINK says), null for a customer already
-marked as a reviewer — and the page shows one "Open Google" button; going to
+marked as a reviewer (unless the link was made after the mark) — and the page shows one "Open Google" button; going to
 Google is always the customer's own click. `POST /:token/score`, `/:token/submit`
 and `/:token/generate-review` no longer exist (404). Finalized (legacy-rated)
 requests answer `alreadySubmitted` with no button. Pre-limiter `noStore`
@@ -9938,14 +9942,16 @@ EVERY later review-ask path for the customer in one click (`ReviewService.stopFu
 email on the FIRST tracked click only (`sendReferralInviteEmail`, trigger
 `google_review_click`, once per customer; owner ruling 2026-09-29; never
 delays or breaks the redirect; bot fetches, expired, finalized and
-already-reviewed requests send nothing), and 302s to the location's GBP review
+already-reviewed requests older than the reviewer mark send nothing), and 302s to the location's GBP review
 URL — every failure path degrades to the /rate page, and the ONLY redirect
 targets are config/locations.js googleReviewUrl values (never
 request-derived). ONE deliberate non-failure carve-out (owner ruling,
 2026-08-07 review audit): an EXPIRED but otherwise-valid, non-finalized
 token still 302s to the GBP review URL while recording NOTHING — a willing
 reviewer tapping an old text is not a failure case; finalized asks and
-already-reviewed customers still degrade to /rate. No auth beyond the review-request token; picks nearest GBP
+already-reviewed customers still degrade to /rate, except on a link made after
+the customer was marked as a reviewer (`askNewerThanReviewMark`: staff chose to ask again, owner 2026-12-26), which opens Google
+and whose /rate page shows the button. No auth beyond the review-request token; picks nearest GBP
 by geocoded address. The bare `/api/rate` mount is not itself a route — only
 the token-scoped family is public).
 `/api/reports/project/:token/fdacs-pdf` (read-only; streams the filled, signed
@@ -11969,3 +11975,5 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Intelligence Bar blog publishing (`GATE_IB_BLOG_PUBLISH`, owner 2026-12-24): no public route changes.** `POST /api/admin/content/blog/:id/publish-astro` and `/merge-astro` keep their guards, bodies, responses and status codes; the Intelligence Bar calls the same functions in process for the owner login. The new gate is read only by the Intelligence Bar.
 
 **Intelligence Bar social posts (`GATE_IB_SOCIAL_POST`, owner 2026-12-24): no public route changes.** `POST /api/admin/social-media/publish` keeps its guards, body, response and status codes; the Intelligence Bar calls the same function in process for the owner login. The new gate is read only by the Intelligence Bar.
+
+**Weed-only lawn visit text (`GATE_LAWN_WEED_ONLY_TEXT`, owner 2026-12-26): no public route changes.** The gate changes the words of the lawn watering text sent when a visit is completed; the report page, its payload and every token route keep their responses and status codes. The new gate is read only by `lawn-watering-sms.js`.

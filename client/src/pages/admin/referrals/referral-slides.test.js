@@ -11,7 +11,7 @@ const slides = (feed) => referralSlides({ value: { ...FEED, ...feed } });
 
 describe("referralSlides", () => {
   it("counts the referrals made over time", () => {
-    expect(slides()[0].say).toBe("9 referrals in December, the most of these 2 months");
+    expect(slides()[0].say).toBe("December brought the most referrals, 9 of 13");
     expect(slides()[0].line.map((p) => [p.name, p.value])).toEqual([["Nov", "4 referrals"], ["Dec so far", "9 referrals"]]);
   });
 

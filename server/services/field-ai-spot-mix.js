@@ -30,7 +30,7 @@ const SIGNED_SPOT_ALLOWLIST = Object.freeze({
   velista: Object.freeze({ name: 'Velista', service: 'lawn', kind: 'curative_fungicide', handCheckKey: 'large_patch', ratePer1k: 0.5, rateUnit: 'oz' }),
   headway: Object.freeze({ name: 'Headway Fungicide', service: 'lawn', kind: 'curative_fungicide', handCheckKey: 'fungus', ratePer1k: 3.0, rateUnit: 'fl_oz' }),
   gravex: Object.freeze({ name: 'Gravex 20 EW', service: 'lawn', kind: 'curative_fungicide', handCheckKey: 'fungus', ratePer1k: 1.2, rateUnit: 'fl_oz' }),
-  arena: Object.freeze({ name: 'Arena 50 WDG', service: 'lawn', kind: 'curative_insecticide', handCheckKey: 'chinch', ratePer1k: 0.147, rateUnit: 'oz' }),
+  arena: Object.freeze({ name: 'Arena 50 WDG', service: 'lawn', kind: 'curative_insecticide', handCheckKey: 'chinch', ratePer1k: 0.2203, rateUnit: 'oz' }),
   crosscheck: Object.freeze({ name: 'LESCO Crosscheck Plus', service: 'lawn', kind: 'curative_insecticide', handCheckKey: 'chinch', ratePer1k: 0.5, rateUnit: 'fl_oz' }),
   acelepryn: Object.freeze({ name: 'Acelepryn Insecticide', service: 'lawn', kind: 'curative_insecticide', handCheckKey: 'caterpillars', ratePer1k: 0.092, rateUnit: 'fl_oz' }),
   dispatch: Object.freeze({ name: 'Dispatch Sprayable Wetting Agent', service: 'lawn', kind: 'dry_spot', ratePer1k: 0.55, rateUnit: 'fl_oz' }),

@@ -11921,12 +11921,12 @@ router.get('/list', async (req, res, next) => {
     q = q.where('scheduled_services.scheduled_date', '>=', dateFrom);
     if (to) q = q.where('scheduled_services.scheduled_date', '<=', to);
 
+    // Named visits only, comma separated (the closeouts a phone still holds). An id that is no uuid matches nothing.
+    if (req.query.ids !== undefined) q = q.whereIn('scheduled_services.id', String(req.query.ids).split(',').filter(isHomeNoteVisitId));
+
     // Status filter — default: exclude cancelled/rescheduled
-    if (status && status !== 'all') {
-      q = q.where('scheduled_services.status', status);
-    } else if (!status) {
-      q = q.whereNotIn('scheduled_services.status', ['cancelled', 'rescheduled']);
-    }
+    if (!status) q = q.whereNotIn('scheduled_services.status', ['cancelled', 'rescheduled']);
+    else if (status !== 'all') q = q.where('scheduled_services.status', status);
 
     // Tech filter (support "unassigned")
     if (techId === 'unassigned') {
@@ -26187,6 +26187,23 @@ router.get('/:id/visit-texts', async (req, res, next) => {
       .first('scheduled_services.id');
     if (!stillOwned) return res.status(404).json({ error: 'Scheduled service not found' });
     res.json({ enabled: true, texts, hidden, ...(since ? { since } : {}), ...(unavailable ? { unavailable: true } : {}) });
+  } catch (err) { next(err); }
+});
+
+// GET /:id/year-use?productId=&rate=&unit=
+// How much of a product's yearly limit this property has used, for a product opened in Other products; `rate` and `unit` are the
+// picked rate per 1,000 sq ft. Read-only words, never a refusal. Authorization is GET /:id/visit-brief's own model.
+router.get('/:id/year-use', async (req, res, next) => {
+  try {
+    const { productId, rate, unit } = req.query;
+    if (!reserviceOfficeRequest.isUuid(productId)) return res.status(400).json({ error: 'productId is required' });
+    const svc = await db('scheduled_services')
+      .where({ 'scheduled_services.id': req.params.id })
+      .modify((q) => technicianCurrentVisitFilter(req, q))
+      .first('scheduled_services.*');
+    if (!svc) return res.status(404).json({ error: 'Scheduled service not found' });
+    const proposed = Number(rate) > 0 && typeof unit === 'string' ? { ratePer1000: Number(rate), unit } : null;
+    res.json({ yearUse: await require('../services/product-card-facts').yearUseForProduct(db, svc, productId, proposed) });
   } catch (err) { next(err); }
 });
 

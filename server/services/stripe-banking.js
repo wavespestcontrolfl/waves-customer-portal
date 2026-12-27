@@ -9,6 +9,7 @@
 const Stripe = require('stripe');
 const stripeConfig = require('../config/stripe-config');
 const db = require('../models/db');
+const { paymentNetSql } = require('./customer-lifetime-revenue');
 const logger = require('./logger');
 const BankingExport = require('./banking-export');
 const { ledgerInvoiceId, parseJson } = require('./payment-failed-allocation');
@@ -1230,13 +1231,13 @@ function paidPayoutsArrivingIn(startDate, endDate) {
  */
 async function getCashFlow(startDate, endDate) {
   try {
-    // Revenue (payments received)
+    // Money received, less what was refunded of it: the Dashboard's rule
     const revenueRows = await db('payments')
       .where('status', 'paid')
       .whereBetween('payment_date', [startDate, endDate])
       .select(
         db.raw("payment_date as date"),
-        db.raw('SUM(amount) as total'),
+        db.raw(`SUM(${paymentNetSql()}) as total`),
         db.raw('COUNT(*) as count'),
       )
       .groupBy('payment_date')
@@ -1318,7 +1319,7 @@ async function getCashFlow(startDate, endDate) {
       db('payments')
         .where('status', 'paid')
         .whereBetween('payment_date', [startDate, endDate])
-        .select(db.raw("COALESCE(SUM(amount)::text, '0') as total, COUNT(*)::int as count"))
+        .select(db.raw(`COALESCE(SUM(${paymentNetSql()})::text, '0') as total, COUNT(*)::int as count`))
         .first(),
       db('expenses')
         .whereBetween('expense_date', [startDate, endDate])

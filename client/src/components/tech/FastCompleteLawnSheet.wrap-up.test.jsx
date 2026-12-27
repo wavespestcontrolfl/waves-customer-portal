@@ -102,7 +102,7 @@ afterEach(() => {
 
 async function openSheet({ request = makeRequest(), props = {} } = {}) {
   render(<FastCompleteLawnSheet service={SERVICE} request={request} catalog={CATALOG} onClose={() => {}} onCompleted={() => {}} onFullForm={() => {}} {...props} />);
-  await screen.findByRole('heading', { name: 'Lawn assessment' });
+  await screen.findByRole('heading', { name: 'Lawn photos' });
   return request;
 }
 const completeButton = () => document.querySelector('.tech-visit-footer .tech-visit-complete');

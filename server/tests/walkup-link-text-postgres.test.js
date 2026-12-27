@@ -10,10 +10,8 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn() }));
-jest.mock('../services/messaging/send-window', () => ({ ...jest.requireActual('../services/messaging/send-window'), isWithinSendWindowET: jest.fn(() => true) }));
 
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
-const { isWithinSendWindowET } = require('../services/messaging/send-window');
 const { checkWalkupEmailOnlySms } = require('../services/messaging/validators/walkup-email-only');
 const { countSegments } = require('../services/messaging/segment-counter');
 const { lockSmsPhone } = require('../utils/customer-comms-lock');
@@ -36,7 +34,6 @@ postgres('text me the quote link', () => {
   afterAll(async () => { await database.destroy(); });
   beforeEach(() => {
     made = [];
-    isWithinSendWindowET.mockReturnValue(true);
     sendCustomerMessage.mockReset().mockResolvedValue({ sent: true, providerMessageId: 'SM1', deliveryOutcome: 'accepted' });
   });
   afterEach(async () => {
@@ -88,13 +85,6 @@ postgres('text me the quote link', () => {
       { phone: `+19415551${String(i).padStart(3, '0')}`, requested_by: tech.technicianId, consent_text: 'x', outcome: i % 2 ? 'sent' : 'failed' })));
     await expect(sendLink(tech, { phone: PHONE })).rejects.toMatchObject({ status: 409, message: NEUTRAL });
     expect(sendCustomerMessage).not.toHaveBeenCalled();
-  });
-
-  it('after hours: no claim, no send, nothing left to go out later', async () => {
-    isWithinSendWindowET.mockReturnValue(false);
-    await expect(sendLink(await staff(), { phone: PHONE })).rejects.toMatchObject({ status: 409, message: NEUTRAL });
-    expect(sendCustomerMessage).not.toHaveBeenCalled();
-    expect(await rows()).toEqual([]);
   });
 
   it.each(['', '555-0177', '1234567890', '94155501771', '(941) 555-01777', null])('a wrong number (%s) says so and claims nothing', async (phone) => {

@@ -4,7 +4,7 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import EquipmentPicture from '../../../components/EquipmentPicture';
-import { ActionFeedback, Button, Card, Input, Sheet, SheetBody, SheetHeader, UiSurface, buttonStyles } from '../../../components/ui';
+import { ActionFeedback, Button, CloseButton, Card, Input, Sheet, SheetBody, SheetHeader, UiSurface, buttonStyles } from '../../../components/ui';
 import useTruckKit from '../../../components/tech/useTruckKit';
 import { adminFetch } from '../../../utils/admin-fetch';
 
@@ -105,7 +105,7 @@ export default function TruckCheck({ isAdmin, onClose, onSaved }) {
             <h2 className="m-0 text-18 font-semibold text-ink-primary">Truck check</h2>
             {data?.truck && <div className="break-words text-14 text-ink-secondary">{data.truck.name}</div>}
           </div>
-          <Button variant="ghost" onClick={close} disabled={save.busy}>Close</Button>
+          <CloseButton onClick={close} disabled={save.busy} />
         </SheetHeader>
         {kit.length > 0 && (
           // Save stays in reach while the list scrolls.

@@ -1,3 +1,4 @@
+import { taurusForSheet } from "./taurus-yearly-limit";
 import { formatFlOzRange } from "./mix-amount";
 import { SPRAYERS } from "./protocol-mix-amounts";
 import { lawnDoseForAsk } from "./lawn-doses";
@@ -28,8 +29,26 @@ function shortDose({ row, procedure }, only) {
   return shortRate(guide?.summary, row.dose);
 }
 
+const STEPS = ["Low", "Medium", "High"];
+// A label's own named rates, where they are not a plain range: the slider starts on the middle one (owner 2026-12-26). Gentrol
+// Complete EC3: maintenance, clean-out, severe.
+const LABEL_GALLON_STEPS = { "89459-119": [1.3, 2.6, 5.2] };
+// The label's rates in the picked tank as three amounts for the sheet's slider: its named ones, or a range with medium halfway.
+function rateSteps({ epa, perGallon: { amount, amountMax, unit }, smallSprayer, tankSteps, startAt, highNote, kind }, gallons) {
+  // The row's own amounts for this tank; a rate the owner did not give is left out.
+  if (tankSteps?.[gallons]) return tankSteps[gallons].map((inTank, i) => inTank && { label: STEPS[i], house: STEPS[i] === startAt, note: i === 2 ? highNote : undefined, each: { label: STEPS[i], amount: inTank / gallons, unit, per: "gallon", tank: gallons }, text: `${inTank.toFixed(2).replace(/0$/, "").replace(/\.0$/, "")} ${unit}` }).filter(Boolean);
+  // One fixed rate for this kind of pest is still a step, so it stands over the stronger one picked for another kind.
+  const spread = (low, high) => (high > low ? [low, (low + high) / 2, high] : kind ? [low] : null);
+  const each = LABEL_GALLON_STEPS[epa] || spread(amount, amountMax);
+  // Teaspoons are only how it is measured out. The rate kept for the finish screen stays in the label's own unit, a weight for a dry product.
+  const tsp = smallSprayer && gallons <= 4 ? spread(smallSprayer.tsp, smallSprayer.tspMax) : null;
+  return each && each.map((perGal, i) => ({ label: STEPS[i], house: LABEL_GALLON_STEPS[epa] ? i === 1 : perGal === amount, each: { label: STEPS[i], amount: perGal, unit, per: "gallon", kind }, text: tsp ? `${tsp[i] * gallons} tsp` : formatFlOzRange(perGal * gallons, null, unit) }));
+}
+
 // `smallSprayer`: the label's own tsp per gallon. A single rate is not cut to a truck measure: that could mix it too weak.
-function tankAmount({ perGallon: { amount, amountMax, unit }, smallSprayer }, gallons) {
+// `tankSteps`: the row's own low to high for each tank, never its gallon rate times the gallons.
+function tankAmount({ perGallon: { amount, amountMax, unit }, smallSprayer, tankSteps }, gallons) {
+  if (tankSteps?.[gallons]) return `${tankSteps[gallons][0]} – ${tankSteps[gallons].at(-1)} ${unit}`;
   if (smallSprayer && gallons <= 4) return `${smallSprayer.tsp * gallons} – ${smallSprayer.tspMax * gallons} tsp`;
   return formatFlOzRange(amount * gallons, amountMax > amount ? amountMax * gallons : null, unit, { truckMeasures: amountMax > amount });
 }
@@ -52,9 +71,20 @@ export function visitProductRates(protocol, product, gallons = null) {
       where: [service, ...(mixed ? [row.product, condition] : []), row.where].filter(Boolean).join(" · ") || null,
       condition,
       tank: tanks.length > 0,
+      steps: picked.length === 1 ? rateSteps(row, picked[0]) : null,
+      size: picked.length === 1 ? picked[0] : null,
+      tanks: allowed,
+      oneOf: row.oneOf,
+      side: row.side,
+      kind: row.kind,
+      product: row.product,
+      mixedWith: row.mixedWith,
+      use: row.tankUse?.[gallons],
+      volume: row.sprayVolume || null,
+      rules: [row.note, row.limit].filter(Boolean),
       dose: row.dose || null,
       amounts,
-      detail: [row.dose, row.sprayVolume, row.note, row.limit].filter((text) => text && !amounts.includes(text)).join(" "),
+      detail: [row.dose, row.sprayVolume, row.note, row.limit].filter((text) => text && !amounts.includes(text)).map((text) => (/[.!?]$/.test(text) ? text : `${text}.`)).join(" "),
       warning: [row.labelRateMissing ? "Label rate not on file" : row.labelWarning, ...(row.calibrationWarnings || [])].filter(Boolean).join(" · ") || null,
     };
   });
@@ -88,7 +118,7 @@ export function visitProtocolForAsk(card, pending = false, pickedFeet = null) {
       if_needed: Boolean(product.conditional),
       planned_amount: product.planned ? formatFlOzRange(product.planned.amount, null, product.planned.unit) : undefined,
       put_down_lb: today(product)?.lb,
-      skip_today: today(product)?.skip || undefined,
+      skip_today: today(product)?.skip || taurusForSheet(card, product).skip || undefined,
       rates: visitProductRates(card.protocol, product),
       label_rate: product.governed?.rate,
       ...lawnDoseForAsk(product),

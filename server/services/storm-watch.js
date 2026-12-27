@@ -11,6 +11,9 @@
  *
  *   "70% chance of storms near your 1:30 PM Venice stop."
  *
+ * A product that needs longer to dry looks further: up to 4 hours ahead, by the
+ * longest dry time on the visit (owner 2026-12-26).
+ *
  * Tapping it opens the Rain Out sheet pre-loaded for that job. The
  * HUMAN decides — this module never reschedules anything and never
  * texts customers. It only watches the sky.
@@ -30,6 +33,7 @@ const { getHourlyRainOutlook } = weatherForecast;
 const { etParts, etDateString } = require('../utils/datetime-et');
 const { outdoorStopRows } = require('./scheduling/rain-fit');
 const { pushFieldTechnician } = require('./tech-notify');
+const { hourWords, rainWords, dryWords } = require('./weather-words');
 
 // Jobs a nudge makes sense for. on_site is excluded — the tech is
 // standing in the weather already and has the Rain Out button in hand.
@@ -40,6 +44,7 @@ const NUDGEABLE_STATUSES = ['pending', 'confirmed', 'en_route'];
 const SERVICE_HOURS_ET = { start: 7, end: 19 };
 const LOOKAHEAD_MINUTES = 150;          // stops starting within ~2.5h
 const FORECAST_HORIZON_MS = 2 * 60 * 60 * 1000; // probe the next 2h of sky
+const MAX_DRY_LOOK_HOURS = 4; // the furthest a product's dry time looks
 const RAIN_CHANCE_THRESHOLD = Number(process.env.STORM_WATCH_THRESHOLD || 60);
 // Thunder/lightning triggers a rain-out nudge earlier than plain rain (owner 2026-11-26).
 const THUNDER_CHANCE_THRESHOLD = 50;
@@ -171,6 +176,30 @@ function stormMessage(signal, timeLabel, where) {
     return `Thunderstorms${pct} near your ${whenWhere}.`;
   }
   return `${signal.peak}% chance of storms near your ${whenWhere}.`;
+}
+
+// The likeliest rain past the 2-hour look and inside the visit's longest dry time (4 hours at most), or null. The
+// forecast is judged first, so the visit's products are read only when rain is coming.
+async function dryTimeRain(job, hours, now) {
+  const from = now.getTime() + FORECAST_HORIZON_MS;
+  const likely = (Array.isArray(hours) ? hours : []).map((h) => ({ at: Date.parse(h.startTime), chance: h.rainChance }))
+    .filter((h) => h.at >= from && h.at < now.getTime() + MAX_DRY_LOOK_HOURS * 3600_000 && h.chance >= RAIN_CHANCE_THRESHOLD);
+  if (!likely.length) return null;
+  const need = await require('./job-card').visitDryNeed(job.id, { now })
+    .catch((err) => { logger.warn(`[storm-watch] dry time not read for job ${job.id}: ${err.message}`); return null; });
+  const [worst] = likely.filter((h) => need && h.at < now.getTime() + need.hours * 3600_000).sort((a, b) => b.chance - a.chance || a.at - b.at);
+  return worst ? { ...worst, need } : null;
+}
+
+const dryTimeMessage = ({ at, chance, need }, timeLabel, where) => (
+  `${rainWords(chance, hourWords(at))} near your ${[timeLabel, where].filter(Boolean).join(' ')}. ${need.product} needs ${dryWords(need.hours)}.`
+);
+
+// What a stop's storm alert says: a storm inside 2 hours, else rain before the visit's products dry, else null.
+async function stormNotice(signal, job, { hours, now, timeLabel, where }) {
+  if (signal.shouldNudge) return { chance: signal.peak, message: stormMessage(signal, timeLabel, where) };
+  const rain = await dryTimeRain(job, hours, now);
+  return rain && { chance: rain.chance, message: dryTimeMessage(rain, timeLabel, where), banner: { title: 'Rain before it dries' } };
 }
 
 // Remaining nudgeable stops today whose window starts inside the
@@ -320,16 +349,16 @@ async function sweep(now = new Date(), { readFawn } = {}) {
     };
 
     const pending = [];
-    if (signal.shouldNudge && !(await toldOfStorm(job.technician_id, signal, now))) {
+    const storm = await stormNotice(signal, job, { hours, now, timeLabel, where });
+    if (storm && !(await toldOfStorm(job.technician_id, signal, now))) {
       pending.push({
-        kind: 'storm',
+        kind: 'storm', banner: storm.banner,
         row: {
-          technician_id: job.technician_id,
-          type: NOTIFICATION_TYPE,
-          message: stormMessage(signal, timeLabel, where),
+          technician_id: job.technician_id, type: NOTIFICATION_TYPE,
+          message: storm.message,
           payload: JSON.stringify({
             ...basePayload,
-            rain_chance: signal.peak,
+            rain_chance: storm.chance,
             has_thunder: signal.hasThunder,
             severe_alerts: eventNames(signal.severeAlerts),
             advisories: eventNames(signal.advisories),
@@ -368,7 +397,7 @@ async function sweep(now = new Date(), { readFawn } = {}) {
       try {
         await db('tech_notifications').insert(item.row);
         counts[item.kind] += 1;
-        await pushFieldTechnician(job.technician_id, { ...BANNER[item.kind], body: item.row.message, tag: `${item.row.type}:${job.id}` });
+        await pushFieldTechnician(job.technician_id, { ...BANNER[item.kind], ...item.banner, body: item.row.message, tag: `${item.row.type}:${job.id}` });
       } catch (err) {
         logger.error(`[storm-watch] ${item.kind} insert failed for job ${job.id}: ${err.message}`);
       }

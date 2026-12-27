@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { dropSavedFill } from './savedPropertyFacts';
 
 export const QUOTE_DRAFT_KEY_PREFIX = 'waves_quote_draft:';
 export const QUOTE_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -92,8 +93,11 @@ export function quoteDraftStorageKey(scope) {
   return scope ? `${QUOTE_DRAFT_KEY_PREFIX}${scope}` : null;
 }
 
-export function pickQuoteDraftFields(form) {
-  const picked = {};
+// The restored draft looks the property up again: a grass staff picked must stay over the one on file, and one that
+// came from the file is left for that lookup to fill.
+export function pickQuoteDraftFields(draft) {
+  const form = draft && dropSavedFill(draft);
+  const picked = form?._manualFields?.includes('grassType') ? { _manualFields: ['grassType'] } : {};
   for (const key of QUOTE_DRAFT_PERSISTED_KEYS) {
     if (form && Object.prototype.hasOwnProperty.call(form, key)) {
       picked[key] = form[key];

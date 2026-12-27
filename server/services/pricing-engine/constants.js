@@ -1777,27 +1777,22 @@ const AREA_ADDONS = {
       minDaysApart: 60,
       limitProduct: 'Snapshot 2.5TG',
     },
-    // Arena 50 WDG at 0.147 oz/1,000 (6.4 oz/acre, $7.42/oz): the Florida
-    // 2(ee) rate for southern chinch bug on St. Augustine (sheet expires
-    // 2028-12-31, on file in Staff documents; the applicator carries it).
-    // Two applications 8 weeks apart equal the season limit of 12.8 oz/acre.
-    // St. Augustine only: another grass needs the main-label rate. Area is
-    // the TREATED area (damage plus the green edge), not the dead patch.
+    // Arena 50 WDG at 6.2 g (0.2203 oz) per 1,000 (9.6 oz/acre, $7.42/oz), once a year (owner 2026-12-26): a second one
+    // would pass the label's 12.8 oz/acre a year. St. Augustine only. Area is the TREATED area (damage plus the green
+    // edge), not the dead patch.
     lawn_insect_spot: {
       name: 'Lawn Insect Spot Treatment',
       serviceKey: 'area_addon_lawn_insect_spot',
       category: 'lawn_care',
       areaLabel: 'treated lawn',
-      materialPer1000: 1.09,
+      materialPer1000: 1.63,
       setupMin: 8,
       minPer1000: 6,
       tiers: [1000, 2000, 3500],
-      // Same as the v13 lawn program's own Arena cap (lawn-v13-count-caps.js): 2 a year, 56 days (8 weeks) apart.
-      maxPerYear: 2,
-      minDaysApart: 56,
+      // Same as the v13 lawn program's own Arena cap (lawn-v13-count-caps.js): once a year.
+      maxPerYear: 1,
       limitProduct: 'Arena 50 WDG',
-      // The 2(ee) rate and its two-application ceiling cover St. Augustine
-      // only: any other or unknown grass is a custom quote, never this price.
+      // Any other or unknown grass is a custom quote, never this price.
       requiresGrassTrack: 'st_augustine',
     },
     // Topchoice at 2 lb/1,000 ($1.83/lb), broadcast once a year.

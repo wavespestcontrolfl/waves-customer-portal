@@ -33,7 +33,6 @@ const {
   resolveLeadCityAndLocation,
   createLeadCustomer,
 } = require('./lead-webhook-intake');
-const { WALKUP_CONSENT_EXEMPTION_WINDOW_MS } = require('./messaging/validators/send-window');
 const { ringExistingMatchAlert, ringSendFailedAlert } = require('./tech-walkup-alerts');
 const {
   assertNoOperatorPriceAdjustments,
@@ -43,7 +42,6 @@ const {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const SEND_KEY_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
-const DELIVERED_STATUSES = new Set(['sent', 'viewed', 'accepted', 'declined']);
 
 const WALKUP_CONSENT_VERSION = 'walkup_device_v1';
 const WALKUP_CONSENT_TEXT = 'By tapping Get my quote, you agree to our Terms of Service and Privacy Policy, and consent to receive automated service notifications and promotional offers via SMS and email. Consent is not a condition of purchase. Message frequency varies. Msg & data rates may apply. Text HELP for help, STOP to unsubscribe.';
@@ -937,40 +935,6 @@ async function loadScopedEditSource({ database = db, intakeId, estimateId, techn
   });
 }
 
-function hasOtherStartedManualAttempt(estData, currentAttemptKey = null) {
-  const list = estData?.manualSendAttempts;
-  if (!Array.isArray(list)) return false;
-  return list.some((entry) => entry?.key && entry.key !== currentAttemptKey && Boolean(entry.startedAt || entry.result || entry.completedAt));
-}
-
-function hasDurablePriorDeliveryEvidence(estimate, estData, currentAttemptKey = null) {
-  if (!estimate) return false;
-  if (estimate.sent_at != null) return true;
-  if (DELIVERED_STATUSES.has(normLower(estimate.status))) return true;
-  if (Array.isArray(estData?.deliveryHistory) && estData.deliveryHistory.length > 0) return true;
-  return hasOtherStartedManualAttempt(estData, currentAttemptKey);
-}
-
-function buildWalkupSendExemption(intake, estimate, at, currentAttemptKey = null) {
-  if (intake.typed_by_tech === true) return null;
-  if (intake.first_sent_at != null || Number(intake.send_count || 0) !== 0) return null;
-  const estData = parseStoredEstimateJson(estimate?.estimate_data);
-  if (hasDurablePriorDeliveryEvidence(estimate, estData, currentAttemptKey)) return null;
-  const consentMs = new Date(intake.consent_at).getTime();
-  if (!Number.isFinite(consentMs) || at.getTime() < consentMs) return null;
-  if (at.getTime() - consentMs > WALKUP_CONSENT_EXEMPTION_WINDOW_MS) return null;
-  const estPhoneKey = phoneIdentityKey(estimate?.customer_phone);
-  const consentPhoneKey = phoneIdentityKey(intake.consent_phone_normalized);
-  if (!estPhoneKey || !consentPhoneKey || estPhoneKey !== consentPhoneKey) return null;
-  return {
-    intakeId: intake.id,
-    consentAt: new Date(intake.consent_at).toISOString(),
-    consentedPhone: intake.consent_phone_normalized,
-    firstSendOnly: true,
-    typedByTech: false,
-  };
-}
-
 function validateSendChannelForIntake(intake, channel, { checkCap = true } = {}) {
   if (!['sms', 'email', 'both'].includes(channel)) {
     throw new WalkupError(400, 'Channel must be sms, email, or both.', 'INVALID_CHANNEL');
@@ -1024,12 +988,6 @@ function lockedRowMatchesExpectedCustomer(verdictRow, expectedCustomerId) {
   return String(verdictRow?.customer_id || '') === String(expectedCustomerId || '');
 }
 
-function clearExemptionIfAlreadyDelivered(ctx, verdictRow, data, attemptKey) {
-  if (ctx.walkupConsentExemption && hasDurablePriorDeliveryEvidence(verdictRow, data, attemptKey)) {
-    ctx.walkupConsentExemption = null;
-  }
-}
-
 function verifyWalkupDeliveryUnderClaim(verdictRow, data, sendMethod, options) {
   const ctx = options?.walkupTechEstimateSend;
   if (!ctx) return null;
@@ -1043,7 +1001,6 @@ function verifyWalkupDeliveryUnderClaim(verdictRow, data, sendMethod, options) {
   if (!estimateMatchesConsentedRecipients(verdictRow, sendMethod, ctx.consentedPhone, ctx.consentedEmail)) {
     return 'walkup_recipient_mismatch';
   }
-  clearExemptionIfAlreadyDelivered(ctx, verdictRow, data, options?.manualAttempt?.key);
   return null;
 }
 
@@ -1066,7 +1023,6 @@ function walkupEstimateSmsOverrides(options) {
   if (!options?.walkupTechEstimateSend) return {};
   return {
     entryPoint: 'tech_walkup_estimate_send',
-    walkupConsentExemption: options.walkupTechEstimateSend.walkupConsentExemption || undefined,
     consentBasis: {
       status: 'transactional_allowed',
       source: 'captured_on_tech_device',
@@ -1181,13 +1137,12 @@ async function reserveWalkupSendSlot({ database, intakeId, technician, isAdmin, 
     if (!isReplayKey && Number(intake.send_count || 0) >= WALKUP_MAX_SENDS) {
       throw new WalkupError(429, `Maximum ${WALKUP_MAX_SENDS} sends per walk-up intake reached.`, 'SEND_CAP_REACHED');
     }
-    const exemption = buildWalkupSendExemption(intake, estimate, at, attemptKey);
     if (!isReplayKey) {
       await trx('tech_walkup_intakes')
         .where({ id: intake.id })
         .update({ send_count: Number(intake.send_count || 0) + 1, updated_at: at });
     }
-    return { intake, estimate, exemption, expectedCustomerId, identityConflictUnresolved, incremented: !isReplayKey };
+    return { intake, estimate, expectedCustomerId, identityConflictUnresolved, incremented: !isReplayKey };
   });
 }
 
@@ -1234,13 +1189,11 @@ function sendFailureReasonFromChannels(channels) {
   return sms.code || sms.error || email.error || 'send failed';
 }
 
-async function finalizeWalkupSendCounters({ database, reserved, technician, at, channels, delivered, hitStop, fallbackEmailed, refundedHold }) {
+async function finalizeWalkupSendCounters({ database, reserved, technician, at, channels, delivered, hitStop, fallbackEmailed }) {
   if (delivered) {
     await database('tech_walkup_intakes')
       .where({ id: reserved.intake.id })
       .update({ first_sent_at: reserved.intake.first_sent_at || at, last_sent_at: at, updated_at: at });
-  } else if (refundedHold && reserved.incremented) {
-    await refundWalkupSendSlot(database, reserved.intake.id);
   }
   if (!hitStop && delivered) return;
   await ringSendFailedAlert({
@@ -1264,9 +1217,9 @@ function shouldAttemptStopEmailFallback({ primarySent, smsChannel, hitStop, chan
   return !primarySent && !smsChannel.uncertain && hitStop && channel === 'sms' && Boolean(intake.submitted_email);
 }
 
-function computeNextSendCount(reserved, refundedHold) {
+function computeNextSendCount(reserved) {
   const prev = Number(reserved.intake.send_count || 0);
-  if (!reserved.incremented || refundedHold) return prev;
+  if (!reserved.incremented) return prev;
   return prev + 1;
 }
 
@@ -1312,7 +1265,6 @@ async function sendWalkupEstimate(opts) {
       consentedEmail: reserved.intake.submitted_email || '',
       expectedCustomerId: reserved.expectedCustomerId,
       identityConflictUnresolved: reserved.identityConflictUnresolved,
-      walkupConsentExemption: reserved.exemption,
     },
   };
   const primary = await executeEstimateSend({
@@ -1341,11 +1293,10 @@ async function sendWalkupEstimate(opts) {
 
   const uncertain = Object.values(channels).some((ch) => Boolean(ch && ch.uncertain));
   const delivered = Boolean(primaryJson.sent || fallbackEmailed);
-  const refundedHold = !delivered && !uncertain && smsChannel.code === 'QUIET_HOURS_HOLD' && channel === 'sms';
 
   if (primaryJson.replayed !== true) {
     await finalizeWalkupSendCounters({
-      database, reserved, technician, at, channels, delivered, hitStop, fallbackEmailed, refundedHold,
+      database, reserved, technician, at, channels, delivered, hitStop, fallbackEmailed,
     });
   }
 
@@ -1355,7 +1306,7 @@ async function sendWalkupEstimate(opts) {
     replayed: primaryJson.replayed === true,
     fallbackEmailed,
     hitStop,
-    sendCount: computeNextSendCount(reserved, refundedHold),
+    sendCount: computeNextSendCount(reserved),
     channels,
   });
 }
@@ -1397,7 +1348,6 @@ module.exports = {
   isCustomerCorroboratedByContact,
   pickCorroboratedWalkupCustomer,
   resolveIntakeCustomerBinding,
-  hasDurablePriorDeliveryEvidence,
   verifyWalkupDeliveryUnderClaim,
   throwWalkupClaimAbort,
   walkupEstimateSmsOverrides,
@@ -1410,7 +1360,6 @@ module.exports = {
   loadScopedIntake,
   presentScopedIntake,
   buildScopedEstimateBody,
-  buildWalkupSendExemption,
   saveWalkupEstimate,
   loadScopedEditSource,
   sendWalkupEstimate,

@@ -79,7 +79,7 @@ describe('the completion\'s report note', () => {
   test('frozen with the record; a frozen note is the customer recap (no model reads the raw note for one)', () => {
     expect(sentAt).toBeLessThan(block.indexOf("trx('service_records').insert(recordInsert)"));
     expect(block).toContain('...(reportNotePick ? { reportNote: reportNotePick } : {}),');
-    expect(block).toContain('let effectiveCustomerRecap = reportNotePick ? reportNotePick.text : customerRecap;');
+    expect(block).toContain('let effectiveCustomerRecap = reportNotePick ? reportNotePick.text : customerWords;');
   });
 
   test('a changed visit under the lock rolls the record back', () => {

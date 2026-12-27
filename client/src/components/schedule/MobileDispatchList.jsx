@@ -411,10 +411,10 @@ function StopActionSlider(props) {
           }}
           className={STOP_ACTION_BTN_CLASS}
           style={btnStyle}
-          title="Protocol"
-          aria-label="Protocol"
+          title="Products"
+          aria-label="Products"
         >
-          <ButtonLabel>Protocol</ButtonLabel>
+          <ButtonLabel>Products</ButtonLabel>
         </button>
       )}
       {showAudit && (

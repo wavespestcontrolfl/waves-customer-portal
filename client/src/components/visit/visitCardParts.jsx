@@ -23,6 +23,9 @@ export const btnRow = { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10
 export const btnSlideRow = { ...btnRow, flexWrap: 'nowrap', overflowX: 'auto' };
 export const slideBtn = { flex: '0 0 auto', whiteSpace: 'nowrap' };
 
+// The one button under a section's facts: Edit, or Add where there is nothing to edit.
+export const SectionButton = ({ children, ...props }) => <div style={btnRow}><button type="button" {...props} style={{ ...primaryBtn, minWidth: 96 }}>{children}</button></div>;
+
 export const isBlank = (v) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
 
 export function Labeled({ label, children }) {

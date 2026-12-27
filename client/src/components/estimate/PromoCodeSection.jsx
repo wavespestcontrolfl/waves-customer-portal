@@ -1,5 +1,5 @@
 /**
- * The promo code link and field on the customer estimate page (GATE_ESTIMATE_PROMO_CODE,
+ * "Have a promo code?" on the customer estimate page (GATE_ESTIMATE_PROMO_CODE,
  * owner 2026-11-18). Renders only from /data's `promoCode` block, which the
  * server sends while the estimate can still be accepted (the field) and once
  * a code is on it (the note).
@@ -33,11 +33,6 @@ const REFUSALS = {
   invalid_code: 'That code isn’t valid for this estimate.',
   code_already_entered: 'This estimate already has a code.',
   discount_already_applied: 'This estimate already includes a discount, so a promo code can’t be added.',
-};
-const openLink = {
-  background: 'none', border: 0, minHeight: 44, padding: '0 12px', fontFamily: 'inherit',
-  fontSize: 16, fontWeight: 600, color: W.blueDeeper, textDecoration: 'underline',
-  textUnderlineOffset: 3, cursor: 'pointer',
 };
 const FALLBACK = 'That didn’t go through. Please try again.';
 
@@ -138,9 +133,7 @@ function AppliedPromoCard({ applied, cardRef, nextStep, staffView }) {
   );
 }
 
-// A link until the customer taps it, then the code field.
 function PromoCodeForm({ kind, submitCode, staffView, cardRef, onAccepted }) {
-  const [open, setOpen] = useState(false);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -168,23 +161,15 @@ function PromoCodeForm({ kind, submitCode, staffView, cardRef, onAccepted }) {
 
   // Apply does nothing while a request runs, in a staff preview, or with no text.
   const idle = busy || staffView || !code.trim();
-  if (!open) {
-    return (
-      <div data-section="promo-code" style={{ textAlign: 'center', marginBottom: 16 }}>
-        <button type="button" onClick={() => setOpen(true)} style={openLink}>Add a {kind.toLowerCase()}</button>
-      </div>
-    );
-  }
 
   return (
     <section ref={cardRef} data-section="promo-code" style={estimateCard()}>
-      <h2 style={heading}>{kind}</h2>
+      <h2 style={heading}>Have a {kind.toLowerCase()}?</h2>
       <form onSubmit={onSubmit} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
         <input
           type="text"
           name="promoCode"
           aria-label={kind}
-          autoFocus
           autoComplete="off"
           autoCapitalize="characters"
           spellCheck={false}

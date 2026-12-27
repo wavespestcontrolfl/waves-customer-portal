@@ -44,49 +44,19 @@ describe('review ask dispatch boundary', () => {
     expect(held).toBe(false);
   });
 
-  test.each(['lastDeliveredAskAt', 'lastManualAskAt'])('%s is a hard 72-hour floor with equality allowed', async reader => {
-    const provider = jest.fn(async () => ({ sent: true }));
-    history[reader].mockResolvedValue(new Date(now.getTime() - history.ASK_SPACING_MS + 1));
-    const refusal = await dispatchReviewAsk('customer', provider);
-    expect(refusal).toMatchObject({ sent: false, blocked: true, code: 'REVIEW_ASK_SPACING',
-      nextAllowedAt: new Date(now.getTime() + 1).toISOString() });
-    expect(provider).not.toHaveBeenCalled();
-    history[reader].mockResolvedValue(new Date(now.getTime() - history.ASK_SPACING_MS));
-    expect(await dispatchReviewAsk('customer', provider)).toEqual({ sent: true });
-  });
-
-  test('the latest staff delivery wins over an older tracked ask', async () => {
-    history.lastDeliveredAskAt.mockResolvedValue(new Date(now.getTime() - 2 * 86400000));
-    history.lastManualAskAt.mockResolvedValue(new Date(now.getTime() - 86400000));
-    const provider = jest.fn();
-    expect(await dispatchReviewAsk('customer', provider, { excludeRequestId: 'own-row' }))
-      .toMatchObject({ nextAllowedAt: new Date(now.getTime() + 2 * 86400000).toISOString() });
-    expect(history.lastDeliveredAskAt).toHaveBeenCalledWith('customer', { excludeRequestId: 'own-row' });
-    expect(provider).not.toHaveBeenCalled();
-  });
-
-  test.each(['lastDeliveredAskAt', 'lastManualAskAt'])('%s errors fail closed', async reader => {
-    history[reader].mockRejectedValue(new Error('unavailable'));
-    const provider = jest.fn();
-    expect(await dispatchReviewAsk('customer', provider)).toMatchObject({ code: 'REVIEW_HISTORY_UNAVAILABLE', httpStatus: 503 });
-    expect(provider).not.toHaveBeenCalled();
-  });
-
-  describe('skipSpacing', () => {
+  describe('unresolved prior send', () => {
     const recent = () => new Date(now.getTime() - 3600000);
-    test.each(['lastDeliveredAskAt', 'lastManualAskAt'])('a recent %s does not block, and no spacing history is read', async reader => {
+    test.each(['lastDeliveredAskAt', 'lastManualAskAt'])('a recent %s does not hold the next ask: no waiting period (owner 2026-12-26)', async reader => {
       history[reader].mockResolvedValue(recent());
       const provider = jest.fn(async () => ({ sent: true }));
-      expect(await dispatchReviewAsk('customer', provider, { skipSpacing: true })).toEqual({ sent: true });
+      expect(await dispatchReviewAsk('customer', provider)).toEqual({ sent: true });
       expect(provider).toHaveBeenCalledTimes(1);
-      expect(history.lastDeliveredAskAt).not.toHaveBeenCalled();
-      expect(history.lastManualAskAt).not.toHaveBeenCalled();
     });
 
     test('an unresolved prior send still blocks, excluding this attempt\'s own reservation', async () => {
       history.lastUnresolvedAskAt.mockResolvedValue(recent());
       const provider = jest.fn();
-      expect(await dispatchReviewAsk('customer', provider, { skipSpacing: true, excludeReservationId: 'own' }))
+      expect(await dispatchReviewAsk('customer', provider, { excludeReservationId: 'own' }))
         .toMatchObject({ sent: false, blocked: true, code: 'REVIEW_SEND_UNRESOLVED', httpStatus: 409,
           reason: 'A review text to this customer is still being confirmed. Check the thread before sending again.' });
       expect(provider).not.toHaveBeenCalled();
@@ -96,14 +66,14 @@ describe('review ask dispatch boundary', () => {
     });
 
     test('this attempt\'s own claimed request is passed so it cannot block itself', async () => {
-      await dispatchReviewAsk('customer', async () => ({ sent: true }), { skipSpacing: true, excludeRequestId: 'rr-own', excludeReservationId: 'own' });
+      await dispatchReviewAsk('customer', async () => ({ sent: true }), { excludeRequestId: 'rr-own', excludeReservationId: 'own' });
       expect(history.lastUnresolvedAskAt).toHaveBeenCalledWith('customer', expect.objectContaining({ excludeRequestId: 'rr-own', excludeReservationId: 'own' }));
     });
 
     test('an unreadable unresolved-send lookup fails closed with a 503', async () => {
       history.lastUnresolvedAskAt.mockRejectedValue(new Error('db down'));
       const provider = jest.fn();
-      expect(await dispatchReviewAsk('customer', provider, { skipSpacing: true }))
+      expect(await dispatchReviewAsk('customer', provider))
         .toMatchObject({ sent: false, blocked: true, code: 'REVIEW_HISTORY_UNAVAILABLE', httpStatus: 503 });
       expect(provider).not.toHaveBeenCalled();
     });
@@ -115,48 +85,10 @@ describe('review ask dispatch boundary', () => {
         try { return await callback(); } finally { held = false; }
       });
       history.lastUnresolvedAskAt.mockImplementation(async () => { expect(held).toBe(true); return null; });
-      expect(await dispatchReviewAsk('customer', async () => ({ sent: true }), { skipSpacing: true })).toEqual({ sent: true });
+      expect(await dispatchReviewAsk('customer', async () => ({ sent: true }))).toEqual({ sent: true });
       expect(history.lastUnresolvedAskAt).toHaveBeenCalledTimes(1);
     });
 
-    test('other callers never consult the unresolved lookup', async () => {
-      await dispatchReviewAsk('customer', async () => ({ sent: true }));
-      expect(history.lastUnresolvedAskAt).not.toHaveBeenCalled();
-    });
-
-    test('still runs under the per-customer lock, so it serializes with the automatic sender', async () => {
-      let held = false;
-      lock.runExclusive.mockImplementation(async (_key, callback) => {
-        held = true;
-        try { return await callback(); } finally { held = false; }
-      });
-      const provider = jest.fn(async () => { expect(held).toBe(true); return { sent: true }; });
-      await dispatchReviewAsk('customer', provider, { skipSpacing: true });
-      expect(lock.runExclusive).toHaveBeenCalledWith('review-send:customer', expect.any(Function), { recordHealth: false, waitForSlot: false });
-    });
-
-    test('a busy lock and a missing customer are still refused', async () => {
-      lock.runExclusive.mockResolvedValue({ skipped: true, reason: 'lease_held' });
-      const provider = jest.fn();
-      expect(await dispatchReviewAsk('customer', provider, { skipSpacing: true })).toMatchObject({ code: 'REVIEW_SEND_BUSY', httpStatus: 409 });
-      expect(await dispatchReviewAsk(null, provider, { skipSpacing: true })).toMatchObject({ code: 'REVIEW_CUSTOMER_REQUIRED' });
-      expect(provider).not.toHaveBeenCalled();
-    });
-
-    test('the click gate still applies when a clickAskId is passed', async () => {
-      guard.askIdSuppressedByClick.mockResolvedValue(true);
-      const provider = jest.fn();
-      expect(await dispatchReviewAsk('customer', provider, { clickAskId: 'rr-1', skipSpacing: true }))
-        .toMatchObject({ code: 'REVIEW_LINK_CLICKED' });
-      expect(provider).not.toHaveBeenCalled();
-    });
-
-    test('without the option every other caller is still blocked inside the window', async () => {
-      history.lastDeliveredAskAt.mockResolvedValue(recent());
-      const provider = jest.fn();
-      expect(await dispatchReviewAsk('customer', provider)).toMatchObject({ code: 'REVIEW_ASK_SPACING', httpStatus: 409 });
-      expect(provider).not.toHaveBeenCalled();
-    });
   });
 
   test('a busy lock or unresolved customer never reaches the provider', async () => {
@@ -165,15 +97,6 @@ describe('review ask dispatch boundary', () => {
     expect(await dispatchReviewAsk('customer', provider)).toMatchObject({ code: 'REVIEW_SEND_BUSY', httpStatus: 409 });
     expect(await dispatchReviewAsk(null, provider)).toMatchObject({ code: 'REVIEW_CUSTOMER_REQUIRED' });
     expect(provider).not.toHaveBeenCalled();
-  });
-
-  test('excludeReservationId reaches lastManualAskAt so a caller\'s own pre-reserved row cannot self-block it', async () => {
-    const provider = jest.fn(async () => ({ sent: true }));
-    expect(await dispatchReviewAsk('customer', provider, { excludeReservationId: 'own-reservation' }))
-      .toEqual({ sent: true });
-    expect(history.lastManualAskAt).toHaveBeenCalledWith('customer', {
-      since: new Date(now.getTime() - history.ASK_SPACING_MS), excludeReservationId: 'own-reservation',
-    });
   });
 
   test('a provider throw preserves its known outcome for the caller', async () => {
@@ -192,7 +115,7 @@ describe('review ask dispatch boundary', () => {
       .toMatchObject({ sent: false, blocked: true, code: 'REVIEW_LINK_CLICKED' });
     expect(guard.askIdSuppressedByClick).toHaveBeenCalledWith('rr-1');
     expect(provider).not.toHaveBeenCalled();
-    expect(history.lastDeliveredAskAt).not.toHaveBeenCalled();
+    expect(history.lastUnresolvedAskAt).not.toHaveBeenCalled();
   });
 
   test('an unreadable click state holds the ask instead of sending it blind', async () => {

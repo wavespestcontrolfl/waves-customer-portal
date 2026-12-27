@@ -182,7 +182,7 @@ function collectMetrics(opts) {
   const overflowers = [];
   const rightLimit = (el) => { const f = el.ownerDocument === document ? null : frames.find((x) => x.doc === el.ownerDocument); return f ? f.dx + f.w : vw; };
   for (const el of all) {
-    if (el.closest('.glass-scene-orbs, .glass-scene-grain, svg, .gc-marquee, .waves-chip-strip--drift')) continue;
+    if (el.closest('.glass-scene-orbs, .glass-scene-grain, svg, .gc-proof, .gc-marquee, .waves-chip-strip--drift')) continue;
     const r = rect(el);
     if (r.width > 0 && r.right > rightLimit(el) + 1 && visible(el)) overflowers.push({ sel: sel(el), right: round(r.right), w: round(r.width), y: round(r.top + window.scrollY), limit: round(rightLimit(el)) });
     if (overflowers.length >= 15) break;

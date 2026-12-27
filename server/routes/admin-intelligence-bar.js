@@ -2141,10 +2141,9 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
       const toServiceContact = !!smsTarget && smsTarget.phone !== contactApi.getPrimaryContact(recipient).phone;
       if (!pinPhone) return { failed: true, modelResult: { error: 'Customer has no phone number' } };
       if (toolUse.name === 'trigger_review_request') {
-        // The FULL outreach gate stack, not just the 30-day cooldown (GH
-        // r17 P1): ReviewService.create deterministically rejects an at-cap
-        // / in-cadence / already-queued / archived / already-reviewed
-        // customer AFTER Confirm consumes the card — so every one of those
+        // The FULL outreach gate stack (GH
+        // r17 P1): ReviewService.create deterministically rejects an in-cadence
+        // / already-queued / archived customer AFTER Confirm consumes the card — so every one of those
         // must refuse the proposal now.
         const { reviewAskBlockedReason } = require('../services/intelligence-bar/review-tools');
         const blocked = await reviewAskBlockedReason(recipient);
@@ -2966,6 +2965,9 @@ function lawnTracksPromptText() {
   return 'st_augustine, bermuda, zoysia (bahia has no v13 program: a bahia lawn is parked for review, never priced as a plan)';
 }
 
+// Owner 2026-12-26: asked twice for Arena on a card without it, the bar gave amounts for two products that were on the card.
+const NAMED_PRODUCT = 'When the person names a product that is not in visit_protocol, or a tank size it has no amount for, call get_product_info before answering. visit_protocol is one visit\'s list, not every product we carry. Never put a product from the card in place of the name they said, and never give an amount for a product you are guessing they meant: ask "Did you mean ...?" with no amounts.';
+
 const CONTEXT_PROMPTS = {
   agent_estimate: `
 AGENT ESTIMATE CONTEXT:
@@ -3027,7 +3029,8 @@ DISPATCH CONTEXT:
 You are on the Dispatch page — real-time field operations view.
 The operator is tracking technician progress, managing live routes, and handling day-of changes.
 Prioritize speed and actionability in your responses.
-When CURRENT PAGE STATE has visit_protocol, a visit's card is open: those are its published protocol products, rates and warnings, already computed for each tank. Answer protocol, product, mix and rate questions from it first, quoting its amounts as written with their warnings. Give the answer; do not ask whether to look it up.`,
+When CURRENT PAGE STATE has visit_protocol, a visit's card is open: those are its published protocol products, rates and warnings, already computed for each tank. Answer protocol, product, mix and rate questions from it first, quoting its amounts as written with their warnings. Give the answer; do not ask whether to look it up.
+${NAMED_PRODUCT}`,
 
   dashboard: `
 DASHBOARD CONTEXT:
@@ -3214,6 +3217,7 @@ EPA pesticide labels are legally enforceable — using a product inconsistently 
 - If label data is missing, stale, ambiguous, or you can't confirm the rate from the knowledge base, say: "Check the current label before applying." Do NOT guess, interpolate, or recall a number.
 - Never describe an off-label use, off-label site, or off-label combination — even if the tech asks.
 - When CURRENT PAGE STATE has visit_protocol, those are the open visit's published protocol products, rates and warnings, already computed for each tank. Quote its amounts as written with their warnings, without asking whether to look them up.
+- ${NAMED_PRODUCT}
 - Never calculate custom chemical mix ratios, tank volumes, or dilution math from voice dictation. Quote only verified label facts from tools and tell the technician to check the physical product label or truck mix card before mixing.
 - For lawn fertilizer in Sarasota, Manatee, or Charlotte counties, also flag the June 1–Sept 30 nitrogen+phosphorus restriction; in the City of North Port, flag the April 1–Sept 30 restriction before recommending an application.
 
@@ -3243,7 +3247,6 @@ REPUTATION MANAGEMENT STYLE:
     • completed service (status = completed)
     • no open complaint
     • no unresolved billing dispute or refund request
-    • no review request sent within the cooldown window (default 60 days; never less than 30)
     • opted in to the channel used for the request (SMS or email)
 - The request itself must be neutral: do NOT ask for a 5-star review, do NOT name a specific technician as desired content, and do NOT pre-filter customers by asking "were you happy?" before linking to Google. Ask for genuine experience-based feedback only.
 - Target: 4.8+ average rating, 90%+ response rate, 10+ new reviews per month — but NEVER game these by selectively soliciting only customers expected to be positive.
@@ -5910,211 +5913,6 @@ router.post('/cancel-action', async (req, res, next) => {
   } catch (err) {
     logger.error('[intelligence-bar] cancel-action failed:', err);
     next(err);
-  }
-});
-
-
-// ─── QUICK ACTIONS (pre-built prompts for common tasks) ─────────
-
-router.get('/quick-actions', async (req, res, next) => {
-  const requestedContext = req.query.context;
-  // The flag lookup is this handler's only awaited call; Express 4 does not
-  // forward a rejected handler promise, so an uncaught DB error here would
-  // become an unhandled rejection instead of a 500.
-  try {
-    if (requestedContext === 'agent_estimate' && !(await agentEstimateEnabled(req))) {
-      return res.status(404).json({ error: 'Agent Estimate is not enabled' });
-    }
-  } catch (err) {
-    logger.error('[intelligence-bar] quick-actions flag lookup failed:', err);
-    return next(err);
-  }
-  // Role guards on the REQUESTED context so a technician asking for a privileged
-  // surface is refused (not silently downgraded), then the tech-context pin.
-  if (requestedContext === 'dashboard' && isNonAdminDashboardRequest(req)) {
-    return res.status(403).json({ error: 'Admin access required for dashboard intelligence' });
-  }
-  if (requestedContext === 'banking' && req.techRole !== 'admin') {
-    return res.status(403).json({ error: 'Admin access required for banking intelligence' });
-  }
-  const context = req.techRole === 'admin' ? requestedContext : 'tech';
-
-  const baseActions = [
-    { id: 'missing_city', group: 'Find', label: 'Missing Cities', prompt: 'Show me customers with no city on their profile' },
-    { id: 'pest_overdue', group: 'Find', label: 'Pest Overdue', prompt: 'Which quarterly pest control customers are overdue for service?' },
-    { id: 'lawn_overdue', group: 'Find', label: 'Lawn Overdue', prompt: 'Which monthly lawn care customers are overdue?' },
-    { id: 'at_risk', group: 'Find', label: 'At Risk', prompt: 'Show me customers with health scores below 40' },
-    { id: 'no_email', group: 'Find', label: 'Missing Emails', prompt: 'Customers with no email address' },
-    { id: 'high_balance', group: 'Find', label: 'Outstanding Balances', prompt: 'Who has an outstanding balance over $100?' },
-    { id: 'duplicates', group: 'Find', label: 'Duplicates', prompt: 'Find duplicate customers by phone number' },
-    { id: 'win_back', group: 'Find', label: 'Win Back', prompt: 'Show churned customers from the last 6 months who were Gold or Platinum tier' },
-    { id: 'schedule_gaps', group: 'Analyze', label: 'Schedule Gaps', prompt: `What does this week's schedule look like? Any gaps?` },
-    { id: 'tech_performance', group: 'Analyze', label: 'Tech Performance', prompt: 'Compare technician performance this month' },
-  ];
-
-  const scheduleActions = [
-    { id: 'day_briefing', group: 'Plan', label: 'Day Briefing', prompt: 'Give me a full briefing for today' },
-    { id: 'truck', group: 'Plan', label: "Where's the Truck", prompt: "Where's the truck right now, and what has it driven today?" },
-    { id: 'find_time', group: 'Plan', label: 'Find a Time', prompt: 'Find the best time slot for a new customer — ask me for the address and service type' },
-    { id: 'gaps_this_week', group: 'Plan', label: 'Gaps This Week', prompt: 'Where do we have open capacity this week?' },
-    { id: 'optimize', group: 'Optimize', label: 'Optimize Routes', prompt: 'Optimize all routes for today' },
-    { id: 'zone_density', group: 'Optimize', label: 'Zone Density', prompt: 'Analyze zone density for today — any consolidation opportunities?' },
-    { id: 'far_out', group: 'Optimize', label: 'Far-Out Appointments', prompt: 'Find appointments scheduled more than 30 days out that we could move sooner' },
-    { id: 'unassigned', group: 'Fix', label: 'Unassigned Stops', prompt: 'Show me unassigned stops and suggest tech assignments' },
-    { id: 'overdue_no_appt', group: 'Fix', label: 'Overdue + No Appt', prompt: 'Which overdue customers have no upcoming appointment at all?' },
-    { id: 'pest_overdue_sched', group: 'Fix', label: 'Pest Overdue', prompt: 'Quarterly pest customers overdue — schedule them into open slots this week' },
-  ];
-
-  const dashboardActions = [
-    { id: 'briefing', group: 'Summary', label: 'Morning Briefing', prompt: 'Give me a morning briefing — what do I need to know today?' },
-    { id: 'this_vs_last', group: 'Summary', label: 'This vs Last Week', prompt: 'How did we do this week compared to last week?' },
-    { id: 'mrr', group: 'Metrics', label: 'MRR Trend', prompt: "What's our MRR trend over the last 6 months?" },
-    { id: 'close_rate', group: 'Metrics', label: 'Close Rate', prompt: "What's our estimate close rate this month?" },
-    { id: 'revenue_by_service', group: 'Metrics', label: 'Revenue by Service', prompt: 'Break down revenue by service type this month' },
-    { id: 'churn', group: 'Metrics', label: 'Churn Check', prompt: 'Any churn this month? Who did we lose and what was the revenue impact?' },
-    { id: 'lead_sources', group: 'Ops', label: 'Lead Sources', prompt: 'Where are new customers coming from? Which source converts best?' },
-    { id: 'balances', group: 'Ops', label: 'Outstanding Balances', prompt: "What's outstanding? Show me the aging breakdown and top debtors" },
-    { id: 'infra_check', group: 'Ops', label: 'Infra Check', prompt: 'Full infrastructure health check: Railway deploy status for each service, Sentry top and new issues in the last 24 hours, Cloudflare Pages build failures, and any Stripe or Twilio webhook/delivery failures.' },
-    { id: 'error_check', group: 'Ops', label: 'Error Check', prompt: 'Check Sentry: top unresolved errors and any issues that first appeared in the last 24 hours.' },
-    { id: 'shipped_today', group: 'Ops', label: 'What Shipped', prompt: 'What shipped recently? List merged PRs from the last 48 hours and confirm the latest Railway deploy is green.' },
-    { id: 'integrations_check', group: 'Ops', label: 'Integrations Check', prompt: 'Are all integrations healthy? Check token health across every platform and flag anything disconnected, expired, or never authorized.' },
-    { id: 'agent_runs', group: 'Ops', label: 'Agent Runs', prompt: 'Did the autonomous agent runs succeed? List recent managed agent sessions and flag any terminated or stuck ones.' },
-    { id: 'cron_health', group: 'Ops', label: 'Cron Health', prompt: 'Are the scheduled jobs healthy? Show any cron that is failing repeatedly, stuck mid-run, or has not succeeded recently.' },
-  ];
-
-  const seoActions = [
-    { id: 'concept_map', group: 'Analyze', label: 'Concept Map', prompt: 'Show me the semantic concept map for pest control — what entities, subtopics, and related concepts should our pages cover?' },
-    { id: 'entity_gaps', group: 'Analyze', label: 'Entity Gaps', prompt: 'Which pages are losing position and likely have entity gaps vs competitors? Check against the concept clusters.' },
-    { id: 'drops', group: 'Analyze', label: 'Ranking Drops', prompt: 'Which keywords dropped in rankings this week? Cross-reference with entity coverage gaps.' },
-    { id: 'top_queries', group: 'Analyze', label: 'Top Queries', prompt: 'What are our top 20 non-branded keywords by clicks? Which concept clusters do they belong to?' },
-    { id: 'decay', group: 'Analyze', label: 'Content Decay', prompt: 'Any content decay alerts or keyword cannibalization issues?' },
-    { id: 'refresh_score', group: 'Plan', label: 'Refresh Priority', prompt: 'Score all pages for refresh priority. Which pages have the highest ROI for a semantic update?' },
-    { id: 'content_brief', group: 'Plan', label: 'Content Brief', prompt: 'Build a content workflow brief for "pest control bradenton fl" — SERP analysis, entity map, and content blueprint.' },
-    { id: 'content_pipe', group: 'Plan', label: 'Content Pipeline', prompt: "What's in the content pipeline? How many posts need generation?" },
-  ];
-
-  if (context === 'agent_estimate') {
-    res.json({ actions: [
-      { id: 'build', group: 'Build', label: 'Build Estimate', prompt: 'Build the estimate from all available evidence. Verify property facts, protocols, inventory, and per-line margin, then propose the draft for my confirmation.' },
-      { id: 'property', group: 'Verify', label: 'Verify Property', prompt: 'Double-check the home/building sqft, lot sqft, stories, and treatable lawn area. Show sources and conflicts per field.' },
-      { id: 'margin', group: 'Verify', label: 'Check Margin', prompt: 'Re-run the current engine inputs and confirm each service line protects the 35% collected margin using $35/hour loaded labor.' },
-      { id: 'protocol', group: 'Verify', label: 'Protocol + Stock', prompt: 'Read the complete protocols for the proposed services and check the named products in inventory. Treat missing counts as untracked.' },
-      { id: 'grass', group: 'Property', label: 'Grass Type', prompt: 'What grass is typical in this ZIP, and what evidence do we still need to verify this actual lawn?' },
-      { id: 'palms', group: 'Photo', label: 'Count Palms', prompt: 'Count the palm trees visible in the attached property image. Give a count or range, note occlusions, and do not change pricing until I confirm.' },
-    ] });
-  } else if (context === 'schedule' || context === 'dispatch') {
-    res.json({ actions: scheduleActions });
-  } else if (context === 'dashboard') {
-    res.json({ actions: dashboardActions });
-  } else if (context === 'seo' || context === 'blog') {
-    res.json({ actions: seoActions });
-  } else if (context === 'procurement' || context === 'inventory') {
-    res.json({ actions: [
-      { id: 'unpriced', group: 'Find', label: 'Unpriced Products', prompt: 'What products still need pricing? Prioritize by category.' },
-      { id: 'cheapest', group: 'Find', label: 'Cheapest Sources', prompt: 'Where are we getting the best deals? Any products where a cheaper vendor exists?' },
-      { id: 'herbicides', group: 'Find', label: 'Herbicide Prices', prompt: 'Compare prices on all our pre-emergent herbicides' },
-      { id: 'approvals', group: 'Find', label: 'Approval Queue', prompt: 'Any pending price approvals? Show me what needs review.' },
-      { id: 'compare', group: 'Analyze', label: 'Compare Vendors', prompt: 'Compare SiteOne vs LESCO pricing on our top 10 most-used products' },
-      { id: 'margins', group: 'Analyze', label: 'Margin Analysis', prompt: 'What are our margins by service type?' },
-      { id: 'trends', group: 'Analyze', label: 'Price Trends', prompt: 'Have any product prices gone up in the last 90 days?' },
-      { id: 'price_check', group: 'Act', label: 'Run Price Check', prompt: 'Run a price check on Demand CS across all vendors' },
-      { id: 'low_stock', group: 'Find', label: 'Low Stock', prompt: 'Which products are low or out of stock? Include anything at or below its low-stock threshold.' },
-      { id: 'restock_queue', group: 'Find', label: 'Restock Queue', prompt: 'Show the open restock requests. Anything urgent or past its needed-by date?' },
-      { id: 'stock_count', group: 'Act', label: 'Log Stock Count', prompt: 'I just did a physical stock count. Walk me through logging on-hand amounts product by product.' },
-    ] });
-  } else if (context === 'revenue') {
-    res.json({ actions: [
-      { id: 'overview', group: 'Overview', label: 'Revenue Overview', prompt: "How's revenue this month? Show me the full picture with margins." },
-      { id: 'compare', group: 'Overview', label: 'This vs Last Month', prompt: 'Compare this month vs last month — revenue, margin, RPMH, everything' },
-      { id: 'quarter', group: 'Overview', label: 'Quarter View', prompt: "How's revenue this quarter compared to last quarter?" },
-      { id: 'service_lines', group: 'Analyze', label: 'Service Line P&L', prompt: 'Break down P&L by service line. Which has the best margin?' },
-      { id: 'tech_perf', group: 'Analyze', label: 'Tech RPMH', prompt: 'Rank technicians by revenue per man-hour' },
-      { id: 'top_customers', group: 'Analyze', label: 'Top 10 Customers', prompt: 'Who are our top 10 customers by revenue this month?' },
-      { id: 'ad_roi', group: 'Analyze', label: 'Ad ROI', prompt: "What's our ad attribution? ROAS and CAC by channel?" },
-      { id: 'low_margin', group: 'Watch', label: 'Low Margin Alert', prompt: 'Which service lines are below our active margin floor?' },
-      { id: 'stripe_drafts', group: 'Watch', label: 'Stripe Drafts', prompt: 'Any incomplete Stripe payment attempts? List recent drafts and failed attempts with amounts and failure reasons.' },
-    ] });
-  } else if (context === 'tech') {
-    res.json({ actions: [
-      { id: 'route', group: 'Today', label: "Today's Route", prompt: "What's my route today?" },
-      { id: 'next', group: 'Today', label: "What's Next?", prompt: "What's my next stop? Any special notes?" },
-      { id: 'remaining', group: 'Today', label: 'How Many Left?', prompt: 'How many stops do I have left today?' },
-      { id: 'weather', group: 'Conditions', label: 'Spray Check', prompt: 'Can I spray right now? Check wind and rain.' },
-      { id: 'protocol', group: 'Reference', label: 'Pest Protocol', prompt: 'What products and rates for quarterly pest control?' },
-      { id: 'lawn_protocol', group: 'Reference', label: 'Lawn Protocol', prompt: 'Lawn care protocol for St. Augustine' },
-    ] });
-  } else if (context === 'reviews') {
-    res.json({ actions: [
-      { id: 'stats', group: 'Monitor', label: 'Review Stats', prompt: 'How are our Google reviews? Give me the full picture.' },
-      { id: 'unresponded', group: 'Monitor', label: 'Needs Reply', prompt: 'Show me reviews that need a reply — prioritize negative ones' },
-      { id: 'negative', group: 'Monitor', label: 'Negative Reviews', prompt: 'Show me all 1-2 star reviews. Any patterns?' },
-      { id: 'trends', group: 'Monitor', label: 'Review Trends', prompt: 'Are our reviews improving? Show the 6-month trend.' },
-      { id: 'by_location', group: 'Monitor', label: 'By Location', prompt: 'Compare review counts and ratings across all 4 locations' },
-      { id: 'draft_all', group: 'Act', label: 'Draft Replies', prompt: 'Draft AI replies for all unresponded reviews' },
-      { id: 'outreach', group: 'Act', label: 'Outreach Candidates', prompt: 'Who should we ask for reviews? Show Gold and Platinum customers first.' },
-      { id: 'velocity', group: 'Analyze', label: 'Velocity Pipeline', prompt: "What's our review request conversion rate?" },
-    ] });
-  } else if (context === 'comms') {
-    res.json({ actions: [
-      { id: 'unanswered', group: 'Triage', label: 'Unanswered', prompt: 'Any unanswered messages? Who is waiting for a reply?' },
-      { id: 'today', group: 'Triage', label: "Today's Activity", prompt: "What happened today? Messages, calls, anything missed?" },
-      { id: 'calls', group: 'Triage', label: 'Recent Calls', prompt: "What calls came in today? Any with recordings?" },
-      { id: 'stats', group: 'Analyze', label: 'SMS Stats', prompt: 'SMS volume breakdown this month by type' },
-      { id: 'csr', group: 'Analyze', label: 'CSR Coach', prompt: "How's the CSR performance? Any follow-up tasks pending?" },
-      { id: 'search', group: 'Search', label: 'Search Messages', prompt: 'Search messages about...' },
-      { id: 'deliverability', group: 'Triage', label: 'Email Deliverability', prompt: 'Any email deliverability problems this week? Check SendGrid bounces, blocks, spam reports, and unsubscribes.' },
-    ] });
-  } else if (context === 'tax') {
-    res.json({ actions: [
-      { id: 'overview', group: 'Overview', label: 'Tax Overview', prompt: "Give me the full tax picture — expenses, deductions, equipment, upcoming deadlines." },
-      { id: 'pnl', group: 'Overview', label: 'P&L', prompt: "Month-to-date P&L with gross and net margins" },
-      { id: 'quarterly', group: 'Overview', label: 'Quarterly Estimate', prompt: "What's my estimated quarterly tax payment? Break down federal and self-employment." },
-      { id: 'deadlines', group: 'Overview', label: 'Deadlines', prompt: 'When are my next tax deadlines? Anything overdue?' },
-      { id: 'expenses', group: 'Details', label: 'Expenses YTD', prompt: 'Show me expenses by category this year. What percentage is deductible?' },
-      { id: 'equipment', group: 'Details', label: 'Depreciation', prompt: 'Which equipment is fully depreciated? Any Section 179 candidates?' },
-      { id: 'mileage', group: 'Details', label: 'Mileage', prompt: 'Mileage deduction so far this year?' },
-      { id: 'ar', group: 'Details', label: 'A/R Aging', prompt: "Who owes us money? Show me the accounts receivable aging." },
-      { id: 'advisor', group: 'Advise', label: 'Run Advisor', prompt: 'Run the tax advisor and save a fresh report.' },
-    ] });
-  } else if (context === 'leads') {
-    res.json({ actions: [
-      { id: 'overview', group: 'Pipeline', label: 'Pipeline Overview', prompt: 'How does the pipeline look? Active leads, conversion rate, response time.' },
-      { id: 'new_leads', group: 'Pipeline', label: 'New Leads', prompt: 'Show me all new leads this week' },
-      { id: 'stale', group: 'Pipeline', label: 'Stale Leads', prompt: "Which leads haven't been contacted in 48 hours? These are going cold." },
-      { id: 'funnel', group: 'Analyze', label: 'Funnel', prompt: "Show me the funnel. Where's the bottleneck?" },
-      { id: 'sources', group: 'Analyze', label: 'Source ROI', prompt: 'Compare lead sources by conversion rate and ROI' },
-      { id: 'lost', group: 'Analyze', label: 'Lost Analysis', prompt: 'Why are we losing leads? Break down by reason.' },
-      { id: 'response', group: 'Analyze', label: 'Response Times', prompt: 'How fast are we responding? Does speed correlate with conversion?' },
-      { id: 'cleanup', group: 'Cleanup', label: 'Pipeline Cleanup', prompt: 'How many unresponsive leads older than 30 days should we move to lost?' },
-    ] });
-  } else if (context === 'email') {
-    res.json({ actions: [
-      { id: 'summary', group: 'Today', label: 'Inbox Summary', prompt: 'What came in today? Give me the full picture.' },
-      { id: 'unread', group: 'Today', label: 'Unread', prompt: 'Show me all unread emails that need attention' },
-      { id: 'invoices', group: 'Categorize', label: 'Vendor Invoices', prompt: 'Any vendor invoices to review? Show amounts and status.' },
-      { id: 'leads', group: 'Categorize', label: 'Email Leads', prompt: 'How many leads came in via email this month? Show me the recent ones.' },
-      { id: 'blocked', group: 'Categorize', label: 'Blocked Senders', prompt: 'How many spam senders are blocked? Show the top domains.' },
-      { id: 'stats', group: 'Analyze', label: 'Email Stats', prompt: 'Email volume and classification breakdown this month' },
-    ] });
-  } else if (context === 'estimates') {
-    res.json({ actions: [
-      { id: 'quote_address', group: 'Draft', label: 'Quote an Address', prompt: 'I want to draft a quote. The address is __ , customer is __ , phone __ , services they want: __ . Walk me through it.' },
-      { id: 'commercial', group: 'Draft', label: 'Commercial Scenario', prompt: 'Help me think through a commercial quote — gather the info you need first, then tell me whether the engine can handle it or if we need to do this manually.' },
-      { id: 'comp_check', group: 'Context', label: 'Find Comps', prompt: 'Find recent estimates around $__/mo so I can sanity-check what we usually charge for that range' },
-      { id: 'recent_changes', group: 'Context', label: 'Recent Pricing Changes', prompt: 'What pricing changes happened recently? Anything that would affect a quote I am about to draft?' },
-      { id: 'review_drafts', group: 'Review', label: 'My Agent Drafts', prompt: 'Show me agent-created draft estimates that need review' },
-    ] });
-  } else if (context === 'banking') {
-    res.json({ actions: [
-      { id: 'balance', group: 'Status', label: 'Stripe Balance', prompt: "What's my Stripe balance right now?" },
-      { id: 'payouts', group: 'Status', label: 'Recent Payouts', prompt: 'Show me recent payouts to the bank' },
-      { id: 'cash_flow', group: 'Status', label: 'Cash Flow', prompt: 'Cash flow this month — am I cash positive?' },
-      { id: 'fees', group: 'Analyze', label: 'Fee Analysis', prompt: 'How much are we paying in Stripe fees? What is the effective rate?' },
-      { id: 'reconcile', group: 'Analyze', label: 'Reconciliation', prompt: 'Any unreconciled payouts?' },
-      { id: 'export', group: 'Export', label: 'Export', prompt: 'Export this month payouts as CSV' },
-    ] });
-  } else {
-    res.json({ actions: baseActions });
   }
 });
 

@@ -61,7 +61,7 @@ describe('the spreader number for a rate', () => {
     expect(spreaderSetting({ names: ['LESCO Elite 0-0-28 AM 7.5% Fe'], lbPer1000: 3.6 })).toMatchObject({ setting: 11, basis: 'label_number' });
     expect(spreaderSetting({ names: ['LESCO 0-0-62 AM MOP'], lbPer1000: 1.6 })).toMatchObject({ setting: 6, basis: 'math_estimate' });
     expect(spreaderSetting({ names: ['Dylox 6.2 G Granular Insecticide'], lbPer1000: 2 })).toMatchObject({ setting: 11, basis: 'label_number' });
-    expect(spreaderSetting({ names: ['Dylox 6.2 G Granular Insecticide'], lbPer1000: 3 })).toMatchObject({ setting: 10, basis: 'label_minus_4' });
+    expect(spreaderSetting({ names: ['Dylox 6.2 G Granular Insecticide'], lbPer1000: 3 })).toMatchObject({ setting: 14, basis: 'label_number' });
     expect(spreaderSetting({ names: ['ALOFT LC G INSECTICIDE'], lbPer1000: 2 })).toMatchObject({ setting: 10, basis: 'label_number' });
     expect(spreaderSetting({ names: ['ALOFT LC G INSECTICIDE'], lbPer1000: 3 })).toMatchObject({ setting: 15, basis: 'label_number' });
     expect(spreaderSetting({ names: ['The Andersons Humic DG'], lbPer1000: 1 })).toMatchObject({ setting: 10, basis: 'label_number' });

@@ -14,7 +14,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../models/db', () => {
   const fn = jest.fn((table) => (String(table).startsWith('product_aliases')
     ? { join: () => ({ where: () => ({ select: () => Promise.resolve(mockAliasRows || []) }) }) }
-    : { whereILike: () => ({ orderBy: () => Promise.resolve(mockRows || (mockRow ? [mockRow] : [])) }) }));
+    : { where: () => ({ select: async () => [] }), whereILike: () => ({ orderBy: () => Promise.resolve(mockRows || (mockRow ? [mockRow] : [])) }) }));
   return fn;
 });
 

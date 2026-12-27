@@ -1,6 +1,6 @@
 // The lawn photo check, opened from the stop's More menu: the photos taken before spraying and what the AI saw in them.
 import { useEffect, useState } from 'react';
-import { Button, Sheet, SheetBody, SheetHeader, UiSurface } from '../ui';
+import { CloseButton, Sheet, SheetBody, SheetHeader, UiSurface } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import LawnPreSprayPhotoCard from './LawnPreSprayPhotoCard';
 import './tech-field.css';
@@ -21,7 +21,7 @@ export default function LawnPhotoCheckSheet({ service, onClose }) {
       <UiSurface density="touch" className="flex min-h-0 flex-1 flex-col">
         <SheetHeader>
           <h2 className="m-0 min-w-0 text-18 font-semibold text-ink-primary [overflow-wrap:anywhere]">{service.customerName || 'Photo check'}</h2>
-          <Button variant="ghost" disabled={busy} onClick={close}>Close</Button>
+          <CloseButton disabled={busy} onClick={close} />
         </SheetHeader>
         <SheetBody className="tech-field !min-h-0">
           {earlier.loaded

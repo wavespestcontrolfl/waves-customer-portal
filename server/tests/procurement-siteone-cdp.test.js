@@ -43,6 +43,7 @@ function makeWorld(over = {}) {
     reviewAccountText: 'Bill to account 5550123', hideReviewAccount: false, locators: [],
     checkoutUrl: null, confirmUrl: null, reviewCode: `Item # : ${SKU}`, reviewQtyText: 'Qty: 2',
     reviewQtyNode: true, closeOrder: [], reviewTotalText: '$110.40', placeButtons: 1, cardField: false, noRadioCheck: false,
+    savedCards: [], picked: 0, cardRadio: true, pickSticks: true, cardButtonText: 'Review Your Order', cardPrompt: null,
     sessionStore: '238', branchStuck: false, soldOut: [], byRequest: [], nearbyNote: null, lands: () => true, moreReview: [], confirmationBody: 'Order Number: 7700123', confirmTotalText: '$110.40', noConfirmation: false, placeClickThrows: false, placed: 0, qty: 0,
     ...over,
   };
@@ -93,8 +94,18 @@ function screens(w) {
     [S.acceptDelay]: w.delayShown ? [el({ name: 'accept-delay', onClick: () => { w.delayShown = false; go('/en/checkout/multi/siteOne-checkout')(); } })] : [],
     [S.continueCheckout]: [el({ name: 'continue-checkout', onClick: () => { if (w.delay) { w.delayShown = true; return; } w.url = w.checkoutUrl || 'https://www.siteone.com/en/checkout/multi/siteOne-checkout'; if (w.signOutAfter === 'continue') w.signedOut = true; } })],
   };
+  // The store's list of saved cards, as the page has it: a first entry that is no card.
+  const cardList = () => {
+    const options = ['Select a Saved Card', ...w.savedCards].map((text) => el({ text }));
+    return el({ name: 'card-list', enabled: w.savedCards.length > 0, onSelect: (index) => { w.clicks.push(`pick:${options[index].text}`); if (w.pickSticks) w.picked = w.pickLands ?? index; }, children: { [S.cardOption]: options, get [S.cardChosen]() { return [options[w.picked]]; } } });
+  };
   const payment = w.step === 'payment' ? {
     [S.payAtBranchLabel]: [el({ name: 'label:PAY_AT_BRANCH', onClick: () => { w.radioChecked = !w.noRadioCheck; } })],
+    [S.cardLabel]: [el({ name: 'label:CARD', onClick: () => { w.cardRadio = true; } })],
+    [S.cardRadio]: [Object.defineProperty(el({ visible: false }), 'checked', { get: () => w.cardRadio })],
+    [S.cardList]: [cardList()],
+    [S.cardPrompts]: w.cardPrompt === 'payment' ? [el({ name: 'card-prompt' })] : [],
+    [S.cardReviewButton]: [el({ name: 'review-with-card', attrs: { value: w.cardButtonText }, enabled: w.picked > 0, onClick: go('/en/checkout/multi/order-summary/view') })],
     [S.payAtBranchRadio]: [el({ visible: false, checked: w.radioChecked })],
     [S.paymentBlockers]: w.cardField ? [el({ name: 'card-field' })] : [],
     [S.reviewButton]: [el({ name: 'review-your-order', onClick: () => { go('/en/checkout/multi/order-summary/view')(); if (w.signOutAfter === 'review') w.signedOut = true; } })],
@@ -144,6 +155,7 @@ function screens(w) {
     [S.reviewItemCode]: [rv.item, ...rv.more],
     [S.reviewTotal]: [rv.total],
     [S.placeOrder]: placeBtns(),
+    [S.cardPrompts]: w.cardPrompt === 'review' ? [el({ name: 'card-prompt' })] : [],
   };
   const confirmation = { [S.body]: [el({ text: w.confirmationBody })], ...(w.confirmationField ? { [S.confirmationNumber]: [el({ text: w.confirmationBody })] } : {}), [S.heading]: [el({ text: 'Order Received' })], [S.confirmationTotal]: w.confirmTotalText == null ? (w.onConfirmRead && w.url.includes('/orderConfirmation/') ? (w.onConfirmRead((w.confirmReads = (w.confirmReads || 0) + 1), w), []) : []) : [el({ text: w.confirmTotalText })] };
   const sku = w.url.split('/p/')[1] || SKU;
@@ -215,6 +227,7 @@ function wrap(spec) {
       };
     },
     fill: async (v) => { if (spec.onFill) spec.onFill(v); },
+    selectOption: async ({ index }) => spec.onSelect(index),
     locator: (sel) => collection(spec.children[sel] || []),
   };
 }
@@ -917,7 +930,7 @@ test('R8 click: the total and tender are the last reads before the click; a chan
   const atBind = await run({ onTenderRead: (n, w) => { if (n === 3) w.reviewTotalText = '$190.40'; } });
   expect(atBind.error.refuse).toBe('review_changed');
   // A switch to a saved card DURING the final step (after the total was read there): refused, no click.
-  const inStep = await run({ onTenderRead: (n, w) => { if (n === 4) w.reviewTenderText = 'Payment Method Credit Card, Spark-6646'; } });
+  const inStep = await run({ onTenderRead: (n, w) => { if (n === 4) w.reviewTenderText = 'Payment Method Credit Card, Spark-4321'; } });
   expect(inStep.error.refuse).toBe('review_changed');
   expect(inStep.error.message).toMatch(/changed/);
   // A different pickup branch, or a new URL, appearing inside that same step: refused, no click.
@@ -1369,5 +1382,104 @@ describe('the branch it buys at', () => {
     const { w, error } = await run({ ...at9, cart: [{ sku: 'THEIRS', qty: 1, entry: 'X1' }] }, sarasota);
     expect(error.cartNotEmpty).toBe(true);
     expect([w.clicks, w.sessionStore]).toEqual([[], '238']);
+  });
+});
+
+describe('paying with the saved card (owner 2026-12-26)', () => {
+  const CARD = 'Spark-4321';
+  const paying = { env: { ...ENV, SITEONE_SAVED_CARD: CARD } };
+  const listed = (over = {}) => ({ savedCards: ['Other-8765', CARD], reviewTenderText: 'Payment Method Spark ending in 4321, exp 05/2030', ...over });
+  const expectNoBuy = ({ w, error }, refuse) => {
+    expect(error).toMatchObject({ refuse, clicked: false });
+    expect(w.placed).toBe(0);
+    expect(w.cart).toEqual([]);
+    expect(w.clicks).not.toContain('label:PAY_AT_BRANCH'); // never the other way to pay instead
+    expect(w.clicks).not.toContain('review-your-order');
+    expectSafe(w);
+  };
+
+  test('picks that one card, buys once, and types nothing but the quantity', async () => {
+    const { w, result } = await run(listed(), paying);
+    expect(result).toMatchObject({ externalOrderNumber: '7700123', amountCents: 11040, evidence: { payment: 'saved_card' } });
+    expect(w.clicks.filter((c) => /pick:|label:|review-|place-order/.test(c))).toEqual([`pick:${CARD}`, 'review-with-card', 'place-order']);
+    expect(w.fills).toEqual([]);
+    expectSafe(w);
+  });
+
+  test('a login that remembers Pay at Branch is put back on the card first', async () => {
+    const { w, result } = await run(listed({ cardRadio: false }), paying);
+    expect(result.dryRun).toBe(false);
+    expect(w.clicks.indexOf('label:CARD')).toBeLessThan(w.clicks.indexOf(`pick:${CARD}`));
+  });
+
+  test('the price check says which card it would pay with, or null for Pay at Branch, and never buys', async () => {
+    const card = await run(listed(), { ...paying, how: 'quoteOrder' });
+    expect(card.result).toMatchObject({ totalCents: 11040, payCard: CARD });
+    expect(card.w.placed).toBe(0);
+    for (const unset of [undefined, '', '  ']) {
+      const branch = await run({}, { env: { ...ENV, SITEONE_SAVED_CARD: unset }, how: 'quoteOrder' });
+      expect(branch.result.payCard).toBeNull();
+      expect(branch.w.clicks).toContain('label:PAY_AT_BRANCH');
+    }
+  });
+
+  test.each([
+    ['no card is saved', { savedCards: [] }, 'card_not_listed'],
+    ['only another card is saved', { savedCards: ['Other-8765'] }, 'card_not_listed'],
+    ['a card has a longer name', { savedCards: [`${CARD} old`] }, 'card_not_listed'],
+    ['two cards have the name', { savedCards: [CARD, CARD] }, 'card_ambiguous'],
+    ['the store asks for a code at the payment step', { cardPrompt: 'payment' }, 'payment_prompt'],
+    ['the store asks for a code on the review page', { cardPrompt: 'review' }, 'payment_prompt'],
+    ['the pick does not stick', { pickSticks: false }, 'not_saved_card'],
+    ['the pick lands on another card', { pickLands: 1 }, 'not_saved_card'],
+    ['the button could pay right there', { cardButtonText: 'Pay Now' }, 'not_saved_card'],
+    ['the review says Pay at Branch', { reviewTenderText: 'Payment Method Pay At branch, Lakewood Ranch 238' }, 'not_saved_card'],
+    ['the review names another card', { reviewTenderText: 'Payment Method Visa ending in 8765' }, 'not_saved_card'],
+    ['the review names no card number', { reviewTenderText: 'Payment Method Credit Card' }, 'not_saved_card'],
+    ['the review names two cards', { reviewTenderText: 'Payment Method Spark-4321 and Visa-8765' }, 'not_saved_card'],
+  ])('stops before the click when %s', async (_what, over, refuse) => { expectNoBuy(await run(listed(over), paying), refuse); });
+
+  test('another card, or a code box, that shows up at the last read is never clicked past', async () => {
+    const swapped = await run(listed({ onTenderRead: (n, w) => { if (n === 2) w.reviewTenderText = 'Payment Method Visa ending in 8765'; } }), paying);
+    expectNoBuy(swapped, 'not_saved_card');
+    // Shown only after every earlier check: the browser step that clicks is the last to look.
+    const late = await run(listed({ onTenderRead: (n, w) => { if (n === 3) w.cardPrompt = 'review'; } }), paying);
+    expectNoBuy(late, 'review_changed');
+    expect(late.error.message).toMatch(/card prompt/);
+  });
+
+  test('with no card set, a review page that names a card is refused as before', async () => {
+    const { w, error } = await run({ reviewTenderText: 'Payment Method Spark-4321' });
+    expect(error.refuse).toBe('not_pay_at_branch');
+    expect(w.placed).toBe(0);
+  });
+
+  test.each([
+    ['stays on the review page', { noConfirmation: true }],
+    ['goes back to checkout', { confirmUrl: 'https://www.siteone.com/en/checkout/multi/siteOne-checkout?error=payment' }],
+    ['loses the page', { placeClickThrows: true }],
+  ])('a card order whose click %s may exist: one click, unknown, and the cart is left as it is', async (_what, over) => {
+    const { w, error } = await run(listed(over), paying);
+    expect(error.ambiguous).toBe(true);
+    expect(error.refuse).toBeUndefined();
+    expect(error.clicked).not.toBe(false);
+    expect(w.placed).toBe(1);
+    expect(w.cart).toHaveLength(1);
+  });
+
+  test('a value that is not a card name, a pasted card number above all, stops before Chrome is touched', async () => {
+    for (const bad of ['Spark', '4111111111111111', '4111 1111 1111 1111', 'Spark-43211']) {
+      const connect = jest.fn();
+      const error = await adapter.place({ vendorSku: SKU, quantity: 2, beforeSubmit: jest.fn() }, { env: { ...ENV, SITEONE_SAVED_CARD: bad }, connect, ...OPTS }).catch((e) => e);
+      expect(error.runLevel).toBe(true);
+      expect(error.message).not.toContain(bad);
+      expect(connect).not.toHaveBeenCalled();
+    }
+  });
+
+  test('evidence keeps no more of a card than its last four', async () => {
+    const { error } = await run(listed({ reviewTenderText: 'Payment Method 4111111111114321' }), paying);
+    expect(error.refuse).toBe('not_saved_card');
+    expect(JSON.stringify(error.evidence)).not.toMatch(/4111/);
   });
 });

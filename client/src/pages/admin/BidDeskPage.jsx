@@ -5,7 +5,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import MobileListFilters from "../../components/admin/MobileListFilters";
 import {
-  ActionFeedback, Badge, Button, Card, CardBody, Field, Input, Select, Table, TableColumnPicker, TablePagination, TableSavedViews, TableToolbar, TBody, TD, TH, THead, Textarea, TR, UiSurface,
+  ActionFeedback, Badge, Button, CloseButton, Card, CardBody, Field, Input, Select, Table, TableColumnPicker, TablePagination, TableSavedViews, TableToolbar, TBody, TD, TH, THead, Textarea, TR, UiSurface,
 } from "../../components/ui";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
 import { useAdminTableViews } from "../../hooks/useAdminTableViews";
@@ -490,7 +490,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
               <div className="text-ui-body text-ink-secondary">Lead on the invite: {[bid.buyer_name, bid.buyer_email].filter(Boolean).join(" · ")}</div>
             )}
           </div>
-          <Button size="sm" variant="ghost" onClick={onClose}>Close</Button>
+          <CloseButton onClick={onClose} />
         </div>
 
         <div className="mb-4 grid gap-1 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-ui-body">

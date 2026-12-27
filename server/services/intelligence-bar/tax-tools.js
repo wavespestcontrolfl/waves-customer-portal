@@ -8,6 +8,7 @@
  */
 
 const db = require('../../models/db');
+const { pageOf } = require('./matching-totals');
 const logger = require('../logger');
 const { WAGE_CATEGORY, DEDUCTIBLE_SQL, loadAdvisorAlerts, formatAdvisorReport } = require('../tax-advisor-records');
 const { pnlPayRunWagesLive } = require('../../config/feature-gates');
@@ -269,7 +270,7 @@ async function getExpenses(input) {
       deductible: Number(e.bounded_deductible), category: e.category_name,
       vendor: e.vendor_name, date: e.expense_date, payment_method: e.payment_method,
     })),
-    total: expenses.length, by_category: categories,
+    ...pageOf(byCat.reduce((sum, c) => sum + Number(c.count), 0), expenses.length), by_category: categories,
   };
 }
 
@@ -350,7 +351,7 @@ async function getQuarterlyEstimate(quarter) {
     quarter: q,
     ...est,
     estimated_state: 0, // Florida has no state income tax
-    note: 'Same calculation as the Tax page quarterly estimate. Rough projection, not the IRS Form 2210 annualized-income worksheet. Assumes a flat 22% federal bracket (no standard deduction or QBI); SE tax is 15.3% on 92.35% of net earnings with 50% deducted before income tax; YTD net income (deductible expenses; sales tax excluded from revenue) is annualized over the elapsed months, and 1040-ES payments recorded as PAID (through the selected quarter) are credited. Synced processing fees and equipment depreciation are NOT subtracted, so the figure may overstate the payment. Florida has no state income tax. Consult your CPA for precise calculations.',
+    note: 'Same calculation as the Tax page quarterly estimate. Rough projection, not the IRS Form 2210 annualized-income worksheet. Assumes a flat 22% federal bracket (no standard deduction or QBI); SE tax is 15.3% on 92.35% of net earnings with 50% deducted before income tax; YTD net income (deductible expenses; sales tax excluded from revenue) is annualized over the elapsed months, and 1040-ES payments recorded as PAID (through the selected quarter) are credited. Stripe fees and equipment depreciation are subtracted, as on the P&L; depreciation counts once for the year and is not annualized. Florida has no state income tax. Consult your CPA for precise calculations.',
   };
 }
 
@@ -388,8 +389,8 @@ async function runTaxAdvisor() {
 
 async function getAdvisorAlerts(status) {
   const visible = await loadAdvisorAlerts();
-  const alerts = visible.filter((a) => status === 'all' || a.status === status)
-    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).slice(0, 20);
+  const matching = visible.filter((a) => status === 'all' || a.status === status);
+  const alerts = [...matching].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).slice(0, 20);
   const countMap = {};
   for (const a of visible) countMap[a.status] = (countMap[a.status] || 0) + 1;
 
@@ -400,7 +401,7 @@ async function getAdvisorAlerts(status) {
       status: a.status, created: a.created_at,
     })),
     counts: countMap,
-    total: alerts.length,
+    ...pageOf(matching.length, alerts.length),
   };
 }
 

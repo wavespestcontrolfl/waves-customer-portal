@@ -19,6 +19,10 @@ const program = protocols.area_addon;
 const byServiceKey = Object.fromEntries(Object.values(AREA_ADDONS.items).map((cfg) => [cfg.serviceKey, cfg]));
 const visitOf = (serviceKey) => program.visits.find((v) => v.visit === migration.ADDONS.find((a) => a.serviceKey === serviceKey).visit);
 
+// 20261226110000 moves the Arena row the seed wrote: 6.2 g (0.2203 oz), once a year.
+const arenaOnce = require('../models/migrations/20261226110000_arena_once_a_year');
+const ROWS = migration.ADDONS.map((a) => (a.serviceKey === arenaOnce.SERVICE_KEY ? { ...a, ratePer1000: arenaOnce.NEW.rate, maxPerYear: 1, minDaysApart: null } : a));
+
 describe('the DB rows and the JSON program agree, add-on by add-on', () => {
   test('one row per chemical add-on, none for the web sweep, in the program\'s visit order', () => {
     const chemical = Object.values(AREA_ADDONS.items).filter((cfg) => cfg.maxPerYear !== null).map((cfg) => cfg.serviceKey);
@@ -26,7 +30,7 @@ describe('the DB rows and the JSON program agree, add-on by add-on', () => {
     expect(migration.ADDONS.map((a) => a.visit)).toEqual(program.visits.map((v) => v.visit));
   });
 
-  test.each(migration.ADDONS.map((a) => [a.serviceKey, a]))('%s: product, rate, unit, yearly count, interval and grass equal the program and AREA_ADDONS', (serviceKey, row) => {
+  test.each(ROWS.map((a) => [a.serviceKey, a]))('%s: product, rate, unit, yearly count, interval and grass equal the program and AREA_ADDONS', (serviceKey, row) => {
     const visit = visitOf(serviceKey);
     const facts = visit.labelFacts;
     const cfg = byServiceKey[serviceKey];

@@ -4,7 +4,7 @@
 // Front, Close-up and Problem spot, each required or optional as the slot says.
 import React, { useEffect, useState } from "react";
 import useModalFocus from "../../hooks/useModalFocus";
-import { Button } from "../ui";
+import { Button, CloseButton } from "../ui";
 import { shotIsFull } from "../../lib/lawn-photo-shots";
 import { slotSatisfied } from "./lawnPhotoRequirement";
 
@@ -58,7 +58,7 @@ function SideBySideZoomModal({ photo, onClose }) {
       <div onClick={(e) => e.stopPropagation()} className="flex max-h-[90vh] w-full max-w-md flex-col gap-3 rounded-[16px] bg-white p-3">
         <div className="flex items-center justify-between gap-2">
           <div className="text-14 font-medium text-zinc-900">{photo.title}</div>
-          <Button type="button" variant="secondary" className={PILL_OUTLINE} onClick={onClose}>Close</Button>
+          <CloseButton onClick={onClose} />
         </div>
         <img src={photo.url} alt={photo.title} className="max-h-[70vh] w-full rounded-[12px] object-contain" />
       </div>
@@ -144,7 +144,7 @@ export default function LawnSideBySideSlots({
               data-testid={`lawn-shot-${shot.key}`}
               className={`flex flex-col gap-2 rounded-[12px] border px-3 py-2 ${added ? "border-[#111111] bg-[#F5F5F5]" : "border-[#E5E5E5] bg-white"}`}
             >
-              <header className="flex items-start gap-2">
+              <header className="flex items-center gap-2">
                 <div className="min-w-0 flex-1">
                   <div className="text-14 font-medium text-zinc-900">
                     {shot.label}

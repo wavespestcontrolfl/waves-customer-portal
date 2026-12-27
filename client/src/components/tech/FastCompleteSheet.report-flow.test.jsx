@@ -8,7 +8,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { pickProduct, productLine, sprayBothTanks, tapGallons } from './productLinesTestKit';
+import { pickProduct, productLine, sprayBothTanks, typeGallons } from './productLinesTestKit';
 import { IDBFactory } from 'fake-indexeddb';
 
 vi.mock('./TechTreatmentZoneModal', () => ({
@@ -509,7 +509,7 @@ describe('generate and read', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    tapGallons('LESCO Crosscheck Plus', '8');
+    typeGallons('LESCO Crosscheck Plus', '8');
     expect(screen.getByRole('button', { name: 'Back to the report' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to the report' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));

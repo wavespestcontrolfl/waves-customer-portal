@@ -5424,14 +5424,6 @@ async function lawnFastRequestId(req, res) {
   return (await assertRecapOwnership(req, res)) ? id : null;
 }
 
-// GATE_LAWN_TROUBLE_AREAS: the product ids the sheet names after /complete refused a place (`?productIds=a,b`), read per place too.
-// Only uuids, at most 20, and only while the gate is live; absent otherwise (so a request without the parameter is read as it always was).
-function lawnFastProductIds(req) {
-  if (!require('../config/feature-gates').lawnTroubleAreasLive() || typeof req.query?.productIds !== 'string') return undefined;
-  const ids = req.query.productIds.split(',').map((id) => id.trim().toLowerCase()).filter((id) => require('../services/lawn-fast-complete').isUuid(id));
-  return ids.length ? [...new Set(ids)].slice(0, 20) : undefined;
-}
-
 // New-sod capability signal: a sheet that understands the context's `newSod` sends `sodAware=1` (query string).
 const sodAwareRequest = (req) => req.query?.sodAware === '1';
 
@@ -5464,11 +5456,10 @@ router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
   try {
     const serviceId = await lawnFastRequestId(req, res);
     if (!serviceId) return;
-    const productIds = lawnFastProductIds(req);
     const tetrinoScout = tetrinoScoutRequest(req);
     if (tetrinoScout === null) return res.status(400).json({ error: 'Check the May scouting fields and try again.', code: 'tetrino_scout_invalid' });
     // The new-sod holds go only to a sheet that sends `sodAware=1` (it understands `newSod`).
-    const ctx = await require('../services/lawn-fast-complete').buildLawnFastContext(serviceId, { technicianId: req.technicianId, ...(sodAwareRequest(req) ? { sodAware: true } : {}), ...(productIds ? { productIds } : {}), ...(tetrinoScout ? { tetrinoScout } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
+    const ctx = await require('../services/lawn-fast-complete').buildLawnFastContext(serviceId, { technicianId: req.technicianId, ...(sodAwareRequest(req) ? { sodAware: true } : {}), ...(tetrinoScout ? { tetrinoScout } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
     if (!ctx.ok) return res.status(recapStatusForReason(ctx.reason)).json({ error: ctx.reason, code: ctx.reason });
     const { ok, ...body } = ctx;
     // /complete takes a lawn visit's stock below zero instead of refusing (the same rule), so the sheet lets a
@@ -5528,9 +5519,8 @@ router.get('/:lawnFastServiceId/lawn-fast/treatment-guide', async (req, res, nex
     if (!require('../config/feature-gates').lawnTreatmentGuideLive()) return res.status(404).json({ enabled: false });
     const serviceId = await lawnFastRequestId(req, res);
     if (!serviceId) return;
-    const productIds = lawnFastProductIds(req);
     const namedWeeds = require('../../shared/lawn-named-weeds.cjs').parseWeedKeys(req.query.weeds);
-    const result = await require('../services/lawn-fast-complete').buildLawnTreatmentGuide({ serviceId, assessmentId: req.query.assessmentId, ...(namedWeeds.length ? { namedWeeds } : {}), ...(productIds ? { productIds } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
+    const result = await require('../services/lawn-fast-complete').buildLawnTreatmentGuide({ serviceId, assessmentId: req.query.assessmentId, ...(namedWeeds.length ? { namedWeeds } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
     if (!result.ok) {
       const status = TREATMENT_GUIDE_STATUS[result.reason] || recapStatusForReason(result.reason);
       return res.status(status).json({ error: result.reason, code: result.reason });

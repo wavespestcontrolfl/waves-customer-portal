@@ -79,7 +79,7 @@ const SIGNED_COPY_MD_THEME = {
 export function SignedCopyView({ copy, onClose }) {
   return (
     <Dialog open={Boolean(copy)} onClose={onClose} layer={130} size="lg" className="signed-offer-dialog">
-      <DialogHeader className="waves-field-no-print">
+      <DialogHeader className="waves-field-no-print" onClose={onClose}>
         <DialogTitle>Signed copy</DialogTitle>
       </DialogHeader>
       <DialogBody className="signed-offer-dialog-body">
@@ -96,16 +96,13 @@ export function SignedCopyView({ copy, onClose }) {
           </FieldDocumentBody>
         )}
       </DialogBody>
-      <DialogFooter className="waves-field-no-print">
-        {!isNativeApp() && (
+      {!isNativeApp() && (
+        <DialogFooter className="waves-field-no-print">
           <Button size="sm" onClick={() => window.print()}>
             Print / Save PDF
           </Button>
-        )}
-        <Button size="sm" variant="ghost" onClick={onClose}>
-          Close
-        </Button>
-      </DialogFooter>
+        </DialogFooter>
+      )}
     </Dialog>
   );
 }

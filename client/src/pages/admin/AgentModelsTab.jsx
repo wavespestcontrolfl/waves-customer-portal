@@ -86,7 +86,7 @@ function ReviewDialog({ data, catalog, changes, laneChanged, effectiveLeg, unver
 
   return (
     <Dialog open onClose={onClose} size="md">
-      <DialogHeader>
+      <DialogHeader onClose={onClose}>
         <DialogTitle>Apply these changes</DialogTitle>
         <p className="m-0 mt-1 text-14 text-ink-secondary">
           Paste into Railway → portal service → Variables. Railway restarts the service on save; every lane below picks up its
@@ -138,9 +138,6 @@ function ReviewDialog({ data, catalog, changes, laneChanged, effectiveLeg, unver
         <pre className="m-0 overflow-x-auto rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3 text-14 text-zinc-900 u-nums">{envBlock}</pre>
       </DialogBody>
       <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>
-          Close
-        </Button>
         <Button onClick={copyEnv}>{copied ? "Copied" : "Copy env lines"}</Button>
       </DialogFooter>
     </Dialog>

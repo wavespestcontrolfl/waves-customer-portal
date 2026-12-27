@@ -6,7 +6,6 @@
 // and FastCompleteLawnSheet.
 import React, { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { createVisitReview, visitReviewPayload } from "./LawnVisitReview";
-import { derivePreSprayPhotoBrief, formatComparisonTag } from "./derivePreSprayPhotoBrief";
 import { Button, Input, Select, UiSurface } from "../ui";
 
 import "./lawn-assessment-controls.css";
@@ -16,7 +15,6 @@ const PILL_OUTLINE = `${PILL} lawn-assessment-outline`;
 const FIELD = "!rounded-[12px] !border !border-[#E5E5E5]";
 import { SHOTS as LAWN_SHOTS, addPhotos as addLawnPhotos, assignShotZone, describeAddResult, dropStalePicks, pickOptions, pickedKey, setLabelPick, planFileReads } from "../../lib/lawn-photo-shots";
 import { extractPhotoExif } from "../../lib/photo-exif";
-import { formatTroubleSpotLabel } from "../tech/LawnTroubleAnchorStrip";
 import LawnSideBySideSlots from "./LawnSideBySideSlots";
 import { assignMissingRequiredZones, hasRequiredLawnPhotos, lawnPhotoReadiness } from "./lawnPhotoRequirement";
 import useAutoLawnComparison from "./useAutoLawnComparison";
@@ -141,102 +139,38 @@ function abilities({ disabled, hasResult, confirmed, confirming, modeKnown, phot
   };
 }
 
-// Passive monochrome Visit-1 angle reference beside/above the Front shot row
-function ProblemSpotAnchorRow({ show = true, troubleAnchor, disabled, confirming }) {
-  if (!show || (!troubleAnchor?.spots?.length && !troubleAnchor?.zoomWarn)) return null;
+// Which known trouble area the problem photo shows, asked once there is one (owner 2026-12-26): the side, then the problem only when
+// that side has more than one. A second tap takes it off (a new spot).
+function ProblemSpotAnchorRow({ show = true, photos, shotList, troubleAnchor, disabled, confirming }) {
+  const [side, setSide] = useState(null);
+  const spots = troubleAnchor?.spots || [];
+  const active = spots.find((spot) => spot.id === troubleAnchor.activeId);
+  const shownSide = active?.place ?? side;
+  const hasPhoto = photos.some((photo) => !shotList || photo.zone === "trouble");
+  if (!show || !hasPhoto || (!spots.length && !troubleAnchor?.zoomWarn)) return null;
+  const at = (place) => spots.filter((spot) => spot.place === place);
+  const pickSide = (place) => {
+    const off = shownSide === place;
+    setSide(off ? null : place);
+    troubleAnchor.setActiveId(!off && at(place).length === 1 ? at(place)[0].id : null);
+  };
+  const chip = (key, label, pressed, onClick) => (
+    <Button key={key} type="button" variant="secondary" className="lawn-assessment-action" aria-pressed={pressed} disabled={disabled || confirming} onClick={onClick}>{label}</Button>
+  );
+  const sides = [...new Map(spots.map((spot) => [spot.place, spot.placeLabel])).entries()];
   return (
-    <div className="flex flex-col gap-1.5 border-t border-[#E5E5E5] pt-2" role="region" aria-label="Link problem photo to known spot">
-      {troubleAnchor.spots?.length > 0 && (
-        <>
-          <div className="text-14 text-zinc-600">Which spot is this photo of?</div>
-          <div className="flex flex-wrap gap-1.5">
-            {troubleAnchor.spots.map((spot) => (
-              <Button
-                key={spot.id}
-                type="button"
-                variant={troubleAnchor.activeId === spot.id ? "primary" : "secondary"}
-                className={troubleAnchor.activeId === spot.id ? PILL : PILL_OUTLINE}
-                disabled={disabled || confirming}
-                onClick={() => troubleAnchor.setActiveId(spot.id)}
-              >
-                {formatTroubleSpotLabel(spot)}
-              </Button>
-            ))}
-            <Button
-              type="button"
-              variant={troubleAnchor.activeId === null ? "primary" : "secondary"}
-              className={troubleAnchor.activeId === null ? PILL : PILL_OUTLINE}
-              disabled={disabled || confirming}
-              onClick={() => troubleAnchor.setActiveId(null)}
-            >
-              New spot
-            </Button>
-          </div>
-        </>
+    <div className="flex flex-col gap-1.5" role="region" aria-label="Link problem photo to known spot">
+      <div className="flex flex-wrap gap-1.5">
+        {sides.map(([place, label]) => chip(place, String(label || place).replace(/ side$/, ""), shownSide === place, () => pickSide(place)))}
+      </div>
+      {at(shownSide).length > 1 && (
+        <div className="flex flex-wrap gap-1.5">
+          {at(shownSide).map((spot) => chip(spot.id, spot.typeLabel, spot.id === active?.id, () => { setSide(shownSide); troubleAnchor.setActiveId(spot.id === active?.id ? null : spot.id); }))}
+        </div>
       )}
       {troubleAnchor.zoomWarn && (
         <div role="status" className="text-14 text-zinc-700">{troubleAnchor.zoomWarn}</div>
       )}
-    </div>
-  );
-}
-
-function PreSprayPhotoBriefRecap({ result }) {
-  const brief = derivePreSprayPhotoBrief(result, { requireVisitRun: true });
-  if (!brief || brief.status !== "complete") return null;
-  const signals = Array.isArray(brief.signals) ? brief.signals : [];
-  const handChecks = Array.isArray(brief.handChecks) ? brief.handChecks : [];
-  const modelText = brief.model ? (brief.fallbackUsed ? `${brief.model} fallback` : brief.model) : "";
-  const comparisonTag = formatComparisonTag(brief);
-  return (
-    <div data-testid="lawn-prespray-brief-recap" className="rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] p-3 text-14 text-zinc-900">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium text-zinc-900">Arrival photo AI brief</span>
-        {modelText && <span className="text-14 text-zinc-500">{modelText}</span>}
-      </div>
-      {comparisonTag && <div data-testid="lawn-prespray-comparison-tag" className="mt-1 text-14 font-medium text-zinc-700">{comparisonTag}</div>}
-      {brief.needsCloseup && <div className="mt-1 text-14 text-zinc-700">Wide shots only — verify up close before curative spraying.</div>}
-      {signals.map((sig) => (
-        <div key={sig.code || sig.label} className="mt-1 text-14 text-zinc-900">
-          <span className="font-medium">{sig.label}</span>{sig.evidence ? ` — ${sig.evidence}` : ""}
-        </div>
-      ))}
-      {handChecks.length > 0 && (
-        <div className="mt-2">
-          <div className="text-14 font-medium text-zinc-700">Pre-spray check</div>
-          {handChecks.map((check, idx) => <div key={idx} className="text-14 text-zinc-900">• {check}</div>)}
-        </div>
-      )}
-      {brief.summary && <div className="mt-1 text-14 text-zinc-600">{brief.summary}</div>}
-    </div>
-  );
-}
-
-function AutoComparisonBanner({ status, onRunNow, disabled }) {
-  if (status === "idle") return null;
-  if (status === "running") {
-    return (
-      <div role="status" data-testid="lawn-auto-compare-status" className="rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-2 text-14 text-zinc-700">
-        Comparing today&apos;s photos against last visit with AI… You can keep working while this finishes.
-      </div>
-    );
-  }
-  if (status === "failed") {
-    return (
-      <div role="status" data-testid="lawn-auto-compare-status" className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-2 text-14 text-zinc-700">
-        <span>Photo AI comparison unavailable — you can still confirm the photos.</span>
-        <Button type="button" variant="secondary" className={PILL_OUTLINE} disabled={disabled} onClick={onRunNow}>
-          Retry AI
-        </Button>
-      </div>
-    );
-  }
-  return (
-    <div role="status" data-testid="lawn-auto-compare-status" className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] px-3 py-2 text-14 text-zinc-700">
-      <span>AI photo comparison queued…</span>
-      <Button type="button" variant="secondary" className={PILL_OUTLINE} disabled={disabled} onClick={onRunNow}>
-        Compare now
-      </Button>
     </div>
   );
 }
@@ -587,7 +521,7 @@ function LawnAssessmentCompletionBlock({
   // The lawn sheet (compact, with the shot list) shows lawn length as one more
   // row under the photo slots; everywhere else it stays beside the photo button.
   const showQuickSlots = compact || shotList;
-  const gaugeInSlots = compact && showQuickSlots && !hasResult;
+  const gaugeInSlots = compact && !hasResult;
   const gaugeInput = (
     <Input
       type="number"
@@ -622,7 +556,7 @@ function LawnAssessmentCompletionBlock({
         className="hidden"
       />
       <div className="flex flex-wrap items-center gap-2">
-        {!hasResult && (
+        {!hasResult && !compact && (
           <>
             <Button
               variant="secondary"
@@ -632,10 +566,10 @@ function LawnAssessmentCompletionBlock({
             >
               Add turf photos
             </Button>
-            <span className="text-14 text-zinc-500">{compact ? `${photos.length} added` : `${photos.length}/${photoCap}`}</span>
-            {!modeKnown && <span role="status" data-testid="lawn-photo-mode-pending" className="text-14 text-zinc-500">Checking photo options…</span>}
+            <span className="text-14 text-zinc-500">{photos.length}/{photoCap}</span>
           </>
         )}
+        {!modeKnown && <span role="status" data-testid="lawn-photo-mode-pending" className="text-14 text-zinc-500">Checking photo options…</span>}
         {showGaugeReading && !gaugeInSlots && (
           <>
             <span className="text-14 font-medium text-zinc-500">Lawn length</span>
@@ -655,19 +589,16 @@ function LawnAssessmentCompletionBlock({
               disabled={disabled} confirming={confirming}
               onAddSlot={(key) => { pendingShotRef.current = key; fileRef.current?.click(); }}
               onRemovePhoto={(idx) => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
-              troubleRow={<ProblemSpotAnchorRow troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />}
+              troubleRow={<ProblemSpotAnchorRow photos={photos} shotList={shotList} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />}
               gaugeRow={showGaugeReading && gaugeInSlots ? (
                 <li data-testid="lawn-length-row" className="flex items-center gap-2 rounded-[12px] border border-[#E5E5E5] bg-white px-3 py-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="text-14 font-medium text-zinc-900">Lawn length</div>
-                    <div className="text-14 leading-snug text-zinc-500">In inches, if you measured it.</div>
-                  </div>
+                  <div className="min-w-0 flex-1 text-14 font-medium text-zinc-900">Lawn length (inches)</div>
                   {gaugeInput}
                 </li>
               ) : null}
             />
           )}
-          <ProblemSpotAnchorRow show={!showQuickSlots} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />
+          <ProblemSpotAnchorRow show={!showQuickSlots} photos={photos} shotList={shotList} troubleAnchor={troubleAnchor} disabled={disabled} confirming={confirming} />
           {photos.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {photos.map((photo, index) => (
@@ -726,8 +657,6 @@ function LawnAssessmentCompletionBlock({
       )}
       {!loading && (
         <>
-          <AutoComparisonBanner status={autoCompare.status} onRunNow={autoCompare.runNow} disabled={disabled || confirming} />
-          <PreSprayPhotoBriefRecap result={result} />
           <div className="flex gap-2">
             {confirmed ? (
               <div className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-[12px] border border-[#E5E5E5] bg-[#F5F5F5] px-3 text-14 font-medium text-zinc-900">
@@ -745,7 +674,8 @@ function LawnAssessmentCompletionBlock({
                 Preview report
               </a>
             ) : null}
-            {confirmed ? null : (
+            {/* On the sheet the bottom button confirms. */}
+            {confirmed || compact ? null : (
               <Button
                 className={`flex-1 ${PILL}`}
                 onClick={confirm}

@@ -24,6 +24,27 @@ export function amountText({ need, unit }) {
   return [need.toLocaleString('en-US', need > 0 && need < 0.01 ? { maximumSignificantDigits: 1 } : { maximumFractionDigits: 2 }), unit === 'each' ? '' : unit].filter(Boolean).join(' ');
 }
 
+// The big lawn tank: full, and worked down over the day (owner 2026-12-26).
+export const LAWN_TANK_GAL = 110;
+
+// One tank for the lawns that take the same products at the same strength, with the water those lawns take. Any others need their own.
+function tanksOf(checks) {
+  const byMix = new Map();
+  for (const { products, gallons } of checks.flatMap((check) => check?.tanks || [])) {
+    const key = products.map(({ productId, perGallon, unit }) => `${productId} ${perGallon.toFixed(4)} ${unit}`).join('|');
+    byMix.set(key, { key, products, gallons: (byMix.get(key)?.gallons || 0) + gallons });
+  }
+  return [...byMix.values()];
+}
+
+// What goes in with this much water. A gallon or more says both ways to measure it.
+export function tankAmount({ perGallon, unit }, water) {
+  const need = perGallon * water;
+  if (!(need > 0)) return '';
+  const exact = amountText({ need, unit });
+  return unit === 'fl oz' && need >= 128 ? `${amountText({ need: need / 128, unit: 'gal' })} (${exact})` : exact;
+}
+
 // Each product with a stock problem once, its worst first, carrying when its order state was read.
 function stockOf(checks) {
   const byId = new Map();
@@ -112,12 +133,13 @@ function buildRow({ technicianId, name, services, truck, gas, water, onTruck }, 
   const gates = stops.filter((stop) => stop.gateCode);
   const short = stock.filter((item) => item.status === 'hold').length + tools.length + gates.length;
   const products = mergeProducts(checks);
-  // A sprayer carries the water its visits take. A lawn nobody measured is not in the lawn tank's gallons, so those are counted beside them.
+  const tanks = tanksOf(checks);
+  // A sprayer carries the water its visits take, the lawn tank's under Tank. A lawn nobody measured is in neither, so those are counted beside them.
   const bring = [...new Map(stops.flatMap((stop) => stop.gear).map((item) => [item.key, item])).values()]
-    .map(({ key, name: gearName }) => ({ key, name: gearName, photo: gearPhotos?.[key] || null, gallons: water?.gallons?.[key], lawnsNotMeasured: key === 'lawn_spray_gun' ? water?.lawnsNotMeasured : undefined }));
+    .map(({ key, name: gearName }) => ({ key, name: gearName, photo: gearPhotos?.[key] || null, gallons: key === 'lawn_gun_tip' && tanks.length ? undefined : water?.gallons?.[key], lawnsNotMeasured: key === 'lawn_gun_tip' && !tanks.length ? water?.lawnsNotMeasured : undefined }));
   // Batteries first: they have to be charged before anything is loaded.
   bring.sort((a, b) => CHARGED.has(b.key) - CHARGED.has(a.key));
-  return { technicianId, name, truck, stops, stock, tools, gates, products, onTruck, load: loadOf(products, stock, onTruck), bring, errands: errandsOf({ stops, pickups, gas, addedStops, technicianId }), short, state: rowState(stops, short) };
+  return { technicianId, name, truck, stops, stock, tools, gates, products, onTruck, load: loadOf(products, stock, onTruck), tanks, lawnsNotMeasured: water?.lawnsNotMeasured, bring, errands: errandsOf({ stops, pickups, gas, addedStops, technicianId }), short, state: rowState(stops, short) };
 }
 
 /** One row per technician with a visit today or a truck. `visits`: readiness by visit id. `truckDay`: GET /tech/truck-day. */

@@ -1007,6 +1007,20 @@ describe('Codex #5580 round 3', () => {
   });
 });
 
+describe('small words inside a product name', () => {
+  const named = (name) => ({ ...ctx, products: [...ctx.products, { id: 'p-small', name, fullName: name, aliases: [], measure: 'liquid', units: ['fl_oz'] }] });
+  const omitted = (name, transcript) => validateFill(answer({}), named(name), transcript).unclear.filter((u) => u.reason === 'product_said_not_filled');
+
+  test.each(['Acme Spray for the Home', 'Acme with Barrier'])('"the", "for" and "with" said in a note are not %s', (name) => {
+    expect(omitted(name, 'Sprayed the outside of the home for ants with a repellent solution.').filter((u) => /^(the|for|with)$/i.test(u.heard))).toEqual([]);
+  });
+
+  test('two small words do not name a product, and its own name still does', () => {
+    expect(omitted('Zorvex for the Yard', 'Sprayed the lanai for ants.')).toEqual([]);
+    expect(omitted('Zorvex for the Yard', 'Used Zorvex for the yard.')).toEqual([{ heard: 'Zorvex for the yard', reason: 'product_said_not_filled' }]);
+  });
+});
+
 describe('Codex #5580 round 3: lone common-word names', () => {
   const withSuspend = { ...ctx, products: [...ctx.products, { id: 'p-suspend', name: 'Suspend Polyzone', fullName: 'Suspend Polyzone', aliases: [], measure: 'liquid', units: ['tsp', 'fl_oz', 'gal'] }] };
   const suspend = (over = {}) => ({ productId: 'p-suspend', amount: 0, unit: 'not_said', sameAsLast: false, method: '', heard: 'suspend', ...over });

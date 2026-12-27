@@ -60,6 +60,12 @@ export function dropProduct(name) {
 /** One tap on a spray's gallons (PestProductLines). */
 export const tapGallons = (name, gallons) => fireEvent.click(within(within(productLine(name)).getByRole('group', { name: 'Gallons sprayed' })).getByRole('button', { name: gallons }));
 
+/** Gallons that have no button: Other, then the number. */
+export function typeGallons(name, gallons) {
+  tapGallons(name, 'Other');
+  fireEvent.change(within(productLine(name)).getByRole('spinbutton', { name: 'Gallons sprayed' }), { target: { value: gallons } });
+}
+
 /** A re-service opens blank: taps the gallons a typical home's two tanks take. Does nothing on a sheet that opened with its plan. */
 export function sprayBothTanks() {
   for (const [name, gallons] of [['Taurus SC', '¾'], ['LESCO Crosscheck Plus', '2']]) {

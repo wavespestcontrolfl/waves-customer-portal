@@ -1,4 +1,5 @@
 export { Button, buttonStyles } from './Button';
+export { CloseButton } from './CloseButton';
 export { UiSurface, useUiDensity } from './UiSurface';
 export { Field } from './Field';
 export { ActionFeedback } from './ActionFeedback';

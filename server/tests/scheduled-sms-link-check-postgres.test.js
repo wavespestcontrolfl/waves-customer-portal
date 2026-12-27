@@ -1,9 +1,7 @@
 /**
  * The scheduled-text dispatcher re-runs the writer's customer-link check right before it sends an operator text
  * (scheduled-sms-delivery.js scheduledLinkRefusal). A row queued before the writer's guard shipped, or whose
- * customer's phone changed after queueing, can still carry another customer's bearer link. It re-runs the writer's
- * website-line check the same way (scheduledWebsiteLineRefusal): a website-only line texts only someone who already
- * called or texted it, and the contact fan-out can move a queued text to a new phone. These tests run the real
+ * customer's phone changed after queueing, can still carry another customer's bearer link. These tests run the real
  * cron tick against a dedicated, migrated PostgreSQL database (its rows removed after each test) with only the provider
  * send mocked. Synthetic names and 555 numbers only.
  */
@@ -228,7 +226,7 @@ postgres('scheduled text link check at send time (real PostgreSQL)', () => {
       customer_id: c.id, direction: 'inbound', from_phone: c.phone, to_phone: WEB_LINE, message_body: 'Synthetic question.', status: 'received',
     });
 
-    test('the customer\'s phone changed after queueing: the fan-out moves the text to a number that never contacted the line, so it is blocked with one alert', async () => {
+    test('the customer\'s phone changed after queueing: the text goes to the new number from the same line, though it never contacted that line (owner 2026-12-26)', async () => {
       const mine = await customer();
       await contactedLine(mine);
       const id = await queue(mine, 'Synthetic reply.', { human_authored: true }, { from_phone: WEB_LINE });
@@ -242,16 +240,10 @@ postgres('scheduled text link check at send time (real PostgreSQL)', () => {
 
       await tick();
 
-      expect(mockSendCustomerMessage).not.toHaveBeenCalled();
-      const row = await rowOf(id);
-      expect(row.status).toBe('blocked');
-      expect(row.metadata).toMatchObject({ blocked_code: 'WEBSITE_LINE_REFUSED', blocked_reason: 'website_line_first_contact' });
-      const alerts = await alertsFor(id);
-      expect(alerts).toHaveLength(1);
-      expect(alerts[0].title).toBe('Comms — send the text to Fixture S from another line');
-      expect(alerts[0].body).toBe('It was set to go from a website-only line that this number never called or texted, so it was not sent.');
-      const written = JSON.stringify(alerts[0]);
-      for (const digits of [mine.phone.slice(-7), '5550143']) expect(written).not.toContain(digits);
+      expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
+      expect(mockSendCustomerMessage.mock.calls[0][0]).toMatchObject({ to: newPhone, metadata: expect.objectContaining({ fromNumber: WEB_LINE }) });
+      expect((await rowOf(id)).status).toBe('sent');
+      expect(await alertsFor(id)).toHaveLength(0);
     });
 
     test('a reply to the number that texted the line goes out from the line, with no alert', async () => {

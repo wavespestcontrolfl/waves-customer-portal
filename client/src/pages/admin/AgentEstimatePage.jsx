@@ -26,7 +26,6 @@ import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
 import { EstimateSendProvider, useEstimateSend } from "../../components/admin/EstimateSendDialog";
 
 const BUILD_PROMPT = "Build the estimate from all available evidence. If this is a recognized customer, preserve current services and price only requested additions using the selected lead account context. Verify property facts, protocols, inventory, presentation sections, and per-line margin, then propose the draft for my confirmation.";
-const NO_FALLBACK_ACTIONS = [];
 
 function formatGuardrailLaborRate(value) {
   const rate = Number(value);
@@ -715,7 +714,6 @@ export default function AgentEstimatePage() {
   const intelligence = useIntelligenceBar({
     context: "agent_estimate",
     buildPageData: () => ({ agent_estimate_context: context, current_estimate: draft }),
-    fallbackActions: NO_FALLBACK_ACTIONS,
     // Versioned by the evidence load: a response computed against pre-refresh
     // evidence is stale, not just a response for a different lead.
     getRequestKey: () => `${selectedLeadId}:${contextRequestRef.current}`,
@@ -770,7 +768,6 @@ export default function AgentEstimatePage() {
 
   const contact = context?.lead || null;
   const previewUrl = draft?.token ? `/estimate/${draft.token}?adminPreview=1` : null;
-  const quickActions = intelligence.quickActions || [];
   const buildDisabled = !context || contextLoading || intelligence.loading;
   const openLead = ["new", "contacted", "estimate_sent", "estimate_viewed"].includes(String(contact?.status || "new"));
   // A lead linked to a non-Agent estimate (legacy draft, or one already sent/
@@ -782,8 +779,8 @@ export default function AgentEstimatePage() {
   // blocks the Agent Estimate entry points.
   const buildBlocked = !!draft && !draft.archived && draft.editable_here !== true;
   // Closed (won/lost/unresponsive/duplicate) leads and blocked drafts must
-  // not reach the draft tool through ANY estimator entry — Build, quick
-  // actions, or a typed Ask AI prompt — since every Agent Estimate prompt is
+  // not reach the draft tool through ANY estimator entry — Build or a
+  // typed Ask AI prompt — since every Agent Estimate prompt is
   // instructed to propose create_agent_estimate_draft.
   const askDisabled = buildDisabled || !openLead || buildBlocked;
   const sendSpoken = useSendWhenSpoken(() => { if (!askDisabled) intelligence.submit(); }, intelligence.attachmentsLoading);
@@ -896,27 +893,14 @@ export default function AgentEstimatePage() {
                     {intelligence.loading ? "Building and checking…" : draft?.editable_here ? "Review or revise draft" : "Build estimate"}
                   </Button>
 
-                  <div className="flex gap-2 overflow-x-auto pb-1">
-                    {quickActions.filter((action) => action.id !== "build").map((action) => (
-                      <Button
-                        key={action.id}
-                        type="button"
-                        disabled={askDisabled}
-                        onClick={() => intelligence.submit(action.prompt)}
-                        className="shrink-0"
-                      >
-                        {action.label}
-                      </Button>
-                    ))}
-                    <Button
-                      type="button"
-                      disabled={askDisabled}
-                      onClick={() => setPasteOpen((open) => !open)}
-                      className="shrink-0"
-                    >
-                      Paste customer text…
-                    </Button>
-                  </div>
+                  <Button
+                    type="button"
+                    disabled={askDisabled}
+                    onClick={() => setPasteOpen((open) => !open)}
+                    className="w-full"
+                  >
+                    Paste customer text…
+                  </Button>
 
                   {pasteOpen && (
                     <div className="space-y-2 rounded-sm border border-zinc-300 bg-zinc-50 p-3">

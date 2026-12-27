@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import useLockBodyScroll from '../hooks/useLockBodyScroll';
 import useModalFocus from '../hooks/useModalFocus';
@@ -24,10 +25,11 @@ export default function PhotoViewer({ src, alt, onClose }) {
       <button
         type="button"
         onClick={onClose}
+        aria-label="Close"
         className="border border-white/40 bg-black text-white"
-        style={{ alignSelf: 'flex-end', minHeight: 48, padding: '0 18px', borderRadius: 12, fontSize: 16, fontWeight: 600, cursor: 'pointer' }}
+        style={{ alignSelf: 'flex-end', display: 'grid', placeItems: 'center', flexShrink: 0, width: 48, height: 48, padding: 0, borderRadius: 12, cursor: 'pointer' }}
       >
-        Close
+        <X size={20} aria-hidden />
       </button>
       <img src={src} alt={alt} style={{ flex: 1, minHeight: 0, width: '100%', objectFit: 'contain', touchAction: 'pinch-zoom' }} />
     </div>,

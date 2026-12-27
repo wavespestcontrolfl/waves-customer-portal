@@ -3108,6 +3108,7 @@ module.exports = {
   v13ProtocolRows,
   v13RateOptions,
   loadV13RowsForMonth,
+  getProducts,
   lawnV13PlanBlock,
   v13GateNotes,
   v13ItemFields,

@@ -14,6 +14,7 @@
 
 const logger = require('./logger');
 const { grassTypeLabel, normalizeGrassType, recordedGrassNamesBahia } = require('./lawn-grass-context');
+const { speedzoneOnStAugustine } = require('../config/speedzone-varieties');
 const { isLawnTreatmentServiceType } = require('./lawn-treatment-visit');
 const OTHER_GRASSES = Object.freeze(['carpetgrass', 'bahiagrass', 'bermudagrass', 'torpedograss', 'dallisgrass']);
 
@@ -84,12 +85,12 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     shortName: 'SpeedZone Southern',
     // The bare name counts as Southern, the same as the inventory alias.
     pattern: 'speed[^a-z0-9]*zone[^a-z0-9]*(?:southern|$)',
-    // Owner 2026-12-22: no SpeedZone on any St. Augustine. The label bans only some varieties; the Waves rule is stricter.
+    // Owner 2026-12-26: held on St. Augustine until the variety is on file as one it may go on (config/speedzone-varieties.js).
     restrictOn: Object.freeze(['st_augustine', 'carpetgrass']),
     cautionOn: Object.freeze(['bermuda', 'zoysia', 'bahia']),
     restrictedMessage: 'SpeedZone Southern / EW: NOT labeled for carpetgrass (severe turf injury). Do not spray on carpetgrass patches.',
     restrictedByGrass: Object.freeze({
-      st_augustine: 'SpeedZone Southern / EW: do NOT spray on any St. Augustine lawn, whatever the variety (Waves rule).',
+      st_augustine: 'SpeedZone Southern / EW: do NOT spray on any St. Augustine lawn unless its variety is on file and the label allows it (Waves rule).',
     }),
     cautionMessage: 'SpeedZone Southern / EW: apply only 50–85°F and do not apply if <40°F is forecast within 10 days.',
     cautionByGrass: Object.freeze({
@@ -238,6 +239,28 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     cautionMessage: 'SedgeHammer+ already includes surfactant — do not add extra nonionic surfactant (13.5 g packet in 1 gal covers 1,000 sq ft).',
     unknownGrassMessage: 'SedgeHammer+ already includes surfactant — do not add extra nonionic surfactant (13.5 g packet in 1 gal covers 1,000 sq ft).',
   }),
+  // EPA 10404-43: only dormant St. Augustine in Texas, Louisiana and Mississippi.
+  Object.freeze({
+    key: 'three_way',
+    shortName: 'Three-Way',
+    pattern: 'three[^a-z0-9]*way\\b',
+    restrictOn: Object.freeze(['st_augustine']),
+    cautionOn: Object.freeze([]),
+    restrictedMessage: 'Three-Way: NOT labeled for St. Augustine in Florida. Do not spray on a St. Augustine lawn.',
+    cautionMessage: '',
+    unknownGrassMessage: 'Check grass first: Three-Way is NOT for St. Augustine lawns in Florida.',
+  }),
+  // EPA 91234-309: Fusilade II's active ingredient, with no turf use beside the grasses Waves treats.
+  Object.freeze({
+    key: 'vendra_ii',
+    shortName: 'Vendra II',
+    pattern: '\\bvendra\\b',
+    restrictOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia', 'bahia']),
+    cautionOn: Object.freeze([]),
+    restrictedMessage: 'Vendra II (fluazifop): kills or injures St. Augustine, Bermuda, Zoysia, and Bahia. Keep it off lawns.',
+    cautionMessage: '',
+    unknownGrassMessage: 'Vendra II (fluazifop): kills or injures St. Augustine, Bermuda, Zoysia, and Bahia. Keep it off lawns.',
+  }),
   // EPA 91234-75 pages 36-41: St. Augustine on sod farms only; bermuda and zoysia are injured.
   Object.freeze({
     key: 'torocity',
@@ -280,7 +303,7 @@ const BRIEF_LINES_BY_GRASS = Object.freeze({
     heading: 'St. Augustine on file',
     lines: Object.freeze([
       'Do not spray Drive XLR8, Monument, Tribute Total, or Segment II on St. Augustine.',
-      'Do NOT spray SpeedZone Southern / EW on any St. Augustine lawn, whatever the variety (Waves rule). Recognition / Fusilade II: never on ProVista, Captiva, or Seville.',
+      'Do NOT spray SpeedZone Southern / EW on any St. Augustine lawn unless its variety is on file and the label allows it (Waves rule). Recognition / Fusilade II: never on ProVista, Captiva, or Seville.',
     ]),
   }),
   unknown: Object.freeze({
@@ -352,11 +375,18 @@ function patchGrassesOf(known, otherGrasses) {
   return patches;
 }
 
-function resolveRuleForGrass(rule, { grassType = null, otherGrasses = [] } = {}) {
+// A St. Augustine variety SpeedZone Southern may go on: its own note, with the label's temperatures.
+function confirmedVarietyMessage(rule, known, cultivar) {
+  if (rule.key !== 'speedzone_southern' || known !== 'st_augustine') return null;
+  const { hold, note } = speedzoneOnStAugustine(cultivar);
+  return hold ? null : [rule.cautionMessage, note].filter(Boolean).join(' ');
+}
+
+function resolveRuleForGrass(rule, { grassType = null, otherGrasses = [], cultivar = null } = {}) {
   const known = normalizedKnownGrass(grassType);
   const messages = [];
   const pushUnique = (msg) => { if (msg && !messages.includes(msg)) messages.push(msg); };
-  pushUnique(known ? messageForGrass(rule, known) : rule.unknownGrassMessage);
+  pushUnique(known ? confirmedVarietyMessage(rule, known, cultivar) || messageForGrass(rule, known) : rule.unknownGrassMessage);
   for (const patch of patchGrassesOf(known, otherGrasses)) {
     pushUnique(messageForGrass(rule, patch));
   }
@@ -368,10 +398,10 @@ function resolveRuleForGrass(rule, { grassType = null, otherGrasses = [] } = {})
     : null;
 }
 
-function activeGrassProductRules({ grassType = null, otherGrasses = [] } = {}) {
+function activeGrassProductRules({ grassType = null, otherGrasses = [], cultivar = null } = {}) {
   const rules = [];
   for (const rule of PRODUCT_GRASS_RULES) {
-    const resolved = resolveRuleForGrass(rule, { grassType, otherGrasses });
+    const resolved = resolveRuleForGrass(rule, { grassType, otherGrasses, cultivar });
     if (resolved) rules.push(resolved);
   }
   const known = normalizedKnownGrass(grassType);
@@ -446,6 +476,8 @@ function mergeOtherGrasses(baseList, extras) {
   return merged;
 }
 
+const cultivarOf = (profile) => (profile?.cultivar ? { cultivar: profile.cultivar } : {});
+
 function buildResolvedProfile(profile, legacyText) {
   const baseOther = normalizeOtherGrasses(profile?.other_grasses);
   const profileGrass = normalizeGrassType(profile?.grass_type) || normalizeGrassType(profile?.track_key);
@@ -454,7 +486,7 @@ function buildResolvedProfile(profile, legacyText) {
   const legacyExtras = extraLegacyPatchGrasses(legacySource, grassKey);
   const withLegacyExtras = mergeOtherGrasses(baseOther, legacyExtras);
   if (!recordedGrassNamesBahia(profile, legacySource) || grassKey === 'bahia') {
-    return { grassType: grassKey, otherGrasses: withLegacyExtras };
+    return { grassType: grassKey, otherGrasses: withLegacyExtras, ...cultivarOf(profile) };
   }
   return {
     grassType: grassKey || 'bahia',

@@ -50,7 +50,7 @@ describe('the stock check', () => {
 
   test('no Gentrol, or too little, never holds the visit while Tekko is on hand', async () => {
     expect(held(await readiness(0, 16))).toEqual([]);
-    expect(held(await readiness(4, 16))).toEqual([]);
+    expect(held(await readiness(1, 16))).toEqual([]);
   });
 
   test('a Tekko count too small for the job does not hide a Gentrol shortage', async () => {
@@ -62,11 +62,18 @@ describe('the stock check', () => {
 
   test('with neither, or too little Gentrol and no Tekko, it does', async () => {
     expect(held(await readiness(0, 0))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
-    expect(held(await readiness(4, 0))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
+    expect(held(await readiness(1, 0))).toEqual([expect.stringContaining('Gentrol Complete EC3')]);
   });
 });
 
 test('the buy list, which reads no stock counts, plans Gentrol and never both', () => {
   const { items } = plannedVisitUse(facts, { catalog: catalog(null, null) });
   expect(items.map((item) => item.productId)).toEqual(['a', 'g']);
+});
+
+test('the German roach mix goes in the 1 gallon B&G only, and the buy list counts one', () => {
+  const rows = protocols.cockroach.visits[0].mixRates.filter((row) => row.perGallon);
+  expect(rows.map((row) => row.sprayers)).toEqual([['bg_1_gal'], ['bg_1_gal'], ['bg_1_gal']]);
+  const { items } = plannedVisitUse(facts, { catalog: catalog(null, null) });
+  expect(items.map((item) => item.need)).toEqual([10, 1.3]);
 });

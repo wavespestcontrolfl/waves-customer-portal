@@ -27,7 +27,7 @@ jest.mock('../services/review-ask-history', () => {
   return {
     ...actual,
     deliveredAskRows: jest.fn(async () => []),
-    lastDeliveredAskAt: jest.fn(async () => null),
+    lastUnresolvedAskAt: jest.fn(async () => null),
   };
 });
 
@@ -157,7 +157,6 @@ describe('Review 5:00 PM ET cutoff ("same-day ok", owner 2026-12-18)', () => {
     db.mockImplementation((table) => makeBuilder(table));
 
     const sendSpy = jest.spyOn(ReviewService, 'sendOutreachTouch').mockResolvedValue({ ok: true, sent: true });
-    const statsSpy = jest.spyOn(ReviewService, 'getDeliveredAskStats').mockResolvedValue({ count: 1 });
     const manualSpy = jest.spyOn(ReviewService, 'manualReviewAskSentRecently').mockResolvedValue(false);
     try {
       const res = await ReviewService._runSequenceStepUnlocked('seq-evening-1');
@@ -170,7 +169,6 @@ describe('Review 5:00 PM ET cutoff ("same-day ok", owner 2026-12-18)', () => {
       expect(updates.some((u) => u.table === 'review_sequences' && JSON.parse(u.payload.decision).reason === 'evening_cutoff')).toBe(true);
     } finally {
       sendSpy.mockRestore();
-      statsSpy.mockRestore();
       manualSpy.mockRestore();
       jest.useRealTimers();
     }

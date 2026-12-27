@@ -47,7 +47,7 @@ it('opens a problem over the stop, and tries again when it does not load', async
 it('shows what was used last time, by short name', () => {
   show({ lookFor: [], lastProducts: { date: '2026-11-20', callback: true, products: [{ name: 'LESCO 90/10 Nonionic Surfactant', amount: '1.28 fl oz' }, { name: 'Celsius WG', amount: null }] } });
   expect(screen.getByRole('heading', { name: 'Used last time, November 20 (callback)' })).toBeInTheDocument();
-  expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['90/10 Surfactant1.28 fl oz', 'Celsius WG']);
+  expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['90/10 Surfactant1.28 fl oz', 'Celsius']);
 });
 
 it('says so when last time could not be checked, and shows nothing when there is nothing', () => {

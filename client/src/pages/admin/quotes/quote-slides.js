@@ -2,7 +2,7 @@
 // The cards of the Dashboard tab in Quotes, from GET /admin/leads/analytics/quotes and the open estimates. Pure: no React,
 // no fetches. A slide's shape is in SliderCard.jsx; `words` are what else finds it in the search box.
 import { CHART_ALERT, CHART_BAR, CHART_BAR_SOFT } from "../../../components/dashboard/chartPrimitives";
-import { day, ENOUGH, pct, row, timeOf } from "../../../components/dashboard/slide-parts";
+import { change, day, ENOUGH, pct, row, timeOf } from "../../../components/dashboard/slide-parts";
 import { blankSlide, money } from "../dashboard/key-numbers";
 import { compact, sum } from "../dashboard/money-cards";
 import { isCallTodayEstimate } from "@estimate-call-today";
@@ -28,14 +28,21 @@ function wonAndLost(feed, of, format, text) {
     line: feed.buckets.map((b) => ({ ...timeOf(b, feed), amount: b.won[of], bad: b.lost[of], value: `${format(b.won[of])} won, ${format(b.lost[of])} lost`, text: text(b.won[of]) })),
   };
 }
+// Which side is ahead, with the bigger number first.
+function wonOrLost(feed, of, what, show) {
+  const [won, lost] = ["won", "lost"].map((side) => sum(feed.buckets, (b) => b[side][of]));
+  if (show(won) === show(lost)) return `You won as many ${what} as you lost, ${show(won)} each`;
+  if (won > lost) return `You won more ${what} than you lost, ${show(won)} to ${show(lost)}`;
+  return `You lost more ${what} than you won, ${show(lost)} to ${show(won)}`;
+}
 const noneDecided = (feed) => feed.buckets.every((b) => b.won.count + b.lost.count === 0);
 function wonLost(feed) {
   if (noneDecided(feed)) return { say: "None won or lost yet" };
-  return { say: `${sum(feed.buckets, (b) => b.won.count)} won, ${sum(feed.buckets, (b) => b.lost.count)} lost`, ...wonAndLost(feed, "count", String, String) };
+  return { say: wonOrLost(feed, "count", "quotes", String), ...wonAndLost(feed, "count", String, String) };
 }
 function value(feed) {
   if (noneDecided(feed)) return { say: "No dollars won yet" };
-  return { say: `${money(sum(feed.buckets, (b) => b.won.value))} won`, ...wonAndLost(feed, "value", money, compact) };
+  return { say: wonOrLost(feed, "value", "dollars", money), ...wonAndLost(feed, "value", money, compact) };
 }
 
 function steps({ steps: { asked, contacted, sent, opened, won } }) {
@@ -83,8 +90,10 @@ function officeSpeed({ speed: all }) {
 function usualWait(feed) {
   const known = feed.buckets.filter((b) => b.speed.minutes != null);
   if (!known.length) return { say: "No first answer yet" };
+  const [first, last] = [known[0].speed, known.at(-1).speed];
+  const moved = Math.min(first.people, last.people) >= ENOUGH ? change(first.minutes, last.minutes, duration) : "";
   return {
-    say: `Missed calls and messages: ${duration(known.at(-1).speed.minutes)} to first answer`,
+    say: `Missed calls and messages wait ${duration(last.minutes)} for a first answer${moved}`,
     unfinished: feed.unfinished && known.length > 1 && known.at(-1) === feed.buckets.at(-1),
     line: known.map((b) => ({ ...timeOf(b, feed), amount: b.speed.minutes, value: duration(b.speed.minutes), text: shortTime(b.speed.minutes) })),
   };
@@ -111,12 +120,18 @@ const REASONS = {
   archived_unresolved: "Put away without an answer", declined_by_customer: "Said no online",
 };
 const reasonWords = (reason) => REASONS[reason] || reason.replace(/_/g, " ");
+function lostWords([top, next], all) {
+  if (top.count === next?.count) return "No one reason loses the most";
+  const share = `${pct(top.count, all)}% of losses`;
+  if (top.reason === "none") return `${share} have no reason given`;
+  return top.reason === "price" ? `Price loses the most, ${share}` : `${reasonWords(top.reason)} is the top reason you lose, ${share}`;
+}
 function lostReasons({ lostReasons: reasons }) {
   const all = sum(reasons, (r) => r.count);
   if (!all) return { say: "Nobody lost" };
   const [top] = reasons;
   return {
-    say: { price: "Price loses the most", none: "Most have no reason given" }[top.reason] || `Top reason: ${reasonWords(top.reason)}`,
+    say: lostWords(reasons, all),
     rows: reasons.slice(0, TOP_ROWS).map((r) => row(r.reason, reasonWords(r.reason), r.count, r === top ? CHART_BAR : CHART_BAR_SOFT, `${r.count} (${pct(r.count, all)}%)`)),
   };
 }
@@ -126,19 +141,25 @@ function services({ services: lines }) {
   if (!shown.length) return { say: "None won or lost yet" };
   const [best] = shown.filter((s) => s.total >= ENOUGH).sort((a, b) => b.winRatePct - a.winRatePct);
   return {
-    say: best ? `${best.label} wins ${Math.round(best.winRatePct)}%` : "Too few to name a winner", whole: 100,
+    say: best ? `${best.label} wins the most often, ${Math.round(best.winRatePct)}% of the time` : "Too few to name a winner", whole: 100,
     rows: shown.map((s) => row(s.key, s.label, s.winRatePct, s === best ? CHART_BAR : CHART_BAR_SOFT, `${Math.round(s.winRatePct)}% of ${s.total}`)),
   };
 }
 
 // What needs someone now, whatever the time picked. Each row is the list it opens.
 const NEEDS = [["call_today", isCallTodayEstimate], ["follow_up_overdue", isFollowUpOverdueEstimate, CHART_ALERT], ["going_cold", isGoingColdEstimate]];
+function openWords(open) {
+  if (!open.length) return "No quotes are open";
+  const worth = sum(open, (e) => Number(e.monthlyTotal) || 0);
+  const are = open.length === 1 ? "is" : "are";
+  return worth ? `${count(open.length, "open quote")} ${are} worth ${money(worth)} a month` : `${count(open.length, "quote")} ${are} open`; // one-time work has no monthly price
+}
 function openNow({ estimates, truncated, newLeads }, { onList }) {
   const live = estimates.filter((e) => !e.archivedAt);
   const open = live.filter((e) => isSentGroupEstimate({ ...e, _class: classifyEstimateForPipeline(e) })); // what typing "sent" lists
   const needs = NEEDS.map(([list, isOne, color]) => row(list, estimateListWords(list), live.filter((e) => isOne(e)).length, color));
   return {
-    say: `${open.length} open now, ${money(sum(open, (e) => Number(e.monthlyTotal) || 0))} a month`, note: truncated && "Older estimates are not counted",
+    say: openWords(open), note: truncated && "Older estimates are not counted",
     rows: [row("new", "New, not contacted", newLeads, CHART_ALERT), ...needs].map((r) => ({ ...r, onPick: () => onList(r.key) })),
   };
 }

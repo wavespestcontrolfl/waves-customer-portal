@@ -243,7 +243,7 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
     } finally { await cleanup(f); }
   });
 
-  test('Arena yearly amount: a second pass at 0.147 oz after one old 0.29 oz pass is flagged for the amount only; after one 0.147 pass it is not flagged', async () => {
+  test('Arena yearly amount: a second pass at 0.147 oz after one old 0.29 oz pass is flagged for the amount; after one 0.147 pass the amount fits, and either way it is the second of the year', async () => {
     for (const [prior, flagged] of [[0.29, true], [0.147, false]]) {
       const f = await seedLawnVisit({ priorApplications: 0 });
       try {
@@ -262,7 +262,7 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
         // Only the amount finding is asserted: early in the year the 56-day spacing can add its own line.
         const amountLine = 'Recorded. The office will review: Arena 50 WDG is over its yearly amount limit.';
         expect((out.body.completionAdvisories || []).includes(amountLine)).toBe(flagged);
-        expect((out.body.completionAdvisories || []).some((line) => /yearly application limit/.test(line))).toBe(false);
+        expect((out.body.completionAdvisories || []).some((line) => /yearly application limit/.test(line))).toBe(true);
       } finally { await cleanup(f); }
     }
   });

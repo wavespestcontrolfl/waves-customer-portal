@@ -42,7 +42,8 @@ describe('protocol card mix rates', () => {
           expect([at, UNITS.has(row.perGallon.unit)]).toEqual([at, true]);
           if (row.perGallon.amountMax != null) expect(row.perGallon.amountMax).toBeGreaterThan(row.perGallon.amount);
           expect([at, row.sprayers.length > 0 && row.sprayers.every((key) => SPRAYERS.has(key))]).toEqual([at, true]);
-          expect([at, typeof row.sprayVolume]).toEqual([at, 'string']);
+          // How much ground a tank covers: the row's own words, or each tank's (`tankUse`); a partner goes at its lead's.
+          expect([at, typeof (row.sprayVolume || row.tankUse?.[4] || row.mixedWith)]).toEqual([at, 'string']);
         } else {
           expect([at, typeof row.dose]).toEqual([at, 'string']);
           expect(row.sprayers).toBeUndefined();

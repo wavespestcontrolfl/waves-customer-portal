@@ -72,10 +72,10 @@ describe('MobileDispatchList technician workflow', () => {
     expect(screen.getByText(/Pest Control · Alex Tech/)).toBeVisible();
     expect(screen.getByText('65% rain')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Tech En Route' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Protocol' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Products' })).toBeVisible();
     rerender(<MobileDispatchList {...props} services={[{ ...visit, technicianId: null, technicianName: null }]} />);
     expect(screen.getByRole('button', { name: 'Assign technician' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Protocol' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Products' })).toBeVisible();
   });
 
   it('offers technician assignment for an unassigned appointment and refreshes after success', async () => {
@@ -214,14 +214,14 @@ describe('MobileDispatchList protocol opener', () => {
       />,
     );
 
-    const trigger = screen.getByRole('button', { name: 'Protocol' });
+    const trigger = screen.getByRole('button', { name: 'Products' });
     fireEvent.click(trigger);
 
     expect(onProtocol).toHaveBeenCalledWith(SERVICE);
     expect(focusedAtOpen).toBe(trigger);
   });
 
-  it('gives a lawn stop one Protocol button and no separate Plan button (the Plan lives in the panel)', () => {
+  it('gives a lawn stop one Products button and no separate Plan button (the Plan lives in the panel)', () => {
     render(
       <MobileDispatchList
         date="2026-07-15"
@@ -229,7 +229,7 @@ describe('MobileDispatchList protocol opener', () => {
         onProtocol={vi.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Protocol' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Products' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Treatment plan' })).not.toBeInTheDocument();
   });
 });
@@ -698,7 +698,7 @@ describe('MobileDispatchList card button labels', () => {
       />,
     );
     expect(screen.getByRole('button', { name: 'Technician: Alex Tech' })).toHaveTextContent(/^Tech$/);
-    expect(screen.getByRole('button', { name: 'Protocol' })).toHaveTextContent('Protocol');
+    expect(screen.getByRole('button', { name: 'Products' })).toHaveTextContent('Products');
     expect(screen.getByRole('button', { name: 'Tech En Route' })).toHaveTextContent('En route');
     expect(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' })).toHaveTextContent('Map');
   });
@@ -1037,7 +1037,7 @@ it('renders word buttons in the owner’s order and uniform weight in route tota
     // One sliding row of plain words; the first ones show before a slide.
     const actionsRow = container.querySelector('.phone-stop-actions');
     expect(actionsRow.querySelector('svg')).toBeNull();
-    expect([...actionsRow.children].map((el) => el.textContent)).toEqual(['Map', 'En route', 'Move', 'Block', 'Call', 'Text', 'Brief', 'Protocol', 'More']);
+    expect([...actionsRow.children].map((el) => el.textContent)).toEqual(['Map', 'En route', 'Move', 'Block', 'Call', 'Text', 'Brief', 'Products', 'More']);
   } finally {
     vi.useRealTimers();
   }

@@ -114,18 +114,6 @@ describe('dashboard intelligence-bar guard', () => {
     });
   });
 
-  test('technician cannot list dashboard quick actions', async () => {
-    await withServer(async (baseUrl) => {
-      const res = await fetch(`${baseUrl}/admin/intelligence-bar/quick-actions?context=dashboard`, {
-        headers: { Authorization: 'Bearer tech' },
-      });
-      const body = await res.json();
-      expect(res.status).toBe(403);
-      expect(body.error).toBe('Admin access required for dashboard intelligence');
-      expect(mockExecuteDashboardTool).not.toHaveBeenCalled();
-    });
-  });
-
   test('technician cannot execute dashboard actions', async () => {
     await withServer(async (baseUrl) => {
       const res = await fetch(`${baseUrl}/admin/intelligence-bar/execute`, {

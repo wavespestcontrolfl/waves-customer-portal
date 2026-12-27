@@ -15,6 +15,8 @@ const { spreaderInfoForProduct } = require('../services/spreader-settings');
 const { resolveProductUseSites } = require('../services/product-use-rates');
 const { photoFile } = require('../services/species-library-photos');
 const { approvedStaffEntry, lookAlikesOf, staffEntry } = require('../services/species-staff-entry');
+const { calculatorUses, notUsed } = require('../config/label-rate-steps');
+const { grassNotes } = require('../config/grass-notes');
 const { approvedPhotos, approvedPhotosOf } = require('../services/pest-id-photos');
 const { productDocumentUrl, readDocument } = require('../services/product-document-cache');
 const { GUIDE_PATHS, loadLawnGuides } = require('../services/lawn-guides');
@@ -76,7 +78,7 @@ function productRateFields(p) {
     defaultRate: rateAllowed ? p.default_rate : null,
     defaultUnit: rateAllowed ? p.default_unit : null,
     rateNote: rateAllowed ? null : (resolved.rateNote || 'Check product label for current application rate.'),
-    useSiteRates: resolved.sites,
+    useSiteRates: calculatorUses(p.name, resolved.sites),
     defaultSite: resolved.defaultSite,
   };
 }
@@ -113,6 +115,8 @@ function formatReferenceProduct(p) {
     netBagWeightLb,
     burnOrSiteWarning: p.burn_or_site_warning ? technicianText(p.burn_or_site_warning) : null,
     techSelectable: p.tech_selectable !== false,
+    ...(notUsed(p.name) ? { notUsed: true } : {}),
+    grassNotes: grassNotes(p.name),
     labelVerified: Boolean(p.label_verified_at),
     inStock: Number(p.inventory_on_hand || 0) > 0,
     ...formatReferenceProductSafety(p),

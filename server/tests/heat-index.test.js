@@ -68,7 +68,7 @@ describe('heatSafetyFromRows', () => {
   test('extreme above 115°F', () => {
     const out = heatSafetyFromRows([rowAt('2 pm', 100, 50)], label);
     expect(out).toMatchObject({ heatIndexF: 118, at: '2 pm', level: 'extreme' });
-    expect(out.text).toBe('Heat index 118°F at 2 pm — extreme heat. Drink water every 15 minutes. Rest in the shade often. Watch each other for heat illness.');
+    expect(out.text).toBe('Heat index 118°F at 2 pm, extreme heat. Drink water every 15 minutes. Rest in the shade often. Watch each other for heat illness.');
   });
 
   test('no line below High, with no humidity, or with no rows', () => {

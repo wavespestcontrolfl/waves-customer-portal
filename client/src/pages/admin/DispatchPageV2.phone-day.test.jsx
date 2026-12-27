@@ -144,8 +144,8 @@ describe('Today on a phone', () => {
     const next = await row('visit-2');
     const labels = (r) => [...r.getByRole('button', { name: /^More actions/ }).parentElement.children].map((el) => el.textContent);
     const office = role === 'admin' ? ['Move', 'Block'] : [];
-    expect(labels(next)).toEqual(['Map', 'En route', ...office, 'Call', 'Text', 'Brief', 'Protocol', 'More']);
-    expect(labels(now)).toEqual(['Map', ...office, 'Call', 'Text', 'Brief', 'Protocol', 'More']);
+    expect(labels(next)).toEqual(['Map', 'En route', ...office, 'Call', 'Text', 'Brief', 'Products', 'More']);
+    expect(labels(now)).toEqual(['Map', ...office, 'Call', 'Text', 'Brief', 'Products', 'More']);
     expect(now.getByText('On site')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Close out' })).toBeNull();
   });
@@ -232,7 +232,7 @@ describe('Today on a phone', () => {
       : answer(url, init)));
     renderPage({ role: 'admin', isMobile: true });
 
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Add Taurus SC' }))[0]);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Order Taurus SC' }))[0]);
     await waitFor(() => expect(screen.getAllByLabelText('1 on the order list')).toHaveLength(2));
   });
 
@@ -289,7 +289,7 @@ describe('A phone that gets no answer', () => {
     const stop = await row('visit-1');
     expect(document.querySelector('[data-compact-day="true"]')).toBeInTheDocument();
     expect([...stop.getByRole('button', { name: /^More actions/ }).parentElement.children].map((el) => el.textContent))
-      .toEqual(['Map', 'En route', 'Call', 'Text', 'Brief', 'Protocol', 'More']);
+      .toEqual(['Map', 'En route', 'Call', 'Text', 'Brief', 'Products', 'More']);
     expect((await line()).textContent).toMatch(/^No signalSaved \d+:\d\d [AP]M$/);
     expect(screen.queryByRole('button', { name: /open hour/ })).toBeNull();
     expect(screen.queryByText(/open hrs|left$|Weather/)).toBeNull();

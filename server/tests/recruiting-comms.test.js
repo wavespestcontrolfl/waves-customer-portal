@@ -963,14 +963,14 @@ describe('sendStageComms — invite supersedes queued invites; suppression looku
     expect(mockDb.__tables.sms_log.find((r) => r.id === 'q1').status).toBe('scheduled');
   });
 
-  test('an admin-clicked interview invite carries admin attribution but NOT the send-window operator exemption (Codex r24 P2)', async () => {
+  test('an admin-clicked interview invite carries admin attribution and goes at any hour (owner 2026-12-26)', async () => {
     mockRenderSmsTemplate.mockResolvedValue('Pick a time: https://x/careers/interview/a');
     mockSendCustomerMessage.mockResolvedValue({ sent: true, blocked: false, deliveryOutcome: 'accepted' });
     const app = baseApp({ interview_token: 'a'.repeat(64) });
     mockDb.__tables.job_applications.push({ ...app, comms_history: [] });
     await RecruitingComms.sendStageComms(app, 'interview_invite', { sms: true, email: false, by: 'tech-1' });
     const input = mockSendCustomerMessage.mock.calls[0][0];
-    expect(input.operatorInitiated).toBeUndefined();
+    expect(input.operatorInitiated).toBe(true);
     expect(input.metadata.adminUserId).toBe('tech-1');
   });
 

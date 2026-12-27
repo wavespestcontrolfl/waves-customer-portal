@@ -185,10 +185,14 @@ describe('checkSendWindow validator', () => {
     expect(res.ok).toBe(false);
   });
 
+  test.each(['tech_estimate_send', 'tech_walkup_estimate_send', 'walkup_link_text', 'admin_referral_partner_headsup'])(
+    'a text sent by hand goes at night: %s (owner 2026-12-26)', (entryPoint) => {
+      expect(checkSendWindow({ ...SMS, entryPoint }, null, null, EVENING_ET)).toEqual({ ok: true });
+    });
+
   test('booking side-effect and automation entry points stay fenced', () => {
     // moving_auto_send: the app's own send of a new-home estimate (services/moving-auto-send.js).
-    // tech_estimate_send: a technician's estimate text from the phone (services/tech-estimate-send.js); held to the same window.
-    for (const entryPoint of ['admin_recurring_appointment_created', 'appointment_reminder_cron', 'invoice_followup_sequence', 'moving_auto_send', 'tech_estimate_send']) {
+    for (const entryPoint of ['admin_recurring_appointment_created', 'appointment_reminder_cron', 'invoice_followup_sequence', 'moving_auto_send', 'review_outreach_touch', 'review_request_send', 'recruiting_comms']) {
       const res = checkSendWindow({ ...SMS, entryPoint }, null, null, EVENING_ET);
       expect(res.ok).toBe(false);
       expect(res.code).toBe('QUIET_HOURS_HOLD');

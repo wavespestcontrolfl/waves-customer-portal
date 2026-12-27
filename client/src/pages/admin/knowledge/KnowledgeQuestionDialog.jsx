@@ -2,7 +2,7 @@
 import { useRef, useState } from "react";
 import {
   ActionFeedback,
-  Button,
+  Button, CloseButton,
   Dialog,
   DialogBody,
   DialogHeader,
@@ -53,13 +53,7 @@ export default function KnowledgeQuestionDialog({ open, onClose }) {
         <DialogHeader>
           <div className="flex items-center justify-between gap-3">
             <DialogTitle>Ask the knowledge base</DialogTitle>
-            <Button
-              variant="ghost"
-              onClick={onClose}
-              aria-label="Close question dialog"
-            >
-              Close
-            </Button>
+            <CloseButton onClick={onClose} label="Close question dialog" />
           </div>
         </DialogHeader>
         <DialogBody className="space-y-4">

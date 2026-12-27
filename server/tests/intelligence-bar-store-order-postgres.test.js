@@ -119,6 +119,12 @@ const BRANCHES = { SITEONE_BRANCHES: '901|Northside|#901;902|Southside|#902', SI
     const { vendor_sku: sku } = await mockTrx('vendor_pricing').where({ product_id: (await row(line.id)).product_id }).first();
     const short = await priced(1, { adapter: { packagedQuantity: true, quoteOrder: async () => ({ totalCents: 21400, inStock: 0, short: [sku] }) } });
     expect(words(short)).toContain(`The store does not show enough of: ${line.name}. It is still ordered`);
+    expect(words(short)).not.toContain('Charged online');
+    await mockTrx('product_restock_requests').where({ id: line.id }).update({ metadata: '{}' });
+    const card = await priced(1, { adapter: { packagedQuantity: true, quoteOrder: async () => ({ totalCents: 21400, inStock: 1, payCard: 'Spark-4321' }) } });
+    expect(words(card)).toContain('Charged online to the card saved at the store, Spark-4321');
+    expect(await confirm('buy_store_order', card)).toMatchObject({ success: true });
+    expect((await row(line.id)).metadata.cart).toMatchObject({ payCard: 'Spark-4321' });
   });
 
   test('a store or a branch is asked for, never picked', async () => {

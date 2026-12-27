@@ -8,13 +8,15 @@ import { ActionFeedback, SearchInput } from "../../../components/ui";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { quoteSlides, slideMatches } from "./quote-slides";
 
+const FEED = "/admin/leads/analytics/quotes";
+
 /** `readEstimates` answers { rows, truncated }, the open estimates. `onList(list)` opens the list a row of Open counts, `onLead(id)` one lead. */
 export default function QuotesDashboard({ readEstimates, onList, onLead }) {
   const [period, setPeriod] = usePeriod("6m");
   const [typed, setTyped] = useState("");
   const saves = useSaves();
-  const charts = useRead(useCallback(() => readCharts("/admin/leads/analytics/quotes", period), [period]), saves);
-  const open = useRead(useCallback(async () => {
+  const charts = useRead(`${FEED}:${period}`, useCallback(() => readCharts(FEED, period), [period]), saves);
+  const open = useRead("quotes-open", useCallback(async () => {
     const [{ rows, truncated }, leads] = await Promise.all([readEstimates(), adminFetch("/admin/leads?status=new&limit=1")]);
     return { estimates: rows, truncated, newLeads: Number(leads.total) || 0 };
   }, [readEstimates]), saves);
@@ -30,7 +32,7 @@ export default function QuotesDashboard({ readEstimates, onList, onLead }) {
         <ActionFeedback error onRetry={() => failed.forEach((feed) => feed.retry())}>Some charts could not be loaded.</ActionFeedback>
       )}
       {shown.length === 0 && <p role="status" className="m-0 text-14 text-ink-secondary">No charts match.</p>}
-      <ChartGrid slides={shown} old={charts.old} />
+      <ChartGrid slides={shown} old={charts.old || open.old} />
     </div>
   );
 }

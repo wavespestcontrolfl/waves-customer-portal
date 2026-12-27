@@ -48,14 +48,14 @@ function ProblemRow({ problem, onOpen, D }) {
   </li>;
 }
 
-function LookFor({ problems, month, request, D }) {
+function LookFor({ problems, month, pest, request, D }) {
   const [all, setAll] = useState(false);
   const [opened, setOpened] = useState(null);
   if (!problems?.length) return null;
   // A button for one more row would take as much room as the row.
   const shown = all || problems.length <= FIRST + 1 ? problems : problems.slice(0, FIRST);
   return <section>
-    <h4 style={headingStyle}>{month ? `Look for in ${month}` : 'Look for'}</h4>
+    <h4 style={headingStyle}>{pest ? `Which ${pest}?` : month ? `Look for in ${month}` : 'Look for'}</h4>
     <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>{shown.map((problem) => <ProblemRow key={problem.id} problem={problem} onOpen={setOpened} D={D} />)}</ul>
     {problems.length > shown.length && <button type="button" onClick={() => setAll(true)} style={{ ...D.action, width: '100%' }}>Show all {problems.length}</button>}
     {opened && <ProblemSheet problem={opened} request={request} onClose={() => setOpened(null)} D={D} />}
@@ -79,6 +79,6 @@ function LastProducts({ last, D }) {
 export default function StopLookFor({ card, request, D }) {
   return <div style={{ fontSize: 16, lineHeight: 1.6, color: D.heading, overflowWrap: 'anywhere' }}>
     <LastProducts last={card.lastProducts} D={D} />
-    <LookFor problems={card.lookFor} month={formatETDateOnly(card.scheduledDate, { month: 'long' })} request={request} D={D} />
+    <LookFor problems={card.lookFor} pest={card.protocol?.procedure?.forPest} month={formatETDateOnly(card.scheduledDate, { month: 'long' })} request={request} D={D} />
   </div>;
 }

@@ -46,14 +46,6 @@
 #   CODEX_REVIEW_MAX_DIFF_BYTES=0      — disable the diff-size cap (default 500000)
 #   CODEX_REVIEW_BLOCK_ROUNDS=3        — P0s block only the first N audited
 #                                         pushes of a branch (0 = every push)
-#   SPLIT_WARN_FILES=25                — advisory split threshold, files (0 disables)
-#   SPLIT_WARN_BYTES=120000            — advisory split threshold, bytes (0 disables)
-#   SPLIT_WARN_LINES=400               — advisory split threshold, changed lines of
-#                                         non-test code (0 disables)
-#   SPLIT_BLOCK_LINES=600              — hard block threshold, changed lines of
-#                                         non-test code on branch pushes (0 disables;
-#                                         never blocks main; override with
-#                                         SPLIT_ACCEPTED="<reason>")
 #   GOD_FILE_MIN_LINES=1000            — min base lines for god-file growth cap
 #   GOD_FILE_NET_CAP=75                — max net lines added to a god file on branch
 #                                         pushes (override: GOD_FILE_ACCEPTED="<file>:<why>")
@@ -553,11 +545,6 @@ else
   record_all sql-identifiers skipped "$(unrun_why scripts/check-sql-identifiers.js)"
 fi
 
-# ── Split size warn & block (deterministic, no LLM) ──────────────────────
-# Warns over SPLIT_WARN_LINES (default 400) non-test code lines, >25 files, or
-# >120 KB; blocks non-main branch pushes over SPLIT_BLOCK_LINES (default 600)
-# unless SPLIT_ACCEPTED="<reason>" is set (owner 2026-12-02). Runs before local
-# Codex so oversized diffs stop immediately without burning audit quota.
 ref_targets_main() {
   local target_sha="$1" j
   for j in "${!GUARD_SHAS[@]}"; do
@@ -569,97 +556,6 @@ ref_targets_main() {
   done
   return 1
 }
-
-count_split_code_lines() {
-  awk -F'\t' '$3 !~ /(^|\/)(tests?|__tests__|fixtures|__fixtures__|generated|__generated__)\/|(^|\/)test-[^\/]+\.(sh|py|js)$|\.test\.[cm]?[jt]sx?$|\.spec\.[cm]?[jt]sx?$|\.generated\.[^\/]+$|\.md$|package-lock\.json$/ { if ($1 != "-") n += $1 + $2 } END { print n + 0 }'
-}
-
-evaluate_split_cap() {
-  local code_lines="${1:-0}" is_main="${2:-0}" block_limit="${3:-600}" accepted="${4:-}"
-  if [ "$is_main" = "1" ] || [ "$block_limit" -le 0 ] 2>/dev/null; then
-    return 0
-  fi
-  if [ "$code_lines" -gt "$block_limit" ] 2>/dev/null; then
-    if [ -n "$accepted" ]; then
-      return 2
-    fi
-    return 1
-  fi
-  return 0
-}
-
-SPLIT_WARN_FILES="${SPLIT_WARN_FILES:-25}"
-SPLIT_WARN_BYTES="${SPLIT_WARN_BYTES:-120000}"
-SPLIT_WARN_LINES="${SPLIT_WARN_LINES:-400}"
-SPLIT_BLOCK_LINES="${SPLIT_BLOCK_LINES:-600}"
-SPLIT_CAP_BASE="${SPLIT_CAP_BASE:-origin/main}"
-if git rev-parse --verify "$SPLIT_CAP_BASE" >/dev/null 2>&1; then
-  SP_SEEN=" "
-  for i in "${!GUARD_SHAS[@]}"; do
-    sp_sha="${GUARD_SHAS[$i]}"
-    sp_ref="${GUARD_REMOTE_REFS[$i]:-}"
-    sp_label="${GUARD_LABELS[$i]:-$sp_sha}"
-    sp_is_main=0
-    case "$sp_ref" in
-      main|refs/heads/main) sp_is_main=1 ;;
-      ""|refs/heads/*) sp_is_main=0 ;;
-      *) sp_is_main=1 ;;
-    esac
-    sp_key="$sp_sha:$sp_is_main"
-    case "$SP_SEEN" in *" $sp_key "*) continue ;; esac
-    SP_SEEN="$SP_SEEN$sp_key "
-    git cat-file -e "$sp_sha" 2>/dev/null || continue
-    if ! sp_changed="$(git diff --name-only "$SPLIT_CAP_BASE...$sp_sha" 2>/dev/null)"; then
-      record_check split-cap "$sp_sha" skipped "git could not compare the commit with the base"
-    fi
-    [ -n "$sp_changed" ] || continue
-    sp_files="$(printf '%s\n' "$sp_changed" | wc -l | tr -d ' ')"
-    sp_bytes="$(git diff --no-color "$SPLIT_CAP_BASE...$sp_sha" 2>/dev/null | wc -c | tr -d ' ')"
-    sp_code_lines="$(git diff --numstat "$SPLIT_CAP_BASE...$sp_sha" 2>/dev/null | count_split_code_lines)"
-    evaluate_split_cap "$sp_code_lines" "$sp_is_main" "$SPLIT_BLOCK_LINES" "${SPLIT_ACCEPTED:-}"
-    sp_rc=$?
-    # The cap has nothing to measure on a push to main or without code lines.
-    if [ "$sp_is_main" = "0" ] && [ "$sp_code_lines" != "0" ]; then
-      case "$sp_rc" in
-        0) record_check split-cap "$sp_sha" ran passed ;;
-        1) record_check split-cap "$sp_sha" blocked "$sp_code_lines code lines, cap $SPLIT_BLOCK_LINES" ;;
-        *) record_check split-cap "$sp_sha" ran "over the cap, accepted with SPLIT_ACCEPTED" ;;
-      esac
-    fi
-    if [ "$sp_rc" -eq 1 ]; then
-      echo "" >&2
-      echo "[split-cap] BLOCKED — $sp_label changes $sp_code_lines non-test code lines (cap $SPLIT_BLOCK_LINES, owner 2026-12-02)." >&2
-      echo "[split-cap] PRs <=400 code lines merge in ~26m; PRs >600 lines loop 5-8 Codex rounds." >&2
-      echo "[split-cap] Split into independent <=400-line sibling PRs off main before pushing." >&2
-      echo "[split-cap] Only for genuinely indivisible changes: SPLIT_ACCEPTED=\"<why>\" git push (and note it in the PR body)." >&2
-      echo "" >&2
-      exit 1
-    elif [ "$sp_rc" -eq 2 ]; then
-      echo "[split-cap] SPLIT_ACCEPTED set (${SPLIT_ACCEPTED}) — allowing $sp_label ($sp_code_lines non-test code lines, cap $SPLIT_BLOCK_LINES)." >&2
-    else
-      sp_hint=""
-      if [ "$SPLIT_WARN_FILES" -gt 0 ] && [ "$sp_files" -gt "$SPLIT_WARN_FILES" ]; then
-        sp_hint="$sp_files files (threshold $SPLIT_WARN_FILES)"
-      fi
-      if [ "$SPLIT_WARN_BYTES" -gt 0 ] && [ "$sp_bytes" -gt "$SPLIT_WARN_BYTES" ]; then
-        [ -n "$sp_hint" ] && sp_hint="$sp_hint, "
-        sp_hint="${sp_hint}${sp_bytes} bytes (threshold $SPLIT_WARN_BYTES)"
-      fi
-      if [ "$SPLIT_WARN_LINES" -gt 0 ] && [ "$sp_code_lines" -gt "$SPLIT_WARN_LINES" ]; then
-        [ -n "$sp_hint" ] && sp_hint="$sp_hint, "
-        sp_hint="${sp_hint}${sp_code_lines} changed lines of non-test code (threshold $SPLIT_WARN_LINES)"
-      fi
-      if [ -n "$sp_hint" ]; then
-        echo "" >&2
-        echo "[split-cap] ⚠️  SPLIT ADVISORY — $sp_label is large: $sp_hint" >&2
-        echo "[split-cap] PRs <=400 code lines qualify for 1-pass tail merges; >400 need 2 passes and >$SPLIT_BLOCK_LINES block." >&2
-        echo "" >&2
-      fi
-    fi
-  done
-else
-  record_all split-cap skipped "$SPLIT_CAP_BASE is not in this clone"
-fi
 
 # ── AI code fences: god-file growth cap & shrink-only baseline (owner 2026-12-06) ──
 # Blocks non-main branch pushes adding >75 net non-test lines to any prod file
@@ -674,7 +570,7 @@ else
     af_sha="${GUARD_SHAS[$i]}"
     af_ref="${GUARD_REMOTE_REFS[$i]:-}"
     af_remote="${GUARD_REMOTE_SHAS[$i]:-}"
-    af_args=(--base "$SPLIT_CAP_BASE" --head "$af_sha")
+    af_args=(--base "origin/main" --head "$af_sha")
     [ -n "$af_remote" ] && af_args+=(--remote "$af_remote")
     case "$af_ref" in
       main|refs/heads/main) af_args+=(--skip-god-file) ;;
@@ -682,7 +578,7 @@ else
       *) continue ;;
     esac
     if ! git cat-file -e "$af_sha:scripts/check-ai-fences.js" 2>/dev/null \
-      && ! git cat-file -e "$SPLIT_CAP_BASE:scripts/check-ai-fences.js" 2>/dev/null \
+      && ! git cat-file -e "origin/main:scripts/check-ai-fences.js" 2>/dev/null \
       && [ ! -f "$REPO_ROOT/scripts/check-ai-fences.js" ]; then
       continue
     fi

@@ -12,7 +12,6 @@ import {
   fmtInt,
   fmtMoney,
 } from "../../../../components/dashboard/charts";
-import { formatETDate } from "../../../../lib/timezone";
 import DashboardSection from "../DashboardSection";
 import FoldCard from "../FoldCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
@@ -20,6 +19,7 @@ import FunnelBySource from "../FunnelBySource";
 import LeadSourceActions from "../LeadSourceActions";
 import { CallProcessingCard, CallsThisMonth } from "../CallReports";
 import ServiceLineTiles from "../ServiceLineTiles";
+import { attributionHead, cityHead, funnelHead, leadSourceHead, revenueHead, serviceLineHead } from "../section-headlines";
 
 const periodTag = (feed, kpis) => feed?.period?.label || kpis?.periodLabel || "This month";
 
@@ -87,14 +87,9 @@ function LeadTiles({ kpis, kpiTargets, kpiHistory }) {
 }
 
 function RevenueCard({ data, compare }) {
-  const { deltas, period, against } = compare || {};
-  const delta = deltas?.revenue;
-  const change = delta != null ? `${delta >= 0 ? "↑" : "↓"} ${Math.abs(delta)}% vs ${against.label.toLowerCase()}` : "vs same days last month";
+  const { period, against } = compare || {};
   return (
-    <ChartCard
-      title={`Revenue — ${formatETDate(new Date(), { month: "long", year: "numeric" })}`}
-      sub={`${fmtMoney(data.kpis.revenueMTD)} · ${change}`}
-    >
+    <ChartCard {...revenueHead(data.kpis.revenueMTD, compare)}>
       <RevenueTrendArea current={period?.series || data.revenueChart?.daily} prior={against?.series} />
     </ChartCard>
   );
@@ -147,10 +142,7 @@ export default function GrowthSection({
 
       <div className="mb-4 grid grid-cols-1 gap-3 md:mb-5 md:grid-cols-2">
         {loaded && <RevenueCard data={data} compare={compare} />}
-        <ChartCard
-          title="Revenue by city"
-          sub={revenueByCity && `${fmtMoney(revenueByCity.total || 0)} · ${periodTag(revenueByCity, kpis)}`}
-        >
+        <ChartCard {...cityHead(revenueByCity, periodTag(revenueByCity, kpis))}>
           <DashboardFeed {...feed("revenueByCity", revenueByCity, "revenue by city")}>
             <RevenueByCity cities={revenueByCity?.cities} />
           </DashboardFeed>
@@ -171,18 +163,18 @@ export default function GrowthSection({
       </div>
 
       <StaleNote {...stale("serviceLines", serviceLines, "Service line numbers")} />
-      <FoldCard title="By service line" sub={periodTag(serviceLines, kpis)}>
+      <FoldCard {...serviceLineHead(serviceLines, periodTag(serviceLines, kpis))}>
         <ServiceLineTiles data={serviceLines} pending={pending.serviceLines} onRetry={onRetry} />
       </FoldCard>
 
       {/* Last 90 days whatever the period: server/services/capital-allocation.js. */}
-      <FoldCard title="Lead sources" sub="Last 90 days">
+      <FoldCard {...leadSourceHead(capAlloc)}>
         <DashboardFeed {...feed("capAlloc", capAlloc, "lead sources")}>
           <CapitalAllocationCard data={capAlloc} />
         </DashboardFeed>
       </FoldCard>
 
-      <FoldCard title="Marketing attribution" sub={periodTag(callsBySource, kpis)}>
+      <FoldCard {...attributionHead(attribution, periodTag(callsBySource, kpis))}>
         <DashboardFeed value={attribution} pending={attributionLoading} label="marketing attribution" onRetry={onRetry}>
           <AttributionScorecard
             callsBySource={callsBySource} leadsBySource={leadsBySource} channelMix={channelMix}
@@ -194,7 +186,7 @@ export default function GrowthSection({
       </FoldCard>
 
       <StaleNote {...stale("leadFunnel", leadFunnel, "Lead funnel")} />
-      <FoldCard title="Lead funnel" sub={periodTag(leadFunnel, kpis)}>
+      <FoldCard {...funnelHead(leadFunnel, periodTag(leadFunnel, kpis))}>
         <DashboardFeed {...feed("leadFunnel", leadFunnel, "lead funnel")}>
           <FunnelBySource data={leadFunnel} view={funnelView} onView={setFunnelView} />
         </DashboardFeed>

@@ -302,6 +302,7 @@ module.exports = {
   ACTIVE_SPRAYER_PRESETS,
   formatFieldAmount,
   resolveProductUseSites,
+  collectWarnings,
   calculateProductMix,
   calcGranularBagMath,
 };

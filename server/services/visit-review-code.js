@@ -3,7 +3,7 @@
  * { url: null } for a visit that gets no code, and never says why: a customer may be looking at the screen.
  *
  * No code when the Wrap-up's review ask was off or held back, before the results visit of a lawn or tree plan, when the customer wrote in with a problem lately, and
- * whenever the ordinary review link is refused (already reviewed, review texts off, an ask about to go out). The link
+ * for a customer who already reviewed, and whenever the ordinary review link is refused (review texts off, an ask about to go out). The link
  * is the one Quick Links shows as a code: making it sends nothing and does not count as asking.
  */
 const db = require('../models/db');
@@ -27,7 +27,7 @@ async function visitReviewCode(req, visitId) {
     .where({ 'scheduled_services.id': visitId, 'scheduled_services.status': 'completed' })
     .first('scheduled_services.customer_id');
   const customer = visit && await db('customers').where({ id: visit.customer_id }).whereNull('deleted_at').first();
-  if (!customer) return NO_CODE;
+  if (!customer || customer.has_left_google_review) return NO_CODE;
   const record = await require('./staff-review-text').visitRecord(visitId);
   if (!askWasOn(record?.structured_notes)) return NO_CODE;
   if (await require('./review-request').resultsVisitSkipFor({ customerId: customer.id, scheduledServiceId: visitId })) return NO_CODE;

@@ -192,14 +192,6 @@ describe('what each answer shows', () => {
     expect(calls.filter((c) => c.path === '/est-1' && c.method === 'GET')).toHaveLength(2);
   });
 
-  it('outside hours: the server message, and it stays his to send later', async () => {
-    const message = 'Texts go out between 8 AM and 8 PM. Send it then, or ask the office.';
-    await fail(409, { error: message, code: 'outside_hours' });
-    expect(await screen.findByText(message)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Send to customer' })).toBeInTheDocument();
-    expect(sendCalls()).toHaveLength(1);
-  });
-
   it('office_sends: the server message, then no Send button after the re-read', async () => {
     await fail(422, { error: 'This estimate has no mobile number. Ask the office to send it.', code: 'office_sends' }, { reread: { status: 'send_failed', canSend: false } });
     expect(await screen.findByText('This estimate has no mobile number. Ask the office to send it.')).toBeInTheDocument();
@@ -383,12 +375,12 @@ describe('what each answer shows', () => {
       expect(sendCalls()).toHaveLength(1);
     });
 
-    it('an answer that leaves it his to send keeps the button (outside the text hours)', async () => {
+    it('an answer that leaves it his to send keeps the button', async () => {
       await openDetail();
-      reply('POST /est-1/send', 409, { error: 'Texts go out between 8 AM and 8 PM. Send it then, or ask the office.', code: 'outside_hours' });
+      reply('POST /est-1/send', 409, { error: 'Too many sends. Try again in a minute.' });
       tapSend();
       confirmSend();
-      await screen.findByText('Texts go out between 8 AM and 8 PM. Send it then, or ask the office.');
+      await screen.findByText('Too many sends. Try again in a minute.');
       expect(screen.getByRole('button', { name: 'Send to customer' })).toBeInTheDocument();
     });
 

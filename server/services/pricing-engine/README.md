@@ -215,7 +215,7 @@ Price table, "carrier" = the first priced add-on of the group, "other" = every f
 | Key | Product basis | Area tiers (sq ft) | Own visit, carrier | Own visit, other | Same visit, carrier | Same visit, other | Yearly limit (see below) |
 |---|---|---|---|---|---|---|---|
 | `bed_pre_emergent` | Snapshot 2.5TG, 3.45 lb/1K | 1,000 / 2,000 / 3,500 | $99 / $139 / $199 | $49 / $89 / $149 | $69 / $109 / $169 | $49 / $89 / $149 | 4 in 12 months, 60 days apart |
-| `lawn_insect_spot` | Arena 50 WDG, 0.147 oz/1K (Florida 2(ee) rate; St. Augustine only, any other or unknown grass is a custom quote; treated area) | 1,000 / 2,000 / 3,500 | $79 / $89 / $109 | $29 / $39 / $59 | $49 / $59 / $79 | $29 / $39 / $59 | 2 in 12 months, 8 weeks apart |
+| `lawn_insect_spot` | Arena 50 WDG, 6.2 g/1K (St. Augustine only, any other or unknown grass is a custom quote; treated area) | 1,000 / 2,000 / 3,500 | $79 / $89 / $109 | $29 / $39 / $59 | $49 / $59 / $79 | $29 / $39 / $59 | 1 in 12 months |
 | `fire_ant_yard` | Topchoice, 2 lb/1K | 3,000 / 5,000 / 8,000 / 12,000 / 16,000 / 20,000 | $99 / $129 / $169 / $219 / $269 / $319 | $49 / $79 / $119 / $169 / $219 / $269 | $69 / $99 / $139 / $189 / $239 / $289 | $49 / $79 / $119 / $169 / $219 / $269 | 1 in 12 months |
 | `lawn_insect_preventive` | Acelepryn, 0.184 fl oz/1K | 3,000 / 5,000 / 8,000 | $99 / $119 / $149 | $49 / $69 / $99 | $69 / $89 / $119 | $49 / $69 / $99 | 1 in 12 months |
 | `hardscape_weed` | Roundup QuikPro SC Total, 16 fl oz/1K (label rate; hard surfaces and bare ground only) | 1,000 / 2,000 / 3,500 | $119 / $179 / $259 | $69 / $129 / $209 | $89 / $149 / $229 | $69 / $129 / $209 | 2 in 12 months |
@@ -230,7 +230,7 @@ Price table, "carrier" = the first priced add-on of the group, "other" = every f
 | Key | Product | Limit |
 |---|---|---|
 | `bed_pre_emergent` | Snapshot 2.5TG | 4 in 12 months (13.8 lb per 1,000 sq ft at 3.45 lb), at least 60 days apart |
-| `lawn_insect_spot` | Arena 50 WDG | 2 in 12 months, at least 56 days apart (the v13 lawn program's own cap, unchanged) |
+| `lawn_insect_spot` | Arena 50 WDG | 1 in 12 months (the v13 lawn program's own cap) |
 | `fire_ant_yard` | Topchoice | 1 in 12 months |
 | `lawn_insect_preventive` | Acelepryn | 1 in 12 months |
 | `hardscape_weed` | Roundup QuikPro SC | 2 in 12 months |
@@ -244,9 +244,8 @@ An area above the largest tier returns an unpriced custom-quote line. Labor minu
 |---|---|---|
 | `bed_pre_emergent` | 4 in 12 months, 60 days apart | Enforced: `AREA_ADDONS` `maxPerYear` / `minDaysApart` at quote, accept, reserve, Mark Won and booking (`area-addon-limits.js`); not at completion |
 | `bed_pre_emergent` | "Technician instruction: clear existing weeds from the beds before you apply" | Technician instruction on the job card; not checked |
-| `lawn_insect_spot` | 2 in 12 months, 56 days apart | Enforced at the same points (and the v13 lawn program's own Arena cap at completion) |
+| `lawn_insect_spot` | 1 in 12 months | Enforced at the same points (and the v13 lawn program's own Arena cap at completion) |
 | `lawn_insect_spot` | St. Augustine only | Enforced: custom quote for any other or unknown grass; the job card withholds the rate unless the grass on the estimate is St. Augustine; the completion form prefills no rate then |
-| `lawn_insect_spot` | "Technician instruction: carry the Florida FIFRA 2(ee) sheet" | Technician instruction; not checked |
 | `fire_ant_yard` | 1 in 12 months | Enforced at the same points |
 | `fire_ant_yard` | "Restricted-use product: only a certified applicator applies it" | Shown to the technician; closeout checks the technician's license and category after the visit (`requires_license`, `L&O`); nothing blocks the visit |
 | `lawn_insect_preventive` | 1 in 12 months | Enforced at the same points |

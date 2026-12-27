@@ -99,7 +99,7 @@ const SKIP = !process.env.DATABASE_URL;
   test('an item the store does not have is named, and nothing can be bought', async () => {
     const ids = await two();
     await answerQuotes(mockTrx, 0, { adapter: fails({ refuse: 'not_available', vendorSku: 'B-2' }) });
-    expect(await shown()).toMatchObject({ state: 'stopped', why: 'Not in stock', name: 'Synthetic B-2' });
+    expect(await shown()).toMatchObject({ state: 'stopped', why: 'Not in stock', name: 'Synthetic B-2', byHand: true });
     await expect(buy(ids[0], 15120)).rejects.toMatchObject({ code: 'quote_changed' });
   });
 
@@ -128,6 +128,13 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await waitingQuotes(mockTrx, new Date(Date.now() + 3 * 3600 * 1000))).toEqual([]);
     await answerQuotes(mockTrx, 0, { adapter: fails({ runLevel: true, cartNotEmpty: true }) });
     expect(await quoteOf(ids[0])).toMatchObject({ state: 'stopped', why: 'cart_not_empty' });
+  });
+
+  test('the cart is told which stops a new Order fixes, and no others', async () => {
+    const id = await put('A-1', 60);
+    const after = async (why) => { await mockTrx('product_restock_requests').where({ id }).update({ metadata: JSON.stringify({ stop: { why } }) }); return (await shown()).byHand; };
+    for (const why of ['switch_changed', 'dry_run', 'approval_expired', 'cart_changed', 'over_approved']) expect(await after(why)).toBe(false);
+    for (const why of ['by_request', 'sku_not_found', 'no_price', 'over_monthly_cap', 'cart_not_empty', 'card_not_listed', 'payment_prompt', 'never seen']) expect(await after(why)).toBe(true);
   });
 
   test.each(['GATE_OFFICE_CART_ORDERS', 'GATE_AUTO_ORDER', 'GATE_AUTO_ORDER_SITEONE'])('%s switched off before the Mac came: the store is not opened', async (gate) => {
@@ -189,7 +196,7 @@ const SKIP = !process.env.DATABASE_URL;
   test('a total over a limit is shown without Buy, and refused when it is tapped anyway', async () => {
     const ids = await two();
     await answerQuotes(mockTrx, 35001);
-    expect(await shown()).toMatchObject({ state: 'blocked', totalCents: 35001, why: 'Over the limit for one order' });
+    expect(await shown()).toMatchObject({ state: 'blocked', totalCents: 35001, why: 'Over the limit for one order', byHand: true });
     await expect(buy(ids[0], 35001)).rejects.toMatchObject({ code: 'over_per_order_cap' });
     process.env.AUTO_ORDER_MAX_PER_ORDER_CENTS = '90000';
     expect(await shown()).toMatchObject({ state: 'ready' });

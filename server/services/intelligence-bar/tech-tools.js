@@ -7,6 +7,7 @@
  */
 
 const db = require('../../models/db');
+const { matchingTotals } = require('./matching-totals');
 const logger = require('../logger');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
@@ -16,12 +17,15 @@ const { formatAddress } = require('../../utils/address-normalizer');
 const { fetchPropertyForecast, toCoordinate, SERVICE_AREA_DEFAULT_LOCATION } = require('../service-report/application-conditions');
 const { getProtocol: readProtocol, deepStripPriceTokens, stripOwnerOnlyProtocolCostFields } = require('../protocol-reader');
 const { technicianCurrentVisitFilter } = require('../technician-visit-scope');
-const { technicianText, technicianKnowledgeRow } = require('../knowledge/technician-categories');
+const { applyTechnicianKbScope, technicianText, technicianKnowledgeRow } = require('../knowledge/technician-categories');
 const { openInvoiceFacts } = require('../visit-context/balance');
 const { baseQuantityUnit, normalizeInventoryUnit } = require('../inventory-units');
 const { loadActiveAliasRows, activeProductsForAlias } = require('../purchase-receipts/product-matcher');
 const { loadServiceRecordFacts, SERVICE_RECORD_COLUMNS } = require('./service-record-facts');
 const { searchApprovedSpecies } = require('../species-staff-search');
+const { productRateCard, closeProductNames } = require('./product-rate-card');
+const { PRODUCT_LABEL_COLUMNS, productLabelText } = require('../knowledge-index/connectors');
+const { isEnabled } = require('../../config/feature-gates');
 
 const TECH_TOOLS = [
   {
@@ -64,13 +68,16 @@ Use for: "what products did we use on the Henderson property last time?", "servi
   },
   {
     name: 'get_product_info',
-    description: `Look up product information: active ingredient, MOA group, label rate, mixing instructions, target pests, safety notes, and how much is on hand.
-Use for: "how much Talak do we have left?", "what's the label rate for Demand CS?", "mixing ratio for Bifen IT", "what MOA group is Celsius?"
-If it returns candidates, ask which product is meant. If it returns rate_note, give no rate.`,
+    description: `Look up any product we carry: our rate for each use, how much to put in a tank, the water, the yearly limit, active ingredient, MOA group, safety notes, and how much is on hand.
+Use for: "how much Arena in half a gallon?", "what's the rate for Demand CS?", "how much Talak do we have left?", "what MOA group is Celsius?"
+Pass water_gal or area_sqft when one is named and read back amount as written; never work an amount out yourself. Give the rate marked start_here first, and yearly_limit, conditions and every warning with it.
+If it returns candidates or close_names, ask which product is meant and give no rate. If it returns rate_note or not_used, give no rate. water_note says when there is no tank amount.`,
     input_schema: {
       type: 'object',
       properties: {
-        product_name: { type: 'string' },
+        product_name: { type: 'string', description: 'The product as the person said it, even when it is not on the open visit' },
+        water_gal: { type: 'number', description: 'Gallons of water in the sprayer, when named (half a gallon is 0.5)' },
+        area_sqft: { type: 'number', description: 'Square feet to treat, when named and no gallons are' },
       },
       required: ['product_name'],
     },
@@ -260,7 +267,7 @@ const TECH_TOOL_HANDLERS = {
   get_my_route: (input, { techContext, technician }) => getMyRoute(techContext.techId, techContext.techName, input.date, { technician }),
   get_stop_details: (input, { techId, technician, forTech }) => getStopDetails(input, techId, technician, forTech),
   get_service_history: (input, { techId, technician, forTech }) => getServiceHistory(input, techId, technician, forTech),
-  get_product_info: (input, { forTech }) => getProductInfo(input.product_name, { forTech }),
+  get_product_info: (input, { forTech }) => getProductInfo(input.product_name, { forTech, gallons: input.water_gal, sqft: input.area_sqft }),
   get_protocol: (input, { technician }) => getProtocol(input, { technician }),
   get_mix_sheet: (input, { techId, technician }) => getMixSheet(input, { techId, technician }),
   check_customer_status: (input, { techId, technician }) => checkCustomerStatus(input, techId, { technician }),
@@ -519,6 +526,7 @@ async function getServiceHistory(input, techId = null, technician = false, forTe
   if (service_type) query = query.whereILike('service_type', `%${service_type}%`);
 
   const records = await query.select(SERVICE_RECORD_COLUMNS);
+  const totals = await matchingTotals(query, { returned: records.length, limit });
   const facts = await loadServiceRecordFacts(records, { hideUnit: forTech ? isMlUnit : null });
 
   return {
@@ -531,7 +539,8 @@ async function getServiceHistory(input, techId = null, technician = false, forTe
       products: facts.productsFor(r),
       duration: r.labor_hours ? `${(parseFloat(r.labor_hours) * 60).toFixed(0)} min` : null,
     })),
-    total_records: records.length,
+    total_records: totals.total,
+    has_more: totals.has_more,
   };
 }
 
@@ -615,7 +624,15 @@ function onHandText(product, forTech) {
   return `${Number(amount)} ${String(product.inventory_unit).replace(/_/g, ' ')}`;
 }
 
-async function getProductInfo(productName, { forTech = false } = {}) {
+// Nothing has that name: the close spellings to ask about, never a rate for one of them.
+async function closeNamesResult(productName, result) {
+  if (result.ambiguous) return result;
+  const rows = await db('products_catalog').where({ active: true }).select('name');
+  const close = closeProductNames(productName, rows.map((row) => row.name));
+  return close.length ? { ...result, close_names: close } : result;
+}
+
+async function getProductInfo(productName, { forTech = false, gallons, sqft } = {}) {
   // Every match is read: an exact name or a second active match beyond a
   // row cap would otherwise be missed. Only the candidate list is capped.
   const rows = await db('products_catalog')
@@ -624,7 +641,8 @@ async function getProductInfo(productName, { forTech = false } = {}) {
   // Aliases resolve through the purchase matcher's own rule.
   const aliasProducts = activeProductsForAlias(productName, await loadActiveAliasRows(db));
   const { product, result } = pickProduct(rows || [], productName, aliasProducts);
-  if (!product) return result;
+  if (!product) return closeNamesResult(productName, result);
+  const rateCard = productRateCard(product, { gallons, sqft, forTech });
 
   // Label/SDS-derived safety fields so the model states grounded PPE / re-entry
   // instead of recalling them from training memory. Null fields are omitted so
@@ -672,12 +690,11 @@ async function getProductInfo(productName, { forTech = false } = {}) {
     container_size: product.container_size,
     default_rate: withheldRate ? null : product.default_rate,
     default_unit: withheldRate ? null : product.default_unit,
-    // A blank rate must never invite a number from memory. Per-1,000 sq ft
-    // catalog rates are not returned here: some are planning figures, and
-    // their verification stamp does not prove a label source.
+    // A blank rate must never invite a number from memory.
     rate_note: withheldRate || !isPresent(product.default_rate)
       ? 'No rate available here. Check the current label before mixing.'
       : undefined,
+    ...rateCard,
     sku: product.sku,
     on_hand: onHandText(product, forTech),
     safety,
@@ -753,6 +770,8 @@ function withoutMlLabelRate(content) {
 // Long enough to carry every non-lawn program page whole (the longest,
 // termite, renders about 2,000 characters).
 const PROTOCOL_SNIPPET_CHARS = 2500;
+const PROTOCOL_DETAIL_CHARS = 1000; // of the same 2,500
+const ARTICLE_SNIPPET_CHARS = 1500;
 
 const PROTOCOL_STOP_WORDS = new Set([
   'the', 'and', 'for', 'with', 'what', 'how', 'when', 'can', 'are', 'our',
@@ -901,6 +920,19 @@ function formatLiveProtocolSnippet(safe, fullKey, query, { forTech, maxChars = P
   return Array.from(joined).slice(0, maxChars).join('');
 }
 
+// The words to pick a part by: the question's, or the matched passage's when the text has none of the question's.
+const wordsToFind = (text, query, passage) => (passage && !scoreSection(text, extractQueryTokens(query)) ? passage : query);
+
+// Safety rules, then each visit's second steps and notes: the lines the question matches first, then as many as fit.
+function protocolDetail(safe, query, found) {
+  const lines = [
+    ...(Array.isArray(safe.safety_rules) ? safe.safety_rules : []).map((rule) => `Safety: ${rule}`),
+    ...safe.visits.flatMap((v) => [v.secondary, v.notes].filter(Boolean)
+      .flatMap((text) => String(text).split('\n')).map((line) => `Visit ${v.visit}: ${line}`)),
+  ];
+  return `\n${selectLinesWithinBudget(lines, extractQueryTokens(wordsToFind(lines.join('\n'), query, found.snippet)), PROTOCOL_DETAIL_CHARS)}`;
+}
+
 function formatLiveProductSnippet(product, { forTech, technician }) {
   const withheldRate = forTech && (isMlUnit(product.default_unit) || !product.label_verified_at);
   const lines = [
@@ -918,6 +950,21 @@ function formatLiveProductSnippet(product, { forTech, technician }) {
   return Array.from(forTech ? withoutMlLabelRate(cleaned) : cleaned).slice(0, 300).join('');
 }
 
+const PRODUCT_COLUMNS = [
+  'id', 'name', 'category', 'active_ingredient', 'moa_group', 'formulation',
+  'default_rate', 'default_unit', 'signal_word', 'rei_hours',
+  'pollinator_precautions', 'label_verified_at', ...PRODUCT_LABEL_COLUMNS,
+];
+
+function productResult(row, query, { forTech, technician }) {
+  const label = extractProtocolSnippet(technician ? technicianText(productLabelText(row)) : productLabelText(row), query, ARTICLE_SNIPPET_CHARS);
+  return {
+    title: technician ? technicianText(row.name) : row.name,
+    category: row.category || 'chemicals',
+    snippet: [formatLiveProductSnippet(row, { forTech, technician }), label].filter(Boolean).join('\n'),
+  };
+}
+
 async function searchLiveProducts(query, { forTech, technician }) {
   const needle = String(query || '').trim();
   if (needle.length < 3) return [];
@@ -929,23 +976,15 @@ async function searchLiveProducts(query, { forTech, technician }) {
       .whereILike('name', `%${needle}%`)
       .orderBy('name')
       .limit(3)
-      .select(
-        'id', 'name', 'category', 'active_ingredient', 'moa_group', 'formulation',
-        'default_rate', 'default_unit', 'signal_word', 'rei_hours',
-        'pollinator_precautions', 'label_verified_at',
-      );
-    const clean = (text) => (technician ? technicianText(text) : text);
-    return (rows || []).map((row) => ({
-      title: clean(row.name),
-      category: row.category || 'chemicals',
-      snippet: formatLiveProductSnippet(row, { forTech, technician }),
-    }));
+      .select(...PRODUCT_COLUMNS);
+    return (rows || []).map((row) => productResult(row, query, { forTech, technician }));
   } catch {
     return [];
   }
 }
 
-function searchLiveProtocols(query, { forTech, technician }) {
+// `found`: the one protocol the meaning search found, read by its key and not by its name.
+function searchLiveProtocols(query, { forTech, technician }, found = null) {
   const needle = String(query || '').trim().toLowerCase();
   if (needle.length < 3) return [];
   try {
@@ -960,12 +999,13 @@ function searchLiveProtocols(query, { forTech, technician }) {
         const fullKey = keyPath ? `${keyPath}.${key}` : key;
         if (!Array.isArray(value.visits)) { walk(value, fullKey); continue; }
         const label = String(value.name || fullKey);
-        if (!label.toLowerCase().includes(needle) && !fullKey.toLowerCase().includes(needle)) continue;
+        if (found ? fullKey !== found.sourceId : ![label, fullKey].some((text) => text.toLowerCase().includes(needle))) continue;
         const safe = technician ? deepStripPriceTokens(stripOwnerOnlyProtocolCostFields(value)) : value;
+        const detail = found ? protocolDetail(safe, query, found) : ''; // by its own name, nothing more was asked
         hits.push({
           title: technician ? technicianText(label) : label,
           category: 'protocols',
-          snippet: formatLiveProtocolSnippet(safe, fullKey, query, { forTech, maxChars: PROTOCOL_SNIPPET_CHARS }),
+          snippet: `${formatLiveProtocolSnippet(safe, fullKey, query, { forTech, maxChars: PROTOCOL_SNIPPET_CHARS - detail.length })}${detail}`,
         });
       }
     };
@@ -976,48 +1016,98 @@ function searchLiveProtocols(query, { forTech, technician }) {
   }
 }
 
-async function searchKnowledgeBase(query, { forTech = false, technician = false } = {}) {
-  // Vendor price lines and dollar tokens never reach a technician's title or snippet.
+// What an article says about the question, for this reader. Null for a technician when it is not marked for them.
+function articleResult(row, query, { forTech, technician }, passage = null) {
+  if (technician && !technicianKnowledgeRow(row)) return null;
   const clean = (text) => (technician ? technicianText(text) : text);
+  const content = row.content == null ? null : clean(forTech ? withoutMlLabelRate(row.content) : row.content);
+  const room = row.category === 'protocols' ? PROTOCOL_SNIPPET_CHARS : ARTICLE_SNIPPET_CHARS;
+  return { title: clean(row.title), category: row.category, snippet: content && extractProtocolSnippet(content, wordsToFind(content, query, passage), room) };
+}
+
+const MEANING_SOURCES = ['kb', 'protocol', 'product_label'];
+// A slow embedding call gives way to the word search, well inside the bar's 60 seconds for a question.
+const MEANING_WAIT_MS = 5000;
+
+function articlesFor({ technician }) {
+  const active = db('knowledge_base').where({ status: 'active' }).whereRaw('active IS NOT FALSE');
+  return technician ? applyTechnicianKbScope(active) : active;
+}
+
+function productsFor({ forTech }) {
+  return db('products_catalog').where({ active: true }).whereRaw(forTech ? 'tech_selectable IS NOT FALSE' : 'TRUE');
+}
+
+// The office's meaning search, over only what this tool already reads. It finds the record; the words always come from
+// the live row or protocol, so who may see it, mL and price rules hold whatever the index stored overnight.
+async function searchByMeaning(query, reader) {
+  if (!isEnabled('hybridKnowledge')) return [];
+  try {
+    const found = await require('../knowledge-index/hybrid-search').hybridKnowledgeSearch(query, {
+      limit: 8, sources: MEANING_SOURCES, embedTimeoutMs: MEANING_WAIT_MS, visibleToTechsOnly: reader.technician,
+      eligible: { kb: () => articlesFor(reader).select('slug'), product_label: () => productsFor(reader).select(db.raw('id::text')) },
+    });
+    const hits = found?.results || [];
+    const ids = (source) => hits.filter((hit) => hit.source === source).map((hit) => hit.sourceId);
+    const [articles, products] = await Promise.all([
+      articlesFor(reader).whereIn('slug', ids('kb')).select('slug', 'title', 'category', 'path', 'content', 'visible_to_techs', 'status', 'active'),
+      productsFor(reader).whereIn('id', ids('product_label')).select(...PRODUCT_COLUMNS),
+    ]);
+    const read = {
+      kb: (hit) => articles.filter((row) => row.slug === hit.sourceId).map((row) => articleResult(row, query, reader, hit.snippet)),
+      product_label: (hit) => products.filter((row) => String(row.id) === hit.sourceId).map((row) => productResult(row, query, reader)),
+      protocol: (hit) => searchLiveProtocols(query, reader, hit),
+    };
+    return hits.flatMap((hit) => read[hit.source](hit)).filter(Boolean);
+  } catch (err) {
+    logger.warn(`[intelligence-bar:tech] meaning search unavailable: ${err.message}`);
+    return [];
+  }
+}
+
+const RESULTS_BY_WORD = 5;
+const RESULTS_WITH_MEANING = 8;
+
+function firstOfEachTitle(rows) {
+  const seen = new Set();
+  return rows.filter(({ title }) => {
+    const key = String(title || '').toLowerCase();
+    return !seen.has(key) && seen.add(key);
+  });
+}
+
+async function searchArticles(query, reader) {
+  const KnowledgeBridge = require('../knowledge-bridge');
+  // A technician's search reads explicitly tech-visible articles only (owner ruling 2026-11-29).
+  const { claudeopedia = [] } = await KnowledgeBridge.unifiedSearch(query, {
+    limit: 5, trustedOnly: true,
+    ...(reader.technician ? { visibleToTechsOnly: true } : {}),
+  });
+  const ids = claudeopedia.map((r) => r.id).filter(Boolean);
+  const rows = ids.length
+    ? await db('knowledge_base').whereIn('id', ids).select('id', 'path', 'content', 'visible_to_techs', 'status', 'active')
+    : [];
+  return claudeopedia.map((r) => {
+    const row = rows.find(({ id }) => id === r.id);
+    if (!row && reader.technician) return null;
+    return articleResult({ ...row, title: r.title, category: r.category }, query, reader);
+  }).filter(Boolean);
+}
+
+async function searchKnowledgeBase(query, reader = {}) {
+  // Vendor price lines and dollar tokens never reach a technician's title or snippet.
+  const clean = (text) => (reader.technician ? technicianText(text) : text);
   const species = searchApprovedSpecies(query).map((r) => ({ ...r, title: clean(r.title), snippet: clean(r.snippet) }));
   try {
-    const KnowledgeBridge = require('../knowledge-bridge');
-    // A technician's search reads explicitly tech-visible articles only (owner ruling 2026-11-29).
-    const { claudeopedia } = await KnowledgeBridge.unifiedSearch(query, {
-      limit: 5, trustedOnly: true,
-      ...(technician ? { visibleToTechsOnly: true } : {}),
-    });
-    const kbIds = (claudeopedia || []).map((r) => r.id).filter(Boolean);
-    const kbCategoryById = Object.fromEntries((claudeopedia || []).map((r) => [r.id, r.category]));
-    const kbRows = kbIds.length
-      ? await db('knowledge_base').whereIn('id', kbIds).select('id', 'path', 'content', 'visible_to_techs', 'status', 'active')
+    const [byWord, byMeaning] = await Promise.all([searchArticles(query, reader), searchByMeaning(query, reader)]);
+    const named = byWord.length < RESULTS_BY_WORD || byMeaning.length
+      ? [...(await searchLiveProducts(query, reader)), ...searchLiveProtocols(query, reader)]
       : [];
-    const allowedKbIds = technician
-      ? new Set(kbRows.filter((r) => Boolean(technicianKnowledgeRow(r))).map((r) => r.id))
-      : null;
-    const kbSnippetById = Object.fromEntries(kbRows.map((r) => {
-      if (r.content == null) return [r.id, null];
-      const cleaned = clean(forTech ? withoutMlLabelRate(r.content) : r.content);
-      const snippet = kbCategoryById[r.id] === 'protocols'
-        ? extractProtocolSnippet(cleaned, query, PROTOCOL_SNIPPET_CHARS)
-        : Array.from(cleaned).slice(0, 300).join('');
-      return [r.id, snippet];
-    }));
-
-    const kbResults = (claudeopedia || [])
-      .filter((r) => !allowedKbIds || allowedKbIds.has(r.id))
-      .map((r) => ({ title: clean(r.title), category: r.category, snippet: kbSnippetById[r.id] || null }));
-
-    const seenTitles = new Set(kbResults.map((r) => String(r.title || '').toLowerCase()));
-    const liveExtras = kbResults.length < 5
-      ? [
-        ...(await searchLiveProducts(query, { forTech, technician })),
-        ...searchLiveProtocols(query, { forTech, technician }),
-      ].filter((r) => !seenTitles.has(String(r.title || '').toLowerCase()))
-      : [];
-
-    const results = [...species, ...[...kbResults, ...liveExtras].slice(0, 5)];
-    return { results };
+    // A product or protocol the question names outright leads; then the best by meaning, then by word.
+    const found = byMeaning.length
+      ? firstOfEachTitle([...named, ...byMeaning, ...byWord]).slice(0, RESULTS_WITH_MEANING)
+      : firstOfEachTitle([...byWord, ...named]).slice(0, RESULTS_BY_WORD);
+    return { results: [...species, ...found] };
   } catch {
     return { results: species, note: 'Knowledge base search unavailable' };
   }

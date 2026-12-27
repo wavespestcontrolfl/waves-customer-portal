@@ -7,6 +7,7 @@
  */
 
 const db = require('../../models/db');
+const { matchingTotals } = require('./matching-totals');
 const { NOT_A_DRAFT_SQL } = require('../email/label-sql');
 const { htmlToPlainText } = require('../../utils/html-to-plain-text');
 const logger = require('../logger');
@@ -332,7 +333,7 @@ async function searchEmails({ search, from, category, days_back = 30, has_attach
       };
     });
 
-    return { results, total: results.length };
+    return { results, days_searched: days_back, ...await matchingTotals(query, { returned: results.length, limit: Math.min(limit, 50) }) };
   } catch (err) {
     logger.error('[intelligence-bar:email] search_emails failed:', err);
     return { error: err.message };
@@ -997,9 +998,10 @@ async function getEmailStats({ days = 30 }) {
 
 async function getBlockedSenders({ limit = 50 }) {
   try {
-    const blocked = await db('blocked_email_senders')
+    const query = db('blocked_email_senders')
       .orderBy('blocked_count', 'desc')
       .limit(limit);
+    const blocked = await query;
 
     return {
       blocked: blocked.map(b => ({
@@ -1010,7 +1012,7 @@ async function getBlockedSenders({ limit = 50 }) {
         blocked_count: b.blocked_count,
         created_at: b.created_at,
       })),
-      total: blocked.length,
+      ...await matchingTotals(query, { returned: blocked.length, limit }),
     };
   } catch (err) {
     logger.error('[intelligence-bar:email] get_blocked_senders failed:', err);

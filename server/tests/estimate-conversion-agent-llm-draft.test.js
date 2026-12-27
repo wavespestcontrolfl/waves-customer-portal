@@ -415,6 +415,27 @@ describe('processInboundSms — grounded LLM review draft', () => {
     expect(payload.suggested_message).toBeNull();
   });
 
+  test.each([
+    ['a question', 'Hey Adam How long do I keep the pups inside?'],
+    ['a billing text', 'I was charged twice on my invoice'],
+    ['a complaint', 'I am upset, the ants are still here'],
+    ['a photo text', 'Here is a photo of the bug'],
+  ])('no usable LLM draft for %s: no canned reply is offered, and the reason is logged', async (_label, body) => {
+    generateGroundedDraft.mockResolvedValue({
+      parsed: { reply: 'Unverified answer', intended_actions: [] }, passes: 3, converged: false,
+    });
+    const warn = jest.spyOn(require('../services/logger'), 'warn');
+
+    await processInboundSms({
+      customer: CUSTOMER, from: '+19415551234', to: '+19415550000', body, smsLogId: 'sms-in-triage',
+    });
+
+    const payload = lastDecisionInsert();
+    expect(payload.workflow).toBe('customer_sms_triage');
+    expect(payload.suggested_message).toBeNull();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('failed its checks'));
+  });
+
   test('unconverged draft never replaces the template', async () => {
     seedActiveSchedulingThread();
     generateGroundedDraft.mockResolvedValue({

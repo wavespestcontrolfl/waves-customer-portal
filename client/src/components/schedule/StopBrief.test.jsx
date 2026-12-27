@@ -214,6 +214,18 @@ it("shows the customer's photos once, marks them seen once they show, and has on
   expect(onOpenDetails).toHaveBeenCalledWith(VISIT);
 });
 
+it('says when the photos did not load, keeps the note, and loads them on a retry', async () => {
+  let answer = async () => { throw new Error('offline'); };
+  adminFetch.mockImplementation(async (path) => (path.endsWith('/visit-prep-photos') ? answer() : { facts: { customerFlagged: [{ id: 'p1', photoIds: ['a'], note: 'Nest by the garage' }] } }));
+  render(show(VISIT));
+  expect(await screen.findByText('Photos did not load.')).toBeInTheDocument();
+  expect(screen.getByText('Nest by the garage')).toBeInTheDocument();
+  answer = async () => ({ photos: [{ id: 'a', url: 'https://example.test/a.jpg' }] });
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect(await screen.findByRole('button', { name: 'Open customer photo' })).toBeInTheDocument();
+  expect(screen.queryByText('Photos did not load.')).toBeNull();
+});
+
 it('keeps each note with its own spot and photos when the customer sent more than once', async () => {
   const flagged = [
     { id: 'p1', photoIds: ['a', 'b'], note: 'Nest by the door', locationOnProperty: 'garage_lanai' },

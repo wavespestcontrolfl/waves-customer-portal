@@ -48,8 +48,8 @@ function cardRow(row, response, plannedGallons) {
 }
 
 /** The sheet's rows. `rows`: the card's products. `home`: what sizes the spray. */
-export function protocolRows({ rows, card: response, products, makeRow, home, blankStart }) {
-  if (isRoachCard(response)) return roachRows({ rows, card: response, products, makeRow, home, blankStart });
+export function protocolRows({ rows, card: response, products, makeRow, home, blankStart, visitId = null }) {
+  if (isRoachCard(response)) return roachRows({ rows, card: response, products, makeRow, home, blankStart, visitId });
   const card = cardOf(response);
   if (!card) return rows;
   if (!card.optional) return rows.map((row) => cardRow(row, response, card.sqFtPerGallon ? floorGallons(card, home?.dosageHints?.homeSqft) : null));

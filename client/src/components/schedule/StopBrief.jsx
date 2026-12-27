@@ -3,7 +3,7 @@
 // why we are here, what we promised, how to get in, the home's notes, what to collect, the customer's photos and requests, and past visits. One button, Details.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { Button, Sheet, SheetBody, SheetHeader, UiSurface } from '../ui';
+import { Button, CloseButton, Sheet, SheetBody, SheetHeader, UiSurface } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { accessLinesOf } from '../../lib/schedule-access';
@@ -14,6 +14,7 @@ import PastVisitsSection from '../../pages/tech/PastVisitsSection';
 import VisitTextsSection from '../../pages/tech/VisitTextsSection';
 import { fmtMoney, stopCollectSummary, visitMoneySummary } from '../../pages/tech/visitBrief';
 import { lineTag } from './ScheduleAccess';
+import CustomerInfoCard from '../visit/CustomerInfoCard';
 import HomeNoteSection from '../../pages/tech/HomeNoteSection';
 import { visitNoteRows } from './VisitNotes';
 import { NOT_OCCUPYING } from './openHours';
@@ -216,6 +217,20 @@ function LongText({ text }) {
   );
 }
 
+// Sprinklers, pets and the second contact, to read in full or change. Closed, because the rows above already say the pets.
+function CustomerInfoRow({ service, onSaved }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-3">
+      <button type="button" className="flex min-h-12 w-full items-center justify-between border-0 bg-transparent p-0 text-left text-14 font-medium text-ink-primary u-focus-ring" aria-expanded={open} onClick={() => setOpen(!open)}>
+        Sprinklers, pets, second contact
+        <ChevronDown size={18} aria-hidden="true" style={open ? { transform: 'rotate(180deg)' } : undefined} />
+      </button>
+      {open && <CustomerInfoCard bare request={adminFetch} serviceId={service.id} customerId={service.customerId} onChanged={onSaved} />}
+    </div>
+  );
+}
+
 function MoreBrief({ services, memberBits, byService, loaded, failed, onSaved, onDraft, onOpenDetails }) {
   return (
     <div className="stop-brief-more">
@@ -226,6 +241,7 @@ function MoreBrief({ services, memberBits, byService, loaded, failed, onSaved, o
       <StopBriefPhotos memberBits={memberBits} />
       {services.map((s) => <VisitTextsSection key={s.id} service={s} byService={byService} request={adminFetch} />)}
       <PastVisitsSection memberBits={memberBits} />
+      <CustomerInfoRow service={services[0]} onSaved={onSaved} />
       <Button density="touch" className="mt-3 w-full" onClick={() => onOpenDetails(services[0])}>Details</Button>
     </div>
   );
@@ -277,7 +293,7 @@ export default function StopBriefSheet({ visit, dayServices, onOpenDetails, onCl
             <h2 className="m-0 text-18 font-semibold text-ink-primary [overflow-wrap:anywhere]">{visit.customerName || 'Visit'}</h2>
             <div className="text-14 text-ink-secondary">Brief</div>
           </div>
-          <Button variant="ghost" onClick={onClose}>Close</Button>
+          <CloseButton onClick={onClose} />
         </SheetHeader>
         <SheetBody className="bg-[var(--surface-page)]">
           <StopBrief services={services} onDraft={setDrafting} onOpenDetails={(service) => { onClose(); onOpenDetails(service); }} />

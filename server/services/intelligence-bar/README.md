@@ -270,7 +270,7 @@ recorded.
 
 ## Retained context modules
 
-How to add a new context-specific tool module. One file per context, six lines of wiring in the route, optional UI hookup.
+How to add a new context-specific tool module. One file per context, five lines of wiring in the route, optional UI hookup.
 
 ## Step 1: Create the tool module
 
@@ -318,7 +318,7 @@ module.exports = { MY_TOOLS, executeMyTool };
 
 **Test your SQL.** Wrap uncertain tables or columns in try/catch — don't let one bad query crash the whole tool module.
 
-## Step 2: Wire into the route (6 changes in `server/routes/admin-intelligence-bar.js`)
+## Step 2: Wire into the route (5 changes in `server/routes/admin-intelligence-bar.js`)
 
 ```js
 // 1. Import (top of file, with other imports)
@@ -342,13 +342,6 @@ if (context === 'mycontext') {
 if (MY_TOOL_NAMES.has(toolName)) {
   return executeMyTool(toolName, input);
 }
-
-// 6. Quick actions (in GET /quick-actions handler)
-} else if (context === 'mycontext') {
-  res.json({ actions: [
-    { id: 'action1', label: 'Label', prompt: 'What to ask Claude', icon: '📊' },
-    // ...
-  ] });
 ```
 
 ## Step 3: Add to GlobalCommandPalette route mapping
