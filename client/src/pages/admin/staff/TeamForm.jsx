@@ -391,7 +391,7 @@ function ScheduleFields({ form, setForm, gates, isAdmin }) {
         </fieldset>
       )}
       {isAdmin && (
-        <Field label="Extra minutes per stop (ramp)" help="0 to 60, for a new technician's first month." error={rampExtraMinutesProblem(form, isAdmin)} className={HALF}>
+        <Field label="Extra minutes per stop, first month (0 to 60)" error={rampExtraMinutesProblem(form, isAdmin)} className={HALF}>
           <Input type="number" min="0" max="60" step="5" value={form.rampExtraMinutes} onChange={time("rampExtraMinutes")} />
         </Field>
       )}

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Checkbox } from '../ui/Checkbox';

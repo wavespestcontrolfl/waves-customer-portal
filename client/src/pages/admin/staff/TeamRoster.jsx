@@ -108,7 +108,7 @@ export function TeamRoster({ techs, loading, loadFailed, view, actions }) {
   if (loading) return <UiSurface density="comfortable"><p role="status" className="m-0 text-ui-body text-ink-secondary">Loading the team…</p></UiSurface>;
   if (!techs.length) {
     // A failed first read has its own notice above; it is not an empty team.
-    return loadFailed ? null : <UiSurface density="comfortable"><p className="m-0 text-ui-body text-ink-secondary">No technicians found. Add your first one above.</p></UiSurface>;
+    return loadFailed ? null : <UiSurface density="comfortable"><p className="m-0 text-ui-body text-ink-secondary">No technicians found</p></UiSurface>;
   }
   const inFilter = ROSTER_FILTERS.find(([key]) => key === filter)[2];
   const rows = techs.filter((t) => inFilter(t) && matchesEquipmentSearch(searchText(t), search, ["text"]));

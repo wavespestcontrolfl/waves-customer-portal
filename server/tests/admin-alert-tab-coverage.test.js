@@ -39,7 +39,7 @@ const ACCEPTED_PAGE_TABS = {
   'service-library': new Set(['catalog', 'protocols', 'discounts']),
   settings: new Set(['general', 'integrations', 'gates', 'link-library', 'service-reports', 'blackout-days', 'day-start', 'kpi-targets', 'operating-costs', 'system', 'usage']),
   tax: new Set(['overview', 'rates', 'services', 'exemptions', 'equipment', 'expenses', 'bankimport', 'ledger', 'return', 'salestax', 'form1099', 'mileage', 'pnl', 'filings', 'advisor', 'exports']),
-  timetracking: new Set(['dashboard', 'recruiting', 'approvals', 'entries', 'analytics', 'team', 'documents', 'protocol-audit', 'payroll', 'pay-stubs', 'scoreboard-preview']),
+  timetracking: new Set(['dashboard', 'recruiting', 'approvals', 'entries', 'analytics', 'team', 'documents', 'protocol-audit', 'payroll', 'payroll-employees', 'payroll-leave', 'payroll-share', 'payroll-forms', 'pay-stubs', 'scoreboard-preview']),
 };
 
 // Tabs permanently deleted from the UI must never be emitted by server code.

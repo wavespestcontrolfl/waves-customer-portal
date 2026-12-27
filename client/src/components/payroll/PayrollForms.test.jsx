@@ -58,26 +58,24 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const formTab = name => fireEvent.click(screen.getByRole('tab', { name }));
 const callWith = (handler) => vi.fn(async (path) => handler(path));
 
 describe('Tax forms section', () => {
-  it('renders nothing while the gate is off (the server answers 404)', async () => {
+  it('says so, with no form, while the gate is off (the server answers 404)', async () => {
     const call = vi.fn(() => Promise.reject(Object.assign(new Error('Payroll request failed (404).'), { status: 404 })));
-    const { container } = render(<PayrollForms call={call} />);
-    await waitFor(() => expect(call).toHaveBeenCalled());
-    await Promise.resolve();
-    expect(container).toBeEmptyDOMElement();
-    expect(screen.queryByText('Tax forms')).toBeNull();
+    render(<PayrollForms call={call} />);
+    expect(await screen.findByText('Tax forms are turned off.')).toBeInTheDocument();
+    expect(screen.queryByRole('tablist')).toBeNull();
   });
 
-  it('asks for the current year and quarter, then shows the four forms with their own line labels', async () => {
+  it('asks for the current year and quarter, then shows one form at a time with its own line labels', async () => {
     const call = callWith(() => FIGURES);
     render(<PayrollForms call={call} />);
-    await screen.findByRole('heading', { name: 'Tax forms' });
+    await screen.findByRole('table', { name: 'Form 941 Q4 2026' });
     expect(call).toHaveBeenCalledWith('/forms?year=2026&quarter=4');
-    for (const name of ['Form 941, Q4 2026', 'Florida RT-6, Q4 2026', 'Form 940, 2026', 'W-2 and W-3, 2026']) {
-      expect(screen.getByRole('heading', { name })).toBeInTheDocument();
-    }
+    expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['941', 'RT-6', '940', 'W-2']);
+    expect(screen.getAllByRole('table')).toHaveLength(1);
     const f941 = within(screen.getByRole('table', { name: 'Form 941 Q4 2026' }));
     expect(f941.getByText('Wages, tips, and other compensation')).toBeInTheDocument();
     expect(f941.getByText('$1,234.56')).toBeInTheDocument();
@@ -88,18 +86,28 @@ describe('Tax forms section', () => {
     expect(screen.getByText(/Line 13 counts only deposits/)).toBeInTheDocument();
     // The count has no dollar sign.
     expect(within(f941.getByText('Number of employees').closest('tr')).getByText('2')).toBeInTheDocument();
+    // The 941 and the RT-6 are for a quarter; the 940 and the W-2s are for the year.
+    formTab('RT-6');
+    expect(within(screen.getByRole('table', { name: 'RT-6 Q4 2026' })).getByText('Gross wages')).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Form 941 Q4 2026' })).toBeNull();
+    expect(screen.getByLabelText('Quarter')).toBeInTheDocument();
+    formTab('940');
+    expect(within(screen.getByRole('table', { name: 'Form 940 2026' })).getByText('$5,000.00')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Quarter')).toBeNull();
+    expect(call).toHaveBeenCalledTimes(1);
   });
 
   it('shows each W-2 and the W-3 totals; the SSN and a missing address read "Enter from your records"', async () => {
     render(<PayrollForms call={callWith(() => FIGURES)} />);
-    await screen.findByRole('heading', { name: 'Tax forms' });
+    await screen.findByRole('table', { name: 'Form 941 Q4 2026' });
+    formTab('W-2');
     const alpha = screen.getByRole('table', { name: 'W-2 for Sample Alpha' });
     expect(within(alpha).getByText('Qualified overtime compensation')).toBeInTheDocument();
     const beta = screen.getByRole('table', { name: 'W-2 for Sample Beta' });
     expect(within(beta).queryByText('Qualified overtime compensation')).toBeNull();
     expect(screen.getByText(/Social Security number: Enter from your records\. Address: Enter from your records\./)).toBeInTheDocument();
     expect(screen.getByText(/Address: 2 Example Way, Testville, FL 00000/)).toBeInTheDocument();
-    expect(screen.getAllByText(/Florida has no state income tax/)).toHaveLength(2);
+    expect(screen.getAllByText(/Florida has no state income tax/)).toHaveLength(1);
     const w3 = within(screen.getByRole('table', { name: 'W-3 totals' }));
     expect(w3.getByText('Total number of Forms W-2')).toBeInTheDocument();
     expect(w3.getAllByText('$1,244.56')).toHaveLength(3);
@@ -118,7 +126,8 @@ describe('Tax forms section', () => {
       ],
     };
     render(<PayrollForms call={callWith(() => withSimple)} />);
-    await screen.findByRole('heading', { name: 'Tax forms' });
+    await screen.findByRole('table', { name: 'Form 941 Q4 2026' });
+    formTab('W-2');
     const alpha = within(screen.getByRole('table', { name: 'W-2 for Sample Alpha' }));
     expect(alpha.getByText('Box 12 S').closest('tr')).toHaveTextContent('$34.56');
     expect(alpha.getByText('Box 13').closest('tr')).toHaveTextContent('Check the box');
@@ -129,15 +138,16 @@ describe('Tax forms section', () => {
 
   it('lists the RT-6 employees with the SSN left to your records', async () => {
     render(<PayrollForms call={callWith(() => FIGURES)} />);
-    await screen.findByRole('heading', { name: 'Tax forms' });
+    await screen.findByRole('table', { name: 'Form 941 Q4 2026' });
+    formTab('RT-6');
     const list = within(screen.getByRole('table', { name: 'RT-6 employee list' }));
     expect(list.getByText('Sample Alpha')).toBeInTheDocument();
-    expect(list.getByText('Enter from your records')).toBeInTheDocument();
+    expect(list.getByText('Social Security number: Enter from your records')).toBeInTheDocument();
   });
 
   it('a copy button puts the plain amount on the clipboard', async () => {
     render(<PayrollForms call={callWith(() => FIGURES)} />);
-    await screen.findByRole('heading', { name: 'Tax forms' });
+    await screen.findByRole('table', { name: 'Form 941 Q4 2026' });
     fireEvent.click(screen.getByRole('button', { name: 'Copy Form 941 Q4 2026 line 2 amount' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('1234.56'));
     expect(await screen.findByRole('button', { name: 'Copy Form 941 Q4 2026 line 2 amount' })).toHaveTextContent('Copied');
@@ -149,10 +159,18 @@ describe('Tax forms section', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('124.00'));
   });
 
+  it('a zero has no Copy button: there is nothing to type on the form', async () => {
+    const zero = { ...FIGURES, f941: { ...FIGURES.f941, rows: [{ line: '3', label: 'Federal income tax withheld', kind: 'cents', value: 0 }, FIGURES.f941.rows[1]] } };
+    render(<PayrollForms call={callWith(() => zero)} />);
+    const table = within(await screen.findByRole('table', { name: 'Form 941 Q4 2026' }));
+    expect(table.getByText('$0.00')).toBeInTheDocument();
+    expect(table.getAllByRole('button')).toHaveLength(1);
+  });
+
   it('when the clipboard refuses, the number is selected instead', async () => {
     writeText.mockImplementation(() => Promise.reject(new Error('denied')));
     render(<PayrollForms call={callWith(() => FIGURES)} />);
-    await screen.findByRole('heading', { name: 'Tax forms' });
+    await screen.findByRole('table', { name: 'Form 941 Q4 2026' });
     fireEvent.click(screen.getByRole('button', { name: 'Copy Form 941 Q4 2026 line 2 amount' }));
     await screen.findByText(/Selected\. Press Ctrl\+C or Cmd\+C\./);
     expect(window.getSelection().toString()).toBe('$1,234.56');
@@ -161,7 +179,7 @@ describe('Tax forms section', () => {
   it('asks again when the quarter or the year changes', async () => {
     const call = callWith(() => FIGURES);
     render(<PayrollForms call={call} />);
-    await screen.findByRole('heading', { name: 'Tax forms' });
+    await screen.findByRole('table', { name: 'Form 941 Q4 2026' });
     fireEvent.change(screen.getByLabelText('Quarter'), { target: { value: '2' } });
     await waitFor(() => expect(call).toHaveBeenCalledWith('/forms?year=2026&quarter=2'));
     expect(Array.from(screen.getByLabelText('Year').querySelectorAll('option')).map(o => o.textContent)).toEqual(['2026']);
@@ -170,7 +188,7 @@ describe('Tax forms section', () => {
   it('asks again when the page says the pay runs changed (refreshKey)', async () => {
     const call = callWith(() => FIGURES);
     const { rerender } = render(<PayrollForms call={call} refreshKey={0} />);
-    await screen.findByRole('heading', { name: 'Tax forms' });
+    await screen.findByRole('table', { name: 'Form 941 Q4 2026' });
     expect(call).toHaveBeenCalledTimes(1);
     rerender(<PayrollForms call={call} refreshKey={1} />);
     await waitFor(() => expect(call).toHaveBeenCalledTimes(2));
@@ -181,11 +199,17 @@ describe('Tax forms section', () => {
     const call = vi.fn(() => Promise.reject(Object.assign(new Error('Payroll failed. Try again.'), { status: 500 })));
     render(<PayrollForms call={call} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Payroll failed. Try again.');
+    call.mockImplementation(async () => FIGURES);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('table', { name: 'Form 941 Q4 2026' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('says so when a year has no final pay checks', async () => {
     const empty = { ...FIGURES, w2: [], w3: { boxC: 0, box1: 0, box2: 0, box3: 0, box4: 0, box5: 0, box6: 0 } };
     render(<PayrollForms call={callWith(() => empty)} />);
+    await screen.findByRole('table', { name: 'Form 941 Q4 2026' });
+    formTab('W-2');
     expect(await screen.findByText('No final pay checks in 2026.')).toBeInTheDocument();
     expect(screen.queryByRole('table', { name: 'W-3 totals' })).toBeNull();
   });
@@ -199,19 +223,19 @@ describe('Payroll tab wiring', () => {
     return reply({}, false, 404);
   });
 
-  it('shows the section under the pay runs when the gate is on', async () => {
+  it('shows the forms when the gate is on', async () => {
     mockAdmin(() => reply(FIGURES));
-    render(<PayrollSettings />);
-    expect(await screen.findByRole('heading', { name: 'Tax forms' })).toBeInTheDocument();
+    render(<PayrollSettings view="forms" />);
+    expect(await screen.findByRole('region', { name: 'Tax forms' })).toBeInTheDocument();
     expect(adminFetch).toHaveBeenCalledWith('/admin/payroll/forms?year=2026&quarter=4', {});
   });
 
-  it('shows nothing of it when the gate is off', async () => {
+  it('shows no form when the gate is off', async () => {
     mockAdmin(() => reply({ enabled: false }, false, 404));
-    render(<PayrollSettings />);
+    render(<PayrollSettings view="forms" />);
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/payroll/technicians', {}));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/payroll/forms?year=2026&quarter=4', {}));
-    await Promise.resolve();
-    expect(screen.queryByText('Tax forms')).toBeNull();
+    expect(await screen.findByText('Tax forms are turned off.')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Tax forms' })).toBeNull();
   });
 });

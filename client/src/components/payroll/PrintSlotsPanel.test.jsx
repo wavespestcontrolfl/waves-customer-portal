@@ -38,12 +38,10 @@ const INITIAL_PAYLOAD = {
 };
 
 describe('PrintSlotsPanel', () => {
-  it('stays collapsed with zero reads until opened, then renders slots, current holders, and upcoming changes', async () => {
+  it('opens on the slots: slots, current holders, and upcoming changes', async () => {
     const call = vi.fn(async () => INITIAL_PAYLOAD);
     render(<PrintSlotsPanel call={call} />);
-    expect(call).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Manage print slots' }));
     await screen.findByTestId('print-slot-tech2');
     expect(call).toHaveBeenCalledWith('/print-slots');
 
@@ -79,7 +77,6 @@ describe('PrintSlotsPanel', () => {
     });
 
     render(<PrintSlotsPanel call={call} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Manage print slots' }));
     const slot3El = await screen.findByTestId('print-slot-tech3');
     const slot3 = within(slot3El);
 
@@ -118,7 +115,6 @@ describe('PrintSlotsPanel', () => {
     });
 
     render(<PrintSlotsPanel call={call} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Manage print slots' }));
     const slot2 = within(await screen.findByTestId('print-slot-tech2'));
 
     const removeButtons = slot2.getAllByRole('button', { name: 'Remove' });

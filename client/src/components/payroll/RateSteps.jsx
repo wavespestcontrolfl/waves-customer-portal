@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useState } from 'react';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -74,7 +75,7 @@ function StepForm({ form, setForm, helper, busy, onSubmit }) {
     <Field label="New hourly rate ($)" required>
       <Input inputMode="decimal" autoComplete="off" placeholder="25.00" value={form.hourlyRate} onChange={set('hourlyRate')} />
     </Field>
-    <Field label="First pay week" required help={helper || 'Must be a Monday after today.'}>
+    <Field label="First pay week (a Monday after today)" required help={helper || undefined}>
       <Input type="date" min={etDateString(new Date())} value={form.effectiveOn} onChange={set('effectiveOn')} />
     </Field>
     <Field label="Note" className="sm:col-span-2">
@@ -128,7 +129,7 @@ export function RateStepsDialog({ call, technician, onClose, onChange, onSaved }
   const { data, form, setForm, busy, error, add, cancel } = useRateSteps({ call, technician, onChange, onSaved });
   const steps = data ? data.steps : [];
   const helper = day90Offer(data) && form.effectiveOn === day90Offer(data)
-    ? 'The first full pay week after day 90. Must be a Monday after today.' : '';
+    ? 'The first full pay week after day 90.' : '';
 
   return <Dialog open onClose={onClose} size="lg">
     <DialogHeader onClose={onClose}>

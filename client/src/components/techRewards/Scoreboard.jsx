@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useState } from 'react';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -90,9 +91,7 @@ function ScoreRing({ monthly }) {
       {monthly.safetyCapped && <p className="m-0 text-ui-caption font-medium text-alert-fg">
         Safety cap active: held at 79 (uncapped {fmtScore(monthly.uncappedScore)}).
       </p>}
-      <p className="m-0 text-ui-caption text-ink-secondary">
-        Gold starts at 90. Silver starts at 80. Quality and commission are tracked separately.
-      </p>
+      <span className="text-ui-caption text-ink-secondary">Gold 90 · Silver 80</span>
     </div>
   </div>;
 }
@@ -155,30 +154,27 @@ function PartsCard({ parts }) {
   const weighted = parts.filter(part => part.weight > 0);
   if (weighted.length === 0) return <Card className="p-4">No quality measurements for this month.</Card>;
   return <Card className="grid gap-3 p-4" aria-label="Monthly score parts">
-    <div className="flex flex-wrap items-baseline justify-between gap-2">
-      <h3 className="m-0 text-ui-title font-semibold waves-heading">Quality factors</h3>
-      <span className="text-ui-caption text-ink-secondary">Missing office data gets full credit. If there is too little work, the other factors carry more weight.</span>
-    </div>
-    <Table aria-label="Score parts">
+    <h3 className="m-0 text-ui-title font-semibold waves-heading">Quality factors</h3>
+    <Table aria-label="Score parts" layout="records">
       <THead>
         <TR><TH>Part</TH><TH>Details</TH><TH align="right">Weight</TH><TH align="right">Score</TH></TR>
       </THead>
       <TBody>
         {weighted.map(part => <TR key={part.key}>
-          <TD>
+          <TD data-label="Part">
             <div className="grid gap-0.5">
               <span className="font-medium">{part.label}</span>
               <span className="text-ui-caption text-ink-secondary">{part.target}</span>
             </div>
           </TD>
-          <TD>
+          <TD data-label="Details">
             <div className="flex flex-wrap items-center gap-2">
               {partStatusBadge(part)}
               <span className="text-ui-caption text-ink-secondary">{part.detail}</span>
             </div>
           </TD>
-          <TD nums align="right">{part.weight}%</TD>
-          <TD nums align="right">{part.status === 'low_volume' ? 'Re-weighted' : `${fmtScore(part.score)}%`}</TD>
+          <TD nums align="right" data-label="Weight">{part.weight}%</TD>
+          <TD nums align="right" data-label="Score">{part.status === 'low_volume' ? 'Re-weighted' : `${fmtScore(part.score)}%`}</TD>
         </TR>)}
       </TBody>
     </Table>
@@ -217,7 +213,6 @@ function StayBonusCard({ stayBonus }) {
       : <Stat
         label={`${stayBonus.years}-year stay bonus (${stayBonus.status === 'due' ? 'Due for payroll' : 'Upcoming'})`}
         value={`${centsToDollars(stayBonus.amountCents)} on ${dayLabel(stayBonus.dueDate)}`}
-        note="Flat anniversary bonus paid through payroll when employed on payday."
       />}
   </Card>;
 }
@@ -230,7 +225,7 @@ export function ScoreboardView({ scoreboard, onMonthChange }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="m-0 text-ui-title font-semibold waves-heading">{scoreboard.monthLabel} score</h3>
-          <p className="m-0 text-ui-caption text-ink-secondary">As of {dayLabel(scoreboard.asOf)}. Updates daily from measured work.</p>
+          <p className="m-0 text-ui-caption text-ink-secondary">As of {dayLabel(scoreboard.asOf)}</p>
         </div>
         {onMonthChange && scoreboard.availableMonths?.length > 0 && (
           <Field label="Month">
@@ -264,13 +259,12 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
   if (!waiting) return null;
   const { truckPhotoChecks = [], topPrizeChoices = [], missingHireDates = [], totalCount = 0 } = waiting;
 
+  if (totalCount === 0) return null;
   return <Card className="grid gap-3 p-4" aria-label="Waiting on you">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="m-0 text-ui-title font-semibold waves-heading">Waiting on you</h3>
-      <Badge tone={totalCount > 0 ? 'strong' : 'neutral'}>{totalCount} open</Badge>
+      <Badge tone="strong">{totalCount} open</Badge>
     </div>
-
-    {totalCount === 0 && <p className="m-0 text-ui-caption text-ink-secondary">Nothing waiting on you right now.</p>}
 
     {truckPhotoChecks.length > 0 && <div className="grid gap-2">
       <h4 className="m-0 text-ui-body font-medium">Flagged truck photo checks</h4>
@@ -408,7 +402,7 @@ export function ScoreboardPreview() {
       onSavePrizeChoice={handleSavePrizeChoice}
     />
     <SalesCards onSaved={() => setReloadTick(t => t + 1)} />
-    <Card className="grid gap-4 p-4" aria-label="Rewards">
+    <section className="grid gap-4" aria-label="Rewards">
       <Field label="Technician">
         <Select data-swipe-free value={technicianId} onChange={event => { setTechnicianId(event.target.value); setSelectedMonth(''); }} disabled={!technicians}>
           <option value="">Choose a technician</option>
@@ -424,6 +418,6 @@ export function ScoreboardPreview() {
         onMonthChange={setSelectedMonth}
       />}
       {technicianId && <YearStatement key={technicianId} path={`/admin/tech-rewards-scoreboard/${encodeURIComponent(technicianId)}/year-statement`} />}
-    </Card>
+    </section>
   </UiSurface>;
 }

@@ -72,14 +72,13 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
       setTechs(data.techs || []);
       setLoadedWeek(weekStart);
       setSelected(new Set());
-    } catch (e) {
+    } catch {
       if (request !== loadRequestRef.current) return;
       setLoadFailed(true);
-      showToast(`Load failed: ${errMessage(e)}`);
     } finally {
       if (request === loadRequestRef.current) setLoading(false);
     }
-  }, [weekStart, showToast]);
+  }, [weekStart]);
 
   useEffect(() => {
     load();

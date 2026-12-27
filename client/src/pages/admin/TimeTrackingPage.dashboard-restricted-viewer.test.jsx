@@ -220,5 +220,6 @@ it("says plainly when the dashboard could not load, with a Retry", async () => {
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("Could not load the dashboard.");
   expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
-  expect(showToast).toHaveBeenCalledWith("Failed to load dashboard");
+  // Said once, on the page, with no second message over it.
+  expect(showToast).not.toHaveBeenCalled();
 });

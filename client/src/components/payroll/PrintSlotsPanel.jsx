@@ -91,7 +91,7 @@ function SlotCard({ slot, technicians, defaultDate, call, onChanged }) {
   const assignments = Array.isArray(slot.assignments) ? slot.assignments : [];
 
   return (
-    <div className="grid gap-3 rounded-sm border-hairline border-zinc-200 p-3" data-testid={`print-slot-${slot.slotCode}`}>
+    <div className="grid gap-3 border-0 border-t border-hairline border-solid border-zinc-200 pt-4" data-testid={`print-slot-${slot.slotCode}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div>
           <h3 className="m-0 text-ui-body font-medium text-zinc-900">
@@ -131,7 +131,6 @@ function SlotCard({ slot, technicians, defaultDate, call, onChanged }) {
           <Input
             autoComplete="off"
             maxLength={200}
-            placeholder="Optional (e.g. Route 2 start)"
             value={note}
             onChange={event => setNote(event.target.value)}
             disabled={busy}
@@ -185,7 +184,6 @@ function SlotCard({ slot, technicians, defaultDate, call, onChanged }) {
 }
 
 export default function PrintSlotsPanel({ call }) {
-  const [open, setOpen] = useState(false);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -212,10 +210,7 @@ export default function PrintSlotsPanel({ call }) {
     }
   }, [call]);
 
-  function openPanel() {
-    setOpen(true);
-    load();
-  }
+  useEffect(() => { load(); }, [load]);
 
   const defaultDate = data?.today || etDateString(new Date());
   const slots = Array.isArray(data?.slots) ? data.slots : [];
@@ -224,16 +219,9 @@ export default function PrintSlotsPanel({ call }) {
   return (
     <Card>
       <div className="grid gap-4 p-4">
-        <header className="flex items-center justify-between gap-3">
-          <h2 className="m-0 text-18 font-medium text-zinc-900">Print card &amp; door-hanger slots</h2>
-          {!open && <Button aria-label="Manage print slots" onClick={openPanel}>Manage</Button>}
-        </header>
-
-        {open && (
-          <>
+        <h2 className="m-0 text-18 font-medium text-zinc-900">Print card &amp; door-hanger slots</h2>
             {loading && !data && <p role="status" className="m-0 text-ui-caption text-ink-secondary">Loading print slots…</p>}
             {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
-            {data && slots.length === 0 && <p className="m-0 text-ui-caption text-ink-secondary">No print slots configured.</p>}
             {slots.length > 0 && (
               <div className="grid gap-4">
                 {slots.map(slot => (
@@ -248,8 +236,6 @@ export default function PrintSlotsPanel({ call }) {
                 ))}
               </div>
             )}
-          </>
-        )}
       </div>
     </Card>
   );

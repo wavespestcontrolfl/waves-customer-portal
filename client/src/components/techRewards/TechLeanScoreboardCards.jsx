@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { Star } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge } from '../ui/Badge';

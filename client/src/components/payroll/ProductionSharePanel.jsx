@@ -442,7 +442,6 @@ function PreviewNotes({ preview }) {
 }
 
 export default function ProductionSharePanel({ call, technicians }) {
-  const [open, setOpen] = useState(false);
   const [technicianId, setTechnicianId] = useState('');
   const [weekStart, setWeekStart] = useState(() => lastFinishedWeekStart(etDateString(new Date())));
   const [loaded, setLoaded] = useState(null);
@@ -482,12 +481,7 @@ export default function ProductionSharePanel({ call, technicians }) {
   const options = (technicians || []).filter(tech => !tech.notW2);
   return <Card>
     <div className="grid gap-4 p-4">
-      <header className="flex items-center justify-between gap-3">
-        <h2 className="m-0 text-18 font-medium text-zinc-900">Production share preview</h2>
-        {!open && <Button aria-label="Open the production share preview" onClick={() => setOpen(true)}>Open</Button>}
-      </header>
-      {open && <>
-      <form className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); load(); }}>
+      <form data-swipe-free className="flex flex-wrap items-end gap-3" aria-label="Production share preview" onSubmit={event => { event.preventDefault(); load(); }}>
         <Field label="Employee">
           <Select value={technicianId} onChange={event => select({ technicianId: event.target.value })}>
             <option value="">Choose an employee</option>
@@ -544,7 +538,6 @@ export default function ProductionSharePanel({ call, technicians }) {
           onSaved={(startedUnder) => { if (startedUnder === selection.current) load(preview.technician.id, preview.weekStart); }}
         />
       </div>}
-      </>}
     </div>
   </Card>;
 }

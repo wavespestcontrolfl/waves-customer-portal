@@ -71,7 +71,7 @@ describe('TeamTab Month-1 ramp buffer', () => {
     const { writes } = setup({ ...BASE_TECH, ramp_extra_minutes: 15 });
     fireEvent.click(await personButton('Edit'));
 
-    const input = screen.getByLabelText('Extra minutes per stop (ramp)');
+    const input = screen.getByLabelText('Extra minutes per stop, first month (0 to 60)');
     expect(input).toHaveValue(15);
 
     fireEvent.change(input, { target: { value: '75' } });
