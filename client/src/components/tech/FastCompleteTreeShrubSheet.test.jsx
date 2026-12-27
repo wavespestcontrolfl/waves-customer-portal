@@ -870,6 +870,15 @@ describe('13-0-13 treated square feet (the county cap needs an area)', () => {
     expect(body.products.find((p) => p.productId === 'orn')).toMatchObject({ areaValue: 1000, areaUnit: 'sqft' });
   });
 
+  test('with product warnings off an amount over the county limit says nothing', async () => {
+    const orn = 'LESCO 13-0-13 60% PolyPlus Landscape';
+    render(<ProductWarningsProvider value={false}><FastCompleteTreeShrubSheet service={SERVICE} request={makeRequest({ context: withOrn(1200) })} onClose={() => {}} /></ProductWarningsProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: /^LESCO 13-0-13/ }));
+    enterAmount(orn, 12);
+    expect(within(editorFor(orn)).getByText(/^County limit: 0.75 lb/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/over the county limit/);
+  });
+
   test('an amount over the county limit shows a quiet line near the row and never blocks Complete', async () => {
     const request = await ready(withOrn(1200));
     const orn = 'LESCO 13-0-13 60% PolyPlus Landscape';

@@ -80,6 +80,7 @@ import { methodsForProduct } from '@application-method';
 import { listChanged } from '../../lib/talk-products';
 import { useNoteProductRead, useTalkSheet } from './useTalkProducts';
 import { useProductWarnings } from '../ProductWarnings';
+import { unreadOnly } from '../../lib/quiet-notes';
 import { TipAndBlogLines, VisitCustomer, useCustomerFromNote } from './TalkVisitLines';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
@@ -1193,8 +1194,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
             // picked (never "follows How"), so a dictated How cannot move it. 'how':
             // an unpicked spray still follows the How row here (not the note).
             stickyPicks={voiceFillEnabled === true ? 'how' : false}
-            method={form.method}
-            editAmounts={editAmounts}
+            method={form.method} editAmounts={editAmounts}
             locked={formLocked}
             onToggleEdit={() => setEditAmounts((on) => !on)}
             other={picker.button}
@@ -1784,7 +1784,7 @@ function writerSources({ productCount, photoCount, rated }) {
 
 // Taurus SC's yearly label limit at this home: the line saying it was left off the house mix, or the warning when it
 // is on the sheet over the limit; then why Crosscheck is mixed weaker (pestBandNote). Warns only; null with nothing to say.
-// With product warnings off (`warnings` false) only why Crosscheck is mixed weaker is said.
+// With product warnings off (`warnings` false) only why Crosscheck is mixed weaker, and past sprays or a count that did not load.
 function productNoteFor(ctx, active, sprayMethod, warnings = true) {
   // A Taurus row mixed above the house mix (rate or amount, same rule as the ledger) is a 0.06% application:
   // judged on its own label scenario.
@@ -1796,7 +1796,8 @@ function productNoteFor(ctx, active, sprayMethod, warnings = true) {
     amountUnit: row.amountUnit,
     ...rowRate(row, sprayMethod),
   }));
-  return [warnings && ctx?.dosageHints?.mixNote, warnings && taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx), service: ctx?.visit }), pestBandNote(active, ctx)].filter(Boolean).join(' ') || null;
+  const taurus = taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx), service: ctx?.visit });
+  return [(warnings || ctx?.dosageHints?.mixUnread) && ctx?.dosageHints?.mixNote, warnings ? taurus : taurus && unreadOnly(taurus), pestBandNote(active, ctx)].filter(Boolean).join(' ') || null;
 }
 
 // The products as one line ("Taurus SC 4 fl oz · …"), opened to the full product tiles on Edit: a termite

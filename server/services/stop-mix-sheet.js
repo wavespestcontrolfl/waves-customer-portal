@@ -90,9 +90,12 @@ const rowLimits = (rows, shown) => rows.flatMap((row) => [...choiceNotes(row, sh
 const addOnFacts = (governed) => ['sold', 'grass', 'area', 'limit', 'use', 'safety'].map((field) => governed?.[field]);
 const limitsOf = ({ governed, yearUse }, rows, shown) => [...new Set([...addOnFacts(governed), ...rowLimits(rows, shown), yearUse?.text, ...(yearUse?.details || [])].filter(Boolean))];
 
+// The limit read that failed (product-card-facts.js) is not a product warning.
+const UNREAD_YEAR = 'Yearly limit could not be checked.';
+const unreadYear = ({ yearUse }) => yearUse?.alert?.includes(UNREAD_YEAR) && UNREAD_YEAR;
 // `shown` false (tech-alerts.js): how the label says to use it and the weather, and no product warning.
 const warningsOf = (product, rows, shown) => [...new Set([
-  ...(shown ? [product.yearUse?.alert, product.amountNote, product.governed?.rateNote] : []),
+  ...(shown ? [product.yearUse?.alert, product.amountNote, product.governed?.rateNote] : [unreadYear(product)]),
   ...['required', 'conditions', 'notes'].flatMap((kind) => product.lawnDose?.[kind] || []),
   ['hold', 'caution'].includes(product.verdict) && product.verdictReason,
   product.verdictAction,

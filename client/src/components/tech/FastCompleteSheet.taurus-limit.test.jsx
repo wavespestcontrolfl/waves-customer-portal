@@ -117,4 +117,19 @@ describe('FastCompleteSheet Taurus yearly limit', () => {
     pickProduct(/^Taurus SC\b/);
     expect(screen.getByText("This year's Taurus count is unavailable. Confirm this home is still within the label's yearly limit before applying.")).toBeTruthy();
   });
+
+  test('with product warnings off a count that did not load is still said', async () => {
+    await open(null, CATALOG, false);
+    pickProduct(/^Taurus SC\b/);
+    expect(screen.getByText("This year's Taurus count is unavailable.")).toBeTruthy();
+  });
+
+  test.each([[true, 1], [undefined, 0]])('with product warnings off a mosquito note is said only when past sprays did not load (%s)', async (mixUnread, times) => {
+    const note = 'Past sprays didn’t load. Check what went down here last before you spray.';
+    const base = makeRequest(undefined);
+    const request = vi.fn(async (path) => ({ ...(await base(path)), ...(path.includes('/pest-recap/context') ? { dosageHints: { mixNote: note, mixUnread } } : {}) }));
+    render(<ProductWarningsProvider value={false}><FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} /></ProductWarningsProvider>);
+    await screen.findByRole('button', { name: /LESCO Crosscheck Plus/ });
+    expect(screen.queryAllByText(note)).toHaveLength(times);
+  });
 });

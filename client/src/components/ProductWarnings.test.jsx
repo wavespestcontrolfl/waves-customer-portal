@@ -15,7 +15,7 @@ import { LawnPlanWarnings } from "./schedule/LawnPlanChecks";
 import LawnPlanTab from "./schedule/LawnPlanTab";
 import { carefulRows } from "./schedule/stopBriefWarnings";
 import { AddOnFacts } from "./admin/AreaAddOnFields";
-import { withoutLimit } from "../lib/quiet-notes";
+import { mixingOnly, withoutLimit } from "../lib/quiet-notes";
 import AreaAddOnAmounts from "./tech/AreaAddOnAmounts";
 import { CardNote } from "./tech/FastCompleteLawnSheet";
 import { TopchoiceLimitNotice } from "./tech/FastCompleteProductSizing";
@@ -89,14 +89,13 @@ it("the brief keeps the animals, the chemical sensitivity and a wet lawn, and dr
   expect(said({ productWarnings: false })).toMatch(/^Watered daily \| No products on file$/);
 });
 
-it("the full tree & shrub form still asks for what is missing, and drops the yearly count and the summer blackout", () => {
-  const said = (warned) => treeShrubCloseoutBlocksClient({
-    closeout: { ordinanceZone: "sarasota_venice", snapshotAppliedYtd: "5" }, productFlags: { hasNpFertilizer: true, missingActuals: [] }, service: { scheduledDate: "2026-07-10" }, warned,
-  }).map((block) => block.message);
-  const LIMITS = ["Snapshot applications YTD cannot exceed the quarterly program limit.", "N/P fertilizer is blocked for this ordinance zone from June 1 through September 30."];
-  expect(said()).toEqual(expect.arrayContaining(LIMITS));
-  expect(said(() => [])).toEqual(said().filter((message) => !LIMITS.includes(message)));
-  expect(said(() => [])).toContain("Enter bed square footage.");
+it("the full tree & shrub form marks the yearly count and the summer blackout as product warnings, and nothing it asks for", () => {
+  const blocks = treeShrubCloseoutBlocksClient({
+    closeout: { ordinanceZone: "sarasota_venice", snapshotAppliedYtd: "5" }, productFlags: { hasNpFertilizer: true, missingActuals: [] }, service: { scheduledDate: "2026-07-10" },
+  });
+  const said = (limit) => blocks.filter((block) => Boolean(block.limit) === limit).map((block) => block.message);
+  expect(said(true)).toEqual(["Snapshot applications YTD cannot exceed the quarterly program limit.", "N/P fertilizer is blocked for this ordinance zone from June 1 through September 30."]);
+  expect(said(false)).toContain("Enter bed square footage.");
 });
 
 it("which sprayer and what to mix it with stay on a lawn row", () => {
@@ -171,6 +170,15 @@ it("a re-service weed mix and an attached add-on follow the switch too", () => {
   expect(textWith(false, facts)).toBe("Rate not filled in. Enter the rate from the label.");
   expect(textWith(false, <AddOnFacts addOn={{ governed: { ...governed, withheld: "The label rate is not verified yet." } }} chemical colors={{}} />)).toMatch(/not verified yet/);
   expect(withoutLimit("Celsius yearly limit reached; Blindside is used in its place.")).toBe("");
+});
+
+it("a yearly limit that could not be read is still said, and grass notes keep only what a product may be mixed with", () => {
+  const year = <YearUse yearUse={{ text: "2 of 2 used", alert: "Yearly limit reached. Yearly limit could not be checked.", details: [] }} />;
+  expect(textWith(true, year)).toMatch(/Yearly limit reached/);
+  expect(textWith(false, year)).toBe("2 of 2 used. Yearly limit could not be checked.");
+  expect(mixingOnly("On Bahia, do not mix it with Celsius.")).toBe("On Bahia, do not mix it with Celsius.");
+  expect(mixingOnly("Only mixed with Recognition. Not on ProVista, Captiva or Seville St. Augustine.")).toBe("Only mixed with Recognition.");
+  expect(mixingOnly("Not on Bermuda. Use the Celsius mix.")).toBe("");
 });
 
 it("a lawn plan notice about something missing or how to mix is no product warning", () => {

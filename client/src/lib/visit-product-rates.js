@@ -4,7 +4,7 @@ import { SPRAYERS } from "./protocol-mix-amounts";
 import { lawnDoseForAsk } from "./lawn-doses";
 import { fillAmounts, pestTankPlan } from "./pest-tank-plan";
 import { tankFills } from "./pest-tanks";
-import { withoutYearly } from "./quiet-notes";
+import { unreadOnly, withoutYearly } from "./quiet-notes";
 
 // What to put down for each product on a visit card, read from the visit's own published protocol rows
 // (card.protocol, services/job-card.js): a rate per gallon times each tank the row allows, any other dose as written.
@@ -120,7 +120,7 @@ const NOT_TODAY = "Not in today's mix.";
 // A product without its product warnings, as the screen shows it while they are off.
 const quiet = ({ amountNote: _amountNote, yearUse, lawnDose, ...product }) => ({
   ...product,
-  yearUse: yearUse && { ...yearUse, alert: null },
+  yearUse: yearUse && { ...yearUse, alert: yearUse.alert && unreadOnly(yearUse.alert) },
   lawnDose: lawnDose && { ...lawnDose, skip: lawnDose.skip && NOT_TODAY },
 });
 

@@ -42,6 +42,11 @@ test('without product warnings: when High may be used stays, and a yearly count 
   expect(await limitsWith('Heavy spiders only.', OFF)).toContain('High: Heavy spiders only.');
 });
 
+test('without product warnings: a yearly limit that could not be read is still said', async () => {
+  jobCard.buildJobCard.mockResolvedValue(card({ products: [{ id: 'p1', name: 'Test Spray', yearUse: { text: '2 of 2 used', alert: 'Yearly limit reached. Yearly limit could not be checked.' } }] }));
+  expect((await stopMixSheet('visit-1', { productWarnings: false })).products[0].warnings).toEqual(['Yearly limit could not be checked.']);
+});
+
 test('without product warnings: no label, limit or grass line and no reason for a product left out; the weather and how to use it stay', async () => {
   jobCard.buildJobCard.mockResolvedValue(card({
     serviceLine: 'lawn', planBlocks: [{ code: 'nitrogen_blackout', message: 'Summer ban' }, { code: 'plan_unavailable', message: 'The plan could not be read' }],

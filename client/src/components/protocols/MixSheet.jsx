@@ -9,7 +9,8 @@ import { ProductPhotoById } from "../ProductPhoto";
 import { RateSlider } from "../admin/MixParts";
 import { VisitRatesContext } from "../admin/useVisitRate";
 import { useShownYear, yearWords } from "../admin/YearUse";
-import { ProductWarning, useStepNote } from "../ProductWarnings";
+import { mixingOnly } from "../../lib/quiet-notes";
+import { ProductWarning, useQuiet, useStepNote } from "../ProductWarnings";
 import { keepVisitRates, visitRate } from "../../lib/visit-rates";
 import { ActionFeedback, Button, SearchInput, Select, cn } from "../ui";
 import MixGuides, { NumberField, pickGuides } from "./MixGuides";
@@ -221,6 +222,12 @@ function forThisLawn(siteLabel, lawnGrass) {
 
 const Warn = ({ children, instead }) => <ProductWarning instead={instead}><div role="alert" className="text-14 text-alert-fg">{children}</div></ProductWarning>;
 
+// With product warnings off, only what the product may be mixed with.
+function GrassLine({ text }) {
+  const said = useQuiet(mixingOnly)(text);
+  return said ? <div role="alert" className="text-14 text-alert-fg">{said}</div> : null;
+}
+
 function UsePicker({ uses, use, onPick }) {
   return (
     <Select aria-label="Use" value={use?.site || ""} onChange={(event) => onPick(event.target.value)}>
@@ -261,7 +268,7 @@ function ProductMix({ product, lines, lawnGrass, forVisit, ...sizes }) {
   };
   return <>
     {(uses.length > 1 || !use || picked) && <UsePicker uses={uses} use={use} onPick={setPicked} />}
-    {grassLines(product, lines, lawnGrass).map((text) => <Warn key={text}>{text}</Warn>)}
+    {grassLines(product, lines, lawnGrass).map((text) => <GrassLine key={text} text={text} />)}
     {/* When and where this use may go down (stop at 90°F, spots only): how to use it, always shown. */}
     {use?.warn && <div role="alert" className="text-14 text-alert-fg">{use.warn}</div>}
     {mix()}

@@ -51,7 +51,7 @@ import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { CustomerContact } from './FastCompleteLawnSheet';
-import { useProductWarnings } from '../ProductWarnings';
+import { ProductWarning, useProductWarnings } from '../ProductWarnings';
 import VisitPhotoReview from './VisitPhotoReview';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
@@ -1035,7 +1035,7 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
             onChange={(e) => onChange({ areaValue: e.target.value, areaEstimated: false })}
           />
           <p className="tech-visit-muted">County limit: 0.75 lb per 100 sq ft of bed.</p>
-          {bedFeedLine(row) && <p className="tech-visit-muted" role="status">{bedFeedLine(row)}</p>}
+          {bedFeedLine(row) && <ProductWarning><p className="tech-visit-muted" role="status">{bedFeedLine(row)}</p></ProductWarning>}
         </div>
       )}
       {row.added ? (

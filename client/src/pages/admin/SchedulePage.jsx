@@ -123,7 +123,8 @@ import { visitRateIn } from "../../lib/visit-rates";
 import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
 import { OpenProductContext, OrderProductContext, stockProblem } from "../../components/admin/ProductName";
-import { ProductWarning, isPlanProblem, useProductWarnings, useRateWarning, useWarned } from "../../components/ProductWarnings";
+import { ProductWarning, isPlanProblem, useProductWarnings, useRateWarning, useQuiet, useWarned } from "../../components/ProductWarnings";
+import { unreadOnly } from "../../lib/quiet-notes";
 import { LawnNitrogen, LawnPlanWarnings } from "../../components/schedule/LawnPlanChecks";
 import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
@@ -7045,6 +7046,20 @@ function JobCardServiceAmount({ row, gallons, rigName, D }) {
   );
 }
 
+// The lawn mix's own warnings. With product warnings off, the notes, the sprayer, and what is missing or was not read.
+function LawnMixWarnings({ warnings, D }) {
+  const shown = useProductWarnings();
+  const stays = (w) => w.severity === "note" || HOW_TO_MIX.test(w.code) || isPlanProblem(w);
+  return warnings.filter((w) => shown || stays(w)).map((w, index) => (
+    // A standing sprayer number is a note, not an alert.
+    <div key={`${w.code}-${index}`} style={{ fontSize: 14, color: w.severity === "note" ? D.muted : D.red, marginBottom: 6 }}>
+      {" "}
+      <strong>{w.code.replace(/_/g, " ")}:</strong>
+      {w.message}
+    </div>
+  ));
+}
+
 // Why a searched product has no amount. With product warnings off, a product not for this lawn's grass has none and no reason.
 function NoMix({ mix }) {
   const why = mix?.reason || "No mix available";
@@ -8280,21 +8295,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                               .map((line) => <div key={line}>{line}</div>)}{" "}
                           </div>{" "}
                         </div>
-                        {(lawnMix.warnings || []).filter((w) => productWarnings || w.severity === "note" || HOW_TO_MIX.test(w.code) || isPlanProblem(w)).map((w, index) => (
-                          <div
-                            key={`${w.code}-${index}`}
-                            style={{
-                              fontSize: 14,
-                              // A standing sprayer number is a note, not an alert.
-                              color: w.severity === "note" ? D.muted : D.red,
-                              marginBottom: 6,
-                            }}
-                          >
-                            {" "}
-                            <strong>{w.code.replace(/_/g, " ")}:</strong>
-                            {w.message}
-                          </div>
-                        ))}
+                        <LawnMixWarnings warnings={lawnMix.warnings || []} D={D} />
                         {(lawnMix.items || []).map((item, i) => {
                           const areaMix = item.jobMix || item.plannedMix;
                           const tankMix = item.fullTankMix || item.plannedFullTankMix;
@@ -10290,12 +10291,11 @@ export function treeShrubCloseoutBlocksClient({
   customerRecap,
   notes,
   isIncompleteVisit,
-  warned = (lines) => lines,
 }) {
   if (isIncompleteVisit) return [];
   const blocks = [];
-  const push = (message, field) => blocks.push({ message, field });
-  const warn = (message, field) => blocks.push(...warned([{ message, field }]));
+  // `limit`: a product warning, not something missing or wrong on the form (ProductWarnings.jsx).
+  const push = (message, field, limit) => blocks.push({ message, field, ...(limit && { limit }) });
   const bedSqft = treeShrubNumber(closeout.bedSqft);
   const palmCount = treeShrubNumber(closeout.palmCount);
   const palmRootZoneSqft = treeShrubNumber(closeout.palmRootZoneSqft);
@@ -10334,7 +10334,7 @@ export function treeShrubCloseoutBlocksClient({
   if (snapshotYtd === null || snapshotYtd < 0 || !Number.isInteger(snapshotYtd)) {
     push("Record Snapshot applications year-to-date.", "snapshotAppliedYtd");
   } else if (snapshotYtd > 4) {
-    warn("Snapshot applications YTD cannot exceed the quarterly program limit.", "snapshotAppliedYtd");
+    push("Snapshot applications YTD cannot exceed the quarterly program limit.", "snapshotAppliedYtd", true);
   }
   if (!String(closeout.fertilizerAppliedYtd || "").trim()) {
     push("Record fertilizer applied YTD or none.", "fertilizerAppliedYtd");
@@ -10353,7 +10353,7 @@ export function treeShrubCloseoutBlocksClient({
   }
   if (productFlags.hasNpFertilizer && (treeShrubDateInBlackout(service, closeout.ordinanceZone)
     || (productFlags.hasNutriRoot && treeShrubDateInBlackout(service, fertilizerContext?.ordinanceZone || "other_unknown")))) {
-    warn("N/P fertilizer is blocked for this ordinance zone from June 1 through September 30.", "ordinanceZone");
+    push("N/P fertilizer is blocked for this ordinance zone from June 1 through September 30.", "ordinanceZone", true);
   }
 
   if (closeout.injectionPerformed || productFlags.hasInjectionProduct) {
@@ -14439,7 +14439,7 @@ export function CompletionPanel({
   // office/N-budget/manager approval ceremonies are gone — each condition is
   // one quiet line the tech can read and move past. The server records the
   // same conditions on the completion for the audit trail.
-  const warned = useWarned(), productWarnings = useProductWarnings();
+  const warned = useWarned(), productWarnings = useProductWarnings(), quietLimit = useQuiet(unreadOnly);
   const closeoutAdvisories = [...warned([
     ...(blackoutApprovalRequired ? [blackoutHelpText] : []),
     ...offPlanNpAdvisories,
@@ -14505,8 +14505,7 @@ export function CompletionPanel({
         customerRecap,
         notes,
         isIncompleteVisit,
-        warned,
-      })
+      }).filter((block) => productWarnings || !block.limit)
     : [];
   const typedPesticideComplianceWarnings = completionPesticideComplianceWarnings({
     isTypedFindings,
@@ -19310,11 +19309,10 @@ export function CompletionPanel({
   );
   // Taurus SC's yearly label limit at this home, shown in both layouts. Warns only, never blocks the save.
   // Subterranean termite visits are governed by the separate termite label section, not the exterior perimeter pest cap.
-  const mixNotes = [...warned([taurusYearlyNote(taurusYearly, selectedProducts, {
+  const mixNotes = [quietLimit(taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
-    countChecked: protocolCompletionDefaultsSettled,
-    service,
-  }), termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
+    countChecked: protocolCompletionDefaultsSettled, service,
+  })), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults })].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";
