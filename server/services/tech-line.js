@@ -326,6 +326,18 @@ async function resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from
   return fallbackCustomerCard({ customer, from, customerReplyVisitId });
 }
 
+// Technician alerts are off (tech-alerts.js). A customer's text already rang the office (sms_reply); one from a number that is
+// no customer's (an on-site contact, a new person) rang only this technician, so the office is told.
+async function tellOfficeOfText({ tech, card, matchedCustomer, from, text, snippet, messageSid }) {
+  if (matchedCustomer) return true;
+  await require('./tech-alerts').tellOffice({
+    technicianId: tech.id, key: `tech-line-text:${messageSid}`, detail: text || snippet, link: `/admin/communications?message=${encodeURIComponent(messageSid)}`,
+    customer: /^(Unknown sender|On-site contact)$/.test(card.senderName) ? displayPhone(from) : card.senderName,
+    say: (who, name) => `text from ${who} on ${name}'s number`, why: () => 'The number is not on a customer account, so only this alert says it came',
+  });
+  return true;
+}
+
 // One tech_notifications card (kept until the tech taps "Got it") + one
 // best-effort push. Returns true when the card was written.
 async function notifyTechLineText({ lineNumber, from, body, customer: matchedCustomer = null, mediaCount = 0, standaloneReply = null, messageSid }) {
@@ -360,6 +372,7 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
     logger.error(`[tech-line] text card failed for technician ${tech.id} (${errorTag(err)})`);
     return false;
   }
+  if (!require('./tech-alerts').techAlertsOn()) return tellOfficeOfText({ tech, card, matchedCustomer, from, text, snippet, messageSid });
   // Off today: the card waits for their next work day and the office bell rings
   // as always; their own phone stays quiet.
   if (await holderOffToday(tech, { onError: false })) return true;

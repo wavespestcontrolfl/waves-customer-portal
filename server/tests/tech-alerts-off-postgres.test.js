@@ -176,6 +176,9 @@ describeDb('technician alerts off', () => {
     access.mockRestore();
     expect((await told(admin)).map((row) => row.title)).toEqual(['Schedule — leave now for Fixture Alpha', 'Schedule — arrival window passed for Fixture Alpha']);
     expect(await told(tech)).toEqual([]);
+    // Arrived: both notices close with the card.
+    await require('../services/tech-alerts').closeOfficeLateStop(db, own.cardId, new Date());
+    expect((await told(admin)).every((row) => row.done_at)).toBe(true);
     expect(banners(admin)).toHaveLength(2);
     expect(banners(tech)).toEqual([]);
   });
@@ -218,6 +221,21 @@ describeDb('technician alerts off', () => {
     await settle();
     expect(await told(tech)).toEqual([]);
     expect(apns.send).not.toHaveBeenCalled();
+  });
+
+  test('a text to a technician\'s number from a stranger reaches the admin, words and all', async () => {
+    const line = '+19413529161';
+    const holder = await db('technicians').where({ twilio_number: line }).first('id');
+    if (holder) await db('technicians').where({ id: holder.id }).update({ twilio_number: null });
+    await db('technicians').where({ id: tech }).update({ twilio_number: line });
+    const sid = `SM${randomUUID().replace(/-/g, '')}`;
+    await require('../services/tech-line').notifyTechLineText({ lineNumber: line, from: '+19415550188', body: 'Is anyone coming today?', messageSid: sid });
+    await settle();
+    await db('technicians').where({ id: tech }).update({ twilio_number: null });
+    if (holder) await db('technicians').where({ id: holder.id }).update({ twilio_number: line });
+    expect(await told(tech)).toEqual([expect.objectContaining({ title: "Schedule — text from (941) 555-0188 on Terry's number", detail: 'Is anyone coming today?' })]);
+    expect(banners(admin)).toHaveLength(1);
+    expect(banners(tech)).toEqual([]);
   });
 
   test('two runs picked up together are two notifications', async () => {

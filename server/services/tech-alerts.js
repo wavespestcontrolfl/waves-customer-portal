@@ -50,10 +50,10 @@ async function tellOffice({ technicianId, customer = '', customerId, say, why, d
   }
 }
 
-/** The same items with each visit's `customerId`, without our own test accounts' visits. A failed read keeps them all. */
+/** The same items with each visit's `customerId`, without our own test accounts' visits. Throws when they cannot be read. */
 async function realVisits(items) {
   const ids = items.map((item) => String(item.visitId)).filter((id) => UUID_RE.test(id));
-  const rows = await require('../models/db')('scheduled_services').whereIn('id', ids).select('id', 'customer_id').catch(() => []);
+  const rows = await require('../models/db')('scheduled_services').whereIn('id', ids).select('id', 'customer_id');
   const customers = new Map(rows.map((row) => [String(row.id), row.customer_id]));
   const { isInternalTestCustomerId } = require('./internal-test-customers');
   return items.map((item) => ({ ...item, customerId: customers.get(String(item.visitId)) })).filter((item) => !isInternalTestCustomerId(item.customerId));
@@ -101,6 +101,16 @@ function tellOfficeOfRun(visits, { key, detail }) {
   });
 }
 
+const lateStopKey = (cardId) => `tech-late-stop:${cardId}`;
+// A phone that was off must not say "leave now" long after he left.
+const LATE_STOP_LIFE_MS = 30 * 60000;
+
+/** He arrived, or the visit is done or no longer his: the office's notice for this card goes with the card. */
+async function closeOfficeLateStop(conn, cardId, now) {
+  const { openAdminAlertKeys, closeAdminAlertKeys } = require('./admin-alert-episodes');
+  await closeAdminAlertKeys(conn, await openAdminAlertKeys(conn, lateStopKey(cardId)), 'late_stop_over', { now, resolution: 'Arrived, or no longer on this route' });
+}
+
 /**
  * The "leave now" notice. For the owner's own stop only: another technician's late stop rings the office by itself, at
  * most once a morning or afternoon, and the owner's own rings no second one (owner 2026-12-18, no-show-tracking-rules.js).
@@ -115,8 +125,9 @@ async function tellOfficeOfLateStop(notice) {
     why: () => pushBody || 'The arrival window is almost over',
     link: url, subject: { type: 'visit', id: String(visitId) },
     // The same card comes back when the visit returns to this route: that is a new late stop.
-    key: ['tech-late-stop', cardId, revivedAt && new Date(revivedAt).getTime()].filter(Boolean).join(':'),
+    key: [lateStopKey(cardId), revivedAt && new Date(revivedAt).getTime()].filter(Boolean).join(':'),
+    expiresAt: new Date(Date.now() + LATE_STOP_LIFE_MS).toISOString(),
   });
 }
 
-module.exports = { OFFICE_KIND, SCHEDULE_URL, techAlertsOn, silenced, ringsTechnicians, realVisits, keyOfCards, tellOffice, tellOfficeOfVisits, tellOfficeOfRun, tellOfficeOfLateStop };
+module.exports = { OFFICE_KIND, SCHEDULE_URL, techAlertsOn, silenced, ringsTechnicians, realVisits, keyOfCards, tellOffice, tellOfficeOfVisits, tellOfficeOfRun, tellOfficeOfLateStop, closeOfficeLateStop };

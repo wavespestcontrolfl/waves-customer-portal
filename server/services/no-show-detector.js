@@ -2050,9 +2050,9 @@ async function sweep(conn, { now = new Date() } = {}) {
       // for a later cycle under the same dedupe_key (a GLOBAL unique index,
       // unlike dispatch_alerts' partial one) instead of staying silenced
       // forever — same A -> B -> A reassignment case the dispatch_alerts
-      // supersession stamp above handles (codex P1, pre-push audit on
-      // f32a48e35).
+      // supersession stamp above handles (codex P1).
       const dismissedAt = new Date();
+      await require('./tech-alerts').closeOfficeLateStop(trx, notice.id, dismissedAt);
       await trx('tech_notifications').where({ id: notice.id }).whereNull('dismissed_at')
         .update({ dismissed_at: dismissedAt, read: true, updated_at: dismissedAt,
           payload: trx.raw("COALESCE(payload, '{}'::jsonb) || jsonb_build_object('superseded_at', ?::text)", [dismissedAt.toISOString()]) });

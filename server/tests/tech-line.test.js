@@ -33,6 +33,7 @@ function chain({ first = undefined, inserted = [] } = {}) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  process.env.GATE_TECH_ALERTS = 'true'; // the alerts as a technician gets them
   delete process.env.GATE_TECH_LINES;
   eligibility.absentTechDays.mockImplementation(async () => new Set());
 });
@@ -211,6 +212,21 @@ describe('notifyTechLineText', () => {
   });
 
   // The service worker replaces a banner with the same tag without a sound.
+  test("technician alerts off: a text from a number on no customer account is one admin notification; a customer's already rang", async () => {
+    delete process.env.GATE_TECH_ALERTS;
+    const tell = jest.spyOn(require('../services/tech-alerts'), 'tellOffice').mockResolvedValue(true);
+    db.mockImplementation(() => chain({ first: HOLDER }));
+    const text = (customer, messageSid) => techLine.notifyTechLineText({ lineNumber: LINE, from: '+19415550188', body: 'Is anyone coming today?', customer, messageSid });
+    await expect(text(null, 'SM1')).resolves.toBe(true);
+    await expect(text({ id: 'cust-1', first_name: 'Fixture', last_name: 'Alpha' }, 'SM2')).resolves.toBe(true);
+    const calls = tell.mock.calls.map(([told]) => told);
+    tell.mockRestore();
+    expect(PushService.sendToAdminUser).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ technicianId: 'tech-1', key: 'tech-line-text:SM1', customer: '(941) 555-0188', detail: 'Is anyone coming today?', link: '/admin/communications?message=SM1' });
+    expect(calls[0].say('(941) 555-0188', 'Tech')).toBe("text from (941) 555-0188 on Tech's number");
+  });
+
   test('two texts from one sender are two banners', async () => {
     db.mockImplementation((table) => (table === 'tech_notifications' ? chain({ inserted: [] }) : chain({ first: HOLDER })));
     for (const messageSid of ['SM-1', 'SM-2']) {
