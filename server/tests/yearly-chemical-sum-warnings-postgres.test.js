@@ -61,7 +61,7 @@ describeOrSkip('yearly chemical sum warnings on PostgreSQL (strictly warn-only)'
       quantity_applied numeric(8,3), quantity_unit varchar(20), area_treated_sqft integer,
       application_method varchar(50), epa_registration_number varchar(50),
       service_product_id uuid, property_id uuid, retracted_at timestamptz,
-      treated_place varchar(24), treated_places varchar(24)[]
+      treated_place varchar(24), treated_places varchar(24)[], area_addon_key text
     )`);
   });
 

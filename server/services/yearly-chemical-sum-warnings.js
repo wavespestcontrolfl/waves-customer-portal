@@ -258,6 +258,8 @@ function isNonTurfCheckContext(opts = {}) {
 }
 
 function isNonTurfApplicationRow(row) {
+  // A lawn add-on recorded on a pest visit went on the lawn.
+  if (TURF_CONTEXT_RE.test(normalizeWords([row.area_addon_key]))) return false;
   const method = normalizeWords([row.application_method, row.sp_application_method]);
   if (method && NON_TURF_METHOD_RE.test(method)) return true;
   const svcText = normalizeWords([
@@ -369,7 +371,7 @@ async function loadFamilyHistory({ family, customerId, startDay, endDay, databas
     'ss.service_type as ss_service_type',
     'ss.service_key_snapshot',
     'ss.service_category_snapshot',
-    ...(family.perPlace ? ['pah.treated_place', 'pah.treated_places'] : []),
+    ...(family.perPlace ? ['pah.treated_place', 'pah.treated_places', 'pah.area_addon_key'] : []),
   ];
   const query = database('property_application_history as pah')
     .leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id')
@@ -445,12 +447,16 @@ function tallyByPlace(rows, family, propertyId) {
 }
 
 // A `closeoutOnly` family is judged on the fullest 365 days that hold `day`, whatever order the visits were entered in: the ones
-// ending on `day` or on a later spray.
+// ending on `day` or on a later spray. Only the places that day's own lawn sprays reached: none, and there is nothing to judge.
 function fullestWindow(rows, family, propertyId, day, shiftDay) {
   if (!family.closeoutOnly) return tallyByPlace(rows, family, propertyId);
+  const { placesOfRecord } = require('./lawn-trouble-areas');
   const dayOf = (row) => etCalendarDayOf(row.application_date);
+  const own = rows.filter((row) => dayOf(row) === day && !isNonTurfApplicationRow(row)).map(placesOfRecord);
+  if (!own.length) return tallyShares([], family, propertyId);
+  const reached = (row) => { const places = placesOfRecord(row); return !places.length || own.some((mine) => !mine.length || mine.some((place) => places.includes(place))); };
   const ends = [...new Set([day, ...rows.map(dayOf).filter((later) => later > day)])];
-  const endingOn = (end) => rows.filter((row) => dayOf(row) <= end && dayOf(row) >= shiftDay(end, 1 - ROLLING_365_DAYS));
+  const endingOn = (end) => rows.filter((row) => reached(row) && dayOf(row) <= end && dayOf(row) >= shiftDay(end, 1 - ROLLING_365_DAYS));
   return fullest(ends.map((end) => tallyByPlace(endingOn(end), family, propertyId)));
 }
 
@@ -619,8 +625,8 @@ async function yearlyChemicalSumWarnings({
   const matched = matchChemicalSumFamily(product);
   if (!matched) return [];
   const { family, member } = matched;
-  if (family.turfOnly && isNonTurfCheckContext(opts)) return [];
-  if (family.closeoutOnly && !opts.closeout) return [];
+  // A closeout-only family looks at the recorded rows themselves, so a lawn add-on on a pest visit counts.
+  if (family.closeoutOnly ? !opts.closeout : family.turfOnly && isNonTurfCheckContext(opts)) return [];
 
   const endDay = etCalendarDayOf(proposedDate);
   const { startDay, lastDay } = historyDays(family, endDay, shiftDay);
@@ -641,7 +647,8 @@ async function yearlyChemicalSumWarnings({
 
 /**
  * Extract warn-only advisory lines from checkLimits() warnings for completion
- * responses (deduped per chemical family; never blocks). `over`: past the maximum, not just at it (what the office hears of).
+ * responses (deduped per chemical family; never blocks). `over`: past the maximum by at least 0.1% as shown,
+ * not just at it or off by a rounded entry (what the office hears of).
  */
 function extractYearlySumAdvisoryLines(warnings = [], reported = new Set()) {
   const out = [];

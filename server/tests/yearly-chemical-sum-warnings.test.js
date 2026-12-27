@@ -504,7 +504,7 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     });
 
     test('a full label year in one pass is at the maximum, not over it', async () => {
-      const [warning] = await sum([{ ...granular(), application_rate: '3.6', name: 'ALOFT LC G INSECTICIDE', epa_reg_number: '59639-215' }]);
+      const [warning] = await sum([{ ...spray(), application_rate: '3.6', rate_unit: 'lb/1000sf', name: 'ALOFT LC G INSECTICIDE', epa_reg_number: '59639-215' }]);
       expect(warning.current).toBe(100);
       expect(extractYearlySumAdvisoryLines([warning])[0].over).toBe(false);
     });
@@ -513,6 +513,21 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
       expect((await sum([granular({ treated_places: ['front'] }), spray({ treated_places: ['back'] })])).filter((w) => w.severity === 'warning')).toEqual([]);
       expect(await sum([granular({ treated_places: ['front', 'back'] }), spray({ treated_place: 'back' })])).toMatchObject([{ current: 124.9 }]);
       expect(await sum([granular({ treated_places: ['front'] }), spray()])).toMatchObject([{ current: 124.9 }]);
+    });
+
+    test('only the part of the lawn this visit treated is judged, and only when it treated the lawn', async () => {
+      const front = [granular({ application_date: '2026-10-01', treated_places: ['front'] }), granular({ treated_places: ['front'], application_rate: '3.0' })];
+      const over = async (rows, opts) => (await sum(rows, opts)).filter((w) => w.severity === 'warning');
+      expect(await over([...front, spray({ treated_places: ['back'] })])).toEqual([]);
+      expect(await over([...front, spray({ treated_places: ['front'] })])).toHaveLength(1);
+      expect(await over([...front, spray({ ss_service_type: 'Tree & Shrub Care' })])).toEqual([]);
+    });
+
+    test('a lawn add-on on a pest visit counts as the lawn', async () => {
+      const addOn = spray({ ss_service_type: 'Quarterly Pest Control', area_addon_key: 'area_addon_lawn_insect_spot' });
+      const opts = { propertyId: 'prop-1', closeout: true, serviceType: 'Quarterly Pest Control' };
+      expect(await sum([granular(), addOn], opts)).toMatchObject([{ severity: 'warning', current: 124.9 }]);
+      expect(await sum([granular(), { ...addOn, area_addon_key: null }], opts)).toEqual([]);
     });
 
     test('a full year of Arena 50 at its own maximum is not over', async () => {

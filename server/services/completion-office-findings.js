@@ -47,6 +47,7 @@ const savedBlocks = (saved, codes) => (saved?.advisory && Array.isArray(saved.bl
 const BAN_WORDS = {
   actual_nitrogen_blackout: (message) => `${message.split(';')[0]} on this date, and a product with nitrogen was recorded.`,
   actual_phosphorus_blackout: (message) => `${message.split(';')[0]} on this date, and a product with phosphorus was recorded.`,
+  actual_north_port_product_window: (message) => `${message.split(' is recorded')[0]} was recorded, and North Port holds that product from June to September.`,
   tree_shrub_np_blackout: () => 'Nitrogen and phosphorus are banned on trees and shrubs here from June 1 through September 30, and a fertilizer was recorded.',
 };
 

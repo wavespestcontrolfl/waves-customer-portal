@@ -126,7 +126,7 @@ describe('the findings only the office hears of', () => {
       ...office.yearlySumFindings([line(true, YEAR), line(false, 'at the maximum')], 'p-cel'),
       ...office.bermudaRateFindings([{ message: 'm', current: 0.15, max: 0.1437 }, { message: 'at 95%', current: 0.14, max: 0.1437 }]),
       ...office.savedRuleFindings({
-        blackout: { advisory: true, blocks: [{ code: 'nitrogen_blackout', message: 'the plan' }, { code: 'actual_nitrogen_blackout', message: 'Fixture County restricts nitrogen; actual completion products include nitrogen.' }] },
+        blackout: { advisory: true, blocks: [{ code: 'nitrogen_blackout', message: 'the plan' }, { code: 'actual_nitrogen_blackout', message: 'Fixture County restricts nitrogen; actual completion products include nitrogen.' }, { code: 'actual_north_port_product_window', message: 'Fixture TECH is recorded as applied, but North Port holds this product; the plan held it back.' }] },
         nLimit: { advisory: true, blocks: [{ code: 'unquantified_liquid_nitrogen', message: 'Fixture Feed was applied in an amount the nutrient ledger cannot convert' }, { code: 'actual_annual_n_budget_exceeded', message: 'y', pounds: { added: '0.50', total: '4.50', limit: 4 } }] },
         manager: { advisory: true, blocks: [{ code: 'off_protocol_product', message: 'plan' }, { code: 'high_rate_application', productId: 'p-1', productName: 'Fixture SC', message: 'Fixture SC rate 5 oz/1k exceeds label max 3 oz/1k.' }] },
         treeShrub: [{ code: 'tree_shrub_np_blackout', message: 'x' }, { code: 'tree_shrub_pollinator_block', message: 'x' }, { code: 'tree_shrub_photos_required', message: 'x' }],
@@ -143,6 +143,7 @@ describe('the findings only the office hears of', () => {
     expect(details[0]).toContain('Check 4 oz on Sep 26, 2026');
     expect(details[0]).not.toContain('Warning only');
     expect(details[2]).toContain('Fixture County restricts nitrogen on this date, and a product with nitrogen was recorded.');
+    expect(details[2]).toContain('Fixture TECH was recorded, and North Port holds that product from June to September.');
     expect(details[2]).toContain('Nitrogen and phosphorus are banned on trees and shrubs here from June 1 through September 30');
     expect(details[4]).toContain('which makes 4.50 for the year. The limit is 4.');
     expect(details[5]).toMatch(/^Fixture Feed was recorded in an amount/);
