@@ -3,7 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import TierShield, { TierMark, WAVEGUARD_TIERS } from "./TierShield";
+import TierShield, { TierMark, WAVEGUARD_TIERS, WaveGuardMark } from "./TierShield";
 
 afterEach(cleanup);
 
@@ -29,4 +29,9 @@ it("marks a WaveGuard plan with its shield however it is cased, any other plan w
   expect(screen.queryByRole("img")).toBeNull();
   rerender(<TierMark tier={null} />);
   expect(container).toBeEmptyDOMElement();
+});
+
+it("marks a service in the program without naming a tier", () => {
+  render(<WaveGuardMark />);
+  expect(screen.getByRole("img")).toHaveAccessibleName("WaveGuard");
 });

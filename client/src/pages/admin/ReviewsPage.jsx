@@ -16,6 +16,7 @@ import {
 import ActionSlider from "../../components/admin/ActionSlider";
 import MobileListFilters from "../../components/admin/MobileListFilters";
 import useIsMobile from "../../hooks/useIsMobile";
+import { TierMark } from "../../components/admin/TierShield";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { swipeHold } from "../../components/admin/PageSwipe";
 import {
@@ -724,8 +725,9 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
 
       {/* Matched customer */}
       {review.matchedCustomer && (
-        <div className="text-ui-body text-zinc-900 mb-[12px]">
-          Matched: {[review.matchedCustomer.name, review.matchedCustomer.tier].filter(Boolean).join(", ")}
+        <div className="flex items-center gap-2 text-ui-body text-zinc-900 mb-[12px]">
+          <span className="min-w-0 break-words">Matched: {review.matchedCustomer.name}</span>
+          <TierMark tier={review.matchedCustomer.tier} />
         </div>
       )}
 

@@ -5,6 +5,7 @@ import { swipeHold } from "../../components/admin/PageSwipe";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import { Library, Plus } from "lucide-react";
+import { WaveGuardMark } from "../../components/admin/TierShield";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import {
   ActionFeedback,
@@ -700,9 +701,9 @@ function DetailPane({
             .join(" · ")}
         </div>
         <div className="mt-1 flex flex-wrap items-start justify-between gap-3">
-          <h2 className="m-0 flex flex-wrap items-center gap-2 text-22 font-medium leading-[1.3] text-zinc-950">
+          <h2 className="m-0 flex items-center gap-2 text-22 font-medium leading-[1.3] text-zinc-950">
             {cleanName(svc)}
-            {svc.is_waveguard && <Badge tone="strong">WaveGuard</Badge>}
+            {svc.is_waveguard && <WaveGuardMark size={28} />}
           </h2>
           {svc.is_archived ? (
             <Badge>Archived</Badge>

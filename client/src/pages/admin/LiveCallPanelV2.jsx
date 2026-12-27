@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { TierMark } from "../../components/admin/TierShield";
 import AdminLink from "../../components/admin/AdminLink";
 import { Button, CloseButton, Card, Select, buttonStyles } from "../../components/ui";
 
@@ -209,13 +210,6 @@ function HoldControl({ call, now, lastPollOkAt, onHoldRequested }) {
   );
 }
 
-function formatBriefStage(stage, tier) {
-  const parts = [];
-  if (stage) parts.push(String(stage).replace(/_/g, " "));
-  if (tier) parts.push(`WaveGuard ${tier}`);
-  return parts.join(" · ");
-}
-
 function formatCatalogPrice(item) {
   if (item.pricing_type === "variable") return `${item.name}: Variable (use engine)`;
   if (item.price == null) return item.name;
@@ -236,7 +230,7 @@ function formatTouchLabel(recent) {
 
 function CallerBriefBlock({ brief }) {
   if (!brief) return null;
-  const stageLabel = formatBriefStage(brief.stage, brief.tier);
+  const stageLabel = brief.stage ? String(brief.stage).replace(/_/g, " ") : "";
   const touchLabel = formatTouchLabel(brief.recent_48h);
   const estimates = Array.isArray(brief.open_estimates) ? brief.open_estimates : [];
   const notes = Array.isArray(brief.property_notes) ? brief.property_notes : [];
@@ -244,6 +238,7 @@ function CallerBriefBlock({ brief }) {
     <div className="space-y-1" data-testid="live-call-caller-brief">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         {stageLabel && <span className="font-medium capitalize text-zinc-900">{stageLabel}</span>}
+        <TierMark tier={brief.tier} />
         {brief.address && <span className="text-zinc-700">{brief.address}</span>}
         {brief.lawn_sqft && <span className="text-zinc-500">{`${brief.lawn_sqft.toLocaleString()} sq ft lawn`}</span>}
         {brief.lot_sqft && <span className="text-zinc-500">{`${brief.lot_sqft.toLocaleString()} sq ft lot`}</span>}

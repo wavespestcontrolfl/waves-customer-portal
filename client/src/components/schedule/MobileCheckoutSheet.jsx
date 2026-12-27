@@ -25,6 +25,7 @@
 //   leak focus.
 
 import VisitSheet from './VisitSheet';
+import { TierMark } from '../admin/TierShield';
 import { Button, buttonStyles, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Textarea } from '../ui';
 import { createPortal } from 'react-dom';
 import { stackDiscounts, percentageDiscountDollars, stackGroupConflict } from '../../lib/discountStack';
@@ -46,12 +47,6 @@ import { etDateString } from '../../lib/timezone';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
-
-function tierLabel(t) {
-  if (!t) return '';
-  const s = String(t).toLowerCase();
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
 
 function formatTime(hhmm) {
   if (!hhmm || typeof hhmm !== 'string') return '';
@@ -723,7 +718,7 @@ export default function MobileCheckoutSheet({
   const duration = service.estimatedDuration ? `${service.estimatedDuration} mins` : '';
   const timeSubtitle = [startTime, duration].filter(Boolean).join(' · ');
   const billingSubtitle = tier
-    ? `WaveGuard ${tierLabel(tier)} | Monthly autopay`
+    ? <span className="flex items-center gap-2"><TierMark tier={tier} />Monthly autopay</span>
     : 'Single visit';
 
   const handleAddService = (svc, unitPrice) => {

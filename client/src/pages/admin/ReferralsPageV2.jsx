@@ -3,6 +3,7 @@ import { useState, useEffect, useLayoutEffect, useCallback, useRef } from "react
 import { Link, useSearchParams } from "react-router-dom";
 import { Gift } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
+import { TierMark } from "../../components/admin/TierShield";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { ActionFeedback, Button, SearchInput, cn, useConfirmDialog } from "../../components/ui";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -200,7 +201,8 @@ function InboundReferralCard({ item, step2, onDone, onResult }) {
         </Link>
         <div className="text-ink-secondary">
           {item.city ? `${item.city} · ` : ""}
-          {`${item.plan.tier} ${fd(item.plan.monthlyRate)}/mo · `}
+          <TierMark tier={item.plan.tier} />
+          {` ${fd(item.plan.monthlyRate)}/mo · `}
           {item.creditsNow ? "plan visit done" : "no completed plan visit yet"}
         </div>
       </div>

@@ -89,7 +89,7 @@ describe("service catalog", () => {
     await row("Ant Trail");
     expect(sections()).toEqual([
       ["Pest Control2", ["Ant TrailOne-Time, 30 min", "Roach CleanoutOne-Time, $99, 30 min"]],
-      ["Tree & Shrub1", ["Palm InjectionWaveGuardRecurring, Quarterly, 30 min"]],
+      ["Tree & Shrub1", ["Palm InjectionRecurring, Quarterly, 30 min"]],
       ["Other1", ["Loose VisitOne-Time, 30 min"]],
       ["Inactive1", ["Wasp VisitPest Control, One-Time, 30 min"]],
       ["Archived1", ["Old PackageTermite, One-Time, 30 min"]],
