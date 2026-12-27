@@ -4,7 +4,7 @@ December 26, 2026. Rule: [Fewer clicks](../design/admin-ui-consistency-contract.
 
 Done: the usual mix on the pest Complete sheet, 1 → 0 ([decision](../design/decisions/2026-12-26-the-usual-mix-is-already-there.md)).
 
-Done December 27: New appointment technician, Alerts, Customer Activity records, Customer contacts, lead transcript, the lead's asked-for time, the mixing order, and tree and shrub products ([decision](../design/decisions/2026-12-27-eight-screens-lose-a-tap.md)).
+Done December 27: New appointment technician, Alerts, the lead's asked-for time, and tree and shrub products. Owner said to leave as they are: Customer Activity records, Customer contacts, the lead transcript, and the mixing order ([decision](../design/decisions/2026-12-27-four-screens-lose-a-tap.md)).
 
 ## Clear to do: small, no owner ruling against it
 

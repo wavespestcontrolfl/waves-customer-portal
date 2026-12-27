@@ -5009,14 +5009,15 @@ function CustomerWorkspaceHeader({ c, isAdmin, bookFor, unreadConversations, onE
       </div>
       {isAdmin && <ContactRequestReview key={c.id} request={adminFetch} customerId={c.id} onDecided={onContactDecided} />}
       {contacts.length > 0 && (
-        <div className="c360-additional-contacts">
+        <details className="c360-additional-contacts c360-fold">
+          <summary>Contacts ({contacts.length})<ChevronDown size={16} aria-hidden="true" /></summary>
           {contacts.map((contact, index) => (
             <div key={index}>
               <span>{contact.name || `Service contact ${index + 1}`}</span>
               <CustomerContactLinks phone={contact.phone} email={contact.email} customerName={contact.name || name} customerIdHint={c.id} />
             </div>
           ))}
-        </div>
+        </details>
       )}
     </header>
   );
@@ -5573,13 +5574,15 @@ function CustomerProfileBilling({
 }
 
 function CustomerProfileServices({
+  expanded,
   services,
   initialScheduledServiceId,
   upcomingScheduled,
   photos,
 }) {
   return (
-    <section className="c360-service-records">
+    <details className="c360-service-records c360-fold" open={expanded}>
+      <summary>Service records, reports & photos<ChevronDown size={16} aria-hidden="true" /></summary>{" "}
       <SectionTitle>Service History ({services.length})</SectionTitle>
       {services.length === 0 ? (
         <div className="text-14 text-ink-secondary">No service records</div>
@@ -5590,9 +5593,9 @@ function CustomerProfileServices({
               key={i}
               service={s}
               initiallyExpanded={
-                initialScheduledServiceId
-                  ? String(s.scheduled_service_id || "") === String(initialScheduledServiceId)
-                  : i === 0
+                !!initialScheduledServiceId &&
+                String(s.scheduled_service_id || "") ===
+                  String(initialScheduledServiceId)
               }
             />
           ))}
@@ -5654,7 +5657,7 @@ function CustomerProfileServices({
           </div>{" "}
         </div>
       )}
-    </section>
+    </details>
   );
 }
 
@@ -9405,7 +9408,10 @@ function useCustomerProfileNavigation({
   const viewServiceRecords = () => {
     requestTabChange("comms", () => {
       const records = panelRef.current?.querySelector(".c360-service-records");
-      records?.scrollIntoView({ block: "start", behavior: "instant" });
+      if (records) {
+        records.open = true;
+        records.scrollIntoView({ block: "start", behavior: "instant" });
+      }
     });
   };
   // The prepay exists now. Both forms close before the re-read, so a slow or
@@ -10037,6 +10043,7 @@ export default function Customer360ProfileV2({
     ),
     services: (
       <CustomerProfileServices
+        expanded={initialTab === "services"}
         services={services}
         initialScheduledServiceId={initialScheduledServiceId}
         upcomingScheduled={upcomingScheduled}

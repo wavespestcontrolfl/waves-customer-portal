@@ -28227,3 +28227,5 @@ CallRecordingProcessor.isUnlistedCustomerCallPhone = isUnlistedCustomerCallPhone
 CallRecordingProcessor.resolveSavePhoneCustomerForVoicemail = resolveSavePhoneCustomerForVoicemail;
 module.exports = CallRecordingProcessor;
 // Pure decision helper, exported for its unit test.
+// The office's default technician, for the New appointment form (technician-picker-rows.js).
+module.exports.resolveDefaultCallBookingTechnicianId = resolveDefaultCallBookingTechnicianId;

@@ -334,7 +334,8 @@ describe("Use ticks on the one screen", () => {
     openTank();
     await screen.findByText("Mixing order");
     expect(screen.getByText("Bermuda backpack mix")).toBeInTheDocument();
-    expect(screen.getByText("Add the potassium first.")).toBeInTheDocument(); // already open
+    fireEvent.click(screen.getByText("Mixing order"));
+    expect(screen.getByText("Add the potassium first.")).toBeInTheDocument();
     expect(screen.getByText("Required for the mix")).toBeInTheDocument();
     expect(screen.getByText("Fixture potassium: Keep 25 ft from ponds, lakes and canals; skip that strip.")).toBeInTheDocument();
     expect(screen.getByText("Required for the Bermuda backpack mix")).toBeInTheDocument();

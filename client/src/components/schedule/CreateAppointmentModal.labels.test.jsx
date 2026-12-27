@@ -27,7 +27,7 @@ function futureDate(days = 30) {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 }
 
-function installFetch() {
+function installFetch(staff = { technicians: [] }) {
   const fetcher = vi.fn((input) => {
     const url = String(input);
     if (url.includes('/admin/triage?')) return Promise.resolve(json({ items: [] }));
@@ -36,7 +36,7 @@ function installFetch() {
     }
     if (url.includes('/properties?context=appointment_address')) return Promise.resolve(json({ properties: [] }));
     if (url.includes('/schedule-estimates')) return Promise.resolve(json({ estimates: [] }));
-    if (url.endsWith('/admin/technicians')) return Promise.resolve(json({ technicians: [] }));
+    if (url.endsWith('/admin/technicians')) return Promise.resolve(json(staff));
     if (url.endsWith('/admin/discounts')) return Promise.resolve(json([]));
     if (url.endsWith('/annual-prepay-availability')) return Promise.resolve(json({ enabled: false }));
     if (url.endsWith('/card-request-availability')) return Promise.resolve(json({ enabled: false }));
@@ -85,5 +85,25 @@ describe('New Appointment modal', () => {
     const technician = screen.getByRole('combobox', { name: 'Technician' });
     expect(technician.value).toBe('');
     expect(technician.options[0].textContent).toBe('Auto');
+  });
+
+  describe('the technician it opens on', () => {
+    const STAFF = { technicians: [{ id: 'tech-a', name: 'Adam' }, { id: 'tech-m', name: 'Matt' }], defaultTechnicianId: 'tech-a' };
+    const shown = async (props) => {
+      installFetch(STAFF);
+      render(<CreateAppointmentModal defaultCustomer={CUSTOMER} defaultDate={futureDate()} onClose={vi.fn()} {...props} />);
+      await screen.findByRole('option', { name: 'Matt' });
+      const picker = screen.getByRole('combobox', { name: 'Technician' });
+      return [picker, picker.selectedOptions[0].textContent];
+    };
+    it('is the default technician when no lane was tapped, and Auto is still there', async () => {
+      const [picker, name] = await shown();
+      expect(name).toBe('Adam');
+      fireEvent.change(picker, { target: { value: '' } });
+      expect(picker.selectedOptions[0].textContent).toBe('Auto');
+    });
+    it('is the technician whose lane was tapped', async () => {
+      expect((await shown({ defaultTechId: 'tech-m' }))[1]).toBe('Matt');
+    });
   });
 });
