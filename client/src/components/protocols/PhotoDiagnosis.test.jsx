@@ -191,6 +191,16 @@ it("a wrong photo comes off after a read, and nothing is read again by itself", 
   expect(sent("/tech/snap-id/read")).toHaveLength(1);
 });
 
+it("two names with one product: taking it back under either takes it off both", async () => {
+  result.rows = [GHOST, { ...GHOST, slug: "white-footed-ant", name: "White-footed Ant" }];
+  await diagnose({ line: "pest", visitId: "v1" });
+  await tap(/^Ghost Ant/);
+  await tap("Use");
+  await tap(/^White-footed Ant/);
+  await tap("Added");
+  expect(sent("/tech/snap-id/read/r1").at(-1)).toEqual({ used: [] });
+});
+
 it("notes go one at a time, so an undo never lands before its Use", async () => {
   let land;
   await diagnose({ line: "pest", visitId: "v1" });

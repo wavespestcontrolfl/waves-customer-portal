@@ -64,8 +64,9 @@ const picksOf = (visitId) => visitId && `picks:${visitId}`;
  *  since changed to other work starts over. */
 export function keepVisitPick(visitId, line, productId, on = true) {
   if (!visitId || !productId) return;
-  const others = visitPicks(visitId, line).filter((id) => id !== idKey(productId));
-  writeVisit(picksOf(visitId), { line, picks: on ? [...others, idKey(productId)] : others });
+  const { picks = [], added = [] } = picksFor(visitId, line);
+  const others = picks.filter((id) => id !== idKey(productId));
+  writeVisit(picksOf(visitId), { line, added, picks: on ? [...others, idKey(productId)] : others });
 }
 
 const picksFor = (visitId, line) => { const kept = keptFor(picksOf(visitId)); return kept.line === line ? kept : {}; };
@@ -81,10 +82,16 @@ export function settleVisitPicks(visitId, line, here) {
   return { picked: picks, takenBack: added.filter((id) => !picks.includes(id)) };
 }
 
-/** The full form fills in its own products, so it only names what was picked in Diagnose and is not on it yet. Null when nothing is. */
-export function missedPicksNote(visitId, products, onForm) {
+/** The pest finish screen also closes rodent, termite and mosquito stops, which no Diagnose pick is for. */
+export const pestPickLine = (serviceType) => (!/\bpest\b/i.test(serviceType || "") && /rodent|\brats?\b|mouse|mice|\bmoles?\b|bird\s*box|\btrap|termite|\bwdo\b|bora|trelona|foam|mosquito/i.test(serviceType || "") ? null : "pest");
+
+/** The full form fills in its own products, so it only names what was picked in Diagnose and is not on it yet. Null when nothing is, or
+ *  when it was picked for other work: `isLawn`, whether this form is a lawn's. */
+export function missedPicksNote(visitId, isLawn, products, onForm) {
+  const { picks = [], line } = keptFor(picksOf(visitId));
+  if ((line === "lawn") !== Boolean(isLawn)) return null;
   const has = new Set((onForm || []).map((row) => idKey(row.productId)));
-  const names = (products || []).filter(({ id }) => (keptFor(picksOf(visitId)).picks || []).includes(idKey(id)) && !has.has(idKey(id))).map(({ name }) => name);
+  const names = (products || []).filter(({ id }) => picks.includes(idKey(id)) && !has.has(idKey(id))).map(({ name }) => name);
   return names.length ? `Picked in Diagnose and not added yet: ${names.join(", ")}.` : null;
 }
 

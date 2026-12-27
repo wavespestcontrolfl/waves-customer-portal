@@ -106,6 +106,10 @@ function Rows({ read, photos, visitId, line, isAdmin }) {
   const used = useRef(new Set());
   const use = (slug, on) => {
     used.current[on ? "add" : "delete"](slug);
+    // Two names can share a product: one taken back is off both.
+    const picked = visitPicks(visitId, line);
+    const still = rows.filter((row) => used.current.has(row.slug) && row.answer.use.products.every(({ id }) => picked.includes(String(id).toLowerCase())));
+    used.current = new Set(still.map((row) => row.slug));
     noteRead(read, { used: [...used.current] });
   };
   const tap = (slug) => {
