@@ -403,7 +403,8 @@ async function dashMiles({ imei, vin }) {
   const row = await db('bouncie_webhook_log')
     .where({ event_type: 'trip-end', vehicle_imei: String(imei), webhook_verified: true })
     .whereRaw("payload->'end'->>'tripNumber' IS NOT NULL AND UPPER(payload->>'vin') = ?", [String(vin || '').toUpperCase()])
-    .orderBy('id', 'desc')
+    // By the trip's own end time (UTC text): a late delivery is not the newest trip.
+    .orderByRaw("payload->'end'->>'timestamp' COLLATE \"C\" DESC NULLS LAST, id DESC")
     .first(db.raw("payload->'end'->>'odometer' as odometer"));
   return Number(row?.odometer) || null;
 }
