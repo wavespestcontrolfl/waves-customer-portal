@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bookLeadAppointment, appointmentStartTimes, leadAppointmentDraft, withAppointmentService } from './leadAppointmentDraft';
 
 const services = [
@@ -37,6 +37,31 @@ describe('the service an Add appointment form opens with', () => {
   it('keeps the lead as it was when the form opened', () => {
     const lead = { id: 'lead-qa', status: 'new', converted_at: null };
     expect(leadAppointmentDraft(lead, services).lead).toBe(lead);
+  });
+});
+
+describe('the time the caller asked for', () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date('2026-12-28T03:00:00Z')); }); // Dec 27, 10 PM in Florida
+  afterEach(() => { vi.useRealTimers(); });
+  const asked = (preferred_date_time, wrap = (x) => x) => {
+    const { date, time } = leadAppointmentDraft({ id: 'lead-qa', service_interest: 'Lawn Care', extracted_data: wrap({ preferred_date_time }) }, services);
+    return [date, time];
+  };
+
+  it('fills the date and time as said, from an object or a string', () => {
+    expect(asked('2026-12-29T09:00')).toEqual(['2026-12-29', '09:00']);
+    expect(asked('2026-12-29T14:00:00', JSON.stringify)).toEqual(['2026-12-29', '14:00']);
+    expect(asked('2026-12-27T09:00')).toEqual(['2026-12-27', '09:00']); // still today in Florida
+  });
+
+  it('opens blank for a day gone by or anything vaguer than a date and time', () => {
+    for (const said of ['2026-12-26T09:00', 'sometime next week', '2026-12-29', '2026-12-29T14:00Z', '', null]) expect(asked(said)).toEqual(['', '']);
+    expect(asked('x', () => 'not json')).toEqual(['', '']);
+  });
+
+  it('keeps the day but not a start the service cannot take', () => {
+    expect(asked('2026-12-29T21:00')).toEqual(['2026-12-29', '']);
+    expect(asked('2026-12-29T09:30')).toEqual(['2026-12-29', '']);
   });
 });
 

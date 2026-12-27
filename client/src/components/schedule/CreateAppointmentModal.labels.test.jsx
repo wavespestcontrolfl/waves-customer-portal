@@ -82,7 +82,8 @@ describe('New Appointment modal', () => {
     expect(screen.getByLabelText('Customer notes').tagName).toBe('TEXTAREA');
     expect(screen.getByLabelText('Internal notes').tagName).toBe('TEXTAREA');
     expect(screen.getAllByRole('button', { name: 'Close' }).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Choose' }));
-    expect(screen.getByRole('combobox', { name: 'Technician' })).toBeTruthy();
+    const technician = screen.getByRole('combobox', { name: 'Technician' });
+    expect(technician.value).toBe('');
+    expect(technician.options[0].textContent).toBe('Auto');
   });
 });

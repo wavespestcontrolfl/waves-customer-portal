@@ -100,6 +100,16 @@ describe('no neonicCap in the context', () => {
   });
 });
 
+describe('a month product with last time\'s amount', () => {
+  const opensOn = async (last, neonicCap) => {
+    await readyVisit({ ...BASE_CONTEXT, neonicCap, monthProducts: [{ productId: 'merit', method: 'foliar_spray', lastAmount: { totalAmount: last, amountUnit: 'fl_oz' } }] });
+    return !screen.queryByText('Tap if applied');
+  };
+  test('starts on with room under the yearly limit', async () => { expect(await opensOn(3, NEONIC_CAP)).toBe(true); });
+  test('starts off when it would pass the yearly limit', async () => { expect(await opensOn(4, NEONIC_CAP)).toBe(false); });
+  test('starts off when the yearly ledger could not be read', async () => { expect(await opensOn(3, { available: false, ingredients: [] })).toBe(false); });
+});
+
 describe('with a neonicCap', () => {
   test('a capped product shows what is left of its yearly amount; an uncapped one shows nothing', async () => {
     await readyVisit({ ...BASE_CONTEXT, neonicCap: NEONIC_CAP });

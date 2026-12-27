@@ -782,8 +782,6 @@ describe('NotificationBell "Full report" link (codex r3 P0 on #5236)', () => {
     try {
       render(<NotificationBell type="admin" />);
       fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-      expect(screen.queryByRole('button', { name: 'Full report' })).toBeNull();
-      fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
       const report = await screen.findByRole('button', { name: 'Full report' });
       Object.defineProperty(window, 'location', {
         configurable: true,
@@ -869,7 +867,7 @@ describe('NotificationBell WDO "Start termite quote" draft action', () => {
   });
 });
 
-describe('NotificationBell admin "Show full text" (brevity guard detail)', () => {
+describe('NotificationBell admin full text (brevity guard detail)', () => {
   const FULL = 'Follow-up promises overdue:\n• first item nobody answered\n• second item nobody answered';
   const rows = () => ([
     { id: 'f1', category: 'follow_up', title: 'Follow-ups overdue', body: 'Follow-up promises overdue…', detail: FULL,
@@ -887,7 +885,7 @@ describe('NotificationBell admin "Show full text" (brevity guard detail)', () =>
     });
   };
 
-  it('is offered only on a non-digest admin row that has a detail', () => {
+  it('comes only from a non-digest admin row that has a detail', () => {
     const { fullTextFor } = _test;
     const [long, digest, short] = rows();
     expect(fullTextFor(long, 'admin')).toBe(FULL);
@@ -896,7 +894,7 @@ describe('NotificationBell admin "Show full text" (brevity guard detail)', () =>
     expect(fullTextFor(long, 'customer')).toBeNull();
   });
 
-  it.each([['desktop', 1280], ['phone', 390]])('expands and collapses the full text without navigating or marking read (%s)', async (_label, width) => {
+  it.each([['desktop', 1280], ['phone', 390]])('shows the full text once, with no tap (%s)', async (_label, width) => {
     const previousWidth = window.innerWidth;
     const previousLocation = window.location;
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
@@ -905,27 +903,13 @@ describe('NotificationBell admin "Show full text" (brevity guard detail)', () =>
     try {
       render(<NotificationBell type="admin" />);
       fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-      // Every row with text has More with Show full text: the card clamps its title, quote and body (owner 2026-12-21).
-      const moreButtons = await screen.findAllByRole('button', { name: 'More actions' });
-      expect(moreButtons).toHaveLength(3);
-      for (const btn of moreButtons) fireEvent.click(btn);
-      const toggles = await screen.findAllByRole('button', { name: 'Show full text' });
-      expect(toggles).toHaveLength(3);
-      // f1 (first) holds the stored detail; the digest row also keeps "Full report".
-      const toggle = toggles[0];
-      expect(screen.getByRole('button', { name: 'Full report' })).toBeInTheDocument();
-      Object.defineProperty(window, 'location', {
-        configurable: true,
-        value: { ...window.location, set href(v) { hrefSpy(v); } },
-      });
-      fireEvent.click(toggle);
       const text = await screen.findByText((_c, el) => el?.textContent === FULL && el.classList.contains('admin-bell-full-detail'));
       expect(text).toBeInTheDocument();
-      fireEvent.click(text);
-      fireEvent.click(screen.getByRole('button', { name: 'Hide full text' }));
-      expect(screen.queryByText((_c, el) => el?.textContent === FULL && el.classList.contains('admin-bell-full-detail'))).toBeNull();
-      expect(hrefSpy).not.toHaveBeenCalled();
-      expect(global.fetch.mock.calls.some(([url]) => String(url).includes('/read'))).toBe(false);
+      expect(screen.queryByText('Follow-up promises overdue…')).toBeNull(); // the cut copy is not shown beside it
+      expect(screen.getByText('Short body.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Full report' })).toBeInTheDocument();
+      expect(global.fetch.mock.calls.some(([url]) => /\/read$/.test(String(url)))).toBe(false);
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: previousWidth });
       Object.defineProperty(window, 'location', { configurable: true, value: previousLocation });
@@ -977,7 +961,7 @@ describe('NotificationBell admin customer line', () => {
     expect(customerNameFor(plan, 'customer')).toBeNull();
   });
 
-  it.each([['desktop', 1280], ['phone', 390]])('shows the customer link and "Show full text" without navigating or marking read (%s)', async (_label, width) => {
+  it.each([['desktop', 1280], ['phone', 390]])('shows the customer link and the full text without navigating or marking read (%s)', async (_label, width) => {
     await withWidth(width, async (hrefSpy) => {
       setup();
       render(<NotificationBell type="admin" />);
@@ -989,10 +973,7 @@ describe('NotificationBell admin customer line', () => {
       document.addEventListener('click', keepPage, true);
       fireEvent.click(customerLink);
       document.removeEventListener('click', keepPage, true);
-      const moreButtons = screen.getAllByRole('button', { name: 'More actions' });
-      expect(moreButtons).toHaveLength(3);
-      for (const btn of moreButtons) fireEvent.click(btn);
-      expect(screen.getAllByRole('button', { name: 'Show full text' })).toHaveLength(3);
+      expect(screen.getByText(DETAIL)).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'What to do' })).toBeNull();
       expect(hrefSpy).not.toHaveBeenCalled();
       expect(global.fetch.mock.calls.some(([url]) => /\/read$/.test(String(url)))).toBe(false);
@@ -2429,22 +2410,22 @@ describe('NotificationBell customer alerts strip, tabs and link taps', () => {
   });
 });
 
-describe('NotificationBell admin V2 styling, close consolidation, and More Escape', () => {
+describe('NotificationBell admin V2 styling, and close consolidation', () => {
   const staffToken = (role) => `h.${btoa(JSON.stringify({ role })).replace(/=+$/, '')}.s`;
 
-  it('keeps every admin-bell.css font-size at >=14px, preserves safe-area header padding, clamps bodies to two lines, and scopes dark mode under html.admin-app', () => {
+  it('keeps every admin-bell.css font-size at >=14px, preserves safe-area header padding, never cuts an alert short, and scopes dark mode under html.admin-app', () => {
     const css = fs.readFileSync(path.resolve(process.cwd(), 'src/styles/admin-bell.css'), 'utf8');
     expect(css).toContain('html.admin-app[data-admin-theme="dark"] .admin-bell-panel');
     expect(css).toContain('calc(14px + env(safe-area-inset-top, 0px))');
-    // Two lines at most; the full text stays one tap away under More (owner 2026-12-21).
-    expect(css).toMatch(/\.admin-bell-body\s*\{[^}]*-webkit-line-clamp:\s*2/);
+    // The whole alert reads without a tap (owner 2026-12-27, replacing the two-line cut of 2026-12-21).
+    expect(css).not.toContain('line-clamp');
     expect(css).not.toMatch(/!important/);
     const sizes = [...css.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
     expect(sizes.length).toBeGreaterThan(5);
     for (const px of sizes) expect(px).toBeGreaterThanOrEqual(14);
   });
 
-  it('merges called_back with Done into one close button and closes only More on Escape', async () => {
+  it('merges called_back with Done into one close button', async () => {
     localStorage.setItem('waves_admin_token', staffToken('admin'));
     const voicemailRow = {
       id: 'vm-close-1',
@@ -2467,16 +2448,6 @@ describe('NotificationBell admin V2 styling, close consolidation, and More Escap
     const dialog = await screen.findByRole('dialog', { name: 'Notifications' });
     expect(within(dialog).getByRole('button', { name: 'Called back' })).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Done' })).toBeNull();
-
-    const moreBtn = within(dialog).getByRole('button', { name: 'More actions' });
-    fireEvent.click(moreBtn);
-    expect(within(dialog).getByRole('button', { name: 'Show full text' })).toBeInTheDocument();
-
-    // Escape while More is open closes only More, keeping the bell dialog open.
-    moreBtn.focus();
-    fireEvent.keyDown(moreBtn, { key: 'Escape' });
-    expect(screen.getByRole('dialog', { name: 'Notifications' })).toBeInTheDocument();
-    expect(within(dialog).queryByRole('button', { name: 'Show full text' })).toBeNull();
   });
 });
 
@@ -2541,35 +2512,10 @@ describe('NotificationBell admin card layout (owner 2026-12-21)', () => {
     expect(screen.getAllByRole('button', { name: 'Done' })).toHaveLength(2);
   });
 
-  it('Show full text unclamps a card with no stored detail (customer quote and body)', async () => {
-    serve([row({ title: 'Comms \u2014 check a text note', areaChip: 'Comms', category: 'inbound_sms', source_text: 'A long customer message', detail: null })]);
-    renderInRouter();
-    fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
-    const card = screen.getByText('Check a text note').closest('.admin-bell-card');
-    expect(card).not.toHaveClass('admin-bell-card--expanded');
-    fireEvent.click(screen.getByRole('button', { name: 'Show full text' }));
-    expect(card).toHaveClass('admin-bell-card--expanded');
-    fireEvent.click(screen.getByRole('button', { name: 'Hide full text' }));
-    expect(card).not.toHaveClass('admin-bell-card--expanded');
-  });
-
-  it('keeps a 44px More target in the card header and lifts the clamps when expanded', () => {
-    const css = fs.readFileSync(path.resolve(process.cwd(), 'src/styles/admin-bell.css'), 'utf8');
-    const more = css.match(/\.admin-bell-card-head \.admin-bell-btn--more\s*\{[^}]*\}/)?.[0] || '';
-    expect(more).not.toMatch(/min-height|min-width|height:/);
-    expect(css).toMatch(/\.admin-bell-btn\s*\{[^}]*min-height:\s*44px[^}]*min-width:\s*44px/);
-    expect(css).toMatch(/\.admin-bell-card--expanded[^{]*\.admin-bell-body[^{]*\{[^}]*-webkit-line-clamp:\s*unset/);
-  });
-
-  it('opens More from the header without opening the row, and keeps Schedule follow-ups in the footer', async () => {
+  it('keeps Schedule follow-ups in the footer', async () => {
     serve([row({ category: 'billing', detail: 'Full digest text' })]);
-    const seen = renderInRouter();
-    const more = await screen.findByRole('button', { name: 'More actions' });
-    expect(more.closest('.admin-bell-card-head')).not.toBeNull();
-    await act(async () => { fireEvent.click(more); });
-    expect(seen.path).toBe('/');
-    expect(more).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('button', { name: 'Show full text' })).toBeInTheDocument();
+    renderInRouter();
+    await screen.findByText('Full digest text');
     const followUps = screen.getByRole('button', { name: 'Schedule follow-ups' });
     expect(followUps.closest('.admin-bell-footer-links')).not.toBeNull();
   });

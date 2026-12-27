@@ -457,22 +457,6 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   background: var(--bell-surface-soft);
 }
 
-.admin-bell-card-head .admin-bell-btn--more {
-  flex-shrink: 0;
-  /* Compact look, full 44px phone target: negative margins keep it from pushing the title row. */
-  margin: -12px -12px -12px 0;
-  padding: 0;
-  background: transparent;
-  color: var(--bell-muted);
-  border: 1px solid transparent;
-}
-
-.admin-bell-btn--more:hover:not(:disabled),
-.admin-bell-btn--more[aria-expanded="true"] {
-  background: var(--bell-surface-soft);
-  color: var(--bell-text);
-}
-
 .admin-bell-btn--link {
   background: transparent;
   color: var(--bell-accent);
@@ -496,46 +480,6 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   font-size: 14px;
   color: var(--bell-danger);
   line-height: 1.4;
-}
-
-.admin-bell-more-panel {
-  margin-top: 8px;
-  padding: 10px;
-  border-radius: 10px;
-  background: var(--bell-surface-soft);
-  border: 1px solid var(--bell-border);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 8px;
-}
-
-.admin-bell-more-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.admin-bell-panel--mobile .admin-bell-more-actions {
-  flex-wrap: nowrap;
-  align-items: stretch;
-  max-width: 100%;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-}
-
-.admin-bell-panel--mobile .admin-bell-more-actions > .admin-bell-btn {
-  flex: 1 1 0;
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-align: center;
-  padding: 8px 12px;
-}
-
-.admin-bell-panel--mobile .admin-bell-more-actions:has(> :nth-child(3)) > .admin-bell-btn {
-  flex: 1 0 auto;
-  max-width: 85%;
 }
 
 .admin-bell-panel--mobile :is(.admin-bell-scroll, .admin-bell-push-strip, .admin-bell-footer-block, .admin-bell-done-row, .admin-bell-empty) > .admin-bell-btn {

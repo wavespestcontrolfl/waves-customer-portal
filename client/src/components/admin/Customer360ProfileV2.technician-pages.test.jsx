@@ -110,7 +110,7 @@ describe('popup tabs', () => {
     mount('admin', { initialTab: 'services' });
     await screen.findByRole('heading', { name: /Avery/ });
     expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toBeInTheDocument();
-    expect(document.querySelector('.c360-service-records')).toHaveAttribute('open');
+    expect(document.querySelector('.c360-service-records')).toBeVisible();
   });
 });
 
