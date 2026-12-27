@@ -149,6 +149,8 @@ function mockDb({ activity = {}, call = null, standingRow = null, settled = [], 
         return ids.map((id) => ({ id, twilio_call_sid: `CA${id}`, created_at: et('14:00').toISOString(), customer_id: null,
           from_phone: '+19415550123', to_phone: '+19415550100', direction: 'inbound' }));
       }
+      // The read of calls IN a person answered: its bar is SQL, so a scenario names those calls outright (`talkedIn`).
+      if (table === 'call_log' && entry.calls.some(([m, sql]) => m === 'whereRaw' && /answered_by = 'human'/.test(sql))) return activity.talkedIn || [];
       if (['scheduled_services', 'call_log', 'sms_log'].includes(table)) {
         const on = typeof activity[table] === 'function' ? activity[table]() : activity[table];
         if (!on) return [];
@@ -1124,6 +1126,16 @@ describe('an estimate sent to the customer keeps a quote promise; a callback onl
 });
 
 describe('followedUpIds evidence decisions, one per evidence kind', () => {
+  test('a call in that a person answered and talked on takes any promise made before it off the one-hour list', async () => {
+    const promises = ['callback', 'send_estimate', 'schedule_visit'].map((kind) => row(kind, { kind }));
+    const talk = (at) => promises.map((p) => ({ id: 'later', customer_id: p.customer_id, from_phone: '+19415550123', created_at: at }));
+    listOpenCommitments.mockResolvedValue(promises);
+    mockDb({ activity: { talkedIn: talk(et('14:30')) } });
+    expect((await runFollowUpSlaWatcher({ now: NOW })).missed).toBe(0);
+    mockDb({ activity: { talkedIn: talk(et('13:30')) } }); // before the promise
+    expect((await runFollowUpSlaWatcher({ now: NOW })).missed).toBe(3);
+  });
+
   test('scopePromise: a renewal after the call moves both evidence floors; before it, neither', () => {
     const r = row('a', { kind: 'schedule_visit', call_started_at: et('14:00').toISOString() });
     expect(scopePromise(r, null).since.toISOString()).toBe(et('14:00').toISOString());
