@@ -56,8 +56,12 @@ describeDb('technician alerts off', () => {
   };
   const cards = (id) => db('tech_notifications').where({ technician_id: id });
   const told = (id) => db('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'technicianId' = ?", [id]).orderBy('created_at');
-  // The banner leaves after the row is saved, on its own.
-  const settle = () => new Promise((resolve) => { setTimeout(resolve, 400); });
+  // The banner leaves after the row is saved, on its own: wait for every one that started.
+  const banner = jest.spyOn(require('../services/bell-banners'), 'bannerAfterWrite');
+  const settle = async () => {
+    await Promise.all(banner.mock.results.map(({ value }) => value));
+    await new Promise((resolve) => { setTimeout(resolve, 400); });
+  };
   const banners = (id) => apns.send.mock.calls.filter(([token]) => token === `qa-${id}`).map(([, shown]) => shown);
   const moved = (visitId, technicianId, actorId = null) => visits.notifyTechVisitChange({
     visitId, kind: 'rescheduled', technicianId, actorId, previous: { date: etDateString(), windowStart: '13:00', windowEnd: '15:00' },
