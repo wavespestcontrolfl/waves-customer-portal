@@ -132,11 +132,11 @@ function Rows({ read, photos, visitId, isAdmin }) {
 function Answer({ read, photos, grass, visitId, isAdmin }) {
   const { shows, rows, text, grass: seen } = read.result;
   if (text) return <Found result={{ ...text, summary: null }} />;
-  const safety = [...new Set(rows.map((row) => row.safety).filter(Boolean))];
+  const safety = rows.filter((row) => row.safety);
   return <>
     {shows === "unreadable" && <ActionFeedback error>Could not see enough. Take closer photos.</ActionFeedback>}
     {shows === "nothing_wrong" && <ActionFeedback>Nothing wrong in these photos.</ActionFeedback>}
-    {safety.map((line) => <div key={line} role="alert" style={RED}>{line}</div>)}
+    {safety.length > 0 && <div role="alert" className="space-y-2 text-14" style={RED}>{safety.map((row) => <div key={row.slug}><strong>{row.name}:</strong> {row.safety}</div>)}</div>}
     {grass && GRASSES[seen] && seen !== grass && <ActionFeedback error>{`Check the grass. It looks like ${GRASSES[seen]}.`}</ActionFeedback>}
     <Rows read={read} photos={photos} visitId={visitId} isAdmin={isAdmin} />
   </>;

@@ -146,10 +146,10 @@ it("on the owner's login it reads Save, and sends no message", async () => {
   expect(sent("/tech/office-chat")).toEqual([]);
 });
 
-it("something that stings shows its warning whatever is tapped", async () => {
+it("something that stings shows its warning by name whatever is tapped", async () => {
   result.rows = [FIRE, GHOST];
   await diagnose({ line: "pest" });
-  expect(screen.getByRole("alert")).toHaveTextContent("Stings burn.");
+  expect(screen.getByRole("alert")).toHaveTextContent("Fire Ant: Stings burn.");
 });
 
 it.each([
