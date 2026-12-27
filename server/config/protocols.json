@@ -872,6 +872,7 @@
       "Pollinator gate required before insecticide",
       "Oil applications require plant/weather safety check",
       "Copper is separate from routine oil tanks",
+      "Iron and manganese stain concrete, pavers, stucco and painted surfaces (chelated iron, Nutra-TECH micronutrients, High Manganese Combo, any granule with iron). Keep them off driveways, sidewalks, walls and pool decks. If any lands there, sweep granules back onto the lawn or bed, and rinse spray onto the grass with clean water right away, before it dries. Never toward a street or storm drain.",
       "IRAC/FRAC log required after every product use",
       "Injections are separate add-ons, not tier inclusions",
       "Post the Florida lawn/ornamental pesticide notice sign (FL s. 482.2265) at a conspicuous point of entry after every lawn or landscape pesticide application."
@@ -3797,6 +3798,7 @@
     "safety_rules": [
       "Confirm interior re-entry and ventilation instructions when interior products are applied.",
       "Keep bait away from spray contamination and cleaning products.",
+      "No spray, dust or gel bait on carpet, rugs or upholstery. Keep to cracks, crevices and hard-floor edges. Gentrol Complete: never a pin stream or coarse spray across carpet or open hard surfaces (label).",
       "Verify progress on German roach jobs by live sightings, and glue boards where placed.",
       "Schedule follow-up when live German roach activity is confirmed."
     ],
