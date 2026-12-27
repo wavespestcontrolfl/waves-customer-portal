@@ -133,6 +133,7 @@ describe('base prompt on /query', () => {
     expect(system).not.toContain('create_customer');
     expect(system).not.toContain('contact@wavespestcontrol.com');
     expect(system).toContain('Search the staff documents the technician can open');
+    expect(system).toContain('When a lookup returns choices, more than one customer matches.');
     expect(system).not.toContain('get_call_log');
     expect(system).not.toContain('create_customer_link');
     expect(system).not.toContain('command center');
