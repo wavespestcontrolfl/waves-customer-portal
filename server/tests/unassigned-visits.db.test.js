@@ -78,6 +78,21 @@ postgres('unassigned visits (real queries)', () => {
     }
   });
 
+  test('a visit at another address is placed by that address, never the customer\'s home ZIP', async () => {
+    const pick = jest.spyOn(require('../services/scheduling/office-auto-technician'), 'resolveOfficeAutoTechnician');
+    const { loadDayStopPoints } = require('../services/scheduling/day-stop-points');
+    const row = await visit(ranch, '09:00', {
+      service_address_line1: '9 Second Home Way', service_address_city: 'Venice', service_address_zip: '34285', lat: VENICE.latitude, lng: VENICE.longitude,
+      reservation_expires_at: new Date('2020-01-01T00:00:00Z'), // left over from the estimate it was booked from
+    });
+    const [place] = await loadDayStopPoints(db, { dateFrom: DAY, dateTo: DAY, ids: [row.id] });
+    expect(place).toMatchObject({ zip: '34285', city: 'Venice', point: { lat: VENICE.latitude, lng: VENICE.longitude } });
+    expect(await loadDayStopPoints(db, { dateFrom: DAY, dateTo: DAY })).toEqual([]);
+    expect((await mine())[0].city).toBe('Venice');
+    expect(pick).toHaveBeenCalledWith(expect.objectContaining({ zip: '34285', excludeServiceIds: [row.id], excludeCustomerId: null }));
+    pick.mockRestore();
+  });
+
   test('services booked as one stop are one row', async () => {
     const [stop] = await db('service_visits').insert({ customer_id: ranch.id, scheduled_date: DAY, status: 'open', created_by: 'test', stop_base_key: `synthetic-${randomUUID()}` }).returning('*');
     await visit(ranch, '09:00', { visit_id: stop.id });

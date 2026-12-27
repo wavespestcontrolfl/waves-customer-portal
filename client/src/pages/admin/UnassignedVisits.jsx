@@ -83,6 +83,7 @@ export function UnassignedVisit({ visit, onAssign }) {
 export function useUnassignedVisits({ phoneDay, isAdminRole, offlineSnapshotAt, data, refreshKey, onAssigned }) {
   const enabled = Boolean(phoneDay && isAdminRole && !offlineSnapshotAt);
   const [visits, setVisits] = useState([]);
+  const [given, setGiven] = useState(0);
   const [round, failed] = useReadAgain();
   useEffect(() => {
     if (!enabled) return undefined;
@@ -90,13 +91,14 @@ export function useUnassignedVisits({ phoneDay, isAdminRole, offlineSnapshotAt, 
     adminFetch('/admin/schedule/unassigned')
       .then((res) => { if (current) setVisits(Array.isArray(res?.visits) ? res.visits : []); }, (err) => { if (current) failed(err); });
     return () => { current = false; };
-  }, [enabled, refreshKey, round, failed]);
+  }, [enabled, refreshKey, given, round, failed]);
   const onAssign = useCallback(async (visit, technicianId) => {
     const saved = await adminFetch(`/admin/schedule/${visit.id}/assign`, { method: 'PUT', body: JSON.stringify({ technicianId }) });
     setVisits((rows) => rows.filter((row) => row.id !== visit.id));
+    setGiven((count) => count + 1); // reads the list again: the next visit waiting, and suggestions for the routes as they are now
     if (saved?.warnings?.length) showScheduleSaveNotice(`Assigned.\n\n${saved.warnings.join('\n\n')}`);
     onAssigned();
   }, [onAssigned]);
-  const given = new Set((data?.services || []).filter((service) => service.technicianId).map((service) => service.id));
-  return { unassigned: enabled ? visits.filter((visit) => !given.has(visit.id)) : [], onAssign };
+  const taken = new Set((data?.services || []).filter((service) => service.technicianId).map((service) => service.id));
+  return { unassigned: enabled ? visits.filter((visit) => !taken.has(visit.id)) : [], onAssign };
 }

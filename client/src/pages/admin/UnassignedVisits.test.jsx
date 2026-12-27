@@ -54,9 +54,10 @@ describe('the unassigned visits of the Schedule card', () => {
   });
 
   it('one tap gives the visit to that technician, takes it off the card and refreshes the day', async () => {
-    const assign = vi.fn(async () => ({ success: true, warnings: ['Adam does not work Tuesdays.'] }));
+    const waiting = [venice, parrish];
+    const assign = vi.fn(async () => { waiting.shift(); return { success: true, warnings: ['Adam does not work Tuesdays.'] }; });
     const onAssigned = vi.fn();
-    serve([venice, parrish], assign);
+    serve(waiting, assign);
     render(<Card onAssigned={onAssigned} />);
     await screen.findByText('Vera Venice');
     await act(async () => { fireEvent.click(buttons('Vera Venice')[1]); });
@@ -65,6 +66,20 @@ describe('the unassigned visits of the Schedule card', () => {
     expect(screen.getByText('Casey Open')).toBeInTheDocument();
     expect(onAssigned).toHaveBeenCalledTimes(1);
     expect(showScheduleSaveNotice).toHaveBeenCalledWith('Assigned.\n\nAdam does not work Tuesdays.');
+  });
+
+  it('reads the list again after an assignment, so the next visit waiting comes up', async () => {
+    let waiting = [venice];
+    vi.mocked(adminFetch).mockImplementation(async (path) => {
+      if (path === '/admin/schedule/unassigned') return { visits: waiting };
+      waiting = [parrish];
+      return { success: true };
+    });
+    render(<Card />);
+    await screen.findByText('Vera Venice');
+    await act(async () => { fireEvent.click(buttons('Vera Venice')[0]); });
+    expect(await screen.findByText('Casey Open')).toBeInTheDocument();
+    expect(screen.queryByText('Vera Venice')).not.toBeInTheDocument();
   });
 
   it('a refused assignment keeps the visit and says why', async () => {

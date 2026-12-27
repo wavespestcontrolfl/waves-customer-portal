@@ -55,7 +55,7 @@ async function describeStop(conn, [first, ...others], { places, addons }) {
   };
   const [technicians, check] = await Promise.all([
     assignableTechnicians(conn, { day: date, ...facts }),
-    checkBookingDrive({ conn, date, ...facts, customerId: first.customer_id, zip: first.zip, ...place?.point, excludeServiceIds: ids, excludeCustomerId: null, offerCloser: false }),
+    checkBookingDrive({ conn, date, ...facts, customerId: first.customer_id, zip: place?.zip, ...place?.point, excludeServiceIds: ids, excludeCustomerId: null, offerCloser: false }),
   ]);
   return {
     id: first.id, date, windowStart, customerName: tidyName(fullName(first)) || 'Customer',
@@ -73,7 +73,7 @@ async function listUnassignedVisits({ conn = db, now = new Date() } = {}) {
     .orderBy([{ column: 's.scheduled_date' }, { column: 's.window_start' }, { column: 's.id' }])
     .limit(LISTED * 5)
     .select('s.id', 's.visit_id', 's.customer_id', 's.scheduled_date', 's.window_start', 's.window_end', 's.service_type', 's.service_id',
-      's.estimated_duration_minutes', 'c.first_name', 'c.last_name', 'c.zip');
+      's.estimated_duration_minutes', 'c.first_name', 'c.last_name');
   const stops = byStop(rows);
   if (!stops.length) return [];
   const ids = stops.flat().map((row) => row.id);
