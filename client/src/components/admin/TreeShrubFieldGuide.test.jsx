@@ -180,7 +180,7 @@ test.each(['tech', 'admin'])('the %s guide lists the tools of the visit, with th
   render(<TreeShrubFieldGuide guide={{ ...monthGuide(0), visitTools: reference.visitTools }} mode={mode} />);
   const useOf = (tool) => screen.getByText(tool).nextSibling.textContent;
   expect(useOf('FlowZone 4 gal, #2 or #3')).toMatch(/Never #1/);
-  expect(useOf('Pulmic 16.4 ft wand (optional)')).toMatch(/if it is fitted to the FlowZone\. Stay clear of power lines/);
+  expect(useOf('Pulmic 16.4 ft wand (optional)')).toMatch(/if it is fitted to the FlowZone\. Keep the FlowZone at 70 psi or less.* power lines: it contains carbon/);
   expect(JSON.stringify(reference.visitTools)).not.toMatch(/110|tank #/i);
 });
 

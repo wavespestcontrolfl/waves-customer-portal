@@ -793,7 +793,7 @@
             "flowzone"
           ],
           "epa": "2217-937",
-          "limit": "One 4 gal fill covers 800 sq ft. No more than 78.9 fl oz per acre per year; at most 3 applications."
+          "limit": "5 gal of mix per 1,000 sq ft (100 gal treats 20,000 sq ft). One 4 gal fill covers 800 sq ft. No more than 78.9 fl oz per acre per year; at most 3 applications."
         },
         {
           "product": "Zylam Liquid",
@@ -1083,7 +1083,7 @@
     },
     {
       "tool": "Pulmic 16.4 ft wand (optional)",
-      "use": "High leaves and palm crowns, if it is fitted to the FlowZone. Stay clear of power lines, stand out of the drip, and wear the eye protection on the label."
+      "use": "High leaves and palm crowns, if it is fitted to the FlowZone. Keep the FlowZone at 70 psi or less, never full pressure. Keep the pole well away from power lines: it contains carbon. Stand out of the drip and wear the eye protection on the label."
     }
   ],
   "palmChart": [

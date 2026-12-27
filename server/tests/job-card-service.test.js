@@ -4261,8 +4261,8 @@ describe('rodent trap work: steps only, with the safety rules', () => {
 
     // On shrubs a product rated per 1,000 sq ft is mixed at 4 gal per 1,000 sq ft, picked backpack or not: at the backpack's own 2 gal
     // lawn estimate every gallon would carry twice as much (2 fl oz / 4 = 0.5 fl oz a gallon, 2 fl oz in 4 gal).
-    const shrubDbFor = (assigned) => dbFor({
-      scheduled_services: [{ ...assigned, id: 'svc8', customer_id: 'c1', technician_id: 'tech-a', scheduled_date: '2028-01-10', service_type: 'Tree & Shrub Care', service_category: 'tree_shrub', first_name: 'A', last_name: 'B' }],
+    const shrubDbFor = (assigned, service_type = 'Tree & Shrub Care') => dbFor({
+      scheduled_services: [{ ...assigned, id: 'svc8', customer_id: 'c1', technician_id: 'tech-a', scheduled_date: '2028-01-10', service_type, service_category: 'tree_shrub', first_name: 'A', last_name: 'B' }],
       property_preferences: [{}],
       products_catalog: [{ id: 'fung', name: 'Sample Fungicide', category: 'fungicide', default_rate_per_1000: 2, rate_unit: 'fl_oz', label_verified_at: '2027-12-01', active: true }],
       product_aliases: [],
@@ -4273,8 +4273,8 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     });
     const pinned = { assigned_equipment_system_id: 'sys-fz2', assigned_calibration_id: 'cal-fz2' };
     const pickIt = { equipmentSystemId: 'sys-fz2' };
-    for (const [assigned, pick] of [[{}, {}], [{}, pickIt], [pinned, {}], [pinned, pickIt]]) {
-      const shrubMix = await jobCard.mixForProduct('fung', 4, { serviceId: 'svc8', ...pick, dbh: shrubDbFor(assigned), deps: { buildPlan: jest.fn() }, now: new Date('2028-01-10T15:00:00Z') });
+    for (const [assigned, pick, name] of [[{}, {}], [{}, pickIt], [pinned, {}], [pinned, pickIt], [{}, {}, 'Palm Fertilization'], [{}, pickIt, 'Palm Fertilization']]) {
+      const shrubMix = await jobCard.mixForProduct('fung', 4, { serviceId: 'svc8', ...pick, dbh: shrubDbFor(assigned, name), deps: { buildPlan: jest.fn() }, now: new Date('2028-01-10T15:00:00Z') });
       expect(shrubMix).toMatchObject({ amount: 2, gallons: 4, coversSqft: 1000 });
       expect(shrubMix.tank).toMatchObject({ systemName: 'FlowZone #2', carrierGalPer1000: 4, tankCapacityGal: 4 });
     }

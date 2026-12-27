@@ -90,6 +90,14 @@ describe('get_mix_coach (Waves Vision Wave 2B)', () => {
     expect(retired.code).toBe('retired_rig');
   });
 
+  test('top_off on the FlowZone says its default is the pest mix, unless the carrier was given', async () => {
+    const ask = { calc: 'top_off', rig_id: 'flowzone_4_gal', current_gal: 0, target_gal: 4, rate_per_1000: 2 };
+    expect((await getMixCoach(ask)).speak).toContain('For tree and shrub, ask again at 4 gallons per 1,000 sq ft.');
+    const shrub = await getMixCoach({ ...ask, carrier_gal_per_1000: 4 });
+    expect(shrub.speak).not.toContain('pest mix');
+    expect(shrub.result.productToAdd).toBe(2);
+  });
+
   test('top_off computes deterministic partial top-off using Tank 1 rig defaults and echoes inputs', async () => {
     const out = await getMixCoach({
       calc: 'top_off',
