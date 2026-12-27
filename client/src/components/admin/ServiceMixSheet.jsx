@@ -8,7 +8,7 @@ import { fieldName } from "../../lib/field-names";
 import { taurusForSheet } from "../../lib/taurus-yearly-limit";
 import ProductName from "./ProductName";
 import { NotToday, SeenList, conditionOf, sentences } from "./SeenProducts";
-import { ProductWarning } from "../ProductWarnings";
+import { ProductWarning, useRateWarning, useStepNote, useWarned } from "../ProductWarnings";
 
 // Any other spray service (cockroaches, fleas, bed bugs, mosquitoes, wasps) as orders: what goes in the tank on one slider, then
 // what is used only if needed. `children` are the cards of a stop with nothing to mix.
@@ -86,7 +86,9 @@ function Tank({ mix, protocol, gallons, kind, lowOnly, chosen }) {
     start: Math.max(0, ...slides.map(({ rate }) => rate.steps.findIndex(({ house }) => house))),
     ratesAt: (at) => Object.fromEntries(slides.map(({ product, rate }) => [product.id, rate.steps[at].each])),
   });
-  const caution = slides[0]?.rate.steps[step]?.note;
+  const caution = useStepNote()(slides[0]?.rate.steps[step]?.note);
+  const warned = useWarned();
+  const warningOf = useRateWarning();
   return (
     <>
       <Row>
@@ -99,7 +101,7 @@ function Tank({ mix, protocol, gallons, kind, lowOnly, chosen }) {
         <Row key={product.rowId || product.id}>
           <ProductName product={product} amount={`Add ${rate.steps ? rate.steps[step].text : rate.amounts[0].replace(/ in [\d.]+ gal$/, "")}`} />
           {rate.where && !rate.use && <div style={MUTED}>{rate.where}</div>}
-          <ProductWarning>{[...new Set([product.amountNote, rate.warning].filter(Boolean))].map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}</ProductWarning>
+          {[...new Set([...warned([product.amountNote]), warningOf(rate)].filter(Boolean))].map((text) => <div key={text} role="alert" style={RED}>{text}</div>)}
           <Instructions tech={instructionsOf(rate, i === 0)} />
         </Row>
       ))}

@@ -9,7 +9,7 @@ import { ProductPhotoById } from "../ProductPhoto";
 import { RateSlider } from "../admin/MixParts";
 import { VisitRatesContext } from "../admin/useVisitRate";
 import { useShownYear, yearWords } from "../admin/YearUse";
-import { ProductWarning } from "../ProductWarnings";
+import { ProductWarning, useStepNote } from "../ProductWarnings";
 import { keepVisitRates, visitRate } from "../../lib/visit-rates";
 import { ActionFeedback, Button, SearchInput, Select, cn } from "../ui";
 import MixGuides, { NumberField, pickGuides } from "./MixGuides";
@@ -154,10 +154,11 @@ function AddCard({ product, use, size, mix, rate, onRate, onCarrier, water, whol
 
 function StepSlider({ use, rate, name, onPick }) {
   const step = nearestStep(use.steps, Number(rate));
+  const note = useStepNote()(use.steps[step].note);
   return (
     <div style={PLAIN}>
       <RateSlider steps={use.steps} step={step} onStep={(to) => onPick(use.steps[to])} name={name} />
-      {use.steps[step].note && <Warn>{use.steps[step].note}</Warn>}
+      {note && <div role="alert" className="text-14 text-alert-fg">{note}</div>}
     </div>
   );
 }

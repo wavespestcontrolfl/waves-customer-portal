@@ -123,7 +123,7 @@ import { visitRateIn } from "../../lib/visit-rates";
 import { ProductFacts } from "../../components/admin/YearUse";
 import StopSheet from "../../components/admin/StopSheet";
 import { OpenProductContext, OrderProductContext, stockProblem } from "../../components/admin/ProductName";
-import { ProductWarning, useProductWarnings, useWarned } from "../../components/ProductWarnings";
+import { ProductWarning, isPlanProblem, useProductWarnings, useRateWarning, useWarned } from "../../components/ProductWarnings";
 import { LawnNitrogen, LawnPlanWarnings } from "../../components/schedule/LawnPlanChecks";
 import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
@@ -398,8 +398,8 @@ function softenApprovalWording(text) {
 // Rig-calibration states worth a closeout advisory line. A missing or
 // ambiguous rig is not one (the plan falls back to the protocol's default
 // carrier); only a calibration that exists but is stale or unverified is.
-// Lawn mix lines about the sprayer, an unmatched line or how a product must be applied: not product warnings (ProductWarnings.jsx).
-const HOW_TO_MIX = /calibration|sprayer|tank|unmatched|product_gate/;
+// Lawn mix lines about the sprayer or an unmatched line: not product warnings (ProductWarnings.jsx).
+const HOW_TO_MIX = /calibration|sprayer|tank|unmatched/;
 const CALIBRATION_ADVISORY_CODES = new Set([
   "expired_calibration",
   "calibration_not_field_verified",
@@ -7126,6 +7126,7 @@ function JobCardSpreader({ spreader, pending, D }) {
 
 // The protocol's rates for a product no plan has sized for this visit (tree & shrub, pest): one line per place it goes.
 function JobCardRates({ rates, pending, D }) {
+  const warningOf = useRateWarning();
   if (pending || rates.length === 0) return null;
   return (
     <div style={{ display: "grid", gap: 6, padding: "0 14px 12px", fontSize: 16, color: D.text }}>
@@ -7133,7 +7134,7 @@ function JobCardRates({ rates, pending, D }) {
         <div key={i}>
           {rates.length > 1 && <div style={{ color: D.muted }}>{rate.where}</div>}
           {rate.amounts.map((amount) => <div key={amount} style={{ fontWeight: 500 }}>{amount}</div>)}
-          {rate.warning && <ProductWarning><div role="alert" style={{ color: D.red }}>Warning: {rate.warning}</div></ProductWarning>}
+          {warningOf(rate) && <div role="alert" style={{ color: D.red }}>Warning: {warningOf(rate)}</div>}
         </div>
       ))}
     </div>
@@ -8013,7 +8014,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
             key={service.id}
             context="dispatch"
             buildPageData={() => ({
-              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pestSize.picked),
+              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pestSize.picked, productWarnings),
               customer_id: service.customerId,
               serviceType: panelServiceType,
               date: service.scheduledDate || service.date || null,
@@ -8279,7 +8280,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
                               .map((line) => <div key={line}>{line}</div>)}{" "}
                           </div>{" "}
                         </div>
-                        {(lawnMix.warnings || []).filter((w) => productWarnings || w.severity === "note" || HOW_TO_MIX.test(w.code)).map((w, index) => (
+                        {(lawnMix.warnings || []).filter((w) => productWarnings || w.severity === "note" || HOW_TO_MIX.test(w.code) || isPlanProblem(w)).map((w, index) => (
                           <div
                             key={`${w.code}-${index}`}
                             style={{

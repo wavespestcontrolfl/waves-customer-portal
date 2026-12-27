@@ -669,7 +669,7 @@ async function getMixSheet(input, scope) {
   const { stop, choices } = await mixSheetStop(input, scope);
   if (choices) return { choices: choices.map(mixSheetVisit), message: 'More than one visit that day. Ask which one.' };
   if (!stop) return { error: 'No open stop on your route matches that.' };
-  const sheet = await require('../stop-mix-sheet').stopMixSheet(stop.id);
+  const sheet = await require('../stop-mix-sheet').stopMixSheet(stop.id, { productWarnings: require('../tech-alerts').techAlertsOn() });
   return sheet ? { stop: mixSheetVisit(stop), ...sheet } : { error: 'The mix sheet could not be read. Open the stop\'s Job tab.' };
 }
 

@@ -50,6 +50,7 @@ const { redactAccessCodes } = contextAggregator;
 const { matchServiceProtocol, followupVisitMatch, monthVisit } = require('./protocol-matcher');
 const { CARD_COLUMNS } = require('./reservice-pest-card');
 const { bookedCard, bookedCardKey } = require('./mosquito-rotation');
+const PLAN_PROBLEMS = require('../../shared/lawn-plan-problem-codes.json');
 const { isLaterPackageVisit } = require('./protocol-package-stage');
 const { stripPriceTokensFromText } = require('./protocol-reader');
 const { isMistingDesignConsultation, isMistingSystemServiceUnconfigured } = require('../utils/mosquito-misting-system');
@@ -3008,7 +3009,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
     rotationWarnings: productBlocks.filter(isRotationWarning).map((block) => clean(block.message, 200)).filter(Boolean),
     // Every other check that used to withhold the dose (owner 2026-11-26), in guard order. The client shows each
     // beside the amount.
-    warnings, useNotes: useNotesOf({ warnings, doseWarnings, protocolLine }),
+    warnings, useNotes: useNotesOf({ warnings, doseWarnings, protocolLine, planBlocks }),
     planBlocks,
     tank,
     // The rig the amount was computed for, so the section labels the dose
@@ -3619,9 +3620,9 @@ const NOT_TANK_MIX = 'Not a tank mix — apply as labeled';
 
 // Of a searched product's warnings, the ones that say how to mix it, what it is for, the weather, or that the plan is not there: they show with product warnings
 // off too (client ProductWarnings.jsx). A row's label mismatch does not.
-function useNotesOf({ warnings, doseWarnings, protocolLine }) {
-  const label = protocolLine?.rowLabelWarnings || [];
-  const plan = [PLAN_UNAVAILABLE, ALTERNATE_ADDRESS_BLOCK].map(({ message }) => clean(message, 200));
+function useNotesOf({ warnings, doseWarnings, protocolLine, planBlocks }) {
+  const label = [...(protocolLine?.rowLabelWarnings || []), ...(protocolLine?.conflictLines || []).flatMap((line) => (line.rowLabelWarnings || []).map((text) => `${line.name}: ${text}`))];
+  const plan = planBlocks.filter(({ code }) => PLAN_PROBLEMS.includes(code)).flatMap(({ message }) => [clean(message, 160), clean(message, 200)]);
   return warnings.filter((text) => [NOT_TANK_MIX, AREA_ADDON_NO_TANK, bandWarning(protocolLine?.pestBand), ...plan].includes(text)
     || /^(Spray check: |Applies to: |Listed as "if needed")/.test(text) || (doseWarnings.includes(text) && !label.includes(text)));
 }

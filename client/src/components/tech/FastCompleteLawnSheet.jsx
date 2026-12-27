@@ -2357,7 +2357,6 @@ function SpotLine({ name, productId, label, seen, look = {}, notes = [], locked,
 const PROBLEM_WORDS = { fungicide: 'Fungus', insecticide: 'Insects' };
 function AddOnLine({ item, sod, seen, gov, locked, onAdd }) {
   const { product } = item;
-  const shown = useProductWarnings();
   const problem = PROBLEM_WORDS[String(product.category || '').trim().toLowerCase()];
   return (
     <SpotLine
@@ -2367,7 +2366,7 @@ function AddOnLine({ item, sod, seen, gov, locked, onAdd }) {
       seen={seen}
       look={sodAddLook(sod)}
       // A product whose limit read failed is never silent: the one wording says what to do.
-      notes={[sodWords(sod), shown && gov.unreadable.has(String(product.id).toLowerCase()) && gov.unreadableNote]}
+      notes={[sodWords(sod), gov.unreadable.has(String(product.id).toLowerCase()) && gov.unreadableNote]}
       locked={locked}
       onAdd={() => onAdd(product, { planned: item })}
     />
@@ -2389,7 +2388,7 @@ function WeedSpotsEntry({ newSod, weedMix, items, seen, on, locked, onAdd }) {
       label="Add weed spots"
       seen={seen}
       look={sodAddLook(sod)}
-      notes={[sodWords(sod), shown && !open && weedMix.note]}
+      notes={[sodWords(sod), (shown || weedMix.mode === 'unavailable') && !open && weedMix.note]}
       locked={locked}
       onAdd={open ? add : null}
     />
@@ -2512,7 +2511,7 @@ function ChinchFoundEntry({ newSod, chinch, catalog, seen, on, locked, onAdd, ma
       label={onSheet ? 'Chinch bugs found: mark the treatment on the sheet' : 'Add chinch bug treatment'}
       seen={seen}
       look={sodAddLook(sod)}
-      notes={[sodWords(sod), ...(item?.gateNotes || []), shown && note]}
+      notes={[sodWords(sod), ...(item?.gateNotes || []), (shown || (!item && chinch.unreadableIds.length > 0)) && note]}
       locked={locked}
       onAdd={item ? press : null}
     >

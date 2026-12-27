@@ -4,7 +4,7 @@
 import React from "react";
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { ProductWarningsProvider, VisitScreens, useProductWarnings } from "./ProductWarnings";
+import { ProductWarningsProvider, VisitScreens, isPlanProblem, useProductWarnings, useRateWarning, useStepNote } from "./ProductWarnings";
 import protocols from "../../../server/config/protocols.json";
 import LawnMixSheet from "./admin/LawnMixSheet";
 import PestMixSheet from "./admin/PestMixSheet";
@@ -17,6 +17,7 @@ import { carefulRows } from "./schedule/stopBriefWarnings";
 import { TopchoiceLimitNotice } from "./tech/FastCompleteProductSizing";
 import VisitProtocol from "./admin/VisitProtocol";
 import { tankWarningsForRow } from "../lib/lawn-tank-warnings";
+import { visitProductRates, visitProtocolForAsk } from "../lib/visit-product-rates";
 import { JobCardGoverned, treeShrubCloseoutBlocksClient } from "../pages/admin/SchedulePage";
 
 const flag = vi.hoisted(() => ({ on: false, asked: [] }));
@@ -108,6 +109,30 @@ it("the mosquito visit's note of what went down too recently goes, and its safet
   expect(textWith(true, tab)).toMatch(/Bifenthrin went down here.*Stop when the wind/);
   expect(textWith(false, tab)).toMatch(/Stop when the wind/);
   expect(textWith(false, tab)).not.toMatch(/Bifenthrin/);
+});
+
+it("a picked rate keeps when it may be used and drops the yearly count", () => {
+  const Says = ({ note }) => String(useStepNote()(note));
+  expect(textWith(true, <Says note="Not for sedge. This is the last Certainty this year." />)).toBe("Not for sedge. This is the last Certainty this year.");
+  expect(textWith(false, <Says note="Not for sedge. This is the last Certainty this year." />)).toBe("Not for sedge.");
+  expect(textWith(false, <Says note="Heavy infestations only." />)).toBe("Heavy infestations only.");
+  expect(textWith(false, <Says note="High: twice a year at most, or once with two Low." />)).toBe("");
+});
+
+it("a rate's sprayer check stays on the screen and in what Ask Waves is sent, and its label warning goes from both", () => {
+  const card = { enabled: true, products: [{ id: "t", name: "Taurus SC", verdict: "ok", amountNote: "Off the plan." }], protocol: { procedure: { mixRates: [{ ...pestRow, sprayers: ["bg_1_gal"], calibrationWarnings: ["Truck Rig is not allowed."] }] }, addons: [] } };
+  const Says = () => String(useRateWarning()(visitProductRates(card.protocol, card.products[0])[0]));
+  expect(textWith(true, <Says />)).toBe("Over the label rate · Truck Rig is not allowed.");
+  expect(textWith(false, <Says />)).toBe("Truck Rig is not allowed.");
+  expect(JSON.stringify(visitProtocolForAsk(card))).toMatch(/Over the label rate.*Off the plan/);
+  const sent = JSON.stringify(visitProtocolForAsk(card, false, null, false));
+  expect(sent).toMatch(/Truck Rig is not allowed/);
+  expect(sent).not.toMatch(/Over the label rate|Off the plan/);
+});
+
+it("a lawn plan notice about something missing or how to mix is no product warning", () => {
+  expect(["lawn_v13_apply_alone", "lawn_property_unresolved", "approvals_unavailable"].every((code) => isPlanProblem({ code }))).toBe(true);
+  expect(["nitrogen_blackout", "lawn_v13_annual_limit", "off_protocol_product", "high_rate_application"].some((code) => isPlanProblem({ code }))).toBe(false);
 });
 
 it("the visit screens follow the switch and nothing else; every other page shows the warnings", () => {

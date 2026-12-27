@@ -7,11 +7,10 @@
  * (intelligence-bar/tech-tools.js). No prices, and no access codes or customer notes: only the fields named below are read.
  */
 const jobCard = require('./job-card');
+const PLAN_PROBLEMS = require('../../shared/lawn-plan-problem-codes.json');
 
 const ON_JOB_TAB = 'Tank amounts for this home are on the stop\'s Job tab.';
 const NO_AMOUNT = 'No amount on the sheet. Check the Job tab and the label.';
-// Not product warnings: the lawn plan is not there, is another home's, or may be.
-const NO_PLAN = new Set(['alternate_address', 'address_unchecked', 'plan_unavailable']);
 const SHEET_OFF = 'The mix sheet is switched off. Check the label, or ask the office.';
 const NO_SHEET = 'No products on this stop\'s sheet. Ask the office before you mix anything.';
 const FL_OZ_PER_ML = 1 / 29.5735;
@@ -132,7 +131,7 @@ async function stopMixSheet(serviceId, { dbh, productWarnings = true } = {}) {
   const products = (card.products || []).map((product) => productLine(card, product, productWarnings));
   return {
     products,
-    plan_warnings: (card.planBlocks || []).filter(({ code }) => productWarnings || NO_PLAN.has(code)).map((block) => block.message).filter(Boolean),
+    plan_warnings: (card.planBlocks || []).filter(({ code }) => productWarnings || PLAN_PROBLEMS.includes(code)).map((block) => block.message).filter(Boolean),
     note: noteFor(products),
   };
 }

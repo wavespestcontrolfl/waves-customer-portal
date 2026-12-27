@@ -9,7 +9,7 @@ import useVisitRate, { VisitRatesContext } from "./useVisitRate";
 import useYearUse from "./useYearUse";
 import ProductName from "./ProductName";
 import YearUse from "./YearUse";
-import { ProductWarning, useProductWarnings } from "../ProductWarnings";
+import { ProductWarning, useProductWarnings, useStepNote } from "../ProductWarnings";
 import { IfSeenRow } from "./SeenProducts";
 
 // A lawn stop as orders, like the tree & shrub and pest ones: what goes on this lawn, then the rates for spots. A
@@ -25,9 +25,9 @@ function Used({ product, dose = product }) {
   return <YearUse yearUse={yearUse} red="var(--mix-red)" muted="var(--mix-muted)" />;
 }
 
-// `required`: how the label says to use it, always shown.
-function Alerts({ warnings, required = [] }) {
-  const lines = [...new Set([...(useProductWarnings() ? warnings : []), ...required].filter(Boolean))];
+// `required`: how the label says to use it, always shown. `stepNotes`: the picked rate's own.
+function Alerts({ warnings, required = [], stepNotes = [] }) {
+  const lines = [...new Set([...(useProductWarnings() ? warnings : []), ...stepNotes.map(useStepNote()), ...required].filter(Boolean))];
   return lines.map((text) => <div key={text} role="alert" style={RED}>{text}</div>);
 }
 
@@ -148,7 +148,7 @@ function SpreadMix({ product, lawnSqft, when }) {
       <ProductName product={product} amount={`Spread ${Math.floor((rate.ratePer1000 * area) / 10 + 1e-6) / 100} lb`} />
       {product.spreader && <div style={MUTED}>{dialText(product.spreader)}</div>}
       <Used product={product} dose={dose} />
-      <Alerts warnings={[product.grassNote, rateSteps?.[step]?.note, product.amountNote]} required={required} />
+      <Alerts warnings={[product.grassNote, product.amountNote]} stepNotes={[rateSteps?.[step]?.note]} required={required} />
       <Instructions {...instructionsOf([product])} />
     </div>
   );
@@ -174,7 +174,7 @@ function AddOn({ product, dose, amount, full, note }) {
       <ProductName product={product} amount={amount} />
       {full && <div style={MUTED}>In a full {RIG_GAL} gal tank: {full}</div>}
       <Used product={product} dose={dose} />
-      <Alerts warnings={[product.grassNote, note, product.amountNote]} />
+      <Alerts warnings={[product.grassNote, product.amountNote]} stepNotes={[note]} />
     </details>
   );
 }
@@ -202,7 +202,7 @@ function TankMix({ mix, addOns = [], gallons: tank, when, lawnSqft }) {
         </div>
       ))}
       {needsWettingAgent(mix) && <div style={MUTED}>Add Dispatch too, the wetting agent.</div>}
-      <Alerts warnings={mix.flatMap((product) => [product.lawnDose.rateSteps?.[step]?.note, product.amountNote])} required={mix.flatMap(({ lawnDose }) => lawnDose.required)} />
+      <Alerts warnings={mix.map((product) => product.amountNote)} stepNotes={mix.map(({ lawnDose }) => lawnDose.rateSteps?.[step]?.note)} required={mix.flatMap(({ lawnDose }) => lawnDose.required)} />
       <Instructions {...instructionsOf(mix)} />
       {addOns.map((product) => {
         const dose = atStep(product, step);

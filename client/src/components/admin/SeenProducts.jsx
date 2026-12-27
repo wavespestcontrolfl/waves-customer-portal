@@ -1,5 +1,5 @@
 import React from "react";
-import { ProductWarning, useWarned } from "../ProductWarnings";
+import { ProductWarning, useRateWarning, useStepNote, useWarned } from "../ProductWarnings";
 import { Instructions, Line, MUTED, ProblemRow, RED, RateSlider, Row, Section, amountText, doseLines, neverLines, poundsBeside } from "./MixParts";
 import ProductName from "./ProductName";
 import useVisitRate from "./useVisitRate";
@@ -46,14 +46,15 @@ export const NotToday = ({ why }) => <ProductWarning instead={<div style={MUTED}
 function SeenProduct({ product, dose, protocol, gallons, condition }) {
   const rates = visitProductRates(protocol, product, gallons);
   const warned = useWarned();
+  const warningOf = useRateWarning();
   const never = rates.flatMap((rate) => neverLines(rate.detail)); // how the label says to mix it, always shown
-  const warnings = [...warned([product.amountNote, ...rates.map((rate) => rate.warning)]), ...never].filter(Boolean);
+  const warnings = [...warned([product.amountNote]), ...rates.map(warningOf), ...never].filter(Boolean);
   const rules = sentences(rates.flatMap((rate) => rate.rules)).filter((text) => !warnings.some((warning) => warning.includes(text)));
   // One amount with no place of its own goes beside the name, like every other product's.
   const only = rates.length === 1 ? rates[0] : null;
   const [step, setStep] = useVisitRate({ leadId: product.id, steps: only?.steps, start: 0, ratesAt: (at) => ({ [product.id]: only.steps[at].each }) });
   const beside = only && amountBeside(only, linesOf(only, dose), step);
-  const caution = only?.steps?.[step]?.note; // when High may be used
+  const caution = useStepNote()(only?.steps?.[step]?.note); // when High may be used
   return (
     <div>
       {only?.steps && <RateSlider steps={only.steps} step={step} onStep={setStep} name={product.name} />}

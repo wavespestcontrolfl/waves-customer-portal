@@ -1,5 +1,6 @@
 import React, { createContext, useContext } from "react";
 import { useFeatureFlag } from "../hooks/useFeatureFlag";
+import PLAN_PROBLEMS from "../../../shared/lawn-plan-problem-codes.json";
 
 // Product warnings on the visit screens (over a label rate, a yearly limit, rotation, a ban, off plan, wrong grass), on or off
 // (owner 2026-12-26: "techs get nothing, only alerts are admin alerts for now"). One switch with the technician alerts,
@@ -13,6 +14,24 @@ export const useProductWarnings = () => useContext(Shown);
 export function useWarned() {
   const shown = useProductWarnings();
   return (lines) => (shown ? lines : []);
+}
+
+/** A lawn plan notice that is not a product warning: something missing, not read, out of stock, or how to mix it. */
+export const isPlanProblem = ({ code }) => PLAN_PROBLEMS.includes(code);
+
+/** What to say beside a protocol rate (visitProductRates): with product warnings off, only its sprayer and a rate not on file. */
+export function useRateWarning() {
+  const shown = useProductWarnings();
+  return (rate) => (shown ? rate.warning : rate.equipment);
+}
+
+// "Not for sedge. This is the last Certainty this year.": the first sentence is how to use it, the second a yearly count.
+const withoutYearly = (note) => note.split(/(?<=\.)\s+/).filter((sentence) => !/\byear/i.test(sentence)).join(" ");
+
+/** A picked rate's own note. With product warnings off, only its words on when that rate may be used. */
+export function useStepNote() {
+  const shown = useProductWarnings();
+  return (note) => (shown || !note ? note : withoutYearly(note));
 }
 
 /** `instead`: plain words for a warning that stands where an amount would. */

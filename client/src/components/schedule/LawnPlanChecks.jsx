@@ -1,5 +1,5 @@
 import React from "react";
-import { useProductWarnings } from "../ProductWarnings";
+import { isPlanProblem, useProductWarnings } from "../ProductWarnings";
 
 // Records for the office to complete, and stock, which the product's row says. Any other code shows, so a new kind of
 // warning is never dropped.
@@ -21,15 +21,12 @@ const answered = ({ data, loading, error }) => (loading || error ? null : data);
 
 const box = (D) => ({ border: `1px solid ${D.red}`, borderRadius: 14, padding: "10px 14px", margin: "14px 0 0", fontSize: 16, lineHeight: 1.5, color: D.text });
 
-// Not product warnings: the plan is not there, is another home's, or may be.
-const NO_PLAN = new Set(["alternate_address", "address_unchecked", "plan_unavailable"]);
-
 // What the lawn plan says to check before spraying: the card's own blocks, then the plan's. `plan`: { data, loading, error,
 // retry }, null on any other visit. A failed read says so: no warnings must mean there are none.
 export function LawnPlanWarnings({ blocks, products, plan, D }) {
   const shown = useProductWarnings();
   const data = plan && answered(plan);
-  const lines = [...blocks, ...planLines(data, blocks, products)].filter(({ code }) => shown || NO_PLAN.has(code));
+  const lines = [...blocks, ...planLines(data, blocks, products)].filter((line) => shown || isPlanProblem(line));
   return (
     <>
       {lines.length > 0 && (

@@ -1136,6 +1136,7 @@ describe('PR review r4', () => {
     expect(out.amount).toBe(6.215);
     expect(out.planBlocks[0].code).toBe('approvals_unavailable');
     expect(out.warnings).toHaveLength(1);
+    expect(out.useNotes).toEqual(out.warnings);
   });
 
   test('a failed open-requests read fails the card (503), never "nothing open" (P1)', async () => {
