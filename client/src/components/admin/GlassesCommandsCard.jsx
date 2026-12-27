@@ -51,11 +51,11 @@ export default function GlassesCommandsCard() {
   const others = state?.phones.filter((phone) => !phone.thisPhone) || [];
   if (!state?.inApp && !others.length) return null;
   return (
-    <section aria-label="Commands from the glasses" className="text-14">
+    <section aria-label="Commands" className="text-14">
       <div className="flex min-h-11 items-center justify-between gap-3">
-        <div className="text-14 font-medium text-ink-primary">Commands from the glasses</div>
+        <div className="text-14 font-medium text-ink-primary">Commands</div>
         {state.inApp && (
-          <Switch aria-label="Commands from the glasses" checked={state.phones.some((phone) => phone.thisPhone)} disabled={busy}
+          <Switch aria-label="Commands" checked={state.phones.some((phone) => phone.thisPhone)} disabled={busy}
             className="aria-checked:!bg-[var(--waves-ocean)] aria-checked:[&>span]:!bg-[var(--surface-primary)]" onChange={turn} />
         )}
       </div>

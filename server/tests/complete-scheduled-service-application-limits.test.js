@@ -176,13 +176,10 @@ describe('closeout: hard count limits flag, they never refuse', () => {
     expect(checkLimits).toHaveBeenCalledTimes(1);
   });
 
-  test('gate off, a non-lawn visit and an empty list read nothing', async () => {
+  test('a lawn visit with the gate off and an empty list read nothing', async () => {
     delete process.env.GATE_LAWN_V13;
     expect(await findings([CELSIUS_ID])).toEqual([]);
     process.env.GATE_LAWN_V13 = 'true';
-    service.service_type = 'Quarterly Pest Control';
-    expect(await findings([CELSIUS_ID])).toEqual([]);
-    service.service_type = 'Every 6 Weeks Lawn Care Service';
     expect(await findings([])).toEqual([]);
     expect(queried).toEqual([]);
     expect(checkLimits).not.toHaveBeenCalled();
@@ -276,12 +273,9 @@ describe('the findings path never goes quiet', () => {
     expect(await recordedProductLimitFindings({ svc: service, record, database: empty })).toEqual([]);
   });
 
-  test('ineligible visits stay quiet: gate off, a non-lawn visit', async () => {
+  test('a lawn visit with the gate off stays quiet', async () => {
     const failing = jest.fn(() => { throw new Error('ledger lookup failed'); });
     delete process.env.GATE_LAWN_V13;
-    expect(await recordedProductLimitFindings({ svc: service, record, database: failing })).toEqual([]);
-    process.env.GATE_LAWN_V13 = 'true';
-    service.service_type = 'Quarterly Pest Control';
     expect(await recordedProductLimitFindings({ svc: service, record, database: failing })).toEqual([]);
     expect(failing).not.toHaveBeenCalled();
   });
@@ -329,17 +323,8 @@ describe('closeout: an add-on row on a non-lawn host (or with GATE_LAWN_V13 off)
     expect(checkLimits).toHaveBeenCalledTimes(1);
   });
 
-  test('with no add-on row (addOnRows false or absent) a non-lawn host reads nothing, exactly as before', async () => {
-    service.service_type = 'Tree & Shrub Care';
-    for (const addOnRows of [false, undefined]) {
-      expect(await submittedProductLimitFindings({ svc: service, productIds: [CELSIUS_ID], database: db, addOnRows })).toEqual([]);
-    }
-    expect(queried).toEqual([]);
-    expect(checkLimits).not.toHaveBeenCalled();
-  });
-
-  test('recorded path on a non-lawn host: only the products of the TAGGED rows are audited, a host program row is not', async () => {
-    service.service_type = 'Tree & Shrub Care';
+  test('recorded path on a lawn visit with the gate off: only the products of the TAGGED rows are audited, a host program row is not', async () => {
+    delete process.env.GATE_LAWN_V13;
     const queries = [];
     // The host's own limited product (OTHER) and the add-on's product (CELSIUS) are both in the ledger; only CELSIUS is tagged.
     const out = await recordedProductLimitFindings({ svc: service, record, database: withLedger([CELSIUS_ID, OTHER_ID], [CELSIUS_ID], queries), addOnRows: true });
@@ -349,8 +334,17 @@ describe('closeout: an add-on row on a non-lawn host (or with GATE_LAWN_V13 off)
     expect(queries).toContain('service_products');
   });
 
-  test('recorded path on a non-lawn host with no add-on row: no ledger query at all', async () => {
-    service.service_type = 'Quarterly Pest Control';
+  // Owner 2026-12-26: technicians are not warned before the spray, so the office hears of every visit's own products.
+  test.each(['Quarterly Pest Control', 'Tree & Shrub Care', 'Mosquito Control'])('recorded path on a %s visit: its own products are audited, add-on or not', async (type) => {
+    service.service_type = type;
+    const queries = [];
+    const out = await recordedProductLimitFindings({ svc: service, record, database: withLedger([CELSIUS_ID], [], queries), addOnRows: false });
+    expect(out).toEqual([expect.objectContaining({ productId: CELSIUS_ID })]);
+    expect(queries).not.toContain('service_products');
+  });
+
+  test('recorded path on a lawn visit with the gate off and no add-on row: no ledger query at all', async () => {
+    delete process.env.GATE_LAWN_V13;
     const queries = [];
     expect(await recordedProductLimitFindings({ svc: service, record, database: withLedger([CELSIUS_ID], [], queries), addOnRows: false })).toEqual([]);
     expect(queries).toEqual([]);

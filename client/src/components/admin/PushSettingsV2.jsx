@@ -55,9 +55,8 @@ function AlertRow({ row, disabled, onPick }) {
   const plays = row.sound && row.level === "ring";
   return (
     <li className="flex min-h-[60px] items-center gap-2 border-0 border-b border-solid border-[color:var(--border-default)] py-2 last:border-b-0">
-      {plays && <AlertSoundButton sound={row.sound} alertName={row.name} />}
-      {!plays && <span className="w-11 shrink-0" />}
       <span className="min-w-0 flex-1 text-14 font-medium text-ink-primary [overflow-wrap:anywhere]">{row.name}</span>
+      {plays && <AlertSoundButton sound={row.sound} alertName={row.name} />}
       <LevelPicker row={row} disabled={disabled} onPick={onPick} />
     </li>
   );
@@ -100,6 +99,18 @@ function AlertLanes({ lanes, saving, onPick }) {
         </>
       )}
     </>
+  );
+}
+
+// Each part decides for itself whether this phone and login have it. With none of them, the title stays away too.
+function WavesVision({ spoken }) {
+  return (
+    <div className="[&:not(:has(section))]:hidden">
+      <h3 className="text-16 font-semibold text-ink-primary">Waves Vision</h3>
+      {spoken && <SpokenAlertsCard />}
+      <GlassesCommandsCard />
+      <GlassesAlertsCard />
+    </div>
   );
 }
 
@@ -166,9 +177,7 @@ export default function PushSettingsV2() {
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       {failed && <ActionFeedback error onRetry={load}>Could not load your alerts.</ActionFeedback>}
       {!lanes && !failed && <p role="status" className="text-14 text-ink-secondary">Loading</p>}
-      {lanes && on && <SpokenAlertsCard />}
-      <GlassesCommandsCard />
-      <GlassesAlertsCard />
+      <WavesVision spoken={Boolean(lanes) && on} />
       {lanes && on && <AlertLanes lanes={lanes} saving={saving} onPick={pick} />}
       {saved && (
         <div role="status" className="pointer-events-none fixed bottom-[var(--admin-float-bottom,140px)] right-4 z-[300] rounded-md bg-[var(--text-primary)] px-4 py-2.5 text-14 font-medium text-[color:var(--surface-primary)] shadow-lg">Saved</div>

@@ -128,6 +128,19 @@ describe('the order cart', () => {
     expect(outside.getByRole('link', { name: 'Synthetic lawn bag' }).getAttribute('href')).toBe('/admin/inventory?tab=products&productId=c');
   });
 
+  it('the usual SiteOne order is its own list, after what visits need, and adds like the rest', async () => {
+    low = [
+      { ...lowItem('u', 'Synthetic concentrate', 2), usual: true, out: false, note: 'Bought on 12 days in the past year, last Dec 14', services: { protocol: ['pest control'], recorded: [] } },
+      { ...lowItem('a', 'Synthetic spray'), forVisits: true, services: { protocol: ['pest control'], recorded: [] } },
+    ];
+    mount({ at: '/admin/schedule?cart=1' });
+    const usual = within(await screen.findByRole('region', { name: 'Usual SiteOne order' }));
+    expect(usual.getByText(/Bought on 12 days in the past year, last Dec 14/)).toBeTruthy();
+    expect(screen.getAllByRole('region').map((region) => region.getAttribute('aria-label'))).toEqual(['Needed for visits', 'Usual SiteOne order']);
+    fireEvent.click(usual.getByRole('button', { name: 'Add Synthetic concentrate' }));
+    await waitFor(() => expect(posts()).toEqual([['', { productId: 'u', count: 2, sizeKey: size.key }]]));
+  });
+
   it('Bought marks every line of that store and only that store', async () => {
     lines = [line('a', 'Synthetic spray'), line('c', 'Synthetic gel'), line('b', 'Synthetic dust', { store: null })];
     mount({ at: '/admin/schedule?cart=1' });

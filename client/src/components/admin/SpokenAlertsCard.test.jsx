@@ -60,7 +60,7 @@ it('explains nothing: only the switch while there is nothing to list (owner 2026
   server = { available: true, on: true, today: [] };
   const { container } = render(<SpokenAlertsCard />);
   expect(await screen.findByRole('switch')).toBeChecked();
-  expect(container).toHaveTextContent(/^Spoken alerts in the glasses$/);
+  expect(container).toHaveTextContent(/^Spoken alerts$/);
 });
 
 it('an alert he never heard has no Not useful button', async () => {

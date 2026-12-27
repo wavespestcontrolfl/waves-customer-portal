@@ -13,6 +13,7 @@ const { orderStateFor } = require('../inventory-restock-queue');
 const { buildWeeklyBuyList, lowItem, readPlanProducts } = require('./weekly-buy-list');
 const { buildLowStock } = require('./low-stock-list');
 const { waitText } = require('./sale-days');
+const { readUsualOrder } = require('./usual-order');
 const { DISPATCHABLE_SOURCES } = require('./order-dispatch');
 const { LOOKAHEAD_DAYS, stockChangeMark } = require('./stock-outlook');
 const { heldSnapshot } = require('./held-snapshot');
@@ -118,8 +119,10 @@ function suggestedItems(groups) {
 
 async function readSuggestedItems(now) {
   const list = await buildWeeklyBuyList({ now });
-  const { lowStock } = await buildLowStock({ now, list });
-  const items = suggestedItems([...list.technicians, list.unassigned, lowStock]);
+  const { lowStock, needs } = await buildLowStock({ now, list });
+  const short = suggestedItems([...list.technicians, list.unassigned, lowStock]);
+  // What is short stays under its own reason; the usual order holds the rest.
+  const items = [...short, ...await readUsualOrder({ now, needs, listed: new Set(short.map((item) => String(item.productId))) })];
   const services = await servicesForProducts(items.map((item) => item.productId));
   return items.map((item) => ({ ...item, services: services.get(String(item.productId)) || null }));
 }
@@ -143,7 +146,7 @@ async function suggestionsMark(now) {
 const readHeldItems = heldSnapshot('cart-suggestions');
 
 /**
- * What else to buy: everything the weekly alert counts, with how many containers. `order` says when it is on the list
+ * What else to buy: everything the weekly alert counts and the week's usual SiteOne order (usual-order.js), with how many containers. `order` says when it is on the list
  * already; the cart leaves those out, and offers one again when its line is taken off. Planning the visits takes seconds,
  * so the items are the last ones worked out (only the first reader waits) and `refreshing` says newer ones are coming.
  * `order` is always read live.
@@ -158,7 +161,7 @@ async function currentCartSuggestions({ now = new Date() } = {}) {
   const low = items.filter((item) => orders.get(String(item.productId))?.orderSize).map((item) => {
     const order = orders.get(String(item.productId));
     const count = Math.max(1, Math.ceil(item.buyQty / order.orderSize.amountPerUnit - 1e-6));
-    return { productId: String(item.productId), name: item.name, note: noteOf(item), forVisits: forVisits(item), services: item.services, out: !(item.onHand > 0), count: Math.min(MAX_COUNT, count), order };
+    return { productId: String(item.productId), name: item.name, ...(item.usual ? { note: item.note, usual: true, forVisits: false, out: false } : { note: noteOf(item), forVisits: forVisits(item), out: !(item.onHand > 0) }), services: item.services, count: Math.min(MAX_COUNT, count), order };
   });
   return { readAt, refreshing: Boolean(value && running), low: low.sort((a, b) => Number(b.out) - Number(a.out) || a.name.localeCompare(b.name)) };
 }

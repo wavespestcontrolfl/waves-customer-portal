@@ -14,6 +14,10 @@ const UNCOUNTED_NITROGEN_TYPE = 'uncounted_nitrogen';
 const BEES_TYPE = 'bees_active';
 const HIGH_RATE_TYPE = 'label_rate';
 const IN_A_ROW_TYPE = 'label_in_a_row';
+// completion-label-audit.js finds these three.
+const FIPRONIL_TYPE = 'yearly_fipronil';
+const NEONIC_TYPE = 'yearly_neonic';
+const GRASS_TYPE = 'wrong_grass';
 
 const visitOf = (svc) => `${svc.service_type || 'lawn'} visit`;
 
@@ -52,6 +56,10 @@ const BAN_WORDS = {
   tree_shrub_np_blackout: () => 'Nitrogen and phosphorus are banned on trees and shrubs here from June 1 through September 30, and a fertilizer was recorded.',
 };
 
+// The products an admin approved above their label rate at the closeout.
+const approvedHighRates = (manager) => new Set(!manager || manager.advisory ? [] : (manager.blocks || [])
+  .filter((block) => block?.code === 'high_rate_application').map((block) => String(block.productId)));
+
 function savedRuleFindings({ blackout, nLimit, manager, treeShrub }) {
   const treeBlocks = { advisory: true, blocks: treeShrub };
   const bans = [...savedBlocks(blackout, Object.keys(BAN_WORDS)), ...savedBlocks(treeBlocks, Object.keys(BAN_WORDS))];
@@ -79,6 +87,9 @@ const WHY = {
   [BEES_TYPE]: () => 'An insect product was recorded on blooming plants with bees active.',
   [HIGH_RATE_TYPE]: (name) => `${name} was recorded above its label rate.`,
   [IN_A_ROW_TYPE]: (name) => `${name} was used more times in a row than its label allows.`,
+  [FIPRONIL_TYPE]: () => 'This home has had more fipronil outside this year than the label allows.',
+  [NEONIC_TYPE]: (name) => `With ${name}, these beds are over a yearly label maximum.`,
+  [GRASS_TYPE]: (name, f) => `${name} was recorded on a ${f.grass} lawn, and it is not for that grass.`,
 };
 const ACTION = {
   [YEARLY_SUM_TYPE]: (name) => `review ${name} yearly amount`,
@@ -89,6 +100,9 @@ const ACTION = {
   [BEES_TYPE]: () => 'review an insect product used near bees',
   [HIGH_RATE_TYPE]: (name) => `review ${name} label rate`,
   [IN_A_ROW_TYPE]: (name) => `review ${name} uses in a row`,
+  [FIPRONIL_TYPE]: () => 'review fipronil used at a home this year',
+  [NEONIC_TYPE]: (name) => `review ${name} yearly amount`,
+  [GRASS_TYPE]: (name) => `review ${name} on this grass`,
 };
 const DETAIL = {
   [YEARLY_SUM_TYPE]: (_name, f, svc) => `${plainSum(f.message)} Recorded on a ${visitOf(svc)}. Check the amounts entered, and fix any that are wrong.`,
@@ -99,8 +113,15 @@ const DETAIL = {
     : 'This visit put the lawn over its nitrogen limit for the year.'} Recorded on a ${visitOf(svc)}. Check the amounts entered, and plan the next feeding around it.`,
   [UNCOUNTED_NITROGEN_TYPE]: (_name, { products }, svc) => `${products} was recorded in an amount that could not be turned into pounds of nitrogen, so the lawn's total for the year leaves it out. Recorded on a ${visitOf(svc)}. Check the amount entered, and count it by hand if the lawn is near its limit.`,
   [BEES_TYPE]: (_name, f, svc) => `${f.message} The label does not allow that. Recorded on a ${visitOf(svc)}. Review it with the technician.`,
-  [HIGH_RATE_TYPE]: (_name, f, svc) => `${f.message.replace(/\/1k/g, ' per 1,000 sq ft').replace('exceeds label max', 'is over the label maximum of')} Recorded on a ${visitOf(svc)}. Check the amount entered, and fix it if it is wrong.`,
+  [HIGH_RATE_TYPE]: (_name, f, svc) => `${f.message.replace(/\/1k/g, ' per 1,000 sq ft').replace(/\/gal/g, ' a gallon').replace('exceeds label max', 'is over the label maximum of')} Recorded on a ${visitOf(svc)}. Check the amount entered, and fix it if it is wrong.`,
   [IN_A_ROW_TYPE]: (name, { max }, svc) => `${name} was recorded again on this lawn. Its label allows no more than ${max || 'a set number'} in a row before a fungicide of another group. Recorded on a ${visitOf(svc)}. Plan a different group next.`,
+  [FIPRONIL_TYPE]: (_name, { high, low }, svc) => `Taurus, Termidor and Navigator count together. This home has had ${low} at 0.03% and ${high} at 0.06% this year, with this visit. The label allows 4 a year at 0.03%, and fewer when a 0.06% mix was used. Recorded on a ${visitOf(svc)}. Check the record, and use another product until January.`,
+  [NEONIC_TYPE]: (_name, f, svc) => `${f.message} Recorded on a ${visitOf(svc)}. Check the amounts entered, and use another product until January.`,
+  [GRASS_TYPE]: (name, f, svc) => `${name} was recorded on a ${visitOf(svc)}, and the grass on file is ${f.grass}. ${f.message} Check the grass on file, and look at the lawn if it is right.`,
 };
 
-module.exports = { yearlySumFindings, bermudaRateFindings, savedRuleFindings, notAlreadyRung, oneEach, WHY, ACTION, DETAIL };
+module.exports = {
+  approvedHighRates,
+  HIGH_RATE_TYPE, FIPRONIL_TYPE, NEONIC_TYPE, GRASS_TYPE,
+  yearlySumFindings, bermudaRateFindings, savedRuleFindings, notAlreadyRung, oneEach, WHY, ACTION, DETAIL,
+};

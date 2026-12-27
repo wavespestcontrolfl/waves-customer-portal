@@ -47,7 +47,7 @@ function lowLine({ product, entry, reason, size, asked }) {
   return { ...lowItem({ product, need: entry.need, short, size }), why };
 }
 
-/** { lowStock: a group for the alert ({ items, totals }), missing: [{ name, lacks }] } beside the week's `list`. */
+/** { lowStock: a group for the alert ({ items, totals }), missing: [{ name, lacks }], needs: Map(product id -> the next 7 days' need) } beside the week's `list`. */
 async function buildLowStock({ knex = db, now = new Date(), list }) {
   const listed = new Set([...list.technicians, list.unassigned].flatMap((group) => group.items.map((item) => String(item.productId))));
   const [outlook, used, catalog] = await Promise.all([
@@ -81,7 +81,7 @@ async function buildLowStock({ knex = db, now = new Date(), list }) {
   const items = found.map(({ item }) => item);
   const byName = (a, b) => a.name.localeCompare(b.name);
   items.sort(byName);
-  return { lowStock: { items, ...totalsOf(items), notes: [], warnings: [] }, missing: missing.sort(byName) };
+  return { lowStock: { items, ...totalsOf(items), notes: [], warnings: [] }, missing: missing.sort(byName), needs: new Map([...outlook].map(([id, entry]) => [id, entry.need])) };
 }
 
 module.exports = { buildLowStock, lowLine, missingDetails };

@@ -71,12 +71,13 @@ const servicesText = ({ protocol, recorded }) => {
   if (protocol.length) return `For ${protocol.join(', ')}`;
   return recorded.length ? `Used on ${recorded.slice(0, 2).join(', ')}` : '';
 };
-// Three lists, one product in one of them. What no service's protocol names is apart from Running low (owner 2026-12-24).
-const groupOf = ({ forVisits, services }) => {
+// Four lists, one product in one of them. What no service's protocol names is apart from Running low (owner 2026-12-24).
+const groupOf = ({ forVisits, usual, services }) => {
   if (forVisits) return 'Needed for visits';
+  if (usual) return 'Usual SiteOne order';
   return services && !services.protocol.length ? 'Not in a protocol' : 'Running low';
 };
-const GROUPS = ['Needed for visits', 'Running low', 'Not in a protocol'];
+const GROUPS = ['Needed for visits', 'Usual SiteOne order', 'Running low', 'Not in a protocol'];
 
 // What else is low and not on the list yet. `alone`: nothing is listed above it (an empty cart, the Truck page), so it
 // also says when there is nothing. What booked visits need comes first, apart from what is only running low. A name opens the
