@@ -26,6 +26,7 @@ afterEach(cleanup);
 describe('nextWin', () => {
   it('names the closest prize', () => {
     expect(nextWin(GAME, null)).toBe('580 points to Level 4');
+    expect(nextWin({ ...GAME, intoLevel: 0 }, null)).toBe('1,000 points to Level 4');
     expect(nextWin(GAME, LADDER)).toBe('2 plans to Closer');
     expect(nextWin(GAME, { ...LADDER, gateEnabled: false })).toBe('580 points to Level 4');
     expect(nextWin(picked(1, 1), null)).toBe('1 review to your weekly goal');

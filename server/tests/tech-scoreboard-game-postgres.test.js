@@ -27,8 +27,11 @@ describe('points and levels', () => {
     expect(game.levelFor(2050)).toMatchObject({ level: 3, intoLevel: 50 });
   });
   test('suggests the lowest matching part, and nothing before a part is scored', () => {
-    expect(game.suggestedKey([{ key: 'truck', score: 10 }, { key: 'arrival', score: 80 }, { key: 'reviews', score: 50 }, { key: 'closeout', score: null }])).toBe('reviews');
-    expect(game.suggestedKey([{ key: 'arrival', score: null }])).toBeNull();
+    const part = (key, weight, score) => ({ key, weight, score });
+    expect(game.suggestedKey([part('truck', 10, 10), part('arrival', 27, 80), part('reviews', 10, 50), part('closeout', 13, null)])).toBe('reviews');
+    // Reviews are not in the score today, so they are never its lowest part.
+    expect(game.suggestedKey([part('arrival', 27, 80), part('reviews', 0, 0), part('closeout', 13, 90)])).toBe('arrival');
+    expect(game.suggestedKey([part('arrival', 27, null)])).toBeNull();
   });
 });
 
@@ -103,7 +106,10 @@ postgres('scoreboard game (PostgreSQL)', () => {
     expect(first.points).toBe(100);
     await trx('review_incentive_payouts').where({ technician_id: techId }).del();
     expect((await read('2027-03-09')).points).toBe(100);
-    expect((await read('2027-03-16')).lastWeek).toMatchObject({ points: 0 });
+    // Nothing was measured in the closeout week, so it is not a miss. A review week with none is.
+    expect((await read('2027-03-16')).lastWeek).toBeNull();
+    await game.pickChallenge(techId, 'reviews', { now: at('2027-03-15') });
+    expect((await read('2027-03-22')).lastWeek).toEqual({ label: 'Get Google reviews', points: 0 });
   });
 
   test('a perk shows once to its own technician, and stays in the owner list', async () => {
