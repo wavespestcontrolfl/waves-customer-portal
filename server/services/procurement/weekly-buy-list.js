@@ -611,7 +611,7 @@ function weekVisits(knex, { fromDate, weekEnd }) {
     // a pending booking has a customer or no stamp. Same rule as scheduling/occupancy.js (includeHolds: false).
     .where((q) => q.whereNotNull('ss.customer_id').orWhereNull('ss.reservation_expires_at'))
     .select('ss.id', 'ss.technician_id', 'ss.service_type', 'ss.scheduled_date', 'ss.is_callback', 'ss.service_key_snapshot', 'ss.service_id', 'ss.is_recurring', 'ss.customer_id', 'ss.property_id', 'ss.window_start',
-      'ss.followup_source_service_id', 'ss.recurring_parent_id', 'ss.recurring_ongoing', 'ss.service_category_snapshot', 'ss.customer_request', 'ss.customer_request_pests', 'ss.notes');
+      'ss.followup_source_service_id', 'ss.recurring_parent_id', 'ss.recurring_ongoing', 'ss.service_category_snapshot', 'ss.customer_request', 'ss.customer_request_pests', 'ss.notes', 'ss.roach_kind');
 }
 
 // What each visit's close-out will be, read the way the close-out reads it (its completion profile): an

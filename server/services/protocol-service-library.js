@@ -12,6 +12,7 @@ const { renderRowsPdf } = require('./pdf/rows-pdf');
 
 const { labelSections, searchAliases, referenceFor, catalogLabel, archivedReference, safeLink, documentLink } = require('./protocol-product-documents');
 const { asInstruction } = require('../config/protocol-step-instructions');
+const { pickableStep } = require('./roach-kind');
 
 const columns = ['id', 'service_key', 'name', 'category'];
 // These catalog identities still use the name rules on the job card. Never
@@ -41,7 +42,7 @@ function matchedProgram(protocols, service, key, { month, grass, visit, planned 
   if (!match.matched || match.programKey !== key) return {};
   let step = match.matchedVisit;
   if (key === 'tree_shrub') step = monthVisit(match.program, month);
-  else if (visit && String(step?.visit) !== String(visit)) step = followupVisitMatch(match, true)?.matchedVisit;
+  else if (visit && String(step?.visit) !== String(visit)) step = pickableStep(match.program, service.serviceKey, visit) || followupVisitMatch(match, true)?.matchedVisit;
   return { programKey: key, program: match.program, step };
 }
 
