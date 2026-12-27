@@ -88,7 +88,7 @@ function summarizeRouteMixSpeak(plan, safetyLines) {
     parts.push(`${plan.missingLawnSqftStops} lawn stop(s) have no lawn size on file and are excluded from Tank 1.`);
   }
   if (plan.counts.tree_shrub > 0) {
-    parts.push(`Tank 2 has ${plan.counts.tree_shrub} tree and shrub stop(s); size from property bed and canopy notes.`);
+    parts.push(`${plan.counts.tree_shrub} tree and shrub stop(s): bring FlowZone 2 or 3, never 1, and no 110-gallon tank.`);
   }
   if (plan.counts.pest > 0) {
     parts.push(`Pest rigs: ${fz.gallons} gallons in the 4-gallon FlowZone and ${bg.gallons} gallons in the 1-gallon B and G.`);

@@ -1326,7 +1326,7 @@ const isTankTwo = (name) => TANK_TWO_RE.test(String(name || ''));
 // Tree & Shrub never uses a 110 gal tank (owner 2026-12-26: "no tank"): its leaf sprays go in FlowZone #2 or #3. #1 is the weed killer's.
 const isShrubBackpack = (type, name) => type === 'backpack' && !/#\s*1\b/.test(String(name || ''));
 // Leaves are sprayed to wet, 4 gal per 1,000 sq ft, whatever is on the tech's back. A backpack's estimate on file (2 gal) is for walking
-// a lawn: a product rated per 1,000 sq ft would be mixed twice as strong on it. A sprayer named for the visit keeps its own real test.
+// a lawn: a product rated per 1,000 sq ft would be mixed twice as strong on it. A backpack with a real test keeps it.
 const SHRUB_SPRAY_GAL_PER_1000 = 4;
 const onShrubs = (row) => (row.system_type === 'backpack' && /estimate/.test(String(row.calibration_status || ''))
   ? { ...row, carrier_gal_per_1000: SHRUB_SPRAY_GAL_PER_1000 } : row);
@@ -1360,7 +1360,7 @@ function scopeCalibrationsForServiceLine(rows, serviceLine) {
   if (serviceLine === 'tree_shrub') {
     const backpack = rows.filter((row) => isShrubBackpack(row.system_type, row.system_name))
       .sort((a, b) => String(a.system_name).localeCompare(String(b.system_name)))[0];
-    return backpack ? [{ ...backpack, carrier_gal_per_1000: SHRUB_SPRAY_GAL_PER_1000 }] : [];
+    return backpack ? [backpack] : [];
   }
   const nonTank = rows.filter((row) => row.system_type !== 'tank' && (serviceLine === 'mosquito' || row.system_type !== 'mist_blower'));
   if (nonTank.length <= 1) return nonTank;
@@ -3136,9 +3136,10 @@ function resolveDilutionBands(product, { ratePer1000, plannedRate, protocolLine 
   return { dilutionLabel, lineOnlyBand, lineBand, perGallon: lineBand || dilutionLabel };
 }
 
-async function resolveMixTank(dbh, rigs, { pickedRig, equipmentSystemId, technicianId, svc, fallback }) {
+async function resolveMixTank(dbh, allRigs, { pickedRig, equipmentSystemId, technicianId, svc, fallback }) {
   const assigned = rigAssignment(svc);
   const serviceLine = detectServiceLine(svc.service_type);
+  const rigs = serviceLine === 'tree_shrub' ? allRigs.map(onShrubs) : allRigs;
   if (!pickedRig) {
     return procedureCalibrationTank(rigs, assigned, svc.technician_id || null, fallback, serviceLine);
   }
@@ -3148,8 +3149,7 @@ async function resolveMixTank(dbh, rigs, { pickedRig, equipmentSystemId, technic
     return tankFromCalibrations(rigRows(rigs, { equipmentSystemId, calibrationId: assigned.calibrationId }), fallback);
   }
   const effectiveTechId = technicianId || svc.technician_id || null;
-  const rows = viewerRows(rigRows(rigs, { equipmentSystemId }), effectiveTechId);
-  return tankFromCalibrations(serviceLine === 'tree_shrub' ? rows.map(onShrubs) : rows, fallback);
+  return tankFromCalibrations(viewerRows(rigRows(rigs, { equipmentSystemId }), effectiveTechId), fallback);
 }
 
 function concQualifierBefore(str, index) {
