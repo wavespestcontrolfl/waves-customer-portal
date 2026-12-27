@@ -38,6 +38,8 @@ const SIGNAL_MAX_AGE_MS = 4 * 24 * HOUR;
 const DRIVE_IN_MS = 90 * MIN;
 const DRIVE_HOME_MS = 60 * MIN;
 const ENDED_LOOKBACK_MS = 15 * MIN;
+// How late a trip's positions may come, as bouncie-truck-stops.js reads them.
+const LATE_POSITIONS_MS = 12 * HOUR;
 // A last position this close to the stated end is where the trip ended.
 const LAST_POSITION_MS = 2 * MIN;
 const OUTING_GAP_MS = 3 * HOUR;
@@ -224,14 +226,19 @@ function outingsOf(trips, isHome) {
   return first;
 }
 
-/** Trips whose end the tracker told us about in the last few minutes: trip id -> { endMs, point }, point null when not sent. */
+const tripIdOf = ({ payload }) => String(firstPresent(payload.transactionId, payload.transaction_id, payload.tripId, payload.trip_id) || '');
+
+/**
+ * Finished trips the tracker sent anything about in the last few minutes: trip id -> { endMs, point }, point null when not
+ * sent. A trip's last positions can come hours after its end, so new positions bring the trip back.
+ */
 async function justEnded(tech, now) {
-  const rows = await db('bouncie_webhook_log').where({ vehicle_imei: tech.imei, event_type: 'trip-end' })
-    .where('received_at', '>=', new Date(now.getTime() - ENDED_LOOKBACK_MS)).where('received_at', '<=', now).select('payload');
-  return new Map(rows.map(({ payload }) => [
-    String(firstPresent(payload.transactionId, payload.transaction_id, payload.tripId, payload.trip_id) || ''),
-    { endMs: Date.parse(tripEndTime(payload)), point: pointFromPayload(payload, 'trip-end') },
-  ]));
+  const events = (types, ms) => db('bouncie_webhook_log').where({ vehicle_imei: tech.imei }).whereIn('event_type', types)
+    .where('received_at', '>=', new Date(now.getTime() - ms)).where('received_at', '<=', now).select('payload');
+  const heard = new Set((await events(['trip-data', 'trip-end'], ENDED_LOOKBACK_MS)).map(tripIdOf));
+  if (!heard.size) return new Map();
+  const ends = (await events(['trip-end'], LATE_POSITIONS_MS)).filter((row) => heard.has(tripIdOf(row)));
+  return new Map(ends.map((row) => [tripIdOf(row), { endMs: Date.parse(tripEndTime(row.payload)), point: pointFromPayload(row.payload, 'trip-end') }]));
 }
 
 /** The trip with the end the tracker stated, or null while its last positions are still on their way. Pure. */

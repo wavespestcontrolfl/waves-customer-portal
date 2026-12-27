@@ -220,6 +220,21 @@ describeDb('truck watch', () => {
       expect(await titles(out)).toEqual(['Schedule — Mike drove the truck outside work hours']);
     });
 
+    test('a drive whose last positions come hours late is judged when they come', async () => {
+      const tech = await makeTech();
+      const transactionId = randomUUID();
+      const log = (event_type, received_at, payload) => db('bouncie_webhook_log').insert({ event_type, vehicle_imei: tech.imei, received_at, dedupe_key: randomUUID(), payload: JSON.stringify({ transactionId, ...payload }) });
+      const seen = (place, when) => ({ timestamp: when.toISOString(), gps: { lat: place.lat, lon: place.lng } });
+      await log('trip-data', at('20:40'), { data: [seen(HOME, at('20:30')), seen(SHOP, at('20:40'))] });
+      await log('trip-end', at('20:50'), { end: { timestamp: at('20:50').toISOString() } });
+      await run(at('20:51'));
+      await run(at('22:00'));
+      expect(await titles(tech)).toEqual([]);
+      await log('trip-data', at('22:30'), { data: [seen(CUSTOMER, at('20:50'))] });
+      await run(at('22:31'));
+      expect(await titles(tech)).toEqual(['Schedule — Mike drove the truck outside work hours']);
+    });
+
     test('hours nobody has set, and a day off with a visit on it, ring nothing', async () => {
       const unset = await makeTech({ shift_start: null, shift_end: null, work_days: null });
       await drive(unset, HOME, SHOP, at('21:30'), at('21:50'));
