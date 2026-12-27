@@ -85,11 +85,11 @@ function collectUniqueDocs(byDoc, rows) {
 }
 
 const wordsOf = (text) => String(text || '').toLowerCase().split(/[^a-z0-9.]+/).filter(Boolean);
-// The question means this product: it has its brand word ("PT" is a maker's prefix), and another word of its name or no other
-// product here of that brand. "Which bait" names none.
+// The question means this product: it has its brand word ("PT" is a maker's prefix), and that is its whole name, or another word
+// of it is there too, or no other product here is of that brand. "Which bait" names none.
 function asksFor(words, title, otherTitles) {
   const [brand, ...rest] = wordsOf(title).filter((word) => word !== 'pt');
-  return words.has(brand) && (rest.some((word) => words.has(word)) || !otherTitles.some((other) => wordsOf(other).includes(brand)));
+  return words.has(brand) && (!rest.length || rest.some((word) => words.has(word)) || !otherTitles.some((other) => wordsOf(other).includes(brand)));
 }
 
 function assertActive(context, stage) {

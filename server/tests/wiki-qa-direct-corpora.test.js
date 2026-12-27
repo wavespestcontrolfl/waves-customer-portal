@@ -244,6 +244,12 @@ describe('WikiQA mirror exclusion and direct-corpora retrieval', () => {
     for (const asked of ['PT Alpine Fly Bait', 'Alpine Fly Bait', 'PT  Alpine Fly Bait']) expect(await WikiQA.lookup(`What is the rate for ${asked}?`, tech)).toBeNull();
     expect(await WikiQA.lookup('What is the rate for Advion Fire Ant Bait?', tech)).toContain('1.5 lb');
     expect(await WikiQA.lookup('Advion Fire Ant Bait', tech)).toContain('1.5 lb');
+    mockProductsCatalog.push({ id: 12, active: true, tech_selectable: false }, { id: 13, active: true, tech_selectable: true, label_verified_at: '2026-10-01T00:00:00Z' });
+    mockEmbeddingChunks.push(
+      { source: 'product_catalog', source_id: '12', chunk_index: 0, title: 'Kieserite', content: 'Category: fertilizer' },
+      { source: 'product_catalog', source_id: '13', chunk_index: 0, title: 'LESCO 8-2-12 Kieserite Palm Fertilizer', content: 'Default Rate: 1.5 lb' },
+    );
+    expect(await WikiQA.lookup('Kieserite', tech)).toBeNull();
     // Its brand alone, or a general question, is not asking for it.
     expect(await WikiQA.lookup('Alpine', tech)).toContain('10 g');
     expect(await WikiQA.lookup('Which bait kills fire ants?', tech)).toContain('1.5 lb');
