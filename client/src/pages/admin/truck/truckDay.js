@@ -57,10 +57,16 @@ function stockOf(checks) {
   return [...byId.values()].sort((a, b) => (b.status === 'hold') - (a.status === 'hold'));
 }
 
+// Each tool once. One a visit may leave behind ("Optional") stays so only when no other visit needs it.
+function toolsOnce(items) {
+  const byKey = new Map();
+  for (const item of items) if (!byKey.has(item.key) || !item.note) byKey.set(item.key, item);
+  return [...byKey.values()];
+}
+
 // The equipment its visits call for, once each. A tool the truck is known to lack is under Missing, so it is not said again.
 function gearOf(checks, tools) {
-  const byKey = new Map(checks.flatMap((check) => check?.gear || []).map((item) => [item.key, item]));
-  return [...byKey.values()].filter((item) => !tools.includes(item.checklist));
+  return toolsOnce(checks.flatMap((check) => check?.gear || [])).filter((item) => !tools.includes(item.checklist));
 }
 
 const answered = (check) => Boolean(check) && !check.pending && Boolean(check.checkedAt);
@@ -135,8 +141,8 @@ function buildRow({ technicianId, name, services, truck, gas, water, onTruck }, 
   const products = mergeProducts(checks);
   const tanks = tanksOf(checks);
   // A sprayer carries the water its visits take, the lawn tank's under Tank. A lawn nobody measured is in neither, so those are counted beside them.
-  const bring = [...new Map(stops.flatMap((stop) => stop.gear).map((item) => [item.key, item])).values()]
-    .map(({ key, name: gearName }) => ({ key, name: gearName, photo: gearPhotos?.[key] || null, gallons: key === 'lawn_gun_tip' && tanks.length ? undefined : water?.gallons?.[key], lawnsNotMeasured: key === 'lawn_gun_tip' && !tanks.length ? water?.lawnsNotMeasured : undefined }));
+  const bring = toolsOnce(stops.flatMap((stop) => stop.gear))
+    .map(({ key, name: gearName, note }) => ({ key, name: gearName, note, photo: gearPhotos?.[key] || null, gallons: key === 'lawn_gun_tip' && tanks.length ? undefined : water?.gallons?.[key], lawnsNotMeasured: key === 'lawn_gun_tip' && !tanks.length ? water?.lawnsNotMeasured : undefined }));
   // Batteries first: they have to be charged before anything is loaded.
   bring.sort((a, b) => CHARGED.has(b.key) - CHARGED.has(a.key));
   return { technicianId, name, truck, stops, stock, tools, gates, products, onTruck, load: loadOf(products, stock, onTruck), tanks, lawnsNotMeasured: water?.lawnsNotMeasured, bring, errands: errandsOf({ stops, pickups, gas, addedStops, technicianId }), short, state: rowState(stops, short) };

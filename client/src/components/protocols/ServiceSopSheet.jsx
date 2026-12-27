@@ -45,7 +45,7 @@ function SopContent({ sop, pdf, onProduct }) {
   return <>
     {pdf}
     {sop.products.length > 0 && <Section title="Products">{sop.products.map((product, i) => <ProductSlide key={i} product={product} onOpen={onProduct && (() => onProduct(product))} />)}</Section>}
-    {gear.length > 0 && <Section title="Equipment">{gear.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={item.name} />)}</Section>}
+    {gear.length > 0 && <Section title="Equipment">{gear.map((item) => <Slide key={item.key} picture={gearPicture(item)} name={item.name} note={item.note} />)}</Section>}
     <SheetRows title={safety} lines={[sop.labels.notice, ...sop.safetyRules]} />
     <SheetRows title={steps} lines={mainSteps(sop)} ordered />
     <SheetRows title={ifNeeded} lines={sop.secondaryLines} />

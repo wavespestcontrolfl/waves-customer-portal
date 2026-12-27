@@ -44,7 +44,7 @@ const GEAR = {
   foam_drill_kit: { name: 'Foam drill kit', machine: 'termidor-foam' },
   hand_lens: { name: 'Hand lens', machine: 'hand-lens' },
   vacuum: { name: 'Hoover vacuum', machine: 'Hoover Commercial shoulder vacuum' },
-  glue_boards: { name: 'Glue boards (optional)', machine: 'Catchmaster 288i' },
+  glue_boards: { name: 'Glue boards', machine: 'Catchmaster 288i' },
   rat_traps: { name: 'Rat snap traps', machine: 'Victor Expanded Trigger Rat Snap Trap' },
   peanut_butter: { name: 'Peanut butter', machine: 'Peanut butter' },
   driver: { name: 'Driver, screws and zip ties', machine: 'Milwaukee M18 impact driver' },
@@ -55,8 +55,8 @@ const GEAR = {
   safety_glasses: { name: 'Safety glasses', machine: 'safety-goggles' },
   bleach: { name: 'Bleach spray and contractor bags', machine: 'trigger-spray-bottle' },
   respirator: { name: 'P100 respirator', machine: '3M half-face respirator with pink/yellow cartridges' },
-  // The mixing label (Gentrol) wants nitrile of 14 mils or more, so these are the heavy pair and not the thin blue ones.
-  chemical_gloves: { name: 'Chemical gloves', machine: 'flocked-nitrile-gloves' },
+  handheld_sprayer: { name: 'Pro-Trade 1 gal sprayer', machine: 'pro-trade-1-gal-handheld-sprayer' },
+  fan: { name: 'AlorAir fan', machine: 'alorair-600-cfm-air-mover' },
   // The cup the Antapex jar comes with, marked at 10, 20 and 30 g. No shop shows it, so the picture is the owner's own (2026-12-27).
   antapex_cup: { name: 'Antapex cup (10, 20, 30 g)', machine: 'antapex-measuring-cup' },
   station_key: { name: 'EVO station key and stakes', machine: 'evo-bait-station-key' },
@@ -75,16 +75,19 @@ const LIGHT_AND_GLOVES = ['headlamp', 'gloves'];
 const TRAPS = ['rat_traps', 'peanut_butter', ...LIGHT_AND_GLOVES];
 const EXCLUDE = ['exclusion', 'driver', 'marker', 'safety_glasses', ...LIGHT_AND_GLOVES];
 const CLEAN = ['bleach', 'respirator', 'safety_glasses', ...LIGHT_AND_GLOVES];
-// Every roach visit mixes Antapex or may (owner 2026-12-27: the cup, the gloves and the respirator). The labels ask for the gloves and
-// the eye protection; the respirator inside is our own rule.
-const ROACH_MIXING = ['antapex_cup', 'respirator', 'chemical_gloves', 'safety_glasses'];
-const INDOOR_ROACH = ['bg_sprayer', 'vacuum', 'glue_boards', 'flashlight', ...ROACH_MIXING];
+// Every roach visit mixes Antapex or may (owner 2026-12-27: the cup, the Vulcan gloves and the respirator). The labels ask for gloves
+// and eye protection, so the glasses carry no "Optional"; the respirator inside is our own rule.
+const ROACH_MIXING = ['antapex_cup', 'gloves', 'respirator', 'safety_glasses'];
+// What a roach visit may leave behind, or take in place of something else (owner 2026-12-27).
+const ROACH_NOTES = { handheld_sprayer: 'Instead of the B&G', vacuum: 'Optional', fan: 'Optional', glue_boards: 'Optional', flashlight: 'Optional' };
+const INDOOR_ROACH = ['bg_sprayer', ...ROACH_MIXING, ...Object.keys(ROACH_NOTES)];
 
 // Program and protocol visit number -> gear. `only`: the job is all indoors with the B&G, so the rest of the pest checklist (the
 // backpack, the web duster) stays on the shelf.
 const only = (keys) => ({ keys, only: true });
+const indoorRoach = { ...only(INDOOR_ROACH), notes: ROACH_NOTES };
 const VISIT_GEAR = {
-  'cockroach/1': only(INDOOR_ROACH), 'cockroach/2': { keys: ROACH_MIXING }, 'cockroach/3': only(INDOOR_ROACH), 'cockroach/4': only(INDOOR_ROACH), 'cockroach/5': only(INDOOR_ROACH),
+  'cockroach/1': indoorRoach, 'cockroach/2': { keys: ROACH_MIXING, notes: ROACH_NOTES }, 'cockroach/3': indoorRoach, 'cockroach/4': indoorRoach, 'cockroach/5': indoorRoach,
   'bed_bug/1': { keys: ['flashlight'] }, 'bed_bug/2': { keys: ['vacuum', 'flashlight'] }, 'bed_bug/3': { keys: ['flashlight'] },
   'bee_wasp/1': { keys: ['scraper', 'bags', 'ladder'] }, 'bee_wasp/2': { keys: ['scraper', 'bags', 'ladder'] },
   'mosquito/1': { keys: ['eye_ear_protection'] }, 'mosquito/3': { keys: ['eye_ear_protection'] },
@@ -138,22 +141,30 @@ function gearOfProducts(uses, keys, isLawn) {
 }
 
 /**
- * Pure: the gear of one visit, [{ key, name, checklist }]. `services`: the visit's service, then its add-ons. `required`: the
+ * Pure: the gear of one visit, [{ key, name, checklist, note }]. `note` ("Optional") goes when another service there needs the tool. `services`: the visit's service, then its add-ons. `required`: the
  * keyed tools of their checklists ({ kit_key, label }, truck-kit.js), per service. `products`: every product its protocol names
  * ({ product, selected, sprayers, tank }); once they are known, a visit with no granules leaves the spreader behind.
  */
 function gearFor({ services, required, products, isLawn = false }) {
   const labels = new Map();
   const keys = new Set();
+  const notes = new Map();
   services.forEach((service, index) => {
     const own = gearOfService(service);
-    for (const tool of own.only ? [] : required[index] || []) { keys.add(tool.kit_key); labels.set(tool.kit_key, tool.label); }
-    own.keys.forEach((key) => keys.add(key));
+    const tools = own.only ? [] : required[index] || [];
+    tools.forEach((tool) => labels.set(tool.kit_key, tool.label));
+    for (const key of [...tools.map((tool) => tool.kit_key), ...own.keys]) {
+      const note = own.notes?.[key];
+      if (!note) notes.delete(key);
+      else if (!keys.has(key)) notes.set(key, note);
+      keys.add(key);
+    }
   });
   if (products.length && !products.some(({ product }) => isGranular(product))) SPREADERS.forEach((key) => keys.delete(key));
   gearOfProducts(products.filter((use) => use.selected), keys, isLawn).forEach((key) => keys.add(key));
   pairedWith(keys, isLawn).forEach((key) => keys.add(key));
-  return [...keys].map((key) => ({ key, name: GEAR[key]?.name || labels.get(key), checklist: labels.get(key) || null }));
+  return [...keys].sort((a, b) => notes.has(a) - notes.has(b))
+    .map((key) => ({ key, name: GEAR[key]?.name || labels.get(key), checklist: labels.get(key) || null, ...(notes.has(key) && { note: notes.get(key) }) }));
 }
 
 /** The gear of a booked visit, read for its job card facts. Never fatal: a failed read leaves it out (null). */

@@ -3798,7 +3798,7 @@
       "Approved same-active generics on the truck (log under the catalog name): Atticus Antapex WSG (formerly Alpine WSG), Advion Evolution Cockroach Gel Bait (or Atticus Savitri Cockroach Gel Bait)."
     ],
     "safety_rules": [
-      "To mix and spray: chemical gloves, eye protection, long sleeves and long pants. Inside, the respirator too.",
+      "To mix and spray: gloves, eye protection, long sleeves and long pants. Inside, the respirator too.",
       "People and pets stay out until the spray is dry.",
       "Food, dishes and utensils put away first. Cover fish tanks.",
       "No spray on outlets, wiring or other electrical parts.",
@@ -3906,7 +3906,7 @@
           },
           {
             "product": "Tekko Pro IGR",
-            "condition": "Backup, when there is no Gentrol",
+            "condition": "Out of Gentrol? Use Tekko",
             "where": "Inside: cracks, crevices and spots",
             "perGallon": {
               "amount": 2,

@@ -210,11 +210,11 @@ async function sopGear(db, service, sources, catalog) {
     if (!product && row.requireMatch) return [];
     const { sprayers = [], condition = '', optional } = row;
     return [{ product: product || { name: row.product }, sprayers: sprayers.map(normalizeSprayerKey), tank: isTankMixable(product),
-      selected: !optional && !/^(if you find|backup|optional)/i.test(condition) }];
+      selected: !optional && !/^(if you find|out of|optional)/i.test(condition) }];
   });
   const gear = await gearForVisit({ conn: db, products, facts: { serviceId: service.id, serviceType: service.name, serviceKey: service.serviceKey,
     serviceCategory: service.category, isLawn: service.isLawn, protocolVisit: service.checklist ? null : `${service.programKey}/${service.visitNumber}` } });
-  return (gear || []).map(({ key, name }) => ({ key, name }));
+  return (gear || []).map(({ checklist, ...item }) => item);
 }
 
 async function fieldService(db, protocols, id, options) {

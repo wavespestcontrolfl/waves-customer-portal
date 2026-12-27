@@ -8,6 +8,8 @@ import { fieldName } from "../../lib/field-names";
 import { taurusForSheet } from "../../lib/taurus-yearly-limit";
 import ProductName from "./ProductName";
 import ProductPhoto from "../ProductPhoto";
+import { Section as SlideSection, gearPicture } from "../schedule/SlideParts";
+import { Slide } from "../schedule/SlideRow";
 import { NotToday, SeenList, conditionOf, sentences } from "./SeenProducts";
 import { ProductWarning, useRateWarning, useStepNote, useWarned } from "../ProductWarnings";
 
@@ -132,7 +134,7 @@ export default function ServiceMixSheet({ card, colors, children }) {
       {sides && <div style={{ marginBottom: 12 }}>They mentioned {forPest}. Treat only where there is activity.</div>}
       {mixes.map((rows, i) => <Mix key={rows[0].product.rowId || rows[0].product.id} title={titleOf(rows[0], either, mixes.length > 1 && i + 1)} mix={rows} card={card} />)}
       {sold.length > 0 && <Section title="Added services">{sold.map(({ product }) => <SoldRow key={product.rowId || product.id} product={product} />)}</Section>}
-      {card.equipment?.length > 0 && <Section title="Equipment">{card.equipment.map(({ key, name, photo }) => <Row key={key}><div style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 500 }}><ProductPhoto url={photo} size={40} enlarge={name} />{name}</div></Row>)}</Section>}
+      {card.equipment?.length > 0 && <div style={{ marginBottom: 18 }}><SlideSection title="Equipment">{card.equipment.map((item) => <Slide key={item.key} picture={item.photo ? <ProductPhoto url={item.photo} size={96} enlarge={item.name} /> : gearPicture(item)} name={item.name} note={item.note} />)}</SlideSection></div>}
       {others.length > 0 && <Section title="Only if needed"><SeenList rows={others} protocol={card.protocol} gallons={1} pictures /></Section>}
     </UiSurface>
   );
