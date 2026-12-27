@@ -51,7 +51,7 @@ export function FollowUpVisitCard({ meta, followUpVisit, disabled }) {
       )}
       {status.state === 'failed' && <p className="tech-followup-err" role="alert">{status.message}</p>}
       {/* One tap opens the booking form for this customer. */}
-      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={disabled || status.state === 'reading'} onClick={() => setOpen(true)}>
+      <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={disabled || status.state === 'reading'} onClick={() => setOpen(true)}>
         + Follow-up visit
       </Button>
       {open && (

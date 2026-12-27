@@ -1281,7 +1281,6 @@ app.use('/api/tech/truck-photo-check', require('./routes/tech-truck-photo-check'
 app.use('/api/admin/leads', require('./routes/admin-leads'));
 app.use('/api/admin/consultations', require('./routes/admin-consultations'));
 app.use('/api/admin/equipment-maintenance', require('./routes/admin-equipment-maintenance'));
-app.use('/api/admin/ical-history', require('./routes/admin-ical-history'));
 app.use('/api/admin/mileage', require('./routes/admin-mileage'));
 app.use('/api/admin/compliance-v2', require('./routes/admin-compliance-v2'));
 app.use('/api/admin/services', require('./routes/admin-services'));

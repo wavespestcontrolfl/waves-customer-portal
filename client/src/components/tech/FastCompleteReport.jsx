@@ -141,7 +141,7 @@ export function PhotoStripSection({ photos, locked, onOpen, quiet = false }) {
           ))}
         </ul>
       )}
-      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={onOpen} disabled={locked}>
+      <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={onOpen} disabled={locked}>
         Photos
       </Button>
     </section>
@@ -237,7 +237,7 @@ function TechNoteBoxPhotoFooter({ readFailed, removing, error, disabled, onRetry
         <div className="tech-note-photo-confirm">
           <ActionFeedback error className="tech-visit-feedback">Couldn’t read the visit’s photos. Check the connection.</ActionFeedback>
           <div className="tech-note-photo-confirm-actions">
-            <Button type="button" variant="secondary" className="tech-visit-action" onClick={onRetry} disabled={disabled}>Retry</Button>
+            <Button type="button" variant="primary" className="tech-visit-action" onClick={onRetry} disabled={disabled}>Retry</Button>
           </div>
         </div>
       )}
@@ -470,7 +470,7 @@ function TraceOffer({ trace, locked, onTrace, optional, outlineReuse }) {
         onEdit={onTrace}
       />
       <p className="tech-visit-muted">Drag along where you sprayed on the satellite photo of the home. The line shows on the customer’s report.</p>
-      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={onTrace}>
+      <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={onTrace}>
         {trace.zone ? 'Retrace' : 'Trace'}
       </Button>
     </>
@@ -1152,7 +1152,7 @@ export function FollowupBooking({ suggestion, base, request }) {
         : (
           <>
             {state.status === 'failed' && <p className="tech-visit-muted tech-visit-status--warn" role="status">{state.message}</p>}
-            <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={state.status === 'booking'} onClick={book}>
+            <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={state.status === 'booking'} onClick={book}>
               Book the follow-up
             </Button>
           </>
@@ -1213,7 +1213,7 @@ export function CollectPayment({ result, service = null, onCollected = null, onP
   return (
     <div data-testid="fast-complete-collect">
       <p className="tech-visit-muted">The pay link did not reach the customer. They can pay by card now, or the office follows up.</p>
-      <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={() => setSheetOpen(true)}>
+      <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={() => setSheetOpen(true)}>
         Take payment now ({money(bill.amount)})
       </Button>
       {sheetOpen && (

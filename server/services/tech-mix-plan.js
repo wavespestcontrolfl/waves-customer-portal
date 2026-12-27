@@ -6,6 +6,7 @@
  * - Active chemical rigs: two 110-gal tanks (Tank #1 at 2.0 gal/1k lawn, Tank #2 at 4.0 gal/1k),
  *   4-gal FlowZone backpack, and 1-gal B&G sprayer.
  * - Tree & Shrub plan visits never use a 110-gal tank (2026-12-26): FlowZone #2 or #3, or the B&G.
+ * - Termite pre-treats go out of Tank #2 with the Udor (2026-12-27), by the label's volume and not a rate per 1,000 sq ft.
  * - 65-gal tank is fresh water only (eye-flush / rinse, NEVER chemical mix).
  * - Pro-Trade 2-gal handheld sprayer is retired.
  * - All mix-safety alerts are warning-only and never block finishing a visit.
@@ -22,7 +23,7 @@ const DAY_PLAN_ORDER = "COALESCE(scheduled_services.route_order, 999), COALESCE(
 
 const ACTIVE_CHEMICAL_RIGS = Object.freeze([
   { id: 'tank_110_1', name: '110-gal Tank #1 (Lawn)', capacityGal: 110, carrierGalPer1000: 2.0, minTopOffFloorGal: 10, role: 'lawn' },
-  { id: 'tank_110_2', name: '110-gal Tank #2 (separately quoted tree jobs)', capacityGal: 110, carrierGalPer1000: 4.0, minTopOffFloorGal: 10, role: 'tree_shrub' },
+  { id: 'tank_110_2', name: '110-gal Tank #2 (termite pre-treats, separately quoted tree jobs)', capacityGal: 110, carrierGalPer1000: 4.0, minTopOffFloorGal: 10, role: 'tree_shrub' },
   { id: 'flowzone_4_gal', name: '4-gal FlowZone Backpack', capacityGal: 4, carrierGalPer1000: 1.0, minTopOffFloorGal: 0.5, role: 'pest_exterior' },
   { id: 'bg_1_gal', name: '1-gal B&G Sprayer', capacityGal: 1, carrierGalPer1000: 1.0, minTopOffFloorGal: 0.25, role: 'pest_interior' },
 ]);

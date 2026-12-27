@@ -89,7 +89,7 @@ function PhotoAndNoteBlock({ spotFlag, uploading, uploadError, onPhotoFile, onRe
           <Button type="button" variant={admin ? 'ghost' : 'secondary'} className="tech-visit-action" onClick={onRemovePhoto}>Remove</Button>
         </div>
       ) : (
-        <Button type="button" variant={admin ? 'primary' : 'secondary'} className="tech-visit-action tech-visit-wide" loading={uploading} onClick={() => fileRef.current?.click()}>
+        <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={uploading} onClick={() => fileRef.current?.click()}>
           {uploading ? 'Uploading photo…' : 'Add yard photo (optional)'}
         </Button>
       )}

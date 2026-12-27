@@ -11,7 +11,7 @@ function AiOptionsRow({ options, activeIndex, onPick, onCycle, disabled }) {
   if (!options.length) return null;
   return (
     <div className="tech-followup-chips" role="group" aria-label="AI review options" style={{ alignItems: 'center' }}>
-      <Button type="button" variant="secondary" className="tech-visit-action" disabled={disabled} onClick={onCycle}>
+      <Button type="button" variant="primary" className="tech-visit-action" disabled={disabled} onClick={onCycle}>
         {`Another (${activeIndex + 1}/${options.length})`}
       </Button>
       {options.map((opt, idx) => (
@@ -35,7 +35,7 @@ function AiWriteRow({ canGenerate, disabled, busy, onGenerate }) {
   if (!canGenerate) return null;
   return (
     <div className="tech-followup-chips" style={{ alignItems: 'center' }}>
-      <Button type="button" variant="secondary" className="tech-visit-action" disabled={disabled || busy} onClick={onGenerate}>
+      <Button type="button" variant="primary" className="tech-visit-action" disabled={disabled || busy} onClick={onGenerate}>
         {busy ? 'Writing 5 options...' : 'Write with AI'}
       </Button>
     </div>

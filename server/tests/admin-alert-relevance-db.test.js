@@ -996,11 +996,21 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       await visitFor(await customerWith('+15555558190'), mins(vmAt, 30));
       const sharedPhone = await mk(null);
       await visitFor(await customerWith(sharedPhone.phone), mins(vmAt, 30));
-      const stays = [nextDay, beforeCall, cancelled, noShow, noVisit, overMidnight, other, sharedPhone];
+      // En route pressed after the voicemail closes it too; pressed before it, or on a visit then cancelled, does not (owner 2026-12-27).
+      const enRoute = async (at, status) => {
+        const made = await mk(null);
+        await visitFor(made.customer, null, status);
+        await db('scheduled_services').where({ customer_id: made.customer.id }).update({ en_route_at: at });
+        return made;
+      };
+      const onTheWay = await enRoute(mins(vmAt, 10), 'confirmed');
+      const alreadyOnTheWay = await enRoute(mins(vmAt, -10), 'confirmed');
+      const calledOff = await enRoute(mins(vmAt, 10), 'cancelled');
+      const stays = [alreadyOnTheWay, calledOff, nextDay, beforeCall, cancelled, noShow, noVisit, overMidnight, other, sharedPhone];
 
       // Closes the one, with the wording.
       await sweep();
-      expect(await get(sameDay.row.id)).toMatchObject({ done_by: 'relevance', resolution: WENT_AHEAD });
+      for (const c of [sameDay, onTheWay]) expect(await get(c.row.id)).toMatchObject({ done_by: 'relevance', resolution: WENT_AHEAD });
       for (const c of stays) expect((await get(c.row.id)).done_at).toBeNull();
       // The visit stops holding (it is cancelled): the re-arm pass puts the bell back, unread.
       await db('scheduled_services').where({ customer_id: sameDay.customer.id }).update({ status: 'cancelled' });

@@ -84,8 +84,8 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(screen.queryByTestId('lawn-shot-list-hint')).toBeNull();
     // The lawn length box shows in the compact mode too, once the host asks for it.
     expect(screen.getByText('Lawn length (inches)')).toBeTruthy();
-    // On the lawn sheet it is a row at the end of the photo slot list.
-    expect(screen.getByTestId('lawn-shot-list').lastElementChild.getAttribute('data-testid')).toBe('lawn-length-row');
+    // On the lawn sheet it stands under the row of photo slots, always in sight.
+    expect(screen.getByTestId('lawn-shot-list').nextElementSibling.getAttribute('data-testid')).toBe('lawn-length-row');
   });
 
   const twoTurfFiles = () => [
@@ -265,7 +265,8 @@ describe('LawnAssessmentCompletionBlock', () => {
     act(() => ref.current.confirm());
 
     await waitFor(() => expect(releaseAssess).toBeTypeOf('function'));
-    expect(screen.getByRole('button', { name: 'Add photo for Front' }).disabled).toBe(true);
+    // A slot that holds its photo has no Add button; the photo itself cannot come off either.
+    expect(screen.queryByRole('button', { name: 'Add photo for Front' })).toBeNull();
     expect(screen.getAllByRole('button', { name: 'Remove assessment photo' })[0].disabled).toBe(true);
     expect(screen.getByLabelText('Slot for photo 1').disabled).toBe(true);
 
