@@ -90,7 +90,7 @@ export default function useVisitCapture({ serviceId, request, work, onNote, onPl
       const { capture } = await request(`${path}/video?work=${work}`, { method: 'POST', headers: { 'Content-Type': file.type || 'video/quicktime' }, body: file });
       return { found: foundIn(await whenRead(request, path, capture.id)) };
     } catch (err) {
-      return { error: messageOf(err, 'The video did not upload.'), retry: [400, 413, 415, 429].includes(err?.status) ? null : () => addVideo(file) };
+      return { error: messageOf(err, 'The video did not upload.'), retry: [400, 409, 413, 415].includes(err?.status) ? null : () => addVideo(file) };
     } finally { ended(); }
   };
   const addVideo = (file) => (file.size > MAX_BYTES

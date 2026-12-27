@@ -101,7 +101,7 @@ describe('trapping', () => {
   });
 
   test('photos that could not be read are kept on the visit', async () => {
-    openTraps({ photos: async () => { throw Object.assign(new Error('This month’s limit for AI reading is used up. Fill in the form by hand.'), { status: 429 }); } });
+    openTraps({ photos: async () => { throw Object.assign(new Error('This month’s limit for AI reading is used up. Fill in the form by hand.'), { status: 409 }); } });
     await take('one.jpg', 'two.jpg');
     await screen.findByText('This month’s limit for AI reading is used up. Fill in the form by hand.');
     expect(saveVisitPhotos.mock.calls[0][1]).toHaveLength(2);

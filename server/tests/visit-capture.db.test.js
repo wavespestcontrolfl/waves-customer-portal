@@ -193,9 +193,9 @@ postgres('video and photos on Complete service', () => {
     mockAsk.mockImplementation(() => new Promise((answer) => { open = () => answer({ ok: true, json: NOTHING, provider: primary.provider, usage: { input_tokens: 10000, output_tokens: 1000 }, failures: [] }); }));
     const both = [snap(), snap()];
     const refused = await Promise.race(both);
-    expect(refused).toEqual({ status: 429, body: { error: 'This month’s limit for AI reading is used up. Fill in the form by hand.' } });
+    expect(refused).toEqual({ status: 409, body: { error: 'This month’s limit for AI reading is used up. Fill in the form by hand.' } });
     open();
-    expect((await Promise.all(both)).map((reply) => reply.status).sort()).toEqual([200, 429]);
+    expect((await Promise.all(both)).map((reply) => reply.status).sort()).toEqual([200, 409]);
     expect(mockAsk).toHaveBeenCalledTimes(1);
   });
 

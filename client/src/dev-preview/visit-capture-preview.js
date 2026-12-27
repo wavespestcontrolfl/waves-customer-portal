@@ -22,7 +22,7 @@ export function withVisitCapture(request, { note, slots = [], map = null }) {
     if (path.includes('/captures/')) return { capture: read };
     if (options.method === 'POST') {
       await new Promise((done) => { setTimeout(done, 900); });
-      if (MODE === 'limit') throw Object.assign(new Error('This month’s limit for AI reading is used up. Fill in the form by hand.'), { status: 429 });
+      if (MODE === 'limit') throw Object.assign(new Error('This month’s limit for AI reading is used up. Fill in the form by hand.'), { status: 409 });
       return { capture: path.endsWith('/photos') ? read : { id: 'read-1', status: 'waiting' } };
     }
     return MODE ? { enabled: true, video: MODE !== 'photos', pictures: PICTURES } : { enabled: false };

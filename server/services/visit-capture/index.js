@@ -33,6 +33,7 @@ const MAX_PHOTOS = 10;
 const MAX_PHOTO_CHARS = 3 * 1024 * 1024;
 const MAX_ATTEMPTS = 2;
 const STALE = '6 minutes';
+// The month's stop answers 409, not 429: the staff request helper resends a 429 and replaces its message.
 const PROBLEMS = {
   month_cap: 'This month’s limit for AI reading is used up. Fill in the form by hand.',
   no_price: 'AI reading is not set up yet. Fill in the form by hand.',
@@ -94,7 +95,7 @@ async function readFor(row, { pictures, spoken }) {
   const [aerial, past] = await Promise.all([aerialOf(home, work), pastOf(home)]);
   const read = await readPictures({ id: row.id, work, pictures, spoken, past, aerial: aerial && (await media.forReading(aerial.buffer)) });
   await db(TABLE).where({ id: row.id }).update({ cost_cents: db.raw('cost_cents + ?', [read.spent - read.booked]) });
-  if (read.problem) throw new CaptureError({ month_cap: 429, no_price: 503 }[read.problem] || 502, PROBLEMS[read.problem]);
+  if (read.problem) throw new CaptureError({ month_cap: 409, no_price: 503 }[read.problem] || 502, PROBLEMS[read.problem]);
   return { ...read.result, photo: aerial && read.result.places.some((place) => place.pin) ? aerial.name : null };
 }
 
@@ -103,7 +104,7 @@ async function readVideo(row, dir) {
   await downloadTo(row.video_key, video);
   const frames = await media.framesOf(video, dir);
   if (!frames.length) throw new CaptureError(422, 'That video has no picture in it.');
-  if (!(await budget.book(row.id, budget.SOUND_CENTS))) throw new CaptureError(429, PROBLEMS.month_cap);
+  if (!(await budget.book(row.id, budget.SOUND_CENTS))) throw new CaptureError(409, PROBLEMS.month_cap);
   const { words, heard } = await media.wordsOf(video, dir);
   const pictures = [];
   for (const frame of frames) pictures.push(await media.forReading(frame.file));
