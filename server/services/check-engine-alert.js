@@ -20,14 +20,15 @@ const TROUBLE_CODE = /\b[PBCU][0-9A-F]{4}\b/gi;
 const codesIn = (value) => (JSON.stringify(value ?? '').match(TROUBLE_CODE) || []).map((code) => code.toUpperCase());
 
 // The ON events with no later OFF. An event's time is Bouncie's own, never later than its receipt; the receipt when it
-// sent none we can read. Compared as UTC text, so an impossible date cannot fail the query.
+// sent none we can read. Compared as UTC text to the second (then by log id), so an
+// impossible date cannot fail the query.
 const LIT_SQL = `
   WITH events AS (
     SELECT id, UPPER(TRIM(payload->'mil'->>'value')) AS state, payload->'mil'->'codes' AS codes,
       LEAST(
         CASE WHEN payload->'mil'->>'timestamp' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+){0,1}Z$'
-          THEN payload->'mil'->>'timestamp' END COLLATE "C",
-        TO_CHAR(received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+          THEN LEFT(payload->'mil'->>'timestamp', 19) END COLLATE "C",
+        TO_CHAR(received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS')
       ) AS happened
     FROM bouncie_webhook_log
     WHERE event_type = 'mil' AND webhook_verified AND vehicle_imei = ? AND (? <> '' OR payload->>'vin' = ?)

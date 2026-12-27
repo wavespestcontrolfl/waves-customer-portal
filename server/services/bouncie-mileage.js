@@ -391,6 +391,8 @@ async function truckForOdometer({ imei, vin }) {
     ? await db('equipment').where({ category: 'vehicle' }).whereRaw('upper(vin) = ?', [trackerVin]).first('id', 'name')
     : null;
   if (byVin) return byVin;
+  // Without a tracker number the lookup below would match any row whose serial number is blank.
+  if (!imei) return null;
   const { assignedVehicle } = await vehicleForTracker(imei);
   const rowVin = String(assignedVehicle?.vin || '').toUpperCase();
   const otherTruck = trackerVin && rowVin && ![trackerVin, String(imei).toUpperCase()].includes(rowVin);

@@ -507,8 +507,11 @@ router.post('/', async (req, res) => {
   // Answer fast; process in the background so Bouncie never sees a slow 2xx.
   res.status(200).json({ ok: true });
 
+  const verified = verify.matched === true && verify.mode === 'enforce';
   if (duplicate) {
     logger.info(`[webhooks-bouncie] duplicate ${eventType} imei=${imei || '(missing)'} skipped`);
+    // Safe to repeat (it reads the log, rings once): a redelivery raises a bell that failed the first time.
+    if (verified) void checkEngineAlert.noteCheckEngineLight({ eventType, payload });
     return;
   }
 
@@ -516,7 +519,7 @@ router.post('/', async (req, res) => {
     logId,
     eventType,
     payload,
-    verified: verify.matched === true && verify.mode === 'enforce',
+    verified,
   }).catch((err) => {
     logger.error(`[webhooks-bouncie] setImmediate error: ${err.message}`);
   }));

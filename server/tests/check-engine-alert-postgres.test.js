@@ -57,6 +57,7 @@ postgres('check engine light on PostgreSQL', () => {
       if (await db('bouncie_webhook_log').where({ processed: true }).whereRaw('payload = ?::jsonb', [JSON.stringify(payload)]).first('id')) break;
       await new Promise((resolve) => { setTimeout(resolve, 10); });
     }
+    await new Promise((resolve) => { setImmediate(resolve); });
     await Promise.all(note.mock.results.map((call) => call.value));
     return res;
   }
@@ -169,16 +170,35 @@ postgres('check engine light on PostgreSQL', () => {
   });
 
   test('with no tracker number, each VIN is its own vehicle', async () => {
+    const [{ id: blank }] = await db('equipment').insert({ name: 'Synthetic Sprayer', category: 'other', status: 'active', serial_number: '' }).returning('id');
     const [one, two] = [`${VIN}A`, `${VIN}B`];
     try {
       await post('ON', '', { imei: '', vin: one });
       await post('OFF', '', { imei: '', vin: two });
       expect((await bells(one)).map((row) => row.done_at)).toEqual([null]);
+      expect((await bells(one))[0].title).not.toContain('Sprayer');
       expect(await bells(two)).toHaveLength(0);
     } finally {
+      await db('equipment').where({ id: blank }).del();
       await db('notifications').whereRaw("starts_with(metadata->>'dedupeKey', ?)", [`check-engine:${VIN}`]).del();
       await db('bouncie_webhook_log').where({ vehicle_imei: '' }).whereRaw("payload->>'vin' IN (?, ?)", [one, two]).del();
     }
+  });
+
+  test('times with and without fractions of a second compare correctly', async () => {
+    await post('ON', 'P0420', { at: '2026-12-26T10:00:00Z' });
+    await post('OFF', '', { at: '2026-12-26T10:00:00.500Z' });
+    expect(await open()).toHaveLength(0);
+  });
+
+  test('the same post delivered again raises a bell that failed the first time, once', async () => {
+    const raise = jest.spyOn(compose, 'raiseAdminAlert').mockRejectedValue(new Error('synthetic'));
+    await post('ON', 'P0420', { at: T('10:00') });
+    expect(await bells()).toHaveLength(0);
+    raise.mockRestore();
+    await post('ON', 'P0420', { at: T('10:00') });
+    await post('ON', 'P0420', { at: T('10:00') });
+    expect(await bells()).toHaveLength(1);
   });
 
   test('an unverified post rings nothing, closes nothing and starts no episode', async () => {
