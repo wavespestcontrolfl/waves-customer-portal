@@ -94,6 +94,16 @@ describe('tech-scorecard-v2-calc', () => {
       expect(res.tier).toBe('none');
     });
 
+    test('no part measured: full points for missing office data never make a score', () => {
+      const low = { status: 'low_volume' };
+      const missing = { status: 'owner_missing' };
+      const res = monthlyWeightedScore({
+        callbacks: low, arrival: missing, productUse: missing, truck: 100, closeout: low, reviews: 100,
+      });
+      expect(res).toMatchObject({ complete: false, score: null, tier: 'none' });
+      expect(res.effectiveParts.productUse).toEqual({ status: 'owner_missing', score: 100 });
+    });
+
     test('applies safety cap of 79 when safetyCapTriggered is true', () => {
       const capped = monthlyWeightedScore(allHundred, MONTHLY_DEFAULT_WEIGHTS, { safetyCapTriggered: true });
       expect(capped.uncappedScore).toBe(100);

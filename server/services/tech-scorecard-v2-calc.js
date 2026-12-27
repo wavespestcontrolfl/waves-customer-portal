@@ -263,6 +263,7 @@ function monthlyWeightedScore(parts, weights = MONTHLY_DEFAULT_WEIGHTS, opts = {
 
   let activeWeightSum = 0n;
   let weightedSum = 0n;
+  let measured = false;
   const effectiveParts = {};
   for (const key of MONTHLY_PART_KEYS) {
     const entry = normalizePartEntry(key, parts[key]);
@@ -270,10 +271,12 @@ function monthlyWeightedScore(parts, weights = MONTHLY_DEFAULT_WEIGHTS, opts = {
     if (entry.status !== 'low_volume' && w[key] > 0n) {
       activeWeightSum += w[key];
       weightedSum += entry.hundredths * w[key];
+      measured ||= entry.status === 'scored';
     }
   }
 
-  if (activeWeightSum === 0n) {
+  // Full points for missing office data never make a score on their own (owner 2026-12-27).
+  if (!measured) {
     return {
       complete: false,
       score: null,

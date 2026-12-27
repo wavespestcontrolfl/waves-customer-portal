@@ -44,7 +44,7 @@ describe('tech-scorecard-v2-monthly', () => {
   test('combines all 6 parts into a Gold monthly score and awards $300 on 3rd straight Gold', async () => {
     const mockConn = {
       raw: jest.fn()
-        .mockResolvedValueOnce({ rows: [{ visits: 100 }] }) // rolling callbacks denominator
+        .mockResolvedValueOnce({ rows: [{ visits: 100, month_visits: 20 }] }) // rolling callbacks denominator
         .mockResolvedValueOnce({ rows: [{ total: 5 }] }),   // monthly reviews (4+ -> 100)
     };
     callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 2]])); // 2/100 -> 100
@@ -65,7 +65,7 @@ describe('tech-scorecard-v2-monthly', () => {
   test('product use gives full points whatever the comparison says, and keeps the comparison for the office (owner 2026-12-21)', async () => {
     const mockConn = {
       raw: jest.fn()
-        .mockResolvedValueOnce({ rows: [{ visits: 100 }] })
+        .mockResolvedValueOnce({ rows: [{ visits: 100, month_visits: 20 }] })
         .mockResolvedValueOnce({ rows: [{ total: 0 }] }),
     };
     callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 2]])); // 2/100 -> 100
@@ -85,7 +85,7 @@ describe('tech-scorecard-v2-monthly', () => {
   test('re-weights a low_volume part and awards 100 for owner_missing closeout', async () => {
     const mockConn = {
       raw: jest.fn()
-        .mockResolvedValueOnce({ rows: [{ visits: 80 }] })
+        .mockResolvedValueOnce({ rows: [{ visits: 80, month_visits: 20 }] })
         .mockResolvedValueOnce({ rows: [{ total: 2 }] }), // 2 reviews -> 50 (0 weight)
     };
     callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 2]])); // 2.5/100 -> 87.5
@@ -107,7 +107,7 @@ describe('tech-scorecard-v2-monthly', () => {
   test('readSeasonScorecard tracks Gold streak across Mar-Aug and qualifies for $500 top prize at 5+ Gold', async () => {
     const mockConn = {
       raw: jest.fn().mockImplementation((sql) => {
-        if (sql.includes('canonical_records')) return Promise.resolve({ rows: [{ visits: 100 }] });
+        if (sql.includes('canonical_records')) return Promise.resolve({ rows: [{ visits: 100, month_visits: 20 }] });
         return Promise.resolve({ rows: [{ total: 4 }] });
       }),
     };
@@ -147,7 +147,7 @@ describe('tech-scorecard-v2-monthly', () => {
     try {
       const mockConn = {
         raw: jest.fn()
-          .mockResolvedValueOnce({ rows: [{ visits: 100 }] })
+          .mockResolvedValueOnce({ rows: [{ visits: 100, month_visits: 20 }] })
           .mockResolvedValueOnce({ rows: [{ total: 4 }] }),
       };
       callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 0]]));
@@ -193,7 +193,7 @@ describe('tech-scorecard-v2-monthly', () => {
       throw new Error(`Unexpected table ${table}`);
     });
     mockConn.raw = jest.fn()
-      .mockResolvedValueOnce({ rows: [{ visits: 100 }] })
+      .mockResolvedValueOnce({ rows: [{ visits: 100, month_visits: 20 }] })
       .mockResolvedValueOnce({ rows: [{ total: 5 }] });
     callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 1]]));
     readArrivalOnTime.mockResolvedValueOnce({ status: 'scored', score: 100 });

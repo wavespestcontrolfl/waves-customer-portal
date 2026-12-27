@@ -57,7 +57,8 @@ function requireYear(year) {
   return year;
 }
 
-async function readRollingCallbacksPart(technicianId, rollingWin, conn) {
+// A month without a completed visit has no return-visit part: earlier months' visits never score it (owner 2026-12-27).
+async function readRollingCallbacksPart(technicianId, rollingWin, monthWin, conn) {
   const visitRow = (await conn.raw(
     `WITH canonical_records AS (
        SELECT DISTINCT ON (COALESCE(sr.scheduled_service_id::text, sr.id::text))
@@ -67,20 +68,20 @@ async function readRollingCallbacksPart(technicianId, rollingWin, conn) {
         WHERE sr.status = 'completed'
         ORDER BY COALESCE(sr.scheduled_service_id::text, sr.id::text), sr.created_at DESC, sr.id DESC
      )
-     SELECT COUNT(*)::int AS visits
+     SELECT COUNT(*) FILTER (WHERE NOT ${VISIT_IS_CALLBACK_SQL('cr')})::int AS visits,
+            COUNT(*) FILTER (WHERE cr.service_date >= ?::date)::int AS month_visits
        FROM canonical_records cr
       WHERE cr.technician_id = ?
-        AND NOT ${VISIT_IS_CALLBACK_SQL('cr')}
         AND ${PERFORMED_OUTCOME_SQL('cr')}
         AND NOT (${internalTestVisitSql('cr')})
         AND cr.service_date >= ?::date
         AND cr.service_date <= ?::date`,
-    [technicianId, rollingWin.from, rollingWin.to],
+    [monthWin.from, technicianId, rollingWin.from, rollingWin.to],
   )).rows[0];
 
   const completedVisits = Number(visitRow?.visits) || 0;
-  if (!completedVisits) {
-    return { part: { status: 'low_volume' }, detail: { callbacks: 0, completedVisits: 0, window: rollingWin } };
+  if (!completedVisits || !Number(visitRow.month_visits)) {
+    return { part: { status: 'low_volume' }, detail: { callbacks: 0, completedVisits, window: rollingWin } };
   }
 
   const credited = await callbackCreditByTechnician(conn, {
@@ -253,7 +254,7 @@ async function buildMonthlyScorecard(technicianId, yearMonth, opts, conn) {
   const rollingWin = calc.rollingThreeMonthWindow(yearMonth);
 
   // Sequential reads on one transaction connection (pg forbids concurrent queries on one client)
-  const callbacksRes = await readRollingCallbacksPart(technicianId, rollingWin, conn);
+  const callbacksRes = await readRollingCallbacksPart(technicianId, rollingWin, monthWin, conn);
   const arrivalRes = await readArrivalOnTime(technicianId, monthWin, opts.arrivalOpts || {}, conn);
   const productUseRes = await readSiteOneProductUse(technicianId, rollingWin, opts.productUseOpts || {}, conn);
   const truckRes = await readTruckPart(technicianId, monthWin, conn);
