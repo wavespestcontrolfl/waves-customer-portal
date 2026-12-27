@@ -390,8 +390,7 @@ function LawnAssessmentCompletionBlock({
         ...photosRef.current,
         ...assignMissingRequiredZones(photosRef.current, outcome.photos.slice(photosRef.current.length), pendingZone, compact),
       ];
-      const message = describeAddResult({ rejected: [...skipped, ...outcome.rejected], untagged: outcome.untagged });
-      if (message) setError(message);
+      setError((prev) => describeAddResult({ rejected: [...skipped, ...outcome.rejected], untagged: outcome.untagged }) || prev);
       if (taggedPhotos.length === photosRef.current.length) return;
       setPhotos(taggedPhotos);
       setResult(null);
