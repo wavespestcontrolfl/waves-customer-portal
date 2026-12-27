@@ -1,0 +1,61 @@
+// admin-ui-standard: v1
+// Each technician's day as the Board draws it: their color, and the stops they still have, in the order they drive them.
+import { useMemo } from 'react';
+import { roughTime, startTime } from '../../../components/schedule/timeWindow';
+import { adminFetch } from '../../../utils/admin-fetch';
+import useOfficeList from '../followUps/useOfficeList';
+import { OVER, byTime, stopOf, useClock } from './whereabouts';
+
+const AT_STOP = ['on_site', 'wrapping_up'];
+const readArrivals = () => adminFetch('/admin/dispatch/arrivals').then(({ arrivals }) => arrivals);
+
+/** When everyone reaches their stops. Read again when a stop or a technician changes, and every minute, as the clock moves them too. */
+export function useArrivals({ loading, techs, jobs }) {
+  const minute = useClock();
+  const stops = jobs.map((job) => [job.id, job.technician_id, job.status, job.window_start].join(' '));
+  const people = techs.map((tech) => [tech.id, tech.status, tech.current_job_id].join(' '));
+  return useOfficeList(loading ? null : readArrivals, [minute, ...stops, ...people].join());
+}
+
+// The stop they are at first, then the route. While its order is not known for each stop, by their times.
+function stopsOf(tech, jobs, coming = []) {
+  const here = AT_STOP.includes(tech.status) ? tech.current_job_id : null;
+  const known = new Map(coming.map((stop, place) => [stop.job_id, { ...stop, place }]));
+  const open = jobs.filter((job) => job.technician_id === tech.id && !OVER.includes(job.status));
+  const inOrder = open.every((job) => known.has(job.id)) ? (a, b) => known.get(a.id).place - known.get(b.id).place : byTime;
+  return open.sort((a, b) => (b.id === here) - (a.id === here) || inOrder(a, b)).map((job) => {
+    const at = job.id === here && Boolean(stopOf(tech, job));
+    // Nobody is on the way to the stops of someone who is out.
+    const { arrival_min: arrival = null, late = false } = (!at && !tech.out_today && known.get(job.id)) || {};
+    return { job, at, arrival, late };
+  });
+}
+
+// "Adam", or the whole name when two share it.
+function shortNames(techs) {
+  const first = techs.map((tech) => String(tech.name || '').trim().split(/\s+/)[0]);
+  return techs.map((tech, i) => (first.filter((name) => name === first[i]).length > 1 ? tech.name : first[i]) || 'Technician');
+}
+
+/** [{ tech, name, color, stops: [{ job, at, arrival, late }], next }], in the order of `techs`. */
+export function useRoutes({ techs, jobs, arrivals, colors }) {
+  return useMemo(() => {
+    const names = shortNames(techs);
+    // By id, so a color stays with its person when the names change order.
+    const ids = techs.map((tech) => tech.id).sort();
+    return techs.map((tech, i) => {
+      const stops = stopsOf(tech, jobs, arrivals?.[tech.id]);
+      return { tech, name: names[i], color: colors[ids.indexOf(tech.id) % colors.length], stops, next: stops.find((stop) => !stop.at) };
+    });
+  }, [techs, jobs, arrivals, colors]);
+}
+
+export const timeOf = (job) => startTime(job.window_start) || 'Any time';
+
+/** "On site", "Arrives 12:05", "Late, 1:10". Nothing when it is not known. */
+export function arrivalWords({ at, arrival, late }) {
+  if (at) return 'On site';
+  const time = arrival == null ? null : roughTime(arrival);
+  if (late) return ['Late', time].filter(Boolean).join(', ');
+  return time && `Arrives ${time}`;
+}

@@ -6,13 +6,14 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The page itself is under test: the board's data and its pop-ups are stand-ins, and so is Google's map.
-const board = vi.hoisted(() => ({ now: {}, maps: 0, map: null, visit: null, person: null }));
+const board = vi.hoisted(() => ({ now: {}, arrivals: {}, maps: 0, map: null, visit: null, person: null }));
 vi.mock('../../hooks/useDispatchBoard', () => ({ useDispatchBoard: () => board.now }));
+vi.mock('./board/routes', async (load) => ({ ...await load(), useArrivals: () => board.arrivals }));
 vi.mock('../../components/dispatch/JobDrawer', () => ({ default: (props) => { board.visit = props; return null; } }));
 vi.mock('./board/TechnicianSheet', () => ({ default: (props) => { board.person = props; return null; } }));
 vi.mock('../../components/dispatch/DispatchMap', async () => {
   const { useEffect } = await import('react');
-  return { default: (props) => { board.map = props; useEffect(() => { board.maps += 1; }, []); return <div>Drawn map</div>; } };
+  return { TECH_COLORS: ['navy', 'gold'], default: (props) => { board.map = props; useEffect(() => { board.maps += 1; }, []); return <div>Drawn map</div>; } };
 });
 
 import DispatchBoardPage from './DispatchBoardPage';
@@ -26,64 +27,83 @@ const page = () => <><DispatchBoardPage renderHubHeader={header} /><Address /></
 const open = (url = '/admin/dispatch?tab=board') => render(page(), { wrapper: ({ children }) => <MemoryRouter initialEntries={[url]}>{children}</MemoryRouter> });
 const answer = (body, status = 200) => vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })));
 const widthOf = (width) => { window.innerWidth = width; };
-const mapCard = () => screen.getByText('Drawn map').parentElement;
 const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
 
 beforeEach(() => {
   widthOf(1440);
-  Object.assign(board, { maps: 0, map: null, visit: null, person: null, now: {
-    techs: [tech], jobs: [], jobsById: new Map(), selectedTechId: null, setSelectedTechId: vi.fn(), selectedJobId: null, setSelectedJobId: vi.fn(),
+  Object.assign(board, { arrivals: { data: {}, failed: false, read: vi.fn() }, maps: 0, map: null, visit: null, person: null, now: {
+    techs: [tech], jobs: [], jobsById: new Map(), selectedJobId: null, setSelectedJobId: vi.fn(),
     loading: false, error: null, refreshTechs: vi.fn(async () => {}), boardStatus: 'live',
   } });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-describe('Roster and Map', () => {
-  it('a wide screen shows both, with no second row', () => {
-    open();
-    expect(screen.getByRole('region', { name: 'Technicians' })).toBeInTheDocument();
-    expect(mapCard()).not.toHaveClass('hidden');
-    expect(screen.queryByRole('button', { name: 'Map' })).toBeNull();
+const visit = (id, technician, status = 'confirmed') => ({ id, technician_id: technician, customer_name: `Sample ${id}`, status, window_start: '13:00:00' });
+const row = (name) => screen.getByRole('button', { name: new RegExp(`^${name}.`) });
+
+describe('All, and one technician', () => {
+  beforeEach(() => {
+    board.now.techs = [tech, { ...tech, id: 't2', name: 'Other Two' }];
+    board.now.jobs = [visit('a', 't1'), visit('b', 't2'), visit('c', null), visit('d', 't1', 'completed'), visit('e', 't2', 'completed'), visit('f', null, 'cancelled')];
+    board.arrivals.data = { t1: [{ job_id: 'a', arrival_min: 785, late: false }] };
   });
+  const drawn = () => ({ shown: board.map.shown, routes: board.map.routes.map((route) => route.tech.id), done: board.map.done.map((job) => job.id), loose: board.map.loose.map((job) => job.id) });
 
-  it('a phone shows the roster, and draws the map once: when Map is opened', () => {
-    widthOf(390);
+  it.each([390, 1440])('opens on everyone at %i, and a name shows theirs on the same map', (width) => {
+    widthOf(width);
     open();
-    expect(screen.getByRole('button', { name: 'Roster' })).toHaveAttribute('aria-pressed', 'true');
-    expect(board.maps).toBe(0);
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    expect(drawn()).toEqual({ shown: 'all', routes: ['t1', 't2'], done: ['d', 'e'], loose: ['c'] });
+    expect(row('Tech')).toHaveTextContent('Arrives 1:05');
 
-    tap('Map');
-    expect(screen.getByTestId('address')).toHaveTextContent('?tab=board&view=map');
-    expect(mapCard()).not.toHaveClass('hidden');
-    expect(screen.getByRole('region', { name: 'Technicians' }).parentElement).toHaveClass('hidden');
+    tap('Tech');
+    expect(screen.getByTestId('address')).toHaveTextContent('?tab=board&tech=t1');
+    expect(drawn()).toEqual({ shown: 't1', routes: ['t1'], done: ['d'], loose: [] });
+    expect(board.person.route.stops.map((stop) => stop.job.id)).toEqual(['a']);
 
-    tap('Roster');
+    tap('All');
     expect(screen.getByTestId('address').textContent).toBe('?tab=board');
-    expect(mapCard()).toHaveClass('hidden');
-    tap('Map');
     expect(board.maps).toBe(1);
   });
 
-  it('opens on the map from its address', () => {
-    widthOf(390);
-    open('/admin/dispatch?tab=board&view=map');
-    expect(mapCard()).not.toHaveClass('hidden');
-  });
-});
-
-describe('the pop-ups', () => {
-  it('a technician opens in one, and a stop in it opens the visit in its place', () => {
-    board.now.selectedTechId = 't1';
+  it('a row and a photo on the map open theirs too', () => {
     open();
-    expect(board.person.tech).toBe(tech);
-    act(() => board.person.onOpenJob('j1'));
-    expect(board.now.setSelectedTechId).toHaveBeenCalledWith(null);
-    expect(board.now.setSelectedJobId).toHaveBeenCalledWith('j1');
+    fireEvent.click(row('Other'));
+    expect(board.map.shown).toBe('t2');
+    tap('All');
+    act(() => board.map.onOpenTech('t1'));
+    expect(board.map.shown).toBe('t1');
+  });
+
+  it('opens on one from its address, and on everyone from an old one or someone who left', () => {
+    open('/admin/dispatch?tab=board&tech=t2');
+    expect(board.map.shown).toBe('t2');
+    cleanup();
+    open('/admin/dispatch?tab=board&view=map');
+    expect(board.map.shown).toBe('all');
+    cleanup();
+    open('/admin/dispatch?tab=board&tech=gone');
+    expect(board.map.shown).toBe('all');
+  });
+
+  it('a stop of theirs opens the visit', () => {
+    open('/admin/dispatch?tab=board&tech=t1');
+    act(() => board.person.onOpenJob('a'));
+    expect(board.now.setSelectedJobId).toHaveBeenCalledWith('a');
+  });
+
+  it('says so when the arrival times did not load, and shows none it knew before', () => {
+    board.arrivals.failed = true;
+    open();
+    expect(screen.getByRole('alert')).toHaveTextContent('The arrival times did not load.');
+    expect(screen.queryByText(/^Arrives/)).toBeNull();
+    tap('Retry');
+    expect(board.arrivals.read).toHaveBeenCalledTimes(1);
   });
 });
 
 describe('a visit dropped on a technician', () => {
-  const drop = (...visit) => act(async () => { await board.map.onJobDropOnTech(...visit); });
+  const drop = (...visit) => act(async () => { await board.map.drag.drop(...visit); });
 
   it('is given to them, and the counts and an open visit are read again', async () => {
     answer({ job: { id: 'j1' } });
@@ -129,32 +149,35 @@ describe('a visit dropped on a technician', () => {
     let settle;
     vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => { settle = resolve; })));
     open();
-    act(() => { board.map.onJobDropOnTech('j1', 't1'); });
-    act(() => board.map.onJobDragStart('j2'));
+    act(() => { board.map.drag.drop('j1', 't1'); });
+    act(() => board.map.drag.start('j2'));
     await act(async () => settle(new Response(JSON.stringify({ error: 'Tech One is marked out' }), { status: 422 })));
     expect(screen.queryByRole('alert')).toBeNull();
-    act(() => board.map.onJobDragEnd('j2', null));
+    act(() => board.map.drag.end('j2', null));
     expect(screen.getByRole('alert').textContent).toBe('Not assigned. Tech One is marked out');
 
-    act(() => board.map.onJobDragStart('j2'));
-    act(() => { board.map.onJobDropOnTech('j2', 't1'); });
+    act(() => board.map.drag.start('j2'));
+    act(() => { board.map.drag.drop('j2', 't1'); });
     expect(screen.getByRole('alert')).toBeInTheDocument();
-    act(() => board.map.onJobDragEnd('j2', 't1'));
+    act(() => board.map.drag.end('j2', 't1'));
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('frames the rows only while a pin is dragged', () => {
     const { container } = open();
-    act(() => board.map.onJobDragStart('j1'));
+    act(() => board.map.drag.start('j1'));
     expect(container.querySelector('[data-tech-card-id="t1"]')).toHaveClass('ring-2');
-    act(() => board.map.onJobDragEnd('j1', null));
+    act(() => board.map.drag.end('j1', null));
     expect(container.querySelector('[data-tech-card-id="t1"]')).not.toHaveClass('ring-2');
   });
 
-  it('a phone has no roster beside its map, so its pins stay put', () => {
+  it('pins stay put on a phone, which has no rows beside its map, and on the map of one technician', () => {
+    open('/admin/dispatch?tab=board&tech=t1');
+    expect(board.map.drag).toBeUndefined();
+    cleanup();
     widthOf(390);
-    open('/admin/dispatch?tab=board&view=map');
-    expect(board.map.onJobDropOnTech).toBeUndefined();
+    open();
+    expect(board.map.drag).toBeUndefined();
   });
 });
 
@@ -168,17 +191,17 @@ describe('when the live feed stops', () => {
     const { rerender } = open();
     await wait(2900);
     expect(screen.queryByText(LATE)).toBeNull();
-    act(() => board.map.onJobDragStart('j1'));
+    act(() => board.map.drag.start('j1'));
     await wait(200);
     expect(screen.queryByText(LATE)).toBeNull();
-    act(() => board.map.onJobDragEnd('j1', null));
+    act(() => board.map.drag.end('j1', null));
     expect(screen.getByRole('status')).toHaveTextContent(LATE);
 
-    act(() => board.map.onJobDragStart('j1'));
+    act(() => board.map.drag.start('j1'));
     board.now = { ...board.now, boardStatus: 'live' };
     rerender(page());
     expect(screen.getByText(LATE)).toBeInTheDocument();
-    act(() => board.map.onJobDragEnd('j1', null));
+    act(() => board.map.drag.end('j1', null));
     expect(screen.queryByText(LATE)).toBeNull();
   });
 
@@ -209,6 +232,6 @@ describe('when the board cannot be read', () => {
 
     board.now = { ...board.now, error: null };
     rerender(page());
-    await waitFor(() => expect(screen.getByRole('region', { name: 'Technicians' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Drawn map')).toBeInTheDocument());
   });
 });

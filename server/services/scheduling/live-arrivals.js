@@ -1,0 +1,156 @@
+// When each technician reaches the stops they still have today, for the office's Board. The day-plan model (planned-blocks.js) run from
+// where they are now instead of from the morning's departure. DISPLAY ONLY: free straight-line drive times, nothing written or sent.
+const db = require('../../models/db');
+const logger = require('../logger');
+const { etDateString, etParts } = require('../../utils/datetime-et');
+const { driveMin } = require('../auto-dispatch/geo');
+const { effectiveWindowRange, baseWorkDuration } = require('../route-reorder-window-fit');
+const { activeStopFreeAt, blockedIntervalsFor, loadDayScheduleBlocks } = require('./arrival-route');
+const { dayStopsQuery, guardedCoordSelects } = require('./day-stops');
+const { dayDepartureMinutes } = require('./departure-time');
+const { attachPlannedBlocks } = require('./planned-blocks');
+const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
+const { hasGeo } = require('./stop-drive-legs');
+const { annotateRowRamps } = require('./tech-ramp');
+const { homeFromMap, loadTechStartPoints } = require('./tech-start-point');
+
+const COLUMNS = [
+  'id', 'technician_id', 'customer_id', 'property_id', 'source_estimate_id', 'visit_id', 'status', 'route_order', 'window_start', 'window_end',
+  'estimated_duration_minutes', 'service_type', 'is_recurring', 'recurring_parent_id', 'is_callback', 'followup_included', 'notes',
+  'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+  'arrived_at', 'check_in_time', 'completed_at', 'actual_end_time', 'check_out_time',
+];
+
+const hhmm = (time) => (time ? String(time).slice(0, 5) : null);
+const pinOf = (row) => (hasGeo(row) ? { lat: Number(row.lat), lng: Number(row.lng) } : null);
+
+// One row as the day feed gives it to the planner. `displayOrder` holds the planner to the order they drive in.
+function feedRow(row, displayOrder) {
+  return {
+    id: row.id,
+    displayOrder,
+    customerId: row.customer_id,
+    visitId: row.visit_id || null,
+    status: row.status,
+    routeOrder: row.route_order ?? null,
+    windowStart: hhmm(row.window_start),
+    windowEnd: hhmm(row.window_end),
+    rawEstimateMinutes: row.estimated_duration_minutes == null ? null : Number(row.estimated_duration_minutes),
+    serviceTypeRaw: row.service_type || null,
+    isRecurring: row.is_recurring === true,
+    isCallback: row.is_callback === true,
+    followupIncluded: Boolean(row.followup_included),
+    notes: row.notes || null,
+    propertySizing: row.property_sizing,
+    isNewVisit: row.is_new_visit === true,
+    ramp_extra_minutes: row.ramp_extra_minutes,
+    ...pinOf(row),
+    premise: {
+      line1: row.service_address_line1 || row.customer_address_line1 || null,
+      line2: row.service_address_line2 || row.customer_address_line2 || null,
+      city: row.service_address_city || row.customer_city || null,
+      zip: row.service_address_zip || row.customer_zip || null,
+    },
+  };
+}
+
+const endOf = (row) => new Date(row.actual_end_time || row.check_out_time || row.completed_at || 0).getTime();
+
+// Where the truck is: its last position, unless they finished a stop since. With neither, where their day starts.
+function lastPlace(rows, { position, home }) {
+  const [last] = rows.filter((row) => row.status === 'completed').sort((a, b) => endOf(b) - endOf(a));
+  const moved = !last || new Date(position?.location_updated_at || 0).getTime() >= endOf(last);
+  return (moved && pinOf(position)) || pinOf(last) || pinOf(position) || home;
+}
+
+// Where they set off from and when: the stop they are at once its work is done, else where the truck is, now. A day nobody started
+// begins at its departure time.
+function startOf(rows, here, day) {
+  const { departureMin, date, nowMin } = day;
+  const started = rows.some((row) => ['completed', 'en_route', 'on_site'].includes(row.status));
+  const from = lastPlace(rows, day);
+  if (!here.length) return { from, at: started ? nowMin : Math.max(nowMin, departureMin) };
+  // Services done together at one stop are one stretch of work.
+  const work = here.reduce((sum, row) => sum + baseWorkDuration(row), 0);
+  const stop = { ...here[0], planning_exempt: true, window_start: null, window_end: null, estimated_duration_minutes: work };
+  return { from: pinOf(here[0]) || from, at: activeStopFreeAt(stop, stop, null, date, nowMin, stop.ramp_extra_minutes) };
+}
+
+// Late is the rule of the day list (owner 2026-12-23): leaving now, the drive there alone ends past the 2-hour window. Work still open
+// at earlier stops is not added.
+function isLate(row, from, nowMin) {
+  const range = effectiveWindowRange(row);
+  if (!range) return false;
+  const pin = pinOf(row);
+  return nowMin + (from && pin ? driveMin(from, pin) : 0) > range.endMin;
+}
+
+/**
+ * The stops one technician still has, in the order they drive them: [{ job_id, arrival_min, late }]. `arrival_min` is the minute of the
+ * day, null when it cannot be known: they are there already, no time is booked, or a stop before it has no pin.
+ */
+function arrivalsOf(rows, day) {
+  const open = rows.filter((row) => row.status !== 'completed');
+  const here = open.filter((row) => row.status === 'on_site');
+  // The stop they are driving to comes before the rest of the route.
+  const driving = open.filter((row) => row.status === 'en_route');
+  const ahead = [...driving, ...open.filter((row) => !here.includes(row) && !driving.includes(row))];
+  const start = startOf(rows, here, day);
+  const planned = ahead.map(feedRow);
+  attachPlannedBlocks(planned, { departureMin: start.at, home: start.from, blockedIntervals: day.blockedIntervals });
+  let from = start.from;
+  const coming = ahead.map((row, index) => {
+    const late = isLate(row, from, day.nowMin);
+    from = pinOf(row);
+    return { job_id: row.id, arrival_min: planned[index].plannedArrivalMin, late };
+  });
+  return [...here.map((row) => ({ job_id: row.id, arrival_min: null, late: false })), ...coming];
+}
+
+function loadRows(conn, date) {
+  return dayStopsQuery(conn, {
+    dateStr: date,
+    excludeStatuses: ['cancelled', 'rescheduled', 'skipped', 'no_show'],
+    select: [
+      ...COLUMNS.map((column) => `scheduled_services.${column}`),
+      'customers.address_line1 as customer_address_line1', 'customers.address_line2 as customer_address_line2',
+      'customers.city as customer_city', 'customers.zip as customer_zip',
+      ...guardedCoordSelects(conn),
+    ],
+  })
+    .whereNotNull('scheduled_services.technician_id')
+    .where(bookedVisitOrLiveHold)
+    .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.window_start ASC NULLS LAST, scheduled_services.created_at ASC');
+}
+
+/** Today's remaining stops of every technician: { [technicianId]: arrivalsOf }. One whose day cannot be worked out is left out. */
+async function loadLiveArrivals({ conn = db, now = new Date() } = {}) {
+  const date = etDateString(now);
+  const { hour, minute } = etParts(now);
+  const rows = await loadRows(conn, date);
+  const techIds = [...new Set(rows.map((row) => row.technician_id))];
+  if (!techIds.length) return {};
+  await require('../property-sizing-sync').attachPropertySizing(conn, rows);
+  await annotateRowRamps(conn, rows);
+  const [departureMin, homes, blocks, positions] = await Promise.all([
+    dayDepartureMinutes(conn),
+    loadTechStartPoints(conn, techIds),
+    loadDayScheduleBlocks(conn, date),
+    conn('tech_status').whereIn('tech_id', techIds).whereRaw("location_updated_at >= NOW() - INTERVAL '24 hours'").select('tech_id', 'lat', 'lng', 'location_updated_at'),
+  ]);
+  const byTech = {};
+  for (const id of techIds) {
+    const day = {
+      date, nowMin: hour * 60 + minute, departureMin, home: homeFromMap(homes, id),
+      position: positions.find((row) => row.tech_id === id), blockedIntervals: blockedIntervalsFor(blocks, id),
+    };
+    try {
+      byTech[id] = arrivalsOf(rows.filter((row) => row.technician_id === id), day);
+    } catch (err) {
+      logger.warn(`[live-arrivals] day not worked out for ${id}: ${err.message}`);
+    }
+  }
+  return byTech;
+}
+
+module.exports = { arrivalsOf, loadLiveArrivals };
