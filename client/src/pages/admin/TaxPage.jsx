@@ -1254,7 +1254,8 @@ export function ExpensesTab() {
           </Button>{" "}
         </div></MobileInlineFormReveal>
       )}
-      {summary.length > 0 && (
+      {expenses.length > 0 && (
+        <>
         <MoneySectionCard title="Schedule C categories">
           {summary.map((c, i) => (
             <ListRow
@@ -1265,8 +1266,6 @@ export function ExpensesTab() {
             />
           ))}
         </MoneySectionCard>
-      )}
-      {expenses.length > 0 && (
         <MoneySectionCard title={yearFilter}>
           {expenses.map((e) => (
             <ListRow
@@ -1277,6 +1276,7 @@ export function ExpensesTab() {
             />
           ))}
         </MoneySectionCard>
+        </>
       )}
       <ExpenseListFooter shown={expenses.length} total={expenseTotal} loading={loadingMore} error={moreError} onMore={loadMore} />
     </div>
