@@ -963,6 +963,8 @@ function patchedRow(row, patch, ctx, visitMethod = DEFAULT_METHOD) {
   return sizedForMethod(mergeRowPatch(before, patch), ctx, method);
 }
 
+const withPatches = (rows, patches) => rows.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row));
+
 // The products on the sheet: the house mix it opened with, plus what the tech
 // added from the picker. One product, one row (/complete keeps only the
 // first row per product); an added product's editor is open while the tech
@@ -994,8 +996,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     setRows((prev) => {
       const here = prev.find((row) => row.productId === product.id);
       if (!here) return [...prev, addedRow(product, visitMethod)];
-      const patches = here.active ? {} : tapPatches(prev, here); // on the sheet and off: on again, as a tap would
-      return prev.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row));
+      return here.active ? prev : withPatches(prev, tapPatches(prev, here)); // on the sheet and off: on again, as a tap would
     });
     setEditingId(product.id);
   }, [addedRow]);
@@ -1020,7 +1021,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
     return inserted;
   }, [ctx.products, serviceType, lane]);
   const scaleRows = useCallback((patches) => {
-    setRows((prev) => prev.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row)));
+    setRows((prev) => withPatches(prev, patches));
   }, []);
   const removeRow = useCallback((productId) => {
     removedIdsRef.current.add(String(productId));
