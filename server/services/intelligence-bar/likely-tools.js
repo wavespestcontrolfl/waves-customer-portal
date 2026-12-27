@@ -23,6 +23,8 @@ const INTENTS = [
   [/\b(?:ach|stripe|declined|payment (?:error|failed|attempt)|bank account)\b/, ['get_stripe_payment_intents', 'get_customer_invoices']],
   [/\b(?:call|ring|dial)\b (?:me|him|her|them|the|my)\b/, ['place_call']],
   [/\b(?:history|last (?:time|visit|call|text|talk|talked|spoke)|ever|did (?:they|he|she|we)|(?:they|he|she|customer) (?:said|told|asked|want(?:ed)?)|(?:which|what|right|correct) (?:email|phone|number))\b/, ['get_customer_history']],
+  [/\b(?:where (?:do )?(?:things|we) stand|what did i decide)\b/, ['get_customer_history']],
+  [/\b(?:remember|forget) (?:that|this|to|we|not|the|her|his|their|decision)\b/, ['remember_customer_decision', 'get_customer_history']],
   [/\bfamily\b/, ['link_customer_family']],
   [/\b(?:add|create|new)\b.*\b(?:customer|client|directory)\b/, ['create_customer']],
   [/\b(?:primary|secondary|extra|second|another) contact\b/, ['set_customer_service_contact']],

@@ -51,6 +51,17 @@ module.exports = {
     read: (h, s) => h.db('home_notes').where({ customer_id: s.customer.id }).first('body'),
     expect: () => ({ body: 'Ring twice.\nThe dog is friendly' }),
   }),
+  remember_customer_decision: onCustomer('remember: hold his bills for now', {
+    direct: true,
+    seed: async (cast) => {
+      const s = await person(cast, 'Decision');
+      cast.onRetire((db) => db('customer_decisions').where({ customer_id: s.customer.id }).del());
+      return s;
+    },
+    input: (s) => ({ customer_id: s.customer.id, action: 'no_charge', words: 'Hold his bills for now' }),
+    read: (h, s) => h.db('customer_decisions').where({ customer_id: s.customer.id }).first('action', 'words', 'source'),
+    expect: () => ({ action: 'no_charge', words: 'Hold his bills for now', source: 'bar' }),
+  }),
   bulk_update_customers: {
     seed: pair, ...aboutBoth('Set the lead source to referral for both'),
     input: (s) => ({ customer_ids: [s.customer.id, s.other.id], updates: { lead_source: 'referral' } }),
