@@ -334,6 +334,7 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
       { site: 'home', basis: 'per_gallon', unit: 'fl oz', rateMax: 1, serviceLines: ['pest'] }, { site: 'soil', basis: 'per_gallon', unit: 'fl oz', rateMax: 3, serviceLines: ['termite'] }]) });
     const site = await catalogRow(f, { name: 'Fixture Site', use_site_rates: JSON.stringify([{ site: 'yard', basis: 'per_1000', unit: 'fl oz', rateMax: 1, serviceLines: ['pest'] }]) });
     const band = await catalogRow(f, { name: 'Fixture Band', default_rate: '0.5-1', default_unit: 'fl_oz/gal', label_verified_at: new Date('2026-01-01'), service_lines: JSON.stringify(['pest']) });
+    const typed = await catalogRow(f, { name: 'Fixture Typed', max_label_rate_per_1000: 1, rate_unit: 'fl_oz' });
     const tank = await catalogRow(f, { name: 'Fixture Tank', max_label_rate_per_1000: 1, rate_unit: 'fl_oz' });
     const bait = await catalogRow(f, { name: 'Fixture Bait' });
     await mockPg('product_limits').insert({ product_id: bait.id, match_type: 'product', limit_type: 'min_interval_days', limit_value: 365, limit_unit: 'days', severity: 'hard_block' });
@@ -345,22 +346,23 @@ postgres('closeout: a hard product count limit flags, never refuses', () => {
         product(f, { productId: mix.id, rate: 2, rateUnit: 'fl_oz/gal', totalAmount: 2, amountUnit: 'fl_oz' }),
         product(f, { productId: site.id, rate: 2, rateUnit: 'fl_oz', totalAmount: 2, amountUnit: 'fl_oz' }),
         product(f, { productId: band.id, rate: 1.5, rateUnit: 'fl_oz/gal', totalAmount: 2, amountUnit: 'fl_oz' }),
+        { ...product(f, { productId: typed.id, totalAmount: 4, amountUnit: 'fl_oz', areaValue: 2000, areaUnit: 'sqft' }), rate: null, rateUnit: null },
         product(f, { productId: tank.id, rate: 4, rateUnit: 'oz', totalAmount: 4, amountUnit: 'oz' }),
         product(f, { productId: bait.id, rate: 1, rateUnit: 'lb', totalAmount: 1, amountUnit: 'lb' }),
       ] }) };
       const { completeScheduledService } = require('../services/complete-scheduled-service');
       expect((await completeScheduledService(input)).status).toBe(200);
       const rung = await labelBells(f);
-      expect(rung.map((row) => row.metadata.limitType).sort()).toEqual([...Array(4).fill('label_rate'), 'min_interval_days']);
-      expect(rung.filter((row) => row.metadata.limitType === 'label_rate').map((row) => row.metadata.productId).sort()).toEqual([strong.id, mix.id, site.id, band.id].sort());
+      expect(rung.map((row) => row.metadata.limitType).sort()).toEqual([...Array(5).fill('label_rate'), 'min_interval_days']);
+      expect(rung.filter((row) => row.metadata.limitType === 'label_rate').map((row) => row.metadata.productId).sort()).toEqual([strong.id, mix.id, site.id, band.id, typed.id].sort());
       expect(rung.find((row) => row.metadata.productId === mix.id).detail).toMatch(/2 fl oz a gallon is over the label maximum of 1 fl oz a gallon/);
       await mockPg('service_completion_attempts').where({ service_id: f.serviceId }).update({ status: 'side_effects_pending' });
       expect((await completeScheduledService(input)).status).toBe(200);
-      expect(await labelBells(f)).toHaveLength(5);
+      expect(await labelBells(f)).toHaveLength(6);
     } finally {
       await cleanup(f);
       await mockPg('product_limits').where({ product_id: bait.id }).del();
-      await mockPg('products_catalog').whereIn('id', [strong.id, exact.id, mix.id, site.id, band.id, tank.id, bait.id]).del();
+      await mockPg('products_catalog').whereIn('id', [strong.id, exact.id, mix.id, site.id, band.id, typed.id, tank.id, bait.id]).del();
     }
   });
 

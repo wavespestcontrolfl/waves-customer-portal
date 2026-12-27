@@ -27,7 +27,7 @@ const recordedRows = (k, recordId) => k('property_application_history as pah')
   .join('products_catalog as pc', 'pc.id', 'pah.product_id')
   .where({ 'pah.service_record_id': recordId }).whereNull('pah.retracted_at')
   .orderBy('pah.id')
-  .select('pah.product_id', 'pah.application_rate', 'pah.rate_unit', 'pah.area_addon_key', 'pc.name', 'pc.max_label_rate_per_1000', 'pc.rate_unit as label_unit',
+  .select('pah.product_id', 'pah.application_rate', 'pah.rate_unit', 'pah.quantity_applied', 'pah.quantity_unit', 'pah.area_treated_sqft', 'pah.area_addon_key', 'pc.name', 'pc.max_label_rate_per_1000', 'pc.rate_unit as label_unit',
     'pc.use_site_rates', 'pc.label_verified_at', 'pc.service_lines', 'pc.default_rate', 'pc.default_unit');
 
 // "fl_oz/gal" is a strength; "fl_oz" and "fl_oz/1000sf" are both an amount on 1,000 sq ft. Another basis (a spot, a placement) is not judged.
@@ -35,6 +35,13 @@ function rateBasis(rawUnit) {
   const [unit, per = '1000'] = String(rawUnit || '').toLowerCase().replace(/[_,]/g, ' ').split('/').map((part) => part.trim());
   const basis = /^gal(lon)?$/.test(per) ? 'gal' : /^1 ?0{3}( ?(sf|sq ?ft))?$|^1k$/.test(per) && '1k';
   return unit && basis ? { unit, basis } : null;
+}
+
+// What the row says was put down: its rate, else (an amount typed by hand carries none) its amount over the area it names.
+function recordedRate(row) {
+  if (Number(row.application_rate) > 0) return { ...rateBasis(row.rate_unit), rate: Number(row.application_rate) };
+  const rate = Number(row.quantity_applied) / (Number(row.area_treated_sqft) / 1000);
+  return Number.isFinite(rate) ? { ...rateBasis(row.quantity_unit), rate: Number(rate.toFixed(3)) } : {};
 }
 
 // The most the label allows in the rate's own unit: the catalog's maximum on 1,000 sq ft, else the highest of the label uses on
@@ -55,9 +62,8 @@ const ROUNDING = 0.00051;
 function rateFindings(rows, serviceLine) {
   const highest = new Map();
   for (const row of rows.filter(({ name, area_addon_key: addOn }) => !addOn && !/13-0-13/.test(name))) {
-    const written = rateBasis(row.rate_unit);
-    const max = written && labelMaxFor(row, written, serviceLine);
-    const rate = Number(row.application_rate);
+    const { rate, ...written } = recordedRate(row);
+    const max = written.basis ? labelMaxFor(row, written, serviceLine) : 0;
     if (max > 0 && rate > max + ROUNDING && !(highest.get(row.product_id)?.rate >= rate)) highest.set(row.product_id, { row, rate, max, written });
   }
   return [...highest.values()].map(({ row, rate, max, written: { unit, basis } }) => ({
