@@ -74,9 +74,6 @@
       "browser-popup": 3,
       "raw-hex-color": 6
     },
-    "client/src/components/admin/ToolActivityList.jsx": {
-      "raw-hex-color": 6
-    },
     "client/src/components/admin/VisitProtocol.jsx": {
       "raw-hex-color": 2
     },
