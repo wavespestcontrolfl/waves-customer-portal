@@ -5,6 +5,7 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { isOnVisit } from './productLinesTestKit';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
 import { clearGuidedPhotoQueue } from '../../lib/photo-local-queue';
 
@@ -102,8 +103,8 @@ describe('no neonicCap in the context', () => {
 
 describe('a month product with last time\'s amount', () => {
   const opensOn = async (last, neonicCap) => {
-    await readyVisit({ ...BASE_CONTEXT, neonicCap, monthProducts: [{ productId: 'merit', method: 'foliar_spray', lastAmount: { totalAmount: last, amountUnit: 'fl_oz' } }] });
-    return !screen.queryByText('Tap if applied');
+    await readyVisit({ ...BASE_CONTEXT, neonicCap, monthProducts: [{ productId: 'iron', method: 'foliar_spray' }, { productId: 'merit', method: 'foliar_spray', lastAmount: { totalAmount: last, amountUnit: 'fl_oz' } }] });
+    return isOnVisit('Merit 2F');
   };
   test('starts on with room under the yearly limit', async () => { expect(await opensOn(3, NEONIC_CAP)).toBe(true); });
   test('starts off when it would pass the yearly limit', async () => { expect(await opensOn(4, NEONIC_CAP)).toBe(false); });
