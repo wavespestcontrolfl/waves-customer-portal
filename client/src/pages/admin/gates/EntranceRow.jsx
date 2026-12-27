@@ -11,8 +11,8 @@ const confirmEntrance = (id) => adminFetch(`/admin/neighborhood-access/entries/$
 // What stands at the end of a row: the code, or a few words. More of them, or words beside a button, read better under the name.
 const endOf = ({ code, instructions }, why) => code || (!why && instructions?.length <= 40 ? instructions : null);
 
-/** In a list of several neighborhoods the row leads with its own, `hood`, and `to` opens that one. */
-export default function EntranceRow({ entry, hood, to, onChanged }) {
+/** A technician (`own`) reads why it waits and corrects the code under Edit. In a list of several neighborhoods the row leads with its own, `hood`, and `to` opens that one. */
+export default function EntranceRow({ entry, hood, to, own = false, onChanged }) {
   const [state, setState] = useState({}); // { busy, failed }
   const { id, gateLabel, accessType, instructions, markedWrongAt } = entry;
   const why = whyConfirm(entry);
@@ -34,7 +34,7 @@ export default function EntranceRow({ entry, hood, to, onChanged }) {
         {instructions && instructions !== end && <span className="block whitespace-pre-line">{instructions}</span>}
         {why && !(hood && why === NOT_CONFIRMED) && <span className={markedWrongAt ? 'block text-alert-fg' : 'block'}>{why}</span>}
       </>}
-      action={why && <Button aria-label={`Confirm ${hood ? `${hood.name}, ` : ''}${gateLabel}`} loading={Boolean(state.busy)} onClick={confirmIt}>Confirm</Button>}>
+      action={why && !own && <Button aria-label={`Confirm ${hood ? `${hood.name}, ` : ''}${gateLabel}`} loading={Boolean(state.busy)} onClick={confirmIt}>Confirm</Button>}>
       <ActionFeedback error className="px-4 pb-3">{state.failed}</ActionFeedback>
     </OpenRow>
   );

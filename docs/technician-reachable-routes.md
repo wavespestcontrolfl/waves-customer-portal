@@ -219,6 +219,9 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/lawn-assessment/mowing-day` | admin-lawn-assessment |
 | POST | `/api/admin/lawn-assessment/photos/:photoId/original` | admin-lawn-assessment |
 | GET | `/api/admin/lawn-assessment/service/:serviceId` | admin-lawn-assessment |
+| GET | `/api/admin/neighborhood-access/mine` | admin-neighborhood-access |
+| POST | `/api/admin/neighborhood-access/mine/:neighborhoodId/entries` | admin-neighborhood-access |
+| PATCH | `/api/admin/neighborhood-access/mine/entries/:id` | admin-neighborhood-access |
 | POST | `/api/admin/neighborhood-access/visits/:visitId/entries` | admin-neighborhood-access |
 | POST | `/api/admin/neighborhood-access/visits/:visitId/entries/:entryId/worked` | admin-neighborhood-access |
 | POST | `/api/admin/neighborhood-access/visits/:visitId/entries/:entryId/wrong` | admin-neighborhood-access |

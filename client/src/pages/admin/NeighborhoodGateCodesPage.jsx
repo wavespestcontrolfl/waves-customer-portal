@@ -50,9 +50,12 @@ function useVersion(openId) {
   return [version, reload];
 }
 
-export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
+/** For a technician: the neighborhoods on their route now, each with its codes to add or correct (owner 2026-12-27). The rest is the office's. */
+export default function NeighborhoodGateCodesPage({ renderHubHeader, isAdmin = true }) {
   const [params, setParams] = useSearchParams();
-  const { view, openId } = readAddress(params);
+  const address = readAddress(params);
+  const { openId } = address;
+  const view = isAdmin ? address.view : "neighborhoods";
   const [version, reload] = useVersion(openId);
   const [search, setSearch] = useState("");
   const [words, setWords] = useState("");
@@ -78,12 +81,12 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
     setPicking(false);
     setPinTo(hood);
   };
-  const list = { words, version, onOpen: openNeighborhood };
+  const list = { own: !isAdmin, words, version, onOpen: openNeighborhood };
 
   return (
     <>
       {/* A Schedule tab: its views are the second row of the Schedule header. */}
-      {renderHubHeader({
+      {renderHubHeader(!isAdmin ? {} : {
         secondarySections: VIEWS,
         secondaryActiveKey: view,
         onSecondaryChange: (key) => setParam("view", key === "neighborhoods" ? "" : key),
@@ -95,14 +98,14 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
       })}
       <UiSurface density="comfortable" className="min-h-full pb-36 md:pb-6">
         <div className="ui-field mb-3">
-          <SearchInput aria-label="Search people, addresses or neighborhoods" id="gate-code-search" value={search} onChange={(event) => setSearch(event.target.value)} />
+          <SearchInput aria-label={isAdmin ? "Search people, addresses or neighborhoods" : "Search neighborhoods"} id="gate-code-search" value={search} onChange={(event) => setSearch(event.target.value)} />
         </div>
         {view === "review" && <Review words={words} version={version} linkTo={(id) => ({ search: withParam("neighborhood", id)(params).toString() })} />}
         {view === "neighborhoods" && <HoodList key={view} {...list} />}
         {view === "missing" && <HoodList key={view} missing {...list} />}
         {view === "entrances" && <Entrances words={words} version={version} scan={scan} addTo={pinTo} onAddTo={setPinTo} />}
         {picking && <NewEntrance onPick={picked} onClose={() => setPicking(false)} />}
-        {openId && <NeighborhoodSheet key={openId} id={openId} adding={addingTo === openId} onClose={() => openNeighborhood("")} onChanged={reload} onMerged={(target) => openNeighborhood(target.id)} />}
+        {openId && <NeighborhoodSheet key={openId} id={openId} own={!isAdmin} adding={addingTo === openId} onClose={() => openNeighborhood("")} onChanged={reload} onMerged={(target) => openNeighborhood(target.id)} />}
       </UiSurface>
     </>
   );

@@ -343,3 +343,14 @@ it("Missing lists the ones without a code, keeps the search, and Add opens the b
   fireEvent.change(box, { target: { value: "none" } });
   expect(await screen.findByText("Nothing matches.")).toBeInTheDocument();
 });
+
+it("shows a technician only the neighborhoods on their route, with no office views or New", async () => {
+  rawAdminFetch.mockImplementation(() => response({ total: 1, neighborhoods: [{ id: ONE_ID, name: "Synthetic Oaks", county: "Manatee", mergedIn: [], entries: [entry()] }] }));
+  render(<MemoryRouter initialEntries={["/?view=review"]}><GateCodesTab isAdmin={false} renderHubHeader={(own) => <AdminCommandHeader title="Schedule" {...own} />} /></MemoryRouter>);
+  expect(await screen.findByRole("button", { name: /^Synthetic Oaks/ })).toBeInTheDocument();
+  expect(rows("Neighborhoods")).toEqual(["Synthetic OaksManatee County"]);
+  expect(screen.queryByRole("button", { name: /New|Review|Missing|Entrances/ })).toBeNull();
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search neighborhoods" }), { target: { value: "oaks" } });
+  await waitFor(() => expect(rawAdminFetch.mock.calls.at(-1)[0]).toBe("/admin/neighborhood-access/mine?q=oaks&limit=200&offset=0"));
+  expect(rawAdminFetch.mock.calls.every(([path]) => path.startsWith("/admin/neighborhood-access/mine?"))).toBe(true);
+});
