@@ -5,10 +5,11 @@ import React, { useState } from "react";
 import { moaText } from "../../lib/moa-text";
 import { EPA_REG_PATTERN } from "../../lib/product-label";
 import { ProductPicture } from "../schedule/SlideParts";
+import { ProductDocument } from "../ProductDocumentLink";
 import { ActionFeedback, Card, CardBody } from "../ui";
 import { matchingProducts } from "./fieldProductSearch";
 import { counted } from "./mixUses";
-import { DocLink, ProductLinks } from "./ServiceSopSheet";
+import { DocLink, ProductLinks, documentsOf } from "./ServiceSopSheet";
 import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
 import useLibraryData from "./useLibraryData";
 import useProducts from "./useProducts";
@@ -17,8 +18,10 @@ export const productNote = ({ formulation, epa, archived }) => [formulation, EPA
 
 const PART = { heading: "Table heading", instructions: "Instructions", restriction: "Restriction" };
 
+const sameFile = (page, label) => Boolean(label) && page.split("#")[0] === label.split("#")[0];
+
 // The label's own table heading, the rate, then what the label says about using it, each with its page.
-function RatePassage({ use }) {
+function RatePassage({ product, use }) {
   const context = use.context || [];
   const headings = context.filter((part) => part.kind === "heading");
   return (
@@ -26,7 +29,8 @@ function RatePassage({ use }) {
       {[...headings, use, ...context.filter((part) => !headings.includes(part))].map((part, i) => (
         <div key={i}>
           <p className="m-0 whitespace-pre-line break-words">{part.quote}</p>
-          <DocLink href={part.url}>{`${PART[part.kind] || "Label"} · Page ${part.page}`}</DocLink>
+          {/* A page number is only good in the edition it was read from. */}
+          <DocLink href={part.url} document={sameFile(part.url, product.labelUrl) ? documentsOf(product)("label", part.page) : undefined}>{`${PART[part.kind] || "Label"} · Page ${part.page}`}</DocLink>
         </div>
       ))}
     </div>
@@ -46,7 +50,7 @@ function Rates({ product, question }) {
       {!match.noMatch && !direct && <li className="px-4 py-3">Choose the label use that matches the job.</li>}
       {uses.map((use, i) => (
         <OpenRow key={i} name={[use.useSite, use.targets, use.method].filter(Boolean).join(" · ")} expanded={open === i} onOpen={() => setOpen(open === i ? null : i)}>
-          <RatePassage use={use} />
+          <RatePassage product={product} use={use} />
         </OpenRow>
       ))}
     </RowCard>
@@ -79,6 +83,7 @@ export default function ProductSheet({ product, question = "", onClose }) {
   const whole = product.directions || product.documentOnly;
   const { data, error, retry } = useLibraryData(whole ? "" : `productId=${product.id}`);
   const full = whole ? product : data?.products?.[0];
+  const [page, setPage] = useState(null);
   return (
     <InfoSheet title={product.product} note={productNote(full || product)} onClose={onClose}>
       {error && <ActionFeedback error onRetry={retry}>Could not load this product.</ActionFeedback>}
@@ -90,9 +95,10 @@ export default function ProductSheet({ product, question = "", onClose }) {
         </CardBody></Card>
         <LabelFacts id={product.id} />
         <Rates product={full} question={question} />
-        {full.labelUrl && full.sections?.length > 0 && <RowCard title="Label pages">
-          {full.sections.map(({ title, page }) => <OpenRow key={page} name={title} note={`Page ${page}`} href={`${full.labelUrl}#page=${page}`} />)}
+        {full.sections?.length > 0 && <RowCard title="Label pages">
+          {full.sections.map((section) => <OpenRow key={section.page} name={section.title} note={`Page ${section.page}`} onOpen={() => setPage(section.page)} />)}
         </RowCard>}
+        {page && <ProductDocument {...documentsOf(full)("label", page)} url={full.labelUrl} onClose={() => setPage(null)} />}
       </>}
     </InfoSheet>
   );

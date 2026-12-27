@@ -10,6 +10,7 @@ import ProtocolMixTable from "../../components/admin/ProtocolMixTable";
 import { moaText } from "../../lib/moa-text";
 import { formatGenericTag, genericForProduct } from "../../lib/approved-product-generics";
 import TreeShrubFieldGuide from "../../components/admin/TreeShrubFieldGuide";
+import ProductDocumentLink from "../../components/ProductDocumentLink";
 import { EPA_REG_PATTERN, productLabelLink } from "../../lib/product-label";
 import { tankCoverageLines, tankFillLines } from "./protocolTankOptions";
 import {
@@ -549,30 +550,20 @@ function groupText(groups = {}) {
     .join(" · ");
 }
 
+const DOCUMENT_LINK = "inline-flex min-h-11 cursor-pointer items-center border-0 bg-transparent p-0 text-14 underline text-ink-primary hover:text-zinc-900";
+
 function LabelLinks({ product, className }) {
   const labelLink = productLabelLink(product);
   if (!labelLink && !product?.sdsUrl) return null;
   return (
     <div className={cn("flex gap-2 flex-wrap", className)}>
       {labelLink && (
-        <a
-          href={labelLink.href}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex min-h-11 items-center text-14 underline text-ink-primary hover:text-zinc-900"
-        >
-          {labelLink.text} ↗
-        </a>
+        <ProductDocumentLink product={product} type={product.labelUrl && "label"} url={labelLink.href} className={DOCUMENT_LINK}>
+          {labelLink.text}{!product.labelUrl && " ↗"}
+        </ProductDocumentLink>
       )}
       {product?.sdsUrl && (
-        <a
-          href={product.sdsUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex min-h-11 items-center text-14 underline text-ink-primary hover:text-zinc-900"
-        >
-          SDS ↗
-        </a>
+        <ProductDocumentLink product={product} type="sds" url={product.sdsUrl} className={DOCUMENT_LINK}>SDS</ProductDocumentLink>
       )}
     </div>
   );

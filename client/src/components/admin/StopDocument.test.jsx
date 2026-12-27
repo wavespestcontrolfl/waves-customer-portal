@@ -28,7 +28,7 @@ test('a label opens over the stop at its one page on file, and closing it lets t
   expect(openProductDocument).not.toHaveBeenCalled();
   openLabel();
   expect(await screen.findByText('Page 21 of 33')).toBeInTheDocument();
-  expect(openProductDocument).toHaveBeenCalledWith('p1', 'label', expect.anything());
+  expect(openProductDocument).toHaveBeenCalledWith('p1', 'label', 'https://maker.example/label.pdf', expect.anything());
   await waitFor(() => expect(screen.getByTitle('drawn 21')).toBeInTheDocument());
   fireEvent.click(screen.getByRole('button', { name: 'Next' }));
   expect(screen.getByText('Page 22 of 33')).toBeInTheDocument();

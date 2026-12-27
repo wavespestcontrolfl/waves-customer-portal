@@ -12,7 +12,7 @@ const TONES = { alert: "text-alert-fg", strong: "font-medium", "strong-alert": "
 
 const TextRow = ({ children }) => <li className="break-words border-t border-hairline border-zinc-200 px-4 py-3 first:border-t-0">{children}</li>;
 
-function Block({ block }) {
+function Block({ block, product }) {
   if (block.name) return <OpenRow name={block.name} value={block.value} />;
   if (block.fact) {
     return <TextRow>
@@ -30,7 +30,7 @@ function Block({ block }) {
   if (block.links) {
     return <TextRow>
       <div className="flex flex-wrap items-center gap-x-5">
-        {block.links.map(({ text, href }) => (href ? <DocLink key={text} href={href}>{text}</DocLink> : <span key={text}>{text}</span>))}
+        {block.links.map(({ text, href, type }) => (href ? <DocLink key={text} href={href} document={{ product, type }}>{text}</DocLink> : <span key={text}>{text}</span>))}
       </div>
     </TextRow>;
   }
@@ -45,7 +45,7 @@ export default function ProtocolTankSheet({ plan, safetyRules = [] }) {
       {sheet.sections.map(({ title, productId, amount, blocks }, index) => (
         <RowCard key={`${title}-${index}`} title={title}>
           {amount && <OpenRow picture={<ProductPhotoById productId={productId} size={44} />} name={amount} />}
-          {blocks.map((block, i) => <Block key={i} block={block} />)}
+          {blocks.map((block, i) => <Block key={i} block={block} product={{ id: productId, name: title }} />)}
         </RowCard>
       ))}
     </UiSurface>
