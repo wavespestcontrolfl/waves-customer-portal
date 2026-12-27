@@ -585,13 +585,13 @@ function MarkEmail({ onMarked }) {
   };
   return (
     <form className="mb-3 flex flex-wrap items-end gap-3" onSubmit={submit}>
-      <div className="min-w-0 basis-full md:basis-96">
+      <div className="min-w-0 flex-1 md:flex-none md:basis-96">
         <Field id="bid-mark-email" label="Email link">
           <Input value={emailId} onChange={(event) => setEmailId(event.target.value)} placeholder="Paste the email link" autoComplete="off" />
         </Field>
       </div>
       <Button type="submit" disabled={busy || !emailId.trim()}>Add</Button>
-      {message.text && <ActionFeedback error={message.error}>{message.text}</ActionFeedback>}
+      {message.text && <ActionFeedback error={message.error} className="basis-full">{message.text}</ActionFeedback>}
     </form>
   );
 }
