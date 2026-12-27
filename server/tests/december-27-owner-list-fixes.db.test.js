@@ -1,4 +1,4 @@
-// Migrations 20261227234000, 20261227235000 and 20261227235500 on real PostgreSQL, one rolled-back transaction per test.
+// Migrations 20261227234000, 20261227235000, 20261227235500, 20261227235700 and 20261227235800 on real PostgreSQL, one rolled-back transaction per test.
 // CI runs a DB suite only when it carries this exact line (tests.yml greps for it).
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
@@ -6,6 +6,8 @@ jest.mock('../models/db', () => jest.fn(() => { throw new Error('Migrations must
 const shown = require('../models/migrations/20261227234000_technicians_see_our_products');
 const gentrol = require('../models/migrations/20261227235000_gentrol_igr_concentrate');
 const equipment = require('../models/migrations/20261227235500_second_station_key_one_big_battery');
+const noEc3 = require('../models/migrations/20261227235700_gentrol_ec3_none_on_hand');
+const msm = require('../models/migrations/20261227235800_msm_turf_current_epa_number');
 const { resolveCatalogProductForName } = require('../services/completion-product-defaults');
 
 postgres('December 27 owner list fixes (live Postgres)', () => {
@@ -66,5 +68,24 @@ postgres('December 27 owner list fixes (live Postgres)', () => {
       { name: 'Trelona bait station key', kit_key: 'bait_station_key', serial_number: 'A1', status: 'active' },
       { name: 'Trelona bait station key #2', kit_key: 'bait_station_key', serial_number: null, status: 'active' },
     ]);
+  });
+
+  test('Complete EC3 goes to none on hand; stock received since then is left alone', async () => {
+    const ec3 = await product('Gentrol Complete EC3', { inventory_on_hand: 10.67, inventory_unit: 'fl_oz' });
+    const onHand = async () => Number((await trx('products_catalog').where({ id: ec3.id }).first()).inventory_on_hand);
+    await noEc3.up(trx);
+    expect(await onHand()).toBe(0);
+    await trx('products_catalog').where({ id: ec3.id }).update({ inventory_on_hand: 16 });
+    await noEc3.up(trx);
+    expect(await onHand()).toBe(16);
+  });
+
+  test('MSM Turf takes the number on the bottle, and only from the old number', async () => {
+    const old = await product('QP MSM 60DF Turf Herbicide', { epa_reg_number: '66222-146-73220' });
+    const other = await product('MSM from another maker', { epa_reg_number: '228-373' });
+    await msm.up(trx);
+    const rows = await trx('products_catalog').whereIn('id', [old.id, other.id]).select('name', 'epa_reg_number', 'container_size');
+    expect(Object.fromEntries(rows.map((row) => [row.name, [row.epa_reg_number, row.container_size]])))
+      .toEqual({ 'QP MSM 60DF Turf Herbicide': ['53883-430', '8 oz'], 'MSM from another maker': ['228-373', null] });
   });
 });
