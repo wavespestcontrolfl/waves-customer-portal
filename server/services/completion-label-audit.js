@@ -15,7 +15,7 @@ const { savepointRead } = require('../utils/savepoint-read');
 const { etCalendarDayOf } = require('../utils/datetime-et');
 const { detectServiceLine } = require('./service-report/service-line-configs');
 const { rateUnitsMatch } = require('./waveguard-approval-engine');
-const { COUNTED_NAME_SOURCE } = require('../../shared/taurus-concentration.cjs');
+const { COUNTED_NAME_SOURCE, flOzPerGal } = require('../../shared/taurus-concentration.cjs');
 const { resolveProductUseSites } = require('./product-use-rates');
 const { HIGH_RATE_TYPE, FIPRONIL_TYPE, NEONIC_TYPE, GRASS_TYPE, savedRuleFindings } = require('./completion-office-findings');
 
@@ -58,10 +58,17 @@ function labelMaxFor(row, { unit, basis }, serviceLine) {
 }
 
 // Taurus, Termidor and Navigator SC in termite work: 1.6 fl oz a gallon (0.125%) in the soil only, 0.8 (0.06%) for spots, wood and
-// foam, as the finish screen's termiteMixNote says (client lib/taurus-yearly-limit.js).
-const TERMITE_SPOT_MAX = 0.8;
-const isTermiteSpot = ({ name, application_method: ledger, product_method: product }, { basis }, serviceLine) => serviceLine === 'termite' && basis === 'gal'
-  && new RegExp(COUNTED_NAME_SOURCE, 'i').test(name) && !/soil|drench|trench|slab/i.test(ledger || product || '');
+// foam, as the finish screen's termiteMixNote says (client lib/taurus-yearly-limit.js). Null for any other row.
+function termiteMix({ name, application_rate: rate, rate_unit: unit, application_method: ledger, product_method: product }, serviceLine) {
+  const perGal = serviceLine === 'termite' && new RegExp(COUNTED_NAME_SOURCE, 'i').test(name) ? flOzPerGal(rate, unit) : null;
+  return perGal && { rate: Number(perGal.toFixed(3)), unit: 'fl oz', basis: 'gal', max: /soil|drench|trench|slab/i.test(ledger || product || '') ? 1.6 : 0.8 };
+}
+
+// A row's own rate beside the most its label allows (zero = nothing to judge by).
+function judged(row, serviceLine) {
+  const written = recordedRate(row);
+  return { ...written, max: written.basis ? labelMaxFor(row, written, serviceLine) : 0 };
+}
 
 // A recorded rate is kept to three decimals and a label maximum to four, so half a thousandth over is still at the maximum.
 const ROUNDING = 0.00051;
@@ -70,9 +77,7 @@ const ROUNDING = 0.00051;
 function rateFindings(rows, serviceLine) {
   const highest = new Map();
   for (const row of rows.filter(({ name, area_addon_key: addOn }) => !addOn && !/13-0-13/.test(name))) {
-    const { rate, ...written } = recordedRate(row);
-    const siteMax = written.basis ? labelMaxFor(row, written, serviceLine) : 0;
-    const max = isTermiteSpot(row, written, serviceLine) ? Math.min(siteMax, TERMITE_SPOT_MAX) : siteMax;
+    const { rate, max, ...written } = termiteMix(row, serviceLine) || judged(row, serviceLine);
     if (max > 0 && rate > max + ROUNDING && !(highest.get(row.product_id)?.rate >= rate)) highest.set(row.product_id, { row, rate, max, written });
   }
   return [...highest.values()].map(({ row, rate, max, written: { unit, basis } }) => ({

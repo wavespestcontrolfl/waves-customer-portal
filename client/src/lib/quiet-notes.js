@@ -7,7 +7,7 @@ const sentencesOf = (note, keep) => note.split(" · ").map((part) => part.split(
 export const withoutYearly = (note) => sentencesOf(note, (sentence) => !/\byear/i.test(sentence));
 
 // A check that did not run (its history did not load, or it needs an amount, an area or a number on file), or the weather's own.
-export const isUnread = (text) => /could not be|unavailable|did ?n[o’']?t load|(?:can|cannot) be checked|needed to check|(?:limit|rate) on file|not yet verified|spray check|weather review/i.test(text || "");
+export const isUnread = (text) => /could not be|unavailable|did ?n[o’']?t load|(?:can|cannot) be checked|needed to check|(?:limit|rate) on file|not yet verified|spray check|weather review|earlier applications? not counted|is not on this visit/i.test(text || "");
 export const unreadOnly = (text) => sentencesOf(text, isUnread);
 
 // Of a product's grass notes (server config/grass-notes.js, lawn-product-grass-warnings.js), only what it may be mixed with and the heat.

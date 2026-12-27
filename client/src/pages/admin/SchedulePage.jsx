@@ -7014,11 +7014,13 @@ function RestockRequestButton({ productId, name, order, serviceId, corner = fals
 // grass shows its reason as a warning beside the rate; the rate always shows (owner 2026-11-26). `pending`: the card is being read again, so no rate
 // from the old read shows (the card's header says "Checking the amounts…").
 export function JobCardGoverned({ governed, D, pending = false }) {
+  const noteOf = useQuiet(unreadOnly);
   if (!governed) return null;
+  const rateNote = noteOf(governed.rateNote);
   const rate = (
     <>
       <div>Rate: {governed.rate}</div>
-      {governed.rateNote && <ProductWarning><div role="alert" style={{ color: D.red }}>Warning: {governed.rateNote}</div></ProductWarning>}
+      {rateNote && <div role="alert" style={{ color: D.red }}>Warning: {rateNote}</div>}
     </>
   );
   return (

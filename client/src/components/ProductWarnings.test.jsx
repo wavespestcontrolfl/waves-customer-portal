@@ -190,7 +190,7 @@ it("a check that did not run is still said wherever its warning would stand", ()
     [pest(null), "Skip Taurus: yearly count unavailable."],
   ];
   for (const [screen, unread] of screens) expect(textWith(false, screen)).toContain(unread);
-  expect(["Merit 2F: bed area needed to check the yearly limit.", "Merit 2F: enter the amount in fl oz so the yearly limit can be checked.", "IRAC 4A rotation check unavailable — verify before applying"].every(isUnread)).toBe(true);
+  expect(["Merit 2F: bed area needed to check the yearly limit.", "Merit 2F: enter the amount in fl oz so the yearly limit can be checked.", "IRAC 4A rotation check unavailable — verify before applying", "Merit 2F left this year: 3 fl oz of 10 (2 earlier applications not counted)"].every(isUnread)).toBe(true);
   expect(["Yearly limit reached.", "Merit 2F: 2 applications already made this year. The label allows 2.", "IRAC 4A last used Dec 2", "Summer blackout."].some(isUnread)).toBe(false);
 });
 

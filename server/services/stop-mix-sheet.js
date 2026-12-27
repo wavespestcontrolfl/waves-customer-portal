@@ -92,11 +92,11 @@ const limitsOf = ({ governed, yearUse }, rows, shown) => [...new Set([...addOnFa
 
 // A limit whose history did not load is not a product warning (the client's lib/quiet-notes.js).
 // Nor are the weather and a number that is not on file.
-const isUnread = (text) => /could not be|unavailable|(?:limit|rate) on file|not yet verified|spray check/i.test(text || '');
+const isUnread = (text) => /could not be|unavailable|(?:limit|rate) on file|not yet verified|spray check|is not on this visit/i.test(text || '');
 const unreadOf = (text) => (text || '').split(/(?<=\.)\s+| · /).filter(isUnread);
 // `shown` false (tech-alerts.js): how the label says to use it and the weather, and no product warning.
 const warningsOf = (product, rows, shown) => [...new Set([
-  ...(shown ? [product.yearUse?.alert, product.amountNote, product.governed?.rateNote] : [product.yearUse?.alert, product.amountNote].flatMap(unreadOf)),
+  ...(shown ? [product.yearUse?.alert, product.amountNote, product.governed?.rateNote] : [product.yearUse?.alert, product.amountNote, product.governed?.rateNote].flatMap(unreadOf)),
   ...['required', 'conditions', 'notes'].flatMap((kind) => product.lawnDose?.[kind] || []),
   ['hold', 'caution'].includes(product.verdict) && product.verdictReason,
   product.verdictAction,

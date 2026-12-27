@@ -50,5 +50,9 @@ test('termite spot and foam work over 0.8 fl oz a gallon reaches the office, and
   expect(await ratesFor([row({ application_method: 'spot_treatment' })])).toEqual(OVER);
   expect(await ratesFor([row({ product_method: 'foam' })])).toEqual(OVER);
   expect(await ratesFor([row({ application_method: 'soil_drench' })])).toEqual([]);
+  // The same strength in another unit, and with nothing on file to judge by.
+  expect(await ratesFor([row({ application_rate: '1.2', rate_unit: 'oz/gal', application_method: 'foam', use_site_rates: [] })])).toEqual(OVER);
+  expect(await ratesFor([row({ application_rate: '120', rate_unit: 'fl_oz/100gal', application_method: 'foam' })])).toEqual(OVER);
+  expect(await ratesFor([row({ application_rate: '0.8', application_method: 'foam' })])).toEqual([]);
   expect(await ratesFor([row({ application_method: 'soil_drench', application_rate: '1.8' })])).toEqual(['Taurus SC rate 1.8 fl oz/gal exceeds label max 1.6 fl oz/gal.']);
 });
