@@ -44,7 +44,7 @@ describe('staff field checks', () => {
     ]);
     // The staff entry carries them too: the Pest ID list, and a stop's screen.
     const entries = sourceFiles(SERVER).filter((f) => /species-staff-entry'/.test(fs.readFileSync(f, 'utf8')));
-    expect(entries.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/diagnose-answers.js', 'services/stop-reference.js']);
+    expect(entries.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/diagnose-answers.js', 'services/diagnose-read.js', 'services/stop-reference.js']);
     // The Diagnose answers name problems by the staff entry: the owner's list, and a staff read of a photo.
     const answers = sourceFiles(SERVER).filter((f) => /\/diagnose-answers'/.test(fs.readFileSync(f, 'utf8')));
     expect(answers.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/admin-protocols.js', 'services/diagnose-read.js']);

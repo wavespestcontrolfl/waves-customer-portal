@@ -156,6 +156,8 @@ describe('photos that may be kept', () => {
     expect(await kept({ no_writing: [1, 2] })).toBe(2);
     expect(await kept({ no_writing: [1] })).toBe(0);
     expect(await kept({ no_writing: undefined })).toBe(0);
+    expect(await kept({ no_writing: [1, 2], text: '4821#' })).toBe(0);
+    expect(await kept({ no_writing: [1, 2], text_name: 'Taurus SC' })).toBe(0);
     expect(await kept({ shows: 'unreadable', no_writing: [1, 2] })).toBe(0);
   });
 });
@@ -168,6 +170,19 @@ test('termites are never a product, whatever is approved', async () => {
 test('something that stings carries its safety line', async () => {
   looks(picked(['fire-ant']), best(['fire-ant', 'likely']));
   expect(rowNamed(await read(), 'fire-ant').safety).toMatch(/Stings burn/);
+});
+
+test('any other warning in the library comes with its row, for when it is opened', async () => {
+  looks(picked(['nile-monitor']), best(['nile-monitor', 'likely']));
+  const row = rowNamed(await read(), 'nile-monitor');
+  expect(row.caution).toMatch(/serious bite/);
+  expect(row.safety).toBeUndefined();
+});
+
+test('every problem with an answer of its own can be named, bermudagrass too', () => {
+  expect(ANSWERS.map(({ slug }) => slug).filter((slug) => !PROBLEMS.has(slug))).toEqual([]);
+  expect(PROBLEMS.has('bermudagrass')).toBe(true);
+  expect(PROBLEMS.has('st-augustinegrass')).toBe(false);
 });
 
 test('nothing on the list fits: no rows, and no second look is paid for', async () => {

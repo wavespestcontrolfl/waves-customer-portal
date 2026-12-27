@@ -23,7 +23,9 @@ test('a grass that could not be read is not known', async () => {
   expect((await diagnoseVisit({}, 'v1')).grassType).toBeNull();
 });
 
-test.each([['Quarterly Pest Control', 'pest'], ['Palm Injection', 'tree_shrub'], ['Tree & Shrub Care', 'tree_shrub']])('%s is %s work', async (name, line) => {
+test.each([['Quarterly Pest Control', 'pest'], ['Palm Injection', 'tree_shrub'], ['Tree & Shrub Care', 'tree_shrub'],
+  ['German Roach Cleanout Service', 'pest'], ['fire_ant', 'pest'], ['Termite Bond Renewal', 'termite'],
+  ['Waves Assessment', null], ['Lawn Inspection', null], ['Pest Inspection Service', null], ['WaveGuard Membership', null], ['', null]])('%s is %s work', async (name, line) => {
   mockVisit.service_type = name;
   expect((await diagnoseVisit({}, 'v1')).line).toBe(line);
 });

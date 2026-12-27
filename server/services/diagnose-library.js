@@ -5,9 +5,11 @@
 const catalog = require('./species-catalog');
 const { isApproved } = require('./species-catalog-approval');
 
-const NOT_PROBLEMS = new Set(['host_plant', 'turfgrass']);
+const ANSWERED = new Set(require('../data/diagnose-answers.json').map(({ slug }) => slug));
+// A grass or a plant is no problem, unless the owner wrote an answer for it: bermudagrass in another lawn.
+const isProblem = ({ slug, kind }) => !['host_plant', 'turfgrass'].includes(kind) || ANSWERED.has(slug);
 const all = catalog.listEntries();
-const PROBLEMS = new Map(all.filter((entry) => isApproved(entry) && !NOT_PROBLEMS.has(entry.kind)).map((entry) => [entry.slug, entry]));
+const PROBLEMS = new Map(all.filter((entry) => isApproved(entry) && isProblem(entry)).map((entry) => [entry.slug, entry]));
 
 // slug -> Map(look-alike slug -> can a photo tell them apart). One side saying no is a no.
 const LOOK_ALIKES = new Map();

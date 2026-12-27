@@ -7,7 +7,7 @@ const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('./llm/call');
 const { answersFor, sameAct } = require('./diagnose-answers');
 const { PROBLEMS, detailText, listText, lookAlikesOf, photoSettles, withLookAlikes } = require('./diagnose-library');
-const { photosForSpecies } = require('./species-library-photos');
+const { staffEntry } = require('./species-staff-entry');
 const { GRASSES, checkRequest, textResult, textOf } = require('./tech-diagnose');
 
 const LANE = 'tech_snap_id';
@@ -72,13 +72,13 @@ async function compare(images, picks) {
   return known.slice(0, MAX_ROWS).map(({ slug, sure }) => ({ slug, sure: sure === 'yes' }));
 }
 
-// What one row shows. A sign that is not the owner's own approved words is the library's.
+// What one row shows. `safety`, for what stings, is venomous or protected, shows whatever is tapped; `caution`, once it is opened. A sign that is not the owner's own approved words is the library's.
 function rowOf(slug, answer) {
   const entry = PROBLEMS.get(slug);
   const { stings, venomous, protected: kept } = entry.safety || {};
   return {
-    slug, name: entry.common_name, note: answer.sign || entry.traits[0] || null, photo: photosForSpecies(slug)[0] || null,
-    safety: (stings || venomous || kept) ? entry.safety_line || null : null, answer,
+    slug, name: entry.common_name, note: answer.sign || entry.traits[0] || null, photo: staffEntry(entry).libraryPhotos[0] || null,
+    [stings || venomous || kept ? 'safety' : 'caution']: entry.safety_line || null, answer,
   };
 }
 
@@ -94,7 +94,7 @@ async function openedBy([first, ...rest], visit) {
 }
 
 // A photo may be kept only when the look is sure that every one shows no label and no access code.
-const mayKeep = ({ shows, no_writing: clear }, photos) => ['problem', 'nothing_wrong'].includes(shows) && Array.isArray(clear) && photos.every((_, i) => clear.includes(i + 1));
+const mayKeep = ({ shows, no_writing: clear, text, text_name: name }, photos) => ['problem', 'nothing_wrong'].includes(shows) && !textOf(text, 600) && !textOf(name, 120) && Array.isArray(clear) && photos.every((_, i) => clear.includes(i + 1));
 
 async function problemResult(images, json, visit) {
   const picks = [...new Set(json.picks)].filter((slug) => PROBLEMS.has(slug)).slice(0, MAX_PICKS);
