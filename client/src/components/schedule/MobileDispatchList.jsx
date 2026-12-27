@@ -340,29 +340,14 @@ function EnRouteStopButton({ service, compact, showEnRoute, onEnRoute, className
   );
 }
 
-// Everything to know about the stop, on every row that is still open (owner 2026-12-24).
-function BriefStopButton({ service, onBrief, className, style }) {
-  if (!canBrief(service, onBrief)) return null;
-  const name = String(service.customerName || '').trim();
-  return (
-    <button type="button" className={className} style={style}
-      aria-label={name ? `Brief for ${name}` : 'Brief'} onClick={() => onBrief(service)}>
-      <ButtonLabel>Brief</ButtonLabel>
-    </button>
-  );
-}
-
-const canBrief = (service, onBrief) => Boolean(onBrief) && !NOT_OCCUPYING.has(service.status);
-
 const STOP_ACTION_BTN_CLASS = buttonStyles({
   variant: 'primary', density: 'comfortable', className: 'stop-action-btn flex-col shrink-0 min-h-12',
 });
 
-function stopActionFlags({ service, compact, onReschedule, onEnRoute, onBlockTime, onBrief, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu }) {
+function stopActionFlags({ service, compact, onReschedule, onEnRoute, onBlockTime, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu }) {
   const flags = {
     showNavigate: Boolean(service.address),
     showEnRoute: Boolean(onEnRoute) && canMarkEnRoute(service) && (!compact || isETToday(service.scheduledDate)),
-    showBrief: canBrief(service, onBrief),
     showMessage: Boolean(onMessage && customerMessageHref(service, { requireCustomerId: !canAssign })),
     showCall: Boolean(stopPhone(service)),
     showMove: Boolean(canAssign && onReschedule && canRescheduleVisit(service)),
@@ -379,7 +364,7 @@ function stopActionFlags({ service, compact, onReschedule, onEnRoute, onBlockTim
 
 // The owner's order (2026-12-24): Map, En route, Move, Block, Call, Text. Three show whole before a slide.
 function StopActionSlider(props) {
-  const { service, compact, onReschedule, onEnRoute, onBlockTime, onBrief, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu, onRefresh } = props;
+  const { service, compact, onReschedule, onEnRoute, onBlockTime, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu, onRefresh } = props;
   const { showEnRoute, showAudit, showProtocol, canAssignTechnician, hasActions } = stopActionFlags(props);
   if (!hasActions) return null;
   const btnStyle = compact ? { height: 48 } : { height: 56, gap: 2, flex: '0 0 100px', width: 100, paddingInline: 10 };
@@ -402,7 +387,6 @@ function StopActionSlider(props) {
         compact={compact} service={service} onMessage={onMessage} requireCustomerId={!canAssign}
         className={STOP_ACTION_BTN_CLASS} style={btnStyle}
       />
-      <BriefStopButton service={service} onBrief={onBrief} className={STOP_ACTION_BTN_CLASS} style={btnStyle} />
       {showProtocol && (
         <button
           type="button"
@@ -412,10 +396,10 @@ function StopActionSlider(props) {
           }}
           className={STOP_ACTION_BTN_CLASS}
           style={btnStyle}
-          title="Products"
-          aria-label="Products"
+          title="Brief"
+          aria-label={service.customerName ? `Brief for ${service.customerName}` : 'Brief'}
         >
-          <ButtonLabel>Products</ButtonLabel>
+          <ButtonLabel>Brief</ButtonLabel>
         </button>
       )}
       {showAudit && (
@@ -675,7 +659,7 @@ function withOpenHours(sorted, openHours) {
   return rows;
 }
 
-function MobileDayEntry({ entry, prevName, compactDay, dateStr, visitsById, reminderBusyId, onReminderStatusChange, onEditReminder, onReassignReminder, onEdit, onReschedule, onBlockTime, onEnRoute, onBrief, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign, onOpenStopMenu, onRefresh, onCreateSlot, freeFor, soleFreeTech }) {
+function MobileDayEntry({ entry, prevName, compactDay, dateStr, visitsById, reminderBusyId, onReminderStatusChange, onEditReminder, onReassignReminder, onEdit, onReschedule, onBlockTime, onEnRoute, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign, onOpenStopMenu, onRefresh, onCreateSlot, freeFor, soleFreeTech }) {
   if (entry.type === 'reminder') {
     return (
       <Fragment>
@@ -706,7 +690,7 @@ function MobileDayEntry({ entry, prevName, compactDay, dateStr, visitsById, remi
       <AppointmentRow
         dayCard={compactDay}
         compact={compactDay && onOpenStopMenu && compactDayStop(svc, dateStr)}
-        service={svc} onEdit={onEdit} onReschedule={onReschedule} onBlockTime={onBlockTime} onEnRoute={onEnRoute} onBrief={onBrief} onProtocol={onProtocol}
+        service={svc} onEdit={onEdit} onReschedule={onReschedule} onBlockTime={onBlockTime} onEnRoute={onEnRoute} onProtocol={onProtocol}
         onViewAudit={onViewAudit} onMessage={lateVisit === svc ? undefined : onMessage} owesCompletion={owesCompletion}
         technicians={technicians} canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
       />
@@ -714,7 +698,7 @@ function MobileDayEntry({ entry, prevName, compactDay, dateStr, visitsById, remi
   );
 }
 
-function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPlan, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, onEdit, onReschedule, onBlockTime, onEnRoute, onBrief, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
+function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPlan, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, onEdit, onReschedule, onBlockTime, onEnRoute, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
   // One person's day lists their stops and the unassigned ones; an open hour is still judged against every visit.
   const shown = useMemo(() => (services || []).filter((s) => !onlyTechId || onPersonsDay(s, onlyTechId)), [services, onlyTechId]);
   const sorted = useMemo(() => sortByWindow(shown), [shown]);
@@ -793,7 +777,7 @@ function DaySegment({ dateStr, onlyTechId, compactDay, dayWeather = null, dayPla
             key={entry.type === 'reminder' ? `rem-${entry.reminder.id}` : (entry.item.svc ? entry.item.svc.id : `open-${entry.item.hour}`)}
             entry={entry} prevName={displayRows[i - 1]?.item?.svc?.customerName} compactDay={compactDay} dateStr={dateStr} visitsById={visitsById}
             reminderBusyId={reminderBusyId} onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder}
-            onEdit={onEdit} onReschedule={onReschedule} onBlockTime={onBlockTime} onEnRoute={onEnRoute} onBrief={onBrief} onProtocol={onProtocol} onViewAudit={onViewAudit}
+            onEdit={onEdit} onReschedule={onReschedule} onBlockTime={onBlockTime} onEnRoute={onEnRoute} onProtocol={onProtocol} onViewAudit={onViewAudit}
             onMessage={onMessage} onMessageLate={onMessageLate} owesCompletion={owesCompletion} technicians={technicians}
             canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
             onCreateSlot={onCreateSlot} freeFor={freeFor} soleFreeTech={soleFreeTech}

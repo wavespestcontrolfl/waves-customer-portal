@@ -188,14 +188,14 @@ test.each(['tech', 'admin'])('the %s guide lists the tools of the visit, with th
 const cleared = Object.values(reference.products).map((product, i) => ({ id: String(i), name: product.name, verdict: 'ok' }));
 const foldOf = (title) => screen.getByText(title, { selector: 'summary span' }).closest('details');
 
-test('a stop leads with what not to do, keeps safety open, and folds the "if you find" work and palm reference', () => {
+test('a stop leaves safety to the screen above it, and folds the "if you find" work and palm reference', () => {
   const month = monthGuide(11);
   render(<TreeShrubFieldGuide guide={month} mode="tech" safetyRules={protocols.tree_shrub.safety_rules} products={cleared} />);
   const text = screen.getByTestId('tree-shrub-field-guide').textContent;
-  const order = [month.dont[0], 'Routine when due', protocols.tree_shrub.safety_rules[0], 'If you find', 'Palm types'].map(part => text.indexOf(part));
+  const order = ['Routine when due', 'If you find', 'Palm types'].map(part => text.indexOf(part));
   expect(order).toEqual([...order].sort((a, b) => a - b));
   expect(order[0]).toBeGreaterThan(-1);
-  expect(screen.getByText(protocols.tree_shrub.safety_rules[0]).closest('details')).toBeNull();
+  for (const said of [month.dont[0], protocols.tree_shrub.safety_rules[0]]) expect(text).not.toContain(said);
   for (const title of ['If you find', 'Palm chart', 'Palm types']) expect(foldOf(title).open).toBe(false);
 });
 

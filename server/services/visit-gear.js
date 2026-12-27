@@ -80,15 +80,16 @@ const CLEAN = ['bleach', 'respirator', 'safety_glasses', ...LIGHT_AND_GLOVES];
 // and eye protection, so the glasses carry no "Optional"; the respirator inside is our own rule.
 const ROACH_MIXING = ['antapex_cup', 'gloves', 'respirator', 'safety_glasses'];
 // What a roach visit may leave behind, or take in place of something else (owner 2026-12-27).
-const ROACH_NOTES = { handheld_sprayer: 'Instead of the B&G', vacuum: 'Optional', fan: 'Optional', glue_boards: 'Optional', flashlight: 'Optional' };
-const INDOOR_ROACH = ['bg_sprayer', ...ROACH_MIXING, ...Object.keys(ROACH_NOTES)];
+const OPTIONAL = 'Optional';
+const ROACH_NOTES = { handheld_sprayer: 'Instead of the B&G', vacuum: OPTIONAL, fan: OPTIONAL, glue_boards: OPTIONAL, flashlight: OPTIONAL };
+const INDOOR_ROACH = [...new Set(['bg_sprayer', 'handheld_sprayer', ...ROACH_MIXING, ...Object.keys(ROACH_NOTES)])];
 
 // Program and protocol visit number -> gear. `only`: the job is all indoors with the B&G, so the rest of the pest checklist (the
 // backpack, the web duster) stays on the shelf.
 const only = (keys) => ({ keys, only: true });
 const indoorRoach = { ...only(INDOOR_ROACH), notes: ROACH_NOTES };
 const VISIT_GEAR = {
-  'cockroach/1': indoorRoach, 'cockroach/2': { keys: ROACH_MIXING, notes: ROACH_NOTES }, 'cockroach/3': indoorRoach, 'cockroach/4': indoorRoach, 'cockroach/5': indoorRoach,
+  'cockroach/1': indoorRoach, 'cockroach/2': { keys: ['handheld_sprayer', ...ROACH_MIXING], notes: ROACH_NOTES }, 'cockroach/3': indoorRoach, 'cockroach/4': indoorRoach, 'cockroach/5': indoorRoach,
   'bed_bug/1': { keys: ['flashlight'] }, 'bed_bug/2': { keys: ['vacuum', 'flashlight'] }, 'bed_bug/3': { keys: ['flashlight'] },
   'bee_wasp/1': { keys: ['scraper', 'bags', 'ladder'] }, 'bee_wasp/2': { keys: ['scraper', 'bags', 'ladder'] },
   'mosquito/1': { keys: ['eye_ear_protection'] }, 'mosquito/3': { keys: ['eye_ear_protection'] },
@@ -164,7 +165,7 @@ function gearFor({ services, required, products, isLawn = false }) {
   if (products.length && !products.some(({ product }) => isGranular(product))) SPREADERS.forEach((key) => keys.delete(key));
   gearOfProducts(products.filter((use) => use.selected), keys, isLawn).forEach((key) => keys.add(key));
   pairedWith(keys, isLawn).forEach((key) => keys.add(key));
-  return [...keys].sort((a, b) => notes.has(a) - notes.has(b))
+  return [...keys].sort((a, b) => (notes.get(a) === OPTIONAL) - (notes.get(b) === OPTIONAL))
     .map((key) => ({ key, name: GEAR[key]?.name || labels.get(key), checklist: labels.get(key) || null, flow: GEAR[key]?.flow, ...(notes.has(key) && { note: notes.get(key) }) }));
 }
 

@@ -47,13 +47,13 @@ function PastVisit({ visit }) {
   );
 }
 
-function PastVisitList({ visits }) {
+function PastVisitList({ visits, bare }) {
   const [expanded, setExpanded] = useState(false);
   const shown = expanded ? visits : visits.slice(0, INITIAL_SHOWN);
   const hidden = visits.length - INITIAL_SHOWN;
   return (
     <>
-      <div style={labelStyle}>Past visits</div>
+      {!bare && <div style={labelStyle}>Past visits</div>}
       {shown.map((v, i) => <PastVisit key={`${v.date || 'd'}-${i}`} visit={v} />)}
       {hidden > 0 && (
         <button type="button" onClick={() => setExpanded((e) => !e)} aria-expanded={expanded} style={moreButtonStyle}>
@@ -65,8 +65,9 @@ function PastVisitList({ visits }) {
 }
 
 // The list is customer-wide, so every member's facts carry the same one: the first that has the key.
-export default function PastVisitsSection({ memberBits = [], children = null }) {
+// `bare`: under a row that already names it.
+export default function PastVisitsSection({ memberBits = [], bare = false, children = null }) {
   const visits = memberBits.map((m) => m.facts?.past_visits).find(Array.isArray);
   if (!visits) return children;
-  return visits.length ? <PastVisitList visits={visits} /> : null;
+  return visits.length ? <PastVisitList visits={visits} bare={bare} /> : null;
 }

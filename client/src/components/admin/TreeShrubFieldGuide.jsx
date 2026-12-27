@@ -214,10 +214,10 @@ const hasWarning = (guide, section, title, products, shown) => guide[section].so
   return (shown ? product.mixWarning : unreadOnly(product.mixWarning || "")) || techRows(guide, product, title).some(row => row.labelRateMissing || rowWarningInfo(row, products, shown));
 });
 
-// The Protocol tab of a stop, in the same order as every other service (VisitProtocol.jsx ProcedureText): what not to do, the
-// visit's products, safety, then the "if you find" work and the palm reference behind a tap.
+// The Protocol tab of a stop, under its Safety, which has the month's "don't" lines and the program's rules (VisitProtocol.jsx): the
+// visit's products, then the "if you find" work and the palm reference behind a tap.
 // A mix row marked `onJobTab`: a product the Job tab already gives shows here by name, place and warnings only.
-function StopGuide({ guide, safetyRules, products }) {
+function StopGuide({ guide, products }) {
   const shown = useProductWarnings();
   const [open, setOpen] = useState(null);
   const [tank, setTank] = useState('flowzone');
@@ -230,16 +230,8 @@ function StopGuide({ guide, safetyRules, products }) {
   const title = 'text-16 font-medium';
   return <div className={`${ROOT} ${TEXT.tech}`} data-testid="tree-shrub-field-guide">
     <p className="text-18 font-medium">{guide.month} · {guide.title}</p>
-    {guide.dont.length > 0 && <section className="mt-3 rounded-md bg-zinc-50 p-3">
-      <h3 className={`${title} mb-1`}><span className="text-alert-fg">Don’t</span></h3>
-      <ul className="list-disc pl-5 space-y-1">{guide.dont.map(line => <li key={line}>{line}</li>)}</ul>
-    </section>}
     {hasTankAmount(guide) && <MixSize guide={guide} tank={tank} setTank={setTank} labelClass={LABEL.tech} />}
     {guide.routine.length > 0 && <section className="mt-5"><h3 className={title}>{routine[1]}</h3>{list(routine)}</section>}
-    {safetyRules.length > 0 && <section aria-label="Program safety rules" className={`mt-2 mb-4 ${rule} pt-4`}>
-      <h3 className={`${title} mb-2`}>Safety</h3>
-      <ul className="space-y-2 list-disc pl-5">{safetyRules.map(text => <li key={text}>{text}</li>)}</ul>
-    </section>}
     {guide.conditional.length > 0 && <Fold title={conditional[1]} count={guide.conditional.length} open={hasWarning(guide, ...conditional, products, shown)}>{list(conditional)}</Fold>}
     {guide.visitTools?.length > 0 && <Fold title="Tools for this visit"><div className="pb-4"><VisitTools tools={guide.visitTools} /></div></Fold>}
     {guide.palmChart.length > 0 && <Fold title="Palm chart"><PalmChart rows={guide.palmChart} labelClass={LABEL.tech} /></Fold>}

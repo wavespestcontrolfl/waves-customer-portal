@@ -101,6 +101,7 @@ import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
 import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
+import { StopBrief, membersOf } from "../../components/schedule/StopBrief";
 import { OrderControl } from "../../components/schedule/StockOrderRow";
 import { useStockOrders } from "../../components/schedule/StockOrders";
 import { visitNoteRows } from "../../components/schedule/VisitNotes";
@@ -7448,8 +7449,10 @@ function tickFor(p, products, lawn) {
   };
 }
 
-// What changes the spraying: the sensitivity, the visit's "do not spray" and service warnings (`careful`, the Brief's own rows) and the pets.
-function JobCardCareful({ notes, careful = [], D }) {
+// What changes the spraying: the sensitivity, the visit's "do not spray" and service warnings and the pets. From the schedule the brief above has said them all.
+function JobCardCareful({ notes, service, dayServices, D }) {
+  if (dayServices) return null;
+  const careful = visitNoteRows(service).filter((row) => row.warn);
   const pets = [notes.pets, notes.petsSecured].filter(Boolean).join(". ");
   const rows = [
     notes.chemicalSensitivity && ["Sensitivity", notes.chemicalSensitivity, true],
@@ -7497,7 +7500,7 @@ function VisitSheets({ open, onOpen, card, lawn, D }) {
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
 // `pending` the card's amounts, the mixing orders and the Tank search belong to the old selection, so none shows.
 // `grassBox`: what the grass and size box saves with ({ customerId, turf, onSaved }).
-export function JobCardTab({ card, careful, loading, error, D, lawn = null, pestSize, grassBox, onInfoChanged }) {
+export function JobCardTab({ card, service, dayServices, loading, error, D, lawn = null, pestSize, grassBox, onInfoChanged }) {
   // By row id, so an open product shows the card's newest read.
   const [openSheet, setOpenSheet] = useState(null);
   if (loading) {
@@ -7524,7 +7527,7 @@ export function JobCardTab({ card, careful, loading, error, D, lawn = null, pest
       {/* The customer and the home are the Brief's; only what changes the spraying is said here too (owner 2026-12-26). */}
       <JobCardLawnTreatment lawnTreatment={card.lawnTreatment} {...grassBox} serviceId={card.serviceId} request={adminFetch} D={D} />
       <JobCardLawnGrass {...grassBox} lawnGrass={card.lawnGrass} request={adminFetch} D={D} />
-      <JobCardCareful notes={notes} careful={careful} D={D} />
+      <JobCardCareful notes={notes} service={service} dayServices={dayServices} D={D} />
       <JobCardWeatherSection card={card} products={products} D={D} />
       {!pending && <LawnPlanWarnings blocks={planBlocks} products={products} plan={lawn && lawn.plan} D={D} />}
       <VisitRatesContext.Provider value={card.serviceId}>
@@ -7607,19 +7610,20 @@ const PROTOCOL_THEME = {
 
 // `initialSection`: the tab to open on ("lawn_plan" from the Plan entry points); lawn visits only.
 // `onLawnSaved`: a grass type or lawn size was saved on the Job tab, so the schedule's bar has to be read again.
-// Brief (the customer and the home) shows on a computer, whose schedule has no Brief button of its own; a phone has it on the visit.
-function ProtocolPanelButtons({ service, onBrief, onClose, D }) {
-  const phone = useIsMobile();
-  const openBrief = () => { onClose(); onBrief(service); };
+// `dayServices` and `onOpenDetails`: from the schedule, whose visit also shows what to know about the stop around its products.
+function ProtocolPanelClose({ onClose, D }) {
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-      {onBrief && !phone && <button type="button" onClick={openBrief} style={D.action}>Brief</button>}
       <button type="button" onClick={onClose} aria-label="Close" style={{ display: "grid", placeItems: "center", flexShrink: 0, width: 48, height: 48, padding: 0, border: "none", background: "transparent", color: D.heading, cursor: "pointer" }}><X size={20} aria-hidden /></button>
-    </div>
   );
 }
 
-export function ProtocolPanel({ service, onClose, onBrief, initialSection = null, onLawnSaved }) {
+function VisitFrame({ service, dayServices, onOpenDetails, onClose, children }) {
+  const access = <><OnSiteContactSection service={service} className="mb-3" /><ScheduleAccessSection service={service} variant="card" /></>;
+  if (!dayServices) return <>{access}{children}</>;
+  return <StopBrief services={membersOf(service, dayServices)} access={access} onOpenDetails={(visit) => { onClose(); onOpenDetails(visit); }}>{children}</StopBrief>;
+}
+
+export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, initialSection = null, onLawnSaved }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
   const panelRef = useModalFocus(true, onClose);
@@ -7967,12 +7971,12 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
       >
         <div>
           <h2 style={{ fontSize: 18, fontWeight: 500, color: D.heading, margin: 0 }}>
-            {jobCard?.strip?.name || "Service Protocol"}
+            {jobCard?.strip?.name || service.customerName}
           </h2>{" "}
-          {jobCard?.strip?.program && <div style={{ fontSize: 14, color: D.muted }}>Products for {jobCard.strip.program}</div>}
+          {jobCard?.strip?.program && <div style={{ fontSize: 14, color: D.muted }}>{jobCard.strip.program}</div>}
           {!jobCardEnabled && service && (
             <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
-              {service.serviceType} — {service.customerName}
+              {service.serviceType}
             </div>
           )}
           {!jobCardEnabled && jobCardError && (
@@ -7981,7 +7985,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
             </div>
           )}
         </div>{" "}
-        <ProtocolPanelButtons service={service} onBrief={onBrief} onClose={onClose} D={D} />
+        <ProtocolPanelClose onClose={onClose} D={D} />
       </div>
       {/* One scroll for the whole panel: the ask box and its answer, then the sections. The section row stays in reach. */}
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
@@ -8040,8 +8044,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
         })}
       </div>}
       {/* Content, led by who lets them in and the codes, as on Details (owner 2026-12-27). */}
-      <div style={{ padding: "16px 20px" }}><OnSiteContactSection service={service} className="mb-3" />
-        <ScheduleAccessSection service={service} variant="card" />
+      <div style={{ padding: "16px 20px" }}><VisitFrame service={service} dayServices={dayServices} onOpenDetails={onOpenDetails} onClose={onClose}>
         {loadErrors.length > 0 && !jobCardEnabled && !jobCardLoading && activeSection !== "lawn_plan" && (
           <div role="alert" style={{ border: `1px solid ${D.border}`, padding: 12, marginBottom: 16, fontSize: 14, color: D.text }}>
             <div>Could not load: {loadErrors.join(", ")}.</div>
@@ -8056,7 +8059,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
         )}
         {jobCardEnabled || jobCardLoading ? (
           <VisitStock readiness={service.readiness}><JobCardTab
-            card={jobCard} careful={visitNoteRows(service).filter((row) => row.warn)}
+            card={jobCard} service={service} dayServices={dayServices}
             loading={jobCardLoading} error={jobCardError}
             D={D} onInfoChanged={rereadCard} pestSize={pestSize}
             grassBox={{ customerId: service.customerId, turf: lawnContext.turf, onSaved: onLawnGrassSaved }}
@@ -8740,7 +8743,7 @@ export function ProtocolPanel({ service, onClose, onBrief, initialSection = null
             )}
           </>
         )}
-      </div>
+      </VisitFrame></div>
       </div>{" "}
       </section>
     </div>,

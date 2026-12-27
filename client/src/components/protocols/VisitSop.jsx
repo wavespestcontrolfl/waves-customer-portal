@@ -51,7 +51,7 @@ function StepReport({ sop, visitId }) {
   </form>;
 }
 
-export function VisitSopSheet({ visit, onClose }) {
+export function VisitSopSheet({ visit, layer, onClose }) {
   const [detail, setDetail] = useState({});
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -64,7 +64,7 @@ export function VisitSopSheet({ visit, onClose }) {
   }, [visit.id, attempt]);
   const sop = detail.data?.available ? detail.data : null;
   return <ServiceSopSheet service={sop?.service || { name: serviceName(visit) }} detail={detail} retry={() => setAttempt((n) => n + 1)}
-    onClose={onClose} getPdf={() => fetchPdf(sop.service.pdfUrl.replace(/^\/api/, ""))}
+    layer={layer} onClose={onClose} getPdf={() => fetchPdf(sop.service.pdfUrl.replace(/^\/api/, ""))}
     after={sop && <><StepReport sop={sop} visitId={visit.id} /><SopPhotos line={photoLine(sop.service.category)} /></>} />;
 }
 

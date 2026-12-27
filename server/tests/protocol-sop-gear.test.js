@@ -44,7 +44,7 @@ const names = (sop) => sop.gear.map((item) => item.name);
 describe('the equipment on a SOP', () => {
   test('is the gear of the visit the SOP describes, with a stock picture where there is one', async () => {
     const sop = await openSop(ROACH);
-    expect(names(sop)).toEqual(['B&G sprayer', 'Antapex cup (10, 20, 30 g)', 'Gloves', 'P100 respirator', 'Safety glasses', 'Pro-Trade 1 gal sprayer', 'Hoover vacuum', 'AlorAir fan', 'Glue boards', 'Flashlight']);
+    expect(names(sop)).toEqual(['B&G sprayer', 'Pro-Trade 1 gal sprayer', 'Antapex cup (10, 20, 30 g)', 'Gloves', 'P100 respirator', 'Safety glasses', 'Hoover vacuum', 'AlorAir fan', 'Glue boards', 'Flashlight']);
     expect(sop.gear[0].photo).toMatch(/^data:image\/webp;base64,/);
     const unknown = [{ service_line: 'tree_shrub', checklist_items: [{ category: 'Tools', items: [{ item: 'Sample tool', required: true, kit_key: 'sample_tool' }] }] }];
     const tree = await openSop(TREE, { checklists: unknown });

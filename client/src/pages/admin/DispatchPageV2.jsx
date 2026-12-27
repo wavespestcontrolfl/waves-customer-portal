@@ -88,7 +88,6 @@ import DaySwipe from "../../components/schedule/DaySwipe";
 import { dayWeatherOf } from "../../components/schedule/dayFacts";
 import { plannedMinutes, rangeTotals } from "../../components/schedule/rangeTotals";
 import MobileDispatchList from "../../components/schedule/MobileDispatchList";
-import StopBriefSheet from "../../components/schedule/StopBrief";
 import StopScope, { stopScopeOf } from "../../components/schedule/StopScope";
 import { TapPaidReviewCode } from "../../components/tech/VisitReviewCode";
 import StopMenu from "../../components/schedule/StopMenu";
@@ -943,7 +942,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   const [detailService, setDetailService] = useState(null);
   // The phone stop menu (owner 2026-12-03): one at a time, held here so a list refresh cannot drop it mid-tap.
   const [stopMenuService, setStopMenuService] = useState(null);
-  const [brief, setBrief] = useState(null);
   // A Quick link from the stop menu opens the message sheet with the link in the draft (useStopQuickLinks).
   const openLinkedMessage = useCallback((target) => {
     setStopMenuService(null);
@@ -1953,7 +1951,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
             services={services} technicians={technicians} owesCompletion={completionResumeMarked} {...reminderCtx.viewProps}
             onRefresh={() => fetchSchedule(date)}
             onEdit={reviewMobileStop}
-            onEnRoute={handleEnRoute} onBrief={setBrief} onMessage={openCustomerMessages} onMessageLate={messageLate}
+            onEnRoute={handleEnRoute} onMessage={openCustomerMessages} onMessageLate={messageLate}
             onOpenStopMenu={setStopMenuService}
             onProtocol={(svc) => setProtocolService(svc)}
             onViewAudit={(svc) =>
@@ -2407,7 +2405,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       )}
       {protocolService && (
         <ProtocolPanel
-          service={protocolService} onBrief={setBrief}
+          service={protocolService} dayServices={services} onOpenDetails={setDetailService}
           initialSection={protocolSection}
           onLawnSaved={rereadChecks}
           onClose={() => { setProtocolService(null); setProtocolSection(null); }}
@@ -2783,7 +2781,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         isAdmin={isAdminRole}
         onClose={closeCustomerMessages}
       />
-      <StopBriefSheet dayServices={services} visit={brief} onOpenDetails={setDetailService} onClose={() => setBrief(null)} />
       <StopMenu staffId={fastCompleteOperatorId}
         service={stopMenuService}
         dayActions={phoneStopActions({ compactDay: compactDay && !offlineSnapshotAt, services, date, stopMenuService, technicians, office: isAdminRole,

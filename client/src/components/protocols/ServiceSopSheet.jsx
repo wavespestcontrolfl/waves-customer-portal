@@ -72,11 +72,11 @@ function SopBody({ detail, retry, ...content }) {
 
 // `choice` is what the SOP is picked by, its grass and month. Until it says one, `detail` is null. `onProduct` opens a product's own
 // pop-up, in the library only.
-export default function ServiceSopSheet({ service, choice, detail, retry, onClose, getPdf, onProduct, onMessage, after = null }) {
+export default function ServiceSopSheet({ service, choice, detail, retry, layer, onClose, getPdf, onProduct, onMessage, after = null }) {
   const sop = detail?.data?.available ? detail.data : null;
   const visit = sop && [!choice && sop.grass, !choice && sop.service.month, sop.service.visitTitle !== service.name && sop.service.visitTitle].filter(Boolean).join(" · ");
   return (
-    <InfoSheet title={service.name} note={visit} ariaLabel={service.name + (service.checklist ? " checklist" : " SOP")} swipeToClose={!after} onClose={onClose}>
+    <InfoSheet title={service.name} note={visit} ariaLabel={service.name + (service.checklist ? " checklist" : " SOP")} swipeToClose={!after} layer={layer} onClose={onClose}>
       {choice}
       {detail && <SopBody detail={detail} retry={retry} onProduct={onProduct} pdf={<PdfActions title={service.name} getPdf={getPdf} onMessage={onMessage} />} />}
       {after}
