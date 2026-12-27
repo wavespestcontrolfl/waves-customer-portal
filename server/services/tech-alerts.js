@@ -9,6 +9,7 @@
  * not hear any other way is raised here, once per event. Messages from the office are not alerts and always go out.
  */
 const logger = require('./logger');
+const UUID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const SCHEDULE_URL = '/admin/dispatch?tab=schedule';
 const OFFICE_KIND = 'tech_alert_office';
@@ -49,6 +50,18 @@ async function tellOffice({ technicianId, customer = '', customerId, say, why, d
   }
 }
 
+/** The same items with each visit's `customerId`, without our own test accounts' visits. A failed read keeps them all. */
+async function realVisits(items) {
+  const ids = items.map((item) => String(item.visitId)).filter((id) => UUID_RE.test(id));
+  const rows = await require('../models/db')('scheduled_services').whereIn('id', ids).select('id', 'customer_id').catch(() => []);
+  const customers = new Map(rows.map((row) => [String(row.id), row.customer_id]));
+  const { isInternalTestCustomerId } = require('./internal-test-customers');
+  return items.map((item) => ({ ...item, customerId: customers.get(String(item.visitId)) })).filter((item) => !isInternalTestCustomerId(item.customerId));
+}
+
+/** One key for one set of cards: the same set again is not said twice, and a set with a new card is. */
+const keyOfCards = (ids) => `tech-visit:${require('node:crypto').createHash('sha256').update([...ids].map(String).sort().join()).digest('hex').slice(0, 32)}`;
+
 const VISIT_SAID = {
   assigned: (who, tech) => `${who}'s visit is now on ${tech}'s route`,
   unassigned: (who, tech) => `${who}'s visit left ${tech}'s route`,
@@ -58,12 +71,12 @@ const VISIT_SAID = {
 const HAPPENED = { assigned: 'added', unassigned: 'moved off', rescheduled: 'moved', cancelled: 'cancelled' };
 const happenedTo = (kinds) => (new Set(kinds).size === 1 ? HAPPENED[kinds[0]] : 'changed');
 
-/** Visit changes for one technician: `changes` = [{ visitId, kind, parts, url }], `detail` the lines the banner had. */
+/** Visit changes for one technician: `changes` = [{ visitId, customerId, kind, parts, url }], `detail` the lines the banner had. */
 function tellOfficeOfVisits(technicianId, changes, { key, detail, banner }) {
-  const [{ visitId, kind, parts, url }] = changes;
+  const [{ visitId, customerId, kind, parts, url }] = changes;
   if (changes.length === 1) {
     return tellOffice({
-      technicianId, customer: parts.name || 'A customer', say: VISIT_SAID[kind], detail, link: url, key, banner, subject: { type: 'visit', id: String(visitId) },
+      technicianId, customerId, customer: parts.name || 'A customer', say: VISIT_SAID[kind], detail, link: url, key, banner, subject: { type: 'visit', id: String(visitId) },
       why: (tech) => [`${tech}'s route`, parts.service, parts.when, parts.previousWhen && `was ${parts.previousWhen}`].filter(Boolean).join(', '),
     });
   }
@@ -79,12 +92,12 @@ function namesOf(changes) {
   return names.length ? `${names.slice(0, 3).join(', ')}${more}` : 'Open the schedule to see them';
 }
 
-/** An auto-dispatch run: one notification for all of it, whoever's route the visits were on. */
-function tellOfficeOfRun(rows, { key, detail }) {
-  const n = rows.length;
+/** An auto-dispatch run: one notification for all of it, whoever's route the visits (`technicianId`, `parts`) were on. */
+function tellOfficeOfRun(visits, { key, detail }) {
+  const n = visits.length;
   return tellOffice({
-    technicianId: rows[0].technician_id, key, detail, say: () => `auto-dispatch moved ${n} visit${n === 1 ? '' : 's'}`,
-    why: () => namesOf(rows.map((row) => ({ parts: { name: row.payload.customer_full_name || row.payload.customer_name } }))),
+    technicianId: visits[0].technicianId, key, detail, say: () => `auto-dispatch moved ${n} visit${n === 1 ? '' : 's'}`,
+    why: () => namesOf(visits),
   });
 }
 
@@ -92,10 +105,13 @@ function tellOfficeOfRun(rows, { key, detail }) {
  * The "leave now" notice. For the owner's own stop only: another technician's late stop rings the office by itself, at
  * most once a morning or afternoon, and the owner's own rings no second one (owner 2026-12-18, no-show-tracking-rules.js).
  */
-async function tellOfficeOfLateStop({ technicianId, visitId, cardId, revivedAt, customer, pushBody, promisedWindow, url }) {
+async function tellOfficeOfLateStop(notice) {
+  const { technicianId, visitId, cardId, revivedAt, customer, pushBody, promisedWindow, url } = notice;
   if (!require('./no-show-tracking-rules').isOwnerTechnician(await technician(technicianId))) return false;
+  const [stop] = await realVisits([notice]);
+  if (!stop) return false;
   return tellOffice({
-    technicianId, customer: customer || 'the next visit', say: (who) => (Date.parse(promisedWindow?.end_at) > Date.now() ? `leave now for ${who}` : `arrival window passed for ${who}`),
+    technicianId, customerId: stop.customerId, customer: customer || 'the next visit', say: (who) => (Date.parse(promisedWindow?.end_at) > Date.now() ? `leave now for ${who}` : `arrival window passed for ${who}`),
     why: () => pushBody || 'The arrival window is almost over',
     link: url, subject: { type: 'visit', id: String(visitId) },
     // The same card comes back when the visit returns to this route: that is a new late stop.
@@ -103,4 +119,4 @@ async function tellOfficeOfLateStop({ technicianId, visitId, cardId, revivedAt, 
   });
 }
 
-module.exports = { OFFICE_KIND, SCHEDULE_URL, techAlertsOn, silenced, ringsTechnicians, tellOffice, tellOfficeOfVisits, tellOfficeOfRun, tellOfficeOfLateStop };
+module.exports = { OFFICE_KIND, SCHEDULE_URL, techAlertsOn, silenced, ringsTechnicians, realVisits, keyOfCards, tellOffice, tellOfficeOfVisits, tellOfficeOfRun, tellOfficeOfLateStop };

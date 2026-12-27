@@ -681,7 +681,8 @@ async function tellOfficeOfCard(notice, checkCurrent) {
   const office = require('./tech-alerts');
   if (!notice.kind) return void await office.tellOfficeOfLateStop(notice);
   const change = { visitId: notice.visitId, kind: notice.kind, parts: partsFromCard(notice.card || {}, notice.kind), url: notice.url };
-  await office.tellOfficeOfVisits(notice.technicianId, [change], { key: `tech-visit:${notice.cardId}`, detail: notice.pushBody });
+  const changes = await office.realVisits([change]);
+  if (changes.length) await office.tellOfficeOfVisits(notice.technicianId, changes, { key: office.keyOfCards([notice.cardId]), detail: notice.pushBody });
 }
 
 async function pushCard(notice, { checkCurrent = null, liveBody = null, failClosedOnError = false } = {}) {
@@ -1001,20 +1002,21 @@ function heldPushDelivered(result) {
 }
 
 // The run summary while technician alerts are off: one admin notification for each run that held cards (a recovery may pick
-// up several), keyed by the run, so a batch picked up again is not said twice.
+// up several).
 async function tellOfficeOfHeldRuns(claimed, token) {
   const runOf = (row) => String(row.payload.push_held_run || row.id);
-  for (const run of new Set(claimed.map(runOf))) await tellOfficeOfHeldRun(run, claimed.filter((row) => runOf(row) === run), token);
+  for (const run of new Set(claimed.map(runOf))) await tellOfficeOfHeldRun(claimed.filter((row) => runOf(row) === run), token);
   return { pushed: 0 };
 }
 
-async function tellOfficeOfHeldRun(run, rows, token) {
+async function tellOfficeOfHeldRun(rows, token) {
+  const office = require('./tech-alerts');
   // One line per visit: a visit moved between two technicians has two cards, and the new route's says where it is.
   const newRouteLast = [...rows].sort((a, b) => (b.type === TYPE_BY_KIND.unassigned) - (a.type === TYPE_BY_KIND.unassigned));
-  const visits = [...new Map(newRouteLast.map((row) => [String(row.payload.visit_id), row])).values()];
-  const lines = visits.map((row) => pushDetail(partsFromCard(row.payload, 'rescheduled')));
+  const byVisit = new Map(newRouteLast.map((row) => [String(row.payload.visit_id), { visitId: row.payload.visit_id, technicianId: row.technician_id, parts: partsFromCard(row.payload, 'rescheduled') }]));
+  const visits = await office.realVisits([...byVisit.values()]);
   const ids = rows.map((row) => row.id);
-  const told = await require('./tech-alerts').tellOfficeOfRun(visits, { key: `tech-auto-dispatch:${run}`, detail: fitBody(lines.join('\n')) });
+  const told = !visits.length || await office.tellOfficeOfRun(visits, { key: office.keyOfCards(ids), detail: fitBody(visits.map(({ parts }) => pushDetail(parts)).join('\n')) });
   if (told) await clearAfterPush(ids, token, 'run', 'the office');
   else await settleHeld(ids, token, { mark: 'run', done: false }).catch((err) => logger.warn(`[tech-visit-notifications] held claim release failed (${errorTag(err)}); it expires on its own`));
 }
@@ -1309,13 +1311,15 @@ async function stillAssignable(technicianId, conn) {
 
 // The bundle while technician alerts are off: one admin notification, with a banner unless every change is after tomorrow.
 // Not on record = thrown, so the cards are released for a retry.
-async function tellOfficeOfBundle(technicianId, plan) {
+async function tellOfficeOfBundle(technicianId, bundle) {
   if (!(await stillAssignable(technicianId, db))) return false;
+  const office = require('./tech-alerts');
+  const plan = await office.realVisits(bundle);
+  if (!plan.length) return false;
   // A visit whose recheck failed is told without its details, as on the banner.
-  const changes = plan.map(({ visitId, kind, parts, unverified }) => ({ visitId, kind, parts: unverified ? {} : parts, url: visitPushUrl(kind, visitId, parts) }));
-  const [card] = plan.map((notice) => String(notice.cardId)).sort();
-  const told = await require('./tech-alerts').tellOfficeOfVisits(technicianId, changes, {
-    key: `tech-visit:${card}`, detail: bundlePush(plan).body, banner: plan.some((notice) => notice.alert !== 'tech_visit_later'),
+  const changes = plan.map(({ visitId, customerId, kind, parts, unverified }) => ({ visitId, customerId, kind, parts: unverified ? {} : parts, url: visitPushUrl(kind, visitId, parts) }));
+  const told = await office.tellOfficeOfVisits(technicianId, changes, {
+    key: office.keyOfCards(plan.flatMap((notice) => notice.cardIds)), detail: bundlePush(plan).body, banner: plan.some((notice) => notice.alert !== 'tech_visit_later'),
   });
   if (!told) throw new Error('the admin notification was not saved');
   return true;

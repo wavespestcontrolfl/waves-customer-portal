@@ -168,9 +168,9 @@ async function clearOldClockCards(now, day) {
   const cleared = await db('tech_notifications as n').where('n.type', CLOCK_CARD_TYPE).whereNull('n.dismissed_at')
     .whereRaw(`(RIGHT(n.dedupe_key, 10) < ? OR (RIGHT(n.dedupe_key, 10) = ? AND n.dedupe_key LIKE 'tech_clock_in:%' AND ${hasShiftSql('n.technician_id')}))`, [day, day, day])
     .update({ dismissed_at: now }, ['n.dedupe_key']);
-  // The office's "is not clocked in" goes the same way once the shift starts.
-  const started = cleared.map((card) => card.dedupe_key).filter((key) => key.startsWith('tech_clock_in:') && key.endsWith(day));
-  await require('./admin-alert-episodes').closeAdminAlertKeys(db, started, 'shift_started', { now, resolution: 'The shift started' });
+  // The office's "is not clocked in" goes the same way.
+  const over = cleared.map((card) => card.dedupe_key).filter((key) => key.startsWith('tech_clock_in:'));
+  await require('./admin-alert-episodes').closeAdminAlertKeys(db, over, 'clock_in_over', { now, resolution: 'The shift started, or the day is over' });
 }
 
 // One card and one banner a day for each. The unique dedupe_key makes every later tick a no-op. Silent in staff maintenance,

@@ -35,7 +35,7 @@ async function loadVisit(id) {
     .leftJoin('customers as c', 'c.id', 's.customer_id')
     .where('s.id', id)
     .first(
-      's.id', 's.visit_id', 's.technician_id', 's.status', 's.arrived_at', 's.scheduled_date',
+      's.id', 's.visit_id', 's.customer_id', 's.technician_id', 's.status', 's.arrived_at', 's.scheduled_date',
       's.lat as service_lat', 's.lng as service_lng', 's.service_address_line1', 's.service_address_city', 's.service_address_zip',
       'c.address_line1 as customer_address_line1', 'c.city as customer_city', 'c.zip as customer_zip',
       'c.latitude as customer_latitude', 'c.longitude as customer_longitude', 'c.first_name', 'c.last_name',
@@ -151,7 +151,8 @@ async function askOne(card, now) {
   const asked = await waiting.update({ payload: JSON.stringify({ ...payload, minutes: answer }), created_at: new Date(now), updated_at: new Date(now) });
   if (asked && !require('./tech-alerts').techAlertsOn()) {
     const told = await require('./tech-alerts').tellOffice({
-      technicianId: card.technician_id, customer: require('./admin-alert-names').fullName(visit) || 'a stop', key: card.dedupe_key, subject: { type: 'visit', id: String(visit.id) },
+      technicianId: card.technician_id, customerId: visit.customer_id, expiresAt: new Date(Date.now() + BANNER_LIFE_MS).toISOString(),
+      customer: require('./admin-alert-names').fullName(visit) || 'a stop', key: card.dedupe_key, subject: { type: 'visit', id: String(visit.id) },
       say: (who, tech) => `${tech} left ${who} still open`, why: () => `On site ${answer} min, and the visit is not closed out`,
       link: closeoutUrl(visit.id, payload.scheduled_date, answer),
     });

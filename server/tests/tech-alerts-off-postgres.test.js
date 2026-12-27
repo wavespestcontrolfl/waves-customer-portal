@@ -195,6 +195,27 @@ describeDb('technician alerts off', () => {
     expect(JSON.stringify(row)).not.toMatch(/Fixture/);
   });
 
+  test('a change that joins a bundle already told is told too', async () => {
+    await moved(await visit(tech, 'Alpha'), tech);
+    const [first] = await cards(tech);
+    await visits.flushBundledPushes({ now: LATER() });
+    // Told, and the server stopped before the card was marked: it is picked up again with a new one.
+    await db('tech_notifications').where({ id: first.id }).update({ payload: JSON.stringify(first.payload) });
+    await moved(await visit(tech, 'Bravo'), tech);
+    await visits.flushBundledPushes({ now: LATER() });
+    expect((await told(tech)).map((row) => row.title)).toEqual(["Schedule — Fixture Alpha's visit moved", "Schedule — 2 visits moved, Terry's route"]);
+  });
+
+  test("our own test account's visits are told to nobody", async () => {
+    const test = jest.spyOn(require('../services/internal-test-customers'), 'isInternalTestCustomerId').mockReturnValue(true);
+    await moved(await visit(tech, 'Alpha'), tech);
+    await visits.flushBundledPushes({ now: LATER() });
+    test.mockRestore();
+    await settle();
+    expect(await told(tech)).toEqual([]);
+    expect(apns.send).not.toHaveBeenCalled();
+  });
+
   test('two runs picked up together are two notifications', async () => {
     for (const last of ['Alpha', 'Bravo']) {
       await visits.beginAutoDispatchRun(randomUUID());
@@ -258,7 +279,7 @@ describeDb('technician alerts off', () => {
     await db('time_entries').insert({ technician_id: tech, entry_type: 'shift', status: 'completed', clock_in: new Date(at.getTime() + 11 * 60000), clock_out: new Date(at.getTime() + 13 * 60000), source: 'manual' });
     await sendClockNotices(new Date(at.getTime() + 15 * 60000));
     await db('time_entries').where({ technician_id: tech }).del();
-    expect((await told(tech)).map((row) => [Boolean(row.done_at), row.resolution])).toEqual([[true, 'The shift started']]);
+    expect((await told(tech)).map((row) => [Boolean(row.done_at), row.resolution])).toEqual([[true, 'The shift started, or the day is over']]);
     expect(banners(tech)).toEqual([]);
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
   });
