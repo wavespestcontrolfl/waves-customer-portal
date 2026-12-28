@@ -98,3 +98,22 @@ it("continues refreshing after a filter select retains focus", async () => {
   expect(refresh).toHaveBeenCalledTimes(1);
   select.remove();
 });
+
+it("makes one read of the events a return brings, and reads again when the page was put away during a read", async () => {
+  const show = (state) => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+    document.dispatchEvent(new Event("visibilitychange"));
+  };
+  const ends = [];
+  const refresh = vi.fn(() => new Promise((resolve) => { ends.push(resolve); }));
+  renderHook(() => useVisiblePageRefresh(refresh, { intervalMs: 0 }));
+  act(() => { show("hidden"); show("visible"); window.dispatchEvent(new Event("focus")); window.dispatchEvent(new Event("online")); });
+  expect(refresh).toHaveBeenCalledTimes(1);
+
+  act(() => { show("hidden"); show("visible"); });
+  expect(refresh).toHaveBeenCalledTimes(1);
+  await act(async () => ends[0]());
+  expect(refresh).toHaveBeenCalledTimes(2);
+  await act(async () => ends[1]());
+  expect(refresh).toHaveBeenCalledTimes(2);
+});
