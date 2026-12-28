@@ -3,7 +3,6 @@ import "@testing-library/jest-dom/vitest";
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import EquipmentSection from "../schedule/EquipmentSection";
 import ServiceMixSheet from "./ServiceMixSheet";
 import { VisitRatesContext } from "./useVisitRate";
 import { visitGallonRate } from "../../lib/visit-rates";
@@ -207,18 +206,12 @@ describe("a pest re-service where the customer mentioned ants", () => {
   });
 });
 
-it("a roach stop lists its equipment with pictures, and a closed 'only if needed' row shows its product's picture", async () => {
+it("a closed 'only if needed' row shows its product's picture", async () => {
   forgetProductPhotos();
   vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, status: 200, json: async () => ({ photos: { "tekko-pro-igr": "data:image/webp;base64,dGVra28=" } }) });
   const mixRates = protocols.cockroach.visits[0].mixRates.map((row) => ({ ...row, productId: idOf(row.product) }));
   const products = mixRates.map(({ product }) => ({ id: idOf(product), name: product, verdict: "ok" }));
-  const equipment = [{ key: "bg_sprayer", name: "B&G sprayer", photo: "data:image/webp;base64,Ymc=" }, { key: "glue_boards", name: "Glue boards", photo: null, note: "Optional" }];
-  render(<ServiceMixSheet colors={{}} card={{ serviceLine: "pest", products, protocol: { procedure: { mixRates }, addons: [] } }} equipment={<EquipmentSection gear={equipment} />} />);
-  const section = within(screen.getByRole("list", { name: "Equipment" }));
-  expect(section.getByRole("button", { name: "Enlarge picture of B&G sprayer" }).querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,Ymc=");
-  expect(section.getByText("Glue boards").closest("li")).toHaveTextContent("Optional");
-  expect(section.getByText("B&G sprayer").closest("li")).not.toHaveTextContent("Optional");
-  expect(screen.getByText("1 of 2")).toBeInTheDocument();
+  render(<ServiceMixSheet colors={{}} card={{ serviceLine: "pest", products, protocol: { procedure: { mixRates }, addons: [] } }} />);
   await waitFor(() => expect(screen.getByText("Out of Gentrol? Use Tekko").closest("summary").querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,dGVra28="));
   vi.restoreAllMocks();
   forgetProductPhotos();

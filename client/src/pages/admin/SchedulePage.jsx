@@ -7533,9 +7533,6 @@ export function JobCardTab({ card, service, dayServices, loading, error, D, lawn
   const orderButton = (p) => <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={card.serviceId} corner D={D} />;
   const opened = products.find((p) => jobCardRowId(p) === openSheet);
   const sheetButtons = <VisitSheetButtons card={card} onOpen={setOpenSheet} D={D} />;
-  // A cockroach visit keeps its equipment ahead of what is only if needed (owner 2026-12-27); every other visit has it after its products.
-  const roach = card.protocol?.procedure?.programKey === "cockroach";
-  const equipment = card.equipment?.length > 0 && <div style={{ margin: "18px 0" }}><EquipmentSection gear={card.equipment} layer={OVER_VISIT} /></div>;
   const productCard = (p, Frame = JobCardCollapsible) => (
     <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={tickFor(p, products, lawn)} pending={pending} rates={visitProductRates(card.protocol, p)} Frame={Frame} />
   );
@@ -7554,7 +7551,7 @@ export function JobCardTab({ card, service, dayServices, loading, error, D, lawn
       <PestMixSheet card={card} colors={D} {...pestSize}>
       <LawnMixSheet card={card} colors={D} lawn={lawn}>
       <TreeShrubMixSheet card={card} colors={D} request={adminFetch} onSaved={onInfoChanged}>
-      <ServiceMixSheet card={card} colors={D} equipment={roach && equipment}>
+      <ServiceMixSheet card={card} colors={D}>
       {products.length > 0 && (
         <div style={{ fontSize: 14, fontWeight: 500, color: D.muted, margin: "14px 0 6px" }}>
           Products{card.visit?.number ? ` · visit ${card.visit.number}` : ""}{card.addons?.length ? ` · + ${card.addons.map((a) => (a.visit?.number ? `${a.name} (visit ${a.visit.number})` : a.name)).join(", ")}` : ""}
@@ -7572,7 +7569,7 @@ export function JobCardTab({ card, service, dayServices, loading, error, D, lawn
       </OrderProductContext.Provider>
       </OpenProductContext.Provider>
       </VisitRatesContext.Provider>
-      {!roach && equipment}
+      <div style={{ margin: "18px 0" }}><EquipmentSection gear={card.equipment} layer={OVER_VISIT} /></div>
       {lawn && !pending && <LawnNitrogen plan={lawn.plan} D={D} />}
       {card.protocol?.enabled && !pending ? <VisitProtocol key={card.serviceId} card={card} D={D} action={sheetButtons} reference={<StopLookFor card={card} request={adminFetch} D={D} />} /> : <div className="u-scroll-strip" style={{ display: "flex", gap: 8, marginBottom: 20 }}>{sheetButtons}</div>}
       {opened && <StopSheet title={jobCardProductTitle(opened)} onClose={closeSheet} D={D}>{productCard(opened, ProductSheetBody)}</StopSheet>}

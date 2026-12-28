@@ -21,7 +21,7 @@ const pictureOf = (item) => (item.photo && !item.steps ? <ProductPhoto url={item
 
 export default function EquipmentSection({ gear, layer }) {
   const [open, setOpen] = useState(null);
-  if (!gear.length) return null;
+  if (!gear?.length) return null;
   return (
     <>
       <Section title="Equipment">

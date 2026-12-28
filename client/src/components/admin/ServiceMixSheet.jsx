@@ -117,8 +117,7 @@ const namedFirst = (mixes, notes) => [...mixes].sort((a, b) => isNamed(b, JSON.s
 // A section's heading: its product when it is one of several for the job, the place it is for, else its number.
 const titleOf = ({ product, rates: [{ side }] }, either, number) => (either ? fieldName(product.name) : side || (number ? `Mix ${number}` : "Mix"));
 
-// `equipment`: the visit's equipment, between the mix and what is only if needed.
-export default function ServiceMixSheet({ card, colors, equipment = null, children }) {
+export default function ServiceMixSheet({ card, colors, children }) {
   const { mix, sold, others } = sortProducts({ ...card, products: card.products || [] });
   if (OWN_SHEET.has(card.serviceLine) || !mix.length) return children;
   const mixes = namedFirst(mixesOf(mix), card.notes);
@@ -132,7 +131,6 @@ export default function ServiceMixSheet({ card, colors, equipment = null, childr
       {sides && <div style={{ marginBottom: 12 }}>They mentioned {forPest}. Treat only where there is activity.</div>}
       {mixes.map((rows, i) => <Mix key={rows[0].product.rowId || rows[0].product.id} title={titleOf(rows[0], either, mixes.length > 1 && i + 1)} mix={rows} card={card} />)}
       {sold.length > 0 && <Section title="Added services">{sold.map(({ product }) => <SoldRow key={product.rowId || product.id} product={product} />)}</Section>}
-      {equipment}
       {others.length > 0 && <Section title="Only if needed"><SeenList rows={others} protocol={card.protocol} gallons={1} pictures /></Section>}
     </UiSurface>
   );
