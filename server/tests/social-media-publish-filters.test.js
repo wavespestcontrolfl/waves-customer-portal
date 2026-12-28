@@ -21,7 +21,7 @@ describe('normalizePublishChannels', () => {
     expect(normalizePublishChannels(['twitter'])).toEqual(new Set(['twitter']));
   });
 
-  test('the autonomous blog-share channel list covers every platform incl. twitter', () => {
+  test('every platform can be picked by name, X included; an omitted list leaves X out', () => {
     expect(social.PUBLISH_PLATFORMS).toEqual(['facebook', 'instagram', 'linkedin', 'gbp', 'twitter']);
     expect(social.DEFAULT_PUBLISH_PLATFORMS).toEqual(['facebook', 'instagram', 'linkedin', 'gbp']);
   });
