@@ -290,3 +290,16 @@ describe('pre-slab large-slab advisory banner and warranty label in UI', () => {
     });
   });
 });
+
+// The hidden Perimeter LF (trenching) box: the server counts termite bait on a typed one, never on the lookup's own fill.
+describe('the perimeter a lookup filled in', () => {
+  it.each([['the lookup filled', true], ['staff typed', false]])('tells the server whether %s it', async (_name, auto) => {
+    reopen({ svcTermiteBait: true, termiteFootprintSqFt: '1677', trenchingPerimeterLF: '205', _trenchingPerimeterAuto: auto, homeSqFt: '1677', lotSqFt: '9000', stories: '1' }, HOUSE);
+    const footprint = await waitFor(() => { const box = document.getElementById('estimate-termiteFootprintSqFt'); expect(box).toHaveValue(1677); return box; });
+    fireEvent.change(footprint, { target: { value: '2600' } });
+    fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+    await waitFor(() => expect(callsTo('/calculate-estimate')).toHaveLength(1));
+    expect(JSON.parse(callsTo('/calculate-estimate')[0][1].body).options)
+      .toMatchObject({ termiteFootprintSqFt: 2600, trenchingPerimeterLF: 205, trenchingPerimeterEstimated: auto });
+  });
+});
