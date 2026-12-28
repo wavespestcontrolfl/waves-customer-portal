@@ -220,7 +220,8 @@ async function syncTermiteBonds() {
 // unfulfilled acceptance is re-attempted daily with no time limit — the
 // stable key first (a sent-but-unstamped race dedupes harmlessly and gets
 // stamped), then a day-scoped retry key when the stable key is wedged on a
-// failed/blocked row (the bond-renewal pattern above). An acceptance with
+// failed/blocked row (the bond-renewal pattern above). A row that may have
+// reached the provider is held, never re-sent (heldCopySend). An acceptance with
 // no usable email at all cannot be fulfilled by mail: after
 // ACCEPTANCE_COPY_ESCALATE_DAYS the office is notified ONCE
 // (copy_escalated_at) so a person can hand over the copy — the accepted
@@ -244,6 +245,18 @@ async function activeOnboardingTemplateCarriesNote() {
     logger.warn(`[lifecycle-sweeps] could not inspect the active onboarding template: ${err.message}`);
     return false;
   }
+}
+
+// A copy handed to the email provider with no answer recorded (the run was cut off, or the request timed out), or one the
+// retry worker still owns. It may have reached the customer, so no new key is minted for it.
+function heldCopySend(attempts) {
+  const { providerRetryHoldErrorForExistingMessage, queuedRowInFlight } = require('./email-template-library');
+  for (const attempt of attempts) {
+    const hold = providerRetryHoldErrorForExistingMessage(attempt);
+    if (hold) return { retryable: hold.retryable };
+    if (queuedRowInFlight(attempt)) return { retryable: true };
+  }
+  return null;
 }
 
 async function runAcceptanceCopySweep() {
@@ -312,9 +325,20 @@ async function runAcceptanceCopySweep() {
         if (!templateCarriesNote) continue;
         // fall through: corrective resend under the day-scoped copy key
       }
-      const wedged = delivered ? { id: delivered.id } : await db('email_messages').where({ idempotency_key: baseKey }).first('id', 'status');
+      const attempts = await db('email_messages').where('idempotency_key', 'like', `${baseKey}%`)
+        .select('id', 'status', 'queued_at', 'error_message', 'send_attempt_token', 'provider_handoff_phase',
+          'provider_handoff_attempt_token', 'provider_retry_count', 'provider_retry_next_at', 'provider_retry_exhausted_at');
+      const wedged = attempts.length > 0;
       const estimate = await db('estimates').where({ id: row.estimate_id }).first('id', 'customer_id', 'customer_name', 'address', 'estimate_data', 'updated_at');
       if (!estimate) continue;
+      const ageDays = (now - new Date(row.accepted_at).getTime()) / 86400000;
+      const held = heldCopySend(attempts);
+      if (held) {
+        if (!held.retryable && !row.copy_escalated_at && ageDays >= ACCEPTANCE_COPY_ESCALATE_DAYS) {
+          await escalate(estimate, `${estimate.address || 'no address'} — accepted ${String(row.accepted_at).slice(0, 10)}; the email with the accepted terms was cut off while sending, so it may or may not have arrived. It is not sent again on its own. The same record is on the accepted estimate page / PDF; please check with them.`);
+        }
+        continue;
+      }
       // Already escalated (no address / suppressed): the office owns it. Retry
       // only when contact data changed since — a customer or estimate row
       // updated after the escalation — so a permanently suppressed recipient
@@ -355,7 +379,6 @@ async function runAcceptanceCopySweep() {
       // person delivers the copy. A transient failure ({outcome:'failed'})
       // is left for tomorrow's retry and never escalated as "no email".
       const undeliverable = result?.outcome === 'no_address' || result?.blocked === true;
-      const ageDays = (now - new Date(row.accepted_at).getTime()) / 86400000;
       if (undeliverable && !row.copy_escalated_at && ageDays >= ACCEPTANCE_COPY_ESCALATE_DAYS) {
         await escalate(estimate, `${estimate.address || 'no address'} — accepted ${String(row.accepted_at).slice(0, 10)}; ${result?.blocked ? 'their email is suppressed (bounced/unsubscribed)' : 'no usable email on the customer or the estimate'}. The promised copy of the accepted terms is on the accepted estimate page / PDF; please get it to them another way.`);
       }

@@ -88,7 +88,8 @@
  * silently dropping the notice. It logs an error naming the customer and
  * key for operator review; nothing here clears a stale claim automatically.
  *
- * Scope: explicit billing Text legs ONLY (plus GUARDED_PURPOSES, the payer pay-link text) —
+ * Scope: explicit billing Text legs ONLY (plus GUARDED_PURPOSES, the payer pay-link text, and a
+ * sender that opts in with metadata.dedupeTextByEvent, e.g. the termite renewal decline text) —
  * metadata.billingDeliveryLeg === 'sms' with a non-empty
  * metadata.notificationEventKey and a customerId. A legacy SMS send (no
  * billingDeliveryLeg — every other caller of send-customer-message.js /
@@ -403,7 +404,8 @@ async function withBillingTextLegLock(input, send) {
   const metadata = input?.metadata || {};
   const guarded = metadata.billingDeliveryLeg === 'sms'
     || GUARDED_PURPOSES.includes(input?.purpose)
-    || (input?.purpose === 'payment_receipt' && metadata.dedupePaymentReceipt === true);
+    || (input?.purpose === 'payment_receipt' && metadata.dedupePaymentReceipt === true)
+    || metadata.dedupeTextByEvent === true;
   if (!guarded) return send();
   const notificationEventKey = String(metadata.notificationEventKey || '').trim();
   const customerId = input?.customerId;
