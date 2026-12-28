@@ -41,7 +41,9 @@ async function buyableNow(lines, person, now) {
 }
 
 // Product id -> what one tap would order: the line already in this person's cart, else one container.
-async function offersFor(productIds, person, now) {
+async function offersFor(asked, person, now) {
+  const productIds = [...new Set(asked.filter((id) => UUID_RE.test(id)).map((id) => id.toLowerCase()))];
+  if (productIds.length > MAX_PRODUCTS) throw refuse(`Ask for ${MAX_PRODUCTS} products at most.`, 'too_many', 400);
   const viewer = { isAdmin: person.isAdmin, actorId: person.id || null };
   const orders = [...await orderStateFor(productIds, viewer)].filter(([, order]) => order.orderSize);
   const lines = await linesFor(orders.map(([id, { orderSize, request }]) => ({
@@ -54,20 +56,20 @@ async function offersFor(productIds, person, now) {
 
 /** For each product this person may order: `order` ('buy' or 'add'), what one tap sends, `onList` when it is on its way, and for the office the price. */
 async function readQuickOrders({ productIds, person, now = new Date() }) {
-  const ids = [...new Set(productIds.filter((id) => UUID_RE.test(id)).map((id) => id.toLowerCase()))];
-  if (ids.length > MAX_PRODUCTS) throw refuse(`Ask for ${MAX_PRODUCTS} products at most.`, 'too_many', 400);
-  const offers = await offersFor(ids, person, now);
+  const offers = await offersFor(productIds, person, now);
   return { products: Object.fromEntries([...offers].map(([id, { line, onList, buys }]) => [id, {
     order: buys ? 'buy' : 'add', onList, sizeKey: line.order.orderSize.key, quantity: line.quantity, amountText: line.amountText, ...(person.isAdmin ? { cents: line.costCents } : {}),
   }])) };
 }
 
-// Our price list must name the item the way the order needs it, or the store would never be asked.
-async function itemProblem(line) {
+// Refuses what the portal cannot send. Our price list must name the item the way the order needs it, or the store would never be asked.
+async function checkItem({ line, buys }) {
+  if (!buys) throw refuse('Not a product the portal orders', 'store_by_hand');
   const pricing = await require('./auto-reorder').vendorPricingFor(db, line.productId, line.store.id);
-  if (!pricing?.vendor_sku) return 'no_sku';
+  if (!pricing?.vendor_sku) throw refuse('No SKU', 'no_sku');
   // The Mac's adapter orders whole packages (adapters/siteone-cdp.js).
-  return require('./order-dispatch').vendorOrderQuantity({ adapter: { packagedQuantity: true }, request: { requested_quantity: line.quantity, unit: line.order.orderSize.unit }, pricing }).error || null;
+  const { error } = require('./order-dispatch').vendorOrderQuantity({ adapter: { packagedQuantity: true }, request: { requested_quantity: line.quantity, unit: line.order.orderSize.unit }, pricing });
+  if (error) throw refuse('The size does not match', error);
 }
 
 // The branch this person's own supply store names, else the usual one.
@@ -105,20 +107,18 @@ async function putInCart({ line, body, person, inventoryOperations, withoutOrder
  * the Mac), 'cart' (with `why` when it was meant to be bought), 'asked' (the office decides) or 'listed' (on its way already).
  */
 async function quickOrder({ body, person, inventoryOperations, withoutOrderDetails, now = new Date() }) {
-  const productId = String(body?.productId || '').toLowerCase();
-  const offer = UUID_RE.test(productId) && (await offersFor([productId], person, now)).get(productId);
+  const productId = String(body.productId).toLowerCase();
+  const offer = (await offersFor([productId], person, now)).get(productId);
   if (!offer) throw refuse('Product not found', 'product_not_found', 404);
-  const { line, onList, buys } = offer;
+  const { line, onList } = offer;
   if (onList) return { state: 'listed', why: onList };
-  const isBuy = body.buy === true;
-  const sameOffer = line.order.orderSize.key === body.sizeKey && line.quantity === Number(body.quantity) && (!isBuy || !person.isAdmin || line.costCents === body.cents);
+  const sameOffer = line.order.orderSize.key === body.sizeKey && line.quantity === Number(body.quantity) && (!person.isAdmin || line.costCents === body.cents);
   if (!sameOffer) throw refuse('The price or size changed. Check it and tap again.', 'offer_changed');
   const requestId = await putInCart({ line, body, person, inventoryOperations, withoutOrderDetails });
   if (!requestId) return { state: 'listed', why: 'On the list' };
-  if (!isBuy) return { state: !person.isAdmin && !techCartOrdersLive() ? 'asked' : 'cart' };
-  const problem = buys ? await itemProblem(line) : 'store_by_hand';
-  if (problem) return { state: 'cart', why: whyWords(problem) };
+  if (body.buy !== true) return { state: !person.isAdmin && !techCartOrdersLive() ? 'asked' : 'cart' };
   try {
+    await checkItem(offer);
     return await (person.isAdmin ? sendOfficeOrder : sendTechOrder)(line, requestId, person, now);
   } catch (err) {
     if (!err.isOperational) throw err;

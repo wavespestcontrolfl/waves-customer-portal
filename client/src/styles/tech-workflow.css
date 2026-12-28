@@ -1171,10 +1171,8 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-product-card-box input { width: 22px; height: 22px; margin: 0; }
 .tech-product-card--on .tech-visit-product-name { padding-right: 16px; }
 .tech-product-card-stock { color: var(--tech-error-text); }
-.tech-product-card--on .tech-product-card-box { color: #04395e; }
+.tech-product-card--on .tech-product-card-box { --waves-ocean: #04395e; --surface-primary: #fff; color: #04395e; }
 .tech-product-card--on .tech-product-card-box input { border-color: #04395e; }
-.tech-product-card--on .tech-product-card-box input:checked { border-color: #04395e; background: #04395e; }
-.tech-product-card--on .tech-product-card-box input:checked::after { border-color: #fff; }
 .tech-product-card--on .tech-product-card-stock { color: inherit; }
 .tech-product-card--out .tech-visit-product-tile img { filter: grayscale(1); opacity: .45; }
 .tech-product-card--out:not(.tech-product-card--on) .tech-visit-product-name { color: var(--tech-muted); }

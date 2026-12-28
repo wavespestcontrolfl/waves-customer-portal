@@ -589,13 +589,12 @@ const lowerIds = (ids) => (ids || []).filter(Boolean).map((id) => String(id).toL
 // (owner 2026-10-30): a product at a limit is offered, kept on the sheet, and carries `limitWarned` words. The latest
 // decision is the fresh guide answer, or, until it answers (or when its read failed), the context's own decisions: adding a product
 // never waits for the photos (owner 2026-12-26).
-//   governed  every such product            offered  what the latest decision lets onto the sheet
 // Every product has its card in the tabs (owner 2026-12-28). A held or take-all one is not put first with the month's own.
 // A product whose limit read FAILED is UNREADABLE, not blocked: its entry or card offers nothing (we
 // cannot vouch for it), but its own card takes a tap and a row of it
 // is neither dropped nor holds Complete, because the sheet has no Full form control: hiding it would
 // leave no way to record a real application. Completion records the visit and flags it to the office.
-const NO_GOVERNANCE = { enabled: false, governed: new Set(), offered: new Set(), held: new Set(), takeAll: new Set(), unreadable: new Set(), unreadableNote: '', limitWarned: new Map(), weedOffered: new Set(), chinchOffered: new Set() };
+const NO_GOVERNANCE = { enabled: false, held: new Set(), takeAll: new Set(), unreadable: new Set(), unreadableNote: '', limitWarned: new Map(), weedOffered: new Set(), chinchOffered: new Set() };
 
 // Unreadable: what the guide reports (the answer), or what the context's decisions say (a failed read).
 function unreadableIds({ guide, weedMix, chinch, weedGroup }) {
@@ -660,41 +659,29 @@ function guideGovernance({ ctx, guide, status }) {
     const held = new Set(lowerIds(ctx.group11HeldProductIds));
     // A capped weed or chinch product is in the search with the guide off too; the context's own decisions give its warning.
     const limitWarned = limitWarnings({ guide: null, weedMix: ctx.weedMix, chinch: ctx.chinch, areas: ctx.troubleAreas });
-    if (!held.size && !limitWarned.size) return NO_GOVERNANCE;
-    return { ...NO_GOVERNANCE, limitWarned, ...(held.size ? { governed: held, offered: held, held } : {}) };
+    return { ...NO_GOVERNANCE, limitWarned, held };
   }
   const fresh = status === 'answered' ? guide : null;
   const cards = fresh?.cards || [];
   const weedMix = effectiveWeedMix(guide, ctx);
   const chinch = effectiveChinch(guide, ctx);
-  const picks = lowerIds(ctx.guidedProductIds);
   const chinchItem = lowerIds([chinch?.item?.productId]);
   const weedOffered = lowerIds(['lead', 'replacement'].includes(weedMix?.mode) ? weedMix.productIds : []);
   // Before the guide answers, and when its read failed, the context's Group 11 rows stand as blocked; a fresh answer carries its own blocked list.
   const blocked = lowerIds(fresh ? fresh.blockedProductIds : ctx.group11HeldProductIds);
-  const cardIds = lowerIds(cards.flatMap((card) => [...card.productIds, ...card.items.map((item) => item.productId)]));
   const chinchCardIds = lowerIds(cards.filter((card) => card.kind === 'chinch').flatMap((card) => card.productIds));
   const weedGroup = lowerIds(weedMix?.groupProductIds);
   // Unreadable: what the guide reports (the answer), or what the context's decisions say (a failed read).
   const unreadable = unreadableIds({ guide: fresh, weedMix, chinch, weedGroup });
-  // Take-all fungicide (preventive on mapped areas only, never curative on an unmapped lawn): never
-  // released to the plain list, and no tap offers it. Once the decision is in, it is reachable by the
-  // search alone, the deliberate way to record it for a known mapped lawn, unless a limit that was READ
-  // forbids it. The row it opens carries TAKE_ALL_ROW_NOTE.
+  // Take-all fungicide is preventive on mapped areas only, never curative on an unmapped lawn: its row carries TAKE_ALL_ROW_NOTE.
   const takeAll = takeAllIdsOf(ctx, fresh);
-  // Held from the generic list: a check-only card's product, and every take-all product.
+  // A check-only card's product.
   const cardHeld = lowerIds(cards.flatMap((card) => card.heldProductIds || []));
-  const held = [...cardHeld, ...takeAll];
-  const free = picks.filter((id) => !blocked.includes(id) && !held.includes(id));
-  const governed = [...picks, ...takeAll, ...weedGroup, ...lowerIds(chinch?.rungIds), ...chinchItem];
-  // A take-all product the search may reach stays reachable whatever a check-only card holds.
   // The answer's blocked list judges the picks only: for the weed group and the chinch rungs it follows one place and the entry's mode.
   const entryIds = [...weedGroup, ...lowerIds(chinch?.rungIds)];
   const blockedPicks = blocked.filter((id) => !entryIds.includes(id));
   return {
     enabled: true,
-    governed: new Set(governed),
-    offered: new Set([...weedOffered, ...chinchItem, ...cardIds, ...free, ...unreadable, ...governed]),
     // A row is only called stale by a decision that is in: never while the photos wait or the guide reads.
     decided: !!fresh || status === 'failed',
     // Never suggested, but usable from the search with HELD_ROW_NOTE (owner 2026-11-26).
@@ -709,16 +696,15 @@ function guideGovernance({ ctx, guide, status }) {
   };
 }
 
-// A row on the sheet the latest decision does not offer: a governed product it does not offer, or a row an entry
-// (weeds, chinch) opened that its entry no longer offers. Owner 2026-11-26, "everything should only be warned, never
+// A row on the sheet the latest decision does not offer: a row a card (weeds, chinch)
+// opened that its entry no longer offers. Owner 2026-11-26, "everything should only be warned, never
 // blocked from using, for now": such a row is never dropped and never holds Complete (the visit record keeps what was
 // applied); it carries HELD_ROW_NOTE. Whatever the tech chose stays on the sheet.
 function isStaleGuideRow(row, gov) {
   const id = String(row.productId).toLowerCase();
   // An unreadable product cannot be called forbidden, and a yearly limit has its own warning: neither is a held row.
   if (gov.unreadable.has(id) || gov.limitWarned.has(id)) return false;
-  return (gov.governed.has(id) && !gov.offered.has(id))
-    || (row.guided === 'weeds' && !gov.weedOffered.has(id))
+  return (row.guided === 'weeds' && !gov.weedOffered.has(id))
     || (row.guided === 'chinch' && !gov.chinchOffered.has(id));
 }
 
