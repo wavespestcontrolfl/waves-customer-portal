@@ -265,37 +265,58 @@ async function assertNoPendingPromoCode(invoice, conn = db, message = 'A promo c
 const SAVED_CARD_PROMO_REFUSAL = 'This invoice has a promo code that could not be applied, so the card was not charged. Try again. If it happens again, switch the code off in Discounts to charge the full amount.';
 
 /**
- * A saved-card charge skips the pay page, so the payment-setup step that
- * redeems a waiting code may never have run. Redeem it here, in its own
- * committed transaction BEFORE the charge claims the invoice: a declined or
- * uncertain charge can then never roll the credit back, exactly as when the
- * customer's own setup redeemed it. An open pay-page payment is retired
- * first (the credit is never drawn beside one); money already in flight
- * refuses the charge. Returns true when the code covered the whole bill, so
- * there is nothing left to charge. A code that could not be redeemed is
- * refused by assertNoPendingPromoCode under the charge's own lock.
+ * What a saved-card quote may take off for a waiting code: 0 when the charge
+ * would void the code instead (expired, switched off, used up, not eligible),
+ * so the quoted total is the total the charge collects.
  */
-async function redeemPromoBeforeSavedCardCharge(invoice, { assertBeforeMoneyMoves = null } = {}) {
-  if (!(await strictPendingPromoCredit(invoice))) return false;
-  const refusal = await require('./invoice-manual-payment')
-    .retireOpenPaymentIntentBeforeSettlement(invoice, { action: 'charging the saved card' });
-  if (refusal) throw Object.assign(new Error(refusal.error), { statusCode: refusal.status });
-  return db.transaction(async (trx) => {
-    // Lock order of the payment setup: discount, customer, invoice.
-    await prelockPendingPromoDiscount(trx, invoice);
-    await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
-    const locked = await trx('invoices').where({ id: invoice.id, customer_id: invoice.customer_id }).forUpdate().first();
-    if (!locked) return false;
-    await require('./stripe').assertNoInvoiceChargeReconciliationPending(invoice.id, trx);
-    if (locked.stripe_payment_intent_id && locked.stripe_payment_intent_id === invoice.stripe_payment_intent_id) {
-      await trx('invoices').where({ id: invoice.id }).update({ stripe_payment_intent_id: null });
-      locked.stripe_payment_intent_id = null;
-    }
-    if (assertBeforeMoneyMoves) await assertBeforeMoneyMoves(trx);
-    await require('./estimate-deposits').assertInvoiceDepositSettlementReady(trx, locked);
-    if (!(await redeemAndApplyPromoCode(trx, locked) > 0)) return false;
-    return (await trx('invoices').where({ id: invoice.id }).first('status')).status === 'prepaid';
-  });
+async function redeemablePromoCredit(invoice, conn = db) {
+  const amount = await strictPendingPromoCredit(invoice, conn);
+  if (!(amount > 0)) return 0;
+  const row = await conn('invoice_promo_codes').where({ invoice_id: invoice.id, status: 'entered' }).first();
+  const discount = row && await conn('discounts').where({ id: row.discount_id }).first();
+  if (!row || await discountVoidReason(conn, row, discount, invoice)) return 0;
+  const max = Number(discount.promo_code_max_uses);
+  if (max > 0 && Number(discount.promo_code_current_uses || 0) >= max) return 0;
+  const payerOwned = await invoicePayerOwnership(invoice, conn) === 'payer_owned';
+  return payerOwned || await isRenewalUnpayableForPromo(invoice, conn) ? 0 : amount;
+}
+
+// Lock order of the payment setup (discount, customer, then the caller's invoice) for a charge that will redeem a code.
+async function prelockForSavedCardCharge(trx, invoice) {
+  if (!(await strictPendingPromoCredit(invoice, trx))) return;
+  await prelockPendingPromoDiscount(trx, invoice);
+  await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
+}
+
+/**
+ * A saved-card charge skips the pay page, so the payment-setup step that
+ * redeems a waiting code may never have run. Called inside the charge's
+ * transaction, after its checks and under its locks. Returns null when no code
+ * waits; otherwise the code is settled (redeemed, or voided if it is dead) and
+ * the caller commits: 'covered' when nothing is left to charge, else
+ * 'lowered', and the caller charges in a second pass. An open pay-page payment
+ * is retired first; one in flight refuses the charge. A code that cannot be
+ * settled refuses it too, and nothing is written.
+ */
+async function redeemPromoUnderChargeLock(trx, lockedInvoice, { expectedTotal = null, assertBeforeMoneyMoves = null } = {}) {
+  if (!(await strictPendingPromoCredit(lockedInvoice, trx))) return null;
+  if (lockedInvoice.stripe_payment_intent_id) {
+    const verdict = await require('./prepaid-pi-guard').guardOpenPaymentIntentForPrepaid(lockedInvoice, { database: trx });
+    if (!verdict.ok) throw new Error('Invoice has a different active payment');
+    await trx('invoices').where({ id: lockedInvoice.id }).update({ stripe_payment_intent_id: null });
+    lockedInvoice.stripe_payment_intent_id = null;
+  }
+  if (assertBeforeMoneyMoves) await assertBeforeMoneyMoves(trx);
+  await redeemAndApplyPromoCode(trx, lockedInvoice);
+  const after = await trx('invoices').where({ id: lockedInvoice.id }).first();
+  if (after.status !== 'prepaid') {
+    await assertNoPendingPromoCode(after, trx, SAVED_CARD_PROMO_REFUSAL);
+    return 'lowered';
+  }
+  if (expectedTotal != null && Math.round(Number(expectedTotal) * 100) !== 0) {
+    throw new Error('Invoice amount changed after the payment quote. Review the updated total before charging.');
+  }
+  return 'covered';
 }
 
 /**
@@ -356,14 +377,19 @@ async function voidRow(trx, row, reason) {
   return 0;
 }
 
+// Why this code can no longer be redeemed on this invoice, or null. The redemption and the saved-card quote share it.
+async function discountVoidReason(conn, row, discount, invoice) {
+  if (!Promo.isRedeemableDiscount(discount, row.code)) return 'code_inactive';
+  const blocked = await Promo.customerBlocked(conn, invoice.customer_id, discount, { exceptVisit: exceptVisitOf(invoice) });
+  return blocked ? 'customer_not_eligible' : null;
+}
+
 async function redeemRow(trx, row, invoice) {
   // Locked: an estimate redeeming the same code takes this lock too, so the
   // once-per-customer check sees it whichever commits first.
   const discount = await trx('discounts').where({ id: row.discount_id }).forUpdate().first();
-  if (!Promo.isRedeemableDiscount(discount, row.code)) return voidRow(trx, row, 'code_inactive');
-  if (await Promo.customerBlocked(trx, invoice.customer_id, discount, { exceptVisit: exceptVisitOf(invoice) })) {
-    return voidRow(trx, row, 'customer_not_eligible');
-  }
+  const voidReason = await discountVoidReason(trx, row, discount, invoice);
+  if (voidReason) return voidRow(trx, row, voidReason);
   const amount = round2(row.credit_amount);
   const entry = await Promo.mintPromoCredit(trx, {
     discountId: discount.id,
@@ -489,8 +515,9 @@ module.exports = {
   strictPendingPromoCredit,
   invoiceIdsWithPendingPromo,
   assertNoPendingPromoCode,
-  SAVED_CARD_PROMO_REFUSAL,
-  redeemPromoBeforeSavedCardCharge,
+  redeemablePromoCredit,
+  prelockForSavedCardCharge,
+  redeemPromoUnderChargeLock,
   promoCodeViewForInvoice,
   enterPromoCodeOnInvoice,
   prelockPendingPromoDiscount,

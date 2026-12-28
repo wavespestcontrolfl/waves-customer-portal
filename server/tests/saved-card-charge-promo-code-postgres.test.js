@@ -66,6 +66,7 @@ postgres('saved-card charge on an invoice with a promo code waiting', () => {
     await db('customer_credit_ledger').where({ customer_id: customerId }).del();
     await db('activity_log').where({ customer_id: customerId }).del();
     await db('invoices').whereIn('id', invoiceIds).del();
+    await db('scheduled_services').where({ customer_id: customerId }).del();
     await db('payment_methods').where({ customer_id: customerId }).del();
     await db('customers').where({ id: customerId }).del();
     await db('discounts').where({ id: discount.id }).del();
@@ -140,21 +141,41 @@ postgres('saved-card charge on an invoice with a promo code waiting', () => {
     const inv = await invoice({ stripe_payment_intent_id: 'pi_live' });
     await enter(inv);
     mockIntents.retrieve.mockResolvedValue({ id: 'pi_live', status: 'processing', metadata: {} });
-    await expect(charge(inv)).rejects.toThrow('already in flight');
+    await expect(charge(inv)).rejects.toThrow('different active payment');
     expect(mockIntents.create).not.toHaveBeenCalled();
     expect((await code(inv)).status).toBe('entered');
   });
 
-  test('a code entered after the redeem step refuses the full charge', async () => {
+  test('a code entered while the charge is being prepared still comes off', async () => {
     const inv = await invoice();
     jest.spyOn(StripeService, 'ensureStripeCustomer').mockImplementationOnce(async () => {
       await enter(inv);
       return `cus_${customerId}`;
     });
-    await expect(charge(inv)).rejects.toMatchObject({ code: 'PENDING_PROMO_REQUIRES_SETUP' });
-    expect(mockIntents.create).not.toHaveBeenCalled();
-    // The next attempt charges the lower amount: nothing stays blocked.
     await expect(charge(inv)).resolves.toMatchObject({ amount: 75 });
+  });
+
+  test.each([['the whole bill', 20], ['part of the bill', 100]])('a charge its own checks refuse never spends a code worth %s', async (_name, total) => {
+    const inv = await invoice({ subtotal: total, total });
+    await enter(inv);
+    const visitId = randomUUID();
+    await db('scheduled_services').insert({
+      id: visitId, customer_id: customerId, scheduled_date: '2026-12-01', service_type: 'Pest Control', status: 'completed',
+      prepaid_method: 'cash', prepaid_amount: total,
+    });
+    await expect(charge(inv, { requireSelfPayScheduledServiceId: visitId, requireNoUnappliedVisitPrepayment: true }))
+      .rejects.toMatchObject({ code: 'UNAPPLIED_VISIT_PREPAYMENT' });
+    expect(await fresh(inv)).toMatchObject({ status: 'sent', credit_applied: '0.00' });
+    expect((await code(inv)).status).toBe('entered');
+    expect(mockIntents.create).not.toHaveBeenCalled();
+  });
+
+  test('staff who approved a card charge are asked again when the code now covers the bill', async () => {
+    const inv = await invoice({ subtotal: 20, total: 20 });
+    await enter(inv);
+    await expect(charge(inv, { expectedTotal: 20 })).rejects.toThrow('amount changed');
+    expect((await code(inv)).status).toBe('entered');
+    await expect(charge(inv, { expectedTotal: 0 })).resolves.toMatchObject({ covered_by_credit: true });
   });
 
   test.each([
@@ -165,7 +186,9 @@ postgres('saved-card charge on an invoice with a promo code waiting', () => {
     const inv = await invoice();
     await enter(inv);
     await db('discounts').where({ id: discount.id }).update(change);
-    await expect(charge(inv)).resolves.toMatchObject({ amount: 100 });
+    const quote = await StripeService.quoteInvoiceSavedCardCharge(inv.id, cardId);
+    expect(quote.total).toBe(100);
+    await expect(charge(inv, { expectedTotal: quote.total })).resolves.toMatchObject({ amount: 100 });
     expect(await code(inv)).toMatchObject({ status: 'void', void_reason: reason });
   });
 
