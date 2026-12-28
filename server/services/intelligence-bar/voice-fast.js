@@ -411,7 +411,7 @@ const SOMEBODY_OFF = new RegExp(`\\b${TAKES} (?:(?:me|us)\\b|(?:him|her|them) (?
 const DONE_ALREADY = /\b(?:i|we|you|he|she|they|somebody|someone|already)(?: (?:ve|d|s|have|has|had|just|already|got))* (?:cancell?ed|removed|dropped|scratched|pulled|took|taken|called (?:\w+ ){0,4}off)\b/;
 function cancelsOneVisit(words, { said, pointed, screen }) {
   const plain = norm(words).replace(/\b(?:on|from) my screen\b/, '').trim();
-  const theOpenOne = Boolean(screen?.visitId) && /\b(?:this|cancel (?:it|him|her|them))(?: (?:please|now|here|for me))*$/.test(plain); // "go ahead and cancel this"
+  const theOpenOne = Boolean(screen?.visitId) && /\b(?:this|cancel it)(?: (?:please|now|here|for me))*$/.test(plain); // "go ahead and cancel this"; "cancel him" can be all he has
   if (!CANCELS.test(plain) || MAY_CANCEL.test(plain) || SOMEBODY_OFF.test(plain) || DONE_ALREADY.test(plain) || A_QUESTION.test(plain)) return false;
   return (/\bcancel/.test(plain) || !OFF_A_ROUTE.test(plain)) && Boolean(ONE_VISIT.test(plain) || pointed || theOpenOne || said.currentDay || said.currentTime);
 }

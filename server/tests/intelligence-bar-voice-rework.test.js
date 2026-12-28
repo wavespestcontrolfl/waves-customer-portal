@@ -280,6 +280,9 @@ describe('a plain reason first, and shorter ways to say it', () => {
   ])('no card: %s', async (words, fields) => {
     expect((await check(words, fields)).kind).toBe('full_bar');
   });
+  test('"cancel him" can mean everything he has, also with a visit open', async () => {
+    expect((await check('just cancel him', cancel({ open_record: true }), { screen: 'tom-pest' })).kind).toBe('full_bar');
+  });
   test('"cancel it" with no visit open is no card', async () => {
     expect((await check('cancel it', cancel({ open_record: true }), { screen: 'karen' })).kind).not.toBe('action');
   });
