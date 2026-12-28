@@ -315,9 +315,9 @@ function packagedOrderQuantity({ requested, unit, requestUnit, packRaw }) {
   if (reqDim === 'ambiguous' || packDim === 'ambiguous') return { error: 'ambiguous_unit', message: `${reqDim === 'ambiguous' ? `request unit ${requestUnit}` : `price row pack size "${packRaw}"`} is an unresolved ounce (weight or volume?) — resolve it in Unit Review first` };
   if (measurable(reqDim) && measurable(packDim) && reqDim !== packDim) return { error: 'pack_unit_mismatch', message: `price row pack size "${packRaw}" (${packDim}) does not match a request in ${requestUnit} (${reqDim})` };
   // The request is saved with four decimals, so one 78 fl oz bottle reads 0.6094 gal, a hair more than a bottle. A pack rounded
-  // the same way keeps that one bottle, not two.
+  // the same way (by 1% at most) keeps that one bottle, not two.
   const pack4 = Number((packOz / convertToOz(1, unit)).toFixed(4));
-  const quantity = Math.ceil(requestedOz / Math.max(packOz, convertToOz(pack4, unit)) - 1e-9);
+  const quantity = Math.ceil(requestedOz / Math.min(Math.max(packOz, convertToOz(pack4, unit)), packOz * 1.01) - 1e-9);
   const orderedQuantity = Number(((quantity * packOz) / convertToOz(1, unit)).toFixed(4));
   return { quantity, packSize: `${pack.amount} ${pack.unit}`, orderedQuantity };
 }
