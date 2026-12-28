@@ -115,6 +115,14 @@ it("opens a month of a service to its own costs and products", async () => {
   expect(screen.getByText("$120.00")).toBeInTheDocument();
 });
 
+it("does not show an hour's profit as $0 when no time is known", async () => {
+  const services = fixture.services.map((service) => (service.key === "lawn" ? { ...service, buyer: { ...service.buyer, keptPerHour: null } } : service));
+  adminFetch.mockImplementation(() => answer({ ...fixture, services }));
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: /^Lawn/ }));
+  expect(screen.getByText("No time")).toBeInTheDocument();
+});
+
 it("shows the five costliest products, then the rest on Load", async () => {
   const lines = Array.from({ length: 7 }, (_, i) => ({ ...fixture.services[1].productLines[0], id: `p${i}`, name: `Sample feed ${i}` }));
   adminFetch.mockImplementation(() => answer({ ...fixture, services: fixture.services.map((service) => ({ ...service, productLines: lines })) }));

@@ -36,7 +36,8 @@ function CostLine({ name, from, yours, buyer, strong }) {
 }
 
 function Costs({ service: { yours, buyer, billed, products, other, onJobMinutes, trips, trackedTrips } }) {
-  const both = (part) => ({ yours: yours && money(yours[part]), buyer: buyer && money(buyer[part]) });
+  const show = (basis, part) => basis && (basis[part] == null ? "No time" : money(basis[part]));
+  const both = (part) => ({ yours: show(yours, part), buyer: show(buyer, part) });
   return (
     <div>
       {billed > 0 && <CostLine name="Billed" yours={money(billed)} buyer={money(billed)} />}

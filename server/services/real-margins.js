@@ -19,6 +19,7 @@ const { whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { loadVisitRates } = require('./tech-cost-rates');
+const { monthWindow, officeLedgerCost } = require('./monthly-financial-snapshot');
 const jobCosting = require('./job-costing');
 
 const PERIODS = [3, 12]; // months, the running one included
@@ -97,7 +98,7 @@ async function uncostedByRecord(db, rows) {
     .select('service_record_id', 'product_id', 'service_product_id', 'quantity_applied', 'quantity_unit');
   const byRecord = new Map(records.map((row) => [row.service_record_id, []]));
   for (const use of applied) byRecord.get(use.service_record_id).push(use);
-  return new Map(records.map((row) => [row.service_record_id, jobCosting.uncostedApplications(byRecord.get(row.service_record_id), row.structured_notes, row.products_used || [])
+  return new Map(records.map((row) => [row.service_record_id, jobCosting.uncostedApplications(byRecord.get(row.service_record_id), row.structured_notes, row.products_used)
     .map((use) => ({ product_id: use.product_id, qty: use.quantity_applied, unit: use.quantity_unit, line: 0 }))]));
 }
 
@@ -121,8 +122,8 @@ function timeOf(visit, { rateOn, drives, cards, buyerRate }) {
     return { onJob: 0, drive: 0, drove: false, tracked: false, yours: typed, buyer: typed };
   }
   const onJob = visit.charged_on_job_minutes != null ? num(visit.charged_on_job_minutes) : (num(visit.labor_cost) / rateOn(dateOnlyString(visit.service_date))) * 60;
-  const drove = droveTo(visit);
   const leg = drives.get(visit.scheduled_service_id);
+  const drove = droveTo(visit) && leg !== NO_DRIVE; // a trip shared with another visit is that visit's
   const drive = drove ? leg || DEFAULT_DRIVE : NO_DRIVE;
   const card = cards.get(visit.technician_id);
   return {
@@ -144,12 +145,13 @@ function priceVisit(visit, context) {
   const products = toCents(visit.products_cost);
   return {
     ...time,
+    id: visit.scheduled_service_id,
     month: dateOnlyString(visit.service_date).slice(0, 7),
     key: serviceKeyOf(visit),
     billed: toCents(visit.revenue),
     products,
     other: toCents(visit.total_cost) - toCents(visit.labor_cost) - toCents(visit.drive_cost) - products,
-    listed: [...(visit.products_used || []), ...(context.uncosted.get(visit.service_record_id) || [])],
+    listed: [...visit.products_used, ...(context.uncosted.get(visit.service_record_id) || [])],
     noProducts: products === 0 && !NO_PRODUCTS_EXPECTED.test(visit.service_type),
     noTime: time.onJob === 0,
   };
@@ -201,9 +203,9 @@ function productLines(visits, catalog) {
   }
   return [...lines.values()].sort((a, b) => b.cost - a.cost).map(({ id, cost, amounts, uses, unpriced }) => {
     const now = catalog.get(id) || {};
-    // The vendor row's old price is for the same pack only while its price is the one the catalog uses.
+    // The vendor row's old price is shown while its price is the one the catalog uses, and was for the same pack.
     const stale = now.best_price_status === 'stale';
-    const before = !stale && now.previous_price != null && toCents(now.vendor_price) === toCents(now.best_price) && toCents(now.previous_price) !== toCents(now.best_price);
+    const before = !stale && now.previous_same_pack && toCents(now.vendor_price) === toCents(now.best_price) && toCents(now.previous_price) !== toCents(now.best_price);
     return {
       id,
       name: now.name || 'Product no longer in the catalog',
@@ -225,17 +227,22 @@ async function catalogOf(db, visits) {
   const ids = [...new Set(visits.flatMap((visit) => visit.listed.map((used) => used.product_id)).filter(Boolean))];
   const rows = await db('products_catalog as pc').leftJoin('vendor_pricing as vp', 'vp.id', 'pc.best_vendor_pricing_id').whereIn('pc.id', ids)
     .select('pc.id', 'pc.name', 'pc.best_price', 'pc.best_price_status', 'pc.best_vendor', 'pc.container_size', 'vp.price as vendor_price', 'vp.previous_price',
+      db.raw(`EXISTS (SELECT 1 FROM price_history ph WHERE ph.product_id = vp.product_id AND ph.vendor_id = vp.vendor_id
+        AND ph.price = vp.previous_price AND ph.quantity = vp.quantity) AS previous_same_pack`),
       db.raw("to_char(COALESCE(vp.last_checked_at, pc.best_price_updated_at) AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') as price_day"));
   return new Map(rows.map((row) => [row.id, row]));
 }
 
-/** The newest stored month in the period: its booked office bills, without the owner's own time, and what its visits kept. */
+/** The newest stored month in the period: its booked office bills, without the owner's own time or a bill a visit already carries, and what its visits kept. */
 async function officeLine(db, visits, from) {
   const stored = await db('monthly_financial_snapshots').where('month', '>=', from).orderBy('month', 'desc').first('month', 'office_cost', 'owner_allowance');
   if (!stored) return null;
   const month = dateOnlyString(stored.month).slice(0, 7);
-  const bills = (toCents(stored.office_cost) - toCents(stored.owner_allowance)) / 100;
-  const { yours, buyer } = figures(visits.filter((visit) => visit.month === month));
+  const own = visits.filter((visit) => visit.month === month);
+  const { startDate, endDate } = monthWindow(month);
+  const carried = await officeLedgerCost(db, startDate, endDate, { visitIds: own.map((visit) => visit.id).filter(Boolean) });
+  const bills = (toCents(stored.office_cost) - toCents(stored.owner_allowance) - toCents(carried)) / 100;
+  const { yours, buyer } = figures(own);
   const after = (basis) => basis && { kept: basis.kept, after: Math.round((basis.kept - bills) * 100) / 100 };
   return { month, bills, yours: after(yours), buyer: after(buyer) };
 }
@@ -254,7 +261,8 @@ async function addsUp(db, { from, to, total, shown }) {
 async function readMargins(db, months, now) {
   const list = monthsBetween(now, months);
   const [from, to] = [`${list[0]}-01`, etDateString(now)];
-  const rows = await visitRows(db, from, to);
+  // A row typed in by hand can hold anything in its product list.
+  const rows = (await visitRows(db, from, to)).map((row) => ({ ...row, products_used: Array.isArray(row.products_used) ? row.products_used.filter((used) => used?.product_id) : [] }));
   const buyerRate = await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
   const context = {
     buyerRate,

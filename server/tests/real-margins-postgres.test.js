@@ -149,6 +149,7 @@ postgres('real margins (live Postgres)', () => {
     await trx('visit_gps_legs').where({ scheduled_service_id: ids[1] }).update({ technician_id: technicianId });
     margins = await read();
     expect([serviceOf(margins, 'lawn').driveMinutes, serviceOf(margins, 'mosquito').driveMinutes]).toEqual([30, 0]);
+    expect(margins.total).toMatchObject({ trips: 1, trackedTrips: 1 });
   });
 
   it('lists a product that was applied but never costed, as a use at $0', async () => {
@@ -169,7 +170,7 @@ postgres('real margins (live Postgres)', () => {
   });
 
   it('keeps the costs of a row typed in by hand, without guessing its time, and knows a callback flagged on the record alone', async () => {
-    await trx('job_costs').insert({ customer_id: customerId, service_date: '2026-12-02', service_type: 'Lawn Care Service', labor_cost: 11, drive_cost: 4, total_cost: 15, revenue: 50, products_used: '[]' });
+    await trx('job_costs').insert({ customer_id: customerId, service_date: '2026-12-02', service_type: 'Lawn Care Service', labor_cost: 11, drive_cost: 4, total_cost: 15, revenue: 50, products_used: JSON.stringify({ typed: 'by hand' }) });
     const [record] = await trx('service_records').insert({ customer_id: customerId, technician_id: technicianId, service_date: '2026-12-03', service_type: 'Lawn Care Service', status: 'completed', is_callback: true }).returning('id');
     await visit('2026-12-03', 'Lawn Care Service', { service_record_id: record.id, labor_cost: 40, total_cost: 40 });
     const margins = await read();
@@ -221,6 +222,8 @@ postgres('real margins (live Postgres)', () => {
     await trx('products_catalog').insert({ id: productId, name: `Sample feed ${productId}`, best_price: 30, best_vendor: 'Sample Supply', container_size: '50 lb' });
     await trx('vendor_pricing').insert({ id: pricingId, product_id: productId, vendor_id: vendorId, price: 30, previous_price: 28.5, quantity: '50 lb', last_checked_at: '2026-12-02T17:00:00Z' });
     await trx('products_catalog').where({ id: productId }).update({ best_vendor_pricing_id: pricingId });
+    const history = { product_id: productId, vendor_id: vendorId, price: 28.5, quantity: '50 lb' };
+    await trx('price_history').insert(history);
     const used = (qty, line) => JSON.stringify([{ product_id: productId, qty, unit: 'lb', line }]);
     await visit('2026-11-01', 'Lawn Care Service', { products_cost: 6, total_cost: 6, products_used: used(10, 6) });
     await visit('2026-12-01', 'Lawn Care Service', { products_cost: 3.5, total_cost: 3.5, products_used: used(5.5, 3.5) });
@@ -229,6 +232,10 @@ postgres('real margins (live Postgres)', () => {
     expect(await lines()).toEqual([expect.objectContaining({
       id: productId, cost: 9.5, amounts: [{ unit: 'lb', amount: 16.5 }], uses: 3, unpriced: 1, price: 30, pack: '50 lb', previousPrice: 28.5, priceDate: '2026-12-02',
     })]);
+    // An old price of another pack says nothing about this one.
+    await trx('price_history').where(history).update({ quantity: '25 lb' });
+    expect((await lines())[0]).toMatchObject({ price: 30, previousPrice: null });
+    await trx('price_history').where({ product_id: productId }).update({ quantity: '50 lb' });
     // Each month has its own visits, costs and products, and they add up to the service.
     const lawn = serviceOf(await read(), 'lawn');
     expect(lawn.months.map(({ month, visits, products, productLines: [line] }) => [month, visits, products, line.cost, line.amounts[0].amount, line.unpriced]))
@@ -249,5 +256,10 @@ postgres('real margins (live Postgres)', () => {
     await trx('monthly_financial_snapshots').insert({ month: '2026-11-01', completed_job_revenue: 100, cash_revenue: 100, office_cost: 75, owner_allowance: 50, paid_stops: 1, net_income: 0 });
     // Kept in November: $100 less an hour at $10 and $2 of van, or at $30.
     expect((await read()).office).toEqual({ month: '2026-11', bills: 25, yours: { kept: 88, after: 63 }, buyer: { kept: 70, after: 45 } });
+    // An office bill tied to a visit is in that visit's costs already, so it is not taken off twice.
+    const id = await visit('2026-11-11', 'Lawn Care Service', { total_cost: 10, revenue: 10 });
+    const category = await trx('expense_categories').where({ name: 'Office Expenses' }).first('id');
+    await trx('expenses').insert({ description: 'Sample bill', amount: 10, expense_date: '2026-11-11', category_id: category.id, scheduled_service_id: id });
+    expect((await read()).office).toMatchObject({ bills: 15, buyer: { kept: 70, after: 55 } });
   });
 });
