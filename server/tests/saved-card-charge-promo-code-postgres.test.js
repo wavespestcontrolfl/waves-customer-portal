@@ -65,7 +65,11 @@ postgres('saved-card charge on an invoice with a promo code waiting', () => {
     await db('payments').where({ customer_id: customerId }).del();
     await db('customer_credit_ledger').where({ customer_id: customerId }).del();
     await db('activity_log').where({ customer_id: customerId }).del();
+    await db('notifications').whereRaw("metadata->>'invoiceId' = ANY(?::text[])", [invoiceIds]).del();
+    await db('autopay_log').where({ customer_id: customerId }).del();
+    await db('audit_log').whereIn('resource_id', invoiceIds).del();
     await db('invoices').whereIn('id', invoiceIds).del();
+    await db('service_records').where({ customer_id: customerId }).del();
     await db('scheduled_services').where({ customer_id: customerId }).del();
     await db('payment_methods').where({ customer_id: customerId }).del();
     await db('customers').where({ id: customerId }).del();
@@ -214,6 +218,110 @@ postgres('saved-card charge on an invoice with a promo code waiting', () => {
     await db('discounts').where({ id: discount.id }).update({ is_active: false });
     await expect(charge(inv)).resolves.toMatchObject({ amount: 100 });
     expect(apply).toHaveBeenCalledTimes(1);
+  });
+
+  describe('the office bell when an automatic charge is refused over a code that did not apply', () => {
+    const bells = (inv) => db('notifications').whereRaw("metadata->>'invoiceId' = ?", [inv.id]);
+    const closePass = () => {
+      const kind = require('../services/attention-bell-kinds').KINDS.find((row) => row.prefix === 'promo-charge-blocked:');
+      return require('../services/attention-bells').runAttentionBells({ kinds: [kind] });
+    };
+    // The credit step refuses: the code stays waiting and nothing is charged.
+    const blockCredit = () => jest.spyOn(require('../services/customer-credit'), 'applyAccountCreditToInvoice')
+      .mockResolvedValue({ applied: 0, skipped: 'payer_check_failed' });
+    const turnOnAutopay = async () => {
+      await db('payment_methods').where({ id: cardId }).update({ is_default: true, autopay_enabled: true });
+      await db('customers').where({ id: customerId }).update({ autopay_enabled: true, autopay_payment_method_id: cardId });
+    };
+    const sweep = () => require('../services/completion-balance-sweep')
+      .runCompletionBalanceSweep({ customerId, excludeInvoiceId: randomUUID(), paymentMethodId: cardId });
+    const blockedSweep = async () => {
+      jest.replaceProperty(gates, 'completionBalanceSweep', true);
+      await turnOnAutopay();
+      const inv = await invoice({ service_date: '2026-12-01', due_date: '2026-12-01' });
+      await enter(inv);
+      const credit = blockCredit();
+      expect(await sweep()).toMatchObject({ considered: 1, failed: 1, charged: 0 });
+      return { inv, credit };
+    };
+
+    test('the balance sweep rings one bell, naming the bill and the next step, however often it runs', async () => {
+      const { inv } = await blockedSweep();
+      await sweep();
+      expect(mockIntents.create).not.toHaveBeenCalled();
+      const rows = await bells(inv);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        recipient_type: 'admin', category: 'billing', done_at: null, link: `/admin/invoices?invoice=${inv.id}`,
+        title: "Billing — Synthetic Fixture's card was not charged",
+        body: `The promo code on ${inv.invoice_number} did not apply, so charge it again or switch the code off in Discounts.`,
+      });
+      expect(rows[0].metadata).toMatchObject({ severity: 'needs-you', who: 'person', subject: { type: 'invoice', id: inv.id } });
+    });
+
+    test('a bell the office marked Done stays done when the sweep is refused again', async () => {
+      const { inv } = await blockedSweep();
+      await bells(inv).update({ done_at: new Date(), done_by: 'fixture', read_at: new Date() });
+      await sweep();
+      const rows = await bells(inv);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].done_at).not.toBeNull();
+    });
+
+    test('the bell stands while the code waits and closes itself once the bill is charged', async () => {
+      const { inv, credit } = await blockedSweep();
+      await closePass();
+      expect((await bells(inv).first()).done_at).toBeNull();
+      credit.mockRestore();
+      await expect(charge(inv)).resolves.toMatchObject({ amount: 75 });
+      await closePass();
+      expect(await bells(inv).first()).toMatchObject({ resolution: 'Promo code was settled, or the invoice was paid or closed' });
+    });
+
+    test('the failed-card retry rings one bell across its runs', async () => {
+      await turnOnAutopay();
+      const visitId = randomUUID();
+      await db('scheduled_services').insert({
+        id: visitId, customer_id: customerId, scheduled_date: '2026-12-01', service_type: 'Pest Control', status: 'completed',
+      });
+      await db('service_records').insert({
+        customer_id: customerId, scheduled_service_id: visitId, service_date: '2026-12-01', service_type: 'Pest Control', status: 'completed',
+        structured_notes: JSON.stringify({ visitOutcome: 'completed' }),
+      });
+      const inv = await invoice({ scheduled_service_id: visitId });
+      await db('payments').insert({
+        customer_id: customerId, payment_method_id: cardId, amount: 100, base_amount_cents: 10000, status: 'failed', processor: 'stripe',
+        payment_date: '2026-12-01', metadata: JSON.stringify({
+          invoice_id: inv.id, source: 'card_on_file_failed_attempt', ambiguous_outcome: false, payment_method_type: 'card',
+          base_amount_cents: 10000, decline_code: 'insufficient_funds',
+        }),
+      });
+      await enter(inv);
+      blockCredit();
+      const refusals = [];
+      const retry = () => require('../services/invoice-card-smart-retry').processFailedCardSmartRetryBatch({
+        now: new Date(Date.now() + 4 * 86400000), config: { createdAfter: new Date(Date.now() - 3600000), limit: 15 },
+        // The real charge, for this fixture only.
+        chargeSavedCard: async (id, pm, opts) => {
+          if (id !== inv.id) throw new Error('not this fixture');
+          return StripeService.chargeInvoiceWithSavedCard(id, pm, opts).catch((err) => { refusals.push(err.code || err.message); throw err; });
+        },
+        sendInvoice: async () => ({ email: { ok: false } }),
+      });
+      await retry();
+      await retry();
+      expect(refusals).toEqual(['PENDING_PROMO_REQUIRES_SETUP', 'PENDING_PROMO_REQUIRES_SETUP']);
+      expect(await bells(inv)).toHaveLength(1);
+    });
+
+    test('a charge refused for any other reason rings no promo bell', async () => {
+      jest.replaceProperty(gates, 'completionBalanceSweep', true);
+      await turnOnAutopay();
+      const inv = await invoice({ service_date: '2026-12-01', due_date: '2026-12-01' });
+      mockIntents.create.mockRejectedValue(Object.assign(new Error('declined'), { type: 'StripeCardError', code: 'card_declined' }));
+      expect(await sweep()).toMatchObject({ failed: 1 });
+      expect(await bells(inv)).toHaveLength(0);
+    });
   });
 
   test('gate off, or no code: the full bill is charged', async () => {

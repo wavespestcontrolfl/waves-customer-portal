@@ -294,6 +294,25 @@ async function loadExpiringCards() {
   }));
 }
 
+// A saved card was not charged because the bill's promo code could not be applied (promo-charge-bell.js rings it).
+const PROMO_CHARGE_BLOCKED_PREFIX = 'promo-charge-blocked:';
+const promoChargeBlockedItem = (row) => item({
+  id: row.id, area: 'Billing', name: nameOf(row) || 'A customer',
+  templates: [(who) => `${possessive(who)} card was not charged`, (who) => `${who}: card not charged`],
+  why: `The promo code on ${row.invoice_number} did not apply, so charge it again or switch the code off in Discounts.`,
+  link: `/admin/invoices?invoice=${row.id}`, subject: { type: 'invoice', id: String(row.id) },
+  doneWhen: 'promo_code_settled', refs: { invoiceId: String(row.id) },
+});
+
+// Done once no code waits on the bill (applied, or cancelled as dead) or the bill itself is paid or closed.
+async function promoChargesUnblocked(conn, ids) {
+  const { isInvoiceCollectibleStatus } = require('./invoice-helpers');
+  const waiting = await conn('invoice_promo_codes as p').join('invoices as i', 'i.id', 'p.invoice_id')
+    .whereIn('i.id', ids).where('p.status', 'entered').whereNull('i.archived_at').select('i.id', 'i.status');
+  const blocked = new Set(waiting.filter((row) => isInvoiceCollectibleStatus(row.status)).map((row) => String(row.id)));
+  return new Map(ids.filter((id) => !blocked.has(id)).map((id) => [id, 'Promo code was settled, or the invoice was paid or closed']));
+}
+
 // An expired card still on Auto Pay is not done: it left the list above only because its month ended.
 async function cardsDone(_conn, ids) {
   const { query } = await require('./dashboard-alerts').expiringCardsQuery(CARD_DAYS, { expiredToo: true });
@@ -317,6 +336,7 @@ const KINDS = [
     group: { area: 'Billing', action: (n) => `${plural(n, 'older invoice is', 'older invoices are')} overdue`, link: '/admin/invoices' } },
   { prefix: 'invoice-unsent:', category: 'billing', load: loadUnsentInvoices, backlog: true, done: 'Invoice was sent, scheduled again or closed',
     group: { area: 'Billing', action: (n) => `${plural(n, 'more invoice', 'more invoices')} did not send`, link: '/admin/invoices' } },
+  { prefix: PROMO_CHARGE_BLOCKED_PREFIX, category: 'billing', raises: false, settled: promoChargesUnblocked },
   // The nightly stale-visit sweep counts the older ones.
   { prefix: 'visit-overdue:', category: 'schedule', load: loadOverdueVisits, backlog: true, done: 'Visit was closed or moved, or its stop has another alert' },
   { prefix: 'stock-low:', category: 'inventory', load: loadLowStock, backlog: true, done: 'Back in stock',
@@ -336,4 +356,4 @@ const KINDS = [
 // These also close once a person called, texted or emailed the customer back (admin-alert-relevance.js).
 const CONTACT_CLOSES = [['estimate-viewed:', 'estimate'], ['estimate-declined:', 'estimate'], ['estimate-expiring:', 'estimate'], ['may-cancel:', 'customer']];
 
-module.exports = { KINDS, CONTACT_CLOSES, WORK_THE_LIST, estimateItem, item };
+module.exports = { KINDS, CONTACT_CLOSES, WORK_THE_LIST, PROMO_CHARGE_BLOCKED_PREFIX, promoChargeBlockedItem, estimateItem, item };

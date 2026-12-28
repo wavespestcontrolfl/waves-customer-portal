@@ -57,6 +57,7 @@ const { resolveBillingLane } = require('./billing-lane');
 const { messagingHeldByCollectionHold } = require('./collections/collection-hold');
 const { invoiceRecipientFor } = require('./invoice-email');
 const payerService = require('./payer');
+const { ringPromoChargeBlocked } = require('./promo-charge-bell');
 const { etDateString } = require('../utils/datetime-et');
 
 const SMART_RETRY_OFFSETS_DAYS = Object.freeze([2, 5, 9]);
@@ -650,6 +651,7 @@ async function executeSmartCardRetry({ database, invoice, state, createdAfter, n
     if (!didChargeAttemptReachStripe(err)) {
       results.skipped += 1;
       logger.info(`[invoice-card-smart-retry] pre-charge guard skipped invoice ${invoice.id}: ${err.message}`);
+      await ringPromoChargeBlocked(err, invoice.id);
       return false;
     }
     await recordSmartRetryAudit(database, {

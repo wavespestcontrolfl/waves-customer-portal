@@ -5,6 +5,7 @@ const db = require('../models/db');
 const VisitGroups = require('./visit-groups');
 const { resolveBillingLane } = require('./billing-lane');
 const { isInvoiceCollectibleStatus, invoiceAmountDue } = require('./invoice-helpers');
+const { ringPromoChargeBlocked } = require('./promo-charge-bell');
 
 function refuse(reason) {
   const error = new Error('The visit billing changed. Review the shared invoice before charging.');
@@ -353,6 +354,7 @@ async function collectVisitCompletionInvoice(packetId, database = db) {
       else if (autopayResult.reason) reason = autopayResult.reason;
     }
   } catch (err) {
+    await ringPromoChargeBlocked(err, invoice.id);
     const verdict = classifyVisitPaymentError(err);
     if (verdict.outcome) outcome = verdict.outcome; // decline / office_required keep the initial 'suppressed'
     reason = verdict.reason;

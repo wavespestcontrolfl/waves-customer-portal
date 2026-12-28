@@ -2465,6 +2465,26 @@ postgres('visit completion packet records on PostgreSQL', () => {
     expect(sendCustomerMessage).not.toHaveBeenCalled();
   });
 
+  test('a closeout whose promo code could not be applied rings one office bell across its retries and texts nobody', async () => {
+    await enableFixtureAutopay('promo_blocked');
+    const saved = await saveVisitCompletionPacket(submission());
+    const invoiceId = saved.body.billing.invoiceId;
+    await mockPg('visit_completion_packet_items').where({ packet_id: saved.body.packetId }).update({ status: 'done' });
+    chargeInvoiceWithSavedCard.mockRejectedValue(Object.assign(new Error('Promo code could not be applied'), { code: 'PENDING_PROMO_REQUIRES_SETUP' }));
+    const bells = () => mockPg('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`promo-charge-blocked:${invoiceId}`]);
+    try {
+      expect(await collectVisitCompletionInvoice(saved.body.packetId)).toMatchObject({ state: 'payment_pending', invoiceId });
+      expect(await collectVisitCompletionInvoice(saved.body.packetId)).toMatchObject({ state: 'payment_pending', invoiceId });
+      expect(chargeInvoiceWithSavedCard).toHaveBeenCalledTimes(2);
+      const rows = await bells();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ recipient_type: 'admin', category: 'billing', done_at: null, link: `/admin/invoices?invoice=${invoiceId}` });
+      expect(sendCustomerMessage).not.toHaveBeenCalled();
+    } finally {
+      await bells().del();
+    }
+  });
+
   test('an interrupted accepted ACH payment recovers without a second collection', async () => {
     const saved = await saveVisitCompletionPacket(submission());
     await mockPg('visit_completion_packet_items').where({ packet_id: saved.body.packetId }).update({ status: 'done' });

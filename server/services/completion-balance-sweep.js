@@ -83,6 +83,7 @@ const { billByInvoiceEstimateIds } = require('./bill-by-invoice');
 
 const { collectionHoldInvoiceIds, isCollectionHoldRefusal } = require('./collections/collection-hold');
 const { filterCloseoutSkippedSweepCandidates, isCloseoutSkipChargeError } = require('./closeout-card-skip');
+const { ringPromoChargeBlocked } = require('./promo-charge-bell');
 
 const SWEEP_SOURCE = 'completion_balance_sweep';
 
@@ -199,6 +200,7 @@ async function handleSweepChargeError(err, { inv, customerId, triggerScheduledSe
       },
     });
   } catch { /* log-only */ }
+  await ringPromoChargeBlocked(err, inv.id);
   return 'break';
 }
 
