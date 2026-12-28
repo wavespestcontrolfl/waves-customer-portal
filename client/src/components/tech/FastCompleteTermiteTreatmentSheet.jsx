@@ -254,7 +254,7 @@ function MixAmount({ row, work, editing, locked, onChange }) {
         </SlideRow>
       )}
       {/* Along the foundation the gallons come from the feet and depth, so they are typed only to change them. */}
-      {!soil && <GallonsPicker quiet row={{ sprayedGallons: typed, gallonsOther: row.gallonsOther }} ask="Gallons sprayed" locked={locked} onChange={({ sprayedGallons = typed, gallonsOther = row.gallonsOther }) => onChange({ gallons: sprayedGallons, gallonsOther })} />}
+      {!soil && <GallonsPicker row={{ sprayedGallons: typed, gallonsOther: row.gallonsOther }} ask="Gallons sprayed" locked={locked} onChange={({ sprayedGallons = typed, gallonsOther = row.gallonsOther }) => onChange({ gallons: sprayedGallons, gallonsOther })} />}
       {soil && (editing || !(Number(typed) > 0)) && <Input className="tech-visit-control" type="number" inputMode="decimal" min="0" step="any" aria-label="Gallons sprayed" placeholder="Gallons" disabled={locked} value={typed} onChange={(e) => onChange({ gallons: e.target.value })} />}
     </>
   );

@@ -15,7 +15,7 @@ export default function SprayGallons({ row, locked, onChange }) {
   return (
     <>
       <p className="tech-visit-muted">{lawnRateText(shown, { rate: Number(amount.toPrecision(3)), unit: `${unit}/gal` })}</p>
-      <GallonsPicker quiet row={row} ask={`Gallons of ${row.name} sprayed`} locked={locked} onChange={(patch) => onChange({ ...patch, ...(row.amountEntered || row.fromLast ? { totalAmount: '' } : {}) })} />
+      <GallonsPicker row={row} ask="Gallons sprayed" named={`Gallons of ${row.name} sprayed`} locked={locked} onChange={(patch) => onChange({ ...patch, ...(row.amountEntered || row.fromLast ? { totalAmount: '' } : {}) })} />
       {row.amountEntered && <AmountEntry id={amountId} row={shown} locked={locked} oneUnit onChange={(patch) => onChange({ amountUnit: shown.amountUnit, amountPicked: true, ...patch })} />}
     </>
   );
@@ -33,7 +33,7 @@ export function LawnGallons({ row, tank, locked, onChange }) {
   return (
     <>
       <p className="tech-visit-muted">{lawnRateText(row, { rate: Number(each.toPrecision(3)), unit: `${row.amountUnit}/gal` })}</p>
-      <GallonsPicker quiet row={{ sprayedGallons: row.gallonsOther ? row.sprayedGallons : gallons, gallonsOther: row.gallonsOther }} ask={`Gallons of ${row.name} sprayed`} most={MOST_LAWN_GALLONS} locked={locked} onChange={change} />
+      <GallonsPicker row={{ sprayedGallons: row.gallonsOther ? row.sprayedGallons : gallons, gallonsOther: row.gallonsOther }} ask="Gallons sprayed" named={`Gallons of ${row.name} sprayed`} most={MOST_LAWN_GALLONS} locked={locked} onChange={change} />
     </>
   );
 }

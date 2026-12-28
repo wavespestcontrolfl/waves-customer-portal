@@ -9,8 +9,6 @@ const GENERIC_BY_PRODUCT = new Map([
   ["taurus sc", "Navigator SC"],
   ["lesco 90/10 nonionic surfactant", "Surf-AC 910"],
   ["atticus antapex wsg", "formerly Alpine WSG"],
-  ["advion evolution cockroach gel bait", "Atticus Savitri Cockroach Gel Bait"],
-  ["contrac blox", "JT Eaton Bait Block 2G"],
   ["acelepryn insecticide", "Atticus Asenra SC"],
   ["distance igr", "Atticus Defiance 0.86 EC"],
   ["merit 2f", "LESCO Bandit 2F"],

@@ -62,9 +62,8 @@ const GEAR = {
   tin_snips: { name: 'Tin snips', machine: 'Craftsman tin snips' },
   headlamp: { name: 'Headlamp or Milwaukee light', machine: 'Milwaukee M18 Rover work light' },
   gloves: { name: 'Gloves', machine: 'Vulcan blue nitrile gloves' },
-  // The gloves a product's label asks for by name (config/label-gloves.js): the green pair we have (owner 2026-12-28), and an example of a laminate pair.
+  // The gloves a product's label asks for by name (config/label-gloves.js): the green pair we have (owner 2026-12-28).
   nitrile_gloves_14: { name: '14 mil nitrile gloves', machine: 'flocked-nitrile-gloves' },
-  laminate_gloves: { name: 'Barrier laminate gloves', machine: 'silver-shield-barrier-laminate-gloves' },
   safety_glasses: { name: 'Safety glasses', machine: 'safety-goggles' },
   bleach: { name: 'Bleach spray and contractor bags', machine: 'trigger-spray-bottle' },
   respirator: { name: 'P100 respirator', machine: '3M half-face respirator with pink/yellow cartridges' },
@@ -169,14 +168,14 @@ function gearOfProducts(uses, keys, isLawn) {
 }
 
 // The gloves the products' labels name -> "For Taurus SC, Navigator SC". Every product the visit names counts, one used only if the pest
-// is found too: the gloves have to be on the truck when it is.
+// is found too: the gloves have to be on the truck when it is. The blue ones name no product (config/label-gloves.js).
 function glovesOfProducts(uses) {
   const names = new Map();
   for (const { product } of uses) {
     const key = labelGloves(product);
     if (key) names.set(key, new Set([...(names.get(key) || []), product.name]));
   }
-  return [...names].map(([key, of]) => [key, `For ${[...of].join(', ')}`]);
+  return [...names].map(([key, of]) => [key, key !== 'gloves' && `For ${[...of].join(', ')}`]);
 }
 
 /**
@@ -201,7 +200,7 @@ function gearFor({ services, required, products, isLawn = false }) {
   });
   if (products.length && !products.some(({ product }) => isGranular(product))) SPREADERS.forEach((key) => keys.delete(key));
   gearOfProducts(products.filter((use) => use.selected), keys, isLawn).forEach((key) => keys.add(key));
-  glovesOfProducts(products).forEach(([key, note]) => { keys.add(key); notes.set(key, note); });
+  glovesOfProducts(products).forEach(([key, note]) => { keys.add(key); if (note) notes.set(key, note); });
   pairedWith(keys, isLawn).forEach((key) => keys.add(key));
   return [...keys].sort((a, b) => (notes.get(a) === OPTIONAL) - (notes.get(b) === OPTIONAL))
     .map((key) => ({ key, name: GEAR[key]?.name || labels.get(key), checklist: labels.get(key) || null, flow: GEAR[key]?.flow, ...(notes.has(key) && { note: notes.get(key) }) }));
@@ -234,16 +233,17 @@ const withGearPhotos = (gear) => { const photos = gearPhotos(); return gear.map(
 /** Pure: the gear, led by the pump that sprays a lawn whenever the lawn gun's tip is out. A pre-treat's pump is on its own card (pretreat-card.js). */
 const withLawnRig = (gear) => (gear.some(({ key }) => key === 'lawn_gun_tip') ? [{ key: 'lawn_rig', name: GEAR.lawn_rig.name }, ...gear] : gear);
 
-// What a Brief pictures on any visit that takes it: the go-to traps and sealing materials, and the gloves a label names (owner 2026-12-28).
-const ON_BRIEF = new Set(['rat_traps', ...SEAL, 'nitrile_gloves_14', 'laminate_gloves']);
+// What a Brief pictures on any visit that takes it: the go-to traps and sealing materials (owner 2026-12-28).
+const ON_BRIEF = new Set(['rat_traps', ...SEAL]);
 
-/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other what has steps to open and ON_BRIEF; the rest is on Truck. */
+/** A visit's gear for its Brief: all of it on a cockroach visit (owner 2026-12-27), and on every other what has steps to open, ON_BRIEF and the gloves its products need (owner 2026-12-28); the rest is on Truck. */
 async function gearForCard({ facts, procedure, products, conn = db }) {
   const roach = procedure?.programKey === 'cockroach';
   const gear = await gearForVisit({ facts: roach ? { ...facts, protocolVisit: `cockroach/${procedure.visitNumber}` } : facts, products, conn });
   if (!gear) return null;
   const shown = withGearPhotos(withLawnRig(gear));
-  return roach ? shown : shown.filter(({ key, steps }) => steps || ON_BRIEF.has(key));
+  const pictured = new Set([...ON_BRIEF, ...products.map(({ product }) => labelGloves(product))]);
+  return roach ? shown : shown.filter(({ key, steps }) => steps || pictured.has(key));
 }
 
 module.exports = { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR };

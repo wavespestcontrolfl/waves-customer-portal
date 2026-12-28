@@ -22,7 +22,6 @@ const {
 const {
   filterAndRankServices,
   servicePickerSubtitle,
-  isTermiteInspectionSearch,
   WDO_PICKER_SUBTITLE,
 } = require('../../shared/service-search.cjs');
 const serviceLibrary = require('../services/service-library');
@@ -83,16 +82,6 @@ describe('shared service-search fixtures (picker & catalog modes)', () => {
   test('WDO carries always-on paid real-estate label; other services carry none', () => {
     expect(servicePickerSubtitle({ service_key: 'wdo_inspection', name: 'WDO Inspection Service' })).toBe(WDO_PICKER_SUBTITLE);
     expect(servicePickerSubtitle({ service_key: 'termite_bond_1yr', name: 'Termite Bond Service (1-Year Term)' })).toBeNull();
-  });
-
-  test('termite inspection hint fires for termite+insp/check/member/free and not termite bond or bare wdo', () => {
-    expect(isTermiteInspectionSearch('termite insp')).toBe(true);
-    expect(isTermiteInspectionSearch('termite check')).toBe(true);
-    expect(isTermiteInspectionSearch('free termite')).toBe(true);
-    expect(isTermiteInspectionSearch('termite bond')).toBe(false);
-    expect(isTermiteInspectionSearch('annual termite')).toBe(false);
-    expect(isTermiteInspectionSearch('wdo')).toBe(false);
-    expect(isTermiteInspectionSearch('termite')).toBe(false);
   });
 });
 

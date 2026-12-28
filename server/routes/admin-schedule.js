@@ -11114,9 +11114,7 @@ async function scheduleCreateHandler(req, res, next) {
               excludeStatuses: ADMIN_OCCUPANCY_EXCLUDE_STATUSES,
               technicianId: boosterData.technician_id || null, // see the parent probe
             });
-            if (boosterClash.length) {
-              bookingWarnings.push(slotOverlapWarning(boosterDate));
-            }
+            if (boosterClash.length) bookingWarnings.push(slotOverlapWarning(boosterDate));
           }
           const [boosterRow] = await trx('scheduled_services').insert(boosterData).returning('*');
           approvalRows.push(boosterRow);
@@ -11127,6 +11125,7 @@ async function scheduleCreateHandler(req, res, next) {
           createdAppointments.push({ id: boosterRow.id, date: boosterDate, confirmation: false });
         }
       }
+      await require('../services/corrects-visit').linkIfReservice(trx, approvalRows);
 
       // Prepaid stamping records financial state, so it belongs in the same
       // transaction as the appointment series. If it fails, no appointment rows
@@ -18910,9 +18909,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
           const date = dateOnly(row.scheduled_date);
           if (!lockedRecurrenceDates.has(date)
             || !arrivalRouteFenceKeys.has(`${row.technician_id || 'unassigned'}:${date}`)) {
-            throw Object.assign(httpError(409, 'Appointments changed routes while saving — reload and save again.'), {
-              code: 'VISIT_CHANGED_RETRY',
-            });
+            throw Object.assign(httpError(409, 'Appointments changed routes while saving — reload and save again.'), { code: 'VISIT_CHANGED_RETRY' });
           }
           const start = normalizeHHMM(row.window_start);
           if (!start) continue;
@@ -18944,6 +18941,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         await require('../services/scheduling/arrival-route').placeMovedVisit(trx, { serviceId: req.params.id, staffSave: true, lateDays: true });
       }
       await require('../services/scheduling/same-hour-tie-order').reconcileSameHourTiesAfterStaffEdit(trx, { scheduleMoveForNotice, assignmentNeedsChange, routeNumberTyped, commsPeek });
+      await require('../services/corrects-visit').syncReserviceLinks(trx, [req.params.id, ...addressUpdatedIds], { wholePlan: true });
       onSiteContactChanged = (await require('../services/onsite-contact').saveOnSiteContactInTx(trx, { scheduledServiceId: req.params.id, parsed: parsedEditOnSiteContact, updatedBy: req.technicianId })).changed;
       // Every refusal in this handler has passed: only now do the Stripe cancels of the planned session
       // release run (they are external and cannot roll back with a rejected edit).

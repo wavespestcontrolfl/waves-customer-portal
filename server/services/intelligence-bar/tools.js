@@ -4177,7 +4177,7 @@ async function createAppointment(input, actionContext = {}) {
       created_at: new Date(),
       updated_at: new Date(),
     }).returning('*');
-    appointment = created;
+    appointment = await require('../corrects-visit').linkIfReservice(trx, created);
     // Route check (owner 2026-10-29; a no-op when arrival-window routing is
     // off): the booked visit's technician day is numbered first in the
     // order the arrival-window check certifies (inside this transaction), THEN the visit gets the check Edit's

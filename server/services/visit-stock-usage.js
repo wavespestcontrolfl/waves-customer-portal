@@ -20,13 +20,14 @@ const RODENT = { program: 'rodent', type: 'rodent_bait_station', station: 'EVO E
 const INSTALLS = { termite_bait: TERMITE, termite_installation_setup: TERMITE, rodent_bait_setup: RODENT, rodent_bait_quarterly: RODENT };
 
 // One line of the sheet: what it is called, the item or items in Inventory it takes from, and how it is entered. A count goes up by `step`;
-// `slide` is part of a tube. Steel wool is counted in pads and wire mesh in pieces, so Inventory counts them that way too.
+// `slide` is part of a tube. `choices` are sizes to
+// tap. Steel wool is counted in pads and wire mesh in 6 × 9 pieces, so Inventory counts them that way too.
 const count = (label, names, step = 1) => ({ label, names, step });
 const slide = (label, name) => ({ label, names: [name], slide: true });
 // Owner 2026-12-28: steel wool, no copper mesh, and nothing typed.
 const SEALING = [
   count('Steel wool pads', [/steel wool/i]),
-  count('Wire mesh pieces', [/hardware cloth/i]),
+  { label: 'Wire mesh', names: [/hardware cloth/i], choices: [{ label: '6 × 9', amount: 1 }, { label: '12 × 9', amount: 2 }] },
   slide('Concrete sealant', /^dap concrete sealant/i),
   slide('Metal sealant', /^asi 502/i),
   count('Screws and washers', [/^self-tapping screw/i, /sealing washers/i], 10),

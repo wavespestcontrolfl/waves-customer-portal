@@ -29,6 +29,15 @@ it('counts by taps, slides the sealant, and sends only what was used', () => {
   expect(sent()).toEqual({ materialsUsed: [{ productId: 'wool', amount: 1 }, { productId: 'dap', amount: 0.5 }] });
 });
 
+it('takes the size of wire mesh in one tap, and a second tap takes it off', () => {
+  const mesh = { label: 'Wire mesh', productIds: ['mesh'], choices: [{ label: '6 × 9', amount: 1 }, { label: '12 × 9', amount: 2 }] };
+  render(<Sheet items={[mesh]} />);
+  tap('12 × 9');
+  expect(sent()).toEqual({ materialsUsed: [{ productId: 'mesh', amount: 2 }] });
+  tap('12 × 9');
+  expect(sent()).toEqual({});
+});
+
 it('takes the same number of screws and washers in one tap', () => {
   render(<Sheet />);
   tap('10 more: Screws and washers');

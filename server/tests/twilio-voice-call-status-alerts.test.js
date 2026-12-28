@@ -22,11 +22,13 @@ jest.mock('../services/lead-call-reply-ring', () => ({
   noteRingEnded: jest.fn(() => Promise.resolve()),
 }));
 jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/call-screen-pop', () => ({ notifyInboundCallEnded: jest.fn(() => Promise.resolve()) }));
 
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { alertTwilioFailure } = require('../services/twilio-failure-alerts');
 const { flushPendingInboundNoAnswerBurst } = require('../services/twilio-call-status-alerts');
+const { notifyInboundCallEnded } = require('../services/call-screen-pop');
 const voiceRouter = require('../routes/twilio-voice-webhook');
 
 function handlerFor(routePath) {
@@ -138,6 +140,63 @@ describe('POST /call-status Twilio failure alert filter', () => {
     }));
     expect(alertTwilioFailure).not.toHaveBeenCalled();
     expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('[twilio-alerts] suppressed zero-duration inbound no-answer'));
+  });
+
+  test.each([
+    ['answered call that finished', { CallStatus: 'completed', CallDuration: '95' }, true],
+    ['missed call', {}, true],
+    ['call still in progress', { CallStatus: 'in-progress' }, false],
+    ['outbound leg', { CallStatus: 'completed', Direction: 'outbound-dial' }, false],
+  ])('tells an open call card about the end only when the caller hung up: %s', async (_label, patch, told) => {
+    setupCallStatusDb();
+    const body = baseInboundNoAnswer(patch);
+    await callStatusHandler({ body }, mockRes());
+    expect(notifyInboundCallEnded.mock.calls).toEqual(told ? [[{ callSid: body.CallSid }]] : []);
+  });
+
+  test.each([
+    ['a usable Twilio time', { Timestamp: 'Tue, 08 Dec 2026 10:29:59 +0000' }, 'ended_at', '2026-12-08T10:29:59.000Z'],
+    ['no Twilio time', {}, 'hangup_seen_at', '2026-12-08T10:30:00.000Z'],
+    ['a Twilio time before the row began (a row recovered after the call)', { Timestamp: 'Tue, 08 Dec 2026 10:20:00 +0000' }, 'hangup_seen_at', '2026-12-08T10:20:00.000Z'],
+  ])('saves when the caller hung up with %s', async (_label, patch, key, at) => {
+    setupCallStatusDb({ rowOverrides: { created_at: new Date('2026-12-08T10:29:00.000Z') } });
+    let trx;
+    const run = db.transaction;
+    db.transaction = jest.fn((fn) => run((t) => { trx = t; return fn(t); }));
+    await callStatusHandler({ body: baseInboundNoAnswer(patch) }, mockRes());
+    expect(trx.raw).toHaveBeenCalledWith(expect.stringContaining(`jsonb_build_object('${key}', ?::text)`), [at]);
+  });
+
+  test.each([
+    ['the Twilio time when a late callback carries one', { Timestamp: 'Tue, 08 Dec 2026 09:00:00 +0000' }, '2026-12-08T09:00:00.000Z'],
+    ['now when it carries none', {}, '2026-12-08T10:30:00.000Z'],
+  ])('a row first created by the end of the call saves %s', async (_label, patch, at) => {
+    const insert = jest.fn().mockResolvedValue([1]);
+    const chain = new Proxy({}, { get: (_t, prop) => {
+      if (prop === 'insert') return insert;
+      if (prop === 'first') return async () => undefined;
+      if (prop === 'then') return (resolve) => resolve([]);
+      return () => chain;
+    } });
+    const trx = Object.assign(jest.fn(() => chain), { raw: jest.fn(async () => ({ rows: [] })) });
+    db.mockImplementation(() => chain);
+    db.transaction = jest.fn(async (fn) => fn(trx));
+    await callStatusHandler({ body: baseInboundNoAnswer({ CallStatus: 'completed', ...patch }) }, mockRes());
+    const row = insert.mock.calls.map(([r]) => r).find((r) => r.twilio_call_sid);
+    expect(JSON.parse(row.metadata)).toMatchObject({ source: 'status_callback', hangup_seen_at: at });
+  });
+
+  test('answers Twilio without waiting for the call card, and survives its failure', async () => {
+    setupCallStatusDb();
+    let fail;
+    notifyInboundCallEnded.mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }));
+    const res = mockRes();
+    await callStatusHandler({ body: baseInboundNoAnswer() }, res);
+    expect(res.sendStatus.mock.calls).toEqual([[200]]);
+    fail(new Error('socket down'));
+    await flushMicrotasks();
+    expect(logger.warn).toHaveBeenCalledWith('[call-screen-pop] end notify skipped: Error');
+    expect(alertTwilioFailure).not.toHaveBeenCalled();
   });
 
   test.each([

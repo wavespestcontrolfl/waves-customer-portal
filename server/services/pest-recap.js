@@ -1425,11 +1425,8 @@ async function submitRecap({
 
     // Attach photos captured before closeout while the visit lock is still
     // held, so durable uploads cannot remain indefinitely in staging.
-    await promoteStagedServicePhotos({
-      scheduledServiceId: serviceId,
-      serviceRecordId: recordId,
-      knex: trx,
-    });
+    await promoteStagedServicePhotos({ scheduledServiceId: serviceId, serviceRecordId: recordId, knex: trx });
+    await require('./corrects-visit').linkIfReservice(trx, svc);
 
     // 3. service_products for the chemicals the tech selected. The rate is
     // TECHNICIAN-CONFIRMED: the recap modal collects it in an editable field

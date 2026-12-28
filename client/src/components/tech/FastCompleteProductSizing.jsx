@@ -62,7 +62,7 @@ export function plannedAmountText(row) {
 export function TankGallons({ tank, rows, locked, onScale }) {
   const { row } = pestTankRows(rows, tank)[0];
   return (
-    <GallonsPicker quiet row={row} ask="Gallons sprayed" planned={row.plannedGallons} locked={locked} onChange={(change) => onScale(pestGallonsPatches(rows, tank, change))} />
+    <GallonsPicker row={row} ask="Gallons sprayed" planned={row.plannedGallons} locked={locked} onChange={(change) => onScale(pestGallonsPatches(rows, tank, change))} />
   );
 }
 

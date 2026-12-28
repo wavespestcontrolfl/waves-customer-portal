@@ -64,6 +64,7 @@ async function openVisit(key, { feet = 215, pestBand = null, homeSqft = null, la
 
 const tapIn = (name, label) => fireEvent.click(within(productLine(name)).getByRole('button', { name: label }));
 const shows = (name, text) => expect(within(productLine(name)).getByText(text)).toBeTruthy();
+const isMixed = (label) => within(productLine(ANTAPEX)).getByRole('button', { name: label }).getAttribute('aria-pressed') === 'true';
 const hasGallons = (name) => !!within(productLine(name)).queryByRole('group', { name: 'Gallons sprayed' });
 
 async function sentProducts({ bodies }) {
@@ -96,17 +97,27 @@ describe('a German roach cleanout', () => {
 
   test('the infestation sets Antapex at 10, 20 or 30 g per gallon, before or after the gallons; Gentrol stays at its one label rate', async () => {
     const sheet = await openVisit('german');
-    tapIn(ANTAPEX, 'Medium');
-    shows(ANTAPEX, '20 g per gallon');
+    tapIn(ANTAPEX, '20 g');
+    expect(isMixed('20 g')).toBe(true);
     tapGallons(ANTAPEX, '2');
     shows(ANTAPEX, '2 gal · 40 g');
     shows(GENTROL, '2 gal · 2 fl oz');
-    tapIn(ANTAPEX, 'High');
+    tapIn(ANTAPEX, '30 g');
     shows(ANTAPEX, '2 gal · 60 g');
     shows(GENTROL, '2 gal · 2 fl oz');
     const sent = await sentProducts(sheet);
     expect(sent.antapex).toMatchObject({ totalAmount: 60, amountUnit: 'g', rate: 30 });
     expect(sent.gentrol).toMatchObject({ totalAmount: 2, amountUnit: 'fl_oz', rate: 1 });
+  });
+
+  test('a sixteenth of the 1-gallon sprayer is one tap (owner 2026-12-28), and Gentrol follows it', async () => {
+    const sheet = await openVisit('german');
+    tapIn(ANTAPEX, '30 g');
+    tapGallons(ANTAPEX, '1/16');
+    shows(ANTAPEX, '1/16 gal · 1.88 g');
+    const sent = await sentProducts(sheet);
+    expect(sent.antapex).toMatchObject({ totalAmount: 1.875, amountUnit: 'g', rate: 30, sprayedGallons: 0.0625 });
+    expect(sent.gentrol).toMatchObject({ totalAmount: 0.063, amountUnit: 'fl_oz', rate: 1, sprayedGallons: 0.0625 });
   });
 
   test('an optional product picked with Use in Diagnose starts on; tapped off, it is forgotten', async () => {
@@ -122,9 +133,9 @@ describe('a German roach cleanout', () => {
     await openVisit('german');
     tapGallons(ANTAPEX, '1');
     fireEvent.change(amountIn(productLine(ANTAPEX)), { target: { value: '25' } });
-    tapIn(ANTAPEX, 'High');
+    tapIn(ANTAPEX, '30 g');
     shows(ANTAPEX, '25 g');
-    shows(ANTAPEX, '30 g per gallon');
+    expect(isMixed('30 g')).toBe(true);
   });
 
   test('a product taken off stays off when the gallons change, and takes the tank\'s gallons when it comes back', async () => {
@@ -132,13 +143,13 @@ describe('a German roach cleanout', () => {
     tapProduct(GENTROL);
     tapGallons(ANTAPEX, '1');
     expect(isOnVisit(GENTROL)).toBe(false);
-    tapIn(ANTAPEX, 'Medium');
+    tapIn(ANTAPEX, '20 g');
     tapProduct(GENTROL);
     shows(GENTROL, '1 gal · 1 fl oz');
     // With Antapex off, Gentrol asks the gallons itself. It has no level.
     tapProduct(ANTAPEX);
     expect(hasGallons(GENTROL)).toBe(true);
-    expect(within(productLine(GENTROL)).queryByRole('button', { name: 'High' })).toBeNull();
+    expect(within(productLine(GENTROL)).queryByRole('group', { name: 'Mix per gallon' })).toBeNull();
   });
 
   test('the gel is one tap and its grams', async () => {

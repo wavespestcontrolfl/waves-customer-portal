@@ -75,7 +75,7 @@ export function pickerFeet(homeFeet) {
   return [homeFeet, ...others].sort((a, b) => a - b);
 }
 
-const FRACTIONS = { 0.25: '¼', 0.5: '½', 0.75: '¾' };
+const FRACTIONS = { 0.0625: '1/16', 0.125: '⅛', 0.25: '¼', 0.5: '½', 0.75: '¾' };
 export function gallonsText(gallons) {
   const whole = Math.floor(gallons);
   if (gallons !== whole && !FRACTIONS[gallons - whole]) return `${gallons} gal`;

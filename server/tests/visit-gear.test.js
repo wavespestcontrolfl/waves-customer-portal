@@ -116,7 +116,9 @@ describe('visit gear', () => {
     // Bora-Care's label gives no thickness; the owner chose the 14 mil pair for it.
     expect(gloves(labelled('Bora-Care', '64405-1'))).toEqual([['14 mil nitrile gloves', 'For Bora-Care']]);
     // Used only if the pest is found: the gloves still have to be on the truck.
-    expect(gloves(labelled('Distance IGR', '59639-96', { selected: false }))).toEqual([['Barrier laminate gloves', 'For Distance IGR']]);
+    expect(gloves(labelled('Fusilade II', '100-1084', { selected: false }))).toEqual([['14 mil nitrile gloves', 'For Fusilade II']]);
+    // The owner chose the blue ones for Distance. Its label does not list them, so the line names no product.
+    expect(gloves(labelled('Distance IGR', '59639-96'))).toEqual([['Gloves', undefined]]);
     // Stonewall 4L's label has no glove rule, a longer number is another product, and some products have no number.
     expect(gloves(labelled('LESCO Stonewall 4L', '10404-122'), labelled('Sample', '7969-2100'), labelled('Sample fertilizer', null), use({ name: 'Unknown' }))).toEqual([]);
   });
@@ -124,7 +126,7 @@ describe('visit gear', () => {
   test('every gear has a picture, and two tools that look alike have their own', () => {
     const photos = gearPhotos();
     expect(Object.keys(GEAR).filter((key) => !photos[key])).toEqual([]);
-    expect(new Set([photos.gloves, photos.nitrile_gloves_14, photos.laminate_gloves]).size).toBe(3);
+    expect(photos.gloves).not.toBe(photos.nitrile_gloves_14);
     expect(photos.driver).not.toBe(photos.drill);
     expect(photos.bait_station_key).not.toBe(photos.station_key);
   });
@@ -161,10 +163,11 @@ describe('visit gear', () => {
     const pest = await gearForCard({ facts: { serviceId: 'v', serviceType: 'Quarterly Pest Control' }, procedure: { programKey: 'pest', visitNumber: 1 }, products: [use({ name: 'Sample' }, { sprayers: ['flowzone_4_gal'] })], conn });
     expect(pest.map(({ key, steps }) => [key, steps[0].title])).toContainEqual(['backpack_sprayer', 'Safety']);
     expect(pest.every(({ steps }) => steps?.length)).toBe(true);
-    // The gloves a label names are on the Brief too, with their picture and the product they are for.
+    // The gloves its products need are on the Brief too, with their picture; the blue ones name no product.
     const special = [use({ name: 'Trinity', epa_reg_number: '7969-295' }), use({ name: 'Distance IGR', epa_reg_number: '59639-96' })];
     const gloved = await gearForCard({ facts: { serviceId: 'v', serviceType: 'Quarterly Pest Control' }, procedure: { programKey: 'pest', visitNumber: 1 }, products: special, conn });
-    expect(gloved.filter(({ key }) => /gloves/.test(key)).map(({ name, note, photo }) => [name, note, /^data:image\/webp/.test(photo)])).toEqual([['14 mil nitrile gloves', 'For Trinity', true], ['Barrier laminate gloves', 'For Distance IGR', true]]);
+    expect(gloved.filter(({ key }) => /gloves/.test(key)).map(({ name, note, photo }) => [name, note, /^data:image\/webp/.test(photo)])).toEqual([['14 mil nitrile gloves', 'For Trinity', true], ['Gloves', undefined, true]]);
+    expect(pest.some(({ key }) => key === 'gloves')).toBe(false);
     const down = () => { throw new Error('read'); };
     expect(await gearForCard({ facts, procedure: { programKey: 'pest', visitNumber: 1 }, products: [], conn: down })).toBeNull();
   });

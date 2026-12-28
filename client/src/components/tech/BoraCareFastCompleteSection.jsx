@@ -361,7 +361,7 @@ function BoraCareLine({ state, row, planned, locked, onMix, onTile }) {
               <Chip key={opt.value} label={opt.label} pressed={opt.value === mix.value} disabled={locked} onClick={() => onMix({ dilutionLabel: opt.value, dilutionTouched: true })} />
             ))}
           </SlideRow>
-          <GallonsPicker quiet row={state} ask="Gallons of mix sprayed" options={MIX_GALLON_CHOICES} most={MOST_MIX_GALLONS} planned={planned} locked={locked} onChange={onMix} />
+          <GallonsPicker row={state} ask="Gallons of mix sprayed" options={MIX_GALLON_CHOICES} most={MOST_MIX_GALLONS} planned={planned} locked={locked} onChange={onMix} />
           {on && Number(state.concentrateGal) > 0 && <p className="tech-weed-result">{`${fmtGal(state.concentrateGal)} gal Bora-Care + ${fmtGal(state.concentrateGal * mix.waterParts)} gal water`}</p>}
         </div>
       )}

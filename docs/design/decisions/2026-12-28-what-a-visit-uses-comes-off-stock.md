@@ -4,8 +4,8 @@
 
 - **Blank amounts:** the lawn sheet and the full form say "No amount entered for Iron Plus." It never holds Complete. Inventory's [Missed tab](2026-12-24-missed-stock-list.md) still lists it.
 - **Materials used:** the short sheet has a line for each thing a visit uses that is not on the customer's report. All are optional, and nothing is typed (owner, same day: "It should be a tap ... This is very tough for the tech to fill out"). Counts have − and +; sealant is a slide from ¼ up. Each line has the item's picture.
-  - Exclusion, and trapping with exclusion: steel wool by the pad, wire mesh by the piece, concrete and metal sealant by how much of a tube went, screws and washers ten at a time. Combined visits add zip ties.
-  - Inventory counts steel wool in pads and wire mesh in pieces, so the first count is in those too.
+  - Exclusion, and trapping with exclusion: steel wool by the pad, wire mesh by the size of the piece (6 × 9 or 12 × 9), concrete and metal sealant by how much of a tube went, screws and washers ten at a time. Combined visits add zip ties.
+  - Inventory counts steel wool in pads, 12 to a bag, and wire mesh in 6 × 9 pieces, so the first count is in those too.
   - Roach visits: glue boards, by the board.
   - Bed bug treatment: interceptor cups, king and queen encasements.
   - A material Inventory lists twice has no line, so the wrong one never comes off.

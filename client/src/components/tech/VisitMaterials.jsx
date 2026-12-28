@@ -2,19 +2,20 @@
 // admin-ui-standard: v1
 //
 // What a visit used that is not a product on its report, so it comes off stock (owner 2026-12-28, "everything to come off stock").
-// Tapped, never typed (same day): − and + for what is counted, and a slide for how much sealant went. The server lists the items
+// Tapped, never typed (same day): −1 and +1 for what is counted, the size of a piece of wire mesh, and a slide for how much sealant went. The server lists the items
 // (services/visit-stock-usage.js). All optional: none is on the report or holds Complete.
 import React, { useId, useState } from 'react';
 import { Button } from '../ui';
 import { RateSlider } from '../admin/MixParts';
 import { BesideProductPhoto } from '../ProductPhoto';
+import { Chip } from './FastCompleteParts';
 
 const MOST = 999;
 const SEALANT_STEPS = [[0, '0'], [0.25, '¼'], [0.5, '½'], [0.75, '¾'], [1, '1'], [2, '2'], [3, '3'], [4, '4']].map(([amount, label]) => ({ amount, label }));
 
 const restoredAmounts = (saved) => Object.fromEntries((Array.isArray(saved) ? saved : []).map((line) => [String(line.productId), line.amount]));
 
-/** `items`: [{ label, productIds, step, slide }]. `card(locked)` draws them, `field()` is what the completion sends (nothing when none was used). */
+/** `items`: [{ label, productIds, step, slide, choices }]. `card(locked)` draws them, `field()` is what the completion sends (nothing when none was used). */
 export function useVisitMaterials({ items = [], restored }) {
   const [amounts, setAmounts] = useState(() => restoredAmounts(restored?.materialsUsed));
   const field = () => {
@@ -26,6 +27,8 @@ export function useVisitMaterials({ items = [], restored }) {
   return { field, card };
 }
 
+const lineFor = (item) => (item.slide && SlideLine) || (item.choices && SizeLine) || CountLine;
+
 function Materials({ items, amounts, locked, onPick }) {
   const id = useId();
   return (
@@ -33,7 +36,7 @@ function Materials({ items, amounts, locked, onPick }) {
       <h3 id={id} className="tech-visit-section-title">Materials used</h3>
       <div className="mb-4 grid gap-3">
         {items.map((item) => {
-          const Line = item.slide ? SlideLine : CountLine;
+          const Line = lineFor(item);
           return <Line key={item.label} item={item} amount={amounts[item.productIds[0]] || 0} locked={locked} onPick={(amount) => onPick(item, amount)} />;
         })}
       </div>
@@ -49,12 +52,23 @@ const Name = ({ item, children }) => (
 
 function CountLine({ item, amount, locked, onPick }) {
   const { label, step } = item;
-  const by = step > 1 ? step : '';
   return (
     <div className="tech-wrapup-stepper">
       <Name item={item}><span className="tech-wrapup-stepper-value" role="status">{amount}</span></Name>
-      <Button type="button" variant="secondary" className="tech-visit-action" aria-label={`${step} less: ${label}`} disabled={locked || amount <= 0} onClick={() => onPick(Math.max(0, amount - step))}>{`−${by}`}</Button>
-      <Button type="button" variant="secondary" className="tech-visit-action" aria-label={`${step} more: ${label}`} disabled={locked || amount >= MOST} onClick={() => onPick(Math.min(MOST, amount + step))}>{`+${by}`}</Button>
+      <Button type="button" variant="secondary" className="tech-visit-action" aria-label={`${step} less: ${label}`} disabled={locked || amount <= 0} onClick={() => onPick(Math.max(0, amount - step))}>{`−${step}`}</Button>
+      <Button type="button" variant="secondary" className="tech-visit-action" aria-label={`${step} more: ${label}`} disabled={locked || amount >= MOST} onClick={() => onPick(Math.min(MOST, amount + step))}>{`+${step}`}</Button>
+    </div>
+  );
+}
+
+// A size to tap; a second tap takes it off.
+function SizeLine({ item, amount, locked, onPick }) {
+  return (
+    <div className="tech-wrapup-stepper" role="group" aria-label={item.label}>
+      <Name item={item} />
+      {item.choices.map((choice) => (
+        <Chip key={choice.label} label={choice.label} disabled={locked} pressed={amount === choice.amount} onClick={() => onPick(amount === choice.amount ? 0 : choice.amount)} />
+      ))}
     </div>
   );
 }

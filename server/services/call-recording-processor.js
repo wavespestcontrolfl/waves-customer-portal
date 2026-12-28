@@ -23616,6 +23616,7 @@ const CallRecordingProcessor = {
                   .returning('*');
                 if (created) {
                   await newNumber.booked(trx, created);
+                  await require('./corrects-visit').linkIfReservice(trx, created);
                   // Inspection credit: a booked phone sale is a REAL
                   // customer booking — durable evidence, same transaction
                   // (Codex #3178 r6 P0). The hourly sweep mints from it.
@@ -23623,11 +23624,7 @@ const CallRecordingProcessor = {
                   // the office confirms — runOutboundReviewConfirmHook writes
                   // the evidence then.
                   if (!streetLevelPending) {
-                    await require('./inspection-credit').markBookingForInspectionCredit(trx, {
-                      customerId: created.customer_id,
-                      scheduledServiceId: created.id,
-                      source: 'phone_call',
-                    });
+                    await require('./inspection-credit').markBookingForInspectionCredit(trx, { customerId: created.customer_id, scheduledServiceId: created.id, source: 'phone_call' });
                   }
                   // The confirm queue's card (outbound_booking_review), carrying
                   // the ORIGINATING lead id so the office confirm converts

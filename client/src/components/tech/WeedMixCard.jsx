@@ -31,7 +31,7 @@ export default function WeedMixCard({ rows, on = true, notes = [], locked, onCha
   return (
     <LawnProductLine row={{ productId: rows[0].weedGroup, name: 'Weed spots', pictures: rows.map((row) => row.productId) }} state={on ? 'on' : 'waiting'} detail={weedAmountText(rows[0])} locked={locked} onTap={on ? onRemove : undefined} onAmountTap={() => onChange({ gallonsOther: true })} notes={notes}>
       {each && <p className="tech-visit-muted">{each}</p>}
-      <GallonsPicker quiet row={rows[0]} ask="Gallons sprayed" locked={locked} onChange={onChange} />
+      <GallonsPicker row={rows[0]} ask="Gallons sprayed" locked={locked} onChange={onChange} />
       {line && <p className="tech-weed-result" role="status">{line}</p>}
       {on && rows.filter(typesAmount).map((row) => <TypedAmount key={row.productId} row={row} locked={locked} onChange={(patch) => onAmount(row, patch)} />)}
       {children}

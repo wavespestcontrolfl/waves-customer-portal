@@ -2438,7 +2438,7 @@
       "Inspection first: find and photograph the entry points. Traps and bait show where rats come from; exclusion ends it. Only a fully excluded home gets a guarantee.",
       "Trapping: attic only. The number of traps fits the attic and the signs, 8 at most; the most rats caught on one job is 6 (owner 2026-12-24). Spread them apart, never bunched. The catching traps point to the entry side (owner 2026-11-23).",
       "Trap checks only on the customer's report of a sound or a dead-rat smell (owner 2026-11-23). When sealing is sold, seal first and trap on the same visit. If trapping came first, the traps stay in after sealing. The final check, about a week after sealing, removes every trap once there are no catches or fresh signs (owner 2026-12-24).",
-      "Homes: Tomcat Bromethalin in a locked EVO station. JT Eaton Bait Block 2G (or Contrac Blox — second-generation; kills owls and pets that eat the rats): commercial sites only.",
+      "Homes: Tomcat Bromethalin in a locked EVO station. Contrac Blox (second-generation; kills owls and pets that eat the rats): commercial sites only.",
       "Refer wildlife out (raccoons, opossums, squirrels, bats). Waves does the seal-up after the animal is gone."
     ],
     "safety_rules": [
@@ -3798,7 +3798,7 @@
       "Species-specific. German roach: non-repellent, IGR, sanitation, follow-up; gel bait optional. Exterior palmetto bug: perimeter and exclusion.",
       "Do not contaminate bait placements with repellent sprays.",
       "Document sanitation, moisture, harborage and prep issues.",
-      "Cheaper generics first, the brand as the backup (log under the brand name): Atticus Antapex WSG (formerly Alpine WSG), Atticus Savitri Cockroach Gel Bait (or Advion Evolution Cockroach Gel Bait)."
+      "Cheaper generics first, the brand as the backup (log under the brand name): Atticus Antapex WSG (formerly Alpine WSG). Roach gel: Advion Evolution Cockroach Gel Bait."
     ],
     "safety_rules": [
       "To mix and spray: gloves, eye protection, long sleeves and long pants. Inside, the respirator too.",
@@ -3922,7 +3922,6 @@
           },
           {
             "product": "Advion Evolution Cockroach Gel Bait",
-            "generic": "Atticus Savitri Cockroach Gel Bait",
             "condition": "Optional",
             "where": "Hinges, appliance motors, cabinet corners",
             "dose": "0.5 g per spot; 1 to 3 spots per 10 linear ft, 3 to 5 when heavy",
@@ -4106,7 +4105,6 @@
           },
           {
             "product": "Advion Evolution Cockroach Gel Bait",
-            "generic": "Atticus Savitri Cockroach Gel Bait",
             "condition": "Optional",
             "where": "Vehicle: out of reach of children and pets",
             "dose": "0.5 g per spot",
@@ -4226,7 +4224,6 @@
           },
           {
             "product": "Advion Evolution Cockroach Gel Bait",
-            "generic": "Atticus Savitri Cockroach Gel Bait",
             "condition": "Optional",
             "where": "Vehicle: out of reach of children and pets",
             "dose": "0.5 g per spot",

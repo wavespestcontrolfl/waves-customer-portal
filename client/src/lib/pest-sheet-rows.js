@@ -5,7 +5,7 @@
 import { houseMixKey, pestGallonsPatches, pestTankRows } from './fast-complete-dosage';
 import { TSP_PER_FL_OZ } from './measure-units';
 import { UNIT_CHOICES, hasAmount, rowAmount } from './fast-complete-products';
-import { gallonsOf } from './lawn-weed-gallons';
+import { GALLON_CHOICES, gallonsOf } from './lawn-weed-gallons';
 import { flOzNumber } from './mix-amount';
 import { DEFAULT_HOME_FEET, PER_GALLON, gallonsText, isTested, pestHomeSize, pestTanks, pickedFeetByStop, shownFeetByStop } from './pest-tanks';
 import { gallonsPatch, perGallonOf } from './spray-gallons';
@@ -101,7 +101,12 @@ export function gallonsPatches(rows, row, each, patch) {
   return row.active ? patches : Object.fromEntries(Object.entries(patches).map(([id, item]) => [id, { ...item, ...ON }]));
 }
 
-export const LEVEL_NAMES = ['Low', 'Medium', 'High'];
+// Cracks and crevices take a small part of the 1-gallon sprayer (owner 2026-12-28: "I only used probably a 16th of it").
+const SMALL_SPRAY = /\b(?:antapex|gentrol)\b/i;
+const SMALL_CHOICES = [[0.0625, '1/16'], [0.125, '⅛'], ...GALLON_CHOICES];
+
+/** The gallons a spray offers, smaller ones first where it, or anything in its tank, is mixed in the 1-gallon sprayer; undefined for the usual ones. */
+export const gallonChoicesOf = (rows, row) => row.gallonChoices || ([row, ...tankMates(rows, row)].some(({ name }) => SMALL_SPRAY.test(name)) ? SMALL_CHOICES : undefined);
 
 // Another strength for a spray: its gallons stay and its amount follows, unless the technician typed the amount.
 function strengthPatch(row, amount) {
