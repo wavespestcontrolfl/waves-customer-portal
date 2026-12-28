@@ -86,14 +86,14 @@ function timing(tier, lead, now, helpers) {
   return tier === '72h' || opens < etDateString(lead.apptTime) ? 'wait' : null;
 }
 
-// How many of the page's visits the text stands for: the first stop, those it covers, and a visit at one of their hours that has
-// no reminder of its own to judge (saved with them, so theirs always spoke for it).
-function spokenFor(listed, entries, lead, covered) {
+// How many of the page's visits the text stands for: the first stop, those it covers, and the visits saved under one of their
+// reminders (suppressed_by_sibling, same hour), which theirs has always spoken for. One reminded on its own does not count.
+async function spokenFor(customerId, listed, lead, covered) {
   if (!covered.length) return 1;
-  const judged = new Set(entries.map((e) => String(e.r.scheduled_service_id)));
-  const ids = new Set([lead, ...covered].map((m) => String(m.r.scheduled_service_id)));
-  const hours = new Set(listed.filter((v) => ids.has(String(v.id))).map((v) => v.start));
-  return listed.filter((v) => ids.has(String(v.id)) || (!judged.has(String(v.id)) && hours.has(v.start))).length;
+  const spoken = [lead, ...covered];
+  const saved = await db('appointment_reminders').where({ customer_id: customerId, suppressed_by_sibling: true, cancelled: false })
+    .whereIn('scheduled_service_id', listed.map((v) => v.id)).whereIn('appointment_time', spoken.map((m) => m.apptTime)).pluck('scheduled_service_id');
+  return spoken.length + new Set(saved).size;
 }
 
 /** One customer's day for one tier: { tier, day, lead, covered, state, link }, or null when each visit is judged alone. */
@@ -121,7 +121,7 @@ async function planDay({ tier, entries, now, helpers }) {
   if (!state) return null;
   const link = state === 'send' ? await helpers.buildAppointmentLink(lead.r.scheduled_service_id, { customerId, day }) : null;
   if (link && !link.url) return null;
-  const count = spokenFor(listed, entries, lead, covered);
+  const count = await spokenFor(customerId, listed, lead, covered);
   return { tier, day, customerId, phone: customer.phone, lead, covered, count, state, link };
 }
 

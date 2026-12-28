@@ -741,11 +741,12 @@ postgres('one reminder for a customer\'s day', () => {
     expect(emails()).not.toContain(quiet.id);
   });
 
-  test('the count is the visits the text stands for: a second service saved at the same hour counts, a quiet home does not', async () => {
+  test('the count is the visits the text stands for: a second service saved at the same hour counts, a quiet home or one already reminded does not', async () => {
     const c = await makeCustomer(['own_home', RENTAL, 'family_home']);
     const saved = { suppressed_by_sibling: true, reminder_72h_sent: true, reminder_24h_sent: true };
     await visit(c, 0, '08:00'); await visit(c, 0, '08:00', { service_type: 'Lawn Care', reminder: saved });
     await visit(c, 1, '11:00'); await visit(c, 2, '14:00');
+    await visit(c, 2, '14:00', { service_type: 'Mosquito', reminder: { reminder_72h_sent: true, reminder_24h_sent: true } });
     await scan();
     expect(texts()).toHaveLength(1);
     expect(texts()[0].body).toContain('your 3 Waves services are tomorrow');
