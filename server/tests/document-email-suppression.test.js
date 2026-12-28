@@ -115,6 +115,23 @@ describe('document request and reminder email', () => {
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
   });
 
+  test('an accepted email leaves one send record tied to the contract, without the signing link; a refused one leaves none', async () => {
+    await deliverDocumentRequestChannels('contract-1', { actorType: 'admin' }, { channels: ['email'] });
+    const records = mockWrites.filter((w) => w.table === 'email_messages');
+    expect(records.map((w) => w.payload)).toEqual([expect.objectContaining({
+      provider_message_id: 'sg-1', template_key: 'document_request', trigger_event_id: 'customer_contract:contract-1',
+      recipient_type: 'customer', recipient_id: 'cust-1', recipient_email_snapshot: EMAIL,
+      suppression_group_key_snapshot: 'service_operational', status: 'sent',
+    })]);
+    const link = /https?:[^\s"]*\/contract[^\s"]*/.exec(sendgrid.sendOne.mock.calls[0][0].text)[0];
+    expect(JSON.stringify(records)).not.toContain(link.split('/').pop());
+
+    mockWrites.length = 0;
+    sendgrid.sendOne.mockRejectedValueOnce(Object.assign(new Error('refused'), { status: 400 }));
+    await deliverDocumentRequestChannels('contract-1', { actorType: 'admin' }, { channels: ['email'] });
+    expect(mockWrites.filter((w) => w.table === 'email_messages')).toEqual([]);
+  });
+
   test('a failed suppression read sends nothing and names the reason', async () => {
     mockSuppressionReadError = new Error(`select * from email_suppressions where LOWER(email) = '${EMAIL}'`);
     const result = await deliverDocumentRequestChannels('contract-1', { actorType: 'admin' }, { channels: ['email'] });
