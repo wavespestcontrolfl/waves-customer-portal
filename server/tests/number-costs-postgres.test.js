@@ -138,6 +138,7 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     await visit('2003-12-18', 'WDO Inspection Service', { products_cost: 0 }); // uses none
     await visit('2003-12-01', 'Lawn Care Service', { products_cost: 0 }); // older than a week
     await visit('2003-12-20', 'Lawn Care Service', null); // today: its costs can still come
+    await visit('2003-12-18', 'Rodent Trapping Follow-Up', { products_cost: 0 }); // the traps are already set
     const declined = await visit('2003-12-18', 'Lawn Care Service', { products_cost: 0 }); // nothing was applied
     const [record] = await trx('service_records').insert({ scheduled_service_id: declined.scheduled_service_id, customer_id, technician_id, service_date: '2003-12-18', service_type: 'Lawn Care Service', status: 'completed', structured_notes: JSON.stringify({ visitOutcome: 'customer_declined' }) }).returning('id');
     await trx('job_costs').where({ id: declined.id }).update({ service_record_id: record.id });
@@ -160,6 +161,6 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     await trx('products_catalog').insert({ id: free, name: 'Sample sticker' });
     await visit('2003-12-14', 'Lawn Care Service', { products_used: JSON.stringify([{ product_id, qty: 1, unit: 'oz', line: 5 }, { product_id: free, qty: 1, unit: 'each', line: 0 }]) });
     expect(await check('number_costed')).toEqual({ off: true, line: 'Costs of finished visits: 2 finished but not on Margins, with no costs or costs it cannot count (Mosquito Service 2003-12-16, Rodent Trapping Service 2003-12-13); '
-      + '2 in the last week with no products (Pest Control Service 2003-12-15, Visit 2003-12-14); 1 used products with no price, now or on some visits (Sample sticker); 1 used products with an out-of-date price (Sample feed).' });
+      + '2 in the last week with no product cost (Pest Control Service 2003-12-15, Visit 2003-12-14); 1 used products with no price, now or on some visits (Sample sticker); 1 used products with an out-of-date price (Sample feed).' });
   });
 });

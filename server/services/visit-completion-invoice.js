@@ -862,6 +862,7 @@ module.exports = {
   buildMemberLines,
   deferredSetupClaimStillQueued,
   memberHasUnrecordedChemicalAddOn,
+  memberHasTreatmentAddOnBillingHold,
   _test: {
     memberBillingEligibility,
     acceptanceTaxRefusal,

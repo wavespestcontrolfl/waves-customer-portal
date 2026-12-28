@@ -1200,6 +1200,24 @@ async function logout(req, res, next) {
   return res.json({ ok: true });
 }
 
+// A sign-out that never reached the server (no signal, a restart) is finished
+// here from the refresh cookie, since the page no longer holds the access token.
+// It ends only the login the page names, so a late retry cannot end the login of
+// whoever signed in after it. For the same reason it leaves the refresh cookie in
+// place: that cookie is refused from now on, and clearing it could remove a newer one.
+async function finishMissedLogout(req, res, next) {
+  if (req.headers?.authorization || req.headers?.['x-waves-refresh'] !== '1') return next();
+  const { claims } = verifyRefreshCookie(req);
+  if (!claims || resolveSessionSid(claims) !== req.body?.sid) return res.json({ ok: true });
+  try {
+    await revokeRefreshCookieToken(req, claims.technicianId);
+  } catch (err) { return next(err); }
+  clearDeviceCookie(res);
+  clearAdminMarkerCookie(res);
+  disconnectRevokedStaffSessions(claims.technicianId, 'staff_logout', { sid: req.body.sid });
+  return res.json({ ok: true });
+}
+
 async function logoutAll(req, res, next) {
   try {
     const tech = req.technician;
@@ -1228,7 +1246,7 @@ async function logoutAll(req, res, next) {
 }
 
 router.post('/refresh', noStore, refreshLimiter, refreshSession);
-router.post('/logout', noStore, adminAuthenticate, logout);
+router.post('/logout', noStore, finishMissedLogout, adminAuthenticate, logout);
 router.post('/logout-all', noStore, adminAuthenticate, logoutAll);
 
 router.post('/register', adminAuthenticate, requireAdmin, register);
@@ -1254,6 +1272,7 @@ router.get('/me', adminAuthenticate, (req, res) => {
 module.exports = router;
 module.exports._handlers = {
   changePassword,
+  finishMissedLogout,
   forgotPassword,
   googleCallback,
   googleFinish,

@@ -1,0 +1,115 @@
+/**
+ * What the program says a finished visit should cost, beside what it did (Pricing > Margins). Read-only, and it holds no rate of
+ * its own: the lawn planner says which step a visit runs and how much goes down (waveguard-plan-engine.js over
+ * lawn_protocol_products), and job costing's own rule prices it (inventory-cost.js), at today's prices.
+ *
+ *   whole lawn      the step's products, for the lawn's size on file. What was used counts here when the program has it now or had it on
+ *                   the day of the visit: a bag the program dropped later was no mistake
+ *   only if found   weed, disease and insect spots, the wetting agent, the curative granule. Never planned on every visit.
+ *   not in plan     anything else that was used
+ *
+ * It is the program as written today, before what a single lawn changes (half nitrogen on reclaimed water, a held product).
+ * Only visits recorded on this program are held against it, never one from before it began. Tree and shrub has no stored amounts yet.
+ * Minutes on the job have no plan here: job costing already books the owner's standard minutes, so both sides would be one number.
+ */
+const engine = require('./waveguard-plan-engine');
+const { LAWN_V13_ANY_GRASS_TRACK: TRACK, LAWN_V13_VERSION, isAsNeededRow, isBahiaGrass, lawnProtocols } = require('./lawn-program');
+const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
+const { calculateInventoryCost } = require('./inventory-cost');
+const featureGates = require('../config/feature-gates');
+
+const PLANNED_DRIVE_MINUTES = 10; // owner's planning standard, 2026-12-25
+
+/** Dollars for 1,000 sq ft of one planned product, or null when it has no rate, no price, or units that do not convert. */
+function costPer1000(product, row, targets) {
+  if (!product || !row || !engine.v13RowCalculates(row)) return null;
+  const { ratePer1000: amount, rateUnit } = engine.calculateProductAmount({ product, lawnSqft: 1000, ...targets, ...engine.v13RateOptions(row) });
+  const amountUnit = baseQuantityUnit(rateUnit);
+  const inventoryUnit = product.inventory_unit || amountUnit;
+  const deductedAmount = convertInventoryQuantity(amount, amountUnit, inventoryUnit);
+  return calculateInventoryCost({ product, deductedAmount, inventoryUnit, amount, amountUnit }).costUsed || null;
+}
+
+/**
+ * One step of the program: its whole-lawn products and their cost for 1,000 sq ft. The recipe (lawn-protocol-v13.json) names them and the
+ * stored row of that exact name holds the product and the rate. `missing` names the ones with no such row, no price, or no way to price it.
+ */
+function priceStep(step, products, rows) {
+  const names = step.primary.split('\n').filter((line) => line.includes(' \u2014 ')).map((line) => line.split(' \u2014 ')[0].trim()); // a scout visit names none
+  const targets = engine.parseVisitNutrientTargets(step.notes);
+  const priced = names.map((name) => {
+    const row = rows.find((stored) => [stored.protocolProductName, stored.productName].includes(name));
+    return { name, id: row?.productId, cost: costPer1000(products.get(row?.productId), row, targets) };
+  });
+  return {
+    per1000: priced.reduce((total, { cost }) => total + (cost || 0), 0),
+    ids: new Set(priced.map(({ id }) => id)),
+    missing: priced.filter(({ cost }) => cost == null).map(({ name }) => name),
+  };
+}
+
+const stepKey = (step) => `${step.primary}|${step.notes}`;
+
+/** Every step of the live lawn program, priced. Null while another program is live. */
+async function pricedLawnProgram(db) {
+  if (!featureGates.lawnV13Live?.()) return null;
+  const { visits } = lawnProtocols()[TRACK];
+  const products = new Map((await engine.getProducts(db, { strict: true })).map((product) => [product.id, product]));
+  const steps = new Map();
+  const asNeeded = new Set();
+  for (const visit of visits) {
+    const rows = [...(await engine.loadV13RowsForMonth(db, TRACK, visit.month)).values()];
+    for (const row of rows) if (isAsNeededRow(row) && !row.gates?.retired) asNeeded.add(row.productId);
+    const variants = [...Object.values(visit.cadenceVariants || {}), ...Object.values(visit.roundVariants || {})];
+    for (const step of [visit, ...variants.map((variant) => ({ ...visit, ...variant }))]) steps.set(stepKey(step), { month: visit.month, ...priceStep(step, products, rows) });
+  }
+  return { visits, steps, asNeeded };
+}
+
+// `month` is the step the visit was assigned, which stays with it when the visit moves to another month.
+const recordedOn = (db, recordIds) => db('lawn_protocol_service_completions as c').join('scheduled_services as ss', 'ss.id', 'c.scheduled_service_id')
+  .join('lawn_protocol_windows as step', 'step.id', 'c.lawn_protocol_window_id').join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id')
+  .whereIn('c.service_record_id', recordIds).where({ 'c.protocol_version': LAWN_V13_VERSION, 'turf.active': true }).where('turf.lawn_sqft', '>', 0).whereNotNull('ss.recurring_pattern')
+  .select(db.raw(`ARRAY(SELECT a.product_id::text FROM lawn_protocol_product_actuals a WHERE a.lawn_protocol_service_completion_id = c.id
+    AND a.status IN ('applied', 'substituted_applied') AND a.role IS NOT NULL AND a.role !~ '_spot$|^insect_curative$|^insecticide_optional_addon$' AND a.product_id IS NOT NULL) AS on_the_day`),
+  'c.service_record_id', 'step.month', 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
+
+/** The plan of each lawn visit that has one, by service record: whole cents for its lawn, and which products it covers. */
+async function lawnPlans(db, recordIds) {
+  const program = recordIds.length ? await pricedLawnProgram(db) : null;
+  const plans = new Map();
+  if (!program) return plans;
+  const rows = (await recordedOn(db, recordIds)).filter((row) => ![row.track_key, row.grass_type].some(isBahiaGrass)); // it has no program
+  for (const row of rows) {
+    const { visit: step } = await engine.visitForPlan(db, program.visits[row.month - 1], row, null, { trackKey: TRACK });
+    const { per1000, ids, missing } = program.steps.get(stepKey(step));
+    plans.set(row.service_record_id, { sqft: row.lawn_sqft, cents: Math.round((per1000 * row.lawn_sqft) / 10), ids: new Set([...ids, ...row.on_the_day]), missing, asNeeded: program.asNeeded });
+  }
+  return plans;
+}
+
+const sum = (list, valueOf) => list.reduce((total, item) => total + valueOf(item), 0);
+const perThousand = (cents, sqft) => Math.round(cents / (sqft / 1000)) / 100;
+
+/** Some visits' products beside their plan, in dollars, over the visits that have one. No planned figure while a product has no price. */
+function productsBesidePlan(visits) {
+  const own = visits.filter((visit) => visit.plan);
+  if (!own.length) return null;
+  const sqft = sum(own, ({ plan }) => plan.sqft);
+  const planned = sum(own, ({ plan }) => plan.cents);
+  const missing = [...new Set(own.flatMap(({ plan }) => plan.missing))];
+  const used = { whole: 0, asNeeded: 0, other: 0 };
+  for (const { plan, listed } of own) {
+    for (const { product_id: id, cents } of listed) used[plan.ids.has(id) ? 'whole' : plan.asNeeded.has(id) ? 'asNeeded' : 'other'] += cents;
+  }
+  const all = used.whole + used.asNeeded + used.other;
+  return {
+    visits: own.length,
+    missing,
+    planned: missing.length ? null : planned / 100,
+    used: { whole: used.whole / 100, asNeeded: used.asNeeded / 100, other: used.other / 100 },
+    per1000: { planned: missing.length ? null : perThousand(planned, sqft), whole: perThousand(used.whole, sqft), all: perThousand(all, sqft) },
+  };
+}
+
+module.exports = { PLANNED_DRIVE_MINUTES, lawnPlans, pricedLawnProgram, productsBesidePlan };

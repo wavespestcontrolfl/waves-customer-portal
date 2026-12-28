@@ -11,7 +11,7 @@
  *   Buyer        what a hired technician costs: the all-in pricing rate (global_labor_rate), van included
  *
  * Money is in whole cents per visit, so every service adds up to the ledger. `reconciled` says that it does.
- * Office bills are a line of their own (monthly-financial-snapshot.js), never inside a service.
+ * The plan beside it is planned-costs.js. Office bills are a line of their own (monthly-financial-snapshot.js), never inside a service.
  */
 const { createHash } = require('node:crypto');
 const { addETDays, etMonthStart, etDateString } = require('../utils/datetime-et');
@@ -24,6 +24,7 @@ const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
 const { loadVisitRates } = require('./tech-cost-rates');
 const { monthWindow, officeLedgerCost } = require('./monthly-financial-snapshot');
 const jobCosting = require('./job-costing');
+const { PLANNED_DRIVE_MINUTES, lawnPlans, productsBesidePlan } = require('./planned-costs');
 const featureGates = require('../config/feature-gates');
 
 const PERIODS = [3, 12]; // months, the running one included
@@ -41,7 +42,7 @@ const SERVICES = [
   ['pest', 'Pest', /pest/i],
   ['other', 'Other', /./],
 ];
-const NO_PRODUCTS_EXPECTED = /inspection|assessment|appointment|estimate/i;
+const NO_PRODUCTS_EXPECTED = /inspection|assessment|appointment|estimate|trap.*(check|follow[- ]?up)|additional.*trap/i;
 // In SQL: a visit closed as no treatment, or as done without a product. Its products are $0 because nothing was applied.
 const UNTREATED = `(COALESCE(sr.structured_notes->>'noPesticideApplied', '') = 'true' OR COALESCE(sr.structured_notes->>'visitOutcome', '') IN (${NON_PERFORMED_VISIT_OUTCOMES.map((outcome) => `'${outcome}'`).join(', ')}))`;
 
@@ -190,6 +191,7 @@ function priceVisit(visit, context) {
     listed: inCents([...visit.products_used, ...(context.uncosted.get(visit.service_record_id) || [])]),
     noProducts: products === 0 && !visit.untreated && !NO_PRODUCTS_EXPECTED.test(visit.service_type),
     noTime: time.onJob === 0,
+    plan: context.plans.get(visit.service_record_id),
   };
 }
 
@@ -214,7 +216,7 @@ function basisOf(visits, basis) {
   };
 }
 
-const figures = (visits) => ({
+const figures = (visits, buyerRate) => ({
   visits: visits.length,
   billed: sum(visits, (visit) => visit.billed) / 100,
   products: sum(visits, (visit) => visit.products) / 100,
@@ -227,6 +229,10 @@ const figures = (visits) => ({
   noTime: visits.filter((visit) => visit.noTime).length,
   yours: basisOf(visits, 'yours'),
   buyer: basisOf(visits, 'buyer'),
+  plan: {
+    drive: Math.round(visits.filter((visit) => visit.drove).length * (PLANNED_DRIVE_MINUTES / 60) * buyerRate * 100) / 100,
+    products: productsBesidePlan(visits),
+  },
 });
 
 /** The products some visits used, most money first, with today's catalog price and the one before it. */
@@ -274,7 +280,7 @@ async function catalogOf(db, visits, now) {
 }
 
 /** The newest closed month with stored financials: its booked office bills, without one a visit already carries, and what its visits kept. */
-async function officeLine(db, visits, from) {
+async function officeLine(db, visits, from, buyerRate) {
   const stored = await db('monthly_financial_snapshots').where('month', '>=', from).orderBy('month', 'desc').first('month');
   if (!stored) return null;
   const month = dateOnlyString(stored.month).slice(0, 7);
@@ -286,7 +292,7 @@ async function officeLine(db, visits, from) {
     >= (SELECT SUM(e.amount) FROM expenses e WHERE e.scheduled_service_id = jc.scheduled_service_id)`);
   const carried = await officeLedgerCost(db, startDate, endDate, { visitIds: holders });
   const bills = (toCents(booked) - toCents(carried)) / 100;
-  const { yours, buyer } = figures(own);
+  const { yours, buyer } = figures(own, buyerRate);
   const after = (basis) => basis && { kept: basis.kept, after: Math.round((basis.kept - bills) * 100) / 100 };
   return { month, bills, onVisits: carried, yours: after(yours), buyer: after(buyer) };
 }
@@ -317,26 +323,28 @@ async function readMargins(db, months, now) {
     drives: await drivesByVisit(db, rows),
     uncosted: await uncostedByRecord(db, rows),
     cards: await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to),
+    plans: await lawnPlans(db, rows.filter((row) => row.service_record_id && serviceKeyOf(row) === 'lawn').map((row) => row.service_record_id)),
   };
   const visits = rows.map((row) => priceVisit(row, context));
   const catalog = await catalogOf(db, visits, now);
   const rowOf = (key, name) => {
     const own = visits.filter((visit) => visit.key === key);
     const byMonth = list.map((month) => [month, own.filter((visit) => visit.month === month)]).filter(([, its]) => its.length)
-      .map(([month, its]) => ({ month, mark: markOf(its), ...figures(its), productLines: productLines(its, catalog) }));
-    return { key, name, ...figures(own), months: byMonth, productLines: productLines(own, catalog) };
+      .map(([month, its]) => ({ month, mark: markOf(its), ...figures(its, buyerRate), productLines: productLines(its, catalog) }));
+    return { key, name, ...figures(own, buyerRate), months: byMonth, productLines: productLines(own, catalog) };
   };
   const services = SERVICES.map(([key, name]) => rowOf(key, name)).filter((row) => row.visits || row.key !== 'other');
   const free = [rowOf('returns', 'Free return visits'), rowOf('assessments', 'Free assessments')];
-  const total = figures(visits);
+  const total = figures(visits, buyerRate);
   return {
     from,
     to,
     buyerRate,
+    plannedDriveMinutes: PLANNED_DRIVE_MINUTES,
     services,
     free,
     total,
-    office: await officeLine(db, visits, from),
+    office: await officeLine(db, visits, from, buyerRate),
     leftOut: Number((await visitsLeftOut(db, from, etDateString(addETDays(now, -1))).count('* as n').first()).n), // today's costs can still come
     reconciled: await addsUp(db, { from, to, total, shown: [...services, ...free] }),
   };
