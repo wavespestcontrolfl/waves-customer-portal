@@ -209,7 +209,7 @@ describe('RecruitingPage — stage change dialog', () => {
     expect(await screen.findByText('Text sent · Email sent')).toBeInTheDocument();
   });
 
-  it('shows a Resend link button next to a booked interview time, wired to the resend flow', async () => {
+  it('shows Resend link next to a booked interview time, wired to the resend flow', async () => {
     const fetchMock = vi.fn((url, options = {}) => {
       const method = options.method || 'GET';
       if (url.includes('/admin/careers?status=')) {
@@ -251,15 +251,14 @@ describe('RecruitingPage — stage change dialog', () => {
 
     // The booked time itself still renders...
     await screen.findByText(/Phone call/);
-    // ...next to a Resend link button (not the Send/Resend link call to
-    // action, which only shows when there's no booking yet).
+    // ...next to Resend link.
     const resendButton = await screen.findByRole('button', { name: 'Resend link' });
     fireEvent.click(resendButton);
 
     await screen.findByRole('heading', { name: 'Resend interview link' });
   });
 
-  it('hides every Resend/Send link action once the candidate has left the Interview stage', async () => {
+  it('hides Resend link and Send link once the candidate has left the Interview stage', async () => {
     const fetchMock = vi.fn((url) => {
       if (url.includes('/admin/careers?status=')) {
         return Promise.resolve(apiResponse({
@@ -294,6 +293,28 @@ describe('RecruitingPage — stage change dialog', () => {
     expect(screen.queryByRole('button', { name: 'Send link' })).toBeNull();
   });
 
+  it('past Interview, a link nobody booked shows no Interview block', async () => {
+    const moved = detailFixture({ status: 'offer', has_interview_link: true, comms_history: [{ id: 'c1', at: '2026-09-10T15:00:00Z', stage: 'interview_invite', channel: 'sms', outcome: 'failed' }] });
+    const base = buildFetchMock();
+    vi.stubGlobal('fetch', vi.fn((url, options) => (url.endsWith('/admin/careers/app-1') ? Promise.resolve(apiResponse({ application: moved })) : base(url, options))));
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('Jordan Lee'));
+    await screen.findByRole('heading', { name: 'Messages' });
+    expect(screen.queryByRole('heading', { name: 'Interview' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Link not delivered')).not.toBeInTheDocument();
+  });
+
+  it('an applicant who left for Rejected with a booked time shows no Interview block: that slot was released', async () => {
+    const left = detailFixture({ status: 'rejected', interview_mode: 'phone', interview_at: '2026-09-22T20:30:00Z', interview_booked_at: '2026-09-15T00:00:00Z', has_interview_link: true });
+    const base = buildFetchMock();
+    vi.stubGlobal('fetch', vi.fn((url, options) => (url.endsWith('/admin/careers/app-1') ? Promise.resolve(apiResponse({ application: left })) : base(url, options))));
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('Jordan Lee'));
+    await screen.findByRole('heading', { name: 'Pre-hire verification' });
+    expect(screen.queryByRole('heading', { name: 'Interview' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Phone call ·/)).not.toBeInTheDocument();
+  });
+
   it('names the yellow button for what it does: Send while a message goes out, Move once nothing does', async () => {
     vi.stubGlobal('fetch', buildFetchMock());
     await openInterviewStageDialog();
@@ -316,14 +337,40 @@ describe('RecruitingPage — stage change dialog', () => {
     expect(patchedBody).not.toHaveProperty('notify');
   });
 
-  it('says a held invite sends by itself instead of asking for a resend', async () => {
+  it('says a held invite is held until 8 AM, in plain ink, instead of calling it not delivered', async () => {
     const held = detailFixture({ status: 'interview', has_interview_link: true, comms_history: [{ id: 'c1', at: '2026-09-10T02:00:00Z', stage: 'interview_invite', channel: 'sms', outcome: 'deferred' }] });
     const base = buildFetchMock();
     vi.stubGlobal('fetch', vi.fn((url, options) => (url.endsWith('/admin/careers/app-1') ? Promise.resolve(apiResponse({ application: held })) : base(url, options))));
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText('Jordan Lee'));
-    expect(await screen.findByText('Link held for the 8 AM–8 PM window. It sends by itself.')).toBeInTheDocument();
+    expect(await screen.findByText('Link held until 8 AM')).not.toHaveClass('text-alert-fg');
     expect(screen.queryByText(/not delivered/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['a link that reached nobody is red words beside Resend link', { has_interview_link: true, comms_history: [{ id: 'c1', at: '2026-09-10T15:00:00Z', stage: 'interview_invite', channel: 'sms', outcome: 'failed' }] }, 'Link not delivered', true, 'Resend link'],
+    ['a link that went out says Link sent beside Resend link', { has_interview_link: true, comms_history: [{ id: 'c1', at: '2026-09-10T15:00:00Z', stage: 'interview_invite', channel: 'sms', outcome: 'sent' }] }, 'Link sent', false, 'Resend link'],
+  ])('%s', async (_name, fields, words, red, button) => {
+    const invited = detailFixture({ status: 'interview', ...fields });
+    const base = buildFetchMock();
+    vi.stubGlobal('fetch', vi.fn((url, options) => (url.endsWith('/admin/careers/app-1') ? Promise.resolve(apiResponse({ application: invited })) : base(url, options))));
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('Jordan Lee'));
+    const line = await screen.findByText(words);
+    if (red) expect(line).toHaveClass('text-alert-fg'); else expect(line).not.toHaveClass('text-alert-fg');
+    expect(within(line.closest('section')).getByRole('heading', { name: 'Interview' })).toBeInTheDocument();
+    expect(within(line.closest('section')).getByRole('button', { name: button })).toBeEnabled();
+  });
+
+  it('a move made without notifying shows the Interview title and Send link, with no words about it', async () => {
+    const quiet = detailFixture({ status: 'interview', has_interview_link: false });
+    const base = buildFetchMock();
+    vi.stubGlobal('fetch', vi.fn((url, options) => (url.endsWith('/admin/careers/app-1') ? Promise.resolve(apiResponse({ application: quiet })) : base(url, options))));
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('Jordan Lee'));
+    const block = (await screen.findByRole('heading', { name: 'Interview' })).closest('section');
+    expect(within(block).getByRole('button', { name: 'Send link' })).toBeEnabled();
+    expect(block.textContent).toBe('InterviewSend link');
   });
 
   it('a resend with no channel ticked moves nobody: the button says Save and keeps the note', async () => {
@@ -537,6 +584,42 @@ describe('RecruitingPage — the detail says what was stored, in plain words', (
     expect(screen.queryByText(/limitations/i)).not.toBeInTheDocument();
   });
 
+  it('an applicant with no AI screen shows the title and Screen, with no words about it', async () => {
+    await openDetailWith({ ai_screen: null, ai_score: null, ai_recommendation: null });
+    const block = (await screen.findByRole('heading', { name: 'AI screen' })).closest('section');
+    expect(within(block).getByRole('button', { name: 'Screen' })).toBeEnabled();
+    expect(block.textContent).toBe('AI screenScreen');
+  });
+
+  it('marks a text that failed or was blocked in red, and no other message', async () => {
+    await openDetailWith({
+      comms_history: [
+        { id: 'm-1', at: '2026-11-05T17:53:22Z', stage: 'interview_invite', channel: 'sms', outcome: 'failed' },
+        { id: 'm-2', at: '2026-11-05T17:54:00Z', stage: 'application_received', channel: 'email', outcome: 'blocked' },
+        { id: 'm-3', at: '2026-11-05T17:55:00Z', stage: 'owner_reply', channel: 'sms', outcome: 'sent', body: 'See you at 2' },
+      ],
+    });
+    expect(await screen.findByText(/· Text · Interview invite · failed$/)).toHaveClass('text-alert-fg');
+    expect(screen.getByText(/· Email · Application received · blocked$/)).toHaveClass('text-alert-fg');
+    expect(screen.getByText(/M · Office text$/)).not.toHaveClass('text-alert-fg');
+  });
+
+  it('names a held text, one in flight and one the stage change stopped in plain words, never the stored word', async () => {
+    await openDetailWith({
+      comms_history: [
+        { id: 'm-1', at: '2026-11-05T17:53:22Z', stage: 'interview_invite', channel: 'sms', outcome: 'deferred' },
+        { id: 'm-2', at: '2026-11-05T17:54:00Z', stage: 'interview_invite', channel: 'email', outcome: 'stale' },
+        { id: 'm-3', at: '2026-11-05T17:55:00Z', stage: 'owner_reply', channel: 'sms', outcome: 'handoff' },
+        { id: 'm-4', at: '2026-11-05T17:56:00Z', stage: 'offer_sent', channel: 'sms', outcome: 'uncertain' },
+      ],
+    });
+    expect(await screen.findByText(/· Text · Interview invite · held$/)).not.toHaveClass('text-alert-fg');
+    expect(screen.getByText(/· Email · Interview invite · not sent$/)).toBeInTheDocument();
+    expect(screen.getByText(/M · Office text · sending$/)).toBeInTheDocument();
+    expect(screen.getByText(/· Text · Job offer · uncertain, may have been delivered$/)).toBeInTheDocument();
+    expect(screen.queryByText(/deferred|stale|handoff/)).not.toBeInTheDocument();
+  });
+
   it('names the two text-thread message kinds, never the stored stage key', async () => {
     await openDetailWith({
       comms_history: [
@@ -545,8 +628,10 @@ describe('RecruitingPage — the detail says what was stored, in plain words', (
       ],
     });
 
-    expect(await screen.findByText(/sms · Applicant text · received/)).toBeInTheDocument();
-    expect(screen.getByText(/sms · Office text · sent/)).toBeInTheDocument();
+    // When and what: a text names its channel in its own name, and one that went out or came in says no more.
+    expect(await screen.findByText(/M · Applicant text$/)).toBeInTheDocument();
+    expect(screen.getByText(/M · Office text$/)).toBeInTheDocument();
+    expect(screen.queryByText(/sms|· sent|· received|Text ·/)).not.toBeInTheDocument();
     expect(screen.queryByText(/applicant_reply|owner_reply/)).not.toBeInTheDocument();
   });
 
@@ -558,8 +643,8 @@ describe('RecruitingPage — the detail says what was stored, in plain words', (
       ],
     });
 
-    expect(await screen.findByText(/sms · Job offer · sent/)).toBeInTheDocument();
-    expect(screen.getByText(/email · Job offer reminder · sent/)).toBeInTheDocument();
+    expect(await screen.findByText(/M · Text · Job offer$/)).toBeInTheDocument();
+    expect(screen.getByText(/M · Email · Job offer reminder$/)).toBeInTheDocument();
     expect(screen.queryByText(/offer_sent|offer_reminder/)).not.toBeInTheDocument();
   });
 });
@@ -592,13 +677,14 @@ describe('RecruitingPage — the same person\'s other records (same phone number
     fireEvent.click(await screen.findByText('Jordan Lee'));
 
     expect(await screen.findByText('Same phone number')).toBeInTheDocument();
-    expect(screen.getByText(/^Jordan L · New · Phone call · Sep 4, /)).toBeInTheDocument();
+    expect(screen.getByText('Jordan L · New · Phone call · Sep 4')).toBeInTheDocument();
+    expect(screen.queryByText(/more than one record/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Open the New record of Jordan L' }));
 
     // The dialog now shows the phone-call record, which names the form record back.
     expect(await screen.findByRole('heading', { name: 'Jordan L' })).toBeInTheDocument();
-    expect(screen.getByText(/^Jordan Lee · New · Online form · Sep 10, /)).toBeInTheDocument();
+    expect(screen.getByText('Jordan Lee · New · Online form · Sep 10')).toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/admin/careers/app-2'))).toHaveLength(1);
   });
 
@@ -661,7 +747,7 @@ describe('RecruitingPage — the same person\'s other records (same phone number
     await screen.findByRole('heading', { name: 'Jordan Lee' });
 
     // Start AI re-screen, then switch to applicant 2 before it settles.
-    fireEvent.click(screen.getByRole('button', { name: 'Run AI screen' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Screen' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open the New record of Jordan L' }));
     expect(await screen.findByRole('heading', { name: 'Jordan L' })).toBeInTheDocument();
 
@@ -743,6 +829,8 @@ describe('RecruitingPage — triage flags and untouched banner', () => {
 
     fireEvent.click(screen.getByText('Alex Sample'));
     expect(await screen.findByText('Capped from 88')).toBeInTheDocument();
+    // The owner's wording for the screen stays beside the score, word for word.
+    expect(screen.getByText('AI screen, ranking assist only')).toBeInTheDocument();
   });
 
   it('clears active search when clicking Open on the untouched line from another tab or filtered New queue', async () => {
@@ -831,13 +919,14 @@ describe('RecruitingPage — pre-hire verification checklist', () => {
 
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText('Alex Sample'));
-    expect(await screen.findByText('Pre-hire verification (0/5)')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /FDACS Licenses/ })).toHaveAttribute('href', 'https://aeslicensing.fdacs.gov/');
-    expect(screen.getByRole('link', { name: /NSOPW Sex Offender/ })).toHaveAttribute('href', 'https://www.nsopw.gov/');
+    // No count until a check is ticked.
+    expect(await screen.findByRole('heading', { name: 'Pre-hire verification' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'FDACS licenses' })).toHaveAttribute('href', 'https://aeslicensing.fdacs.gov/');
+    expect(screen.getByRole('link', { name: 'NSOPW sex offender' })).toHaveAttribute('href', 'https://www.nsopw.gov/');
 
     fireEvent.click(screen.getByLabelText('FDLE Florida criminal check reviewed ($25)'));
     await waitFor(() => expect(savedPatch).toMatchObject({ key: 'fdle_reviewed', done: true }));
-    expect(await screen.findByText('Pre-hire verification (1/5)')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Pre-hire verification · 1 of 5' })).toBeInTheDocument();
   });
 
   it('buildPart2ConsentHtml escapes applicant names and includes F.S. 768.096(1)(c)-(d) + DPPA wording', () => {
@@ -888,7 +977,7 @@ describe('RecruitingPage — pre-hire verification checklist', () => {
     try {
       render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
       fireEvent.click(await screen.findByText('Alex Sample'));
-      expect(await screen.findByText('Pre-hire verification (0/5)')).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: 'Pre-hire verification' })).toBeInTheDocument();
 
       // Clicking Part 2 + MVR form when window.open returns null (noopener) must not show a popup error.
       fireEvent.click(screen.getByRole('button', { name: /Part 2 \+ MVR form/ }));
@@ -910,7 +999,7 @@ describe('RecruitingPage — pre-hire verification checklist', () => {
           prehire_checks: { ...baseChecks, fdle_reviewed: { done: true, checked_at: '2026-12-15T14:00:00Z', initials: null, note: null } },
         },
       }));
-      expect(await screen.findByText('Pre-hire verification (1/5)')).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: 'Pre-hire verification · 1 of 5' })).toBeInTheDocument();
       await waitFor(() => expect(refBox).not.toBeDisabled());
     } finally {
       openSpy.mockRestore();
@@ -935,7 +1024,7 @@ describe('RecruitingPage — pre-hire verification checklist', () => {
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText('Jordan Lee'));
     const row = (await screen.findByLabelText('FDLE Florida criminal check reviewed ($25)')).closest('li');
-    fireEvent.click(within(row).getByRole('button', { name: 'Add note' }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Note' }));
     fireEvent.change(within(row).getByLabelText(/note$/), { target: { value: 'Typed, then thrown away' } });
     fireEvent.click(within(row).getByRole('button', { name: 'Close' }));
     fireEvent.click(within(row).getByRole('checkbox'));

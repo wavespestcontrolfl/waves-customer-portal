@@ -252,32 +252,56 @@ function ScoreCapNote({ screen, score }) {
   return <span className="text-14 text-zinc-500">Capped from {screen.raw_score}</span>;
 }
 
+// One block of the applicant under a hairline, with its title when it has one. No box inside the pop-up (rule 18),
+// as in the Integrations pop-up. A long unbroken word (a link in a text) wraps instead of running off the screen.
+const BLOCK = "border-t border-hairline border-zinc-200 py-4 [overflow-wrap:anywhere]";
+const BLOCK_TITLE = "m-0 text-14 font-medium text-ink-primary";
+function Block({ title, children }) {
+  return (
+    <section className={BLOCK}>
+      {title && <h3 className={cn(BLOCK_TITLE, "mb-1")}>{title}</h3>}
+      {children}
+    </section>
+  );
+}
+const BLOCK_ROW = "border-t border-hairline border-zinc-200 py-2 first:border-t-0";
+
+const CHANNEL_WORD = { sms: "Text", email: "Email" };
+// A message that went out or came in is the normal case and says nothing (rule 22). The stored words nobody says
+// are said as the office says them (rule 19). Held: for the 8 AM–8 PM window, it sends by itself. Not sent: the
+// stage moved on first. Failed and blocked are plain already.
+const HISTORY_OUTCOME = { sent: "", received: "", deferred: "held", stale: "not sent", pending: "sending", handoff: "sending" };
+// A message that did not go out is a problem: its line is red words.
+const outcomeTone = (outcome) => (["failed", "blocked"].includes(outcome) ? "text-alert-fg" : "text-ink-secondary");
+// One message as the office reads it: when, how and what. "Applicant text" and "Office text" name their channel
+// already (rule 15).
+function messageLine(entry) {
+  const label = STAGE_LABEL[entry.stage] || entry.stage;
+  const outcome = HISTORY_OUTCOME[entry.outcome] ?? OUTCOME_LABEL[entry.outcome] ?? entry.outcome;
+  const channel = /text/i.test(label) ? null : CHANNEL_WORD[entry.channel] || entry.channel;
+  return [formatETDateTime(entry.at), channel, label, outcome].filter(Boolean).join(" · ");
+}
+
 // comms_history is append-only, newest last — reverse for display.
 function MessagesList({ history, replyMedia }) {
   const [openKey, setOpenKey] = useState(null);
   if (!history?.length) return null;
   const items = [...history].reverse();
   return (
-    <div className="mb-4">
-      <div className="text-ui-caption font-medium text-ink-secondary mb-1.5">
-        Messages
-      </div>
-      <div className="flex flex-col gap-1.5">
+    <Block title="Messages">
+      <div>
         {items.map((entry, i) => {
           const key = `${entry.at}-${entry.channel}-${i}`;
           const open = openKey === key;
           return (
-            <div key={key} className="rounded-[14px] border border-solid border-zinc-200 p-2">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="text-14 text-zinc-600">
-                  {formatETDateTime(entry.at)} · {entry.channel} ·{" "}
-                  {STAGE_LABEL[entry.stage] || entry.stage} · {entry.outcome}
-                </span>
+            <div key={key} className={BLOCK_ROW}>
+              <div className="flex min-h-11 items-center justify-between gap-3">
+                <span className={cn("text-14", outcomeTone(entry.outcome))}>{messageLine(entry)}</span>
                 {entry.body && (
                   <button
                     type="button"
                     aria-expanded={open}
-                    className="min-h-11 min-w-11 appearance-none border-0 bg-transparent text-14 text-[color:var(--waves-ocean)] underline u-focus-ring"
+                    className="min-h-11 min-w-11 shrink-0 appearance-none border-0 bg-transparent text-14 text-[color:var(--waves-ocean)] underline u-focus-ring"
                     onClick={() => setOpenKey(open ? null : key)}
                   >
                     {open ? "Hide" : "Show"}
@@ -285,20 +309,20 @@ function MessagesList({ history, replyMedia }) {
                 )}
               </div>
               {Array.isArray(replyMedia?.[entry.id]) && replyMedia[entry.id].length > 0 && (
-                <div className="mt-1 flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-x-4">
                   {replyMedia[entry.id].map((m, j) => (
                     m.url ? (
-                      <a key={j} className="text-14 underline text-zinc-700" href={m.url} target="_blank" rel="noopener noreferrer">
+                      <a key={j} className="inline-flex min-h-11 items-center text-14 text-[color:var(--waves-ocean)] underline u-focus-ring" href={m.url} target="_blank" rel="noopener noreferrer">
                         Attachment {j + 1}
                       </a>
                     ) : (
-                      <span key={j} className="text-14 text-zinc-500">Attachment {j + 1} (unavailable)</span>
+                      <span key={j} className="inline-flex min-h-11 items-center text-14 text-ink-secondary">Attachment {j + 1} (unavailable)</span>
                     )
                   ))}
                 </div>
               )}
               {open && entry.body && (
-                <div className="mt-1.5 text-14 text-zinc-800 whitespace-pre-wrap">
+                <div className="pb-1 text-14 text-ink-primary whitespace-pre-wrap">
                   {entry.body}
                 </div>
               )}
@@ -306,7 +330,7 @@ function MessagesList({ history, replyMedia }) {
           );
         })}
       </div>
-    </div>
+    </Block>
   );
 }
 
@@ -335,26 +359,23 @@ function StatusHistoryList({ history }) {
   if (!history?.length) return null;
   const items = [...history].reverse();
   return (
-    <div className="mb-4">
-      <div className="text-ui-caption font-medium text-ink-secondary mb-1.5">
-        History
-      </div>
-      <div className="flex flex-col gap-1.5">
+    <Block title="History">
+      <div>
         {items.map((entry, i) => (
-          <div key={`${entry.at}-${i}`} className="rounded-[14px] border border-solid border-zinc-200 p-2">
-            <div className="text-14 text-zinc-600">
+          <div key={`${entry.at}-${i}`} className={BLOCK_ROW}>
+            <div className="text-14 text-ink-secondary">
               {formatETDateTime(entry.at)} · {stageChangeLabel(entry)}
               {historyActor(entry) ? ` · ${historyActor(entry)}` : ""}
             </div>
             {entry.note && (
-              <div className="mt-1 text-14 text-zinc-800 whitespace-pre-wrap">
+              <div className="mt-0.5 text-14 text-ink-primary whitespace-pre-wrap">
                 {entry.note}
               </div>
             )}
           </div>
         ))}
       </div>
-    </div>
+    </Block>
   );
 }
 
@@ -864,67 +885,40 @@ function useStageChangeWorkflow(detail, tab, load, onApplicationUpdated, refresh
 }
 
 // The interview-scheduling block inside the detail dialog: whether to show
-// it at all (an active Interview-stage applicant, or an offer/hired one who
-// already has a booking), and — once shown — whether there's a booked time
-// with a resend option, or no link yet with a send/resend CTA. A distinct
-// component because this sub-tree carries most of the dialog's own
-// branching (the booked/unbooked split, the link-status copy).
+// it at all (an Interview-stage applicant, or an offer/hired one who has a booked time), and, once shown, the
+// booked time or where the link stands, with Resend link or Send link. At Offer or Hired an unbooked link is
+// nobody's to act on. In any other stage a booking shows nothing: its slot was released when the applicant left.
 // disabled: the application could not be re-read, so its stage may be out of date.
+const NOT_DELIVERED = "Link not delivered";
+// No words while nothing was sent: the title and Send link say it (rule 22).
 function inviteWords(detail, hasLink) {
-  if (inviteDelivered(detail)) return "Link sent, waiting for the applicant to pick a time.";
-  if (inviteHeld(detail)) return "Link held for the 8 AM–8 PM window. It sends by itself.";
-  return hasLink ? "Link created but not delivered. Resend it." : "No scheduling link sent yet.";
+  if (inviteDelivered(detail)) return "Link sent";
+  if (inviteHeld(detail)) return "Link held until 8 AM";
+  return hasLink ? NOT_DELIVERED : null;
 }
 
 function InterviewSchedulingBlock({ detail, onOpenStageDialog, disabled }) {
   const hasLink = Boolean(detail.has_interview_link || detail.interview_url);
-  const relevant = ["offer", "hired"].includes(detail.status)
-    ? Boolean(detail.interview_booked_at || hasLink)
-    : detail.status === "interview";
-  if (!relevant) return null;
-
+  const booked = Boolean(detail.interview_booked_at);
+  const shown = ["offer", "hired"].includes(detail.status) ? booked : detail.status === "interview";
+  if (!shown) return null;
+  // A candidate moved to Interview "without notifying" has no link yet: Send link mints one from here (the same
+  // resend path) instead of forcing a stage round-trip (local audit P1). Two words: the pop-up it opens, and the
+  // offer form, each have a Send of their own.
+  const words = booked
+    ? `${detail.interview_mode === "in_person" ? "In person" : "Phone call"} · ${formatETDateTime(detail.interview_at)}`
+    : inviteWords(detail, hasLink);
   return (
-    <div className="mb-4 rounded-[14px] border border-solid border-zinc-200 p-3">
-      <div className="text-ui-caption font-medium text-ink-secondary mb-1">
-        Interview
+    <Block title="Interview">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {words && <span className={cn("text-14", words === NOT_DELIVERED ? "text-alert-fg" : "text-ink-primary")}>{words}</span>}
+        {detail.status === "interview" && (
+          <Button onClick={() => onOpenStageDialog("interview", { resend: true })} disabled={disabled}>
+            {booked || hasLink ? "Resend link" : "Send link"}
+          </Button>
+        )}
       </div>
-      {detail.interview_booked_at ? (
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="text-14 text-zinc-800">
-            {detail.interview_mode === "in_person" ? "In person" : "Phone call"} ·{" "}
-            {formatETDateTime(detail.interview_at)}
-          </div>
-          {detail.status === "interview" && (
-            <Button
-              size="sm"
-              onClick={() => onOpenStageDialog("interview", { resend: true })}
-              disabled={disabled}
-            >
-              Resend link
-            </Button>
-          )}
-        </div>
-      ) : (
-        // A candidate moved to Interview "without notifying" has no link
-        // yet — offer to send one from here (the same resend path mints
-        // the token) instead of forcing a stage round-trip (local audit
-        // P1).
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <span className="text-14 text-zinc-600">
-            {inviteWords(detail, hasLink)}
-          </span>
-          {detail.status === "interview" && (
-            <Button
-              size="sm"
-              onClick={() => onOpenStageDialog("interview", { resend: true })}
-              disabled={disabled}
-            >
-              {hasLink ? "Resend link" : "Send link"}
-            </Button>
-          )}
-        </div>
-      )}
-    </div>
+    </Block>
   );
 }
 
@@ -939,23 +933,20 @@ const RECORD_ORIGIN_LABEL = {
 function SamePhoneBlock({ records, onOpenApplication }) {
   if (!records?.length) return null;
   return (
-    <div className="mb-4 rounded-[14px] border border-solid border-zinc-200 p-3">
-      <div className="text-ui-caption font-medium text-ink-secondary mb-1">
-        Same phone number
-      </div>
-      <div className="flex flex-col gap-1.5">
+    <Block title="Same phone number">
+      <div>
         {records.map((other) => (
-          <div key={other.id} className="flex items-center justify-between gap-3 flex-wrap">
-            <span className="text-14 text-zinc-800">
+          <div key={other.id} className={cn(BLOCK_ROW, "flex items-center justify-between gap-3")}>
+            <span className="text-14 text-ink-primary">
               {[
                 other.name || "Applicant",
                 STATUS_LABEL[other.status] || other.status,
                 RECORD_ORIGIN_LABEL[other.origin],
-                formatETDateTime(other.created_at),
+                formatETDate(other.created_at, { month: "short", day: "numeric" }),
               ].filter(Boolean).join(" · ")}
             </span>
             <Button
-              size="sm"
+              className="shrink-0"
               aria-label={`Open the ${STATUS_LABEL[other.status] || other.status} record of ${other.name || "this applicant"}`}
               onClick={() => onOpenApplication(other.id)}
             >
@@ -964,11 +955,7 @@ function SamePhoneBlock({ records, onOpenApplication }) {
           </div>
         ))}
       </div>
-      <div className="text-14 text-zinc-600 mt-1.5">
-        This person has more than one record. A new text goes to the record
-        that holds the newest text.
-      </div>
-    </div>
+    </Block>
   );
 }
 
@@ -1057,45 +1044,33 @@ function AiScreenCard({ detail, rescreening, rescreenError, onRescreen }) {
   const screen = detail?.ai_screen || null;
   if (!screen) {
     return (
-      <div className="mb-4 rounded-[14px] border border-solid border-zinc-200 p-3 flex flex-col gap-2">
-        <TriageFlags flags={detail?.triage_flags} />
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div>
-            <div className="text-14 text-zinc-600">Not screened yet</div>
-            {rescreenError && <ActionFeedback error className="mt-1.5">{rescreenError}</ActionFeedback>}
-          </div>
-          <Button size="sm" onClick={onRescreen} disabled={rescreening}>
-            {rescreening ? "Screening…" : "Run AI screen"}
-          </Button>
+      <Block>
+        <div className="flex items-center justify-between gap-3">
+          <h3 className={BLOCK_TITLE}>AI screen</h3>
+          <Button className="shrink-0" onClick={onRescreen} disabled={rescreening}>{rescreening ? "Screening…" : "Screen"}</Button>
         </div>
-      </div>
+        <TriageFlags flags={detail?.triage_flags} className="mt-2" />
+        {rescreenError && <ActionFeedback error className="mt-2">{rescreenError}</ActionFeedback>}
+      </Block>
     );
   }
   return (
-    <div className="mb-4 rounded-[14px] border border-solid border-zinc-200 p-3">
-      <div className="flex items-center justify-between gap-3 flex-wrap mb-1.5">
-        <div className="flex items-center gap-3 flex-wrap">
-          <span className={cn("text-20 tabular-nums font-medium", scoreTone(detail.ai_score))}>
-            {detail.ai_score}
-          </span>
+    <Block>
+      <div className="mb-1.5 flex items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3">
+          <span className={cn("text-20 font-medium u-nums", scoreTone(detail.ai_score))}>{detail.ai_score}</span>
           <RecommendationBadge recommendation={detail.ai_recommendation} />
           <ScoreCapNote screen={screen} score={detail.ai_score} />
-          <span className="text-14 text-zinc-500">AI screen, ranking assist only</span>
+          <span className="text-14 text-ink-secondary">AI screen, ranking assist only</span>
         </div>
-        <Button size="sm" onClick={onRescreen} disabled={rescreening}>
-          {rescreening ? "Screening…" : "Re-screen"}
-        </Button>
+        <Button className="shrink-0" onClick={onRescreen} disabled={rescreening}>{rescreening ? "Screening…" : "Re-screen"}</Button>
       </div>
       <TriageFlags flags={detail.triage_flags} className="mb-1.5" />
-      {screen.summary && <div className="text-14 text-zinc-700 mb-1.5">{screen.summary}</div>}
-      {screen.strengths?.length > 0 && (
-        <div className="text-14 text-zinc-600">Strengths: {screen.strengths.join(" · ")}</div>
-      )}
-      {screen.flags?.length > 0 && (
-        <div className="text-ui-body text-ink-secondary mt-0.5">Probe: {screen.flags.join(" · ")}</div>
-      )}
+      {screen.summary && <div className="mb-1.5 text-14 text-ink-primary">{screen.summary}</div>}
+      {screen.strengths?.length > 0 && <div className="text-14 text-ink-secondary">Strengths: {screen.strengths.join(" · ")}</div>}
+      {screen.flags?.length > 0 && <div className="mt-0.5 text-14 text-ink-secondary">Probe: {screen.flags.join(" · ")}</div>}
       {rescreenError && <ActionFeedback error className="mt-2">{rescreenError}</ActionFeedback>}
-    </div>
+    </Block>
   );
 }
 
@@ -1108,7 +1083,7 @@ function StageActionFooter({ status, refreshError, offerPending, onStageButton }
     <DialogFooter className="items-center">
       <ActionSlider
         label="Move to stage"
-        className="flex-1 max-md:-ml-5 max-md:pl-5 max-md:scroll-px-5"
+        className="flex-1 max-md:-mx-5 max-md:px-5 max-md:scroll-px-5 max-md:!max-w-none"
         actions={moves.map(({ key, label }) => ({
           key,
           label,
@@ -1141,17 +1116,18 @@ function ApplicationDetailContent({
 }) {
   const [rescreening, setRescreening] = useState(false);
   const [rescreenError, setRescreenError] = useState(null);
-  const contact = detail?.contact_snapshot || {};
+  const contact = detail.contact_snapshot || {};
   const technician = detail.role === "technician";
   const closed = isClosed(detail);
   const offerForm = offerFlow.enabled && technician && !closed;
   const offerPending = technician && !closed && (offerFlow.loading || Boolean(offerFlow.error) || Boolean(offerFlow.refreshError));
   const onStageButton = (key) => (key === "offer" && offerForm ? offerFlow.openForm() : onOpenStageDialog(key));
   const callSummary = detail.source?.call_summary;
+  const answers = Object.entries(ANSWER_LABELS).filter(([key]) => detail.answers?.[key]);
 
   useEffect(() => {
     setRescreenError(null);
-  }, [detail?.id]);
+  }, [detail.id]);
 
   const handleRescreen = async () => {
     setRescreening(true);
@@ -1185,26 +1161,25 @@ function ApplicationDetailContent({
         <SamePhoneBlock records={samePhone} onOpenApplication={onOpenApplication} />
 
         {callSummary && (
-          <div className="mb-4 rounded-[14px] border border-solid border-zinc-200 p-3">
-            <div className="text-ui-caption font-medium text-ink-secondary mb-1">
-              Phone call summary
-            </div>
-            <div className="text-14 text-zinc-800 whitespace-pre-wrap">{callSummary}</div>
-          </div>
+          <Block title="Phone call summary">
+            <div className="text-14 text-ink-primary whitespace-pre-wrap">{callSummary}</div>
+          </Block>
         )}
 
         <AiScreenCard detail={detail} rescreening={rescreening} rescreenError={rescreenError} onRescreen={handleRescreen} />
 
-        <div className="flex flex-col gap-2.5 mb-4">
-          {Object.entries(ANSWER_LABELS)
-            .filter(([key]) => detail.answers?.[key])
-            .map(([key, label]) => (
-              <div key={key}>
-                <div className="text-ui-caption font-medium text-ink-secondary">{label}</div>
-                <div className="text-14 text-zinc-800 whitespace-pre-wrap">{detail.answers[key]}</div>
-              </div>
-            ))}
-        </div>
+        {answers.length > 0 && (
+          <Block>
+            <div className="flex flex-col gap-2.5">
+              {answers.map(([key, label]) => (
+                <div key={key}>
+                  <div className="text-14 font-medium text-ink-secondary">{label}</div>
+                  <div className="text-14 text-ink-primary whitespace-pre-wrap">{detail.answers[key]}</div>
+                </div>
+              ))}
+            </div>
+          </Block>
+        )}
 
         <InterviewSchedulingBlock detail={detail} onOpenStageDialog={onOpenStageDialog} disabled={Boolean(refreshError)} />
         <PrehireVettingSection detail={detail} onUpdated={onSavePrehireCheck} disabled={Boolean(refreshError)} />
@@ -1579,7 +1554,7 @@ export default function RecruitingPage() {
       )}
       <ApplicationListSection loading={loading} listed={listed} sameStage={loadedKey.startsWith(`${tab} `)} tab={tab} searching={Boolean(searchQuery)} applications={applications} counts={counts} loadingMore={loadingMore} onOpen={openDetail} onLoadMore={() => load(tab, { offset: applications.length, append: true })} />
 
-      <Dialog open={Boolean(detail)} onClose={closeDetail}>
+      <Dialog open={Boolean(detail)} onClose={closeDetail} size="lg">
         {detail && (
           <ApplicationDetailContent
             key={detail.id}

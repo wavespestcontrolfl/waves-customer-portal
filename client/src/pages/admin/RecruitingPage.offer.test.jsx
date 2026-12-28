@@ -567,7 +567,7 @@ describe('RecruitingPage offer flow: read failures, re-offers and drafts', () =>
   });
 
   // The applicant can sign while the first offer read is failing. Try again re-reads the offer and then the application,
-  // as every re-read after an action does, so the stage follows the signed offer: no Make an offer once it is Hired.
+  // as every re-read after an action does, so the stage follows the signed offer: no + Offer once it is Hired.
   it('Try again after a failed first offer read re-reads the application too, so a signature moves the stage', async () => {
     let fail = true;
     let detailReads = 0;
@@ -582,13 +582,13 @@ describe('RecruitingPage offer flow: read failures, re-offers and drafts', () =>
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(calls.filter((c) => c.method === 'GET' && c.path === '/admin/careers/app-1?peek=1')).toHaveLength(1));
     await screen.findByTestId('offer-card');
-    await waitFor(() => expect(within(screen.getByTestId('offer-card')).queryByRole('button', { name: 'Make an offer' })).toBeNull());
+    await waitFor(() => expect(within(screen.getByTestId('offer-card')).queryByRole('button', { name: '+ Offer' })).toBeNull());
     expect(detailReads).toBe(2);
   });
 
   // A first open reads the application, then the offer. The applicant signs between the two reads: the offer read
-  // returns the stage it read with the offers (Hired), so the page re-reads the application, and Make an offer waits.
-  it('a first open whose offer read shows a later stage re-reads the application, and Make an offer waits for it', async () => {
+  // returns the stage it read with the offers (Hired), so the page re-reads the application, and + Offer waits.
+  it('a first open whose offer read shows a later stage re-reads the application, and + Offer waits for it', async () => {
     let detailReads = 0;
     let release;
     const held = new Promise((resolve) => { release = resolve; });
@@ -606,7 +606,7 @@ describe('RecruitingPage offer flow: read failures, re-offers and drafts', () =>
     await waitFor(() => expect(calls.filter((c) => c.method === 'GET' && c.path === '/admin/careers/app-1?peek=1')).toHaveLength(1));
     // The re-read is still out: the detail reads Offer, and no new offer is offered next to the signed one.
     expect(within(screen.getByRole('group', { name: 'Move to stage' })).queryByRole('button', { name: 'Offer' })).toBeNull();
-    expect(within(card).queryByRole('button', { name: 'Make an offer' })).toBeNull();
+    expect(within(card).queryByRole('button', { name: '+ Offer' })).toBeNull();
     await act(async () => { release(); });
     await waitFor(() => expect(within(screen.getByRole('group', { name: 'Move to stage' })).queryByRole('button', { name: 'Hired' })).toBeNull()); // the detail reads Hired
     expect(detailReads).toBe(2);
@@ -630,20 +630,20 @@ describe('RecruitingPage offer flow: read failures, re-offers and drafts', () =>
   });
 
   // accepted and declined: the application was hired or withdrawn, then moved back to Offer.
-  it.each(['withdrawn', 'expired', 'accepted', 'declined'])('offers Make an offer next to a %s offer while the application is in Offer', async (status) => {
+  it.each(['withdrawn', 'expired', 'accepted', 'declined'])('offers + Offer next to a %s offer while the application is in Offer', async (status) => {
     const old = offerRecord({ status, timeline: [{ at: '2026-12-11T15:20:00Z', kind: status, label: 'Closed' }] });
     setupFetch({}, { offer: offerPayload({ current: old }), detail: detailFixture({ status: 'offer' }) });
     await openDetail();
     const card = await screen.findByTestId('offer-card');
-    fireEvent.click(within(card).getByRole('button', { name: 'Make an offer' }));
+    fireEvent.click(within(card).getByRole('button', { name: '+ Offer' }));
     expect(await screen.findByLabelText('Hourly rate ($)')).toBeInTheDocument();
     expect(screen.getByLabelText('Start date')).toHaveValue('2027-01-04');
   });
 
   // A card left open across the offer's expiry: when the expiry passes, the page's clock closes the offer with no read,
-  // so the card shows Closed unsigned and offers Make an offer in place of Revise. The clock is frozen (beforeEach) and
+  // so the card shows Closed unsigned and offers + Offer in place of Revise. The clock is frozen (beforeEach) and
   // moved by hand; the card's timer is real.
-  it('a card left open past the offer expiry shows it closed unsigned and offers Make an offer, with no read', async () => {
+  it('a card left open past the offer expiry shows it closed unsigned and offers + Offer, with no read', async () => {
     const expiresAt = new Date(Date.now() + 300).toISOString();
     const { calls } = setupFetch({}, {
       offer: offerPayload({ current: offerRecord({ status: 'sent', expiresAt, timeline: [] }) }),
@@ -653,12 +653,12 @@ describe('RecruitingPage offer flow: read failures, re-offers and drafts', () =>
     const card = await screen.findByTestId('offer-card');
     expect(within(card).getByText('Sent')).toBeInTheDocument();
     expect(within(card).getByRole('button', { name: 'Revise' })).toBeInTheDocument();
-    expect(within(card).queryByRole('button', { name: 'Make an offer' })).toBeNull();
+    expect(within(card).queryByRole('button', { name: '+ Offer' })).toBeNull();
     const reads = () => calls.filter((c) => c.method === 'GET' && c.path.startsWith('/admin/careers/app-1')).length;
     const before = reads();
     vi.setSystemTime(new Date(Date.parse(expiresAt) + 1000));
     await waitFor(() => expect(within(screen.getByTestId('offer-card')).getByText('Closed unsigned')).toBeInTheDocument(), { timeout: 3000 });
-    expect(within(screen.getByTestId('offer-card')).getByRole('button', { name: 'Make an offer' })).toBeInTheDocument();
+    expect(within(screen.getByTestId('offer-card')).getByRole('button', { name: '+ Offer' })).toBeInTheDocument();
     expect(within(screen.getByTestId('offer-card')).queryByRole('button', { name: 'Revise' })).toBeNull();
     expect(reads()).toBe(before);
   });
@@ -668,7 +668,7 @@ describe('RecruitingPage offer flow: read failures, re-offers and drafts', () =>
     setupFetch({}, { offer: offerPayload({ current: old }), detail: detailFixture({ status: appStatus }) });
     await openDetail();
     const card = await screen.findByTestId('offer-card');
-    expect(within(card).queryByRole('button', { name: 'Make an offer' })).toBeNull();
+    expect(within(card).queryByRole('button', { name: '+ Offer' })).toBeNull();
   });
 
   it('labels a revision draft as the draft and keeps Withdraw for the sent offer', async () => {
@@ -1361,12 +1361,12 @@ describe('RecruitingPage offer flow: owner actions, stale reads and applicant sw
     expect(within(detailDialog).getByText(notice)).toBeInTheDocument();
     expect(within(detailDialog).getByRole('button', { name: 'Hired' })).toBeDisabled();
     // A new offer depends on the stage too: it waits for the re-read.
-    expect(within(screen.getByTestId('offer-card')).queryByRole('button', { name: 'Make an offer' })).toBeNull();
+    expect(within(screen.getByTestId('offer-card')).queryByRole('button', { name: '+ Offer' })).toBeNull();
     failDetail = false;
     fireEvent.click(within(detailDialog).getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(within(detailDialog).queryByText(notice)).toBeNull());
     expect(within(detailDialog).getByRole('button', { name: 'Hired' })).not.toBeDisabled();
-    expect(within(screen.getByTestId('offer-card')).getByRole('button', { name: 'Make an offer' })).toBeInTheDocument();
+    expect(within(screen.getByTestId('offer-card')).getByRole('button', { name: '+ Offer' })).toBeInTheDocument();
   });
 
   it('after a send from Interview whose application re-read fails, the interview link button waits for the re-read too', async () => {
@@ -1481,7 +1481,7 @@ describe('RecruitingPage offer flow: one source of truth', () => {
       { offer: () => (failRead ? res(500, { error: 'Read failed' }) : res(200, offerPayload())), detail: detailFixture({ status: 'offer' }) },
     );
     await openDetail();
-    fireEvent.click(await screen.findByRole('button', { name: 'Make an offer' }));
+    fireEvent.click(await screen.findByRole('button', { name: '+ Offer' }));
     await screen.findByLabelText('Hourly rate ($)');
     fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2027-01-11' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -1647,14 +1647,14 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
     await waitFor(() => expect(screen.queryByLabelText('Hours')).toBeNull());
   });
 
-  it('a sent offer past its expiry shows as closed, with Make an offer and no Revise or Withdraw', async () => {
+  it('a sent offer past its expiry shows as closed, with + Offer and no Revise or Withdraw', async () => {
     const lapsed = offerRecord({ status: 'sent', expiresAt: '2020-01-01T04:59:59Z', timeline: [] });
     setupFetch({}, { offer: offerPayload({ current: lapsed }), detail: detailFixture({ status: 'offer' }) });
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     fireEvent.click(await screen.findByText(CONTACT.name));
     const card = await screen.findByTestId('offer-card');
     expect(within(card).getByText('Closed unsigned')).toBeInTheDocument();
-    expect(within(card).getByRole('button', { name: 'Make an offer' })).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: '+ Offer' })).toBeInTheDocument();
     expect(within(card).queryByRole('button', { name: 'Revise' })).toBeNull();
     expect(within(card).queryByRole('button', { name: 'Withdraw offer' })).toBeNull();
   });
@@ -2121,7 +2121,7 @@ describe('RecruitingPage offer flow: guarded save, busy close and send outcome',
       { offer: () => res(200, saved ? offerAfter : offerPayload()), detail: detailFixture({ status: 'offer' }) },
     );
     await openDetail();
-    fireEvent.click(await screen.findByRole('button', { name: 'Make an offer' }));
+    fireEvent.click(await screen.findByRole('button', { name: '+ Offer' }));
     await screen.findByLabelText('Hourly rate ($)');
     fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2027-01-11' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));

@@ -1,8 +1,7 @@
 // admin-ui-standard: v1
 /** Pre-hire verification toolkit on technician Recruiting detail (owner ruling 2026-12-15). */
 import React, { useEffect, useRef, useState } from "react";
-import { Check, Copy, ExternalLink, Printer, X } from "lucide-react";
-import { ActionFeedback, Button, Checkbox, Input, buttonStyles } from "../../ui";
+import { ActionFeedback, Button, Checkbox, CloseButton, Field, Input, buttonStyles } from "../../ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -21,11 +20,11 @@ async function patchPrehireCheck(applicationId, payload) {
 }
 
 export const PUBLIC_LOOKUP_LINKS = [
-  { label: "FDACS Licenses", href: "https://aeslicensing.fdacs.gov/" },
-  { label: "NSOPW Sex Offender", href: "https://www.nsopw.gov/" },
-  { label: "Manatee Clerk", href: "https://www.manateeclerk.com/" },
-  { label: "Sarasota Clerk", href: "https://www.sarasotaclerk.com/" },
-  { label: "Charlotte Clerk", href: "https://charlotteclerk.com/" },
+  { label: "FDACS licenses", href: "https://aeslicensing.fdacs.gov/" },
+  { label: "NSOPW sex offender", href: "https://www.nsopw.gov/" },
+  { label: "Manatee clerk", href: "https://www.manateeclerk.com/" },
+  { label: "Sarasota clerk", href: "https://www.sarasotaclerk.com/" },
+  { label: "Charlotte clerk", href: "https://charlotteclerk.com/" },
   { label: "FDLE ($25)", href: "https://cchinet.fdle.state.fl.us/" },
 ];
 
@@ -84,6 +83,7 @@ function openPart2PrintWindow(applicantName) {
 // The tools and the public lookups share one row that slides sideways when it would wrap (the owner's button rule).
 const lookupLinkClass = buttonStyles({ density: "comfortable", className: "shrink-0 no-underline" });
 
+// One check: the tick, its name and the statute line under it, then Note. A row with a hairline, no box (rule 18).
 function PrehireCheckRow({ meta, entry, saving, onSave }) {
   const [editing, setEditing] = useState(false);
   const [initials, setInitials] = useState(entry.initials || "");
@@ -103,29 +103,33 @@ function PrehireCheckRow({ meta, entry, saving, onSave }) {
   };
 
   return (
-    <li className="rounded-[14px] border border-solid border-zinc-200 p-2.5 flex flex-col gap-1.5">
-      <div className="flex items-start justify-between gap-2 flex-wrap">
-        <label className="flex items-start gap-2.5 cursor-pointer min-w-0 flex-1">
+    <li className="flex flex-col gap-1.5 border-t border-hairline border-zinc-200 py-3 first:border-t-0">
+      <div className="flex items-start justify-between gap-3">
+        <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5">
           <Checkbox checked={Boolean(entry.done)} onChange={toggle} disabled={saving} aria-label={meta.label} className="mt-0.5 shrink-0" />
           <span className="min-w-0">
-            <span className="block text-14 font-medium text-zinc-900">{meta.label}</span>
-            <span className="block text-14 text-zinc-500">{meta.hint}</span>
+            <span className="block text-14 font-medium text-ink-primary">{meta.label}</span>
+            <span className="block text-14 text-ink-secondary">{meta.hint}</span>
           </span>
         </label>
-        <Button type="button" size="sm" variant={editing ? "ghost" : "primary"} onClick={toggleEditor} disabled={saving}>
-          {editing ? <X size={20} role="img" aria-label="Close" /> : entry.note || entry.initials ? "Edit" : "Add note"}
-        </Button>
+        {editing
+          ? <CloseButton className="shrink-0" onClick={toggleEditor} disabled={saving} />
+          : <Button variant="row" className="shrink-0" onClick={toggleEditor} disabled={saving}>Note</Button>}
       </div>
       {(entry.done || entry.note) && !editing && (
-        <div className="text-14 text-zinc-600 pl-7">
+        <div className="pl-[26px] text-14 text-ink-secondary">
           {[entry.done && entry.checked_at ? `Checked ${formatShortDate(entry.checked_at)}` : null, entry.initials ? `by ${entry.initials}` : null, entry.note || null].filter(Boolean).join(" · ")}
         </div>
       )}
       {editing && (
-        <form onSubmit={saveMeta} className="pl-7 flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
-          <Input aria-label={`${meta.label} initials`} placeholder="Initials (e.g. AB)" value={initials} onChange={(e) => setInitials(e.target.value)} maxLength={10} className="sm:w-32" disabled={saving} />
-          <Input aria-label={`${meta.label} note`} placeholder="Short note (date called, cert #, cleared…)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={240} className="flex-1" disabled={saving} />
-          <Button type="submit" size="sm" disabled={saving}>Save</Button>
+        <form onSubmit={saveMeta} className="grid gap-2 pl-[26px] sm:grid-cols-[8rem_1fr_auto] sm:items-end">
+          <Field label="Initials">
+            <Input aria-label={`${meta.label} initials`} value={initials} onChange={(e) => setInitials(e.target.value)} maxLength={10} disabled={saving} />
+          </Field>
+          <Field label="Note">
+            <Input aria-label={`${meta.label} note`} value={note} onChange={(e) => setNote(e.target.value)} maxLength={240} disabled={saving} />
+          </Field>
+          <Button type="submit" disabled={saving}>Save</Button>
         </form>
       )}
     </li>
@@ -186,36 +190,29 @@ export default function PrehireVettingSection({ detail, onUpdated, disabled }) {
     }
   };
 
+  // A block of the applicant under a hairline, as the page's other blocks: no box, and no box around each check.
   return (
-    <div className="mb-4 rounded-[14px] border border-solid border-zinc-200 p-3" data-testid="prehire-vetting-section">
-      <div className="text-ui-caption font-medium text-ink-secondary mb-2">Pre-hire verification ({doneCount}/{PREHIRE_CHECKLIST_META.length})</div>
-      <div role="group" aria-label="Pre-hire tools" className="u-mobile-slider u-action-row flex items-center gap-2 mb-3 max-md:-mx-3 max-md:px-3 max-md:scroll-px-3 max-md:!max-w-none">
-        {applicantName && (
-          <Button type="button" size="sm" className="shrink-0" onClick={copyName}>
-            {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-            {copied ? "Copied" : "Copy"}
-          </Button>
-        )}
-        <Button type="button" size="sm" className="shrink-0" onClick={openPrintForm}>
-          <Printer className="w-3.5 h-3.5" />
-          Part 2 + MVR form
-        </Button>
+    <section className="border-t border-hairline border-zinc-200 py-4 [overflow-wrap:anywhere]" data-testid="prehire-vetting-section">
+      <h3 className="m-0 mb-2 text-14 font-medium text-ink-primary">
+        Pre-hire verification
+        {doneCount > 0 && <span className="font-normal text-ink-secondary u-nums"> · {doneCount} of {PREHIRE_CHECKLIST_META.length}</span>}
+      </h3>
+      <div role="group" aria-label="Pre-hire tools" className="u-mobile-slider u-action-row flex items-center gap-2 max-md:-mx-5 max-md:px-5 max-md:scroll-px-5 max-md:!max-w-none">
+        {applicantName && <Button className="shrink-0" onClick={copyName}>{copied ? "Copied" : "Copy"}</Button>}
+        <Button className="shrink-0" onClick={openPrintForm}>Part 2 + MVR form</Button>
         {PUBLIC_LOOKUP_LINKS.map((link) => (
-          <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer" className={lookupLinkClass}>
-            {link.label}
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+          <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer" className={lookupLinkClass}>{link.label}</a>
         ))}
       </div>
-      {error && <ActionFeedback error className="mb-2">{error}</ActionFeedback>}
-      <ul className="flex flex-col gap-2">
+      {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
+      <ul className="m-0 mt-1 list-none p-0">
         {PREHIRE_CHECKLIST_META.map((meta) => (
           <PrehireCheckRow key={meta.key} meta={meta} entry={checks[meta.key] || { done: false, checked_at: null, initials: null, note: null }} saving={disabled || saving} onSave={handleSave} />
         ))}
       </ul>
-      <div className="text-14 text-zinc-500 mt-2">
+      <div className="mt-1 text-14 text-ink-secondary">
         Run paid checks ($25 FDLE + $10 FL MVR) on your top 1–2 finalists only. Store signed forms and PDFs in your locked Staff Documents folder. Never enter SSNs, birth dates, or criminal details here.
       </div>
-    </div>
+    </section>
   );
 }

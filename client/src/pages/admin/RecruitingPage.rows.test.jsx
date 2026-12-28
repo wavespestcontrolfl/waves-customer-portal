@@ -95,20 +95,41 @@ describe('Recruiting applicant dialog rows', () => {
     const dialog = await openApplicant();
     const row = within(dialog).getByRole('group', { name: 'Pre-hire tools' });
     expect(names(row)).toEqual([
-      'Copy', 'Part 2 + MVR form', 'FDACS Licenses', 'NSOPW Sex Offender',
-      'Manatee Clerk', 'Sarasota Clerk', 'Charlotte Clerk', 'FDLE ($25)',
+      'Copy', 'Part 2 + MVR form', 'FDACS licenses', 'NSOPW sex offender',
+      'Manatee clerk', 'Sarasota clerk', 'Charlotte clerk', 'FDLE ($25)',
     ]);
+    expect(row.querySelector('svg')).toBeNull(); // words only
     expect(row).toHaveClass('u-mobile-slider', 'u-action-row');
     for (const control of row.querySelectorAll('a, button')) expect(control).toHaveClass('ui-btn-primary');
-    expect(within(row).getByRole('link', { name: /FDACS Licenses/ })).toHaveAttribute('target', '_blank');
+    expect(within(row).getByRole('link', { name: 'FDACS licenses' })).toHaveAttribute('target', '_blank');
   });
 
-  it('shows Add note as an action and its Close as a way out', async () => {
+  it('gives each check a white Note button, and the open note real labels and an X', async () => {
     const dialog = await openApplicant();
-    const [addNote] = within(dialog).getAllByRole('button', { name: 'Add note' });
-    expect(addNote).toHaveClass('ui-btn-primary');
-    const item = addNote.closest('li');
-    fireEvent.click(addNote);
+    const notes = within(dialog).getAllByRole('button', { name: 'Note' });
+    expect(notes).toHaveLength(5);
+    // Five rows repeat the button, so it is the white row button: the tick is the row's main action.
+    for (const note of notes) expect(note).not.toHaveClass('ui-btn-primary');
+    const item = notes[0].closest('li');
+    expect(item).not.toHaveClass('rounded-[14px]'); // a hairline row, not a box in a box
+    fireEvent.click(notes[0]);
+    expect(within(item).getByText('Initials')).toBeInTheDocument();
+    expect(within(item).getByText('Note')).toBeInTheDocument();
+    expect(within(item).getByLabelText(/initials$/)).not.toHaveAttribute('placeholder');
+    expect(within(item).getByLabelText(/note$/)).not.toHaveAttribute('placeholder');
     expect(within(item).getByRole('button', { name: 'Close' })).not.toHaveClass('ui-btn-primary');
+  });
+
+  it('keeps the statute line under each check and the privacy note word for word', async () => {
+    const dialog = await openApplicant();
+    expect(within(dialog).getByText('F.S. 768.096(1)(c)-(d) & DPPA written authorization before pulling records')).toBeInTheDocument();
+    expect(within(dialog).getByText('Phone or in-person interview before final offer (F.S. 768.096(1)(e))')).toBeInTheDocument();
+    expect(within(dialog).getByText('Run paid checks ($25 FDLE + $10 FL MVR) on your top 1–2 finalists only. Store signed forms and PDFs in your locked Staff Documents folder. Never enter SSNs, birth dates, or criminal details here.')).toBeInTheDocument();
+  });
+
+  it('draws the blocks of the applicant under hairlines, with no box inside the pop-up', async () => {
+    const dialog = await openApplicant();
+    expect(dialog.querySelector('.ui-dialog-body, [class*="overflow-y-auto"]').querySelector('[class*="rounded-[14px]"]')).toBeNull();
+    expect(within(dialog).getByTestId('prehire-vetting-section').tagName).toBe('SECTION');
   });
 });
