@@ -728,8 +728,8 @@ plus the office alerts a technician can receive.
 Bell-only kinds that also push (owner 2026-11-03, "ok add", choices A and B): three
 kinds of alert reached only the portal bell and then also sent a phone banner when a write rings. A: `sms_operational_followup`
 (a text follow-up due) and `call_commitment_overdue` (a promise to a caller overdue) push only from 7:00 AM up to 9:00 PM
-Eastern, judged when the banner is sent; outside those hours the bell row stays and no banner goes (the 8 AM summary banner
-covers them). B, the Facebook message bell, was removed with the Messenger inbox on 2026-12-22. `NotificationService.notifyAdmin` calls `bannerAfterWrite` in `server/services/bell-banners.js` once per write; a banner
+Eastern, judged when the banner is sent; outside those hours the bell row stays and no banner goes (each gets its own
+banner at 8 AM). B, the Facebook message bell, was removed with the Messenger inbox on 2026-12-22. `NotificationService.notifyAdmin` calls `bannerAfterWrite` in `server/services/bell-banners.js` once per write; a banner
 goes only for a fresh unread row or a refresh that rang again, never for a repeat, a withheld bell, an Activity-only row (the
 call-commitment backlog summary) or a row routed to Claude's queue, and only after the row commits (a rollback sends
 nothing; a write inside a nested transaction waits for the outermost commit). It goes out through `triggerNotification` with
@@ -1045,7 +1045,7 @@ whose numbers decide which unlinked calls are theirs, their estimates, their cal
 the booking call and the call the yes came from (the check reads both by id, also when a resend moved the window past them), the
 service catalog with the tap's own SHARE lock taken before the visits, the call's visits); a row changing right now skips the card this run
 (NOWAIT). A call or a visit inserted meanwhile has no row to hold; the next run reads it. Each ring sends a phone banner with the New lead sound
-(`bell-banners.js` kind `call_phone_yes`, 7:00 AM to 9:00 PM Eastern; the 8 AM banner counts a ring at night). The same pass closes
+(`bell-banners.js` kind `call_phone_yes`, 7:00 AM to 9:00 PM Eastern; a ring at night gets its own banner at 8 AM). The same pass closes
 the rows of every card that is no longer open, listed again after the rings: accepted by the tap, resolved or dismissed by a
 person, or closed as moot. With the
 gate off the sweep does not run, so open rows stay as they are until it runs again. A failed ring is logged with ids only and is

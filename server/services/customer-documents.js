@@ -16,6 +16,7 @@ const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 const {
   CUSTOMER_DOCUMENT_EMAIL, documentEmailSuppression, alertBlockedDocumentEmail, suppressionReason,
 } = require('./document-email-suppression');
+const { recordUploadedFileEmail } = require('./document-email-ledger');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
 
 const MAX_FILE_BYTES = 7 * 1024 * 1024;
@@ -374,7 +375,14 @@ async function dispatchDocumentEmail(customerId, doc, to, payload, actorName) {
       const updated = await persistAcceptedEmail(trx, customerId, doc.id, to, actorName, state.acceptedMessageId);
       return { sendResult, updated };
     });
-  } catch (err) { return handleDispatchFailure(doc.id, to, err, state); }
+  } catch (err) { return await handleDispatchFailure(doc.id, to, err, state); } finally {
+    // SendGrid accepted it, even when saving that on the document failed. After the transaction: no lock is held here.
+    if (state.providerAccepted) {
+      await recordUploadedFileEmail({
+        template: CUSTOMER_DOCUMENT_EMAIL, documentId: doc.id, customerId, to, subject: payload.subject, messageId: state.acceptedMessageId,
+      });
+    }
+  }
 }
 
 async function emailCustomerDocument(customerId, docId, { expectedEmail, actorName, adminId } = {}) {
