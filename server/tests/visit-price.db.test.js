@@ -15,7 +15,8 @@ const { randomUUID } = require('crypto');
 const knex = require('knex');
 const { generateEstimate, syncConstantsFromDB } = require('../services/pricing-engine');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
-const { priceRodentExclusionV2, priceSanitation } = require('../services/pricing-engine/service-pricing');
+const { applyRodentBundle, priceRodentExclusionV2, priceSanitation } = require('../services/pricing-engine/service-pricing');
+const { RODENT } = require('../services/pricing-engine/constants');
 const { visitPrice, priceListFor } = require('../services/visit-price');
 const { withPriceList, keepRevision } = require('../services/visit-sop');
 
@@ -131,6 +132,15 @@ describeDb('the price of a visit (PostgreSQL)', () => {
       expect(dollars(priceOf(groups, 'Exclusion', 'Mesh, hard surface'))).toBe(each('meshConcreteLF'));
       expect(dollars(priceOf(groups, 'Exclusion', 'Minimum'))).toBe(priceRodentExclusionV2({ waiveInspection: true, exclusionPricingV2: v2 }).price);
     });
+
+  test('a package discount stops at the minimum the list names, for each sanitation size', async () => {
+    const { rows } = (await priceListFor('rodent_inspection')).find((group) => group.title === 'Booked together');
+    const { trapSanitation, trapExclusion, fullRemediation } = RODENT.bundles;
+    const cheapest = (bundle, floor = bundle.floor) => applyRodentBundle(floor + 1, { ...bundle, floor }).discounted;
+    expect(rows.map((row) => row.label.match(/\$[\d,]+/g).map(dollars))).toEqual([
+      [cheapest(trapSanitation)], [cheapest(trapExclusion)], ['light', 'standard', 'heavy'].map((tier) => cheapest(fullRemediation, fullRemediation.floors[tier]))]);
+    expect(rows.every((row) => row.label.endsWith(' minimum'))).toBe(true);
+  });
 
   test('a price changed in Settings changes the list', async () => {
     const saved = await mockPg('pricing_config').where({ config_key: 'rodent_sanitation' }).first('data');

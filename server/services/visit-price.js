@@ -73,12 +73,13 @@ const sanitationGroup = () => ({ title: 'Sanitation', rows: [...TIERS.map((tier)
 // The new exclusion prices credit the inspection instead of taking a percent off a package with exclusion in it (exclusion-pricing-v2.js).
 function togetherGroup() {
   const { trapSanitation, trapExclusion, fullRemediation } = RODENT.bundles;
-  const off = (label, bundle, floor) => row(`${label}, over ${usd(floor)}`, `${Math.round(bundle.discount * 100)}% off`);
+  // The discount never takes the package below its minimum; all three has one for each sanitation size, in the Sanitation list's order.
+  const off = (label, bundle, floors = [bundle.floor]) => row(`${label}, ${floors.map(usd).join(' / ')} minimum`, `${Math.round(bundle.discount * 100)}% off`);
   return { title: 'Booked together', rows: [
-    off('Trapping + sanitation', trapSanitation, trapSanitation.floor),
+    off('Trapping + sanitation', trapSanitation),
     ...(gates.exclusionPricingV2Live() ? [] : [
-      off('Trapping + exclusion', trapExclusion, trapExclusion.floor),
-      off('All three', fullRemediation, Math.min(...Object.values(fullRemediation.floors))),
+      off('Trapping + exclusion', trapExclusion),
+      off('All three', fullRemediation, TIERS.map((tier) => fullRemediation.floors[tier])),
     ]),
   ] };
 }
