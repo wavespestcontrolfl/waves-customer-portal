@@ -259,6 +259,23 @@ function heldCopySend(attempts) {
   return null;
 }
 
+function copyAttempts(baseKey) {
+  return db('email_messages').where('idempotency_key', 'like', `${baseKey}%`)
+    .select('id', 'status', 'queued_at', 'error_message', 'send_attempt_token', 'provider_handoff_phase',
+      'provider_handoff_attempt_token', 'provider_retry_count', 'provider_retry_next_at', 'provider_retry_exhausted_at');
+}
+
+// True when this acceptance's copy must not be sent again. The office is told once when it stays unsettled for a week.
+async function holdCutOffCopy({ attempts, row, estimate, escalate, now }) {
+  const held = heldCopySend(attempts);
+  if (!held) return false;
+  const ageDays = (now - new Date(row.accepted_at).getTime()) / 86400000;
+  if (!held.retryable && !row.copy_escalated_at && ageDays >= ACCEPTANCE_COPY_ESCALATE_DAYS) {
+    await escalate(estimate, `${estimate.address || 'no address'} — accepted ${etDateString(new Date(row.accepted_at))}; the email with the accepted terms was cut off while sending, so it may or may not have arrived. It is not sent again on its own. The same record is on the accepted estimate page / PDF; please check with them.`);
+  }
+  return true;
+}
+
 async function runAcceptanceCopySweep() {
   if (!(await db.schema.hasTable('estimate_acceptances'))) return { sent: 0, checked: 0, escalated: 0 };
   const now = Date.now();
@@ -325,20 +342,9 @@ async function runAcceptanceCopySweep() {
         if (!templateCarriesNote) continue;
         // fall through: corrective resend under the day-scoped copy key
       }
-      const attempts = await db('email_messages').where('idempotency_key', 'like', `${baseKey}%`)
-        .select('id', 'status', 'queued_at', 'error_message', 'send_attempt_token', 'provider_handoff_phase',
-          'provider_handoff_attempt_token', 'provider_retry_count', 'provider_retry_next_at', 'provider_retry_exhausted_at');
-      const wedged = attempts.length > 0;
+      const attempts = await copyAttempts(baseKey);
       const estimate = await db('estimates').where({ id: row.estimate_id }).first('id', 'customer_id', 'customer_name', 'address', 'estimate_data', 'updated_at');
-      if (!estimate) continue;
-      const ageDays = (now - new Date(row.accepted_at).getTime()) / 86400000;
-      const held = heldCopySend(attempts);
-      if (held) {
-        if (!held.retryable && !row.copy_escalated_at && ageDays >= ACCEPTANCE_COPY_ESCALATE_DAYS) {
-          await escalate(estimate, `${estimate.address || 'no address'} — accepted ${String(row.accepted_at).slice(0, 10)}; the email with the accepted terms was cut off while sending, so it may or may not have arrived. It is not sent again on its own. The same record is on the accepted estimate page / PDF; please check with them.`);
-        }
-        continue;
-      }
+      if (!estimate || await holdCutOffCopy({ attempts, row, estimate, escalate, now })) continue;
       // Already escalated (no address / suppressed): the office owns it. Retry
       // only when contact data changed since — a customer or estimate row
       // updated after the escalation — so a permanently suppressed recipient
@@ -363,7 +369,7 @@ async function runAcceptanceCopySweep() {
         serviceLabel: firstService?.name || firstService?.label || 'service',
         appointment: null,
         acceptanceId: row.id,
-        idempotencyKey: delivered ? `${baseKey}:copy:${etDateString()}` : (wedged ? `${baseKey}:${etDateString()}` : baseKey),
+        idempotencyKey: delivered ? `${baseKey}:copy:${etDateString()}` : (attempts.length ? `${baseKey}:${etDateString()}` : baseKey),
       });
       if (result?.sent && !result?.copyMissing) { sent += 1; continue; }
       if (result?.copyMissing) {
@@ -379,6 +385,7 @@ async function runAcceptanceCopySweep() {
       // person delivers the copy. A transient failure ({outcome:'failed'})
       // is left for tomorrow's retry and never escalated as "no email".
       const undeliverable = result?.outcome === 'no_address' || result?.blocked === true;
+      const ageDays = (now - new Date(row.accepted_at).getTime()) / 86400000;
       if (undeliverable && !row.copy_escalated_at && ageDays >= ACCEPTANCE_COPY_ESCALATE_DAYS) {
         await escalate(estimate, `${estimate.address || 'no address'} — accepted ${String(row.accepted_at).slice(0, 10)}; ${result?.blocked ? 'their email is suppressed (bounced/unsubscribed)' : 'no usable email on the customer or the estimate'}. The promised copy of the accepted terms is on the accepted estimate page / PDF; please get it to them another way.`);
       }

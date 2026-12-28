@@ -3075,7 +3075,6 @@ async function sendChargeFailedText(successor, customer, invoice) {
       original_message_type: RENEWAL_CHARGE_FAILED_SMS_KEY,
       annual_prepay_term_id: successor.id,
       notificationEventKey: `${RENEWAL_CHARGE_FAILED_SMS_KEY}:${successor.id}`,
-      dedupeTextByEvent: true,
     },
   });
 }

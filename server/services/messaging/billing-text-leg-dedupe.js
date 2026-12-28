@@ -88,8 +88,8 @@
  * silently dropping the notice. It logs an error naming the customer and
  * key for operator review; nothing here clears a stale claim automatically.
  *
- * Scope: explicit billing Text legs ONLY (plus GUARDED_PURPOSES, the payer pay-link text, and a
- * sender that opts in with metadata.dedupeTextByEvent, e.g. the termite renewal decline text) —
+ * Scope: explicit billing Text legs ONLY (plus GUARDED_PURPOSES, the payer pay-link text, and
+ * GUARDED_MESSAGE_TYPES, the termite renewal decline text) —
  * metadata.billingDeliveryLeg === 'sms' with a non-empty
  * metadata.notificationEventKey and a customerId. A legacy SMS send (no
  * billingDeliveryLeg — every other caller of send-customer-message.js /
@@ -127,6 +127,8 @@ const DEDUPE_RETRY_MS = 5 * 60 * 1000;
 // is one text per accepted email row, keyed by its notificationEventKey, and two concurrent calls must send once. Its
 // accepted sms_log row carries no leg marker, so findAcceptedBillingTextLeg finds it by the pre-marker arm (key + real SID).
 const GUARDED_PURPOSES = Object.freeze(['payer_payment_link']);
+// The same, for one message type of a purpose other senders share: one text per term, keyed by its notificationEventKey.
+const GUARDED_MESSAGE_TYPES = Object.freeze(['termite_annual_renewal_charge_failed']);
 const IN_FLIGHT_RETRY_MS = 2 * 60 * 1000;
 const CLAIM_STALE_MS = 5 * 60 * 1000;
 
@@ -404,8 +406,8 @@ async function withBillingTextLegLock(input, send) {
   const metadata = input?.metadata || {};
   const guarded = metadata.billingDeliveryLeg === 'sms'
     || GUARDED_PURPOSES.includes(input?.purpose)
-    || (input?.purpose === 'payment_receipt' && metadata.dedupePaymentReceipt === true)
-    || metadata.dedupeTextByEvent === true;
+    || GUARDED_MESSAGE_TYPES.includes(metadata.original_message_type)
+    || (input?.purpose === 'payment_receipt' && metadata.dedupePaymentReceipt === true);
   if (!guarded) return send();
   const notificationEventKey = String(metadata.notificationEventKey || '').trim();
   const customerId = input?.customerId;
