@@ -6,6 +6,7 @@ import ProductPhoto from "../../components/ProductPhoto";
 import { Button, Card, Field, Select, cn } from "../../components/ui";
 import EquipmentListFilters, { matchesEquipmentSearch, vehicleLabel } from "./EquipmentListFilters";
 import { CountTab } from "./inventoryCompactHelpers";
+import LastTruckPhotos from "./truck/LastTruckPhotos";
 import "./inventoryCompact.css";
 
 const fmt = n => "$" + Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -126,6 +127,7 @@ function EquipmentRow({ item: e, canEdit, saving, expanded, onToggle, onEdit }) 
           <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-14">
             {facts.map(([label, value], index) => <Fragment key={index}><dt className="text-ink-secondary">{label}</dt><dd className="m-0 min-w-0 text-ink-primary [overflow-wrap:anywhere]">{value}</dd></Fragment>)}
           </dl>
+          {e.category === "vehicle" && <LastTruckPhotos truckId={e.id} />}
           {canEdit && <Button className="mt-3 w-full md:w-auto" disabled={saving} onClick={onEdit}>Edit</Button>}
         </div>}
     </li>;

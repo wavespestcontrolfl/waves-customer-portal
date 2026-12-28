@@ -21,15 +21,8 @@ export const TERMITE_INSPECTION_TYPE = 'termite_inspection';
 // `application` the way a product with no way of its own went down
 // (trench and rod is a soil treatment, as the termite protocol records it).
 // `soilRun` work treats soil along the foundation: feet and depth.
-export const WORK_CHOICES = [
-  { value: 'trench', label: 'Trench', method: 'Trenching', application: 'soil_drench', soilRun: true },
-  { value: 'rod', label: 'Rod', method: 'Rodding', application: 'soil_drench', soilRun: true },
-  // A liquid injected through drill holes is placed at spots, not foamed.
-  { value: 'drill', label: 'Drill', method: 'Drill-and-inject', application: 'spot_treatment' },
-  { value: 'foam', label: 'Foam', method: 'Foam / void injection', application: 'foam' },
-  { value: 'spot', label: 'Spot treatment', method: 'Spot treatment', application: 'spot_treatment' },
-  { value: 'wood', label: 'Wood treatment', method: 'Wood treatment', application: 'wood_spray' },
-];
+// A liquid injected through drill holes is placed at spots, not foamed.
+export const WORK_CHOICES = shortForm.work;
 const workOf = (value) => WORK_CHOICES.find((choice) => choice.value === value) || WORK_CHOICES[0];
 export const isSoilRun = (work) => !!workOf(work).soilRun;
 
@@ -73,7 +66,7 @@ export function termiteProductKind(product) {
 
 // Taurus, Navigator and Termidor SC labels: 0.06% is the usual soil mix, the stronger two are for severe infestations, problem
 // soils or difficult construction (owner 2026-12-24). Spot, void, wood and foam work stays at 0.06%.
-export const SOIL_MIXES = [{ strength: '0.06%', ozPerGal: 0.8 }, { strength: '0.09%', ozPerGal: 1.2 }, { strength: '0.125%', ozPerGal: 1.6 }];
+export const SOIL_MIXES = shortForm.soilMixes;
 export const hasSoilMixes = (row, work) => isSoilRun(work) && isCountedFipronil(row.product);
 /** The row at the soil strength the tech picked; any other work or product keeps its usual strength. */
 export function withSoilMix(row, work) {

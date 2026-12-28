@@ -6,14 +6,13 @@ function readRepoFile(relativePath) {
 }
 
 describe('admin estimate roach UI copy', () => {
-  test('the live admin estimator explains recurring roach activity without a per-visit multiplier', () => {
+  test('the live admin estimator offers roach activity without explaining copy', () => {
     const source = readRepoFile('client/src/pages/admin/EstimateToolViewV2.jsx');
 
     expect(source).toContain('label="Roach Activity"');
     expect(source).toContain('Native / Palmetto / American roaches');
     expect(source).toContain('German roaches');
-    expect(source).toContain('Adds a one-time Cockroach Treatment line to recurring pest.');
-    expect(source).toContain('This is not a recurring per-visit multiplier.');
+    expect(source).not.toContain('per-visit multiplier.');
     expect(source).toContain('recurringRoachType');
   });
 

@@ -70,14 +70,14 @@ it('leaves out what is blank or zero instead of a dash or $0.00', async () => {
 });
 it('keeps the card locked while a save is pending', async () => {
  const opener = await expandCard();
- fireEvent.click(screen.getByRole('button', { name: 'Record Maintenance' }));
- expect(screen.getByText('Task Name *')).toBeInTheDocument();
- fireEvent.change(inputAfter('Task Name *'), { target: { value: 'Oil change' } });
+ fireEvent.click(screen.getByRole('button', { name: 'Record maintenance' }));
+ expect(screen.getByLabelText('Task *')).toBeInTheDocument();
+ fireEvent.change(screen.getByLabelText('Task *'), { target: { value: 'Oil change' } });
  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
  await waitFor(() => expect(posts).toHaveLength(1));
  expect(opener).toBeDisabled();
  expect(screen.getAllByRole('button', { name: 'Cancel' })[0]).toBeDisabled();
  await act(async () => { posts[0](); });
  await waitFor(() => expect(screen.getByRole('button', { name: /Service truck/ })).not.toBeDisabled());
- expect(screen.queryByText('Task Name *')).not.toBeInTheDocument();
+ expect(screen.queryByLabelText('Task *')).not.toBeInTheDocument();
 });

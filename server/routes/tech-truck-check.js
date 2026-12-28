@@ -4,6 +4,8 @@
  *   GET  /api/tech/truck-check   the signed-in technician's truck, its kit with each item's stock picture, the last check, due
  *   POST /api/tech/truck-check   body { results: [{ equipmentId, state, note? }], truck: [{ part, state, note? }] } — one check.
  *        With pictures it is multipart: the same body as JSON in `check`, and files named `photos:<equipmentId or part>`
+ *   POST /api/tech/truck-check/photos   the twice-a-month set (services/truck-photos.js), multipart: { vehicleId, clientKey } as
+ *        JSON in `check`, and one file for each of the seven slots, named `photos:<slot>`
  *
  * The truck is resolved from the login (services/truck-kit.js), never from the
  * body: a technician can only ever check their own truck. `vehicleId`, the truck
@@ -14,6 +16,7 @@ const router = express.Router();
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const truckKit = require('../services/truck-kit');
 const truckCheckUpload = require('../middleware/truck-check-upload');
+const { saveTruckPhotos, truckPhotosDue } = require('../services/truck-photos');
 const { productThumb } = require('../services/product-thumbs');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -24,8 +27,10 @@ router.get('/', async (req, res, next) => {
   try {
     res.set('Cache-Control', 'private, no-store');
     const status = await truckKit.truckKitStatus(req.technicianId);
-    // The picture Equipment shows. Only here: the service also answers Ask Waves and the clock-in check, which have no use for it.
-    res.json({ ...status, kit: status.kit.map((item) => ({ ...item, photoUrl: productThumb(item.name) })) });
+    // The picture Equipment shows, and whether the truck's photos are due. Only here: the service also answers Ask Waves and the
+    // clock-in check, which have no use for them.
+    const photosDue = Boolean(status.truck) && await truckPhotosDue(status.truck.id);
+    res.json({ ...status, photosDue, kit: status.kit.map((item) => ({ ...item, photoUrl: productThumb(item.name) })) });
   } catch (err) {
     const status = ERROR_STATUS[err.code];
     if (!status) return next(err);
@@ -41,6 +46,17 @@ router.post('/', truckCheckUpload, async (req, res, next) => {
     const status = ERROR_STATUS[err.code] || err.statusCode; // a statusCode is a refused picture (services/staff-chat.js)
     if (!status) return next(err);
     res.status(status).json({ error: err.message, code: err.code, ...(err.code === 'kit_changed' ? { kit: err.kit } : {}) });
+  }
+});
+
+router.post('/photos', truckCheckUpload, async (req, res, next) => {
+  try {
+    const set = await saveTruckPhotos({ technicianId: req.technicianId, vehicleId: req.body?.vehicleId, clientKey: req.body?.clientKey, files: req.checkPhotos });
+    res.status(201).json({ set });
+  } catch (err) {
+    const status = ERROR_STATUS[err.code] || err.statusCode;
+    if (!status) return next(err);
+    res.status(status).json({ error: err.message, code: err.code });
   }
 });
 

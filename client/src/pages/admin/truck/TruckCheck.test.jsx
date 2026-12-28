@@ -102,8 +102,11 @@ it('says why a save failed and keeps the answers: the ones last sent go again as
   expect(new Set(keys).size).toBe(3);
   expect(onSaved).not.toHaveBeenCalled();
   await screen.findByRole('alert');
+  // The answers are saved nowhere yet, so the X asks first.
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button', { name: 'Leave' }));
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
 });
 
 it('reloads a list the office changed, and asks for another look before it saves', async () => {

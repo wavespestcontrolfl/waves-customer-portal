@@ -190,6 +190,7 @@
  *   GATE_IB_COMPLETE_VISIT=true (the Intelligence Bar's complete_visit write tool, owner ruling 2026-12-24: an admin can complete ONE of today's regular pest visits or pest re-services by running the Complete sheet's own completion (complete-scheduled-service.js) on a confirm card (never owner-direct) that lists the products, the report, what the customer is sent and the bill. It asks for anything missing. Needs GATE_IB_PLATFORM. Read at call time via ibCompleteVisitLive(), strict 'true'; unset = kill)
  *   GATE_IB_COMPLETE_TREE_LAWN=true (needs GATE_IB_COMPLETE_VISIT; complete_visit also takes regular tree & shrub visits and lawn re-services, owner "Yes, build the glasses plan in that order" 2026-12-28. Same card, same completion, same refusals: it asks for the product, amount and method, and the square feet where that method or product needs them. It has a gate because it messages the customer and can bill or charge a saved card. With GATE_GLASSES_PRESS_FINISH on, these cards take the double press too. Read at call time via ibCompleteTreeLawnLive(), strict 'true', dark by default; off = these visits are refused like any other kind. Kill: unset.)
  *   GATE_IB_COMPLETE_TRAP_MOSQUITO=true (needs GATE_IB_COMPLETE_VISIT; complete_visit also takes rodent trapping visits (traps set or checked, and caught) and mosquito visits (the gallons of the visit's own mix, or a product and its amount), owner "Yes, build the glasses plan in that order" 2026-12-28. Same card, same completion, same refusals. It has a gate because it messages the customer and can bill or charge a saved card. With GATE_GLASSES_PRESS_FINISH on, these cards take the double press too. Read at call time via ibCompleteTrapMosquitoLive(), strict 'true', dark by default; off = these visits are refused like any other kind. Kill: unset.)
+ *   GATE_IB_COMPLETE_TERMITE=true (needs GATE_IB_COMPLETE_VISIT; complete_visit also takes termite treatments: trench, rod, drill, foam, spot and wood. The gallons come from the feet and depth at the label rate the phone form uses, and a trench or rod job waits for the posted notice. Owner "Yes, build the glasses plan in that order" 2026-12-28. It has a gate because it messages the customer and can bill or charge a saved card. With GATE_GLASSES_PRESS_FINISH on, these cards take the double press too. Read at call time via ibCompleteTermiteLive(), strict 'true', dark by default; off = these visits are refused like any other kind. Kill: unset.)
  *   GATE_IB_PLACE_CALL=true (the Intelligence Bar's place_call write tool, owner ruling 2026-12-24: an admin can call ONE customer or lead at a number saved on their record by running the Call button's handler (POST /admin/communications/call) in process on a confirm card (never owner-direct). Waves rings the staff phone first; the customer is dialed only on press 1. Needs GATE_IB_PLATFORM. Read at call time — ibPlaceCallLive())
  *   GATE_IB_SEND_CONTRACT=true (the Intelligence Bar's send_contract write tool, owner ruling 2026-12-24: an admin can send ONE document that already exists for ONE customer, or remind them about it, with the delivery behind the Contracts page's Email, SMS and Remind buttons, on a confirm card (never owner-direct). Only to the customer's own email or phone on file; it never makes or changes a document. Needs GATE_IB_PLATFORM. Read at call time — ibSendContractLive())
  *   GATE_IB_NEW_CONTRACT=true (the Intelligence Bar's new_contract write tool, owner ruling 2026-12-24: an admin can fill in ONE new document for ONE customer and send it, with the Contracts page's own create handler (POST /admin/document-templates/:key/contracts) and delivery, on a confirm card (never owner-direct) that shows every blank and the whole document. Only blanks the operator filled in; only to the customer's own email or phone on file. Needs GATE_IB_PLATFORM. Read at call time — ibNewContractLive())
@@ -5290,6 +5291,11 @@ function ibCompleteTrapMosquitoLive() {
   return process.env.GATE_IB_COMPLETE_TRAP_MOSQUITO === 'true' && ibCompleteVisitLive();
 }
 
+// GATE_IB_COMPLETE_TERMITE read at CALL time: strict `=== 'true'`, dark. It messages customers and can bill. Kill: unset.
+function ibCompleteTermiteLive() {
+  return process.env.GATE_IB_COMPLETE_TERMITE === 'true' && ibCompleteVisitLive();
+}
+
 // GATE_IB_ENTER_EXPENSE read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence
 // Bar's enter_expense tool (services/intelligence-bar/enter-expense-tools.js). It writes the books. Kill: unset.
 function ibEnterExpenseLive() {
@@ -8251,6 +8257,7 @@ module.exports.ibSplitVisitLive = ibSplitVisitLive;
 module.exports.ibCompleteVisitLive = ibCompleteVisitLive;
 module.exports.ibCompleteTreeLawnLive = ibCompleteTreeLawnLive;
 module.exports.ibCompleteTrapMosquitoLive = ibCompleteTrapMosquitoLive;
+module.exports.ibCompleteTermiteLive = ibCompleteTermiteLive;
 module.exports.ibPlaceCallLive = ibPlaceCallLive;
 module.exports.ibSendContractLive = ibSendContractLive;
 module.exports.ibNewContractLive = ibNewContractLive;

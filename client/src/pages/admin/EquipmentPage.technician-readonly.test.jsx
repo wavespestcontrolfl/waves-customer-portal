@@ -98,7 +98,7 @@ describe('equipment maintenance', () => {
     // Wait for the expanded card's detail read so its action row would be on screen.
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => /\/equipment-maintenance\/v1$/.test(String(url)))).toBe(true));
     await act(async () => {});
-    expect(screen.queryByRole('button', { name: 'Record Maintenance' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Record maintenance' })).not.toBeInTheDocument();
   });
 
   it('keeps Dismiss and Record Maintenance for an admin', async () => {
@@ -106,7 +106,7 @@ describe('equipment maintenance', () => {
     await screen.findByText('1 needs work');
     expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
     fireEvent.click(await screen.findByText(VEHICLE.name));
-    expect(await screen.findByRole('button', { name: 'Record Maintenance' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Record maintenance' })).toBeInTheDocument();
   });
 
   it('passes readOnly down from the page for a technician', async () => {
