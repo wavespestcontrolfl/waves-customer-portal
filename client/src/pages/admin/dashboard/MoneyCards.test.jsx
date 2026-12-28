@@ -127,6 +127,15 @@ describe("the slider cards", () => {
     expect(screen.getByText("You are $415 ahead of last month, at $775")).toBeInTheDocument();
   });
 
+  it("says a failed read once, in the red line, and leaves its charts out", () => {
+    const down = new Error("down");
+    render(<MemoryRouter><KeyNumbers values={{ ...values, compare: undefined, revenueByService: undefined }} errors={{ compare: down, revenueByService: down }} /></MemoryRouter>);
+    expect(screen.getByRole("alert")).toHaveTextContent("Some numbers could not be refreshed.");
+    expect(screen.queryByText("Unavailable")).toBeNull();
+    expect(screen.queryByText("Services")).toBeNull();
+    expect(screen.getByText("November was your best month")).toBeInTheDocument();
+  });
+
   it("names a month's figures when its point on the line is tapped", () => {
     render(<MemoryRouter><KeyNumbers values={values} errors={{}} /></MemoryRouter>);
     fireEvent.click(within(screen.getByRole("tablist", { name: "Revenue charts" })).getByRole("tab", { name: "Year" }));

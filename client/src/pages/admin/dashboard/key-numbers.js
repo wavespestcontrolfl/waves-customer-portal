@@ -15,6 +15,9 @@ export function blankSlide(name, feed, error) {
   return { name, say: MISSING_SUB[state], state };
 }
 
+// A slide whose read failed is left out: the red line above the cards already says so.
+export const readable = (slide) => slide.state !== "unavailable";
+
 // What each technician has earned today and how far along the stops are. A feed that could not be read is a dash, never a
 // zero. So is a count kept from an earlier day, when a refresh failed past midnight.
 const ifToday = (feed) => (isETToday(feed?.date) ? feed : null);
