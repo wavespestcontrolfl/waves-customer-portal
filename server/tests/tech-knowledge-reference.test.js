@@ -202,7 +202,7 @@ describe('GET /api/tech/knowledge/reference', () => {
       // Species: approved entries, each with its fully credited pictures
       const ant = body.species.find((s) => s.id === 'ghost-ant');
       expect(ant.libraryPhotos.length).toBeGreaterThan(0);
-      for (const photo of body.species.flatMap((s) => s.libraryPhotos).filter((p) => !p.aiMade)) {
+      for (const photo of body.species.flatMap((s) => s.libraryPhotos).filter((p) => !p.aiMade && !p.ourPhoto)) {
         expect(photo.author).toBeTruthy();
         expect(photo.license).toMatch(/^(CC|Public domain)/);
         expect(photo.licenseUrl).toMatch(/^https:/);

@@ -26,9 +26,7 @@ const EXPECTED_KEYS = [
   'one_time_pest',
   'one_time_mosquito',
   'bora_care',
-  'rodent_wire_mesh',
-  'rodent_bird_boxes',
-  'trap_only_retainer',
+  // No wire mesh, roof cover or trap-only row: not sold on their own since 2026-12-28.
   'recurring_foam',
   'rodent_inspection',
   'rodent_guarantee',
@@ -43,7 +41,6 @@ const EXPECTED_KEYS = [
 const MONTHLY_BILLED_KEYS = new Set([
   'rodent_bait_program',
   'tree_shrub_care',
-  'trap_only_retainer',
 ]);
 
 describe('public pricing ranges', () => {

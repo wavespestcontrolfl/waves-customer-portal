@@ -169,6 +169,8 @@ const KEEP_OPEN_CRITICAL_OPS_SQL = "COALESCE(COALESCE(category, '') IN ('missed_
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'accepted-schedule:')"
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'reservice-booked:')"
   + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'bid-desk:new:')"
+  // A missed callback stays until someone reaches the person (owner 2026-12-27); its watcher closes it.
+  + " OR starts_with(COALESCE(metadata->>'dedupeKey', ''), 'followup-sla-rolling:')"
   + ` OR ${CALL_REQUEST_BELL_SQL}, FALSE)`;
 const CRITICAL_OPS_CATEGORIES = new Set(['missed_call', 'review_low_rating', 'estimate_stuck']);
 const CRITICAL_OPS_PREFIXES = [
@@ -177,6 +179,7 @@ const CRITICAL_OPS_PREFIXES = [
   'accepted-schedule:',
   'reservice-booked:',
   'bid-desk:new:',
+  'followup-sla-rolling:',
 ];
 const isKeptCriticalOps = (row, meta) => {
   const dedupeKey = String(meta?.dedupeKey || '');
