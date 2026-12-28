@@ -17,6 +17,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { scanGates } = require('./lib/gate-scan');
 
 const ROOT = path.join(__dirname, '..');
 const BASELINE_FILE = path.join(__dirname, 'doc-references-baseline.json');
@@ -28,11 +29,9 @@ const NEAR = 160;
 const FILE_EXTENSIONS = 'js|jsx|cjs|mjs|ts|css|md|json|sql|sh|yml|swift|csv|html|py';
 const REPO_PATH = new RegExp(`^(server|client|shared|scripts|ops|docs|packages|ios|android|deploy|\\.claude|\\.github)/[\\w./-]*\\.(${FILE_EXTENSIONS})$`);
 const BARE_SCRIPT = /^[\w-]+(\.[\w-]+)*\.(js|jsx|cjs|mjs)$/;
-const CODE_FILE = /^(server|client|shared|scripts|ops|packages|ios|android|deploy|\.github)\/.*\.(js|jsx|cjs|mjs|ts|tsx|swift|kt|yml|sh|json|toml|py)$/;
-// Tests, comments and generated lists go on naming things after they are gone.
 const COMMENTS = /^\s*\/\*[\s\S]*?\*\/|^\s*(\/\/|\*|#(?!!)).*$|\s\/\/\s.*$/gm;
 const PLACEHOLDER = /YYYY|\.\.\./;
-const NOT_LIVE_CODE = /\.test\.|(^|\/)(tests?|fixtures?|migrations)\/|gate-index|-baselines?\.json$/;
+const EXAMPLE_GATE = /^GATE_(X|NAME)$/;
 
 function repoFiles(root) {
   const out = execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
@@ -172,7 +171,7 @@ function codeSpanReference(span, live) {
 }
 
 function gateReference(gate, live) {
-  return live.words.has(gate) || live.words.has(gate.slice('GATE_'.length)) ? null : gate;
+  return live.gates.has(gate) || EXAMPLE_GATE.test(gate) ? null : gate;
 }
 
 function linkReference(target, doc, live) {
@@ -198,12 +197,8 @@ function missingInDoc(doc, text, live) {
 
 function liveNames(root, files) {
   const paths = new Set(files);
-  const words = new Set();
-  for (const file of files.filter((f) => CODE_FILE.test(f) && !NOT_LIVE_CODE.test(f) && f !== 'scripts/doc-references.js')) {
-    for (const m of liveCode(root, file).matchAll(/[A-Z][A-Z0-9_]{4,}/g)) words.add(m[0]);
-  }
   const routes = makeRouteReader(root, paths)('server/index.js', 'app');
-  return { paths, files: pathSuffixes(files), words, route: routeChecker(routes), routeCount: routes.size };
+  return { paths, files: pathSuffixes(files), gates: scanGates(root), route: routeChecker(routes), routeCount: routes.size };
 }
 
 function currentDocs(files) {
