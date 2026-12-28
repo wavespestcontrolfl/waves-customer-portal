@@ -710,11 +710,13 @@ function compareOverlapPlans(ctx, a, b) {
     || (Math.round(a.driveMin) - Math.round(b.driveMin)) || compareDriveTieBreak(ctx, a, b);
 }
 
-/** Join objective: inside the drive limit, then fewest split stays, fewest moved households, then the usual order. */
+const joinHouseholdsOver = (ctx, plan) => Math.max(0, plan.movedHouseholds - JOIN_MAX_HOUSEHOLDS_PER_STAY * (ctx.currentSplits - plan.splits));
+
+/** Join objective: inside the drive and household limits, then fewest split stays, fewest moved households, then the usual order. */
 function compareJoinPlans(ctx, a, b) {
   const overA = Math.max(0, a.driveMin - ctx.joinLimit);
   const overB = Math.max(0, b.driveMin - ctx.joinLimit);
-  return (overA - overB) || (a.splits - b.splits) || (a.movedHouseholds - b.movedHouseholds)
+  return (overA - overB) || (joinHouseholdsOver(ctx, a) - joinHouseholdsOver(ctx, b)) || (a.splits - b.splits) || (a.movedHouseholds - b.movedHouseholds)
     || (changedCount(ctx, a) - changedCount(ctx, b)) || compareDriveTieBreak(ctx, a, b);
 }
 
@@ -1091,7 +1093,7 @@ function searchOnce(ctx) {
 }
 
 function searchBestPlan(ctx) {
-  if (ctx.overlapLimit == null) return searchOnce(ctx);
+  if (ctx.overlapLimit == null && ctx.joinLimit == null) return searchOnce(ctx);
   ctx.preferOwnHour = true;
   const keepBest = searchOnce(ctx);
   ctx.preferOwnHour = false;

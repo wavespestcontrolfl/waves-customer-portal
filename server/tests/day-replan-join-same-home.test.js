@@ -159,6 +159,18 @@ describe('the night run', () => {
     expect(night.plan).toMatchObject({ accepted: true, reason: 'accepted' });
   });
 
+  test('a day with an afternoon gap is joined and its afternoon visits keep their hours', async () => {
+    const rows = [
+      row('pest', 0.015, 8, HOME), row('b', 0.0165, 9), row('lawn', 0.015, 10, HOME),
+      row('p1', 0.017, 14), row('p2', 0.018, 15), row('p3', 0.019, 16, { estimated_duration_minutes: 30 }),
+    ];
+    const night = await runNight(rows);
+    expect(night.plan.reason).toBe('same_home_joined');
+    expect(night.plan.apply_status).toBe('applied');
+    expect(apart(night.hours)).toBe(1);
+    expect(night.hours).toMatchObject({ p1: 14, p2: 15, p3: 16 });
+  });
+
   test('a full day of 9 stops is joined too', async () => {
     const rows = [
       row('pest', 0.015, 8, HOME), row('b', 0.0165, 9), row('lawn', 0.015, 10, HOME),
@@ -211,6 +223,18 @@ describe('the limits', () => {
     expect(out).toMatchObject({ accepted: true, reason: 'same_home_joined', plannedSplits: 0 });
     expect(out.best.driveMin).toBeLessThanOrEqual(out.current.driveMin + 10);
     expect(out.movedHouseholds).toBeLessThanOrEqual(3);
+  });
+
+  test('the rest of the day keeps its hours: an afternoon gap does not use up the household limit', () => {
+    const hours = [8, 9, 10, 14, 15, 16];
+    const stops = hours.map((h, i) => ({
+      id: `s${h}`, lat: HQ.lat, lng: HQ.lng, slotStartMin: H(h), slotWidthMin: 60, workMin: 30, movable: true, pref: null,
+      customerId: i === 0 || i === 2 ? 'cust-home' : `c${h}`, ...(i === 0 || i === 2 ? { homeKey: 'home' } : {}),
+    }));
+    const out = planDay({ stops, origin: HQ, departureMin: H(8), legMin: () => 1, options: { joinAllowanceMin: 10 } });
+    expect(out).toMatchObject({ accepted: true, reason: 'same_home_joined', plannedSplits: 0 });
+    expect(out.movedHouseholds).toBeLessThanOrEqual(2);
+    expect(out.changes.filter((c) => c.fromMin >= H(14))).toEqual([]);
   });
 
   test('countSplitStays counts the extra stays per home', () => {
