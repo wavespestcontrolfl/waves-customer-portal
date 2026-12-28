@@ -2569,7 +2569,7 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves. Steel wool with sealant only in dry indoor spots\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTraps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLeave them in until the final check about a week after sealing; mark Trapping still active on the report so the office books it",
+        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves. Steel wool with sealant only in dry indoor spots\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTraps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nAsk the customer: leave the traps in, or take them out today. Left in: we pick them up only when the customer asks",
         "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nFlag inaccessible or declined repairs in the customer note\nRats still active and no traps set: call the office to add trapping to this visit\nAn entry you cannot reach or find: do not call the home sealed; tell the office trapping must continue\nRecommend sanitation or trimming when pressure is recurring",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2579,7 +2579,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Traps stay in after sealing; the final check about a week later removes them (owner 2026-12-24). Exclusion is a separate scope unless on the estimate.",
+        "notes": "The customer chooses whether traps stay in after sealing. We pick them up only when asked; no trip is planned (owner 2026-12-28). Exclusion is a separate scope unless on the estimate.",
         "lineMeta": {
           "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first": {
             "scope": "exterior",
@@ -2597,7 +2597,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Leave them in until the final check about a week after sealing; mark Trapping still active on the report so the office books it": {
+          "Ask the customer: leave the traps in, or take them out today. Left in: we pick them up only when the customer asks": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2634,7 +2634,7 @@
       {
         "visit": 4,
         "month": "Any",
-        "primary": "Rodent Trap Check (on the customer's report, the final check after sealing, or a retainer's scheduled check)\nRemove each catch in nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag\nAsk about peanut allergies in the home, then re-bait and reset each sprung trap (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLog which trap numbers caught\nLast check (no new catches, no fresh signs; if sealing was sold, every entry sealed and 7 days in a row clear): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag",
+        "primary": "Rodent Trap Check (on the customer's report or pickup request, or a retainer's scheduled check)\nRemove each catch in nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag\nAsk about peanut allergies in the home, then re-bait and reset each sprung trap (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLog which trap numbers caught\nLast check (no new catches, no fresh signs; if sealing was sold, every entry sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag",
         "secondary": "Repeat catches on one side mean an entry is still open: quote exclusion\nIf activity does not match rats or mice, refer wildlife out\nTrapping only, sealing declined: note in writing that the entries are still open, new rats can get in, and there is no guarantee\nTrap-only retainer: the numbered trap check and catch map each booked visit; traps come out when it ends",
         "material_cost": "inventory",
         "labor_cost": "follow_up",
@@ -2644,7 +2644,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "A check comes on the customer's report of a sound or smell (owner 2026-11-23), plus one final check about a week after sealing (owner 2026-12-24). Some customers buy trapping without sealing (owner 2026-12-26): their traps come out once a check is quiet. A trap-only retainer also gets its booked checks; traps stay while it runs. Report catches by trap, new evidence, entries found.",
+        "notes": "A check comes on the customer's report of a sound or smell (owner 2026-11-23) or a request to pick the traps up. No check is planned after sealing (owner 2026-12-28). Some customers buy trapping without sealing (owner 2026-12-26): their traps come out once a check is quiet. A trap-only retainer also gets its booked checks; traps stay while it runs. Report catches by trap, new evidence, entries found.",
         "lineMeta": {
           "Ask about peanut allergies in the home, then re-bait and reset each sprung trap (peanut allergy: Provoke Pro nut-free attractant or dried fruit)": {
             "scope": "interior",
@@ -2654,7 +2654,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Last check (no new catches, no fresh signs; if sealing was sold, every entry sealed and 7 days in a row clear): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag": {
+          "Last check (no new catches, no fresh signs; if sealing was sold, every entry sealed): count out and remove every trap against the hatch count tag, record Traps removed on closeout, and pull the hatch tag": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2670,7 +2670,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Rodent Trap Check (on the customer's report, the final check after sealing, or a retainer's scheduled check)": {
+          "Rodent Trap Check (on the customer's report or pickup request, or a retainer's scheduled check)": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2748,8 +2748,8 @@
       {
         "visit": 6,
         "month": "Any",
-        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves. Steel wool with sealant only in dry indoor spots\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set; the final check, about a week after sealing, counts out and removes every trap",
-        "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTell the customer: call us on a snap or a dead-rat smell",
+        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves. Steel wool with sealant only in dry indoor spots\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set",
+        "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTell the customer: call us on a snap, a dead-rat smell, or to have the traps picked up. No return trip is booked",
         "lineMeta": {
           "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first": {
             "scope": "exterior",
@@ -2763,7 +2763,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Map each numbered trap and hang a dated hatch count tag with the number set; the final check, about a week after sealing, counts out and removes every trap": {
+          "Map each numbered trap and hang a dated hatch count tag with the number set": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2795,7 +2795,7 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Tell the customer: call us on a snap or a dead-rat smell": {
+          "Tell the customer: call us on a snap, a dead-rat smell, or to have the traps picked up. No return trip is booked": {
             "scope": "interior",
             "treatmentApplied": false
           }
@@ -2808,12 +2808,12 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Seals first, then traps the rats left inside. Trap checks on the customer's report, and a final check about a week after sealing removes every trap (owner 2026-12-24)."
+        "notes": "Seals first, then traps the rats left inside. Trap checks and pickup only when the customer asks; no trip is planned (owner 2026-12-28)."
       },
       {
         "visit": 7,
         "month": "Any",
-        "primary": "Rodent Exclusion Re-inspection\nCheck each numbered seal: intact, chewed, pulled or moved; photograph each\nInspect top down for new entries, fresh droppings, rub marks or gnawing\nTraps still in, every entry closed (new ones too), 7 days in a row with no catches and no fresh signs: count out and remove every trap against the hatch count tag (record Traps removed)\nOtherwise leave the traps in: ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nCheck for bats and live animals before closing any reopened entry\nFailed seal: repair only under an active exclusion guarantee that covers the cause; otherwise quote it. Quote a new entry separately",
+        "primary": "Rodent Exclusion Re-inspection\nCheck each numbered seal: intact, chewed, pulled or moved; photograph each\nInspect top down for new entries, fresh droppings, rub marks or gnawing\nTraps still in, every entry closed (new ones too), no catches and no fresh signs: count out and remove every trap against the hatch count tag (record Traps removed)\nOtherwise leave the traps in: ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nCheck for bats and live animals before closing any reopened entry\nFailed seal: repair only under an active exclusion guarantee that covers the cause; otherwise quote it. Quote a new entry separately",
         "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nFresh activity inside, every seal intact: look for a missed entry before quoting trapping",
         "material_cost": "materials",
         "labor_cost": "standard",
@@ -2823,13 +2823,13 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Exclusion follow-up, about a week after sealing: any traps left in come out here once it is quiet (owner 2026-12-24). No new traps and no poison bait.",
+        "notes": "Re-inspection of the sealed entries, only when one is booked; none is planned (owner 2026-12-28). Traps left in come out here once it is quiet. No new traps and no poison bait.",
         "lineMeta": {
           "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first": {
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Traps still in, every entry closed (new ones too), 7 days in a row with no catches and no fresh signs: count out and remove every trap against the hatch count tag (record Traps removed)": {
+          "Traps still in, every entry closed (new ones too), no catches and no fresh signs: count out and remove every trap against the hatch count tag (record Traps removed)": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2906,7 +2906,7 @@
         "visit_type": "Rodent Trapping, Exclusion & Sanitation",
         "stepsOnly": true,
         "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 blackout), then seal entries with 1/4-in galvanized hardware cloth, sheet metal, copper mesh with sealant (steel wool only in dry indoor spots), or mortar\nFasten mesh with hex-head self-tapping screws and rubber-backed washers; on block or stucco, pre-drill for concrete screws. Fold cut edges under, leave no loose edge\nAttic trapping: ask about peanut allergies (if so, Provoke Pro nut-free lure or dried fruit), fasten the Victor M326 traps this attic needs, 8 at most, spread out, numbered from A1; hang a dated hatch count tag; photo each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
-        "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTell the customer: call on a snap or odor. Sealing done: the final check is about a week later. The traps come out once it is quiet",
+        "secondary": "Bats found: stop and call the office. Nothing is sealed Apr 15 to Aug 15; other times a one-way device runs 4 nights in a row above 50°F first\nPest block foam only behind mesh or flashing, never alone. No chicken wire. Never put mesh on a dryer vent\nTell the customer: call on a snap or odor, or to have the traps picked up. No return trip is booked",
         "material_cost": "materials",
         "labor_cost": "scope",
         "notes": "Combined trapping and sanitation (plus exclusion when sold): preserves biohazard PPE, bleach soak, and trap-map rules."

@@ -1,8 +1,14 @@
-// 20261228150000 and 20261228160000 against PostgreSQL, one rolled-back transaction per test (skips without DATABASE_URL; CI runs it).
+// 20261228150000, 160000 and 170000 against PostgreSQL, one rolled-back transaction per test (skips without DATABASE_URL; CI runs it).
 const SKIP = !process.env.DATABASE_URL;
 const describeDb = SKIP ? describe.skip : describe;
 const migration = require('../models/migrations/20261228150000_rodent_exclusion_foam_rule_and_steel_wool');
 const startRule = require('../models/migrations/20261228160000_rodent_guarantee_starts_at_sealing');
+
+const seedGuides = require('../models/migrations/20260415000017_seed_rodent_guarantee_docs');
+const neverFoam = require('../models/migrations/20261227230000_rodent_exclusion_never_foam');
+const noTrip = require('../models/migrations/20261228170000_rodent_no_planned_return_trip');
+const { rewrite } = require('../models/migrations/20261224230000_prep_rodent_seal_first_when_both');
+const { TEMPLATES } = require('../models/migrations/20260924000007_prep_guide_content_v3_codex_r6');
 
 const SOP = 'protocols/rodent-guarantee-sop.md';
 const LIVE_SOP = 'Coverage activates when trapping and exclusion are complete and the final trap check shows no activity.\n'
@@ -38,6 +44,49 @@ describeDb('rodent exclusion foam rule and steel wool count (migration)', () => 
     await migration.up(trx);
     expect(await content()).toContain('Foam rule the office wrote.');
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('still names foam: Foam rule the office wrote.'));
+  });
+
+  test('the shipped guides allow foam behind mesh or flashing, and no longer rule it out', async () => {
+    const paths = [SOP, 'protocols/rodent-service-phases.md'];
+    await trx('knowledge_base').whereIn('path', paths).del();
+    await seedGuides.up(trx);
+    for (const step of [neverFoam, migration, startRule, noTrip]) await step.up(trx);
+    const guides = await trx('knowledge_base').whereIn('path', paths);
+    expect(guides).toHaveLength(2);
+    for (const row of guides) {
+      expect(row.content).toContain('Pest block foam only behind mesh or flashing, never alone.');
+      expect(row.content).not.toMatch(/never use foam|foam\W* is never used/i);
+    }
+  });
+
+  test('the live service guide plans no trip after sealing, and leaves the traps to the customer', async () => {
+    const path = 'protocols/rodent-service-phases.md';
+    await trx('knowledge_base').where({ path }).del();
+    await trx('knowledge_base').insert({ path, title: 'Phases', category: 'protocols', content: 'Office line.\n'
+      + '- Trapping came first: the traps stay in after sealing. Never pull them the day you seal; a rat still inside would have no trap.\n'
+      + '- Final check about a week after sealing: no catches and no fresh signs, count out and remove every trap. Otherwise rebait and leave them in.' });
+    for (const step of [migration, startRule, noTrip]) await step.up(trx);
+    expect((await trx('knowledge_base').where({ path }).first()).content).toBe('Office line.\n'
+      + '- Trapping came first: the customer chooses whether the traps stay in after sealing.\n'
+      + '- No trip is planned after sealing. We pick up the traps only when the customer asks: count out and remove every trap.');
+  });
+
+  test('the prep email stops promising a visit, as a new version, and the sent version keeps its words', async () => {
+    const template = await trx('email_templates').where({ template_key: 'prep.rodent' }).first();
+    const { max } = await trx('email_template_versions').where({ template_id: template.id }).max('version_number as max').first();
+    const [live] = await trx('email_template_versions').insert({
+      template_id: template.id, version_number: Number(max) + 1, status: 'active', subject: 'S', preview_text: 'P',
+      blocks: rewrite(TEMPLATES.find((guide) => guide.key === 'prep.rodent').blocks),
+    }).returning('*');
+    await trx('email_templates').where({ id: template.id }).update({ active_version_id: live.id });
+    await noTrip.up(trx);
+    const { active_version_id: id } = await trx('email_templates').where({ id: template.id }).first();
+    const now = JSON.stringify((await trx('email_template_versions').where({ id }).first()).blocks);
+    expect(id).not.toBe(live.id);
+    expect(now).toContain('The traps stay in until you ask us to pick them up.');
+    expect(now).toContain('you choose whether the traps stay in or come out that day.');
+    expect(now).not.toMatch(/final check|a week (after|later)/i);
+    expect((await trx('email_template_versions').where({ id: live.id }).first()).blocks).toEqual(live.blocks);
   });
 
   test('records every grade and the loose pads once, and leaves a row the office already counted', async () => {

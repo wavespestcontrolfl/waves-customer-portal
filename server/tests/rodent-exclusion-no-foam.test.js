@@ -22,7 +22,8 @@ test('both exclusion forms offer copper mesh and steel wool, each on its own (ow
   for (const { options } of materials) expect(options).toEqual(expect.arrayContaining(['Copper mesh', 'Steel wool', 'Sealant']));
 });
 
-test('traps come out of a sealed home only after 7 clear days in a row (owner 2026-12-28)', () => {
-  const removing = rodent.visits.filter(({ visit }) => [4, 7].includes(visit)).map(({ primary }) => primary.split('\n').find((line) => /remove every trap/.test(line)));
-  expect(removing).toEqual([expect.stringContaining('7 days in a row'), expect.stringContaining('7 days in a row')]);
+test('no rodent card plans a return trip after sealing: the customer asks for a pickup (owner 2026-12-28)', () => {
+  const text = rodent.visits.map((visit) => `${visit.primary}\n${visit.secondary || ''}\n${visit.notes || ''}`).join('\n');
+  expect(text).not.toMatch(/final check|a week (after|later)/i);
+  expect(text).toMatch(/we pick them up only when the customer asks/);
 });
