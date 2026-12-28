@@ -87,6 +87,20 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     expect(found.line).toContain('no category $5.00');
   });
 
+  test('every expense: the bank payment of a pay run counts only while pay runs are not the wages', async () => {
+    const live = process.env.GATE_PNL_PAY_RUN_WAGES;
+    try {
+      await expense('AI Tools', 100);
+      await expense('Payroll (counted from pay runs)', 700);
+      process.env.GATE_PNL_PAY_RUN_WAGES = 'true';
+      expect((await check('number_expenses')).line).toContain('all $100.00 booked');
+      process.env.GATE_PNL_PAY_RUN_WAGES = 'false';
+      expect((await check('number_expenses')).line).toContain('all $800.00 booked');
+    } finally {
+      if (live === undefined) delete process.env.GATE_PNL_PAY_RUN_WAGES; else process.env.GATE_PNL_PAY_RUN_WAGES = live;
+    }
+  });
+
   test('margins: a month that moved with the very same visits is named, a changed visit is not', async () => {
     const lawn = await visit('2003-11-10', 'Lawn Care Service', { products_cost: 40, total_cost: 40 });
     const pest = await visit('2003-11-11', 'Pest Control Service');
@@ -95,6 +109,7 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     await trx('job_costs').where({ id: lawn.id }).update({ products_cost: 44.99, total_cost: 44.99 });
     expect((await check('number_margins')).off).toBe(false);
     await trx('job_costs').where({ id: lawn.id }).update({ products_cost: 45, total_cost: 45 }); // five points exactly
+    await saveMarginDay({ db: trx, now: NOW }); // a late email still compares with the day before
     await trx('job_costs').where({ id: pest.id }).del(); // one visit out, a dearer one in: still one visit
     await visit('2003-11-12', 'Pest Control Service', { products_cost: 60, total_cost: 60 });
     expect(await check('number_margins')).toEqual({ off: true, line: expect.stringMatching(/^Margins, 3 months: Lawn in 2003-11 went from \d+% to \d+% with the same visits\.$/) });
@@ -122,11 +137,14 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     expect(await check('number_costed')).toEqual({ off: false, line: 'Costs of finished visits: every visit has its costs and products, at prices that are up to date.' });
 
     await visit('2003-12-16', 'Mosquito Service', null);
+    await visit('2003-12-13', 'Rodent Trapping Service', { service_date: '2002-12-13' }); // costed on a day Margins does not read
     await visit('2003-12-15', 'Pest Control Service', { products_cost: 0 });
     const product_id = randomUUID();
     await trx('products_catalog').insert({ id: product_id, name: 'Sample feed', best_price: 9, best_price_status: 'stale' });
-    await visit('2003-12-14', 'Lawn Care Service', { products_used: JSON.stringify([{ product_id, qty: 1, unit: 'oz', line: 5 }]) });
-    expect(await check('number_costed')).toEqual({ off: true, line: 'Costs of finished visits: 1 finished with no costs, so Margins leaves them out: Mosquito Service 2003-12-16; '
-      + '1 in the last week with no products: Pest Control Service 2003-12-15; 1 used products with an out-of-date price: Sample feed.' });
+    const free = randomUUID();
+    await trx('products_catalog').insert({ id: free, name: 'Sample sticker' });
+    await visit('2003-12-14', 'Lawn Care Service', { products_used: JSON.stringify([{ product_id, qty: 1, unit: 'oz', line: 5 }, { product_id: free, qty: 1, unit: 'each', line: 0 }]) });
+    expect(await check('number_costed')).toEqual({ off: true, line: 'Costs of finished visits: 2 finished but not on Margins: no costs, or costs it cannot count: Mosquito Service 2003-12-16, Rodent Trapping Service 2003-12-13; '
+      + '1 in the last week with no products: Pest Control Service 2003-12-15; 1 used products counted at $0 on some visits: Sample sticker; 1 used products with an out-of-date price: Sample feed.' });
   });
 });

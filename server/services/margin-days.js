@@ -42,9 +42,9 @@ function jumped(old, month) {
   return billedWas > 0 && billed > 0 && Math.abs(costWas * billed - cost * billedWas) * 100 >= JUMP_POINTS * billed * billedWas;
 }
 
-/** Months whose Buyer margin moved since the last save with the very same visits and the same rate: a cost, price or bill was changed after the fact. */
-async function movedMonths(db, margins) {
-  const saved = await db('service_margin_days').whereRaw('day = (SELECT MAX(day) FROM service_margin_days)');
+/** Months whose Buyer margin moved since the last save before today with the very same visits and the same rate: a cost, price or bill was changed after the fact. */
+async function movedMonths(db, margins, today) {
+  const saved = await db('service_margin_days').whereRaw('day = (SELECT MAX(day) FROM service_margin_days WHERE day < ?)', [today]);
   const before = new Map(saved.map((row) => [`${row.month}:${row.service_key}`, row]));
   return allRows(margins).flatMap((service) => service.months.map((month) => ({ service, month, old: before.get(`${month.month}:${service.key}`) })))
     .filter(({ month, old }) => old?.buyer_cost != null && old.visits_mark === month.mark && Number(old.buyer_rate) === margins.buyerRate && month.buyer && jumped(old, month))

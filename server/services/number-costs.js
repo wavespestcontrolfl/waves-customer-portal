@@ -12,6 +12,8 @@ const { getRealMargins, finished, NO_PRODUCTS_EXPECTED } = require('./real-margi
 const { movedMonths } = require('./margin-days');
 const { monthRange, getBookCosts } = require('./book-costs');
 const { OFFICE_CATEGORIES } = require('./monthly-financial-snapshot');
+const { leaveOutPayRunCategory } = require('./pay-run-books');
+const featureGates = require('../config/feature-gates');
 
 // Every other expense category, left out of office cost on purpose. One in neither list is reported, so new money is never dropped
 // unseen. Rent is in neither: nobody has said yet whether it is an office cost.
@@ -53,8 +55,10 @@ async function officeCost(conn, now) {
 // Every expense booked in the month, summed straight from the bank-fed ledger, against the charges and the lines the Costs screen shows.
 async function everyExpense(conn, now) {
   const { start, end } = monthRange(lastMonth(now), now);
-  const [booked, costs] = [await conn('expenses as e').leftJoin('expense_categories as c', 'c.id', 'e.category_id').whereBetween('e.expense_date', [start, end])
-    .groupBy('c.name').select('c.name').sum('e.amount as amount'), await costsScreen(conn, now)];
+  const ledger = conn('expenses').leftJoin('expense_categories', 'expense_categories.id', 'expenses.category_id').whereBetween('expenses.expense_date', [start, end])
+    .groupBy('expense_categories.name').select('expense_categories.name').sum('expenses.amount as amount');
+  // While pay runs are the wages, the bank payment of one is not an expense on any screen.
+  const [booked, costs] = [await (featureGates.pnlPayRunWagesLive() ? leaveOutPayRunCategory(ledger) : ledger), await costsScreen(conn, now)];
   const lines = [...costs.lines, ...costs.leftOut].filter((line) => !NOT_BOOKED_AS_EXPENSES.includes(line.key));
   const [money, charges, shown] = [total(booked, (row) => row.amount), total(lines.flatMap((line) => line.charges), (charge) => charge.amount), total(lines, (line) => line.amount)];
   const unplaced = booked.filter((row) => cents(row.amount) !== 0 && ![...OFFICE_CATEGORIES, ...NOT_OFFICE].includes(row.name));
@@ -68,28 +72,31 @@ async function everyExpense(conn, now) {
 // The services against the job costs, and each month against the figures saved the morning before.
 async function margins(conn, now) {
   const value = await getRealMargins(conn, { now });
-  const moved = await movedMonths(conn, value);
+  const moved = await movedMonths(conn, value, etDateString(now));
   return answer('Margins, 3 months', [
     !value.reconciled && 'the services do not add up to the job costs',
     ...moved.map((row) => `${row.name} in ${row.month} went from ${Math.round(row.was)}% to ${Math.round(row.now)}% with the same visits`),
   ].filter(Boolean), 'the services add up to the job costs and no month moved');
 }
 
-const costOfVisit = `SELECT 1 FROM job_costs jc LEFT JOIN service_records sr ON sr.id = jc.service_record_id WHERE ss.id IN (jc.scheduled_service_id, sr.scheduled_service_id)`;
-
 // The visits staff finished against the costs written for them, the products logged on them, and the prices those products have.
 async function visitsCosted(conn, now) {
   const [value, yesterday] = [await getRealMargins(conn, { now }), etDateString(addETDays(now, -1))];
+  const onMargins = finished(conn).whereBetween('jc.service_date', [value.from, value.to]).whereRaw('COALESCE(jc.scheduled_service_id, sr.scheduled_service_id) IS NOT NULL')
+    .select(conn.raw('COALESCE(jc.scheduled_service_id, sr.scheduled_service_id)'));
   const missing = await conn('scheduled_services as ss').where('ss.status', 'completed').whereBetween('ss.scheduled_date', [value.from, yesterday])
-    .whereRaw(`NOT EXISTS (${costOfVisit})`).modify(whereNotInternalTestCustomer, 'ss.customer_id').orderBy('ss.scheduled_date', 'desc').select('ss.scheduled_date as date', 'ss.service_type');
+    .whereNotIn('ss.id', onMargins).modify(whereNotInternalTestCustomer, 'ss.customer_id').orderBy('ss.scheduled_date', 'desc').select('ss.scheduled_date as date', 'ss.service_type');
   const bare = await finished(conn).whereBetween('jc.service_date', [etDateString(addETDays(now, -PRODUCT_CHECK_DAYS)), yesterday])
     .whereRaw('COALESCE(jc.products_cost, 0) = 0 AND jc.service_type !~* ?', [NO_PRODUCTS_EXPECTED.source]).orderBy('jc.service_date', 'desc').select('jc.service_date as date', 'jc.service_type');
-  const stale = new Set([...value.services, ...value.free].flatMap((service) => service.productLines).filter((product) => product.stale).map((product) => product.name));
+  const products = [...value.services, ...value.free].flatMap((service) => service.productLines);
+  const named = (fits) => [...new Set(products.filter(fits).map((product) => product.name))];
+  const [stale, unpriced] = [named((product) => product.stale), named((product) => product.unpriced > 0)];
   const visits = (rows) => some(rows.map((row) => `${row.service_type} ${dateOnlyString(row.date)}`));
   return answer('Costs of finished visits', [
-    missing.length && `${missing.length} finished with no costs, so Margins leaves them out: ${visits(missing)}`,
+    missing.length && `${missing.length} finished but not on Margins: no costs, or costs it cannot count: ${visits(missing)}`,
     bare.length && `${bare.length} in the last week with no products: ${visits(bare)}`,
-    stale.size && `${stale.size} used products with an out-of-date price: ${some([...stale])}`,
+    unpriced.length && `${unpriced.length} used products counted at $0 on some visits: ${some(unpriced)}`,
+    stale.length && `${stale.length} used products with an out-of-date price: ${some(stale)}`,
   ].filter(Boolean), 'every visit has its costs and products, at prices that are up to date');
 }
 
