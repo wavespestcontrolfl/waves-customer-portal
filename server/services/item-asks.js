@@ -6,17 +6,21 @@
  * - An ask buys nothing and adds nothing. Only the office's own Save on the usual form adds an item.
  * - A technician reads and writes only their own asks, and is never told that a product exists but is hidden from them.
  * - The office gets one in-app alert per technician's ask, and none for its own. No text, no email.
+ * - The office keeps a price, a store link and Deciding (not yet a yes) on a line (owner 2026-12-28). A technician is sent none of them.
  */
 const db = require('../models/db');
 const logger = require('./logger');
 const PhotoService = require('./photos');
 const { storePhotos, discardPhotos, assertPhotos, holdSamePerson } = require('./staff-chat');
+const { buyListPicture } = require('./product-thumbs');
 const { cleanAlertWord, firstNameOf } = require('./inventory-operations');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NAME_MAX = 120;
 const REASON_MAX = 500;
 const QUANTITY_MAX = 100;
+const LINK_MAX = 500;
+const PRICE_MAX = 1000000; // dollars
 const LIST_LIMIT = 100;
 const ANSWER_DAYS = 14; // how long an answered ask stays on the technician's short list
 const HOME = { product: 'Inventory', equipment: 'Equipment' };
@@ -27,15 +31,40 @@ const bellKey = (id) => `item-ask:${id}`;
 const oneLine = (value) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
 
 function readAsk(body = {}) {
-  const ask = { clientId: String(body.clientId || ''), name: oneLine(body.name), kind: body.kind, quantity: Number(body.quantity), reason: oneLine(body.reason) || null };
+  const ask = { clientId: String(body.clientId || ''), kind: body.kind, ...readWords(body) };
   if (!UUID_RE.test(ask.clientId)) throw refuse(400, 'clientId must be a UUID');
+  if (!Object.keys(HOME).includes(ask.kind)) throw refuse(400, 'Pick product or equipment.');
+  return ask;
+}
+
+// What the asker types, and what the office may change later.
+function readWords(body) {
+  const ask = { name: oneLine(body.name), quantity: Number(body.quantity), reason: oneLine(body.reason) || null };
   if (!ask.name) throw refuse(400, 'Say what it is.');
   if (ask.name.length > NAME_MAX) throw refuse(400, `The name can be up to ${NAME_MAX} characters.`);
-  if (!Object.keys(HOME).includes(ask.kind)) throw refuse(400, 'Pick product or equipment.');
   if (!Number.isInteger(ask.quantity) || ask.quantity < 1 || ask.quantity > QUANTITY_MAX) throw refuse(400, `Pick a number from 1 to ${QUANTITY_MAX}.`);
   if (ask.reason?.length > REASON_MAX) throw refuse(400, `The reason can be up to ${REASON_MAX} characters.`);
   return ask;
 }
+
+function readLink(value) {
+  const text = oneLine(value);
+  if (!text) return null;
+  const url = URL.canParse(text) ? new URL(text) : null;
+  if (!['http:', 'https:'].includes(url?.protocol) || text.length > LINK_MAX) throw refuse(400, 'The store link must be a web address that starts with https://.');
+  return url.href;
+}
+
+function readPrice(value) {
+  const text = oneLine(String(value ?? '')).replace(/[$,]/g, '');
+  if (!text) return null;
+  const dollars = Number(text);
+  if (!(dollars >= 0 && dollars <= PRICE_MAX)) throw refuse(400, 'Type the price as dollars, like 45.99.');
+  return Math.round(dollars * 100);
+}
+
+// The office's own fields. `deciding` comes as text from the form with photos.
+const readOffice = (body = {}) => ({ price_cents: readPrice(body.price), store_url: readLink(body.storeUrl), deciding: String(body.deciding) === 'true' });
 
 // In a savepoint: a failed alert never loses the ask.
 async function tellOffice(trx, ask) {
@@ -76,6 +105,7 @@ async function findSent(clientId, technicianId) {
 // nobody again. The answer never says whether the item exists.
 async function createAsk({ login, isAdmin = false, body, files = [] }) {
   const ask = readAsk(body);
+  const office = isAdmin ? readOffice(body) : {};
   assertPhotos(files);
   const sent = await findSent(ask.clientId, login.id);
   if (sent) return { id: sent.id };
@@ -85,7 +115,7 @@ async function createAsk({ login, isAdmin = false, body, files = [] }) {
     await holdSamePerson(trx, { ...login, changed: 'Your sign-in changed. Sign in again and resend this ask.' });
     const [row] = await trx('item_asks').insert({
       technician_id: login.id, technician_name: login.name || null, client_id: ask.clientId, kind: ask.kind,
-      name: ask.name, quantity: ask.quantity, reason: ask.reason, photos: JSON.stringify(photos),
+      name: ask.name, quantity: ask.quantity, reason: ask.reason, photos: JSON.stringify(photos), ...office,
     }).onConflict('client_id').ignore().returning('*');
     if (row && !isAdmin) await tellOffice(trx, row);
     return row;
@@ -132,12 +162,12 @@ async function viewPhoto({ key }) {
 async function shape(row, findOnFile) {
   const ask = {
     id: row.id, kind: row.kind, name: row.name, quantity: row.quantity, reason: row.reason, status: row.status,
-    createdAt: row.created_at, closedAt: row.closed_at,
+    createdAt: row.created_at, closedAt: row.closed_at, picture: buyListPicture(row.name),
     photos: (await Promise.all((row.photos || []).map(viewPhoto))).filter(Boolean),
   };
   if (!findOnFile) return ask;
   const added = Boolean(row.product_id || row.equipment_id);
-  return { ...ask, askedBy: row.technician_name, added, onFile: row.status === 'open' && !added ? findOnFile(row) : null };
+  return { ...ask, askedBy: row.technician_name, priceCents: row.price_cents, storeUrl: row.store_url, deciding: row.deciding, added, onFile: row.status === 'open' && !added ? findOnFile(row) : null };
 }
 
 // active: what is still open, and for a technician also what was answered lately, so they see the answer. all: everything.
@@ -170,9 +200,24 @@ async function openAskLabels({ kind, names, viewer }) {
 }
 
 async function countOpenAsks({ technicianId } = {}) {
-  const query = db('item_asks').where({ status: 'open' });
+  // The office's Deciding lines are not to buy yet. A technician is not told theirs is one.
+  const query = db('item_asks').where({ status: 'open', ...(!technicianId && { deciding: false }) });
   if (technicianId !== undefined) query.where({ technician_id: technicianId });
   return Number((await query.count('* as count').first())?.count || 0);
+}
+
+// The office's changes to a line that is still open: its words, price, store link, and whether it is a yes or still Deciding.
+// A field that was not sent stays as it is now.
+async function updateAsk({ id, body = {} }) {
+  if (!UUID_RE.test(String(id))) throw refuse(404, 'That ask was not found.');
+  return db.transaction(async (trx) => {
+    const row = await trx('item_asks').where({ id, status: 'open' }).forUpdate().first();
+    if (!row) throw refuse(409, 'This item was already answered. Reload the list.');
+    const now = { name: row.name, quantity: row.quantity, reason: row.reason, price: row.price_cents === null ? '' : row.price_cents / 100, storeUrl: row.store_url, deciding: row.deciding };
+    const next = { ...now, ...body };
+    await trx('item_asks').where({ id }).update({ ...readWords(next), ...readOffice(next) });
+    return { id };
+  });
 }
 
 // The office's answer. The first one stands: a second tap with the same answer is fine, another answer is refused.
@@ -194,18 +239,18 @@ async function closeAsk({ id, action, adminId }) {
 }
 
 // The office's Save on the usual form, when it was opened from an ask: the item and its place on the ask are written
-// together. create(trx) returns the new row, or a refusal of its own. An ask that was answered or already has an item
-// refuses, so two open tabs never add the same thing twice.
+// together. create(trx) returns the new row, or a refusal of its own. An ask that was declined or already has an item
+// refuses, so two open tabs never add the same thing twice. A bought one may still be added: Bought opens the form.
 async function addForAsk(askId, kind, create) {
   return db.transaction(async (trx) => {
     if (!askId) return create(trx);
     const link = `${kind}_id`;
-    const ask = UUID_RE.test(String(askId)) && await trx('item_asks').where({ id: askId, kind, status: 'open' }).whereNull(link).forUpdate().first('id');
-    if (!ask) throw refuse(409, 'This ask was already handled. Go back to the Order list and reload it.');
+    const ask = UUID_RE.test(String(askId)) && await trx('item_asks').where({ id: askId, kind }).whereIn('status', ['open', 'bought']).whereNull(link).forUpdate().first('id');
+    if (!ask) throw refuse(409, 'This ask was already handled. Go back to the Buy list and reload it.');
     const item = await create(trx);
     if (item?.id) await trx('item_asks').where({ id: ask.id }).update({ [link]: item.id });
     return item;
   });
 }
 
-module.exports = { createAsk, listAsks, openAskLabels, countOpenAsks, closeAsk, addForAsk };
+module.exports = { createAsk, listAsks, openAskLabels, countOpenAsks, updateAsk, closeAsk, addForAsk };

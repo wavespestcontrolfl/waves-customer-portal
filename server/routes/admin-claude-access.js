@@ -2,9 +2,9 @@
 
 /**
  * /api/admin/claude-access — the Claude row of Settings > Access (services/claude-access.js). The owner's login only.
- *   GET    /      { on, key: { endsAt, lastUsedAt } | null, areas: [{ id, label, on }] }
+ *   GET    /      { on, changes, key: { endsAt, lastUsedAt } | null, areas: [{ id, label, on }] }
  *   POST   /key   a new key, the old one stops: { key, access }. The key is never sent again.
- *   PUT    /      { on?, areasOff? } -> the same as GET
+ *   PUT    /      { on?, changes?, areasOff? } -> the same as GET
  *   DELETE /key   the key stops for good -> the same as GET
  */
 const express = require('express');
@@ -38,12 +38,12 @@ router.post('/key', async (req, res, next) => {
 
 router.put('/', async (req, res, next) => {
   try {
-    const { on, areasOff } = req.body || {};
-    if ((on !== undefined && typeof on !== 'boolean') || (areasOff !== undefined && !isAreaList(areasOff))) {
-      return res.status(400).json({ error: 'on must be true or false, and areasOff a list of areas' });
+    const { on, changes, areasOff } = req.body || {};
+    if ([on, changes].some((value) => value !== undefined && typeof value !== 'boolean') || (areasOff !== undefined && !isAreaList(areasOff))) {
+      return res.status(400).json({ error: 'on and changes must be true or false, and areasOff a list of areas' });
     }
-    const saved = await ClaudeAccess.save(req.technicianId, { on, areasOff });
-    await audit(req, 'claude_access.changed', { on, areas_off: areasOff });
+    const saved = await ClaudeAccess.save(req.technicianId, { on, changes, areasOff });
+    await audit(req, 'claude_access.changed', { on, changes, areas_off: areasOff });
     return res.json(saved);
   } catch (err) { return next(err); }
 });

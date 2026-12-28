@@ -127,19 +127,17 @@ describe("static link duplicate check", () => {
     expect(STATIC_BOOKING_LINKS.every((link) => link.category === "booking")).toBe(true);
     expect(STATIC_BOOKING_LINKS.map((link) => link.key)).toEqual([
       "member_book",
-      "member_book_rodent",
       "member_book_pest",
       "member_book_lawn",
       "member_book_mosquito",
-      "member_book_termite",
     ]);
     const allBook = STATIC_BOOKING_LINKS.find((link) => link.key === "member_book");
-    const rodentBook = STATIC_BOOKING_LINKS.find((link) => link.key === "member_book_rodent");
+    const pestBook = STATIC_BOOKING_LINKS.find((link) => link.key === "member_book_pest");
     const withAll = appendStaticLinkClause("", { url: allBook.url, clause: libraryLinkClause(allBook) });
-    expect(staticLinkPresent(withAll, rodentBook)).toBe(false);
-    const withBoth = appendStaticLinkClause(withAll, { url: rodentBook.url, clause: libraryLinkClause(rodentBook) });
+    expect(staticLinkPresent(withAll, pestBook)).toBe(false);
+    const withBoth = appendStaticLinkClause(withAll, { url: pestBook.url, clause: libraryLinkClause(pestBook) });
     expect(withBoth).toContain(allBook.url);
-    expect(withBoth).toContain(rodentBook.url);
-    expect(appendStaticLinkClause(withBoth, { url: rodentBook.url, clause: libraryLinkClause(rodentBook) })).toBe(withBoth);
+    expect(withBoth).toContain(pestBook.url);
+    expect(appendStaticLinkClause(withBoth, { url: pestBook.url, clause: libraryLinkClause(pestBook) })).toBe(withBoth);
   });
 });

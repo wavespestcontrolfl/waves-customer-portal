@@ -19,7 +19,7 @@ const SPRAYERS = [["B&G, 1 gal", 1], ["FlowZone, 4 gal", 4]];
 const GLOVES = {
   nitrile: { picture: "gloves", name: "Nitrile gloves" },
   nitrile14: { picture: "chemicalGloves", name: "Chemical gloves", note: "Nitrile, 14 mil or thicker" },
-  laminate: { name: "Barrier laminate gloves" },
+  laminate: { picture: "laminateGloves", name: "Barrier laminate gloves" },
 };
 
 const Picture = ({ url, name }) => (url ? <ProductPhoto url={url} size={56} enlarge={name} />

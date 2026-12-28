@@ -78,6 +78,7 @@ beforeAll(() => {
   // The technician's cart is dark behind GATE_TECH_CART_ORDERS.
   process.env.GATE_TECH_CART_ORDERS = 'true';
   process.env.GATE_OFFICE_CHAT = 'true';
+  process.env.GATE_CONTROLLED_STAFF_DOCUMENTS = 'true';
   // book_plan_visits is dark behind GATE_IB_BOOK_PLAN_VISITS; off, its preview refuses.
   process.env.GATE_IB_BOOK_PLAN_VISITS = 'true';
   // quick_move is dark behind GATE_IB_QUICK_MOVE; off, its preview refuses.
@@ -315,6 +316,7 @@ const WRITE_TWO_STEP = [
   'link_customer_family',
   'unlink_customer_family',
   'save_field_dev_note',
+  'draft_staff_document',
   'update_lead_contact',
   // propose_admin_edit (owner ruling 2026-10-12, GATE_IB_GENERAL_EDIT): one reviewed small internal
   // edit, owner login only (FULL_ACCESS_TWO_STEP_TOOL_NAMES), replayed through the screen's own
@@ -416,7 +418,7 @@ const LEGACY_BARE_WRITES = [
 // operator, the corresponding send/submit tool is the write.
 const READ_ONLY = [
   'get_customer_estimate_context',
-  'get_truck_kit', 'get_tool_issues', 'get_my_truck_kit', 'get_mix_sheet',
+  'get_truck_kit', 'get_tool_issues', 'get_equipment', 'get_my_truck_kit', 'get_mix_sheet',
   'search_field_intelligence',
   'query_customers', 'find_overdue_customers', 'get_customer_detail', 'get_schedule_view',
   'query_revenue', 'compare_technicians', 'find_duplicates', 'draft_sms',
@@ -502,6 +504,7 @@ const READ_ONLY = [
   'find_admin_edits',
   // field-dev-notes-tools.js (Waves Vision Wave 2C): capture-only Field Dev Inbox reader, owner login only.
   'list_field_dev_notes',
+  'read_staff_document',
 ];
 
 describe('intelligence bar write-gate contract (issue #1568)', () => {
@@ -1155,6 +1158,10 @@ const UNCONFIRMED_CALLS = [
     }],
     // save_field_dev_note preview validates inputs and writes nothing without confirmed.
     ['field-dev-notes-tools', 'executeFieldDevNotesTool', 'save_field_dev_note', { category: 'bug', target_lane: 'neon', title: 'Fix map pin label on narrow screens' }, {}],
+    ['staff-document-draft-tools', 'executeStaffDocumentDraftTool', 'draft_staff_document', { document: 'Phones', edits: [{ old_text: 'Hands free.', new_text: 'Hands free only.' }] }, {
+      document_templates: [{ id: 'doc-1', staff_kind: 'policy' }],
+      document_template_versions: [{ template_id: 'doc-1', version_id: 'ver-1', version_number: 1, title: 'Phones', body: 'Hands free.', staff_metadata: {}, published_at: null }],
+    }],
     // Outside-service writes (IB scope expansion item 1) build their preview
     // from a live third-party API call, never the DB — OUTSIDE_WRITE_FIXTURES
     // below supplies the token env vars + mocked fetch responses these rows
@@ -1530,7 +1537,7 @@ const UNCONFIRMED_CALLS = [
       ? { techRole: 'technician', techId: 'tech-1' }
       : toolName === 'propose_admin_edit'
       ? { fullAccess: true, isAdmin: true, staffAuthorization: 'Bearer synthetic-owner-token-0000' }
-      : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'remember_customer_decision', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'hold_newsletter', 'open_blog_preview', 'publish_blog_post', 'post_to_social'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
+      : ['link_customer_family', 'unlink_customer_family', 'save_field_dev_note', 'draft_staff_document', 'remember_customer_decision', 'refund_payment', 'charge_saved_card', 'apply_account_credit', 'change_invoice_amounts', 'send_payout', 'cancel_payout', 'staff_login', 'price_store_order', 'buy_store_order', 'hold_newsletter', 'open_blog_preview', 'publish_blog_post', 'post_to_social'].includes(toolName) ? { fullAccess: true, isAdmin: true } : undefined;
     // book_visit asks the app's own routes for the service list, the price and the time check.
     const fromCart = { products: [{ id: 'prod-1', name: 'Fixture Product', orderSize: { key: 'k', label: '78 fl oz' } }], lines: toolName === 'order_my_cart' ? [{ requestId: 'req-1', name: 'Fixture Product', store: { id: 'st-1', name: 'Fixture Store' } }] : [] };
     const appAnswers = /_my_cart$/.test(toolName) ? jest.spyOn(global, 'fetch').mockImplementation(async () => ({ ok: true, status: 200, json: async () => fromCart }))

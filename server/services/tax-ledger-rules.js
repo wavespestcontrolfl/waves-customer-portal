@@ -6,7 +6,8 @@
  * description writes the suggestion (same jsonb the Bank Import tab and
  * create-expense already read: categoryId/categoryName for an expense,
  * ignore+reason for personal/transfer, income for a processor payout,
- * review+note when the owner must decide). Status never changes here.
+ * review+note when the owner must decide). The one status change that needs
+ * no tap: bank-expense-booking.js books an owner's Always expense afterwards.
  *
  * decide(): the Inbox's one-tap outcome for a row. personal / transfer
  * park the row as 'ignored' with the reason recorded; later moves it to the
@@ -807,6 +808,7 @@ async function applyAfterImport(where, { budget = 2000, now = Date.now } = {}) {
       more = !!out.more;
       after = out.cursor || null; // no cursor with more: the same page again (its matching ran out of time)
     } while (more && totals.examined < budget && now() < deadline);
+    await require('./bank-expense-booking').bookAlwaysExpenses(); // it requires this module
     return totals;
   } catch (err) {
     logger.warn(`[tax-ledger] rule pass after ${where} failed: ${err.message}`);
@@ -978,5 +980,5 @@ module.exports = {
   KINDS, DECISIONS, OWNER_PRIORITY, VIEW_SQL, CLASSIFICATION_KEYS, INCOME_REASON, MAX_ENABLED_RULES, PASS_TIME_BUDGET_MS, LOOP_TIME_BUDGET_MS, PASS_CONCURRENCY, PASS_QUEUE, MATCH_HARD_CAP_MS, matchPage,
   NO_LIVE_CANDIDATES_SQL, MATCHER_EXAMINED_SQL, DECIDABLE_SQL, NO_MATCHER_FLAG_SQL, RULE_SNAPSHOT_SQL, NOT_DECIDED_SQL, NOT_DECIDED_OR_LATER_SQL, LATER_KEYS, ON_INCOME_SHELF_SQL, hasOpenDecision, assertPatternFast, probeStrings, PROBE_CONCURRENCY, PROBE_QUEUE, NO_RULE_MESSAGE, MAX_EXAMINE, hasLiveCandidates, matcherExamined, inboxBlock, ownerRuleFor, canonicalPattern,
   compilePattern, compileRules, matchRule, suggestionFor, patternFromDescription,
-  ensureSeedRules, applyRules, applyRulesForPattern, applyAfterImport, listRules, createRule, updateRule, decide,
+  ensureSeedRules, loadRules, applyRules, applyRulesForPattern, applyAfterImport, listRules, createRule, updateRule, decide,
 };

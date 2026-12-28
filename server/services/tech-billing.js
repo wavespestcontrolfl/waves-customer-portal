@@ -106,15 +106,20 @@ function invoiceForCaller(req, invoice) {
 
 const money = (amount) => `$${(Number(amount) || 0).toFixed(2)}`;
 
-// The bell for one finished billing action. An admin's own action raises nothing. The money is
-// already committed, so a failed bell is logged and never fails the request.
+const staffName = async (req) => req.technician?.name
+  || (req.technicianId && (await db('technicians').where({ id: req.technicianId }).first('name'))?.name)
+  || (isTechnicianRequest(req) ? 'A technician' : 'The office');
+
+// The bell for one finished billing action. An admin's own action raises nothing, except a refund
+// (`office`; owner 2026-12-28: "there is no dollar amount, but we get an admin notification for it").
+// The money is already committed, so a failed bell is logged and never fails the request.
 //   what: the thing to check, e.g. "$120.00 cash payment"
-//   did:  what the technician did, e.g. "recorded it"
+//   did:  what the person did, e.g. "recorded it"
 //   paymentId: the payment or refund it is about, when there is one: a retry stays quiet, a second one always rings.
 //              Without one, the same action on the same invoice rings again only once its bell is closed.
 // About an invoice, or (a refund: the payment may have none) about `customerId`.
-async function alertTechBilling(req, { invoice, customerId = invoice?.customer_id, what, did, paymentId }) {
-  if (!isTechnicianRequest(req)) return;
+async function alertTechBilling(req, { invoice, customerId = invoice?.customer_id, what, did, paymentId, office = false }) {
+  if (!office && !isTechnicianRequest(req)) return;
   const about = invoice
     ? { on: ` on invoice ${invoice.invoice_number || 'with no number'}`, link: `/admin/invoices?invoice=${invoice.id}`, subject: { type: 'invoice', id: String(invoice.id) } }
     : { on: '', link: `/admin/customers?customerId=${customerId}&tab=billing`, subject: { type: 'customer', id: String(customerId) } };
@@ -124,7 +129,7 @@ async function alertTechBilling(req, { invoice, customerId = invoice?.customer_i
     await require('./admin-alert-compose').raiseAdminAlert('billing', {
       area: 'Billing',
       action: fitAction('Billing', customerName, [(who) => `check ${who}'s ${what}`]),
-      why: `${req.technician?.name || 'A technician'} ${did}${about.on}.`,
+      why: `${await staffName(req)} ${did}${about.on}.`,
       severity: 'needs-you',
       link: about.link,
       subject: about.subject,
@@ -132,7 +137,7 @@ async function alertTechBilling(req, { invoice, customerId = invoice?.customer_i
       who: 'person',
     }, { bell: true, dedupeKey: `tech-billing:${about.subject.id}:${paymentId || what}`, dedupeOpenOnly: !paymentId, metadata: { technicianId: req.technicianId, customerId } });
   } catch (err) {
-    logger.error(`[tech-billing] admin bell failed for ${about.subject.type} ${about.subject.id} (technician ${req.technicianId}): ${err.message}`);
+    logger.error(`[tech-billing] admin bell failed for ${about.subject.type} ${about.subject.id} (staff ${req.technicianId}): ${err.message}`);
   }
 }
 
@@ -175,11 +180,16 @@ function refundForCaller(req, { id, status, refund_status, refund_amount, refund
 
 // A refund that threw may still have reached Stripe: its attempt marker (stripe.js) stays on the payment until
 // the outcome is known. The admins hear about that one too.
-async function alertUnsettledTechRefund(req, payment) {
-  if (!payment || !isTechnicianRequest(req)) return;
-  const row = await db('payments').where({ id: payment.id }).first(db.raw("metadata::jsonb ->> 'pending_refund_key' as pending")).catch(() => ({ pending: `unreadable:${payment.id}` }));
-  if (!row?.pending) return;
-  await alertTechBilling(req, { customerId: payment.customer_id, what: 'unfinished refund', did: 'started a refund and Stripe has not confirmed it', paymentId: row.pending });
+async function alertUnsettledRefund(req, payment) {
+  if (!payment) return;
+  let pending;
+  try {
+    pending = (await db('payments').where({ id: payment.id }).first(db.raw("metadata::jsonb ->> 'pending_refund_key' as pending")))?.pending;
+  } catch {
+    pending = `unreadable:${payment.id}`;
+  }
+  if (!pending) return;
+  await alertTechBilling(req, { customerId: payment.customer_id, what: 'unfinished refund', did: 'started a refund and Stripe has not confirmed it', paymentId: pending, office: true });
 }
 
 // Runs a technician's write and rings once for what it committed (the writer calls noteCommitted): not for a repeat or
@@ -210,5 +220,5 @@ async function alertTappedPrepay({ id: paymentId, metadata, amount_received: rec
 }
 
 module.exports = {
-  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, refusePayerInvoice, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
+  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, refusePayerInvoice, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
 };
