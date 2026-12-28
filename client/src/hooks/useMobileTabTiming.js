@@ -2,9 +2,13 @@ import { useEffect, useLayoutEffect } from "react";
 import { getStaffDeviceDataEpoch } from "../lib/adminAuth";
 
 // Only successful bottom-tab opens in this browser tab. No storage or extra
-// requests. The current account only scopes the session, never a sample.
+// requests: opens not reported yet ride along with the next page-view beacon
+// (lib/adminUsage.js), as a screen id and milliseconds. The current account
+// only scopes the session, never a sample.
 const screens = { schedule: "Schedule", communications: "Messages", pipeline: "Quotes", customers: "Customers" };
 const samples = new Map();
+const MAX_UNSENT = 10;
+let unsent = [];
 let pending;
 let account;
 let epoch;
@@ -27,6 +31,7 @@ export function useTabTimingSession(userId) {
       epoch = nextEpoch;
       cancelTiming();
       samples.clear();
+      unsent = [];
     }
   }, [userId]);
 
@@ -54,9 +59,17 @@ export function useTabReady(id, ...conditions) {
       list.push(Math.round(elapsed));
       if (list.length > 50) list.shift();
       samples.set(id, list);
+      unsent = [...unsent, { screen: id, ms: Math.round(elapsed) }].slice(-MAX_UNSENT);
     });
     return () => cancelAnimationFrame(frame);
   }, [id, ready]);
+}
+
+/** The opens measured since the last call, each handed over once. */
+export function takeTabTimings() {
+  const taken = unsent;
+  unsent = [];
+  return taken.length ? taken : undefined;
 }
 
 export function tabTimingSummary() {

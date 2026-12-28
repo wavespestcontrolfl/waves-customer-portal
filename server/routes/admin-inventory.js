@@ -67,7 +67,7 @@ const STAFF_INVENTORY_REQUEST = (req) => {
     // projection on GET / (codex P0). Techs use /tech/protocols for
     // protocol reference.
     return p === '/' || p === '/stats' || p === '/waveguard-forecast'
-      || p === '/unit-review' || p === '/restock-requests' || p === '/order-catalog' || p === '/photos' || p === '/tech-cart';
+      || p === '/unit-review' || p === '/restock-requests' || p === '/order-catalog' || p === '/photos' || p === '/tech-cart' || p === '/quick-order';
     // NOTE: /restock-requests/:id/order-evidence (adapter checkout
     // screenshots — billing account, totals) is owner-only, like every
     // other cost-bearing read here; the tab shows its button to admins only.
@@ -78,7 +78,7 @@ const STAFF_INVENTORY_REQUEST = (req) => {
   // NOTE: POST /restock-requests/:id/action is admin-only (enforced here AND
   // on the route handler itself so technicians cannot act on requests even
   // when GATE_STAFF_DEFAULT_DENY is off).
-  if (req.method === 'POST' && (['/restock-requests', '/item-asks', '/tech-cart/lines', '/tech-cart/order'].includes(p) || /^\/tech-cart\/[^/]+\/count$/.test(p))) return true;
+  if (req.method === 'POST' && (['/restock-requests', '/item-asks', '/tech-cart/lines', '/tech-cart/order', '/quick-order'].includes(p) || /^\/tech-cart\/[^/]+\/count$/.test(p))) return true;
   return /^\/[^/]+\/adjust$/.test(p)
     || /^\/waveguard-forecast\/[^/]+\/restock-request$/.test(p)
     || /^\/unit-review\/[^/]+\/fix$/.test(p);
@@ -3134,6 +3134,16 @@ router.post('/order-cart/buy', requireAdmin, techCartRoute((techCart, req) => {
   if (!UUID_RE.test(req.body?.quoteId)) throw Object.assign(new Error('Invalid cart'), { statusCode: 400 });
   return techCart.buyQuote({ quoteId: req.body.quoteId, totalCents: req.body.totalCents, payCard: req.body.payCard, adminId: req.technicianId });
 }, 'anyCartOrdersLive'));
+// Quick order on the Complete sheets (services/procurement/quick-order.js), both roles. A technician's answer has no price.
+const quickOrderRoute = (work) => async (req, res, next) => {
+  try {
+    return res.json(await work(require('../services/procurement/quick-order'), { isAdmin: req.techRole === 'admin', id: req.technicianId, name: req.technician?.name }, req));
+  } catch (err) {
+    return err.statusCode ? res.status(err.statusCode).json({ error: err.message, code: err.code }) : next(err);
+  }
+};
+router.get('/quick-order', quickOrderRoute((quick, person, req) => quick.readQuickOrders({ productIds: String(req.query.productIds || '').split(','), person })));
+router.post('/quick-order', quickOrderRoute((quick, person, req) => quick.quickOrder({ body: req.body, person, inventoryOperations, withoutOrderDetails })));
 // Amazon Business (services/procurement/amazon-orders.js), office only. start: Amazon's page to shop on, buys nothing. buy: sends one
 // cart once, at the total shown; needs GATE_AMAZON_PUNCHOUT. remove and answer (was the unclear order there?) work with it off too.
 const amazonRoute = (work) => async (req, res, next) => {

@@ -38,8 +38,8 @@ import '../../styles/tech-workflow.css';
 const API = import.meta.env.VITE_API_URL || '';
 const LONG_PRESS_MS = 500;
 
-export default function TechPhotoMarksModal({ serviceId, photo, darkSurface, onClose, onSaved }) {
-  const { portalClasses, inspectionAttr } = useTechSurfacePortal(darkSurface);
+export default function TechPhotoMarksModal({ serviceId, photo, onClose, onSaved }) {
+  const portalClasses = useTechSurfacePortal();
   const isMobile = useIsMobile();
   const [kinds, setKinds] = useState([]);
   const [activeKind, setActiveKind] = useState(null);
@@ -156,7 +156,7 @@ export default function TechPhotoMarksModal({ serviceId, photo, darkSurface, onC
   // desktop height cap stays expressed in tech-workflow.css.
   return createPortal(
     <UiSurface
-      density="touch" data-inspection-mode={inspectionAttr}
+      density="touch"
       className={cn('tech-visit-surface tech-visit-overlay tech-visit-overlay--stacked', isMobile && 'tech-visit-overlay--fullscreen', ...portalClasses)}
       style={{ '--tech-vh': `1${DVH}` }}
       // This modal mounts INSIDE the photo manager's React tree (only the DOM

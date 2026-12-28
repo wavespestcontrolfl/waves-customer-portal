@@ -3,6 +3,7 @@ const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { etParts } = require('../utils/datetime-et');
+const { readOnce } = require('../utils/read-once');
 const {
   buildMixOrder,
   calculateProductAmount,
@@ -2347,11 +2348,12 @@ router.get('/job-card/readiness', async (req, res, next) => {
     const ids = typeof raw === 'string' ? raw.split(',') : [];
     if (!ids.length || ids.length > 6 || ids.some(id => !UUID_RE.test(id))) return res.status(400).json({ error: 'Provide 1 to 6 serviceIds' });
     const stockOutlook = await currentStockOutlook();
+    const deps = { once: readOnce() };
     const visits = await Promise.all([...new Set(ids)].map(async serviceId => {
       const unavailable = { serviceId, checkedAt: null, issues: [{ kind: 'readiness', status: 'unknown', label: 'Check unavailable' }] };
       if (!(await techOwnsVisit(req, serviceId))) return unavailable;
       try {
-        const result = await jobCard.buildJobCard(serviceId, { readinessOnly: true, stockOutlook });
+        const result = await jobCard.buildJobCard(serviceId, { readinessOnly: true, stockOutlook, deps });
         return result && await techOwnsVisit(req, serviceId) ? result : unavailable;
       } catch {
         return unavailable;

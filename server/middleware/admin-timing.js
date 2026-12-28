@@ -17,6 +17,7 @@
  *     prevent unbounded memory growth.
  */
 const { AsyncLocalStorage } = require('async_hooks');
+const { monitorEventLoopDelay } = require('perf_hooks');
 const logger = require('../services/logger');
 
 const MAX_SAMPLES = 2000;
@@ -35,6 +36,15 @@ const timingStorage = new AsyncLocalStorage();
 const uidToStore = new Map();
 const samples = [];
 let startedAt = new Date().toISOString();
+
+// The longest time the server could answer nobody since the last slow request was logged: says whether a slow request was
+// slow by itself or stood behind other work in this process.
+const loopDelay = monitorEventLoopDelay({ resolution: 20 });
+function takeLongestStallMs() {
+  const longest = Math.round(loopDelay.max / 1e6);
+  loopDelay.reset();
+  return longest;
+}
 
 function round1(value) {
   return Math.round(value * 10) / 10;
@@ -174,6 +184,7 @@ function installKnexTiming(knexInstance) {
   if (!knexInstance || typeof knexInstance.on !== 'function') return false;
   if (knexInstance[INSTALLED_SYM]) return false;
   knexInstance[INSTALLED_SYM] = true;
+  loopDelay.enable();
   knexInstance.on('query', recordQueryStart);
   knexInstance.on('query-response', (_response, queryObj) => recordQueryEnd(queryObj));
   knexInstance.on('query-error', (_error, queryObj) => recordQueryEnd(queryObj));
@@ -246,7 +257,7 @@ function adminTimingMiddleware(req, res, next) {
     pushSample({ method, route, status, totalMs, dbMs, queries, at: Date.now() });
     if (totalMs >= SLOW_REQUEST_MS || queries >= SLOW_QUERY_COUNT) {
       logger.info('[admin-timing] slow request', {
-        method, route, status, totalMs, dbMs, queries,
+        method, route, status, totalMs, dbMs, queries, longestStallMs: takeLongestStallMs(),
       });
     }
   };

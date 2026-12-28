@@ -25,7 +25,7 @@ const { isOtherBranch } = require('./siteone-branches');
 const { savedCard } = require('./siteone-saved-card');
 const { tellStopped } = require('./cart-stop');
 const { askedQuote } = require('./cart-quote');
-const { aloneStop } = require('./tech-auto-buy');
+const { aloneStop, cameInStop } = require('./tech-auto-buy');
 const dispatch = require('./order-dispatch');
 
 const { SOURCE_CART_ORDER, CART_APPROVAL_MS } = dispatch;
@@ -47,8 +47,9 @@ const isTestRun = (env) => env.SITEONE_BOT_DRY_RUN !== 'false';
 const cartOf = (request) => restockMeta(request.metadata).cart || {};
 // One tap is one technician's, so the first line speaks for all.
 async function settingStop(conn, requests) {
-  const { bySetting } = cartOf(requests[0]);
-  return bySetting ? aloneStop(conn, requests, bySetting.since) : null;
+  const { bySetting, quick } = cartOf(requests[0]);
+  if (bySetting) return aloneStop(conn, requests, bySetting.since);
+  return quick ? cameInStop(conn, requests.map((request) => request.id)) : null; // the office's quick order (quick-order.js)
 }
 // Approvals say `test`. The ones from before the weekly limit said `testRun`, which is all a Mac still on that code looks for:
 // it hands a new approval back and never buys without asking about the week and the setting.
@@ -190,7 +191,7 @@ async function reserveRefusal(trx, { lines }, cents, { env, now }) {
   // Last, after every wait for a lock. Turned off later than this check, the click that follows it still goes out, as it does
   // for the gates and the limits.
   const off = await settingStop(trx, requests);
-  return off && { ok: false, reason: off, message: 'The technician may not buy this alone' };
+  return off && { ok: false, reason: off, message: 'This may not be bought with nobody looking' };
 }
 
 /** The whole total checked, and each line's share written on its row, in one transaction. */

@@ -2599,3 +2599,26 @@ describe('Florida state highway normalization in addressKey and CC scopeHistory 
     expect(estimateCoversAsk(card, noHistory, [], { sentAt: '2026-12-03T15:54:00Z' })).toBe(false);
   });
 });
+
+describe('customer_left (owner 2026-12-28)', () => {
+  const left = (over) => ({
+    id: 'c1', status: 'open', reason_code: 'quote_promised', severity: 'blocking', payload: {},
+    created_at: '2026-12-01T15:00:00Z', call_created_at: '2026-12-01T14:55:00Z', updated_at: '2026-12-01T15:00:00Z',
+    customer_pipeline_stage: 'churned', customer_churned_at: '2026-12-05', customer_stage_changed_at: '2026-12-05T16:00:00Z', customer_deleted_at: null, ...over,
+  });
+  const verdict = (over) => classifyTriageItem(left(over), { evidence: new Map() }, { now: new Date('2026-12-06T15:00:00Z') });
+
+  test('a quote or visit card closes once its customer left', () => {
+    for (const reason_code of ['quote_promised', 'not_confirmed', 'booking_time_conflict']) {
+      expect(verdict({ reason_code })).toEqual({ action: 'resolve', rule: 'customer_left' });
+    }
+  });
+  test('stays: a call after they left, a customer who came back, a merged record, and every card about something else', () => {
+    expect(verdict({ created_at: '2026-12-06T14:00:00Z' })).toBeNull();
+    expect(verdict({ customer_pipeline_stage: 'active_customer' })).toBeNull();
+    expect(verdict({ customer_deleted_at: '2026-12-05T16:00:00Z' })).toBeNull();
+    for (const reason_code of ['cancellation_request', 'complaint_or_callback', 'billing_or_account', 'caller_not_authorized', 'missing_service_address']) {
+      expect(verdict({ reason_code })).toBeNull();
+    }
+  });
+});

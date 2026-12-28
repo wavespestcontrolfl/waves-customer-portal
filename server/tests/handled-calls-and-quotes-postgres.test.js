@@ -17,6 +17,11 @@ const logger = require('../services/logger');
 const { listHeldVisits, dismissHeldVisit } = require('../services/call-held-visits');
 const { handledByEstimateId, lastCalledAtByEstimateId } = require('../services/estimate-call-list');
 const { findAcceptedUnscheduledIds, findBookedSinceSentIds } = require('../services/accepted-unscheduled-estimates');
+const { churnedAfter, quoteCustomerLeftSql } = require('../services/customer-stages');
+const { STILL_DECIDING_ACTION } = require('../services/estimate-change-request');
+const { leadsWaitingForEstimate, loadStaleDraftsBucket } = require('../services/lead-followup-queue');
+const { loadActionableUnsentDrafts } = require('../services/estimate-stuck-alert');
+const { _private: { loadUnkeptPromises } } = require('../services/promised-estimate-watcher');
 const { etDateString } = require('../utils/datetime-et');
 
 const SKIP = !process.env.DATABASE_URL;
@@ -270,6 +275,72 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
     });
   });
 
+  describe('what the caller did since the call (owner 2026-12-28)', () => {
+    const since = async () => (await listHeldVisits(day, { now })).map((row) => row.since_call);
+    const later = (minutes) => new Date(now.getTime() + minutes * 60000);
+    const text = (over) => mockTrx('sms_log').insert({ direction: 'inbound', from_phone: '+12025550123', to_phone: '+12025550100', message_body: 'Fixture', ...over });
+
+    test('a text or call from the same number shows, the newest one; ours and older ones do not', async () => {
+      await call(null, asksForToday);
+      await text({ created_at: later(-5) });
+      await text({ created_at: later(5), direction: 'outbound', from_phone: '+12025550100', to_phone: '+12025550123' });
+      await text({ created_at: later(5), from_phone: '+12025550199' });
+      expect(await since()).toEqual([null]);
+      await text({ created_at: later(10) });
+      expect(await since()).toEqual([{ kind: 'texted', at: later(10).toISOString() }]);
+      const again = randomUUID();
+      await mockTrx('call_log').insert({ id: again, direction: 'inbound', from_phone: '+12025550123', to_phone: '+12025550100', created_at: later(20) });
+      expect(await since()).toEqual([{ kind: 'called', at: later(20).toISOString() }]);
+    });
+
+    test('a cancel comes first, and the row stays for the office to settle', async () => {
+      const id = await customer();
+      await call(id, asksForToday);
+      const cancelCall = await call(id, {});
+      await mockTrx('call_log').where({ id: cancelCall }).update({ created_at: later(-1) });
+      await mockTrx('triage_items').insert({ call_log_id: cancelCall, reason_code: 'cancellation_request', category: 'cancellation', severity: 'high', status: 'open', payload: '{}' });
+      expect(await since()).toEqual([null]); // before the call on the list
+      await mockTrx('call_log').where({ id: cancelCall }).update({ created_at: later(3) });
+      await text({ customer_id: id, created_at: later(10) });
+      expect(await since()).toEqual([{ kind: 'canceled', at: later(3).toISOString() }]);
+    });
+
+    test('a caller linked to no customer: a later cancel from the same number shows as one', async () => {
+      await call(null, asksForToday);
+      const cancelCall = await call(null, {});
+      await mockTrx('call_log').where({ id: cancelCall }).update({ created_at: later(3) });
+      expect(await since()).toEqual([{ kind: 'called', at: later(3).toISOString() }]);
+      await mockTrx('triage_items').insert({ call_log_id: cancelCall, reason_code: 'cancellation_request', category: 'cancellation', severity: 'high', status: 'open', payload: '{}' });
+      expect(await since()).toEqual([{ kind: 'canceled', at: later(3).toISOString() }]);
+      await mockTrx('call_log').where({ id: cancelCall }).update({ from_phone: '+12025550199' });
+      expect(await since()).toEqual([null]);
+    });
+
+    test('callers who hide their number are never read as one another', async () => {
+      const held = await call(null, asksForToday);
+      const other = await call(null, {});
+      await mockTrx('call_log').whereIn('id', [held, other]).update({ from_phone: 'anonymous' });
+      await mockTrx('call_log').where({ id: other }).update({ created_at: later(3) });
+      await mockTrx('triage_items').insert({ call_log_id: other, reason_code: 'cancellation_request', category: 'cancellation', severity: 'high', status: 'open', payload: '{}' });
+      expect(await since()).toEqual([null]);
+    });
+
+    test('a cancel request in the app shows while it is open; an email shows once the mailbox links it', async () => {
+      const id = await customer();
+      await mockTrx('customers').where({ id }).update({ email: 'fixture.caller@example.com' });
+      await call(id, asksForToday);
+      // One of our own addresses on a customer's record: the mailbox leaves its mail unlinked, and so do we.
+      await mockTrx('emails').insert({ gmail_id: randomUUID(), gmail_thread_id: randomUUID(), from_address: 'fixture.caller@example.com', received_at: later(1) });
+      expect(await since()).toEqual([null]);
+      await mockTrx('emails').insert({ gmail_id: randomUUID(), gmail_thread_id: randomUUID(), customer_id: id, from_address: 'fixture.caller@example.com', received_at: later(4) });
+      expect(await since()).toEqual([{ kind: 'emailed', at: later(4).toISOString() }]);
+      const [request] = await mockTrx('service_requests').insert({ customer_id: id, category: 'cancellation', subject: 'Fixture', description: 'Fixture', status: 'new', created_at: later(2) }).returning('id');
+      expect(await since()).toEqual([{ kind: 'asked_to_cancel', at: later(2).toISOString() }]);
+      await mockTrx('service_requests').where({ id: request.id }).update({ status: 'resolved' });
+      expect((await since())[0].kind).toBe('emailed');
+    });
+  });
+
   describe('a customer with other visits', () => {
     // This suite's own quotes: another suite may leave one behind in the shared database.
     const rows = () => mockTrx('estimates').where({ customer_name: 'Fixture Caller' });
@@ -323,6 +394,97 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
       const open = await quote(null);
       await visit(await customer(), { source_estimate_id: open });
       expect([...await findBookedSinceSentIds(mockTrx, await rows())]).toEqual([open]);
+    });
+  });
+
+  describe('a customer who left (owner 2026-12-28)', () => {
+    const leaves = (id, at) => mockTrx('customers').where({ id }).update({ pipeline_stage: 'churned', active: false, churned_at: etDateString(at), pipeline_stage_changed_at: at });
+    const chased = async (id) => !(await findBookedSinceSentIds(mockTrx, await mockTrx('estimates').where({ id }))).has(id);
+
+    test('their open quote is off the call lists, until they open it again', async () => {
+      const id = await customer();
+      const open = await quote(id, { status: 'viewed', viewed_at: hours(-20), created_at: hours(-31) });
+      expect(await chased(open)).toBe(true);
+      await leaves(id, hours(-2));
+      expect(await chased(open)).toBe(false);
+      await mockTrx('estimates').where({ id: open }).update({ last_viewed_at: hours(-1) });
+      expect(await chased(open)).toBe(true);
+    });
+
+    test('a quote made after they left, or for a customer who came back, is still chased', async () => {
+      const id = await customer();
+      await leaves(id, hours(-50));
+      const open = await quote(id, { created_at: hours(-31) });
+      expect(await chased(open)).toBe(true);
+      await leaves(id, hours(-1));
+      expect(await chased(open)).toBe(false);
+      await mockTrx('customers').where({ id }).update({ pipeline_stage: 'active_customer' });
+      expect(await chased(open)).toBe(true);
+    });
+
+    test('a tap on the quote\'s link after they left brings it back; a tap before does not', async () => {
+      const id = await customer();
+      const open = await quote(id, { created_at: hours(-60) });
+      await leaves(id, hours(-5));
+      await mockTrx('short_codes').insert({ code: randomUUID(), target_url: 'https://example.invalid/book', entity_type: 'estimates', entity_id: open, click_count: 1, last_clicked_at: hours(-6) });
+      expect(await chased(open)).toBe(false);
+      await mockTrx('short_codes').where({ entity_id: open }).update({ last_clicked_at: hours(-1) });
+      expect(await chased(open)).toBe(true);
+    });
+
+    test('a "still deciding" answer after they left brings it back; one from before does not', async () => {
+      const id = await customer();
+      const open = await quote(id, { created_at: hours(-60) });
+      await leaves(id, hours(-5));
+      await mockTrx('activity_log').insert({ customer_id: id, estimate_id: open, action: STILL_DECIDING_ACTION, description: 'Fixture', metadata: '{}', created_at: hours(-6) });
+      expect(await chased(open)).toBe(false);
+      await mockTrx('activity_log').where({ estimate_id: open }).update({ metadata: JSON.stringify({ reason: 'price', reason_at: hours(-1).toISOString() }) });
+      expect(await chased(open)).toBe(true);
+    });
+
+    test('SQL and JS give the same answer around the day they left', async () => {
+      const id = await customer();
+      for (const sent of [-72, -49, -24, -3, -1, 0]) {
+        const [open, at] = [await quote(id, { sent_at: hours(sent), created_at: hours(sent) }), hours(-2)];
+        await leaves(id, at);
+        const { left } = await mockTrx('estimates').where({ id: open }).first(mockTrx.raw(`${quoteCustomerLeftSql('estimates')} AS left`));
+        expect(left).toBe(!!churnedAfter(await mockTrx('customers').where({ id }).first(), hours(sent)));
+      }
+    });
+
+    test('their lead and its unsent draft stop waiting, until they call again', async () => {
+      const id = await customer();
+      const [leadId, draft] = [randomUUID(), await quote(id, { status: 'draft', sent_at: null, created_at: hours(-40), monthly_total: 40, address: '1 Test Way', customer_phone: '+12025550123', delivered: false })];
+      await mockTrx('leads').insert({ id: leadId, customer_id: id, first_name: 'Fixture', last_name: 'Caller', phone: '+12025550123', status: 'new', created_at: hours(-40) });
+      const waits = async () => (await (await leadsWaitingForEstimate(mockTrx)).query.where('l.id', leadId).select('l.id')).length;
+      const drafts = async () => [
+        (await loadActionableUnsentDrafts({ conn: mockTrx, now })).some((row) => row.id === draft),
+        (await loadStaleDraftsBucket(mockTrx, now)).some((row) => row.estimateId === draft),
+      ];
+      await mockTrx('customers').where({ id }).update({ pipeline_stage: 'new_lead' });
+      expect(await waits()).toBe(1);
+      await mockTrx('leads').where({ id: leadId }).update({ estimate_id: draft });
+      expect(await drafts()).toEqual([true, true]);
+      await leaves(id, hours(-2));
+      expect(await waits()).toBe(0);
+      expect(await drafts()).toEqual([false, false]);
+      // A draft staff wrote after they left is new work, even for a lead from before.
+      await mockTrx('leads').where({ id: leadId }).update({ created_at: hours(-200) });
+      await leaves(id, hours(-90));
+      expect(await drafts()).toEqual([true, true]);
+      await leaves(id, hours(-2));
+      await mockTrx('sms_log').insert({ customer_id: id, direction: 'inbound', from_phone: '+12025550123', to_phone: '+12025550100', message_body: 'Fixture', created_at: hours(-1) });
+      expect(await waits()).toBe(1);
+    });
+
+    test('an estimate promised on a call is not owed once they left', async () => {
+      const id = await customer();
+      const callId = await call(id, {});
+      await mockTrx('call_log').where({ id: callId }).update({ created_at: hours(-60), ai_extraction_enriched: JSON.stringify({ service_request: { quote_promised: true } }) });
+      const owed = async () => (await loadUnkeptPromises(mockTrx, { limit: null })).some((row) => row.id === callId);
+      expect(await owed()).toBe(true);
+      await leaves(id, hours(-2));
+      expect(await owed()).toBe(false);
     });
   });
 

@@ -798,10 +798,7 @@ function fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, typedType = null 
   return offersFullForm(ctx);
 }
 
-const inspectionPhotoModalProps = (service) => {
-  const dark = isDiagnosticInspectionVisit(routedTypedOf(service));
-  return { darkSurface: dark, defaultPhotoType: dark ? 'issue' : 'after' };
-};
+const photoTypeFor = (service) => (isDiagnosticInspectionVisit(routedTypedOf(service)) ? 'issue' : 'after');
 
 // The context a sheet opens on, for the visit the schedule routed it with (nothing is read for no visit).
 function useSheetContext(service, request) {
@@ -895,14 +892,13 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
       suspended={sheetSuspended}
       details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: [locked, dictationPending, photoBusy, voiceBusy, tracing].some(Boolean) }}
       isMobile={isMobile}
-      darkSurface={isDiagnosticInspectionVisit(routedTypedOf(service))}
       dialogRef={dialogRef}
       titleId={titleId}
       onDismiss={close}
       hiddenProps={sheetOverlay ? INERT : photoManager.hiddenProps}
       {...frameProps}
       overlay={(photoManager.isOpen && (
-        <TechServicePhotosModal serviceId={service?.id} customerName={customerNameOf(ctx.visit, service)} {...inspectionPhotoModalProps(service)} onClose={photoManager.close} />
+        <TechServicePhotosModal serviceId={service?.id} customerName={customerNameOf(ctx.visit, service)} defaultPhotoType={photoTypeFor(service)} onClose={photoManager.close} />
       )) || sheetOverlay}
     >
       <SheetHeader bodyContact titleId={titleId} service={service} visit={ctx.visit} contact={ctx.contact} done={!!done} locked={locked} dictationPending={dictationPending || photoBusy || voiceBusy || tracing} submitting={[submitting, voiceBusy, wrapChecking, tracing].some(Boolean)} onFullForm={onFullForm} onClose={close} fullFormOffered={fullFormOffered} />

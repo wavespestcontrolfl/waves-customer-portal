@@ -126,8 +126,8 @@ describe('FastCompleteSheet — Rodent Inspection Mode', () => {
     render(<FastCompleteSheet service={makeInspectionService(threeHoursAgo)} request={request} voiceFillEnabled onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByText('Rodent Inspection details', {}, { timeout: 10000 });
 
-    // Opens in dark-mode Inspection Mode with inspection-specific note placeholder.
-    expect(document.querySelector('[data-inspection-mode="true"]')).not.toBeNull();
+    // Takes the admin theme like every other visit (owner 2026-12-28), with its own note placeholder.
+    expect(document.querySelector('.tech-visit-overlay').className).not.toMatch(/dark/);
     const noteBox = screen.getByPlaceholderText(/What you inspected, saw/i);
     expect(noteBox).toBeTruthy();
 

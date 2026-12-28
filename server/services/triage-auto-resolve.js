@@ -134,6 +134,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
 const { etCalendarDayOf } = require('../utils/datetime-et');
+const { churnedAfter } = require('./customer-stages');
 const { mismatchedCallIds, ADDRESS_CONFIRMATION_REASONS } = require('./address-ask-notice');
 const { v2PrimaryLabelForCategory, composeWordsForV2Category } = require('../utils/lead-service-interest');
 
@@ -303,6 +304,7 @@ const RULE_NOTES = {
   spam_aged: `Auto-dismissed: spam/wrong-number advisory unactioned after ${SPAM_AGE_DAYS} days.`,
   advisory_aged: `Auto-dismissed: informational flag unactioned after ${ADVISORY_AGE_DAYS} days.`,
   [QUIET_AGED_RULE]: `Auto-dismissed: no one acted on this card for ${QUIET_AGE_DAYS} days (owner 2026-11-09).`,
+  customer_left: 'Auto-resolved: the customer cancelled after this call, so its quote or visit is no longer owed.',
   visit_passed: 'Auto-resolved: the visit this call booked was completed, or its day has passed; the overlap / out-of-hours note is moot.',
   house_number_adopted: 'Auto-resolved: the customer record now carries the house number the caller stated; the disagreement is settled.',
 };
@@ -1313,6 +1315,11 @@ const CLASSIFY_RULES = [
   // loadSlotNoteVisitEvidence proves the visit is the call's own and done.
   { rule: 'visit_passed', action: 'resolve',
     when: (item, ev) => BOOKING_SLOT_NOTE_CODES.has(item.reason_code) && ev?.slot_note_visit_done === true },
+  // The customer left after the card (owner 2026-12-28). Quote and visit asks only: a complaint, a bill, a
+  // cancellation or an authorization card still needs a person.
+  { rule: 'customer_left', action: 'resolve',
+    when: (item) => LEFT_MOOT_CODES.has(item.reason_code) && !item.customer_deleted_at && item.customer_pipeline_stage === 'churned'
+      && !!churnedAfter({ pipeline_stage: 'churned', churned_at: item.customer_churned_at, pipeline_stage_changed_at: item.customer_stage_changed_at }, cardBoundary(item)) },
   { rule: 'spam_aged', action: 'dismiss', when: (item, ev, now) => item.reason_code === 'spam_or_wrong_number' && ageDays(item.created_at, now) >= SPAM_AGE_DAYS },
   { rule: 'advisory_aged', action: 'dismiss',
     when: (item, ev, now) => ADVISORY_AGE_CODES.has(item.reason_code) && item.severity === 'advisory' && ageDays(item.created_at, now) >= ADVISORY_AGE_DAYS },
@@ -1433,6 +1440,8 @@ function loadCandidateItems(conn, itemIds = null, callIds = null) {
       'c.created_at as customer_created_at',
       'c.deleted_at as customer_deleted_at',
       'c.pipeline_stage as customer_pipeline_stage',
+      'c.churned_at as customer_churned_at',
+      'c.pipeline_stage_changed_at as customer_stage_changed_at',
       'c.address_line1 as customer_address_line1',
       'c.address_line2 as customer_address_line2',
       'c.zip as customer_zip',
@@ -1461,6 +1470,9 @@ function loadCandidateItems(conn, itemIds = null, callIds = null) {
 // (call-recording-processor: an overlap with another visit, or a visit that
 // starts or runs past close, or one that adds a long drive). Advisory; they describe one visit's slot.
 const BOOKING_SLOT_NOTE_CODES = new Set(['booking_time_conflict', 'booking_out_of_hours', 'booking_long_drive']);
+
+// What a customer who left no longer needs (customer_left).
+const LEFT_MOOT_CODES = new Set(['quote_promised', 'not_confirmed', ...BOOKING_SLOT_NOTE_CODES]);
 
 const EVIDENCE_CODES = new Set([
   'quote_promised', 'email_unverified', 'caller_not_authorized', 'not_confirmed',

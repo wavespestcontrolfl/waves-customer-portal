@@ -100,7 +100,7 @@ async function scanProduct(product, vendors, deps = {}) {
       candidate = await fetchCandidate(adapter, vendor, product);
     } catch (err) {
       // A bot check or payload shape drift is reported distinctly from transient
-      // network errors so the weekly breakdown flags blocks and schema drift loudly.
+      // network errors so the run's breakdown flags blocks and schema drift loudly.
       const reason = (err && ERROR_SKIP_REASONS[err.code]) || 'fetch_error';
       skipped.push({ vendor: vendorLabel(vendor), reason, detail: err.message });
       continue;
@@ -160,7 +160,7 @@ function desktopUserAgent(browserVersion) {
 }
 
 // Live BATCH entry: launch ONE headless browser and scan many products through it
-// (a shared context, one page per fetch), so a weekly run doesn't pay a browser
+// (a shared context, one page per fetch), so a run doesn't pay a browser
 // launch per product. Lazy-requires playwright so importing scanner.js (engine +
 // pure helpers) never needs a browser — a missing browser rejects the whole batch
 // once (the caller maps that to a clean skip), while a per-PRODUCT scrape failure

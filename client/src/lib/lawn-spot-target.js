@@ -8,7 +8,6 @@
 // renders and submits exactly as before.
 import { normalizeApplicationMethod } from '@application-method';
 
-const lowerId = (value) => String(value ?? '').toLowerCase();
 const names = (list) => (Array.isArray(list) ? list.filter((name) => typeof name === 'string' && name.trim()) : []);
 
 /** The context's spotTargets block, normalized, or null. */
@@ -27,13 +26,12 @@ const isSpot = (row) => normalizeApplicationMethod(row?.method) === 'spot_treatm
 /**
  * The /complete row's target fields, decided AT PAYLOAD TIME from what the row is now: the tag the tech picked goes only while the row
  * is still a spot fungicide / insecticide row and the tag is on that product family's closed list (a row moved to a whole-lawn method,
- * or to a product of another family, sends none); the chinch-find hint goes only for a spot insecticide row the chinch entry opened or
- * the technician's standing "Found" tap marked (`chinchTap`, the lower-case product id, for a shared rung already on the sheet).
+ * or to a product of another family, sends none); the chinch-find hint goes only for a spot insecticide row the chinch card opened.
  * Always carries `targets` (an empty list when none), exactly `[]` while the context has no `spotTargets`. The server checks it again.
  */
-export function targetBodyFields(row, config = null, { chinchTap = null } = {}) {
+export function targetBodyFields(row, config = null) {
   const category = categoryOf(row);
   const live = !!config && !!row && isSpot(row) && ['fungicide', 'insecticide'].includes(category);
   const picked = live && typeof row.spotTarget === 'string' && config[category].includes(row.spotTarget) ? [row.spotTarget] : [];
-  return { targets: picked, ...(live && category === 'insecticide' && (row.guided === 'chinch' || (!!chinchTap && lowerId(row.productId) === chinchTap)) ? { targetFind: 'chinch' } : {}) };
+  return { targets: picked, ...(live && category === 'insecticide' && row.guided === 'chinch' ? { targetFind: 'chinch' } : {}) };
 }
