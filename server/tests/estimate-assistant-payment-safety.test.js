@@ -21,6 +21,9 @@ describe('estimate assistant: paying safely and product questions', () => {
     'Is it safe to accept this estimate?',
     'Is my card information secure?',
     'Is this website safe?',
+    'How secure is this page?',
+    'Is it safe to pay online?',
+    'Are my payment details encrypted?',
     'Is it safe to re-enter my password?',
   ])('"%s" gets the payment answer, not label copy', (question) => {
     expect(needsFixedAnswer(question)).toBe(true);
@@ -44,6 +47,10 @@ describe('estimate assistant: paying safely and product questions', () => {
     'Is it safe to pay online with kids around?',
     'Is it safe to re-enter after treatment?',
     'Is it safe to be in the house after I pay?',
+    'Is glyphosate safe if I accept this estimate?',
+    'Is the fungicide safe before I sign?',
+    'Is Termidor safe to use before I pay?',
+    'Is it safe for my parrot if I accept?',
   ])('"%s" never reaches a model and gets the label answer', (question) => {
     expect(needsFixedAnswer(question)).toBe(true);
     expect(answer(question)).toMatch(LABEL);

@@ -1196,14 +1196,22 @@ const FORCE_FALLBACK_QUESTION_PATTERN = /\b(safe|pets?|dogs?|cats?|kids?|child|c
 // use?", "Is it toxic?"). These get the reviewed label answer, never a model.
 const PRODUCT_SAFETY_QUESTION = /\b(safe|safely|safety|pesticides?|insecticides?|herbicides?|fungicides?|termiticides?|rodenticides?|chemicals?|products?|ingredients?|glyphosate|organic|(?:non-?)?toxic\w*|poison(?:s|ed|ing|ous)?(?!\s+ivy)|harm|harmful|hazard\w*|hurt|sick|allerg\w*|asthma|pregnan\w*|baby|babies|infants?|toddlers?|fish)\b|\b(?:what|which)\s+sprays?\b|\bwhat\s+(?:do|does|will|would)\s+(?:you|they|the\s+tech\w*)\s+(?:use|put|apply|spray)\b/i;
 const MONEY_QUESTION = /\b(prices?|costs?|bill(?:s|ed|ing)?|pay(?:s|ing|ments?)?|paid|charg\w*|fees?|discounts?)\b/i;
-// "Is it safe to enter my card here?" asks about paying or this page. Any word
-// about treatments, people, pets or the property keeps it a label question.
-const SAFE_OR_SECURE = /\b(safe|safely|secure|securely|security(?!\s+deposit)|encrypt\w*)\b/i;
-const PAYING_OR_THIS_PAGE = /\b(cards?|debit|bank|pay(?:ing|ments?)?|password|accept(?:ing)?|sign(?:ing)?|online|web\s?site|web\s?page|this\s+(?:page|site|link)|personal\s+info\w*)\b/i;
-const TREATMENT_OR_HOME = /\b(pesticides?|insecticides?|herbicides?|chemicals?|products?|toxic\w*|poison\w*|spray\w*|treat\w*|appl(?:y|ied|ying|ications?)|pets?|dogs?|cats?|kids?|child|children|baby|babies|pregnan\w*|family|fish|plants?|lawn|yard|grass|house|home|inside|outside|dry|re-?enter(?:ing)?(?!\s+(?:my|your|the)\s+(?:password|card|payment|credit)))\b/i;
+// "Is it safe to enter my card here?" asks about paying or this page. Every word
+// must be in this list: one unknown word (a product, a pet, a room) makes it a
+// label question, so no product or safety question gets the payment answer.
+const SAFE_OR_SECURE = /\b(safe|safely|secure|securely|security|encrypted)\b/i;
+const PAYING_OR_THIS_PAGE = /\b(cards?|bank|pay|paying|payments?|password|accept|accepting|sign|signing|online|website|site|page|link)\b/i;
+const PAYMENT_SAFETY_WORDS = new Set((
+  'is are it this that the a my your our i we you me how do does can will to for of on with and or be '
+  + 'safe safely secure securely security encrypted enter entering re-enter reenter give giving put type typing use using '
+  + 'save saved store stored share send submit kept keep credit debit card cards number info information personal details data '
+  + 'bank account pay paying payment payments password accept accepting sign signing estimate quote '
+  + 'online here web website site page link'
+).split(' '));
 
 function asksIfPayingIsSafe(question) {
-  return SAFE_OR_SECURE.test(question) && PAYING_OR_THIS_PAGE.test(question) && !TREATMENT_OR_HOME.test(question);
+  if (!SAFE_OR_SECURE.test(question) || !PAYING_OR_THIS_PAGE.test(question)) return false;
+  return question.toLowerCase().split(/[^\p{L}\p{N}-]+/u).filter(Boolean).every((word) => PAYMENT_SAFETY_WORDS.has(word));
 }
 
 function needsFixedAnswer(question) {
