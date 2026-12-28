@@ -83,7 +83,8 @@ async function main(argv = process.argv.slice(2)) {
   const { recordLeaseFreeJobEnd } = require('../utils/cron-lock');
   const { ORDER_CHANNEL, LISTENER_JOB, waitingCartOrders } = require('../services/procurement/tech-cart');
   const { waitingQuotes } = require('../services/procurement/cart-quote');
-  const waiting = async () => [...await waitingCartOrders(db), ...(await waitingQuotes(db)).map(({ quote }) => quote.id)];
+  const { answeredTaps } = require('../services/procurement/tech-auto-buy');
+  const waiting = async () => [...await waitingCartOrders(db), ...(await waitingQuotes(db)).map(({ quote }) => quote.id), ...(await answeredTaps(db)).map(({ rows }) => `answered:${rows[0].id}`)];
   const stop = (err) => { console.error(`siteone-mac-listener stopped: ${err.message}`); process.exit(1); };
   const listener = createListener({ waiting, runOnce: () => runCommand(command) });
   const check = () => listener.check().catch(stop);

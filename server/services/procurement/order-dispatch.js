@@ -44,7 +44,8 @@
  *      only a screen + dry-run stop). The vendor's read-back total is
  *      re-checked after placement as a detector: over cap → needs_review
  *      'over_cap_after_placement' + bell, request ordered, counted.
- *   4. Caps: AUTO_ORDER_MAX_PER_ORDER_CENTS and AUTO_ORDER_MAX_MONTHLY_CENTS
+ *   4. Caps (a cart order keeps a weekly one instead: cart-order-dispatch.js):
+ *      AUTO_ORDER_MAX_PER_ORDER_CENTS and AUTO_ORDER_MAX_MONTHLY_CENTS
  *      — BOTH required (unset = no order ever fires, needs_review
  *      'caps_unconfigured'). The check is an atomic RESERVATION: one
  *      transaction takes pg_advisory_xact_lock(CAPS_LOCK_KEY), sums this ET
@@ -94,7 +95,7 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { gateEnvValue, fullAutoInventoryLive, techCartOrdersLive, officeCartOrdersLive } = require('../../config/feature-gates');
-const { startOfETMonth, addETDays, etDateString } = require('../../utils/datetime-et');
+const { startOfETMonth, startOfETDay, etWeekStart, addETDays, etDateString } = require('../../utils/datetime-et');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
 const { auditVendorOrder } = require('../audit-log');
 const { parsePackSize, parsePackCount, countUnitsCompatible, convertToOz } = require('../product-costing');
@@ -207,7 +208,7 @@ function parseCents(v) {
   return Number.isInteger(n) && n >= 0 ? n : null;
 }
 function caps(env = process.env) {
-  return { perOrder: parseCents(env.AUTO_ORDER_MAX_PER_ORDER_CENTS), monthly: parseCents(env.AUTO_ORDER_MAX_MONTHLY_CENTS) };
+  return { perOrder: parseCents(env.AUTO_ORDER_MAX_PER_ORDER_CENTS), weekly: parseCents(env.AUTO_ORDER_MAX_WEEKLY_CENTS), monthly: parseCents(env.AUTO_ORDER_MAX_MONTHLY_CENTS) };
 }
 
 function meta(raw) {
@@ -596,22 +597,39 @@ async function orderedQuantityFor(conn, requestId) {
 // for it: a canceled line keeps counting, here and in the technician's week, until every line of its order is canceled.
 const orderStillLiveSql = (alias) => `EXISTS (SELECT 1 FROM vendor_orders sib WHERE sib.request_payload->>'orderId' = ${alias}.request_payload->>'orderId' AND NULLIF(sib.evidence->>'revokedAt', '') IS NULL)`;
 
+const ALL_SOURCES = 'all';
 async function monthlySpentCents(conn, { now = new Date(), excludeId = null, sourceFilter = null } = {}) {
   const monthStart = startOfETMonth(now);
-  const nextMonthStart = startOfETMonth(addETDays(monthStart, 32));
+  return spentBetweenCents(conn, { from: monthStart, until: startOfETMonth(addETDays(monthStart, 32)), excludeId, sourceFilter });
+}
+
+/**
+ * The one weekly limit (owner 2026-12-26: "ok 500 ac week to start"): the whole company's orders together, Monday to Sunday
+ * Eastern, whoever or whatever sent them (full-auto inventory too) and whether or not a restock request is behind them. Null when `cents` more still fits, else a
+ * refusal. It holds cart orders only: automatic reorders and full-auto inventory have limits of their own from the owner, so
+ * they count here but are not stopped by it. No limit set = no order. Only reads: to spend, call it inside the CAPS_LOCK_KEY transaction that writes the amount.
+ */
+async function weeklyCapRefusal(conn, { cents, now = new Date(), excludeId = null, env = process.env }) {
+  const { weekly } = caps(env);
+  if (weekly == null) return { ok: false, reason: 'caps_unconfigured', message: 'AUTO_ORDER_MAX_WEEKLY_CENTS must be set' };
+  const from = startOfETDay(etWeekStart(now));
+  const spent = await spentBetweenCents(conn, { from, until: startOfETDay(addETDays(from, 7)), excludeId, sourceFilter: ALL_SOURCES });
+  return spent + cents > weekly ? { ok: false, reason: 'over_weekly_cap', message: `${dollars(cents)} would take this week to ${dollars(spent + cents)}, over the weekly limit ${dollars(weekly)}` } : null;
+}
+
+async function spentBetweenCents(conn, { from, until, excludeId, sourceFilter = null }) {
   // A revoked order (evidence.revokedAt — cancelled with the vendor) no longer
   // consumes headroom, matching the live-order guards: its replacement must
   // be able to dispatch (pre-push P1).
   let q = conn('vendor_orders')
     .whereNot('status', 'failed')
     .whereRaw(`(NULLIF(evidence->>'revokedAt', '') IS NULL OR ${orderStillLiveSql('vendor_orders')})`)
-    .where('created_at', '>=', monthStart)
-    .where('created_at', '<', nextMonthStart)
+    .where('created_at', '>=', from)
+    .where('created_at', '<', until)
     .where(function dispatched() { this.where('status', 'placing').orWhereRaw(maybePlacedSql('vendor_orders')); });
-  if (sourceFilter === SOURCE_AUTO_INVENTORY) {
-    q = q.whereRaw('EXISTS (SELECT 1 FROM product_restock_requests prr_cap WHERE prr_cap.id = vendor_orders.restock_request_id AND prr_cap.source = ?)', [SOURCE_AUTO_INVENTORY]);
-  } else {
-    q = q.whereRaw('NOT EXISTS (SELECT 1 FROM product_restock_requests prr_cap WHERE prr_cap.id = vendor_orders.restock_request_id AND prr_cap.source = ?)', [SOURCE_AUTO_INVENTORY]);
+  // The month keeps full-auto inventory apart, under its own limit; the week counts everything.
+  if (sourceFilter !== ALL_SOURCES) {
+    q = q.whereRaw(`${sourceFilter === SOURCE_AUTO_INVENTORY ? '' : 'NOT '}EXISTS (SELECT 1 FROM product_restock_requests prr_cap WHERE prr_cap.id = vendor_orders.restock_request_id AND prr_cap.source = ?)`, [SOURCE_AUTO_INVENTORY]);
   }
   if (excludeId) q = q.whereNotIn('id', [].concat(excludeId)); // one row, or every row of one cart order
   const row = await q.sum({ total: 'amount_cents' }).first();
@@ -2352,6 +2370,7 @@ module.exports = {
   outstandingVendorOrder,
   reserveUnderCaps,
   monthlySpentCents,
+  weeklyCapRefusal,
   orderStillLiveSql,
   caps,
   capInputError,

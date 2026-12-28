@@ -302,7 +302,7 @@ describe('the Mac run', () => {
     withEnv({ SITEONE_ORDER_RUNNER: 'mac', SITEONE_CDP_URL: 'http://127.0.0.1:9222' });
     const cdp = require('../services/procurement/adapters/siteone-cdp');
     const spy = jest.spyOn(cdp, 'configured').mockReturnValue(true);
-    await macRun({ runExclusive: async (n, fn) => fn(), dispatch: runDispatch, quotes: async () => [] });
+    await macRun({ runExclusive: async (n, fn) => fn(), dispatch: runDispatch, quotes: async () => [], settle: async () => {} });
     spy.mockRestore();
     const used = runDispatch.mock.calls[0][0].adapters.siteone;
     // The Chrome adapter, wrapped so every cap check re-reads the live Railway switches.
@@ -319,7 +319,7 @@ describe('the Mac run', () => {
     const runDispatch = jest.fn(async () => ({ results: [] }));
     const exclusive = jest.fn(async (name, fn) => fn());
     withEnv({ SITEONE_ORDER_RUNNER: 'mac', SITEONE_CDP_URL: 'http://127.0.0.1:9222' });
-    await macRun({ adapters: { siteone: {} }, runExclusive: exclusive, dispatch: runDispatch, quotes: async () => [] });
+    await macRun({ adapters: { siteone: {} }, runExclusive: exclusive, dispatch: runDispatch, quotes: async () => [], settle: async () => {} });
     expect(exclusive.mock.calls[0][0]).toBe('siteone-mac-order');
     // The one env the adapter reads too: process.env itself, never a caller's copy.
     expect(runDispatch).toHaveBeenCalledWith({ adapters: { siteone: {} }, onlyAdapters: ['siteone'], reconcile: false, cartOnly: true, env: process.env });
@@ -353,6 +353,7 @@ describe('the Mac run', () => {
     const liveCapped = { ...on, AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000' };
     expect(liveStopReason(liveCapped, capped)).toBeNull();
     expect(liveStopReason({ ...liveCapped, AUTO_ORDER_MAX_MONTHLY_CENTS: '10000' }, capped)).toMatch(/AUTO_ORDER_MAX_MONTHLY_CENTS changed/);
+    expect(liveStopReason({ ...liveCapped, AUTO_ORDER_MAX_WEEKLY_CENTS: '50000' }, capped)).toMatch(/AUTO_ORDER_MAX_WEEKLY_CENTS changed/);
     expect(liveStopReason({ ...liveCapped, AUTO_ORDER_MAX_PER_ORDER_CENTS: '5000' }, capped)).toMatch(/AUTO_ORDER_MAX_PER_ORDER_CENTS changed/);
 
     let live = on;
@@ -378,8 +379,10 @@ describe('the Mac run', () => {
     const was = { ...process.env };
     Object.assign(process.env, { SITEONE_ORDER_RUNNER: 'mac', SITEONE_CDP_URL: 'http://127.0.0.1:9222', SITEONE_APPROVED_STORE_ID: '238', SITEONE_BRANCHES: '238|Lakewood Ranch;9|Sarasota|Sarasota,9' });
     try {
+      const settle = jest.fn(async () => {});
       const runDispatch = jest.fn(async ({ env }) => { if (env.SITEONE_APPROVED_STORE_ID === '238') throw new Error('Chrome is not reachable'); return { results: [] }; });
-      await expect(macRun({ adapters: { siteone: {} }, runExclusive: async (n, fn) => fn(), dispatch: runDispatch })).rejects.toThrow('store 238: Chrome is not reachable');
+      await expect(macRun({ adapters: { siteone: {} }, runExclusive: async (n, fn) => fn(), dispatch: runDispatch, settle })).rejects.toThrow('store 238: Chrome is not reachable');
+      expect(settle).toHaveBeenCalledTimes(1); // a tap that waited too long still goes to the office
       expect(runDispatch.mock.calls.map(([{ env }]) => env.SITEONE_APPROVED_STORE_ID)).toEqual(['238', '9']);
     } finally {
       for (const key of ['SITEONE_APPROVED_STORE_ID', 'SITEONE_BRANCHES']) if (was[key] === undefined) delete process.env[key]; else process.env[key] = was[key];
@@ -389,8 +392,8 @@ describe('the Mac run', () => {
   test('orders go first, then what waits for a price at each branch; a price check follows the live switches too', async () => {
     withEnv({ SITEONE_ORDER_RUNNER: 'mac', SITEONE_CDP_URL: 'http://127.0.0.1:9222' });
     const order = [];
-    const result = await macRun({ adapters: { siteone: {} }, runExclusive: async (n, fn) => fn(), dispatch: async () => { order.push('orders'); return { results: [] }; }, quotes: async () => { order.push('prices'); return [{}, {}]; } });
-    expect([order, result.priced]).toEqual([['orders', 'prices'], 2]);
+    const result = await macRun({ adapters: { siteone: {} }, runExclusive: async (n, fn) => fn(), dispatch: async () => { order.push('orders'); return { results: [] }; }, quotes: async () => { order.push('prices'); return [{}, {}]; }, settle: async () => { order.push('technicians'); } });
+    expect([order, result.priced]).toEqual([['orders', 'prices', 'technicians'], 2]);
     const quoteOrder = jest.fn(async (args) => args.beforeSubmit(100, 'order'));
     const off = withLiveSwitches({ quoteOrder }, { readLive: async () => ({ GATE_AUTO_ORDER: 'false' }), launch: {} });
     await expect(off.quoteOrder({ beforeSubmit: jest.fn() })).rejects.toMatchObject({ runLevel: true });

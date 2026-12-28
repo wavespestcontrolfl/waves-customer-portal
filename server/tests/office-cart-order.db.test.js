@@ -18,7 +18,7 @@ const { _internals: { adapterKeyFor } } = require('../services/procurement/order
 const { priceAndBuy } = require('./helpers/cart-two-taps');
 
 jest.setTimeout(60000);
-const GATES = { AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_MONTHLY_CENTS: '200000', GATE_TECH_CART_ORDERS: 'true', GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
+const GATES = { AUTO_ORDER_MAX_PER_ORDER_CENTS: '70000', AUTO_ORDER_MAX_WEEKLY_CENTS: '200000', GATE_TECH_CART_ORDERS: 'true', GATE_OFFICE_CART_ORDERS: 'true', GATE_AUTO_ORDER: 'true', GATE_AUTO_ORDER_SITEONE: 'true', SITEONE_ORDER_RUNNER: 'mac' };
 const env = { ...GATES };
 const SKIP = !process.env.DATABASE_URL;
 (SKIP ? describe.skip : describe)("Order in the office's cart, on PostgreSQL", () => {
@@ -245,7 +245,7 @@ const SKIP = !process.env.DATABASE_URL;
       await mockTrx('technicians').where({ id: admin }).update({ supply_store: 'SiteOne Sarasota' });
       const id = await put(300, { source: 'tech_cart' });
       expect((await techCart.readTechCart({ techId: admin })).pickup).toMatchObject({ usual: '9' });
-      expect(await techCart.orderCart({ requestIds: [id], techId: admin, techName: 'Sam Example', branchId: '9' })).toMatchObject({ state: 'asked', why: 'over_limit' });
+      expect(await techCart.orderCart({ requestIds: [id], techId: admin, techName: 'Sam Example', branchId: '9' })).toMatchObject({ state: 'asked', why: null });
       expect((await techCart.readOfficeApprovals()).asked.find((line) => line.requestId === id)).toMatchObject({ branch: 'Sarasota' });
       await priceAndBuy(mockTrx, { requestId: id, totalCents: 64200, adminId: admin, env: branchEnvs(branched)[1] });
       expect(await row(id)).toMatchObject({ source: 'cart_order', metadata: { branchStoreId: '9' } });

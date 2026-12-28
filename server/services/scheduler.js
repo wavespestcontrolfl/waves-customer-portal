@@ -4772,6 +4772,8 @@ function initScheduledJobs() {
   // (purchase_receipt_lines' own UNIQUE constraint is the hard backstop).
   // =========================================================================
   cron.schedule('*/15 * * * *', async () => {
+    // Technicians who buy on their own: what the order Mac left undecided or untold when it stopped (it logs its own errors).
+    await require('./procurement/tech-auto-buy').settleTechBuys().catch(() => {});
     if (!gateEnvValue('GATE_PURCHASE_RECEIPT_RESTOCK')) return;
     try {
       await runExclusive('purchase-receipt-restock', async () => {
