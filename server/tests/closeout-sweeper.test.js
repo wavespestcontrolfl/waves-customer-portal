@@ -332,7 +332,22 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
       "(ss.scheduled_date::text = ? OR (ss.status = 'on_site' AND ss.scheduled_date::text >= ? AND ss.scheduled_date::text <= ?))",
       ['2026-12-19', '2026-12-12', '2026-12-19'],
     ]);
-    expect(mockNotifyDoneColumns).not.toHaveBeenCalledWith(expect.objectContaining({
+    expect(mockNotifyDoneColumns).not.toHaveBeenCalled();
+  });
+
+  test('an empty check closes the open alert without claiming its items were closed or billed', async () => {
+    const chain = {
+      select: jest.fn(async () => (conn.mock.calls.at(-1)[0] === 'notifications' ? [{ id: 'notif-old' }] : [])),
+      update: jest.fn(async () => 1),
+    };
+    for (const method of ['leftJoin', 'where', 'whereIn', 'whereNull', 'whereRaw']) chain[method] = jest.fn(() => chain);
+    const conn = Object.assign(jest.fn(() => chain), { raw: jest.fn((sql) => sql) });
+
+    const res = await runCloseoutSweep({ now: new Date('2026-12-01T23:05:00Z'), conn });
+
+    expect(res).toMatchObject({ stuckCount: 0, unbilledCount: 0, alerted: false, closedBells: 1 });
+    expect(chain.update).toHaveBeenCalledTimes(1);
+    expect(mockNotifyDoneColumns).toHaveBeenCalledWith(expect.objectContaining({
       resolution: 'Nothing to close out in the latest check',
     }));
   });
