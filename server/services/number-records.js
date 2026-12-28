@@ -68,8 +68,8 @@ function judgeTerm(term, visits) {
   return { ...term, done: done.length, planned: own.length, over: sum(done, (visit) => cents(visit.revenue)) - share };
 }
 
-// Paid years, against their visits: how many were sold, what the job costs book for them, and visits after the year ended.
-async function prepaidPlans(conn, now) {
+/** Every paid year of the last 12 months beside its own visits; `over` is what the job costs book above their share, in cents. */
+async function paidYears(conn, now) {
   const terms = (await coveredTermsAsOf(conn, null).join('customers as c', 'c.id', 't.customer_id').where('t.coverage_visit_count', '>', 0).where('t.prepay_amount', '>', 0)
     .where('t.term_end', '>=', since(now, 365)).modify(whereNotInternalTestCustomer, 't.customer_id')
     .select('t.id', 't.source_estimate_id', 't.customer_id', 't.term_start', 't.term_end', 't.prepay_amount', 't.coverage_visit_count', 't.coverage_service_type', nameOf(conn)))
@@ -81,31 +81,43 @@ async function prepaidPlans(conn, now) {
       conn.raw('EXISTS (SELECT 1 FROM invoices i WHERE i.scheduled_service_id = s.id AND i.status <> ALL(?)) AS billed', [DEAD_BILL])))
     .map((row) => ({ ...row, day: dateOnlyString(row.scheduled_date) }));
   for (const term of terms) term.property_id = visits.find((visit) => visit.annual_prepay_term_id === term.id && visit.property_id)?.property_id;
-  const judged = terms.map((term) => judgeTerm(term, visits));
+  return { visits, terms: terms.map((term) => judgeTerm(term, visits)) };
+}
+
+const overbooked = ({ over }) => over >= 100; // a dollar or more, never the cents of an uneven split
+
+// Paid years, against their visits: how many were sold, what the job costs book for them, and visits after the year ended.
+async function prepaidPlans(conn, now) {
+  const { visits, terms: judged } = await paidYears(conn, now);
   const short = judged.filter((term) => term.planned < term.sold);
   const more = judged.filter((term) => term.done > term.sold);
-  const twice = judged.filter((term) => term.over >= 100); // a dollar or more, never the cents of an uneven split
-  const covered = new Set(terms.flatMap((term) => visitsOf(term, visits)));
-  const after = visits.filter((visit) => visit.status === 'completed' && !visit.billed && !covered.has(visit) && terms.some((term) => term.end < visit.day && ownVisit({ ...term, id: null }, visit)));
+  const twice = judged.filter(overbooked);
+  const covered = new Set(judged.flatMap((term) => visitsOf(term, visits)));
+  const after = visits.filter((visit) => visit.status === 'completed' && !visit.billed && !covered.has(visit) && judged.some((term) => term.end < visit.day && ownVisit({ ...term, id: null }, visit)));
   return answer('Prepaid plans', [
     short.length && `${short.length} with fewer visits done and booked than were sold${some(short)}`,
     more.length && `${more.length} with more visits done than were sold${some(more)}`,
     twice.length && `${twice.length} with ${usd(sum(twice, (term) => term.over))} more in the job costs than their visits' share of the year${some(twice)}`,
     after.length && `${many(after.length, 'visit')} after the paid year ended, with no bill${some(after)}`,
-  ].filter(Boolean), `all ${terms.length} match the visits sold and paid`);
+  ].filter(Boolean), `all ${judged.length} match the visits sold and paid`);
 }
 
-// Bills with no sales tax, against the property they were for: the portal's own tax rule, told that the property is commercial.
-async function salesTax(conn, now) {
+/** Bills of the last 90 days, and the ones with no sales tax for a commercial property: the portal's own tax rule, told that it is one. `due` in cents. */
+async function billsForTax(conn, now) {
   const bills = await conn('invoices as i').join('customers as c', 'c.id', 'i.customer_id').leftJoin('scheduled_services as s', 's.id', 'i.scheduled_service_id')
     .leftJoin('customer_properties as p', 'p.id', 's.property_id').whereNotIn('i.status', DEAD_BILL).where('i.total', '>', 0).whereNull('i.payer_id')
     .whereRaw("(i.created_at AT TIME ZONE 'America/New_York')::date BETWEEN ? AND ?", [since(now, DAYS), since(now, 1)]).modify(whereNotInternalTestCustomer, 'i.customer_id')
-    .select('i.customer_id', 'i.total', 'i.tax_amount', 'i.scheduled_service_id', conn.raw("COALESCE(NULLIF(s.service_type, ''), NULLIF(i.service_type, ''), NULLIF(i.title, '')) AS service_type"), nameOf(conn), conn.raw("COALESCE(NULLIF(p.property_type, ''), NULLIF(c.property_type, '')) AS kind"));
+    .select('i.id', 'i.created_at', 'i.customer_id', 'i.total', 'i.tax_amount', 'i.scheduled_service_id', conn.raw("COALESCE(NULLIF(s.service_type, ''), NULLIF(i.service_type, ''), NULLIF(i.title, '')) AS service_type"), nameOf(conn), conn.raw("COALESCE(NULLIF(p.property_type, ''), NULLIF(c.property_type, '')) AS kind"));
   const untaxed = [];
   for (const bill of bills.filter((row) => ['commercial', 'business'].includes(row.kind) && cents(row.tax_amount) === 0)) {
     const due = await TaxCalculator.calculateTax(bill.customer_id, bill.service_type, Number(bill.total), { database: conn, isCommercial: true, scheduledServiceId: bill.scheduled_service_id });
     if (cents(due.amount) > 0) untaxed.push({ ...bill, due: cents(due.amount) });
   }
+  return { bills, untaxed };
+}
+
+async function salesTax(conn, now) {
+  const { bills, untaxed } = await billsForTax(conn, now);
   const unknown = bills.filter((row) => !row.kind);
   return answer(`Sales tax, ${DAYS} days`, [
     untaxed.length && `${many(untaxed.length, 'bill')} for a commercial property with no tax, about ${usd(sum(untaxed, (bill) => bill.due))}${some(untaxed)}`,
@@ -119,4 +131,4 @@ const WEEKLY_CHECKS = [
   ['number_prepaid', 'Prepaid plans', prepaidPlans], ['number_tax', 'Sales tax', salesTax],
 ];
 
-module.exports = { WEEKLY_CHECKS };
+module.exports = { WEEKLY_CHECKS, billsForTax, overbooked, paidYears };

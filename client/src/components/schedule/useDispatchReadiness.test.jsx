@@ -60,6 +60,19 @@ describe('page readiness reader', () => {
     now.mockRestore();
   });
 
+  it('makes one read of the events a page back on screen gets', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000);
+    const fetch = vi.fn(async () => response([{ serviceId: 'one', issues: [] }]));
+    vi.stubGlobal('fetch', fetch);
+    const props = { services: [service('one')], date: '2026-09-04', active: true };
+    renderHook(input => useDispatchReadiness(input), { initialProps: props });
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    now.mockReturnValue(1_030_000);
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus')); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    now.mockRestore();
+  });
+
   it('hides on gate-off and does no work outside the day view', async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ enabled: false }) });
     vi.stubGlobal('fetch', fetch);
