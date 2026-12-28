@@ -100,8 +100,7 @@ const EQUIPMENT_SECTIONS = [{
   heading: "Tank Mixes",
 }, {
   key: "job-costs",
-  label: "Jobs",
-  heading: "Job Costs",
+  label: "Job Costs",
 }, {
   key: "calibrations",
   label: "Calibrations",
@@ -127,7 +126,7 @@ function BuyPanel({ showToast, isAdminRole }) {
 }
 // What opened a form from the Buy list. Another section leaves it behind.
 const ASK_LINK = ["item_ask", "ask", "price", "from"];
-const VISIBLE_SECTIONS = ["assets", "buy", "maintenance", "calibrations", "analytics"].map(key => EQUIPMENT_LEAF_BY_KEY[key]);
+const VISIBLE_SECTIONS = ["assets", "buy", "maintenance", "calibrations", "analytics", "job-costs"].map(key => EQUIPMENT_LEAF_BY_KEY[key]);
 function normalizeEquipmentTab(value) {
   const key = EQUIPMENT_TAB_ALIASES[value] || value;
   return EQUIPMENT_TAB_KEYS.has(key) ? key : "assets";
@@ -136,7 +135,7 @@ function normalizeEquipmentTab(value) {
 // Job Costing + the Dashboard (?tab=analytics) carry financial data (labor
 // cost, margins): owner-only under the 2026-08-25 role lockdown. Techs keep
 // assets, maintenance, calibrations, and tank mixes. Direct ?tab= bookmarks
-// still open hidden Mixes and Jobs for authorized logins.
+// still open hidden Mixes for authorized logins.
 const OWNER_ONLY_EQUIPMENT_TABS = new Set(["job-costs", "analytics"]);
 export default function EquipmentPage() {
   const [searchParams, setSearchParams] = useSearchParams();
