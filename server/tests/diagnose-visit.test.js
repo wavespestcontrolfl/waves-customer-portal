@@ -14,13 +14,13 @@ beforeEach(() => {
 });
 
 test('reads the grass of the visit\'s own property', async () => {
-  expect(await diagnoseVisit({}, 'v1')).toEqual({ id: 'v1', row: mockVisit, line: 'lawn', grassType: 'bahia', otherGrasses: ['zoysiagrass'], cultivar: null, taurusHigh: true, fleaFollowup: false, unread: false });
+  expect(await diagnoseVisit({}, 'v1')).toEqual({ id: 'v1', row: mockVisit, line: 'lawn', grassType: 'bahia', otherGrasses: ['zoysiagrass'], cultivar: null, taurusHigh: true, fleaFollowup: false, unread: [] });
   expect(loadVisitGrassProfile).toHaveBeenCalledWith(mockVisit, expect.any(Function), { strict: true });
 });
 
 test('a grass that could not be read is not known', async () => {
   loadVisitGrassProfile.mockRejectedValue(new Error('down'));
-  expect(await diagnoseVisit({}, 'v1')).toMatchObject({ grassType: null, unread: true });
+  expect(await diagnoseVisit({}, 'v1')).toMatchObject({ grassType: null, unread: ['grass'] });
 });
 
 test.each([['Quarterly Pest Control', 'pest'], ['Palm Injection', 'tree_shrub'], ['Tree & Shrub Care', 'tree_shrub'],

@@ -49,7 +49,7 @@ export function useDiagnosis(read) {
   };
   const diagnose = async (ask) => {
     const finish = start("read");
-    await read(photos, ask).then((answer) => finish({ answer }), (err) => finish({ error: err.message }));
+    await read(photos, ask).then((answer) => finish({ answer }), (err) => finish({ error: err.message, answer: ask?.label && state.answer })); // a label check that failed keeps the label
   };
   const remove = (id) => start()({}, photos.filter((photo) => photo.id !== id));
   return { photos, ...state, add, remove, diagnose };
