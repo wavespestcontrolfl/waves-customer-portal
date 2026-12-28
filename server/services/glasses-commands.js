@@ -249,4 +249,4 @@ async function tellPhone(holder, requestId, { body = 'Your answer is ready.', si
   }
 }
 
-module.exports = { UUID_RE, SAY, run, willBeHeard, press, tellPhone, spokenAnswer, FULL_LANE };
+module.exports = { UUID_RE, SAY, answerOf, run, willBeHeard, press, tellPhone, spokenAnswer, FULL_LANE };

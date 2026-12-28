@@ -6,7 +6,7 @@
  * finished one, the same bytes once, no more than the page would put on. The pass holder's own visits only, also for an
  * admin: the lock on the visit's row decides (service-photos.js). Neither the photo nor the visit goes to the log.
  */
-const { uploadServicePhotoForVisit } = require('./service-photos');
+const { uploadVisitPhoto } = require('./lawn-front-photo');
 
 const MAX_VISIT_PHOTOS = 10; // MAX_VISIT_PHOTOS in the page's file
 const JPEG = Buffer.from([0xff, 0xd8, 0xff]);
@@ -16,7 +16,7 @@ const isJpeg = (photo) => Buffer.isBuffer(photo) && photo.subarray(0, 3).equals(
 /** { saved: true }, or { refused: <status>, error } for a photo that has to stay on the phone. */
 async function save({ tech }, { visitId, takenAt, photo }) {
   try {
-    await uploadServicePhotoForVisit({
+    await uploadVisitPhoto({
       scheduledServiceId: visitId,
       actor: { techRole: 'technician', technicianId: tech.id },
       openVisitOnly: true,

@@ -619,3 +619,121 @@ describe('termite treatments', () => {
     }
   });
 });
+
+describe('regular lawn visits (owner "Yes" 2026-12-28 to the short readback)', () => {
+  const Lawn = require('../services/lawn-fast-complete');
+  const Front = require('../services/lawn-front-photo');
+  const Areas = require('../services/property-service-areas');
+  const FERT = '00000000-0000-4000-8000-0000000000a1'; const WEED = '00000000-0000-4000-8000-0000000000a2'; const HELD = '00000000-0000-4000-8000-0000000000a3';
+  const planned = (over) => ({ productId: FERT, name: 'Lawn Food 24-0-11', amount: 20, amountUnit: 'lb', applicationMethod: 'granular_broadcast', ratePer1000: 4, rateUnit: 'lb', treatedSqft: 5000, ...over });
+  const LAWN_GATES = ['GATE_IB_COMPLETE_LAWN', 'GATE_LAWN_FAST_COMPLETE', 'GATE_LAWN_VISIT_ASSESSMENT'];
+  const said = (over = {}) => ({ products: undefined, areas: undefined, report: undefined, lawn: { as_planned: true }, ...over });
+  let lawn; let photo; let confirmPhoto;
+  const aloudOf = (card, params) => plainCard({ toolName: 'complete_visit', params, preview: card, contract: contract(card) }).aloud;
+
+  beforeEach(() => {
+    for (const gate of LAWN_GATES) process.env[gate] = 'true';
+    row.service_type = 'Monthly Lawn Care Service';
+    profile = { ...profile, category: 'lawn_care', serviceKey: 'lawn_care_monthly' };
+    photo = { id: 'as1', seen: ['weed pressure'] };
+    lawn = { ok: true, eligible: true, visitType: 'recurring', readFailures: [], plannedProductsUnavailable: null, spotRules: true,
+      service: { ...ctx.service, serviceKey: 'lawn_care_monthly', serviceType: row.service_type, technicianId: 't1' },
+      assessment: { exists: true, id: 'as1', confirmed: false, unusableReason: null },
+      plannedProducts: { source: 'plan', addOns: [], items: [planned(), planned({ productId: WEED, name: 'Weed Stop', amount: 10, amountUnit: 'fl oz', applicationMethod: 'broadcast_spray', ratePer1000: 2, rateUnit: 'fl oz' })] } };
+    jest.spyOn(require('../services/away-watch'), 'visitInAwayWatchWindow').mockResolvedValue(false);
+    jest.spyOn(Lawn, 'buildLawnFastContext').mockImplementation(async () => lawn);
+    jest.spyOn(PestRecap, 'loadRecapCatalogProducts').mockResolvedValue([
+      { id: FERT, name: 'Lawn Food 24-0-11', formulation: 'granular' }, { id: WEED, name: 'Weed Stop', formulation: 'SC' }, { id: HELD, name: 'Fungus Hold', formulation: 'SC' }]);
+    jest.spyOn(Areas, 'propertyServiceAreasEnabled').mockReturnValue(true);
+    jest.spyOn(Areas, 'readAreaMeasurements').mockResolvedValue({ propertyId: 'prop1', version: 'v1', areas: { lawn: { sqft: 5200 } } });
+    jest.spyOn(Front, 'photoOf').mockImplementation(async () => photo);
+    confirmPhoto = jest.spyOn(Front, 'confirmPhoto').mockResolvedValue();
+  });
+  afterEach(() => { for (const gate of LAWN_GATES) delete process.env[gate]; });
+
+  test.each(LAWN_GATES)('with %s off, the visit goes to its own sheet', async (gate) => {
+    process.env[gate] = 'false';
+    expect(await preview(said())).toMatchObject({ code: 'wrong_visit_type' });
+  });
+
+  test('"as planned" records the plan and reads back only the photo and the bill', async () => {
+    const card = await preview(said());
+    expect(aloudOf(card, said())).toBe('Finish Monthly Lawn Care Service for Pat Tester, as planned. The front yard photo shows weed pressure. '
+      + `${/The bill is .*$/.exec(aloudOf(card, said()))[0]}`);
+    expect(aloudOf(card, said())).toMatch(/The bill is \$107\.00.*Press twice to finish and send\.$/);
+    const text = cardText(card);
+    expect(text).toMatch(/Lawn Food 24-0-11: 20 lb, .*5,000 square feet/);
+    expect(text).toMatch(/We treated your lawn today with Lawn Food 24-0-11 and Weed Stop\./);
+    expect(confirmPhoto).not.toHaveBeenCalled();
+    expect(await confirm(card, OFFICE, said())).toMatchObject({ success: true });
+    expect(confirmPhoto).toHaveBeenCalledWith('as1', 'staff-1');
+    expect(confirmPhoto.mock.invocationCallOrder[0]).toBeLessThan(complete.mock.invocationCallOrder[0]);
+    expect(complete.mock.calls[0][0].body).toMatchObject({
+      lawnFast: { visitType: 'recurring' }, lawnAssessmentId: 'as1', includePayLink: true, requestReview: true,
+      expectedVisit: { technicianId: 't1', serviceKey: 'lawn_care_monthly' },
+      propertyServiceArea: { propertyId: 'prop1', version: 'v1', kind: 'lawn', treatedSqft: 5200 },
+      products: [
+        { productId: FERT, totalAmount: 20, amountUnit: 'lb', rate: 4, rateUnit: 'lb', areaValue: 5000, areaUnit: 'sqft' },
+        { productId: WEED, totalAmount: 10, amountUnit: 'fl_oz', rate: 2, rateUnit: 'fl_oz', areaValue: 5000 },
+      ],
+    });
+    expect(complete.mock.calls[0][0].body).not.toHaveProperty('lawnProtocolCompletion');
+  });
+
+  test('what differed is read out in full, and a planned product not used is recorded as skipped', async () => {
+    const params = said({ products: [{ name: 'lawn food', amount: 15, unit: 'lb' }], lawn: { as_planned: true, not_used: ['weed stop'] } });
+    const card = await preview(params);
+    expect(aloudOf(card, params)).toMatch(/^Finish Monthly Lawn Care Service for Pat Tester\. 15 pounds of Lawn Food 24-0-11, .*Planned but not used: Weed Stop\. The front yard photo shows weed pressure\./);
+    expect(card._version.body).toMatchObject({ lawnProtocolCompletion: { skippedProducts: [{ productId: WEED, productName: 'Weed Stop' }] }, products: [{ totalAmount: 15, applicationMethod: 'granular_broadcast' }] });
+    expect(card._version.body.products[0]).not.toHaveProperty('rate');
+  });
+
+  test('without "as planned" only what he named counts, and the rest is told as not used', async () => {
+    const card = await preview(said({ lawn: undefined, products: [{ name: 'weed stop', amount: 8, unit: 'oz' }] }));
+    expect(card).toMatchObject({ products: [{ name: 'Weed Stop', amount: '8 fl oz' }], counted: ['Planned but not used: Lawn Food 24-0-11', 'The front yard photo shows weed pressure'] });
+  });
+
+  test('a spot spray has no planned amount: he says it', async () => {
+    lawn.plannedProducts.items[1].applicationMethod = 'spot_treatment';
+    expect((await preview(said())).missing).toEqual(['how much Weed Stop']);
+  });
+
+  test('the model can not pass a planned row of its own', async () => {
+    const card = await preview(said({ lawn: undefined, products: [{ name: 'weed stop', planned: { productId: FERT, amount: 999, amountUnit: 'lb', applicationMethod: 'granular_broadcast' } }] }));
+    expect(card.missing).toEqual(['how much Weed Stop', expect.stringMatching(/^the unit for Weed Stop/)]);
+  });
+
+  test('no photo, or one still being read, is asked for before any card', async () => {
+    photo = { asks: 'for a photo of the front yard, then to say it again a minute later' };
+    expect(await preview(said())).toMatchObject({ code: 'missing_details', missing: [photo.asks] });
+  });
+
+  test('a finding that changed after the card needs a fresh card', async () => {
+    const card = await preview(said());
+    photo = { id: 'as1', seen: ['weed pressure', 'chinch bug damage'] };
+    expect(await confirm(card, OFFICE, said())).toMatchObject({ code: 'preview_changed' });
+    expect(confirmPhoto).not.toHaveBeenCalled();
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['new sod', () => { lawn.newSod = { date: 'x' }; }],
+    ['the May insect check', () => { lawn.plannedProducts.tetrinoScout = { asked: true }; }],
+    ['a one-time lawn visit', () => { lawn.visitType = 'one_time'; }],
+    ['a photo of another property', () => { lawn.assessment.unusableReason = 'property_scope'; }],
+    ['a failed read', () => { lawn.readFailures = ['planned_products']; }],
+  ])('%s goes to its own sheet', async (_name, change) => {
+    change();
+    expect(await preview(said())).toMatchObject({ error: expect.any(String), code: expect.not.stringMatching(/missing_details/) });
+  });
+
+  test('a product the sheet holds today is refused by name', async () => {
+    lawn.plannedProducts.takeAllProductIds = [HELD];
+    expect(await preview(said({ products: [{ name: 'fungus hold', amount: 3, unit: 'oz', method: 'spot_treatment' }] }))).toMatchObject({ code: 'own_questions', error: expect.stringMatching(/Fungus Hold/) });
+  });
+
+  test('last visit\'s list is never "the plan"', async () => {
+    lawn.plannedProducts.source = null;
+    expect((await preview(said())).missing).toEqual(['which products were used, and how much of each']);
+  });
+});

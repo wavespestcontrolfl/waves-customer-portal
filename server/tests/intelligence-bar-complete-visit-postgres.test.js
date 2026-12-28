@@ -27,6 +27,11 @@ jest.mock('../services/stripe', () => ({ chargeInvoiceWithSavedCard: jest.fn(),
   retrievePaymentIntent: jest.fn(async () => null),
   cancelPaymentIntent: jest.fn(async () => null),
 }));
+// The front yard photo of a lawn visit: the file store and the model are faked, the read and its rows are real.
+jest.mock('@aws-sdk/client-s3', () => ({ ...jest.requireActual('@aws-sdk/client-s3'), S3Client: jest.fn(() => ({ send: async () => ({}) })) }));
+jest.mock('@aws-sdk/s3-request-presigner', () => ({ getSignedUrl: jest.fn(async () => 'https://example.test/photo.jpg') }));
+jest.mock('../services/llm/call', () => ({ ...jest.requireActual('../services/llm/call'), dispatchWithFallback: jest.fn(async () => ({ ok: false, failures: [] })) }));
+jest.mock('../services/lawn-visit-delivery', () => ({ ...jest.requireActual('../services/lawn-visit-delivery'), deliverConfirmedAssessment: jest.fn(async () => ({})) }));
 jest.mock('../services/feature-flags', () => ({ isUserFeatureEnabled: jest.fn(async () => false) }));
 jest.mock('../services/notification-triggers', () => ({ triggerNotification: jest.fn(async () => ({ suppressed: true })) }));
 jest.mock('../services/push-notifications', () => ({ sendToAdminUsers: jest.fn(async () => ({ sent: 0 })) }));
@@ -61,7 +66,7 @@ let mockPg;
 jest.setTimeout(120000);
 
 postgres('complete_visit on real Postgres', () => {
-  const GATES = ['GATE_IB_PLATFORM', 'GATE_IB_COMPLETE_VISIT', 'GATE_IB_COMPLETE_TREE_LAWN', 'GATE_IB_COMPLETE_TRAP_MOSQUITO', 'GATE_IB_COMPLETE_TERMITE', 'GATE_RESERVICE_ASKS'];
+  const GATES = ['GATE_IB_PLATFORM', 'GATE_IB_COMPLETE_VISIT', 'GATE_IB_COMPLETE_TREE_LAWN', 'GATE_IB_COMPLETE_TRAP_MOSQUITO', 'GATE_IB_COMPLETE_TERMITE', 'GATE_IB_COMPLETE_LAWN', 'GATE_LAWN_FAST_COMPLETE', 'GATE_LAWN_VISIT_ASSESSMENT', 'GATE_RESERVICE_ASKS'];
   const saved = {}; const made = [];
   const product = { id: randomUUID(), name: `Fixture Barrier ${randomUUID().slice(0, 8)}` };
   let tool; let techId;
@@ -212,6 +217,81 @@ postgres('complete_visit on real Postgres', () => {
     expect(checks).toEqual(mapped ? ['activity', 'ok', 'inaccessible'] : []);
     expect(await printed(record.id)).toContain('Finished the work at the back of the home.');
     expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+  });
+
+  describe('a regular lawn visit', () => {
+    const { answer, finding } = require('./helpers/lawn-visit-fixtures');
+    const { dispatchWithFallback } = require('../services/llm/call');
+    const front = require('../services/lawn-front-photo');
+    const Lawn = require('../services/lawn-fast-complete');
+    const said = { products: undefined, areas: undefined, report: undefined, lawn: { as_planned: true } };
+    const bucket = require('../config').s3;
+    let was; let jpeg;
+    beforeAll(async () => {
+      was = bucket.bucket; bucket.bucket = 'test-photos';
+      jpeg = await require('sharp')({ create: { width: 40, height: 30, channels: 3, background: { r: 60, g: 130, b: 50 } } }).jpeg().toBuffer();
+      const real = Lawn.buildLawnFastContext;
+      jest.spyOn(Lawn, 'buildLawnFastContext').mockImplementation(async (...args) => {
+        const ctx = await real(...args);
+        const item = { productId: product.id, name: product.name, amount: 4, amountUnit: 'fl oz', applicationMethod: 'broadcast_spray', ratePer1000: 0.8, rateUnit: 'fl oz', treatedSqft: 5000 };
+        return { ...ctx, readFailures: [], plannedProductsUnavailable: null, plannedProducts: { source: 'plan', items: [item], addOns: [] } };
+      });
+    });
+    beforeEach(() => { dispatchWithFallback.mockClear(); });
+    afterAll(() => { bucket.bucket = was; Lawn.buildLawnFastContext.mockRestore(); });
+    const reads = (over) => dispatchWithFallback.mockResolvedValueOnce({ ok: true, provider: 'gemini', model: 'fixture', usage: {}, failures: [],
+      json: answer({ photo_quality: [{ photo: 1, quality: 'adequate', issue: '' }], findings: [finding({ photo_refs: [1] })], ...over }) });
+    const take = (f, originalName = 'glasses.jpg', buffer = jpeg) => front.uploadVisitPhoto({ scheduledServiceId: f.id, actor: { techRole: 'technician', technicianId: techId }, openVisitOnly: true, buffer, originalName, mimeType: 'image/jpeg' });
+    const assessments = (f) => mockPg('lawn_assessments').where({ service_id: f.id });
+    const until = async (check) => { for (let i = 0; i < 100; i += 1) { if (await check()) return; await new Promise((r) => { setTimeout(r, 50); }); } throw new Error('never happened'); };
+    const waiting = (f) => mockPg('scheduled_service_photo_staging').where({ scheduled_service_id: f.id });
+
+    test('the first glasses photo is read once; "as planned" confirms it, completes, invoices and texts once', async () => {
+      const f = await seed('lawn_care_monthly', { price: 65 });
+      expect(await run(f, null, said)).toMatchObject({ missing: [expect.stringMatching(/for a photo of the front yard/)] });
+      reads();
+      await take(f);
+      await until(async () => (await assessments(f)).length === 1 && (await waiting(f)).length === 0);
+      await take(f); // the same photo again: known, not kept twice
+      expect(await waiting(f)).toHaveLength(0);
+      await take(f, 'glasses.jpg', await require('sharp')(jpeg).negate().jpeg().toBuffer());
+      await new Promise((r) => { setTimeout(r, 300); });
+      expect(await waiting(f)).toHaveLength(1);
+      expect(dispatchWithFallback).toHaveBeenCalledTimes(1);
+      const card = await run(f, null, said);
+      expect(card).toMatchObject({ preview: true, products: [{ name: product.name, as_planned: true }], counted: [expect.stringMatching(/^The front yard photo shows /)] });
+      expect((await assessments(f))[0].confirmed_by_tech).toBe(false);
+      expect(sendCustomerMessage).not.toHaveBeenCalled();
+
+      expect(await run(f, card, said)).toMatchObject({ success: true });
+      expect((await assessments(f))[0].confirmed_by_tech).toBe(true);
+      expect(await statusOf(f)).toBe('completed');
+      const record = await mockPg('service_records').where({ customer_id: f.customerId }).first();
+      expect(await mockPg('service_products').where({ service_record_id: record.id })).toEqual([expect.objectContaining({ product_name: product.name, application_method: 'broadcast_spray', amount_unit: 'fl_oz' })]);
+      expect((await mockPg('invoices').where({ customer_id: f.customerId })).map((invoice) => Number(invoice.total))).toEqual([card.bill.invoice]);
+      expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+    });
+
+    test('an assessment confirmed on the sheet, with no run behind it, completes and claims nothing about the photo', async () => {
+      const f = await seed('lawn_care_monthly');
+      const { property_id } = await mockPg('scheduled_services').where({ id: f.id }).first('property_id');
+      await mockPg('lawn_assessments').insert({ customer_id: f.customerId, service_id: f.id, property_id, service_date: etDateString(), confirmed_by_tech: true, confirmed_at: new Date() });
+      const card = await run(f, null, said);
+      expect(card).toMatchObject({ counted: ['The lawn photos were confirmed on the lawn sheet'] });
+      expect(await run(f, card, said)).toMatchObject({ success: true });
+      expect(await statusOf(f)).toBe('completed');
+    });
+
+    test('no other photo, no other visit and nothing while switched off is read', async () => {
+      const f = await seed('lawn_care_monthly', { price: 65 });
+      await take(f, 'photo.jpg');
+      await take(await seed('pest_general_quarterly', { price: 100 }));
+      process.env.GATE_IB_COMPLETE_LAWN = 'false';
+      try { await take(f); } finally { process.env.GATE_IB_COMPLETE_LAWN = 'true'; }
+      await new Promise((r) => { setTimeout(r, 400); });
+      expect(dispatchWithFallback).not.toHaveBeenCalled();
+      expect(await run(f, null, said)).toMatchObject({ missing: [expect.stringMatching(/still being checked/)] });
+    });
   });
 
   test.each(['pest_rodent_quarterly', 'pest_termite_bait_quarterly', 'pest_initial_german_knockdown', 'german_roach'])('%s is sent to its own sheet', async (key) => {

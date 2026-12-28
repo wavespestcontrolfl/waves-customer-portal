@@ -342,11 +342,11 @@ const {
   sanitizeCustomerFacingPhotoCaption,
   updateStagedServicePhotoCaption,
   deleteStagedServicePhoto,
-  uploadServicePhotoForVisit,
   parseExpectedServicePhotoVisit,
   servicePhotoVisitSnapshot,
   VALID_PHOTO_TYPES,
 } = require('../services/service-photos');
+const { uploadVisitPhoto } = require('../services/lawn-front-photo');
 const {
   photoMarksGateOn,
   markKindsForLane,
@@ -984,7 +984,7 @@ router.post('/:id/photos', (req, res, next) => {
       return res.status(403).json({ error: 'Not assigned to this service' });
     }
     const caption = sanitizeCustomerFacingPhotoCaption(req.body.caption);
-    const result = await uploadServicePhotoForVisit({
+    const result = await uploadVisitPhoto({
       scheduledServiceId: req.params.id,
       actor: { techRole: req.techRole, technicianId: req.technicianId },
       expectedVisit: req.body.expectedVisit,

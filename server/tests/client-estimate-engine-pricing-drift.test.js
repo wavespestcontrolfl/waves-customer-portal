@@ -397,6 +397,7 @@ describe('deprecated client estimator pricing drift guards', () => {
     expect(ONE_TIME.mosquito.overAcreIncrementPrice).toBe(26);
     expect(ONE_TIME.mosquito.floor).toBe(199);
     expect(source).toContain(`export const ONE_TIME_MOSQUITO_FLOOR = ${ONE_TIME.mosquito.floor};`);
+    expect(source).toContain(`export const PLAN_CUSTOMER_MINIMUM = ${require('../services/pricing-engine/one-time-minimum').PLAN_CUSTOMER_MINIMUM};`);
 
     // Anchors + 500-sf interpolation must mirror the server curve
     // (service-pricing.js ONE_TIME_MOSQUITO_ANCHOR_SQFT + interpolateMosquitoPrice).

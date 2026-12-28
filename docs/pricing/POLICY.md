@@ -160,6 +160,9 @@ Rules in v4.3:
 2. **One-time services** never see the tier discount. Recurring customers
    get a flat 15% perk (`recurringCustomerOneTimePerk`) on one-time
    services instead. The two never combine on the same line item.
+   A one-time pest or mosquito visit is never under $199, or $149 for a
+   customer already on a plan (owner 2026-12-28, new quotes; quotes made
+   before keep $199; `one-time-minimum.js`).
 3. **Excluded services** (`WAVEGUARD.excludedFromPercentDiscount`) get
    no percentage discount. Some get a fixed flat credit:
    - `termite_bait` (owner ruling 2026-11-28, new quotes only): stays in

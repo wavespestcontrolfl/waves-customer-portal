@@ -25,7 +25,7 @@ const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
 const { UUID_RE } = require('./task-context');
 const { dateOnlyString } = require('../../utils/date-only');
 const { etDateString } = require('../../utils/datetime-et');
-const { METHOD_WORDS, PRODUCT_METHOD_WORDS, AREAS, RODENTS, TRAP_ACTIONS, TERMITES, TERMITE_EVIDENCE, TERMITE_AREAS, PEST, RESERVICE_KEYS, lineOf } = require('./complete-visit-lines');
+const { METHOD_WORDS, PRODUCT_METHOD_WORDS, AREAS, RODENTS, TRAP_ACTIONS, TERMITES, TERMITE_EVIDENCE, TERMITE_AREAS, PEST, RESERVICE_KEYS, matchProduct, lineOf } = require('./complete-visit-lines');
 const { WORK: TERMITE_WORK, SOIL_MIXES } = require('../termite-visit-record');
 
 // Loaded on use: both reach a route file, which this module's own load must not.
@@ -38,11 +38,11 @@ const TSP_PER_FL_OZ = 6;
 const COMPLETE_VISIT_TOOLS = [
   {
     name: 'complete_visit',
-    description: `Complete ONE of today's regular pest control visits or pest re-services, or, where switched on, a regular tree & shrub visit, a lawn re-service, a rodent trapping visit, a mosquito visit or a termite treatment, as its Complete sheet does. The first call returns a PREVIEW and changes nothing; the operator approves on the confirmation card.
+    description: `Complete ONE of today's regular pest control visits or pest re-services, or, where switched on, a regular tree & shrub visit, a lawn re-service, a regular lawn visit, a rodent trapping visit, a mosquito visit or a termite treatment, as its Complete sheet does. The first call returns a PREVIEW and changes nothing; the operator approves on the confirmation card.
 NEVER GUESS OR FILL IN: pass only products, amounts, units, methods and areas the operator said. Leave out what they did not say; the tool answers with what is missing, then ask them. Never take an amount from an earlier visit or a label.
 report is what the customer reads: write it only from what the operator said was done, in plain sentences, with no promises and no word like "safe" or "guaranteed". The card shows it word for word.
 Effects: records the visit and its products, takes them out of stock, makes the invoice or saved-card charge the card names, sends the customer their report, and asks for a review when one is due. The text and the review ask can't be turned off here: for that, or to add photos, the operator uses the visit's own sheet.
-Refused: every other kind of visit (a regular lawn visit too), a visit on another day, a stop shared with another service, an already invoiced visit, extra treatments on the visit, and a bill that can't be told beforehand. Say it has to be completed from its own sheet.
+Refused: every other kind of visit (a one-time lawn visit too), a visit on another day, a stop shared with another service, an already invoiced visit, extra treatments on the visit, and a bill that can't be told beforehand. Say it has to be completed from its own sheet.
 Use for: "complete Dana's visit, 4 ounces of Suspend SC, perimeter spray outside".`,
     input_schema: {
       type: 'object',
@@ -93,9 +93,17 @@ Use for: "complete Dana's visit, 4 ounces of Suspend SC, perimeter spray outside
             areas: { type: 'array', items: { type: 'string', enum: TERMITE_AREAS }, description: 'Treated today' },
           },
         },
+        lawn: {
+          type: 'object',
+          description: 'Regular lawn visits, only what was said. products then holds only what differed from the plan or was added.',
+          properties: {
+            as_planned: { type: 'boolean', description: 'true only when they said it went as planned ("done, as planned"). The tool takes the plan’s products and amounts' },
+            not_used: { type: 'array', maxItems: 12, items: { type: 'string', maxLength: 120 }, description: 'Planned products they said they did not use' },
+          },
+        },
         areas: { type: 'array', items: { type: 'string', enum: AREAS }, description: 'Pest visits: where they treated, as said' },
         pests: { type: 'array', maxItems: 6, items: { type: 'string', maxLength: 40 }, description: 'Pest visits: pests treated for, only if said' },
-        report: { type: 'string', maxLength: REPORT_MAX, description: 'What the customer reads, only from what the operator said' },
+        report: { type: 'string', maxLength: REPORT_MAX, description: 'What the customer reads, only from what the operator said. On a regular lawn visit leave it out unless they said something for the customer' },
         customer_answers: {
           type: 'array',
           maxItems: 20,
@@ -182,17 +190,6 @@ function isSpecialty(profile, row, line) {
 
 // ── What was done ────────────────────────────────────────────────────────
 
-const words = (text) => String(text || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-
-// One catalog product for the said name: its exact name, else the only product carrying every said word. Several = ask.
-function matchProduct(name, catalog) {
-  const said = words(name);
-  if (!said.length) return { row: null, options: [] };
-  const exact = catalog.filter((row) => words(row.name).join(' ') === said.join(' '));
-  const hits = exact.length ? exact : catalog.filter((row) => { const has = new Set(words(row.name)); return said.every((word) => has.has(word)); });
-  return hits.length === 1 ? { row: hits[0], options: [] } : { row: null, options: hits.slice(0, 6).map((row) => row.name) };
-}
-
 // How it went down, and the square feet where that needs them.
 function readApplication(said, row, kind, missing) {
   const { line, ctx } = kind;
@@ -207,7 +204,7 @@ function readApplication(said, row, kind, missing) {
 }
 
 function readProduct(said, kind, missing) {
-  const { row, options } = matchProduct(said?.name, kind.ctx.products);
+  const { row, options } = said.planned ? kind.line.planRow(said, kind.ctx) : matchProduct(said.name, kind.ctx.products);
   if (!row) {
     missing.push(options.length ? `which "${said.name}": ${options.join(', ')}` : `which product "${said?.name || ''}" is: no product in Inventory has that name`);
     return null;
@@ -235,8 +232,8 @@ function readPlace(input, line, missing) {
 // Everything the operator still has to say, asked in one go.
 function readWork(input, { line, ctx }) {
   const missing = [];
-  // `mix` goes to the completion as it is, so it only ever comes from the visit's own mix, never from the call.
-  const named = (Array.isArray(input.products) ? input.products : []).map((entry) => ({ ...entry, mix: undefined }));
+  // `mix` and `planned` go to the completion as they are, so they only ever come from the visit's own mix or plan, never from the call.
+  const named = (Array.isArray(input.products) ? input.products : []).map((entry) => line.fill({ ...entry, mix: undefined, planned: undefined }, ctx));
   const said = [...line.mixed(input, { ctx, named }, missing), ...named];
   if (line.noProducts && said.length) return ownSheet('A product on that visit has to be added there.', 'own_questions');
   if (!line.noProducts && !said.length) missing.push('which products were used, and how much of each');
@@ -244,15 +241,15 @@ function readWork(input, { line, ctx }) {
   const kind = { line, ctx, counts, alone: said.length === 1 };
   const products = said.map((entry) => readProduct(entry, kind, missing)).filter(Boolean);
   const { areas, pests } = readPlace(input, line, missing);
-  const report = String(input.report || '').trim();
-  if (!report) missing.push('what was done, for the customer’s report');
+  const own_words = String(input.report || '').trim();
+  const report = line.report(own_words, products, missing);
   if (missing.length) return refusal(`Ask the operator: ${missing.join('; ')}.`, 'missing_details', { missing });
   if (new Set(products.map((p) => p.row.id)).size !== products.length) return refusal('The same product is listed twice. Ask for one total amount.', 'duplicate_product');
-  const own = products.map(({ row }) => line.refuses(row)).find(Boolean) || line.workRefusal(ctx, counts);
+  const own = products.map(({ row }) => line.refuses(row, ctx)).find(Boolean) || line.workRefusal(ctx, counts);
   if (own) return ownSheet(own, 'own_questions');
   const banned = report.length > REPORT_MAX ? ['too long'] : customerCopyViolations([report, ...pests].join('. '));
   if (banned.length) return refusal(`The report can’t go to a customer as written (${banned.join(', ')}). Reword it.`, 'report_wording');
-  return { products, areas, pests, report, counts, counted: line.workWords(counts) };
+  return { products, areas, pests, report, own_words, counts, counted: line.workWords(counts) };
 }
 
 function productLine(product, { areas, pests, counts }, { line, ctx }) {
@@ -363,6 +360,7 @@ function planOf({ line, ctx, row, work, answers, bill }) {
     date: dateOnlyString(service.scheduledDate),
     products: work.products.map((product, i) => ({
       name: product.row.name,
+      ...(product.asPlanned ? { as_planned: true } : {}),
       amount: `${product.amount} ${unitWords(product.unit)}`,
       method: `${METHOD_WORDS[product.method] || PRODUCT_METHOD_WORDS[product.method]}${product.mix ? ` in ${product.mix.gallons} gallons of ${product.mix.strength ? `${product.mix.strength} ` : ''}mix` : ''}${product.sqft ? ` over ${product.sqft.toLocaleString('en-US')} square feet` : ''}`,
       over_limit: exceedsVisitLimit({ amount: body.products[i].totalAmount, amountUnit: body.products[i].amountUnit, product: product.row }),
@@ -372,12 +370,13 @@ function planOf({ line, ctx, row, work, answers, bill }) {
     counted: work.counted,
     report: work.report,
     answers: answers.items,
+    ...(line.brief ? { brief: true, own_report: !!work.own_words } : {}),
     has_phone: service.hasPhone,
     pay_link: body.includePayLink && bill.invoice > 0 && bill.collection === 'invoice',
     bill,
     may_reword: process.env.PEST_VISIT_SUMMARY_NARRATIVE === 'true' && line === PEST && !isReservice(service),
     // What the customer reported is pinned too: its id stays the same when its words change.
-    _version: { body, bill, reported: answers.items.map((item) => item.said) },
+    _version: { body, bill, reported: answers.items.map((item) => item.said), ...(line.brief ? { told: work.counted } : {}) },
     note: 'PREVIEW ONLY: nothing was changed.',
   };
 }
@@ -444,12 +443,27 @@ function billAloud(bill) {
   return `The bill is ${usd(bill.invoice)}, before any credit on file. ${COLLECTED_ALOUD[bill.collection] || COLLECTED_ALOUD.invoice}`;
 }
 
-/** The whole card as one spoken text that ends in how to say yes, or null when it has to be read on the phone. */
-function cardAloud(preview) {
-  if (preview.products.some((product) => product.over_limit)) return null;
-  const said = [
+const productAloud = (p) => `${p.amount.replace(/ (.+)$/, (_all, unit) => ` ${UNITS_ALOUD[unit.replace(/ /g, '_')] ?? unit}`).trim()} of ${p.name}, ${p.method}.`;
+
+// A regular lawn visit is read short (owner "Yes" 2026-12-28): what went as planned is not listed, what differs is, with the
+// photo, the bill and any words of his own for the customer.
+function briefAloud(preview) {
+  const own = preview.products.filter((product) => !product.as_planned);
+  return [
+    `Finish ${preview.service} for ${preview.customer_name}${own.length < preview.products.length ? `, as planned${own.length ? ' but for this' : ''}` : ''}.`,
+    ...own.map(productAloud),
+    ...preview.counted.map(stop),
+    preview.own_report && `The report says: ${stop(preview.report)}`,
+    !preview.has_phone && 'There is no phone number on file, so no text goes out.',
+    billAloud(preview.bill),
+    'Press twice to finish and send.',
+  ];
+}
+
+function fullAloud(preview) {
+  return [
     `Finish ${preview.service} for ${preview.customer_name}.`,
-    ...preview.products.map((p) => `${p.amount.replace(/ (.+)$/, (_all, unit) => ` ${UNITS_ALOUD[unit.replace(/ /g, '_')] ?? unit}`).trim()} of ${p.name}, ${p.method}.`),
+    ...preview.products.map(productAloud),
     ...preview.counted.map(stop),
     ...treatedWords(preview, ' and ').map((text) => `Treated ${text.charAt(0).toLowerCase()}${text.slice(1)}.`),
     ...preview.answers.map((item) => stop(answerLine(item))),
@@ -460,7 +474,13 @@ function cardAloud(preview) {
       : 'There is no phone number on file, so no text goes out. The report may still be emailed, with a review ask if one is due.',
     billAloud(preview.bill),
     'Press twice to finish and send.',
-  ].filter(Boolean).join(' ');
+  ];
+}
+
+/** The whole card as one spoken text that ends in how to say yes, or null when it has to be read on the phone. */
+function cardAloud(preview) {
+  if (preview.products.some((product) => product.over_limit)) return null;
+  const said = (preview.brief ? briefAloud(preview) : fullAloud(preview)).filter(Boolean).join(' ');
   return said.split(/\s+/).length <= ALOUD_WORDS_MAX ? said : null;
 }
 
@@ -513,13 +533,16 @@ async function commit(input, actionContext) {
   if (approved !== JSON.stringify(pinned)) {
     return refusal('The visit or its bill changed after the card was shown, so nothing was changed. Ask again for a fresh card.', 'preview_changed', { preview_changed: true });
   }
+  // His yes to the card is his yes to what the photo shows. The completion takes only a confirmed one.
+  const technicianId = actionContext.technicianId || null;
+  await require('../lawn-front-photo').confirmPhoto(pinned.body.lawnAssessmentId, technicianId);
   const idempotencyKey = `ib-complete:${plan.appointment_id}:${createHash('sha256').update(approved).digest('hex').slice(0, 32)}`;
   let result;
   try {
     result = await require('../complete-scheduled-service').completeScheduledService({
       serviceId: plan.appointment_id,
       body: plan._version.body,
-      actor: { techRole: 'admin', technicianId: actionContext.technicianId || null, technician: null },
+      actor: { techRole: 'admin', technicianId, technician: null },
       idempotencyKey,
     });
   } catch (err) {

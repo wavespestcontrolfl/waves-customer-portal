@@ -5,7 +5,7 @@ describe('estimate-copy', () => {
   it('has a pre_slab_termiticide entry so a pre-slab quote never falls back to pest-control copy', () => {
     const copy = estimateCopyFor('pre_slab_termiticide');
     expect(copy).not.toBe(SERVICE_COPY.pest_control);
-    expect(copy.aiTitle).toBe('Waves AI reviewed the slab area before pricing this estimate');
+    expect(copy.aiTitle).toBe('Waves AI reviewed the treatment area before pricing this estimate');
     expect(copy.askChips).toEqual([]);
   });
 

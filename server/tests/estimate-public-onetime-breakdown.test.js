@@ -3885,7 +3885,7 @@ describe('public estimate one-time breakdown', () => {
     // The one-time hero price card and its guarantee line are retired on
     // one-time-only pages (owner 2026-08-27 — the itemized card leads), so
     // neither the service note nor the warranty assurance renders in the hero.
-    const noteOccurrences = (html.match(/Includes pre-slab soil treatment for the measured slab area\./g) || []).length;
+    const noteOccurrences = (html.match(/Includes pre-slab soil treatment for the measured treatment area\./g) || []).length;
     const warrantyOccurrences = (html.match(/Warranty terms depend on the selected warranty option\./g) || []).length;
     expect(noteOccurrences).toBe(0);
     expect(warrantyOccurrences).toBe(0);

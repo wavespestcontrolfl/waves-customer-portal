@@ -74,7 +74,10 @@ environment that carries the row (prod does), **editing
   Every other margin/program floor stays disarmed and report-only: do not
   flag "below floor" outside lawn, and do not add a floor without an owner
   ruling. The owner-set one-time list minimums stay
-  live and re-apply after the 15% recurring-customer perk: one-time mosquito
+  live and re-apply after the 15% recurring-customer perk. **A customer already
+  on a plan stops at $149 instead** on quotes made from 2026-12-28 (a CODE
+  constant in `one-time-minimum.js`, stamps `legacyOneTimePestMin199` and
+  `legacyOneTimeMosquitoMin199`). For everyone else: one-time mosquito
   $199 (`ONE_TIME.mosquito.floor`, owner 2026-10-25) and, for quotes made
   BEFORE 2026-11-26, one-time pest $199 (`ONE_TIME.pest.floor`, the live
   `onetime_pest.floor`). **New one-time pest quotes are the exception**

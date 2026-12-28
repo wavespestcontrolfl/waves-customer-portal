@@ -177,6 +177,22 @@ async function listWalkthroughPhotos(estimateId, { knex = db } = {}) {
   };
 }
 
+// Sanitation and exclusion quotes should carry photos of the work. This only reminds whoever sends one
+// (owner 2026-12-28, "Remind, don't block"), so a failed read says nothing. A drawing's pin photos count.
+async function rodentQuoteNeedsPhotos(estimate, { knex = db } = {}) {
+  if (!walkthroughPhotosEnabled()) return false;
+  const data = parseJson(estimate.estimate_data, {}) || {};
+  if (!data.inputs?.svcRodentSanitation && !data.inputs?.svcExclusion) return false;
+  if (data.exclusionStudio?.pins?.some((pin) => pin?.photoKey)) return false;
+  try {
+    const rows = await knex(PHOTOS_TABLE).where({ estimate_id: estimate.id }).select('customer_id', 'lead_changes', 'address_snapshot');
+    return !rows.some((row) => rowOwnedForEstimate(row, estimate));
+  } catch (err) {
+    logger.warn(`[estimate-walkthrough-photos] photo reminder skipped: ${errCode(err)}`);
+    return false;
+  }
+}
+
 async function captureUploadOrigin(estimateId, { knex = db } = {}) {
   const estimate = await loadEstimateOrThrow(estimateId, knex);
   const originAddress = cleanText(estimate.address);
@@ -337,6 +353,6 @@ async function deleteWalkthroughPhoto({ estimateId, photoId }, { knex = db } = {
 
 module.exports = {
   MAX_PHOTOS_PER_ESTIMATE, MAX_UPLOAD_BYTES, walkthroughPhotosEnabled, walkthroughAiEnabled,
-  detectImageType, normalizeUploadedPhoto, captureUploadOrigin, listWalkthroughPhotos, uploadWalkthroughPhoto,
+  detectImageType, normalizeUploadedPhoto, captureUploadOrigin, rodentQuoteNeedsPhotos, listWalkthroughPhotos, uploadWalkthroughPhoto,
   updateWalkthroughPhoto, reorderWalkthroughPhotos, deleteWalkthroughPhoto, publishWalkthroughPhotos, isRegulatedEstimate,
 };
