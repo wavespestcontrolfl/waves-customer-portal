@@ -30435,7 +30435,6 @@ router.get('/services-dropdown', async (req, res, next) => {
           S('Mud Dauber Nest Removal Service'),
           S('Yellow Jacket Control Service'),
           S('Wasp Control Service'),
-          S('Wildlife Trapping Service', 60, 'wildlife_trapping'),
           // Recurring
           S('Semiannual Pest Control Service', 60, 'pest_general_semiannual'),
           S('Quarterly Pest Control Service', 60, 'pest_general_quarterly'),

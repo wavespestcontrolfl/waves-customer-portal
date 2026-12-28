@@ -49,6 +49,7 @@ export const REMOVED_SERVICES = {
   rodent_trapping_exclusion: 'Rodent Trapping & Exclusion',
   rodent_trapping_sanitation: 'Rodent Trapping & Sanitation',
   rodent_trapping_exclusion_sanitation: 'Rodent Trapping, Exclusion & Sanitation',
+  wildlife_trapping: 'Wildlife Trapping',
 };
 const removedServiceKey = (text) => {
   const name = text.trim().toLowerCase().replace(/\s+service$/, '').replace(/ (?:\+|and) /g, ' & ');
