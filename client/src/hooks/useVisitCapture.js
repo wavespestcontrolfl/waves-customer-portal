@@ -1,7 +1,7 @@
 // A visit's video or photos, read by AI to fill in its Complete service form (GATE_VISIT_CAPTURE; off, the server answers
 // 404 and nothing shows). The work goes on if the sheet closes, and the sheet picks it up when it opens again.
 import { useContext, useEffect, useRef, useState } from 'react';
-import { SheetEditedContext } from '../components/tech/FastCompleteHeaderParts';
+import { CaptureReadingContext, NOT_READING, SheetEditedContext } from '../components/tech/FastCompleteHeaderParts';
 import { completionPhotoFromUrl, prepareCompletionPhoto } from '../lib/completion-photo';
 import { holdForRecapUpload } from '../lib/recapUploads';
 import { saveVisitPhotos } from '../lib/glasses-stop-photos';
@@ -10,6 +10,8 @@ const MAX_BYTES = 500 * 1024 * 1024;
 const MAX_PHOTOS = 10;
 const READ_SIDE = 1024;
 const ASK_EVERY_MS = 3000;
+// How long a read holds the button that finishes the visit: a slow upload must not keep a technician at the house.
+const HOLD_MS = 60 * 1000;
 // The server gives a read up after two tries; past this the sheet stops asking.
 const GIVE_UP_MS = 15 * 60 * 1000;
 const OFF = { enabled: false, video: false, pictures: {} };
@@ -132,6 +134,14 @@ export default function useVisitCapture({ serviceId, request, work, onNote, onPl
     return () => { live.current = false; };
     // Only another visit or work follows another run.
   }, [runKey]);
+
+  const [, setReading] = useContext(CaptureReadingContext);
+  useEffect(() => {
+    if (!state.busy) return undefined;
+    setReading({ ...NOT_READING, hold: `Reading the ${state.busy}` });
+    const slow = setTimeout(() => setReading({ ...NOT_READING, late: [`Still reading the ${state.busy}. Finish now and ${state.busy === 'video' ? 'it is' : 'they are'} left out.`] }), HOLD_MS);
+    return () => { clearTimeout(slow); setReading(NOT_READING); };
+  }, [state.busy, setReading]);
 
   return { ...offer, ...state, addVideo, addPhotos };
 }

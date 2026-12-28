@@ -7,7 +7,7 @@
 // /complete submit lives in hooks/useFastCompleteSubmit.js. The amount entry,
 // "+ Other product" picker wiring, stale-visit check and footer are shared
 // by every sheet that takes products.
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useAdminPortalShellClass, useTechSurfacePortal } from './fieldPortal';
 import { ProductWarning } from '../ProductWarnings';
 import { createPortal } from 'react-dom';
@@ -30,7 +30,7 @@ import TapBar, { TapTools } from './TapBar';
 import FastCompleteProductPicker from './FastCompleteProductPicker';
 import { Plus } from 'lucide-react';
 import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
-import { HeaderMetaLines, SheetEditedContext, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
+import { CaptureReadingContext, HeaderMetaLines, NOT_READING, SheetEditedContext, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import '../../styles/tech-workflow.css';
@@ -173,6 +173,7 @@ export function FastCompleteFrame({
   children,
 }) {
   const { portalClasses, inspectionAttr } = useTechSurfacePortal(darkSurface);
+  const reading = useState(NOT_READING);
   return createPortal(
     <>
     <UiSurface
@@ -209,7 +210,9 @@ export function FastCompleteFrame({
         )}
         <div style={{ display: 'contents' }} {...(confirmingDiscard ? { 'aria-hidden': true, inert: '' } : {})}>
           <SheetEditedContext.Provider value={markDirty}>
-            <VisitDetailsContext.Provider value={details}>{children}</VisitDetailsContext.Provider>
+            <CaptureReadingContext.Provider value={reading}>
+              <VisitDetailsContext.Provider value={details}>{children}</VisitDetailsContext.Provider>
+            </CaptureReadingContext.Provider>
           </SheetEditedContext.Provider>
         </div>
       </section>
@@ -885,7 +888,10 @@ export function useProductPicker({ products, commonProducts, rows, locked, isMob
 // The one button that finishes a visit, on every complete sheet (owner 2026-12-23).
 export const SEND_LABEL = 'Send and finish';
 
-export function CompleteFooter({ submission, missingReason, warn, warnings = [], statusStrip, label, onSubmit, coverProps, children, reasonInButton = false, isAction = false }) {
+export function CompleteFooter({ submission, missingReason: missing, warn, warnings = [], statusStrip, label, onSubmit, coverProps, children, reasonInButton = false, isAction = false }) {
+  const [reading] = useContext(CaptureReadingContext);
+  // A read comes first: what it finds may be what is missing.
+  const missingReason = [reading.hold, missing].find(Boolean);
   return (
     <footer className="tech-visit-footer tech-visit-footer--stacked" {...coverProps}>
       {submission.error && <ActionFeedback error className="tech-visit-feedback tech-visit-error-banner">{submission.error}</ActionFeedback>}
@@ -893,7 +899,7 @@ export function CompleteFooter({ submission, missingReason, warn, warnings = [],
       {missingReason && !submission.failure && !reasonInButton && (
         <p className={cn('tech-visit-muted', warn && 'tech-visit-status--warn')} role="status">{missingReason}</p>
       )}
-      {warnings.map((line) => <p key={line} className="tech-visit-status--warn" role="status">{line}</p>)}
+      {warnings.concat(reading.late).map((line) => <p key={line} className="tech-visit-status--warn" role="status">{line}</p>)}
       {statusStrip}
       <div className="tech-visit-actions">
         {children}

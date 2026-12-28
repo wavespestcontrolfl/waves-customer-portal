@@ -16,7 +16,9 @@ const READ_PX = 768;
 
 // How much fine detail a picture holds: a blurred one holds little.
 async function detailOf(file) {
-  const { channels } = await sharp(file).greyscale().resize(320).convolve({ width: 3, height: 3, kernel: [0, 1, 0, 1, -4, 1, 0, 1, 0], offset: 128 }).stats();
+  // Through a buffer: stats() on its own measures the picture as it was opened, before any of these steps.
+  const edges = await sharp(file).greyscale().resize(320).convolve({ width: 3, height: 3, kernel: [0, 1, 0, 1, -4, 1, 0, 1, 0], offset: 128 }).png().toBuffer();
+  const { channels } = await sharp(edges).stats();
   return channels[0].stdev;
 }
 

@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const express = require('express');
+const sharp = require('sharp');
 
 const mockStored = new Map();
 const mockStaff = { techRole: 'technician', technicianId: null };
@@ -52,7 +53,7 @@ postgres('video and photos on Complete service', () => {
   const { MAX_BYTES, checkVideo, keepStations } = require('../services/visit-capture');
   const budget = require('../services/visit-capture/budget');
   const { saveStationMap } = require('../services/station-map-save');
-  const { wordsOf } = require('../services/visit-capture/media');
+  const { pickFrames, wordsOf } = require('../services/visit-capture/media');
   const app = express();
   app.use(express.json({ limit: '20mb' }), require('../routes/admin-visit-captures'));
   const [mine, other] = [randomUUID(), randomUUID()];
@@ -156,6 +157,14 @@ postgres('video and photos on Complete service', () => {
     });
     // Said at 1.1 s, over the picture taken at 1.0 s.
     expect(asked.text).toContain('Frame 3: attic');
+  });
+
+  it('keeps the clear picture over a blurred one with more contrast', async () => {
+    const stripes = (dark, light) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="240"><defs><pattern id="p" width="8" height="8" patternUnits="userSpaceOnUse"><rect width="8" height="8" fill="${light}"/><rect width="4" height="8" fill="${dark}"/></pattern></defs><rect width="320" height="240" fill="url(#p)"/><rect width="160" height="240" fill="${dark}"/></svg>`);
+    const [blurred, clear] = ['blurred.png', 'clear.png'].map((name) => path.join(dir, name));
+    await sharp(stripes('#000', '#fff')).blur(8).toFile(blurred);
+    await sharp(stripes('#777', '#999')).toFile(clear);
+    expect((await pickFrames([{ at: 0, file: blurred }, { at: 0.5, file: clear }], 1)).map((frame) => frame.file)).toEqual([clear]);
   });
 
   it('listens only to the five minutes it looks at', async () => {

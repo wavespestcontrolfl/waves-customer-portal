@@ -20,7 +20,7 @@ vi.mock('../../pages/admin/SchedulePage', () => ({
     </div>
   ),
 }));
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import FastCompleteRodentTrappingSheet from './FastCompleteRodentTrappingSheet';
 import VisitCapture from './VisitCapture';
 
@@ -113,6 +113,22 @@ describe('trapping', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'pin 1' }));
     fireEvent.click(button('Close'));
     expect(await screen.findByText('Discard unsaved changes?')).toBeTruthy();
+  });
+
+  test('the visit waits for photos being read, and after a minute it can go without them', async () => {
+    let answer;
+    openTraps({ photos: () => new Promise((done) => { answer = () => done({ capture: FOUND }); }) });
+    await screen.findByLabelText('Photos file');
+    const late = vi.spyOn(window, 'setTimeout');
+    await take('one.jpg');
+    await waitFor(() => expect(answer).toBeTruthy());
+    expect(footer().disabled).toBe(true);
+    expect(screen.getByText('Reading the photos')).toBeTruthy();
+    act(() => late.mock.calls.find(([, ms]) => ms === 60000)[0]());
+    expect(screen.getByText('Still reading the photos. Finish now and they are left out.')).toBeTruthy();
+    expect(screen.queryByText('Reading the photos')).toBeNull();
+    answer();
+    await waitFor(() => expect(screen.queryByText(/Still reading/)).toBeNull());
   });
 
   test('off, the sheet is as it was', async () => {
