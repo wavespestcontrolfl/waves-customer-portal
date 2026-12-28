@@ -121,7 +121,7 @@ const STATUS_TAG = /<Status\b(?:[^>"']|"[^"]*"|'[^']*')*>/g;
 /** cXML status code of an answer, or null when it does not say exactly one. The parser drops a doubled `code` silently. */
 function readStatus(xml) {
   try {
-    const answers = (parse(xml).Response || []).flatMap((response) => response.Status || []);
+    const answers = [parse(xml).Response || []].flatMap((all) => (all.length === 1 ? all[0].Status || [] : []));
     const said = (xml.match(STATUS_TAG) || []).join().match(/\scode\s*=/g) || [];
     const code = answers.length === 1 && said.length === 1 ? answers[0].$?.code : null;
     return /^\d{3}$/.test(code) ? Number(code) : null;
