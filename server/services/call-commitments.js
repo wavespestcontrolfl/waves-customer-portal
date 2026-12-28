@@ -2037,7 +2037,11 @@ function promisedVisitDay(commitment, call) {
 async function visitOfPromisedLine(conn, commitment, visits, { customerId, day }) {
   if (!visits.length) return null;
   const promised = linesOfServiceName(commitment.description);
-  if (promised.length) return visits.find((row) => linesOfServiceName(row.service_type).some((line) => promised.includes(line))) || null;
+  if (promised.length) {
+    // Pest and lawn promised: both lines have to have been there.
+    const came = visits.filter((row) => linesOfServiceName(row.service_type).some((line) => promised.includes(line)));
+    return promised.every((line) => came.some((row) => linesOfServiceName(row.service_type).includes(line))) ? came.at(-1) : null;
+  }
   const near = await conn("scheduled_services").where({ customer_id: customerId }).whereNotIn("status", SLOT_OFF_BOOKS_STATUSES)
     .whereRaw("scheduled_date BETWEEN ?::date - 90 AND ?::date + 90", [day, day]).select("service_type");
   return new Set(near.flatMap((row) => linesOfServiceName(row.service_type))).size > 1 ? null : visits[0];

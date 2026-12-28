@@ -79,8 +79,8 @@ const typeOf = (words) => {
 const BROAD = /\b(?:mid|end of|weeks?|weekend|months?|few days|couple(?: of)? days|soon|as possible)\b/i;
 
 // The visit's day: the one the promise itself names ("on the schedule for Friday", "cancel your Friday appointment"), whatever
-// day we said we would do it ("today"); else the reader's own date, else the timing words. null for none, false for two, a broad one or one
-// that cannot be read.
+// day we said we would do it ("today"); else the reader's own date, else the timing words. null for none, false for two, a
+// broad one or one that cannot be read.
 function statedDay(item, said, sentAt) {
   if (namesADay(item.description)) return onlyDayIn(item.description, sentAt) || false;
   if (BROAD.test(said) && !namesADay(said)) return false;
@@ -96,14 +96,20 @@ function nextDayAt(clock, sentAt) {
   return etDateString(clock.minutes > hour * 60 + minute ? sentAt : addETDays(sentAt, 1));
 }
 
+// The hours promised: a clock in the promise, else in our own words, else the part of the day.
+const hoursIn = (said, quoted) => clockFields(clockIn(said) || clockIn(quoted) || daypartIn(said));
+
+// Where a move goes: the words after "to", else after "for" or "until".
+const goesTo = (words) => (/\bto\b(.*)$/i.exec(words || '') || /\b(?:for|until)\b(.*)$/i.exec(words || ''))?.[1] || '';
+
 // "Move your Tuesday visit to Friday at 10": the day after "to" is the promise; the one before it is the visit's old day.
 function movePromise(item, sentAt) {
   const due = item.due_text || '';
-  const to = (/\bto\b(.*)$/i.exec(item.description) || /\b(?:for|until)\b(.*)$/i.exec(item.description))?.[1] || '';
+  const to = goesTo(item.description);
   const target = namesADay(to) ? to : due;
   // "To next week": any move would look like it, so the ordinary rules judge it.
   if (!namesADay(target) && BROAD.test(`${item.description} ${due}`)) return null;
-  const clock = clockFields(clockIn(`${to} ${due}`) || daypartIn(`${to} ${due}`));
+  const clock = hoursIn(`${to} ${due}`, goesTo(item.quote));
   if (namesADay(target)) {
     // The reader's date is the new day unless the words tie a day to the visit as it stands.
     const day = onlyDayIn(target, sentAt) || (target === due && item.due_date);
@@ -118,11 +124,11 @@ function visitPromise(day, said, sentAt, previous, quote) {
   const clock = clockIn(said) || clockIn(quote);
   const when = day || (clock && (onlyDayIn(previous?.message_body, previous?.created_at) || nextDayAt(clock, sentAt)));
   if (!when || when < etDateString(sentAt)) return null;
-  return { type: 'visit', day: when, ...clockFields(clock || daypartIn(said)) };
+  return { type: 'visit', day: when, ...hoursIn(said, quote) };
 }
 
 // "9 AM or 3 PM", or a clock the reader could not settle: which one we meant is not known.
-const EITHER = /\d\s*(?:[ap]\.?m\.?)?\s+or\s+(?:at\s+)?\d/i;
+const EITHER = /\d\s*(?:[ap]\.?m\.?)?,?\s+or\s+(?:at\s+)?\d/i;
 const EITHER_DAY = new RegExp(`${DAY_WORD.source}\\s+or\\s+(?:on\\s+)?${DAY_WORD.source}`, 'i');
 const unsureWhen = (item, said) => EITHER.test(said) || EITHER_DAY.test(said) || Boolean(item.timing_unverified && !clockIn(said));
 

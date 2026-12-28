@@ -16,29 +16,32 @@ const THREAD_MS = 48 * 3600000;
 // Words a promise is made with; any other text of ours needs no wait for the reader.
 const MAY_PROMISE = String.raw`\m(we|i)\s*('|’)?\s*(ll|will|m gonna|m going to|re going to|re gonna)\M|\mgonna\M|\mwill (be|get|have|send)\M|\mlet me\M`;
 
+// A scheduled text is written long before it goes out: the promise keeps when it was really sent.
+const SENT_AT = "COALESCE((cc.sms_context->>'source_at')::timestamptz, s.created_at)";
+
 const earlier = (a, b) => (!a || b < a ? b : a);
 
 /**
  * @param {Array<{id: string, customerId: string, anchor: Date, thread?: boolean}>} items `thread`: a text alert, whose anchor
- *   moves to the customer's newest text, so "See you then!" never hides the visit promise it answers
+ *   moves to the customer's newest text, so "See you then!" never hides the promise it answers
  * @returns {Promise<Map<string, { calendarAt, quoteAt, unreadAt }>>} when we made each, the first after the alert (a later one never hides it); an item with none is absent
  */
 async function loadOpenTextPromises(conn, items, now = new Date()) {
   const held = new Map();
   if (!items.length) return held;
   const customerIds = [...new Set(items.map((item) => item.customerId))];
-  const sinceOf = (item, key) => (item.thread && key === 'calendarAt' ? new Date(item.anchor.getTime() - THREAD_MS) : item.anchor);
-  const since = new Date(Math.min(...items.map((item) => sinceOf(item, 'calendarAt').getTime())));
+  const sinceOf = (item) => (item.thread ? new Date(item.anchor.getTime() - THREAD_MS) : item.anchor);
+  const since = new Date(Math.min(...items.map((item) => sinceOf(item).getTime())));
   const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
   const promises = await conn('call_commitments as cc').join('sms_log as s', 's.id', 'cc.sms_log_id')
     .whereIn('s.customer_id', customerIds).where({ 's.direction': 'outbound', 'cc.party': 'waves', 'cc.status': 'open' })
-    .whereNull('cc.human_state').where('s.created_at', '>', since)
+    .whereNull('cc.human_state').whereRaw(`${SENT_AT} > ?`, [since])
     .whereRaw("cc.sms_context->>'basis' = 'promise'")
     .whereRaw("(jsonb_typeof(cc.sms_context->'calendar') = 'object' OR cc.kind = 'send_estimate')")
     .whereRaw(`NOT EXISTS (SELECT 1 FROM notifications n WHERE n.recipient_type = 'admin' AND n.done_at IS NULL
       AND n.metadata->>'triggerKey' = 'sms_operational_followup'
       AND (n.metadata->>'commitment_id' = cc.id::text OR COALESCE(n.metadata->'commitment_ids', '[]'::jsonb) @> to_jsonb(cc.id::text)))`)
-    .select('s.customer_id', 's.created_at as at', 'cc.description', conn.raw("jsonb_typeof(cc.sms_context->'calendar') = 'object' as calendar"));
+    .select('s.customer_id', conn.raw(`${SENT_AT} as at`), 'cc.description', conn.raw("jsonb_typeof(cc.sms_context->'calendar') = 'object' as calendar"));
   // A quote promise lets go when a quote was sent, and reached the customer, after THAT text: never one sent earlier and
   // accepted since, and never a pest quote for a promised lawn one (call-estimate-service-match.js; unknown counts).
   const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
@@ -62,7 +65,7 @@ async function loadOpenTextPromises(conn, items, now = new Date()) {
     const found = {};
     for (const row of rows) {
       const at = new Date(row.at);
-      if (String(row.customer_id) === item.customerId && at > sinceOf(item, row.key)) found[row.key] = earlier(found[row.key], at);
+      if (String(row.customer_id) === item.customerId && at > sinceOf(item)) found[row.key] = earlier(found[row.key], at);
     }
     if (Object.keys(found).length) held.set(String(item.id), found);
   }

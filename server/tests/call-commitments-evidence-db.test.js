@@ -334,7 +334,7 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     expect([false, null]).toContain(await keptWhenDue(3));
   });
 
-  test.each([['come back for the ants', false], ['call you with the results', false], ['come back and check', true]])('a lawn visit that day and "%s": kept %s', async (description, kept) => {
+  test.each([['come back for the ants', false], ['come back for the lawn and the pest control', false], ['come back for the lawn', true], ['call you with the results', false], ['come back and check', true]])('a lawn visit that day and "%s": kept %s', async (description, kept) => {
     const { etDateString } = require('../utils/datetime-et');
     const arrived = later(24 * 60);
     const w = await world({ kind: 'technician_follow_up' });
