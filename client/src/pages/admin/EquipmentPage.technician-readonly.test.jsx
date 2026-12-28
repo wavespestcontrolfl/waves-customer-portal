@@ -140,12 +140,12 @@ describe('equipment calibrations', () => {
 });
 
 describe('equipment direct sections and hidden views', () => {
-  it('shows Assets, Maintenance, and Calibrations directly with no secondary group row and preserves aliases', async () => {
+  it('shows Assets, Buy, Maintenance, and Calibrations directly with no secondary group row and preserves aliases', async () => {
     mountPage('tab=fleet', 'admin');
     await screen.findByText('1 needs work');
     const nav = screen.getByRole('navigation', { name: 'Equipment section' });
     const buttons = Array.from(nav.querySelectorAll('button')).map((b) => b.textContent.trim());
-    expect(buttons).toEqual(['Assets', 'Maintenance', 'Calibrations', 'Dashboard']);
+    expect(buttons).toEqual(['Assets', 'Buy', 'Maintenance', 'Calibrations', 'Dashboard']);
     expect(screen.getByRole('button', { name: 'Maintenance' })).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('tablist', { name: /Maintenance views/ })).not.toBeInTheDocument();
   });

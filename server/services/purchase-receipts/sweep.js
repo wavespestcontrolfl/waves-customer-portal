@@ -152,7 +152,7 @@ function round(value) {
 // stock-neutral close, since receiving the request would add this stock again.
 // Cancel stays for an order the vendor really cancelled.
 function openRestockRequestNote(productName) {
-  return `A restock request for ${productName} is still open. If this delivery covers it, choose Close, already counted on the Order tab (or ask the Intelligence Bar to close it as already counted); receiving it would add the stock again. Cancel it only if the vendor cancelled the order.`;
+  return `A restock request for ${productName} is still open. If this delivery covers it, choose Close, already counted on the Buy tab (or ask the Intelligence Bar to close it as already counted); receiving it would add the stock again. Cancel it only if the vendor cancelled the order.`;
 }
 
 // A logged line is information only: the stock change lives in

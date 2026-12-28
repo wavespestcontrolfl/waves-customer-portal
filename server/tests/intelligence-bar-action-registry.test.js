@@ -424,6 +424,8 @@ const SCOPE_SNAPSHOT = {
     'read_admin_data',
     // list_field_dev_notes returns free-form owner notes and context IDs across customers.
     'list_field_dev_notes',
+    // read_staff_document returns the stored wording of any staff document.
+    'read_staff_document',
   ],
   scoped: ['draft_email_reply', 'get_email_thread', 'get_schedule_view', 'get_stale_leads', 'match_existing_customer', 'query_customers', 'query_leads', 'search_emails'],
   actor_wide: ['search_ib_history'],

@@ -32,6 +32,7 @@ Each page chooses glass through `useGlassSurface(active)`. Check the page before
 - **Type:** the system font stack. Do not add Anton, Luckiest Guy, Baloo or serif headings to glass pages.
 - **Text size:** 16px for paragraphs and inputs, 14px minimum for everything else.
 - **Buttons:** sentence case (owner 2026-09-11). The main action is 48px tall; every other control is at least 44px.
+- **Choices:** plain rows with a round check, never chips or pills (owner 2026-12-28, "chips need to be off the portal"). Chips already on other pages stay until the owner has seen them.
 - **Status chips:** none on customer pages (owner 2026-09-04). Say the status in words. The plan and savings badges on estimates stay.
 - **Footer:** the one shared footer from `WavesShell`. Pages do not add their own.
 
