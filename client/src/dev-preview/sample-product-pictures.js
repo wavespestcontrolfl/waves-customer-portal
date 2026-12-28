@@ -4,7 +4,7 @@ const BOTTLE = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.
 export function servePictures(products) {
   const photos = Object.fromEntries(products.map(({ id }) => [id, BOTTLE]));
   const next = window.fetch;
-  window.fetch = (url, options) => (String(url).includes('/admin/inventory/photos')
+  window.fetch = (url, options) => (/\/admin\/inventory\/photos/.test(String(url))
     ? Promise.resolve(new Response(JSON.stringify({ photos }), { status: 200, headers: { 'Content-Type': 'application/json' } }))
     : next(url, options));
 }
