@@ -48,14 +48,13 @@ function mayAnswer(route, segments) {
     || (!rules.isParam(segments[i]) && seg.toLowerCase() === segments[i].toLowerCase()));
 }
 
-// A parameter another route spells as a word takes record ids only, so its value cannot open that other route.
-function idParams(segments, table) {
-  const named = i => table.some((route) => {
-    const own = rules.splitPath(route.full);
-    return own.length === segments.length && !rules.routeSegmentIsWild(own[i])
-      && own.every((seg, at) => rules.routeSegmentIsWild(seg) || rules.isParam(segments[at]) || seg.toLowerCase() === segments[at].toLowerCase());
-  });
-  return Object.fromEntries(segments.flatMap((seg, i) => (rules.isParam(seg) && named(i) ? [[seg.slice(1), 'id']] : [])));
+// Other routes a parameter value could spell (`/x/:key` and `/x/export`): the reader refuses a value that lands on one.
+function blockedBy(segments, table) {
+  return [...new Set(table.map(route => route.full).filter((full) => {
+    const own = rules.splitPath(full);
+    return own.length === segments.length && own.some((seg, i) => rules.isParam(segments[i]) && !rules.routeSegmentIsWild(seg))
+      && own.every((seg, i) => rules.routeSegmentIsWild(seg) || rules.isParam(segments[i]) || seg.toLowerCase() === segments[i].toLowerCase());
+  }))].sort();
 }
 
 function buildOpenReads({ routes = scan.routeTable(), reviewed = scan.loadReviewed() } = {}) {
@@ -68,7 +67,7 @@ function buildOpenReads({ routes = scan.routeTable(), reviewed = scan.loadReview
     const answering = table.filter(other => mayAnswer(other, segments));
     if (listed.has(endpoint) || rules.denyReason(endpoint) || !answering.every(other => isPlainRead(judged.get(other)))) continue;
     const query = [...new Set(answering.flatMap(other => judged.get(other).queryKeys))].filter(key => !NOT_A_FILTER_RE.test(key)).sort();
-    listed.set(endpoint, { endpoint, paramKinds: idParams(segments, table), query });
+    listed.set(endpoint, { endpoint, blocked: blockedBy(segments, table), query });
   }
   return [...listed.values()].sort((a, b) => (a.endpoint < b.endpoint ? -1 : 1));
 }

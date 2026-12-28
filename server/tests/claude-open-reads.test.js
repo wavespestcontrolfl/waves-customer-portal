@@ -13,7 +13,7 @@ const AUTH = 'Bearer eyJhbGciOiJIUzI1NiJ9.eyJ0ZXN0IjoidG9rZW4ifQ.c2lnbmF0dXJl';
 const reviewed = new Set(catalog.entries.map(entry => entry.endpoint));
 const extra = listed.filter(entry => !reviewed.has(entry.endpoint));
 const PLAIN = extra.find(entry => !entry.endpoint.includes(':'));
-const ID_ONLY = extra.find(entry => Object.values(entry.paramKinds).includes('id') && rules.patternParams(entry.endpoint).length === 1);
+const KEYED = extra.find(entry => entry.blocked.length && rules.patternParams(entry.endpoint).length === 1);
 const owner = { fullAccess: true, isAdmin: true, staffAuthorization: AUTH };
 const claude = { ...owner, claudeKey: true };
 const answer = body => ({ status: 200, headers: { get: key => (key.toLowerCase() === 'content-type' ? 'application/json' : null) }, text: async () => JSON.stringify(body) });
@@ -61,12 +61,18 @@ test('only the Claude key opens and finds the extra screens', async () => {
   expect(JSON.stringify(await find(owner))).not.toContain(`"${PLAIN.endpoint}"`);
 });
 
-test('a screen on neither list stays shut, and an id cannot spell another screen', async () => {
+test('a screen on neither list stays shut, and a value cannot spell another screen', async () => {
   expect(await read({ endpoint: '/admin/feature-flags' })).toHaveProperty('error');
-  const [param] = rules.patternParams(ID_ONLY.endpoint);
-  expect(await read({ endpoint: ID_ONLY.endpoint, params: { [param]: 'export' } })).toHaveProperty('error');
+  const [param] = rules.patternParams(KEYED.endpoint);
+  const at = rules.splitPath(KEYED.endpoint).indexOf(`:${param}`);
+  const spelled = rules.splitPath(KEYED.blocked[0])[at];
+  for (const value of [spelled, spelled.toUpperCase()]) {
+    expect(await read({ endpoint: KEYED.endpoint, params: { [param]: value } })).toHaveProperty('error');
+  }
   expect(global.fetch).not.toHaveBeenCalled();
-  expect(await read({ endpoint: ID_ONLY.endpoint, params: { [param]: '12' } })).toMatchObject({ status: 200 });
+  for (const value of ['new_lead', '12']) {
+    expect(await read({ endpoint: KEYED.endpoint, params: { [param]: value } })).toMatchObject({ status: 200 });
+  }
 });
 
 test('the Claude key gets up to 200,000 characters, the bar still 12,000, and secrets go from both', async () => {

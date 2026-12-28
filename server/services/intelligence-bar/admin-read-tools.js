@@ -207,7 +207,7 @@ function buildRequestPath(endpoint, input, claude = false) {
   const segments = rules.splitPath(filled.path);
   // A parameter value that spells a literal segment must not reach a route
   // the catalog does not cover.
-  if (rules.denyReason(filled.path, { encodedParams: hasTextParam(entry) }) || BLOCKED_ROUTES.some(route => rules.collidesWithRoute(route, segments, entry.endpoint))) {
+  if (rules.denyReason(filled.path, { encodedParams: hasTextParam(entry) }) || (entry.blocked || BLOCKED_ROUTES).some(route => rules.collidesWithRoute(route, segments, entry.endpoint))) {
     return { refusal: refusal('That parameter value points outside the reviewed admin read catalog.', 'invalid_input') };
   }
   const paramIndexes = rules.splitPath(entry.endpoint).flatMap((segment, index) => (rules.isParam(segment) ? [index] : []));
