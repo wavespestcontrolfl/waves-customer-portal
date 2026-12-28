@@ -5989,12 +5989,9 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     };
   }
   if (sel.has('POWDERPOST_BEETLE')) addBeetleServices(services, o);
-  if (sel.has('FIRE_ANT')) {
-    services.fireAnt = { areaSqFt: o.fireAntAreaSqFt };
-  }
-  if (sel.has('TICK_CONTROL')) {
-    services.tickControl = { areaSqFt: o.tickAreaSqFt };
-  }
+  [['FIRE_ANT', 'fireAnt', o.fireAntAreaSqFt], ['TICK_CONTROL', 'tickControl', o.tickAreaSqFt]]
+    .filter(([token]) => sel.has(token))
+    .forEach(([, key, areaSqFt]) => { services[key] = { areaSqFt }; });
   if (sel.has('PRESLAB')) {
     services.preSlabTermiticide = {
       productKey: o.preslabProductKey || o.preSlabProductKey || o.productKey || 'termidor_sc',
@@ -6691,11 +6688,8 @@ router.post('/calculate-estimate', refuseOfficeOnlyProgramForTechnician, async (
         if (verdict.eligible) mapped.offerTiersAvailable = true;
       }
     } catch (_) { /* a convenience flag; the save decides */ }
-    const { bindGenerateEstimateAdjustments } = require('../services/pricing-engine/operator-price-adjustments');
-    mapped.bedBugMethodPrices = require('../services/bed-bug-method-prices')
-      .bedBugMethodPrices(v1Input, bindGenerateEstimateAdjustments(pricingEngine.generateEstimate, req.techRole === 'admin'));
     // Shared gate flags exposed to Admin EstimateToolViewV2 independently of replayed line stamps.
-    Object.assign(mapped, require('../config/feature-gates').lawnV2FeatureFlags()); require('../services/pricing-engine/line-price-raises').attachAdminPriceRaiseFlag(mapped, req.techRole);
+    Object.assign(mapped, require('../config/feature-gates').lawnV2FeatureFlags(), { bedBugMethodPrices: require('../services/bed-bug-method-prices').bedBugMethodPrices(v1Input, req.techRole) }); require('../services/pricing-engine/line-price-raises').attachAdminPriceRaiseFlag(mapped, req.techRole);
     // The linked member's current services at the tier this quote moves
     // them to, for staff to tick (owner 2026-10-30 option B). Read-only; a
     // failure only leaves the list off.

@@ -34,7 +34,9 @@ export function beetleFieldsFor(form) {
   };
 }
 
-export const beetleRequestOptions = (form) => Object.fromEntries(Object.keys(BEETLE_DEFAULTS).map((key) => [key, form[key]]));
+export const beetleRequestOptions = (form) => (form.svcBeetle
+  ? Object.fromEntries(Object.keys(BEETLE_DEFAULTS).map((key) => [key, form[key]]))
+  : {});
 
 // The quick estimate asks these one at a time.
 export const BEETLE_QUESTIONS = [

@@ -96,13 +96,13 @@ describe('booking', () => {
 
 describe('bed bug prices side by side', () => {
   const options = { bedbugRooms: 1, bedbugMethod: 'CHEMICAL', bedbugSeverity: 'light', bedbugPrepStatus: 'ready', bedbugOccupancyType: 'singleFamily' };
-  const prices = (extra) => bedBugMethodPrices(input({ ...options, ...extra }, ['BEDBUG']), generateEstimate);
+  const prices = (extra) => bedBugMethodPrices(input({ ...options, ...extra }, ['BEDBUG']), 'admin');
   test('one and two rooms', () => {
     expect(prices()).toEqual({ CHEMICAL: 449, HEAT: 1150, HYBRID: 1400 });
     expect(prices({ bedbugRooms: 2 })).toEqual({ CHEMICAL: 798, HEAT: 1925, HYBRID: 2250 });
   });
   test('a method it cannot price is null, and no bed bug work gives nothing', () => {
     expect(prices({ bedbugMethod: 'HEAT', bedbugEquipment: 'SUBCONTRACT' })).toEqual({ CHEMICAL: 449, HEAT: null, HYBRID: null });
-    expect(bedBugMethodPrices(input(TRIM), generateEstimate)).toBeNull();
+    expect(bedBugMethodPrices(input(TRIM), 'admin')).toBeNull();
   });
 });

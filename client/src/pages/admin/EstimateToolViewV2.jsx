@@ -2548,7 +2548,8 @@ function pluggingSpacingOptions(turfPricingV2Available, currentSpacing) {
 }
 
 // The same bed bug job priced each way, for staff to offer side by side.
-function BedBugMethodPrices({ prices }) {
+function BedBugMethodPrices({ estimate }) {
+  const prices = estimate?.bedBugMethodPrices;
   if (!prices) return null;
   const labels = [["CHEMICAL", "Chemical"], ["HEAT", "Heat"], ["HYBRID", "Hybrid"]];
   return <p className="m-0 text-14 text-ink-secondary">{labels.map(([key, label]) => `${label} ${prices[key] ? fmtInt(prices[key]) : "by quote"}`).join(" · ")}</p>;
@@ -2991,8 +2992,7 @@ function EstimateToolViewV2({
     svcFlea: false,
     svcFireAnt: false,
     fireAntAreaSqFt: "",
-    svcTickControl: false,
-    svcBeetle: false, ...BEETLE_DEFAULTS,
+    svcTickControl: false, svcBeetle: false, ...BEETLE_DEFAULTS,
     tickAreaSqFt: "",
     fleaOfferKey: "flea_elimination_two_visit",
     fleaComplexity: "light",
@@ -3194,9 +3194,7 @@ function EstimateToolViewV2({
       "svcWasp",
       "svcRoach",
       "svcFireAnt",
-      "svcTickControl",
-      "svcBedbug",
-      "svcBeetle",
+      "svcTickControl", "svcBedbug", "svcBeetle",
       "svcExclusion",
       "svcRodentGuarantee",
     ];
@@ -5443,14 +5441,10 @@ function EstimateToolViewV2({
       if (form.svcRodentSanitation) selectedServices.push("RODENT_SANITATION");
       if (form.svcRodentDeadAnimal) selectedServices.push("RODENT_DEAD_ANIMAL");
       if (form.svcFlea || form.svcFleaExterior) selectedServices.push("FLEA");
-      if (form.svcFireAnt) selectedServices.push("FIRE_ANT");
-      if (form.svcTickControl) selectedServices.push("TICK_CONTROL");
-      if (form.svcWasp) selectedServices.push("STING");
-      if (form.svcRoach) selectedServices.push(roachSale(form));
-      if (form.svcBedbug) selectedServices.push("BEDBUG");
-      if (form.svcBeetle) selectedServices.push("POWDERPOST_BEETLE");
-      if (form.svcExclusion) selectedServices.push("EXCLUSION");
-      if (form.svcRodentGuarantee) selectedServices.push("RODENT_GUARANTEE");
+      selectedServices.push(...[
+        ["svcFireAnt", "FIRE_ANT"], ["svcTickControl", "TICK_CONTROL"], ["svcWasp", "STING"], ["svcRoach", roachSale(form)],
+        ["svcBedbug", "BEDBUG"], ["svcBeetle", "POWDERPOST_BEETLE"], ["svcExclusion", "EXCLUSION"], ["svcRodentGuarantee", "RODENT_GUARANTEE"],
+      ].filter(([key]) => form[key]).map(([, service]) => service));
 
       const manualDiscountType =
         overrides.manualDiscountType ?? form.manualDiscountType;
@@ -5716,7 +5710,7 @@ function EstimateToolViewV2({
         } : {}),
         ...(form.svcFireAnt ? { fireAntAreaSqFt: parsePositiveNumber(form.fireAntAreaSqFt) || undefined } : {}),
         ...(form.svcTickControl ? { tickAreaSqFt: parsePositiveNumber(form.tickAreaSqFt) || undefined } : {}),
-        ...(form.svcBeetle ? beetleRequestOptions(form) : {}),
+        ...beetleRequestOptions(form),
         preslabSqft, preslabFooters: preslabFootersFromForm(form),
         preslabProductKey: form.preslabProductKey || "termidor_sc",
         preslabLabelConfirmed: !!form.preslabLabelConfirmed,
@@ -7032,8 +7026,7 @@ function EstimateToolViewV2({
                       // lead linkage intentionally survives Clear All; product
                       // choices keep their defaults.)
                       termiteFootprintSqFt: "",
-                      termitePerimeterLF: "",
-                      ...BEETLE_DEFAULTS,
+                      termitePerimeterLF: "", ...BEETLE_DEFAULTS,
                       boracareSqft: "",
                       boracareSurfaceLinearFt: "",
                       boracareSurfaceHeightFt: "",
@@ -9084,7 +9077,7 @@ function EstimateToolViewV2({
                       )}</OfficeOnly>
                     </div>
                   )}
-                  <BedBugMethodPrices prices={estimate?.bedBugMethodPrices} />
+                  <BedBugMethodPrices estimate={estimate} />
                 </div>
               )}
               <BeetleFields form={form} isWalkupScope={isWalkupScope} />
