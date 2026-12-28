@@ -118,7 +118,6 @@ const SENDERS = [
         this.select(1).from('customer_contract_events as x').whereRaw('x.contract_id = k.contract_id').whereRaw('x.created_at >= k.created_at')
           .where('x.event_type', 'reminder_sent');
       }),
-    link: (row) => `/admin/customers?customerId=${row.customer_id}&tab=contracts`,
   },
   {
     // billing-text-leg-dedupe.js: the text claim of the notice that a termite renewal card was declined.

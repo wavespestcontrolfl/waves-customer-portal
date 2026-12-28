@@ -3,7 +3,8 @@
  * office, a send still running does not, a message that did go out does not, and settling the record clears the bell.
  * Nothing is ever sent. Fixtures only; every row made here is deleted afterwards.
  */
-const maybeDescribe = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const maybeDescribe = SKIP ? describe.skip : describe;
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn() }));
 
 const { randomUUID } = require('crypto');
