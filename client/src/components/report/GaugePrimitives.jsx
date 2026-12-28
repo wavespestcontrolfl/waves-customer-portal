@@ -60,6 +60,13 @@ function formatAxisMonthYear(t) {
   return `${month} '${String(date.getFullYear()).slice(-2)}`;
 }
 
+// Visits close together would all read "Dec '26", so they show the day instead.
+function tickLabels(coords, indices) {
+  const labels = indices.map((i) => coords[i].label);
+  if (new Set(labels).size === labels.length) return labels;
+  return indices.map((i) => new Date(coords[i].t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }));
+}
+
 function selectVisibleTickIndices(coords) {
   if (coords.length <= 2) return coords.map((_, i) => i);
   // Percentage spacing (>= 24% apart) keeps 14px HTML date labels from
@@ -102,7 +109,7 @@ function buildHistoryChartGeometry(points) {
   const areaPath = `${linePath} L ${coords[coords.length - 1].xPct} ${baselineY} L ${coords[0].xPct} ${baselineY} Z`;
   const tickIndices = selectVisibleTickIndices(coords);
 
-  return { coords, linePath, areaPath, tickIndices, baselineY };
+  return { coords, linePath, areaPath, tickIndices, tickText: tickLabels(coords, tickIndices), baselineY };
 }
 
 function useChartInView(ref) {
@@ -294,7 +301,7 @@ export function PressureHistoryChart({ history, cadence }) {
                       fontFamily: "'Inter', system-ui, sans-serif",
                     }}
                   >
-                    {pt.label}
+                    {geometry.tickText[pos]}
                   </span>
                 );
               })}

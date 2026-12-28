@@ -1329,6 +1329,9 @@ export function hasMowingContent(mowing) {
   return hasGauge || Boolean(mowing.photoUrl);
 }
 
+// "Ideal" sits under the ideal range, held off the two end labels on a narrow phone.
+const idealLabelLeft = (lo, hi, axisMax) => `${clamp(((lo + hi) / 2 / axisMax) * 100, 32, 68)}%`;
+
 // ── 5. Mowing height gauge ───────────────────────────────────────────────────────
 export function MowingHeightGauge({ mowing = {}, embedded }) {
   if (!mowing) return null; // explicit null bypasses the default — e.g. no turf reading this visit
@@ -1342,7 +1345,7 @@ export function MowingHeightGauge({ mowing = {}, embedded }) {
   // Nothing to show this visit — no numeric reading and no on-site lawn-length photo.
   if (!hasGauge && !photoUrl) return null;
   const axisMin = 0;
-  const axisMax = hasGauge ? Math.max(hi + 1, measured + 0.5) : 0;
+  const axisMax = hasGauge ? Math.max(hi * 1.5, measured + 0.5) : 0;
   const pct = (v) => `${clamp(((v - axisMin) / (axisMax - axisMin)) * 100)}%`;
   const status = hasGauge ? (mowing.status || (measured < lo ? 'too_short' : measured > hi ? 'too_tall' : 'ideal')) : null;
   return (
@@ -1363,8 +1366,10 @@ export function MowingHeightGauge({ mowing = {}, embedded }) {
               <div style={{ width: 3, height: 26, background: statusMeta(status).color, borderRadius: 2 }} />
             </div>
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, color: MUTED, marginTop: 4 }}>
-            <span>Too short</span><span>Ideal</span><span>Too tall</span>
+          <div style={{ position: 'relative', display: 'flex', justifyContent: 'space-between', fontSize: 14, color: MUTED, marginTop: 4 }}>
+            <span>Too short</span>
+            <span style={{ position: 'absolute', left: idealLabelLeft(lo, hi, axisMax), transform: 'translateX(-50%)' }}>Ideal</span>
+            <span>Too tall</span>
           </div>
           <div style={{ marginTop: 12 }}><StatusPill status={status} small /></div>
         </>
@@ -1503,6 +1508,20 @@ export function LawnVisitTimeline({ timeline = {} }) {
   );
 }
 
+// Which visits get a date under them: the last, then as many earlier ones as fit without touching. A tapped visit always gets its own.
+export function trendDateIndices(count, width, active = null) {
+  const room = 68;
+  const at = (i) => (i * width) / (count - 1);
+  const shown = active == null ? [] : [active];
+  for (const i of [count - 1, 0, ...Array.from({ length: count }, (_, n) => count - 1 - n)]) {
+    if (shown.every((s) => Math.abs(at(s) - at(i)) >= room)) shown.push(i);
+  }
+  return shown.sort((a, b) => a - b);
+}
+// The latest figure goes under its point when the line comes down to it, so the line never crosses the figure.
+const latestFigureY = (prevY, y) => (prevY < y - 4 ? y + 17 : y - 9);
+const FIGURE_HALO = { paintOrder: 'stroke', stroke: CARD, strokeWidth: 4, strokeLinejoin: 'round' };
+
 // ── 6. Trends across visits ──────────────────────────────────────────────────────
 // Reusable line chart. points = [{ label, value }]. Needs 2+ readings to draw
 // (a single visit has no trend — matches V1, which hides the trend until 2+ visits).
@@ -1516,10 +1535,10 @@ export function LawnTrendChart({ title, sub, points = [], domain, unit = '', acc
   if (pts.length < 2) return null;
 
   const W = 300;
-  const H = compact ? 96 : 132;
+  const H = compact ? 108 : 144;
   const padX = 12;
   const padTop = 16;
-  const padBottom = 22;
+  const padBottom = 34; // the dates, with room above them for a low latest figure
   const vals = pts.map((p) => p.value);
   let lo = domain ? domain[0] : Math.min(...vals);
   let hi = domain ? domain[1] : Math.max(...vals);
@@ -1586,12 +1605,12 @@ export function LawnTrendChart({ title, sub, points = [], domain, unit = '', acc
           </g>
         ))}
         {activePt ? (
-          <text x={labelX(active)} y={y(activePt.value) - 11} textAnchor="middle" style={{ fontFamily: FONTS.heading, fontWeight: 700, fill: accent }} fontSize="14">{fmt(activePt.value)}</text>
+          <text x={labelX(active)} y={y(activePt.value) - 11} textAnchor="middle" style={{ ...FIGURE_HALO, fontFamily: FONTS.heading, fontWeight: 700, fill: accent }} fontSize="14">{fmt(activePt.value)}</text>
         ) : (
-          <text x={x(pts.length - 1)} y={y(last.value) - 9} textAnchor="end" style={{ fontFamily: FONTS.heading, fontWeight: 700, fill: accent }} fontSize="14">{fmt(last.value)}</text>
+          <text x={x(pts.length - 1)} y={latestFigureY(y(pts[pts.length - 2].value), y(last.value))} textAnchor="end" style={{ ...FIGURE_HALO, fontFamily: FONTS.heading, fontWeight: 700, fill: accent }} fontSize="14">{fmt(last.value)}</text>
         )}
-        {pts.map((p, i) => (
-          <text key={i} x={x(i)} y={H - 6} textAnchor={i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'} style={{ fontFamily: FONTS.body, fill: active === i ? TEXT : MUTED, fontWeight: active === i ? 700 : 400 }} fontSize="14">{p.label}</text>
+        {trendDateIndices(pts.length, W - 2 * padX, active).map((i) => (
+          <text key={i} x={x(i)} y={H - 6} textAnchor={i === 0 ? 'start' : i === pts.length - 1 ? 'end' : 'middle'} style={{ fontFamily: FONTS.body, fill: active === i ? TEXT : MUTED, fontWeight: active === i ? 700 : 400 }} fontSize="14">{pts[i].label}</text>
         ))}
       </svg>
       {explanation && <details open={print || undefined} style={{ marginTop: 12, fontSize: 16, color: BODY, lineHeight: 1.5 }}>
