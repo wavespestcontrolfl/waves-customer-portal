@@ -18,6 +18,7 @@ const SAY = {
   notSure: 'I cannot tell if the office was alerted. If this is an emergency, call 911 yourself now.',
   stoodDown: 'I closed your SOS in the office bell. Someone may have seen it, so tell the office you are safe.',
   noneOpen: 'No SOS from your glasses is open.',
+  repeat: 'I have that one already. Look at your phone.',
   notStoodDown: 'I could not close the SOS. Call the office.',
 };
 
@@ -55,7 +56,15 @@ async function callForHelp({ tech }, { id, words, visitId }) {
   return { outcome: 'sos', say: visitId ? SAY.sentWithVisit : SAY.sent };
 }
 
-async function standDown({ tech }) {
+// The newest command: a double press after it confirms no older card. Never his words.
+const log = (holder, id, outcome) => db('glasses_commands').insert({ pass_id: holder.passId, request_id: id, outcome }).onConflict(['pass_id', 'request_id']).ignore();
+
+/** One id closes once: the same words sent again must not close an SOS he raised since. A call for help needs no such
+ * check, for the bell holds one row for an id, and it never waits for the log. */
+async function standDown(holder, { id }) {
+  const { tech } = holder;
+  const [first] = await log(holder, id, 'sos_stand_down').returning('seq');
+  if (!first) return { outcome: 'repeat', say: SAY.repeat };
   const closed = await standDownGlassesSos({ technicianId: tech.id, techName: tech.name || 'Technician', role: tech.role });
   return { outcome: 'sos_stood_down', say: closed ? SAY.stoodDown : SAY.noneOpen };
 }
@@ -65,7 +74,7 @@ const WAYS = {
   stand_down: { act: standDown, failed: { outcome: 'sos_still_open', say: SAY.notStoodDown }, late: { outcome: 'sos_still_open', say: SAY.notStoodDown } },
 };
 
-/** One call for help or stand-down, in the shape of glasses-commands.js `run`. The alert goes first, the log after it. */
+/** One call for help or stand-down, in the shape of glasses-commands.js `run`. A call for help is logged after its alert. */
 async function answerSos(holder, call, said) {
   const { act, failed, late } = WAYS[call];
   let timer;
@@ -76,9 +85,7 @@ async function answerSos(holder, call, said) {
   });
   const { outcome, say } = await Promise.race([work, tooLate]);
   clearTimeout(timer);
-  // The newest command: a double press after it confirms no older card. Never his words.
-  void db('glasses_commands').insert({ pass_id: holder.passId, request_id: said.id, outcome }).onConflict(['pass_id', 'request_id']).ignore()
-    .then(() => {}, (err) => logger.warn(`[glasses-sos] not logged (${err.code || err.name || 'error'})`));
+  void log(holder, said.id, outcome).then(() => {}, (err) => logger.warn(`[glasses-sos] not logged (${err.code || err.name || 'error'})`));
   // `onPhone`: when the iPhone stopped waiting, its notification says the sentence itself and makes a sound.
   return { answer: { say, ends: null }, onPhone: { body: say, silent: false } };
 }

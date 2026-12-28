@@ -1,6 +1,6 @@
 /** Which words call for help from the glasses, and what he hears when the alert did not surely go out
  * (services/glasses-sos.js). No database: the bell itself is tested in glasses-commands-db.test.js. */
-const mockInsert = jest.fn(() => ({ onConflict: () => ({ ignore: async () => 1 }) }));
+const mockInsert = jest.fn(() => ({ onConflict: () => ({ ignore: () => Object.assign(Promise.resolve(1), { returning: async () => [{ seq: 1 }] }) }) }));
 jest.mock('../models/db', () => jest.fn(() => ({ insert: mockInsert })));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 const mockRaise = jest.fn();

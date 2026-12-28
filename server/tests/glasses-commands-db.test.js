@@ -214,6 +214,15 @@ suite('commands from the glasses', () => {
       expect(await db('audit_log').where({ actor_id: owner, action: 'tech_sos_stood_down' }).pluck('resource_id')).toEqual([alerts.find((alert) => alert.done_at).metadata.incidentId]);
     });
 
+    test('the same "false alarm" sent again closes no SOS he raised since', async () => {
+      const id = uuid();
+      await say('SOS');
+      await say('False alarm', { id });
+      await say('SOS, I fell');
+      expect((await say('False alarm', { id })).body.say).toBe('I have that one already. Look at your phone.');
+      expect((await bell()).filter((alert) => !alert.done_at)).toEqual([expect.objectContaining({ body: expect.stringContaining('I fell') })]);
+    });
+
     test('a name too long for the headline is cut, and the alert still goes out', async () => {
       const { raiseTechSos } = require('../services/tech-sos-alert');
       process.env.NODE_ENV = 'production'; // a broken wording rule throws in tests only
