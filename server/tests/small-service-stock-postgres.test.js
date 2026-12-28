@@ -369,6 +369,22 @@ postgres('what a small service takes off stock', () => {
     expect(visit.left).toBe(9);
   });
 
+  test('a second install the same day takes only its own stations', async () => {
+    let first;
+    const visit = await installVisit('termite_installation_setup', stationVisit({ termiteStations: [pin(3), pin(4), pin(5)] }), async (f) => {
+      // One pin the first visit saved from the map and left off its sheet, and two its sheet saves.
+      await mockPg('termite_stations').insert({ customer_id: f.customerId, station_number: 6, program: 'termite', geometry_image: JSON.stringify(pin(6).shape) });
+      const booked = await mockPg('scheduled_services').where({ id: f.serviceId })
+        .first('customer_id', 'property_id', 'technician_id', 'service_id', 'service_type', 'scheduled_date', 'status', 'estimated_duration_minutes');
+      const serviceId = randomUUID();
+      await mockPg('scheduled_services').insert({ ...booked, id: serviceId, window_start: '07:00', window_end: '08:00' });
+      expect((await complete({ ...f, serviceId }, stationVisit({ termiteStations: [pin(1), pin(2)] }))).status).toBe(200);
+      first = await mockPg('product_inventory_movements').where({ scheduled_service_id: serviceId }).first('id', 'quantity');
+    });
+    await mockPg('product_inventory_movements').where({ id: first.id }).del();
+    expect([first.quantity, visit.movements[0].quantity, visit.left].map(Number)).toEqual([3, 3, 5]);
+  });
+
   test('a rodent install takes one EVO Express a new station', async () => {
     for (const serviceKey of ['rodent_bait_setup', 'rodent_bait_quarterly']) {
       const visit = await stockAfterVisit({ serviceKey, product: 'EVO Express Rodent Bait Station', stock: 5, unit: 'each', body: {

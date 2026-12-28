@@ -100,6 +100,16 @@ async function firstMapping(trx, visit, { program, type }) {
     .whereRaw("(p.project_type = ? OR p.companion_types::text LIKE ?)", [type, `%${type}%`]).first('ss.id');
 }
 
+/**
+ * Pins another visit already took off stock: on the map when that visit's stock moved, or saved by it after its commit (its check
+ * is on the pin). Two installs at one home on one day take each station once.
+ */
+const takenByAnotherVisit = (visit, { station }) => (taken) => taken.select(1).from('product_inventory_movements as m')
+  .join('products_catalog as p', 'p.id', 'm.product_id')
+  .where({ 'm.customer_id': visit.customer_id, 'm.movement_type': 'usage', 'p.name': station }).whereNot('m.scheduled_service_id', visit.id)
+  .whereRaw(`(m.created_at >= termite_stations.created_at OR EXISTS (
+    SELECT 1 FROM termite_station_checks c WHERE c.station_id = termite_stations.id AND c.service_record_id = m.service_record_id))`);
+
 async function stationLines(trx, { completionProfile, visitOutcome, stationEntries, stationRosterSeen, loggedProducts, scheduledService }) {
   const install = INSTALLS[completionProfile?.serviceKey];
   if (visitOutcome !== 'completed' || !install) return [];
@@ -111,7 +121,8 @@ async function stationLines(trx, { completionProfile, visitOutcome, stationEntri
   const later = require('./station-plan').syncsAfterCommit({ visitOutcome, entries: stationEntries, stationRosterSeen })
     ? await require('./termite-stations').stationChanges(trx, visit.customer_id, stationEntries, install.program) : null;
   const onMap = await trx('termite_stations').where({ customer_id: visit.customer_id, program: install.program, is_active: true })
-    .whereRaw("(created_at AT TIME ZONE 'America/New_York')::date >= ?::date", [visit.day]).whereNotIn('id', later?.retiredIds || []).count('id as n').first();
+    .whereRaw("(created_at AT TIME ZONE 'America/New_York')::date >= ?::date", [visit.day]).whereNotIn('id', later?.retiredIds || [])
+    .whereNotExists(takenByAnotherVisit(visit, install)).count('id as n').first();
   const quantity = Number(onMap.n) + (later?.created || 0);
   const product = quantity > 0 && await trx('products_catalog').where({ name: install.station, active: true }).first();
   return product ? [{ product, quantity }] : [];
