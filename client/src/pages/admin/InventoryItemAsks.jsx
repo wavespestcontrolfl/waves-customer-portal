@@ -7,9 +7,10 @@ import { Package, Wrench } from "lucide-react";
 import { swipeHold } from "../../components/admin/PageSwipe";
 import { StaffChatPhotos } from "../../components/admin/StaffChat";
 import { ActionFeedback, Button, Field, Input, buttonStyles } from "../../components/ui";
+import ProductPhoto from "../../components/ProductPhoto";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
-import { formatETDate } from "../../lib/timezone";
+import { addETDays, etDateString, formatETDate } from "../../lib/timezone";
 import { CountStepper, OfficeFields } from "./InventoryOrderSection";
 import { adminFetch, safeExternalHref } from "./inventoryCompactHelpers";
 
@@ -17,7 +18,15 @@ const HOME = { product: "Inventory", equipment: "Equipment" };
 const PHOTO_RELOAD_MS = 50 * 60 * 1000; // photo links work for an hour (server/services/item-asks.js)
 const STATE = { open: "Asked", bought: "Bought", declined: "Not buying" };
 
-const day = (value) => formatETDate(value, { month: "short", day: "numeric" }).replace(" ", "\u00a0"); // never "Dec" on one line and "28" on the next
+// "today", "yesterday", "Dec 21", and the year once it is another one. Never "Dec" on one line and "21" on the next.
+function day(value) {
+  const now = new Date();
+  const date = etDateString(new Date(value));
+  if (date === etDateString(now)) return "today";
+  if (date === etDateString(addETDays(now, -1))) return "yesterday";
+  const year = date.slice(0, 4) === etDateString(now).slice(0, 4) ? {} : { year: "numeric" };
+  return formatETDate(value, { month: "short", day: "numeric", ...year }).replaceAll(" ", "\u00a0");
+}
 
 // Whether the office already has it. An answered ask was not looked up, so it says nothing.
 function whereItIs(ask) {
@@ -26,10 +35,11 @@ function whereItIs(ask) {
 }
 
 function askSummary(ask, canAuthor) {
-  const who = canAuthor && String(ask.askedBy || "A tech").trim().split(/\s+/)[0];
   const price = ask.priceCents != null && `$${(ask.priceCents / 100).toLocaleString("en-US", { minimumFractionDigits: ask.priceCents % 100 ? 2 : 0 })}${ask.quantity > 1 ? " each" : ""}`;
-  return [`${ask.quantity}`, price, who, day(ask.createdAt), canAuthor && whereItIs(ask)].filter(Boolean).join(" \u00b7 ");
+  return [ask.quantity > 1 && `Qty ${ask.quantity}`, price, canAuthor && whereItIs(ask)].filter(Boolean).join(" \u00b7 ");
 }
+
+const addedOn = (ask, canAuthor) => `Added ${day(ask.createdAt)}${canAuthor ? ` by ${String(ask.askedBy || "a tech").trim().split(/\s+/)[0]}` : ""}`;
 
 const addLink = (ask, fromEquipment) => {
   const params = new URLSearchParams({ tab: ask.kind === "equipment" ? "assets" : "products", new: "1", name: ask.name, item_ask: ask.id, ...(ask.priceCents != null && { price: wordsOf(ask).price }), ...(fromEquipment && { from: "equipment" }) });
@@ -100,6 +110,7 @@ function OfficeDetail({ ask, busy, onAdd, onDecline, onEdit }) {
     <div className="col-span-full grid gap-2 py-2 text-ink-secondary">
       {ask.reason && <div>{ask.reason}</div>}
       <StaffChatPhotos photos={ask.photos} />
+      <ProductPhoto url={ask.picture} size={160} enlarge={ask.name} />
       {ask.onFile && <div>Similar in {HOME[ask.kind]}: {ask.onFile.name}.{ask.onFile.hidden && " Technicians cannot see it."}</div>}
       {(isOpen || canAdd) && (
         <div {...swipeHold(true)} className="flex gap-2 overflow-x-auto [&>*]:shrink-0">
@@ -113,10 +124,11 @@ function OfficeDetail({ ask, busy, onAdd, onDecline, onEdit }) {
   );
 }
 
-// The same 44px square a product line has: the ask's own photo, or a plain sign for what kind of thing it is.
+// The same 44px square a product line has: the ask's own photo, the stock picture for its name, or a plain sign for what kind of thing it is.
 function AskPicture({ ask }) {
   const [photo] = ask.photos;
   if (photo) return <img src={photo.url} alt="" className="h-11 w-11 shrink-0 rounded-md object-cover" />;
+  if (ask.picture) return <ProductPhoto url={ask.picture} size={44} />;
   const Icon = ask.kind === "equipment" ? Wrench : Package;
   return <span className="flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary"><Icon size={22} aria-hidden="true" /></span>;
 }
@@ -137,12 +149,14 @@ function ItemAskRow({ ask, canAuthor, named, busy, onAnswer, onAdd, onDecline, o
     setOpen(true);
     line.current?.scrollIntoView?.({ block: "nearest" });
   }, [named]);
+  const summary = askSummary(ask, canAuthor);
   const words = (
     <span className="flex min-w-0 items-center gap-3">
       <AskPicture ask={ask} />
       <span className="block min-w-0">
         <span className={`block font-semibold ${open ? "" : "line-clamp-2"}`}>{ask.name}</span>
-        <span className="block font-normal text-ink-secondary u-nums">{askSummary(ask, canAuthor)}</span>
+        {summary && <span className="block font-normal text-ink-secondary u-nums">{summary}</span>}
+        <span className="block font-normal text-ink-secondary u-nums">{addedOn(ask, canAuthor)}</span>
       </span>
     </span>
   );

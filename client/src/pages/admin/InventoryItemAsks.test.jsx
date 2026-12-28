@@ -13,7 +13,7 @@ vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: () => {} }));
 const ASK = '66666666-6666-4666-8666-666666666666';
 const itemAsk = (rest = {}) => ({
   id: ASK, kind: 'product', name: 'Synthetic foam', quantity: 2, reason: 'Wasp nests', status: 'open', photos: [],
-  createdAt: '2026-12-23T14:00:00.000Z', closedAt: null, ...rest,
+  createdAt: new Date().toISOString(), closedAt: null, ...rest,
 });
 const officeAsk = (rest) => itemAsk({ askedBy: 'Sam Fixture', added: false, onFile: null, ...rest });
 const reply = (data, status = 200) => ({ ok: status < 400, status, headers: new Headers(), json: async () => data, text: async () => '', clone() { return this; } });
@@ -76,7 +76,7 @@ describe('a technician', () => {
     expect(first).toEqual({ clientId: expect.any(String), name: 'wasp foam', kind: 'equipment', quantity: '2', reason: '' });
     expect(second).toEqual(first);
     const list = await screen.findByRole('list', { name: 'My asks, not listed' });
-    expect(within(list).getByRole('listitem')).toHaveTextContent('wasp foam2 \u00b7 Dec 23Asked');
+    expect(within(list).getByRole('listitem')).toHaveTextContent('wasp foamQty 2Added todayAsked');
     expect(within(list).queryByRole('button')).toBeNull();
   });
 
@@ -198,6 +198,24 @@ describe('the office', () => {
     asks = [officeAsk()];
     act(() => mutated({ id: 'one', domain: 'inventory' }));
     expect(await screen.findByRole('button', { name: /^Synthetic foam/ })).toBeInTheDocument();
+  });
+
+  it('says when a line was added in plain words, with the year only for another year', async () => {
+    const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    asks = [officeAsk({ id: 'a', name: 'New', createdAt: daysAgo(0) }), officeAsk({ id: 'b', name: 'Recent', createdAt: daysAgo(1) }), officeAsk({ id: 'c', name: 'Old', createdAt: '2025-03-05T17:00:00.000Z' })];
+    mount('admin');
+    expect(await screen.findByRole('button', { name: /^New/ })).toHaveTextContent(/Added today by \w+$/);
+    expect(screen.getByRole('button', { name: /^Recent/ })).toHaveTextContent(/Added yesterday by/);
+    expect(screen.getByRole('button', { name: /^Old/ })).toHaveTextContent('Added Mar 5, 2025 by');
+  });
+
+  it('shows the stock picture on the line, and a bigger one that enlarges when the line is open', async () => {
+    asks = [officeAsk({ picture: 'data:image/webp;base64,AAAA' })];
+    mount('admin');
+    const line = await screen.findByRole('button', { name: /^Synthetic foam/ });
+    expect(line.querySelector('img')).toHaveAttribute('src', 'data:image/webp;base64,AAAA');
+    fireEvent.click(line);
+    expect(screen.getByRole('button', { name: 'Enlarge picture of Synthetic foam' })).toBeInTheDocument();
   });
 
   it('still offers to add a bought tool whose form was closed, and nothing else', async () => {

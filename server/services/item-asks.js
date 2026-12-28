@@ -12,6 +12,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const PhotoService = require('./photos');
 const { storePhotos, discardPhotos, assertPhotos, holdSamePerson } = require('./staff-chat');
+const { buyListPicture } = require('./product-thumbs');
 const { cleanAlertWord, firstNameOf } = require('./inventory-operations');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -161,7 +162,7 @@ async function viewPhoto({ key }) {
 async function shape(row, findOnFile) {
   const ask = {
     id: row.id, kind: row.kind, name: row.name, quantity: row.quantity, reason: row.reason, status: row.status,
-    createdAt: row.created_at, closedAt: row.closed_at,
+    createdAt: row.created_at, closedAt: row.closed_at, picture: buyListPicture(row.name),
     photos: (await Promise.all((row.photos || []).map(viewPhoto))).filter(Boolean),
   };
   if (!findOnFile) return ask;

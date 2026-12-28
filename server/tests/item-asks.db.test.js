@@ -100,7 +100,7 @@ describeDb('asks for something not listed', () => {
     expect(rows).toHaveLength(1);
     expect(JSON.stringify(rows[0])).toContain('Sam asked for');
     expect(rows[0].link).toBe(`/admin/inventory?tab=restock&ask=${body.id}`);
-    expect(await mine('matt', body.id)).toEqual({
+    expect(await mine('matt', body.id)).toEqual({ picture: null,
       id: body.id, kind: 'equipment', name: `Fixture wand ${tag}`, quantity: 2, reason: 'Old one leaks', status: 'open',
       createdAt: expect.any(String), closedAt: null, photos: [{ url: expect.stringContaining('https://photos.test/') }],
     });
@@ -130,6 +130,13 @@ describeDb('asks for something not listed', () => {
     expect(JSON.stringify(seen.body.itemAsks)).not.toMatch(/price|store|deciding|1347/i);
     const own = await ask('office', { price: '45.99', storeUrl: '', deciding: 'true' });
     expect(await mine('office', own.body.id)).toMatchObject({ priceCents: 4599, storeUrl: null, deciding: true });
+  });
+
+  test('a line shows the stock picture for its name, or none', async () => {
+    const { body: { id } } = await ask('office', { name: 'Rain jacket' });
+    expect((await mine('office', id)).picture).toMatch(/^data:image\/webp;base64,.+#frogg-toggs-stormwatch-jacket$/);
+    const { body: { id: plain } } = await ask('office');
+    expect((await mine('office', plain)).picture).toBeNull();
   });
 
   test('moving a line changes nothing else, whatever another tab saved', async () => {
