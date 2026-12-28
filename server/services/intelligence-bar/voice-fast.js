@@ -67,7 +67,7 @@ function namedLike(customers, said) {
 // "Karen whitlocks visit": speech to text leaves the apostrophe out.
 const withoutS = (name) => name.replace(/(?<=[a-z]{3})s$/, '');
 // Only where it can be one: "cancel Karen whitlocks visit". In "text Alex Adams I'm outside" the s is his name.
-const MODIFIER = '(?:next|first|upcoming|lawn|pest|control|care|mosquito|termite|rodent|tree|and|shrub|quarterly|today|tomorrow|[a-z]+day|january|february|march|april|may|june|july|august|september|october|november|december|\\d+|am|pm|morning|afternoon)';
+const MODIFIER = '(?:next|first|upcoming|lawn|pest|control|care|mosquito|termite|rodent|tree|and|shrub|quarterly|today|tomorrow|[a-z]+day|january|february|march|april|may|june|july|august|september|october|november|december|\\d+(?:st|nd|rd|th)?|am|pm|morning|afternoon)';
 function ownsIt({ action, person }, words) {
   const his = norm(person);
   if (['text_customer', 'house_note'].includes(action)) return new RegExp(`\\b${his} (?:house|home|place)\\b`).test(norm(words));
@@ -133,7 +133,17 @@ function livingAt(found, { street, full }, words, person) {
     && [...name, ...norm(full).split(' ')].every((word) => !word || saysWhere(word, { address: c.address_line1, city: c.city })));
 }
 
+/** "The 62 River Road appointment": nobody is named, and exactly one customer lives there. */
+function onlyOneLivingAt({ street, open_record: open }, words, everyone) {
+  const parts = norm(street).split(' ');
+  if (open || parts.length < 2 || !streetType(parts[parts.length - 1]) || !saidIn(street, words)) return null;
+  const there = everyone.filter((c) => [homeKey(c.address_line1), homeKey(c.address_line1).replace(/^\d+ /, '')].includes(homeKey(street)));
+  return there.length === 1 ? there[0] : null;
+}
+
 async function customerOnScreen(fields, words, screen, find) {
+  const livesThere = fields.street && !fields.person && onlyOneLivingAt(fields, words, await find.allCustomers());
+  if (livesThere) return asCustomer(livesThere);
   if (!screen.customerId) return ask('no_person', 'Which customer?');
   if (!fields.open_record && !fields.person) return ask('no_person', `Do you mean ${screen.name}, the customer on your screen?`, [`Yes, ${screen.name}`]);
   // The model can miss a name he did say: then it is not the one on his screen.
@@ -316,11 +326,17 @@ function readPrice(fields, words, now) {
   return { price };
 }
 
+// "Lost a gallon of Taurus" is one gallon; "almost a gallon" is not, and "3 dollars a gallon" is a price.
+const oneUnit = (rest, unit) => (/\d|\b(?:almost|nearly|under|over|than|most|part|some|rest|maybe|about|around) (?:of )?an? /.test(rest) || !UNITS[unit] ? rest
+  : rest.replace(new RegExp(`\\ban? (?=(?:${UNITS[unit]})\\b)`), '1 '));
+
+const AND_MORE = new RegExp(`\\b(?:and|or|plus) an? (?:${Object.values(UNITS).join('|')})\\b`); // "a gallon and a quart"
+
 function readStock(fields, words, now) {
   if (!fields.product || !saidIn(fields.product, words)) return bar('product_not_read');
   if (fields.unit === 'other') return bar('unit_not_read');
-  const { rest } = Words.daysIn(Words.fold(words), now);
-  if (Words.numberNotRead(rest)) return bar('amount_not_read');
+  const rest = oneUnit(Words.daysIn(Words.fold(words), now).rest, fields.unit);
+  if (Words.numberNotRead(rest) || AND_MORE.test(rest)) return bar('amount_not_read');
   // A number in the product's own name ("Taurus 9.1") is not the amount.
   const inName = Words.numbersIn(Words.fold(fields.product)).map((n) => n.value);
   const numbers = Words.numbersIn(rest).filter((n) => !inName.includes(n.value));
@@ -350,7 +366,7 @@ function onlyTheCode(text, fields) {
   return !(named ? plain.slice(name.length) : plain).replace(CODE_TALK, '').trim();
 }
 
-function readAccess(fields, words) {
+function readAccess(fields, words, customer) {
   const folded = Words.fold(words);
   // "Oh" beside a digit that fold() left alone: a zero of the code, or just "oh".
   if (/\b(?:pound|star|hash|asterisk|double|triple|oh \d+|\d+ oh)\b|[#*]/.test(folded)) return bar('code_not_read');
@@ -364,13 +380,14 @@ function readAccess(fields, words) {
   }
   // A note that only repeats the code ("driveway gate code") is no note, and a code never goes into the note's free text.
   const saved = Object.values(input);
-  const note = saved.length && onlyTheCode(fields.access_note, fields) ? '' : fields.access_note;
+  const placeless = norm(fields.access_note).split(' ').filter((word) => !norm(customer.city).split(' ').includes(word)).join(' '); // "Venice garage"
+  const note = saved.length && onlyTheCode(placeless, fields) ? '' : fields.access_note;
   if (Words.digitRuns(Words.fold(note)).some((run) => saved.includes(run))) return bar('code_in_note');
   // "Texted over her gate code", "use 9931 on the keypad": talk about the code that is no way in: today's path. "For entry it's the side gate" stays.
   if (saved.length && note && !WAY_IN.test(norm(note))) return bar('note_beside_a_code');
   Object.assign(input, Object.fromEntries(Object.entries({ pet_details: fields.pets, access_notes: note }).filter(([, value]) => value)));
   const notes = `${fields.pets} ${note}`;
-  const added = norm(notes).replace(/\b(?:there|is|are|a|an|the|and|has|have|on|in|do|to)\b/g, ' ').trim();
+  const added = norm(notes).replace(/\b(?:there|is|are|a|an|the|and|has|have|on|in|do|to|her|his|their)\b/g, ' ').trim();
   if (added && !saidIn(added, words)) return bar('note_not_in_words');
   // "No dogs" must never be saved as "dogs".
   const negatives = (value) => (String(value).toLowerCase().match(/\b(?:no|not|never|none|without|nobody|don['’]?t|doesn['’]?t|isn['’]?t|aren['’]?t|can['’]?t|won['’]?t)\b/g) || []).length;
@@ -431,10 +448,12 @@ const AN_HOUR = /\b\d{1,2}:\d\d\b|\b\d{1,2} ?(?:a\.?m|p\.?m|o['’]? ?clock)\b|\
 const priceOfOne = (words, pointed) => Boolean(monthOfVisit(words)) || (!pointed && (ONE_ONLY.test(norm(words)) || AN_HOUR.test(Words.fold(words))));
 const withoutMonthVisit = (words) => (monthOfVisit(words) ? words.replace(MONTH_VISIT, '') : words);
 
+// Owner 2026-12-28: "7 a.m. to 6 p.m., that's fine." An 8 PM visit is refused when he confirms it: today's path, no card.
+const EARLY_OR_LATE = /^(?:(?:[1-6]|12) AM|(?:[7-9]|1[01]) PM)$/;
 /** Visits start on the hour (the executor refuses another start): the question at once, not a card that cannot work. */
 function offTheHour(time) {
   const { error, code } = time ? require('./tools').parseTimeWindowStart(time) : {};
-  if (!error) return null;
+  if (!error) return EARLY_OR_LATE.test(time || '') ? bar('time_out_of_hours') : null;
   const starts = error.match(/\d+:00 [AP]M/g) || [];
   return code === 'window_not_on_the_hour' ? ask('off_the_hour', `Visits start on the hour. ${starts.join(' or ')}?`, starts) : bar('time_not_possible');
 }
@@ -465,7 +484,7 @@ const BUILD = {
   },
   async save_access(fields, { customer, words, exact }) {
     if (HOUSE_NOTE.test(norm(exact))) return bar('note_or_code'); // he asked for the note, and a code has no place in it
-    const read = readAccess(fields, words);
+    const read = readAccess(fields, words, customer);
     return read.input ? call('update_property_access', { customer_id: customer.id, ...read.input }) : read;
   },
   async visit_price(fields, { customer, visits, screen, words, now, pointed }) {
@@ -636,24 +655,53 @@ function onlyWhen(text, now) {
   return norm(rest).split(' ').every((word) => !word || ['on', 'at', 'for'].includes(word));
 }
 
-// "He's sick. Cancel his visit.": a short statement about somebody, then the order. The reason changes nothing and is not read
-// any further; every word after it is still checked. One that tells of a change, a limit, money or the end of her plan stays.
-const REASON_FIRST = /^\s*(?:(?:uh|um|hey|so|ok|okay|yeah)[,.]?\s+)*((?:he|she|they|it|i|we|(?:his|her|their) [a-z]+)(?:['’]?(?:s|re|ve|m|d))? [a-z' ’]{3,45}?)(?:[,.;]| so)\s+(?=(?:so |please |go ahead and |let'?s |can you |could you )*(?:move|push|bump|slide|shift|reschedule|book|schedule|assign|give|send|put|cancel)\b)/i;
+// "I should have pushed her visit", "I almost canceled it": told, not asked.
+const ONLY_TOLD = /\b(?:(?:(?:should|could|would|must|might|may)(?: ve| have)|shoulda|coulda|woulda) (?:been |already |just )?(?:[a-z]+ed|put|sent|given|taken|told|set|gone)|almost|nearly|i wish|meant to|(?:was|were) (?:gonna|going to|about to|thinking)|(?:she|he|they|somebody|someone) (?:thinks?|thought|says?|said))\b/;
+// Whether the customer hears of it is a line on the card he can only change there: "no need to contact her" goes to today's path.
+const WHO_IS_TOLD = /\b(?:contact|contacting|contacted|notify|notifying|notified|notifications?|inform|informing|informed|sms|texts?|texting|texted|messages?|messaging|emails?|emailing|let (?:\w+ ){1,2}know|hear from|reach out|avoid)\b/;
+// "He's sick. Cancel his visit.", "Tom can't make it, so ...": a short statement about somebody, set off by a comma or "so". The
+// reason changes nothing; every word around it is still checked. One that tells of a change, a limit, a day, money or the end of a plan stays.
+const LEAD_IN = "(?:(?:uh|um|hey|so|ok|okay|yeah|since|because|cause)[,.]?\\s+)*";
+const SOMEBODY = "(?:he|she|they|it|i|we|(?:his|her|their) [a-z]+)(?:['’]?(?:s|re|ve|m|d|ll))?";
+const NAMED_IS = "(?:['’]s|\\s+(?:is|isn['’]?t|can['’]?t|cannot|couldn['’]?t|won['’]?t|got))";
 const ENDS_IT = /\b(?:quit|done|leav|left|sell|sold|sale|switch|compan|end|stop|clos|price|fee|money|cost|route|schedule|calendar|sure|maybe|think|guess)/;
-function withoutReason(fields, words) {
-  const [lead, reason] = (WITH_A_DAY.has(fields.action) && REASON_FIRST.exec(words)) || [];
-  const said = norm(reason);
-  const plain = said && ![ANOTHER_REQUEST, LIMITS_IT, SAYS_A_CHANGE, ENDS_IT, WHO_IS_TOLD, ONLY_TOLD].some((other) => other.test(said));
-  const names = norm(fields.person).split(' ').some((word) => word && said.split(' ').includes(word));
-  return plain && !names ? { fields: { ...fields, left_over: '' }, words: words.slice(lead.length) } : { fields, words };
+const NOT_COMING = /\b(?:can ?t|cannot|couldn ?t|won ?t)(?: be able to)? make it\b/;
+const WHEN_IT_SUITS = /\b(?:morning|afternoon|evening|night|noon|lunch|week|weekend|(?:mon|tues|wednes|thurs|fri|satur|sun)day)s?\b/; // "she hates mornings"
+const KINDS_SAID = new RegExp(KIND.source);
+const NO_REASON = [ANOTHER_REQUEST, LIMITS_IT, SAYS_A_CHANGE, ENDS_IT, WHO_IS_TOLD, ONLY_TOLD, KINDS_SAID];
+
+/** Is this only why he asks? Nothing the card needs is in it: no name, place, kind of visit, day or time. */
+function onlyWhy(reason, fields, now) {
+  const said = norm(reason).replace(NOT_COMING, ' ');
+  const day = Words.daysIn(Words.fold(reason), now);
+  if (day.days.length || Words.timesIn(day.rest).times.length || WHEN_IT_SUITS.test(said) || NO_REASON.some((other) => other.test(said))) return false;
+  const held = [fields.person, fields.street, fields.service, fields.technician].flatMap((value) => norm(value).split(' ')).filter(Boolean);
+  return !said.split(' ').some((word) => held.includes(word));
 }
+
+function withoutReason(fields, words, now) {
+  if (!WITH_A_DAY.has(fields.action)) return { fields, words };
+  const name = norm(fields.person).replace(/ /g, '\\s+') || '(?!)';
+  const clause = new RegExp(`(^\\s*|[,.;]\\s*|\\b${name}\\s+)(${LEAD_IN}${SOMEBODY}\\s[a-z' ’]{3,45}?)(?:[,.;]+\\s*(?:so\\s+)?|\\s+so\\s+)(?=\\S)`, 'i');
+  const named = new RegExp(`(^\\s*${LEAD_IN}${name})(${NAMED_IS}\\s[a-z' ’]{3,45}?)(?:[,.;]+\\s*(?:so\\s+)?|\\s+so\\s+)(?=\\S)`, 'i');
+  const found = [named, clause].map((form) => form.exec(words)).find((m) => m && onlyWhy(m[2], fields, now));
+  if (!found) return { fields, words };
+  const [all, before] = found;
+  return { fields: { ...fields, left_over: '' }, words: `${words.slice(0, found.index)}${before} ${words.slice(found.index + all.length)}`.trim() };
+}
+
+// "The Heron Way lawn service, shift it to tomorrow": the order itself, and its day.
+const MOVE_IT = /^\s*(?:move|push|bump|slide|shift|reschedule|switch|put) (?:it|him|her|them|that)(?: over| back)? (?:to|for|on|until) /i;
+/** "Jane Doe's March visit": the month was read from the words, and the rest of it is her name. */
+const onlyTheMonth = ({ left_over: left, person }) => Boolean(left && monthOfVisit(left))
+  && norm(left.replace(MONTH_VISIT, ' ')).split(' ').every((word) => /^(?:the|her|his|their|visit|appointment|stop)$/.test(word) || norm(person).split(' ').includes(word));
 
 /** Words the fields do not hold and the card would lose, or ''. "In Venice" stays, for onlyWhere() to compare with the customer. */
 function leftOver(fields, words, now) {
   // "The garage code changed, it's now 2580": only the code again.
   if (fields.action === 'save_access' && onlyTheCode(fields.left_over, fields)) return '';
   if (!STOCK[fields.action] && isSmallTalk(fields, words)) return '';
-  if (WITH_A_DAY.has(fields.action) && onlyWhen(fields.left_over, now)) return '';
+  if (WITH_A_DAY.has(fields.action) && (onlyWhen(String(fields.left_over || '').replace(MOVE_IT, ''), now) || onlyTheMonth(fields))) return '';
   const left = norm(norm(fields.left_over).replace(FILLER, '').replace(fields.action === 'visit_price' ? ONWARD : /^over (?=in )| (?:visit|appointment|stop)$/g, ''));
   return STOCK[fields.action] && !ANOTHER_REQUEST.test(left) ? '' : left;
 }
@@ -682,10 +730,6 @@ const notUsed = (fields) => Object.keys(fields).some((key) => fields[key] && !AL
 const ACTS = '(?:cancel|call off|move|push|bump|slide|shift|reschedule|change|book|schedule|add|text|send|tell|let|set|save|update|assign|put|give|take|drop|remove|order|request|raise|make|delete|pull|switch|swap|log|record|mark|count|restock)';
 const TOLD_NOT_TO = new RegExp(`\\b(?:not|don t|dont|didn t|never|won t|can t|shouldn t|wouldn t|no need to)(?: (?:you|to|ever|even|please|go|going|gonna|ahead|and|want|need|have|like|let|supposed|us|me|him|her|them|anyone)){0,8} ${ACTS}\\b`);
 const ONLY_IF = /\b(?:if|unless|whether)\b/;
-// "I should have pushed her visit", "I almost canceled it": told, not asked.
-const ONLY_TOLD = /\b(?:(?:(?:should|could|would|must|might|may)(?: ve| have)|shoulda|coulda|woulda) (?:been |already |just )?(?:[a-z]+ed|put|sent|given|taken|told|set|gone)|almost|nearly|i wish|meant to|(?:was|were) (?:gonna|going to|about to|thinking)|(?:she|he|they|somebody|someone) (?:thinks?|thought|says?|said))\b/;
-// Whether the customer hears of it is a line on the card he can only change there: "no need to contact her" goes to today's path.
-const WHO_IS_TOLD = /\b(?:contact|contacting|contacted|notify|notifying|notified|notifications?|inform|informing|informed|sms|texts?|texting|texted|messages?|messaging|emails?|emailing|let (?:\w+ ){1,2}know|hear from|reach out|avoid)\b/;
 // "Will Jane Doe move her visit?", "should I move it?": a question.
 const ASKS = /^(?:(?:uh|um|hey|so|ok|okay|and|waves) )*(?:will|should|shall|must|did|does|is|are|was|were)(?! (?:you|ya|we)\b)\b/;
 const JUST_ASKING = /\b(?:see |check |wondering )?if (?:you|we|i) (?:can|could|would)\b/g;
@@ -726,17 +770,17 @@ async function build(fields, ctx) {
 async function ground(heard, { words: spoken, screen, now, find: lookups = LOOKUPS, technicianId }) {
   let everyone;
   const find = { ...lookups, allCustomers: () => { everyone ||= lookups.allCustomers(); return everyone; } }; // read once
-  const { fields: said, words } = withoutReason(cleaned(heard), spoken);
+  const { fields: said, words } = withoutReason(cleaned(heard), spoken, now);
   const fields = withHowOften(said, words);
   const left = leftOver(fields, words, now);
   const unread = notFollowed(fields, left);
   if (unread) return bar(unread);
   if (notAnOrder(fields, words)) return bar('not_an_order');
   if (STOCK[fields.action]) return groundStock(fields, words, now);
-  const person = await findCustomer(fields, words, screen, find);
+  const person = await findCustomer(fields, spoken, screen, find); // where he lives counts, also in a reason
   if (!person.customer) return person;
   if (!onlyWhere(left, person.customer)) return bar('words_left_over');
-  if (anotherPlace(fields, words, person.customer, await find.allCustomers())) return bar('street_not_matched');
+  if (anotherPlace(fields, spoken, person.customer, await find.allCustomers())) return bar('street_not_matched');
   const ctx = { ...person, exact: spoken, words: withoutStreet(fields, words, person.customer), screen, now, find, technicianId, said: {} };
   return await addWhen(fields, ctx) || build(fields, { ...ctx, smallTalk: left ? '' : fields.left_over });
 }

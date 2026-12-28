@@ -291,3 +291,36 @@ describe('a plain reason first, and shorter ways to say it', () => {
     expect((await check('move Tom Nguyen to Thursday at 6 PM', move({ time: '18:00' }))).toolUse.input.new_time_window).toBe('6 PM');
   });
 });
+
+describe('general ways of speaking, 2026-12-28', () => {
+  const move = (over) => ({ action: 'move_visit', ...over });
+  const cancel = (over) => ({ action: 'cancel_visit', ...over });
+  const lost = { action: 'stock_lost', product: 'Taurus SC', amount: 1, unit: 'gal' };
+  test.each([
+    ['a reason about somebody he names', 'Alice Brandt is out of town, cancel her visit', cancel({ person: 'Alice Brandt', left_over: 'she is out of town' }), { appointment_id: 'alice-lawn' }],
+    ['no apostrophe and no comma', 'tom nguyen cant make it so cancel tomorrows visit', cancel({ person: 'tom nguyen', current_day: '2026-12-22', left_over: 'cant make it' }), { appointment_id: 'tom-pest' }],
+    ['a reason in the middle', "robert's pest visit, he's out of town, january 6th", move({ person: 'robert', service: 'pest', day: '2027-01-06', left_over: "he's out of town" }), { appointment_id: 'robert-pest', new_date: '2027-01-06' }],
+    ['the month names the visit', "cancel Jane Doe's March appointment", cancel({ person: 'Jane Doe', left_over: 'March appointment' }), { appointment_id: 'jane-pest-2' }],
+    ['only an address', 'hey move the 62 River Road appointment to Thursday January 7 at three', move({ street: '62 River Road', day: '2027-01-07', time: '15:00' }), { appointment_id: 'jon-pest', new_date: '2027-01-07', new_time_window: '3 PM' }],
+    ['six in the evening', 'Fielding pest visit to six in the evening', move({ person: 'Fielding', service: 'pest', time: '18:00' }), { appointment_id: 'robert-pest', new_date: '2026-12-30', new_time_window: '6 PM' }],
+    ['Monday next week', "Tom Nguyen's visit needs to move to Monday next week", move({ person: 'Tom Nguyen', day: '2026-12-28' }), { appointment_id: 'tom-pest', new_date: '2026-12-28' }],
+    ['a gallon', 'I dropped a jug and lost a gallon of Taurus SC', lost, { product_name: 'Taurus SC', movement_type: 'damaged_lost', quantity: 1, unit: 'gal' }],
+  ])('a card: %s', async (why, words, heard, input) => {
+    expect((await check(words, heard)).toolUse?.input).toEqual(input);
+  });
+  test.each([
+    ['the reason says when it suits', 'Jane Doe, she hates mornings, move her to January 11th', move({ person: 'Jane Doe', day: '2027-01-11' })],
+    ['the reason names a technician', 'Jane Doe, he wants Marcus, move her to January 11th', move({ person: 'Jane Doe', day: '2027-01-11' })],
+    ['the reason names another kind of visit', "it's for the lawn, cancel Robert's visit on December 30th", cancel({ person: 'Robert', current_day: '2026-12-30' })],
+    ['the house is sold', 'Alice Brandt is selling the house, cancel her visit', cancel({ person: 'Alice Brandt', left_over: 'is selling the house' })],
+    ['the fee, after a plain reason', 'Alice Brandt is out of town, cancel her visit and waive the fee', cancel({ person: 'Alice Brandt', left_over: 'waive the fee' })],
+    ['an address where nobody lives', 'cancel the visit at 14 Oak Street', cancel({ street: '14 Oak Street' })],
+    ['Oak Avenue is not Oak Street', 'cancel the visit at 12 Oak Avenue', cancel({ street: '12 Oak Avenue' })],
+    ['next week, no day', 'move Jane Doe to next week', move({ person: 'Jane Doe', day: '2026-12-28' })],
+    ['a visit too late in the day', 'move Jane Doe to 8 PM', move({ person: 'Jane Doe', time: '20:00' })],
+    ['almost a gallon', 'lost almost a gallon of Taurus SC', lost],
+    ['two amounts', 'lost a gallon and a quart of Taurus SC', lost],
+  ])('no card: %s', async (why, words, heard) => {
+    expect((await check(words, heard)).kind).not.toBe('action');
+  });
+});
