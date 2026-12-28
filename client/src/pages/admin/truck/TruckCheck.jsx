@@ -37,6 +37,7 @@ function readAnswers(data, answerOf) {
   const lines = linesOf(data).map((line) => ({ ...line, ...answerOf(line) }));
   const answers = lines.map(({ send, state, note }) => ({ ...send, state, note: FINE.has(state) ? '' : note.trim() }));
   return {
+    vehicleId: data.truck?.id,
     truck: answers.filter((answer) => answer.part),
     results: answers.filter((answer) => answer.equipmentId),
     photos: lines.filter(({ state }) => !FINE.has(state)).flatMap(({ id, photos }) => photos.map((photo) => ({ ...photo, id }))),
@@ -64,7 +65,7 @@ function useTruckCheck(onSaved) {
     setSave({ busy: true });
     const answers = readAnswers(data, answerOf);
     // The answers last sent, sent again after a lost reply, keep their key: one check on the server. Other answers are a new check.
-    const words = JSON.stringify([answers.truck, answers.results, answers.photos.map((photo) => photo.previewUrl)]);
+    const words = JSON.stringify([answers.vehicleId, answers.truck, answers.results, answers.photos.map((photo) => photo.previewUrl)]);
     if (sent.current.words !== words) sent.current = { words, clientKey: crypto.randomUUID() };
     try {
       await adminFetch('/tech/truck-check', { method: 'POST', body: checkBody({ clientKey: sent.current.clientKey, ...answers }) });
@@ -81,7 +82,8 @@ function useTruckCheck(onSaved) {
   return {
     loading, data, error, reload, answerOf, mark, submit, save,
     edited: Object.keys(marks).length > 0,
-    preparing: Object.values(marks).some((answer) => answer.preparing),
+    // Only a box that is open: one hidden by a change back to fine never reports that its pictures are ready.
+    preparing: linesOf(data).map(answerOf).some((answer) => !FINE.has(answer.state) && answer.preparing),
   };
 }
 

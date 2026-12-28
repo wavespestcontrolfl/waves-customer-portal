@@ -6,7 +6,8 @@
  *        With pictures it is multipart: the same body as JSON in `check`, and files named `photos:<equipmentId or part>`
  *
  * The truck is resolved from the login (services/truck-kit.js), never from the
- * body: a technician can only ever check their own truck.
+ * body: a technician can only ever check their own truck. `vehicleId`, the truck
+ * the page showed, only refuses a check whose truck has changed since (kit_changed).
  */
 const express = require('express');
 const router = express.Router();
@@ -34,7 +35,7 @@ router.get('/', async (req, res, next) => {
 
 router.post('/', truckCheckUpload, async (req, res, next) => {
   try {
-    const result = await truckKit.recordTruckCheck({ technicianId: req.technicianId, results: req.body?.results, truck: req.body?.truck, clientKey: req.body?.clientKey ?? null, photos: req.checkPhotos });
+    const result = await truckKit.recordTruckCheck({ technicianId: req.technicianId, vehicleId: req.body?.vehicleId ?? null, results: req.body?.results, truck: req.body?.truck, clientKey: req.body?.clientKey ?? null, photos: req.checkPhotos });
     res.status(201).json(result);
   } catch (err) {
     const status = ERROR_STATUS[err.code] || err.statusCode; // a statusCode is a refused picture (services/staff-chat.js)

@@ -756,10 +756,11 @@ function readCheck({ results, truck, clientKey = null }) {
 
 // The truck's own parts as lines of the check, on the truck's own equipment row.
 const partLines = (parts, truck, photos) => (parts || []).map(({ part, label, alertType, state, note }) => ({
-  part, equipmentId: truck.id, name: label, assetTag: truck.asset_tag, alertType, state, note, photos: photos.get(part) || [],
+  part, equipmentId: truck.id, name: label, assetTag: truck.asset_tag || truck.name, alertType, state, note, photos: photos.get(part) || [],
 }));
 
-async function saveTruckCheck({ technicianId, results, truck: truckAnswers, clientKey, photos, now: nowOverride = null }) {
+// `vehicleId` is the truck the page showed. It only refuses a check meant for another truck; the login still picks the truck.
+async function saveTruckCheck({ technicianId, vehicleId = null, results, truck: truckAnswers, clientKey, photos, now: nowOverride = null }) {
   const { wanted, key, parts } = readCheck({ results, truck: truckAnswers, clientKey });
   return db.transaction(async (trx) => {
     const found = await truckForTechnician(technicianId, trx);
@@ -778,7 +779,7 @@ async function saveTruckCheck({ technicianId, results, truck: truckAnswers, clie
     // under the same lock (routes/admin-equipment.js), so a check that
     // started on a truck the technician no longer has writes nothing.
     const truck = await truckForTechnician(technicianId, trx);
-    if (!truck || truck.id !== found.id) throw new TruckCheckError('kit_changed', 'The truck list changed since it was loaded', { kit: [] });
+    if (!truck || truck.id !== found.id || (vehicleId && truck.id !== vehicleId)) throw new TruckCheckError('kit_changed', 'The truck list changed since it was loaded', { kit: [] });
     const kit = await kitForTruck(truck.id, trx);
     const kitIds = new Set(kit.map((item) => item.id));
     if (wanted.size !== kit.length || [...wanted.keys()].some((id) => !kitIds.has(id))) {

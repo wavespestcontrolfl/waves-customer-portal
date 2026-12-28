@@ -7,6 +7,9 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import TruckCheck from './TruckCheck';
 
+const { shrink } = vi.hoisted(() => ({ shrink: vi.fn(async (file) => file) }));
+vi.mock('../../../utils/imageCompression', async (real) => ({ ...(await real()), shrinkServicePhotoFile: shrink }));
+
 const METER = { id: 'e1', name: 'Moisture meter', asset_tag: 'T-002', category: 'tool', open_issue: null, photoUrl: 'data:image/webp;base64,AAAA' };
 const SPRAYER = { id: 'e2', name: 'B&G sprayer', asset_tag: 'T-001', category: 'sprayer', open_issue: 'missing' };
 const TRUCK = { id: 'v1', name: 'Sample truck' };
@@ -65,6 +68,7 @@ it('starts from Here, or from what an earlier check reported, and saves a state 
     { equipmentId: 'e1', state: 'damaged', note: 'Cracked screen' },
     { equipmentId: 'e2', state: 'present', note: '' },
   ]);
+  expect(posts[0].vehicleId).toBe('v1');
   expect(posts[0].truck).toEqual(OK);
   expect(posts[0].files).toEqual([]);
   expect(posts[0].clientKey).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
@@ -151,6 +155,21 @@ it('starts a truck part from what an earlier check reported, and sends a problem
   await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
   expect(posts[0].truck).toEqual(OK.map((part) => (part.part === 'lights' ? { part: 'lights', state: 'problem', note: 'Left brake light out' } : part)));
   expect(posts[0].files).toEqual(['photos:lights']);
+});
+
+it('saves once a problem is OK after all, though its picture was still being made ready', async () => {
+  shrink.mockReturnValueOnce(new Promise(() => {}));
+  const { onSaved } = open();
+  await screen.findByText('Lights');
+  fireEvent.click(item('B&G sprayer').getByRole('button', { name: 'Here' }));
+  fireEvent.click(item('Lights').getByRole('button', { name: 'Problem' }));
+  fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'light.jpg', { type: 'image/jpeg' })] } });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled());
+  fireEvent.click(item('Lights').getByRole('button', { name: 'OK' }));
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  save();
+  await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+  expect(posts[0].truck).toEqual(OK);
 });
 
 it('lets a technician ask for equipment that is not on the list', async () => {

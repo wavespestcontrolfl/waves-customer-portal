@@ -372,6 +372,19 @@ describe('the truck itself on the check', () => {
     expect((await truckKit.truckKitStatus(TECH, { now: NOW })).truckParts.filter((p) => p.open_issue).map((p) => p.part)).toEqual(['lights']);
   });
 
+  test('a truck without a tag is named by its name', async () => {
+    db.__state.equipment.find((row) => row.id === TRUCK).asset_tag = null;
+    await check(parts({ lights: '' }));
+    expect(db.__state.maintenance_alerts[0].title).toBe('Problem: Lights Ford Transit 250 AWD (truck check by Synthetic Tech)');
+  });
+
+  test('refuses answers given for another truck, and closes nothing on this one', async () => {
+    await check(parts({ lights: '' }), { vehicleId: TRUCK });
+    await expect(check(parts(), { vehicleId: METER })).rejects.toMatchObject({ code: 'kit_changed' });
+    expect(openTypes()).toEqual(['truck_lights']);
+    expect(db.__state.equipment_checks).toHaveLength(1);
+  });
+
   test('truck and tool problems ring one bell whose copy passes the rule', async () => {
     await check(parts({ tires: '', warning_lights: '' }), { results: [{ equipmentId: METER, state: 'missing' }, tools[1]] });
     expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
