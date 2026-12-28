@@ -334,6 +334,33 @@ postgres('sales check', () => {
       .toEqual({ due: '2027-07-10' });
   });
 
+  it('refuses a day before a visit or payment on record, though the other visit shows no payment', async () => {
+    setToday('2027-01-25');
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id);
+    await visit(id, '2027-01-11', paidAhead('2027-01-12'));
+    await visit(id, '2027-01-14');
+    await step(id, { firstCompletedOn: '2027-01-11' });
+    await expect(step(id, { secondPaidOn: '2027-01-13' })).rejects.toThrow(/not both done and paid by that day/);
+    // From there on the office decides: the records only lack a payment.
+    await step(id, { secondPaidOn: '2027-01-15' });
+  });
+
+  it('dates a visit with two invoices by the last one paid', async () => {
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id);
+    await visit(id, '2027-01-11', paidAhead('2027-01-11'));
+    const second = await visit(id, '2027-01-14');
+    await step(id, { firstCompletedOn: '2027-01-11' });
+    for (const [n, day] of [[6, '15'], [7, '18']]) {
+      await trx('invoices').insert({
+        customer_id: second.customerId, scheduled_service_id: second.id, invoice_number: `SAMPLE-SC-${n}`, token: randomUUID(),
+        status: 'paid', paid_at: `2027-01-${day}T16:00:00Z`, subtotal: '80.00', total: '80.00', line_items: '[]',
+      });
+    }
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-18' });
+  });
+
   it('counts the first visit as paid by the combined first-application invoice', async () => {
     const id = await sale(await seller(), '2027-01-08');
     await save(id);

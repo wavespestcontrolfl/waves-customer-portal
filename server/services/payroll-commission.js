@@ -230,12 +230,14 @@ async function addSales(trx, weekEnd) {
 const loadSales = (trx, weekEnd) => trx('commission_sales as s')
   .leftJoin('customers as c', 'c.id', 's.customer_id')
   .leftJoin('commission_plan_events as p', 'p.estimate_id', 's.estimate_id')
+  .leftJoin('estimates as e', 'e.id', 's.estimate_id')
   .where('s.accepted_on', '<=', weekEnd)
   .orderBy([{ column: 's.accepted_on' }, { column: 's.id' }])
   .select('s.id', 's.estimate_id', 's.technician_id', 's.customer_id', 's.rate_bps',
     trx.raw("to_char(s.accepted_on, 'YYYY-MM-DD') as accepted_on"),
     trx.raw("to_char(s.window_end, 'YYYY-MM-DD') as window_end"),
-    trx.raw('(p.is_recurring IS FALSE) as one_time'),
+    // As in salesRateTermsSql: a sale the office has not checked, and the records do not show to be a plan, may be one-time.
+    trx.raw(`COALESCE(NOT p.is_recurring, NOT ${SOLD_RECURRING_SQL}) as one_time`), trx.raw('p.id IS NOT NULL as checked'),
     'c.first_name', 'c.last_name');
 
 // ---- 2. Lineage of an estimate: its visits, its add-ons, the invoices that carry them
@@ -777,6 +779,9 @@ function settledPaymentDateOf(payment) {
   return payment?.payment_on || null;
 }
 
+// The day a payment is dated. For a one-time job it is the later of the day the money cleared and the day the job was done.
+const earnedOn = (payment, recordedOn, doneOn) => (doneOn ? laterDay(settledPaymentDateOf(payment) || recordedOn, doneOn) : recordedOn);
+
 /**
  * The payments inside the sale's window (up to the run's week) that have no entry yet: the sale's customers' payments,
  * and the settlement rows of the payer statements that carry its invoices (those rows have no customer).
@@ -817,7 +822,7 @@ async function newFigures(trx, sale, weekEnd, skip, techState = null) {
   const add = (payment, source, { invoice, part, of }) => {
     const snap = { preTax: invoice.preTax, tax: invoice.tax, own: invoice.share.own, all: invoice.share.all, part, of };
     const refund = refundedNow(payment);
-    figures.push({ source, paymentId: payment.id, paymentOn: laterDay(payment.payment_on, sale.jobDoneOn), invoiceId: invoice.id, snap, refund, ...commissionOf(payment, refund, snap, sale.rate_bps) });
+    figures.push({ source, paymentId: payment.id, paymentOn: earnedOn(payment, payment.payment_on, sale.jobDoneOn), invoiceId: invoice.id, snap, refund, ...commissionOf(payment, refund, snap, sale.rate_bps) });
   };
   const to = sale.window_end < weekEnd ? sale.window_end : weekEnd;
   const applications = [...invoices.values()].filter((invoice) => !VOIDED_INVOICE.includes(invoice.status))
@@ -906,7 +911,7 @@ function evaluatePaymentEntry(entry, payment, sale, today, techState) {
   const liveDate = payment?.payment_on || entry.payment_on;
   const settledOn = settledPaymentDateOf(payment) || liveDate;
   const outOfWindow = Boolean(liveDate < sale.accepted_on || liveDate > sale.window_end);
-  const paymentOn = laterDay(liveDate, entry.job_done_on);
+  const paymentOn = earnedOn(payment, liveDate, entry.job_done_on);
   const ineligible = Boolean(techState && !employedWhenEarned(techState, settledOn, sale));
   if (ineligible || outOfWindow || !payment || !COUNTED_STATUSES.includes(payment.status) || !settledStatementRow(payment)) {
     return { entry, counted: 0n, commission: 0n, refund: previous, paymentOn };
@@ -950,7 +955,7 @@ async function syncEntries(trx, sold, weekEnd, today, techState = null, doneOn =
   const fixedDoneOn = existing.find((entry) => entry.job_done_on)?.job_done_on;
   const alreadyCounted = { ...sold, jobDoneOn: fixedDoneOn };
   const sale = { ...sold, jobDoneOn: fixedDoneOn || doneOn };
-  // No finish day yet compares false, so the sale waits.
+  // No finish day (the job is not done, or the office has not checked the sale) compares false, so the sale waits.
   const waiting = sold.one_time && !(sale.jobDoneOn <= weekEnd);
   const ofSource = (source) => existing.filter((entry) => entry.payment_source === source);
   const figures = waiting ? [] : await newFigures(trx, sale, weekEnd, {
@@ -1176,7 +1181,7 @@ async function syncCommissionLines(trx, { weekEnd, lock = false, actorId = null 
   await syncMilestoneAutoRefunds(trx, milestoneEvents, weekEnd, today, attributedRefundCentsForEstimate);
   const techIds = [...new Set([...loadedSales.map((s) => s.technician_id), ...milestoneEvents.map((e) => e.technician_id)])];
   const employmentByTech = await loadEmploymentStateByTech(trx, techIds);
-  const jobsDone = await readJobDoneDays(trx, loadedSales.filter((s) => s.one_time).map((s) => s.estimate_id));
+  const jobsDone = await readJobDoneDays(trx, loadedSales.filter((s) => s.one_time && s.checked).map((s) => s.estimate_id));
   let entriesAdded = 0;
   let entriesUpdated = 0;
   for (const sale of loadedSales) {

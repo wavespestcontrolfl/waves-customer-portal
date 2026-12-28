@@ -7,7 +7,6 @@
  */
 const { ANNUAL_PREPAY_PREPAID_METHOD, membershipDuesCoverVisit } = require('./billing-lane');
 const { applyCollectedDuesPaymentFilter, applyStampedDuesInvoiceFilter } = require('./monthly-dues-evidence');
-const { TWO_TREATMENT_PACKAGE_KEYS } = require('./typed-followup-obligation');
 const { STAFF_TIME_ZONE } = require('../utils/staff-time-work-date');
 
 const day = (column, alias) => `to_char(${column}, 'YYYY-MM-DD') AS ${alias}`;
@@ -46,7 +45,7 @@ async function readVisitDays(conn, estimateIds) {
              COALESCE(ss.estimated_price = 0 AND ss.primary_line_price > 0, false) AS free,
              EXISTS (SELECT 1 FROM invoices i WHERE i.status NOT IN ('paid', 'prepaid', 'void', 'canceled', 'cancelled', 'refunded')
                AND ${VISIT_INVOICE}) AS owes,
-             COALESCE((SELECT MIN(COALESCE(i.paid_at, i.prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date FROM invoices i
+             COALESCE((SELECT MAX(COALESCE(i.paid_at, i.prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date FROM invoices i
                WHERE i.status IN ('paid', 'prepaid') AND ${VISIT_INVOICE}),
                CASE WHEN COALESCE(ss.payer_id, c.payer_id) IS NULL AND ss.prepaid_method IS DISTINCT FROM ?
                  AND ss.estimated_price > 0 AND ss.prepaid_amount >= ss.estimated_price
@@ -119,11 +118,10 @@ function bothSettledOn(row, visits) {
  * The day each one-time job was finished: Map estimate id -> day, without the jobs still under way. The day the office
  * recorded wins (visit_1_completed_on of a one-time sale). Otherwise every visit planned for the job is over, at least one
  * was done, and the day is the last one done. The job is the visits booked from the quote, the visits its add-ons are on, and
- * the second treatment of a two-treatment package, which is owed even before it is booked. Callbacks are not part of it.
+ * their follow-ups. A treatment sold as two owes its second even before it is booked. Callbacks are not part of it.
  */
 async function readJobDoneDays(conn, estimateIds) {
   if (!estimateIds.length) return new Map();
-  const packages = [...TWO_TREATMENT_PACKAGE_KEYS];
   const { rows } = await conn.raw(`
     WITH sold AS (SELECT unnest(?::uuid[]) AS estimate_id),
     own AS (
@@ -134,24 +132,35 @@ async function readJobDoneDays(conn, estimateIds) {
     ), job AS (
       SELECT estimate_id, id FROM own
       UNION SELECT own.estimate_id, f.id FROM own JOIN scheduled_services o ON o.id = own.id
-        JOIN scheduled_services f ON o.id IN (f.followup_source_service_id, f.parent_service_id)
-          AND (f.followup_included OR o.service_key_snapshot = ANY(?::text[]))
+        JOIN scheduled_services f ON f.followup_source_service_id = o.id OR (f.parent_service_id = o.id AND f.followup_included)
     ), done AS (
       SELECT job.estimate_id, MAX((COALESCE(ss.completed_at AT TIME ZONE '${STAFF_TIME_ZONE}', ss.scheduled_date))::date)
-               FILTER (WHERE ss.status = 'completed') AS done_on
+               FILTER (WHERE ss.status = 'completed') AS done_on,
+             ARRAY_AGG(ss.id) FILTER (WHERE ss.status = 'completed' AND ss.followup_included IS NOT TRUE AND ss.followup_source_service_id IS NULL
+               AND NOT EXISTS (SELECT 1 FROM scheduled_services f WHERE ss.id IN (f.followup_source_service_id, f.parent_service_id)
+                 AND f.status NOT IN ('cancelled', 'skipped', 'no_show'))) AS without_followup
         FROM job JOIN scheduled_services ss ON ss.id = job.id
        WHERE ss.is_callback IS NOT TRUE
        GROUP BY job.estimate_id
       HAVING BOOL_AND(ss.status IN ('completed', 'cancelled', 'skipped', 'no_show'))
-         AND NOT BOOL_OR(ss.status = 'completed' AND COALESCE(ss.service_key_snapshot, '') = ANY(?::text[])
-           AND ss.followup_included IS NOT TRUE AND ss.followup_source_service_id IS NULL
-           AND NOT EXISTS (SELECT 1 FROM scheduled_services f WHERE ss.id IN (f.followup_source_service_id, f.parent_service_id)
-             AND f.status NOT IN ('cancelled', 'skipped', 'no_show')))
     )
-    SELECT sold.estimate_id, ${day('COALESCE(p.visit_1_completed_on, done.done_on)', 'done_on')}
+    SELECT sold.estimate_id, ${day('COALESCE(p.visit_1_completed_on, done.done_on)', 'done_on')},
+           CASE WHEN p.visit_1_completed_on IS NULL THEN done.without_followup END AS without_followup
       FROM sold LEFT JOIN done USING (estimate_id) LEFT JOIN commission_plan_events p USING (estimate_id)
-     WHERE COALESCE(p.visit_1_completed_on, done.done_on) IS NOT NULL`, [estimateIds, packages, packages]);
-  return new Map(rows.map((row) => [row.estimate_id, row.done_on]));
+     WHERE COALESCE(p.visit_1_completed_on, done.done_on) IS NOT NULL`, [estimateIds]);
+  const days = new Map();
+  for (const row of rows) if (!(await owesSecondTreatment(conn, row.without_followup))) days.set(row.estimate_id, row.done_on);
+  return days;
+}
+
+// The booking code decides what was sold as two treatments (a German roach cleanout only when its estimate says so).
+async function owesSecondTreatment(conn, visitIds) {
+  if (!visitIds) return false;
+  const { resolvePackageCatalogRow } = require('./package-followup-booking');
+  for (const visit of await conn('scheduled_services').whereIn('id', visitIds)) {
+    if (await resolvePackageCatalogRow(conn, visit)) return true;
+  }
+  return false;
 }
 
 module.exports = { SOLD_RECURRING_SQL, readPlanVisits, isSettled, bothSettledOn, readJobDoneDays };

@@ -653,6 +653,50 @@ postgres('payroll commission ledger', () => {
         expect(await cents()).toEqual([1000]);
       });
 
+      it('waits for the second visit of a German roach cleanout sold as two', async () => {
+        const { cust, est } = await job();
+        await trx('estimates').where({ id: est }).update({
+          estimate_data: JSON.stringify({ result: { specItems: [{ service: 'german_roach', name: 'German Roach Cleanout', price: 350, visits: 2 }] } }),
+        });
+        const { soldAsTwoVisitCleanout } = require('../services/estimate-german-roach-replay');
+        expect(await soldAsTwoVisitCleanout(trx, { source_estimate_id: est, customer_id: cust })).toBe(true);
+        const first = await visit(cust, est, { ...done('2026-08-20'), service_key_snapshot: 'german_roach' });
+        await syncTo('2026-08-23');
+        expect(await cents()).toEqual([]);
+        await visit(cust, null, { ...done('2026-09-03'), followup_source_service_id: first, followup_included: true });
+        await syncTo('2026-09-06');
+        expect(await cents()).toEqual([1000]);
+      });
+
+      it('takes no new money on a sale recorded before the check was required', async () => {
+        await activate();
+        const tech = await readyTech('Sample Jobs', { hire_date: '2026-08-01' });
+        const cust = await customer();
+        const est = await estimate(cust, tech, { ...sold, accepted_service_mode: 'one_time' });
+        await trx('commission_sales').insert({
+          estimate_id: est, technician_id: tech, customer_id: cust, accepted_on: '2026-08-10', window_end: '2027-08-09', rate_bps: 500,
+        });
+        await visit(cust, est, done('2026-08-20'));
+        await payment(cust, await mintedInvoice(cust, est, { subtotal: '200.00' }), '2026-08-20', '200.00');
+        await syncTo('2026-08-23');
+        expect(await cents()).toEqual([]);
+        await verifyCommissionPlan(trx, { ...terms, estimateId: est, serviceCategory: 'one_time', isRecurring: false });
+        await syncTo('2026-08-23');
+        expect(await cents()).toEqual([1000]);
+      });
+
+      it('dates a card charge recorded late by the day it cleared', async () => {
+        const { cust, est, inv } = await job({ payOn: null });
+        await visit(cust, est, done('2026-08-20'));
+        await payment(cust, inv, '2026-09-10', '200.00', {
+          metadata: JSON.stringify({ invoice_id: inv, settled_event_at: Date.parse('2026-08-25T16:00:00Z') / 1000 }),
+        });
+        await syncTo('2026-09-13');
+        expect(dateOnly((await entries())[0].payment_on)).toBe('2026-08-25');
+        await syncTo('2026-09-13');
+        expect(dateOnly((await entries())[0].payment_on)).toBe('2026-08-25');
+      });
+
       it('takes the finish day the office entered, and never a callback', async () => {
         const { cust, est } = await job();
         await visit(cust, est, { ...done('2026-08-20'), is_callback: true });

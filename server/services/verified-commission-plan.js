@@ -9,7 +9,7 @@ const { etDateString, validCalendarDate } = require('../utils/datetime-et');
 
 const { addStaffWorkDays } = require('../utils/staff-time-work-date');
 const { assertFirstSaleOfScan, readScanLeadId } = require('./walkup-scan-credit');
-const { readPlanVisits, bothSettledOn } = require('./commission-visits');
+const { readPlanVisits } = require('./commission-visits');
 
 const categories = new Set(['pest', 'mosquito', 'termite', 'rodent', 'lawn', 'tree_shrub', 'commercial', 'one_time']);
 const NON_LADDER_CATEGORIES = new Set(['commercial', 'one_time']);
@@ -171,17 +171,17 @@ function milestones(input, existing, acceptedOn, isRecurring) {
   return patch;
 }
 
-// The first half needs both of the first two visits done and paid. A day with an open bill on record, or before the records
-// show both settled, is refused. Where the records show no payment at all, the office decides.
+// The first half needs both of the first two visits done and paid. A day with an open bill on record, or before a visit or a
+// payment the records show, is refused. Where they show no payment for a visit, the office decides.
 async function assertFirstTwoVisitsPaid(trx, { input, existing, customerId, patch }) {
   const paidOn = patch.visit_2_paid_on;
   if (!paidOn) return;
   const estimateId = input.estimateId;
   const customer = await trx('customers').where({ id: customerId }).first('billing_mode', 'monthly_rate', 'waveguard_tier', 'payer_id');
   const row = { ...customer, estimate_id: estimateId, customer_id: customerId, is_annual_prepay: existing ? existing.is_annual_prepay : input.isAnnualPrepay };
-  const visits = (await readPlanVisits(trx, [row])).get(estimateId);
-  if (visits?.[1]?.owes || visits?.[2]?.owes) throw new Error('A first or second visit bill is still open');
-  if (bothSettledOn(row, visits) > paidOn) throw new Error('The first two visits were not both paid by then');
+  const visits = Object.values((await readPlanVisits(trx, [row])).get(estimateId) || {});
+  if (visits.some((visit) => visit.owes)) throw new Error('A first or second visit bill is still open');
+  if (visits.some((visit) => visit.settled_on > paidOn)) throw new Error('The first two visits were not both paid by then');
 }
 
 async function rateAtAcceptance(trx, tech, terms, day) {
@@ -196,7 +196,8 @@ async function rateAtAcceptance(trx, tech, terms, day) {
     asOfDate: day, priorMonthQualityScore: quality?.complete ? quality.score : null, isNewHireGrace: grace,
   };
   const preview = ladder.resolveCommissionRateBps(args);
-  // Pre-2027 dark/shadow sales preserve legacy 1000 bps (10%) payroll compatibility; 2027+ uses 500 bps (5%).
+  // With no ladder start on record, a sale before 2027 keeps the 10% of the owner's 2026-10-29 ruling, one-time sales too: the
+  // offer letter's flat 5% covers sales from January 11, 2027. From 2027 it is 500 bps (5%).
   const locked = snap.gateEnabled ? preview : { tier: 'starter', rateBps: ladder.darkFloorBpsForDate(day), qualityFloorApplied: false };
   return { locked, preview };
 }
