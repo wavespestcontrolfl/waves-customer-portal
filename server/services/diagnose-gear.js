@@ -34,22 +34,23 @@ const GEAR_FOR = {
   ...each([], ['ghost-ant', 'white-footed-ant', 'pharaoh-ant', 'german-cockroach', 'paper-wasp']),
 };
 
-// How each tool is found in Equipment: its kit key, or every one of these words in its name. The office may word a name its own way.
-const WORDS = {
-  backpack_sprayer: ['typhoon'], weed_backpack: ['typhoon'], bg_sprayer: ['b&g', 'sprayer'], push_spreader: ['lesco', 'broadcast', 'spreader'],
-  hand_spreader: ['handheld', 'spreader'], bulb_duster: ['bulb', 'dust'], soil_injector: ['soil', 'injector'], bucket: ['bucket'],
+// How each tool is found in Equipment: its kit key, or its name. A name may be the maker's or the short one it was ordered by.
+const NAMED = {
+  backpack_sprayer: /typhoon|flowzone backpack/i, weed_backpack: /typhoon.*#1\b|flowzone #1\b/i, bg_sprayer: /b&g.*sprayer/i,
+  push_spreader: /lesco (.*broadcast.*)?spreader/i, hand_spreader: /hand.*spreader/i, bulb_duster: /bulb.*dust/i, soil_injector: /soil.*injector/i, bucket: /bucket/i,
 };
+// Weed killer never leaves backpack #1 (owner 2026-12-03), so #1 is that one alone and no other backpack stands in for it.
+const keysOf = ({ name, kit_key: kitKey }) => (NAMED.weed_backpack.test(name) ? ['weed_backpack'] : Object.keys(NAMED).filter((key) => key === kitKey || NAMED[key].test(name)));
 const GONE = ['retired', 'sold', 'lost'];
 
 // The keys that are in Equipment now. A failed read counts every tool as ours: nobody is told to order what is on the truck.
 async function ownedKeys() {
   try {
     const rows = await db('equipment').whereNotIn('status', GONE).select('name', 'kit_key');
-    const names = rows.map(({ name }) => String(name || '').toLowerCase());
-    return Object.keys(WORDS).filter((key) => rows.some((row) => row.kit_key === key) || names.some((name) => WORDS[key].every((word) => name.includes(word))));
+    return rows.flatMap(keysOf);
   } catch (err) {
     logger.warn(`[diagnose-gear] equipment not read: ${err.code || err.name}`);
-    return Object.keys(WORDS);
+    return Object.keys(NAMED);
   }
 }
 
@@ -66,4 +67,4 @@ async function gearFor(slugs, viewer) {
   return new Map(shown.map(([slug, gear]) => [slug, withGearPhotos(gear.map((one) => ({ ...one, name: GEAR[one.key].name, asked: asked.get(GEAR[one.key].name) || null })))]));
 }
 
-module.exports = { gearFor, GEAR_FOR, WORDS };
+module.exports = { gearFor, GEAR_FOR };

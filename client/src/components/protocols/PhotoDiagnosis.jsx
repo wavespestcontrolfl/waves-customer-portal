@@ -90,12 +90,14 @@ function UseButton({ visitId, line, slug, use, onUse }) {
 }
 
 const NO_PHOTOS = [];
-// Equipment we do not have, or a product with no stock unit: one goes on the Order list by its name. `sent`: the names put there since
-// the read, so a closed row opens with it still said.
-function AskButton({ item: { kind, name, asked }, sent, isAdmin, className }) {
+// Equipment we do not have, or a product with no stock unit: one goes on the Order list by its name. `tries`: by name, what was sent
+// since the read, so a closed row opens with it still said and a second try is the same ask.
+function AskButton({ item: { kind, name, asked }, tries, isAdmin, className }) {
+  if (!tries.has(name)) tries.set(name, { current: {}, sent: false });
+  const tried = tries.get(name);
   const [error, setError] = useState("");
-  const [now, setNow] = useState(sent.has(name));
-  const { sending, send } = useSendAsk(() => { sent.add(name); setNow(true); }, setError);
+  const [now, setNow] = useState(tried.sent);
+  const { sending, send } = useSendAsk(() => { tried.sent = true; setNow(true); }, setError, tried);
   if (asked || now) return <span role="status" className="text-14 text-ink-secondary">{asked || (isAdmin ? "On the list" : "Asked")}</span>;
   const verb = isAdmin ? "Order" : "Ask";
   return <div className={className}>
@@ -160,7 +162,7 @@ function Rows({ read, photos, visitId, line, isAdmin }) {
   const [open, setOpen] = useState(opened);
   const timed = useRef(false);
   const used = useRef(new Set());
-  const sent = useRef(new Set());
+  const tries = useRef(new Map());
   const use = (slug, on) => {
     used.current[on ? "add" : "delete"](slug);
     // Two names can share a product: one taken back is off both.
@@ -176,7 +178,7 @@ function Rows({ read, photos, visitId, line, isAdmin }) {
     timed.current = true;
   };
   const names = rows.map(({ name }) => name).join(", ") || "nothing on the list fits";
-  const order = (item, className) => <AskButton item={item} sent={sent.current} isAdmin={isAdmin} className={className} />;
+  const order = (item, className) => <AskButton item={item} tries={tries.current} isAdmin={isAdmin} className={className} />;
   const ask = (slug, about) => <AskAdam read={{ ...read, tapped: slug }} photos={photos} about={about} stopKey={visitId && `row:${visitId}`} isAdmin={isAdmin} />;
   return (
     <RowCard>

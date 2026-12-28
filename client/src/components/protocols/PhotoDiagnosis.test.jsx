@@ -140,6 +140,8 @@ it("a technician asks for it, and one that does not go can be sent again as the 
   await tap(/^Ghost Ant/);
   await tap("Ask Bulb duster");
   expect(screen.getByRole("alert")).toHaveTextContent("Not sent. Check your signal and try again.");
+  await tap(/^Ghost Ant/); // closed and opened again: its answer may only have been lost on the way back
+  await tap(/^Ghost Ant/);
   await tap("Ask Bulb duster");
   expect(screen.getByText("Asked")).toBeVisible();
   const [first, second] = asks().map(([, , fields]) => fields.clientId);

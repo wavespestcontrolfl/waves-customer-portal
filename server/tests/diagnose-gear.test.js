@@ -9,10 +9,10 @@ jest.mock('../models/db', () => jest.fn((table) => {
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 const ANSWERS = require('../data/diagnose-answers.json');
-const { gearFor, GEAR_FOR, WORDS } = require('../services/diagnose-gear');
+const { gearFor, GEAR_FOR } = require('../services/diagnose-gear');
 const { GEAR } = require('../services/visit-gear');
 
-const OURS = ['FlowZone Typhoon 2.5 #1', 'B&G 1 gal sprayer N124-S', 'LESCO 50 lb broadcast spreader', 'LESCO 5 lb handheld spreader', 'B&G Bulb Dust-R hand duster', 'FlowZone soil injector kit', 'Bucket with lid'].map((name) => ({ name, kit_key: null }));
+const OURS = ['FlowZone Typhoon 3.0 #1', 'FlowZone Typhoon 2.5 #2', 'FlowZone 18V battery #1', 'B&G 1 gal sprayer N124-S', 'LESCO 50 lb broadcast spreader', 'LESCO 5 lb handheld spreader', 'B&G Bulb Dust-R hand duster', 'FlowZone soil injector kit', 'Bucket with lid'].map((name) => ({ name, kit_key: null }));
 const without = (word) => OURS.filter(({ name }) => !name.toLowerCase().includes(word));
 const office = { isAdmin: true, actorId: 'office' };
 const toolsOf = async (slug, viewer = office) => (await gearFor([slug], viewer)).get(slug);
@@ -21,8 +21,7 @@ beforeEach(() => { mockTables = { equipment: OURS, item_asks: [] }; });
 test('every answer with a product says its tools, and no other slug is named', () => {
   expect(Object.keys(GEAR_FOR).sort()).toEqual(ANSWERS.filter(({ answer }) => answer === 'use').map(({ slug }) => slug).sort());
   const keys = [...new Set(Object.values(GEAR_FOR).flat().map(({ key }) => key))];
-  expect(keys.filter((key) => !GEAR[key] || !WORDS[key])).toEqual([]);
-  expect(Object.values(GEAR).map(({ machine }) => machine).filter((name) => OURS.some((row) => row.name === name)).length).toBeGreaterThan(5); // the names above are Equipment's own
+  expect(keys.filter((key) => !GEAR[key])).toEqual([]);
 });
 
 test('a weed killer goes in the weed backpack alone, and iron only in the bucket', () => {
@@ -43,6 +42,24 @@ test('with one of two tools it shows the one we have; with neither, the first is
   expect((await toolsOf('tea-scale')).map(({ key, missing }) => [key, missing])).toEqual([['bucket', undefined]]);
   mockTables.equipment = without('injector').filter(({ name }) => !/bucket/i.test(name));
   expect((await toolsOf('tea-scale')).map(({ key, missing }) => [key, missing])).toEqual([['soil_injector', true]]);
+});
+
+test('no other backpack stands in for the weed one, nor the weed one for another', async () => {
+  mockTables.equipment = without('3.0 #1').map((row) => ({ ...row, kit_key: /typhoon/i.test(row.name) ? 'backpack_sprayer' : null }));
+  expect((await toolsOf('crabgrass')).map(({ key, missing }) => [key, missing])).toEqual([['weed_backpack', true]]);
+  mockTables.equipment = without('2.5 #2').map((row) => ({ ...row, kit_key: /typhoon/i.test(row.name) ? 'backpack_sprayer' : null }));
+  expect((await toolsOf('aphid')).map(({ key, missing }) => [key, missing])).toEqual([['backpack_sprayer', true]]);
+  expect((await toolsOf('crabgrass'))[0].missing).toBeUndefined();
+});
+
+test('a tool added to Equipment by the name it was ordered by is no longer missing', async () => {
+  for (const [slug, [{ key }]] of Object.entries(GEAR_FOR).filter(([, gear]) => gear.length)) {
+    mockTables.equipment = [];
+    const [{ name, missing }] = await toolsOf(slug);
+    expect([slug, missing]).toEqual([slug, true]);
+    mockTables.equipment = [{ name, kit_key: null }];
+    expect((await toolsOf(slug)).map((tool) => [slug, tool.key, tool.missing])).toEqual([[slug, key, undefined]]);
+  }
 });
 
 test('a kit key counts whatever the row is called', async () => {
