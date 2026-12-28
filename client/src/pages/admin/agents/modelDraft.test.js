@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { UNPIN, buildMigrationSet, computeChanges, discoveredEntry, effectiveLegFor, envBlockOf, holdsFor, selectorDraftFor, sourceLabel } from "./modelDraft";
+import { UNPIN, buildMigrationSet, computeChanges, discoveredEntry, effectiveLegFor, envBlockOf, holdsFor, selectorDraftFor, sourceLabel, withSharedDeletes } from "./modelDraft";
 import { CATALOG, makeData } from "./modelDraft.fixture";
 
 const text = (providers) => ({ providers, cap: "text", deep: false });
@@ -69,6 +69,38 @@ describe("computeChanges", () => {
     expect(envBlockOf(computeChanges({ data, draft: pinDraft, selectorDraft: resolve(data, pinDraft).selectorDraft }), CATALOG)).toBe("# delete REPORT_MODEL_LEGACY  (unpin → Claude Opus 4.8)");
     const plain = makeData();
     expect(computeChanges({ data: plain, draft, selectorDraft: resolve(plain, draft).selectorDraft })).toHaveLength(0);
+  });
+
+  // #3810 item 2: OPENAI_MODEL sets two lanes at once; deleting it for one moves both.
+  const sharedLegacy = () => {
+    const data = makeData();
+    const leg = (pinEnv, back) => ({ model: "m4", selector: null, pinEnv, setEnv: "OPENAI_MODEL", pinned: true, unpinnedModel: back, accepts: text(["openai"]), live: false });
+    data.lanes[2].primary = leg("OPENAI_PROPERTY_MODEL", "m3");
+    data.lanes[4].primary = leg("OPENAI_LABEL_MODEL", "m2");
+    return data;
+  };
+  const review = (data, picked) => {
+    const draft = withSharedDeletes(data, picked);
+    const { selectorDraft, effectiveLeg } = resolve(data, draft);
+    return { changes: computeChanges({ data, draft, selectorDraft }), effectiveLeg };
+  };
+
+  it("deleting a variable two lanes share is one change that names both, with the locked one flagged", () => {
+    const data = sharedLegacy();
+    const { changes, effectiveLeg } = review(data, { OPENAI_PROPERTY_MODEL: UNPIN });
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ unpin: true, label: "OPENAI_MODEL", deleteEnv: "OPENAI_MODEL", lanes: 2, laneNames: ["Intelligence Bar", "Deep audit"], destinations: ["m3", "m2"], lockedLanes: ["Deep audit"], uncheckedLanes: 1 });
+    expect(envBlockOf(changes, CATALOG)).toBe("# delete OPENAI_MODEL  (unpin → GPT-5.6 Terra / Claude Opus 5)");
+    expect(effectiveLeg(data.lanes[4].primary)).toBe("m2");
+  });
+
+  it("a lane with its own value, or its own variable, is not moved by the shared delete", () => {
+    const data = sharedLegacy();
+    const kept = review(data, { OPENAI_PROPERTY_MODEL: UNPIN, OPENAI_LABEL_MODEL: "m4" });
+    expect(kept.effectiveLeg(data.lanes[4].primary)).toBe("m4");
+    expect(kept.changes.find((c) => c.unpin).laneNames).toEqual(["Intelligence Bar"]);
+    data.lanes[4].primary.setEnv = "OPENAI_LABEL_MODEL";
+    expect(review(data, { OPENAI_PROPERTY_MODEL: UNPIN }).changes.map((c) => c.laneNames)).toEqual([["Intelligence Bar"]]);
   });
 
   it("a locked follower with its own unset env is held at its model; one without an env is only warned about", () => {

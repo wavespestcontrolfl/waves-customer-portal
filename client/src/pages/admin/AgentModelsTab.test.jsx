@@ -133,6 +133,21 @@ describe("useModelChanges, from the Overview", () => {
     expect(screen.getByText(/lanes move after restart/)).toHaveTextContent(/^3 lanes move after restart$/);
   });
 
+  it("deleting a variable two lanes share shows both lanes in the review, and warns about the locked one", async () => {
+    serve({ models: withData((d) => {
+      const leg = (pinEnv) => ({ model: "m4", selector: null, pinEnv, setEnv: "OPENAI_MODEL", pinned: true, unpinnedModel: "m3", accepts: { providers: ["openai"], cap: "text", deep: false }, live: false });
+      d.lanes[2].primary = leg("OPENAI_PROPERTY_MODEL");
+      d.lanes[4].primary = leg("OPENAI_LABEL_MODEL");
+    }) });
+    renderTab();
+    const dialog = await openPicker("Intelligence Bar");
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Unpin/ }));
+    expect(await screen.findByText(/# delete OPENAI_MODEL \(unpin → GPT-5.6 Terra\)/)).toBeInTheDocument();
+    expect(screen.getByText("Intelligence Bar · Deep audit")).toBeInTheDocument();
+    expect(screen.getByText("Also moves locked lanes that follow this setting by design: Deep audit.")).toBeInTheDocument();
+    expect(screen.getByText(/lanes move after restart/)).toHaveTextContent(/^2 lanes move after restart · 1 unchecked$/);
+  });
+
   it("moving a lane's backup never promises that backup as coverage", async () => {
     renderTab();
     await draftFirst("Intelligence Bar", "Backup");
