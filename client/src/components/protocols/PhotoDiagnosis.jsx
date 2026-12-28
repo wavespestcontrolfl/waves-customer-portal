@@ -4,7 +4,7 @@
 // only with Diagnose. Staff only; for now only the owner's login has it.
 import React, { useEffect, useRef, useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
-import { dropWaiting, keepPhotos, waitingPhotos } from "../../lib/diagnose-waiting";
+import { dropWaiting, keepPhotos, photoOwner, waitingPhotos } from "../../lib/diagnose-waiting";
 import { keepVisitPick, visitPicks } from "../../lib/visit-rates";
 import { uuid } from "../../utils/ibSession";
 import { OrderControl } from "../schedule/StockOrderRow";
@@ -26,7 +26,7 @@ async function readPhotos(photos, ask) {
   const body = ask.label ? ask : { ...ask, images: photos.map(({ data, mediaType }) => ({ data, mediaType })) };
   const res = await adminFetch("/tech/snap-id/read", { method: "POST", body }).catch(() => { throw Object.assign(new Error("Check your connection and try again."), { noSignal: true }); });
   const answer = await res.json().catch(() => ({}));
-  if (!res.ok || !answer.result) throw new Error(answer.error || "Could not read the photos. Try again.");
+  if (!res.ok || !answer.result) throw Object.assign(new Error(answer.error || "Could not read the photos. Try again."), { signedOut: res.status === 401 });
   return { ...answer, shownAt: Date.now() };
 }
 
@@ -51,13 +51,18 @@ function useWaiting(ask, { photos, busy, diagnose }) {
   }, [place.visitId, place.line]);
 }
 
+// Once the server has answered, even with a no, another try is another tap: it can be another paid read. Only a sign-in that ran out keeps
+// them waiting, since nothing was read.
 async function readOrKeep(photos, ask) {
+  if (ask.label) return readPhotos(photos, ask);
+  const owner = photoOwner();
   try {
     const answer = await readPhotos(photos, ask);
-    if (!ask.label) await dropWaiting(ask);
+    await dropWaiting(ask);
     return answer;
   } catch (err) {
-    if (err.noSignal && !ask.label && await keepPhotos(ask, photos)) throw new Error("No signal. The photos wait on this phone. Open Diagnose here again to read them.", { cause: err });
+    if (!err.noSignal && !err.signedOut) await dropWaiting(ask);
+    if (err.noSignal && await keepPhotos(ask, photos, owner)) throw new Error("No signal. The photos wait on this phone. Open Diagnose here again to read them.", { cause: err });
     throw err;
   }
 }

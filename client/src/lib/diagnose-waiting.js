@@ -5,15 +5,16 @@
 import { getAdminUser } from './adminAuth';
 import { clearGuidedPhotoQueue, loadGuidedPhotoState, saveGuidedPhoto } from './photo-local-queue';
 
-const mine = () => ({ operatorId: getAdminUser()?.id });
+/** Whose photos they are: taken before the read is sent, since the login can change while it is on its way. */
+export const photoOwner = () => ({ operatorId: getAdminUser()?.id });
 const keyOf = ({ visitId, line }) => `diagnose:${visitId || `off:${line || 'any'}`}`;
 
 /** Keeps the photos of one read. False when the phone would not store every one of them. */
-export async function keepPhotos(place, photos) {
+export async function keepPhotos(place, photos, owner) {
   const key = keyOf(place);
   try {
     await clearGuidedPhotoQueue(key);
-    for (const { id, file, data, mediaType } of photos) await saveGuidedPhoto(key, { id, file, data, mediaType }, mine());
+    for (const { id, file, data, mediaType } of photos) await saveGuidedPhoto(key, { id, file, data, mediaType }, owner);
     return true;
   } catch {
     await clearGuidedPhotoQueue(key); // never some of them: a read is of all its photos
@@ -23,7 +24,7 @@ export async function keepPhotos(place, photos) {
 
 /** The photos waiting here for this login, as Diagnose holds them. */
 export async function waitingPhotos(place) {
-  const { photos } = await loadGuidedPhotoState(keyOf(place), mine());
+  const { photos } = await loadGuidedPhotoState(keyOf(place), photoOwner());
   return photos.map(({ id, file, data, mediaType }) => ({ id, file, data, mediaType, previewUrl: `data:${mediaType};base64,${data}` }));
 }
 

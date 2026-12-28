@@ -337,3 +337,43 @@ it("a read the server refused does not wait: it was no signal problem", async ()
   await signalBack();
   expect(reads()).toBe(1);
 });
+
+it("waiting photos the server then refuses are not sent again without a tap, unless the sign-in ran out", async () => {
+  const reopen = async (visitId) => { cleanup(); render(<PhotoDiagnosis line="pest" visitId={visitId} onClose={vi.fn()} />); await act(async () => {}); };
+  const refuse = (status) => { answers["/tech/snap-id/read"] = async () => ({ ...reply({ error: "Not now." }, false), status }); };
+  answers["/tech/snap-id/read"] = noSignal;
+  await diagnose({ line: "pest", visitId: "wait-7" });
+  refuse(503);
+  await reopen("wait-7");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Not now.");
+  expect(screen.getByAltText("Photo 1")).toBeVisible(); // still there for a tap
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  await reopen("wait-7");
+  expect(reads()).toBe(2);
+  cleanup();
+  answers["/tech/snap-id/read"] = noSignal;
+  await diagnose({ line: "pest", visitId: "wait-8" });
+  refuse(401);
+  await reopen("wait-8");
+  await reopen("wait-8");
+  expect(reads()).toBe(5);
+});
+
+it("photos stay with the login that sent them when it signs out before the read fails", async () => {
+  const login = (id) => localStorage.setItem("waves_admin_user", JSON.stringify({ id }));
+  let fail;
+  login("adam");
+  answers["/tech/snap-id/read"] = () => new Promise((_ok, no) => { fail = () => no(new TypeError("Failed to fetch")); });
+  await diagnose({ line: "pest", visitId: "wait-9" });
+  login("matt");
+  await act(async () => { fail(); });
+  cleanup();
+  await signalBack();
+  render(<PhotoDiagnosis line="pest" visitId="wait-9" onClose={vi.fn()} />);
+  await act(async () => {});
+  expect(reads()).toBe(1);
+  cleanup();
+  login("adam");
+  render(<PhotoDiagnosis line="pest" visitId="wait-9" onClose={vi.fn()} />);
+  expect(await screen.findByRole("button", { name: /^Ghost Ant/ })).toBeVisible();
+});
