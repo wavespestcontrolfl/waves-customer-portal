@@ -1,0 +1,84 @@
+// admin-ui-standard: v1
+/** Every change Claude asked for that waits on the owner, one row each. Nothing runs until the button on its card. */
+import { useCallback, useEffect, useState } from "react";
+import { ListChecks } from "lucide-react";
+import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import PendingActionsCard from "../../components/admin/PendingActionsCard";
+import { ActionFeedback, Button, Card, CloseButton, Dialog, DialogBody, UiSurface } from "../../components/ui";
+import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
+import { adminFetch } from "../../utils/admin-fetch";
+
+const post = (path, id) => adminFetch(path, { method: "POST", body: JSON.stringify({ pending_action_id: id }) });
+
+function ApprovalRow({ item, busy, onReview }) {
+  return (
+    <li className="flex items-center gap-3 px-4 py-3">
+      <span className="min-w-0 flex-1">
+        <span className="block text-16 font-medium text-ink-primary [overflow-wrap:anywhere]">{item.title}</span>
+        {item.fact && <span className="mt-1 block text-14 text-ink-secondary">{item.fact}</span>}
+      </span>
+      <Button className="shrink-0" loading={busy === item.id} disabled={Boolean(busy)} aria-label={`Review: ${item.title}`} onClick={() => onReview(item)}>Review</Button>
+    </li>
+  );
+}
+
+function ApprovalDialog({ open, next, onClose, onDecided, onNext }) {
+  const [settled, setSettled] = useState(false);
+  return (
+    <Dialog open size="sm" onClose={onClose} aria-label={open.item.title}>
+      <DialogBody className="relative">
+        <CloseButton className="absolute right-2 top-2" onClick={onClose} />
+        <div className="pr-10">
+          <PendingActionsCard waiting cancelLabel="Drop" actions={[open.card]} onResolved={() => { setSettled(true); onDecided(open.item); }} />
+        </div>
+        {settled && next && <Button onClick={() => onNext(next)}>Next</Button>}
+      </DialogBody>
+    </Dialog>
+  );
+}
+
+export default function ApprovalsPage() {
+  const [items, setItems] = useState(null);
+  const [failed, setFailed] = useState("");
+  const [open, setOpen] = useState(null);
+  const [busy, setBusy] = useState("");
+  const load = useCallback(async () => {
+    try {
+      setItems((await adminFetch("/admin/intelligence-bar/waiting")).waiting || []);
+      setFailed("");
+    } catch { setFailed("Approvals did not load."); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  useVisiblePageRefresh(load, { intervalMs: 120_000 });
+
+  // The card is made again at the tap, from the records as they are now.
+  const review = async (item) => {
+    setBusy(item.id);
+    try {
+      const { pendingAction } = await post("/admin/intelligence-bar/show-again", item.id);
+      setOpen({ item, card: { ...pendingAction, receivedAt: Date.now() } });
+      setFailed("");
+    } catch (err) { setFailed(err.message || "That did not open."); }
+    setBusy("");
+  };
+  const decided = (item) => setItems((was) => was.filter(({ id }) => id !== item.id));
+
+  return (
+    <UiSurface density="comfortable">
+      <AdminCommandHeader title="Approvals" icon={ListChecks} />
+      <div className="grid grid-cols-1 gap-4">
+        {failed && <ActionFeedback error onRetry={load}>{failed}</ActionFeedback>}
+        {!items && !failed && <p role="status" className="m-0 py-8 text-center text-14 text-ink-secondary">Loading approvals...</p>}
+        {items?.length === 0 && <p role="status" className="m-0 py-8 text-center text-14 text-ink-secondary">All done</p>}
+        {items?.length > 0 && (
+          <Card className="overflow-hidden">
+            <ul className="m-0 list-none divide-x-0 divide-y divide-solid divide-zinc-200 p-0">
+              {items.map((item) => <ApprovalRow key={item.id} item={item} busy={busy} onReview={review} />)}
+            </ul>
+          </Card>
+        )}
+      </div>
+      {open && <ApprovalDialog key={open.card.id} open={open} next={items.find(({ id }) => id !== open.item.id)} onClose={() => setOpen(null)} onDecided={decided} onNext={review} />}
+    </UiSurface>
+  );
+}
