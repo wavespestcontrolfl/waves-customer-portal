@@ -520,6 +520,14 @@ test('a callback the 30-day age-out ended is never called followed up', async ()
   expect(updates[0].patch.resolution).toBe('1 expired after 30 days, never followed up');
 });
 
+test('a list closed because one caller was spam keeps the other callbacks past 24 hours', async () => {
+  const row = posted(['a']);
+  const metadata = { ...(typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata), emptied: true };
+  mockDb({ standingRow: { ...row, metadata, done_at: NOW, done_by: 'callback:spam' } });
+  listOpenCommitments.mockResolvedValue([agedOff('a')]);
+  expect(await runFollowUpSlaWatcher({ now: NOW })).toMatchObject({ missed: 1 });
+});
+
 test('a callback past 24 hours on a list a person marked done never comes back', async () => {
   mockDb({ standingRow: { ...posted(['a']), done_at: NOW, done_by: 'claude' } });
   listOpenCommitments.mockResolvedValue([agedOff('a')]);

@@ -818,12 +818,15 @@ const latestList = (conn) => conn('notifications').where({ recipient_type: 'admi
 // What the latest list shows, and whether it is still open.
 function standingOf(latest) {
   const meta = (latest && (typeof latest.metadata === 'string' ? JSON.parse(latest.metadata) : latest.metadata)) || {};
-  return { meta, shown: latest && !meta.emptied ? (meta.missed_commitment_ids || []).map(String) : [], open: Boolean(latest) && !latest.done_at };
+  const ids = (meta.missed_commitment_ids || []).map(String);
+  // A spam verdict on one callback closes the list for the rest to be posted again (call-commitments.js): they stay too.
+  const reposting = latest?.done_by === 'callback:spam';
+  return { meta, shown: latest && !meta.emptied ? ids : [], stays: latest && (!latest.done_at || reposting) ? ids : [] };
 }
 
 // A callback already on the open list stays on it past the rolling 24 hours, until someone reaches the person (owner
 // 2026-12-27). It rings no more for that: staying listed is not a fresh miss. A list a person marked done keeps nothing.
-const staysUntilReached = (r, shown) => r.kind === 'callback' && isPagerScope(r) && r.status === 'open' && shown.includes(String(r.id));
+const staysUntilReached = (r, stays) => r.kind === 'callback' && isPagerScope(r) && r.status === 'open' && stays.includes(String(r.id));
 
 async function slaOwnedIds(conn, rows, now = new Date()) {
   const eligible = (rows || []).filter(isPagerScope);
@@ -838,9 +841,9 @@ async function slaOwnedIds(conn, rows, now = new Date()) {
   const endedById = new Map(calls.map((c) => [c.id, commitments.callEndedAt(c)]));
   const floor = now.getTime() - WINDOW_MS;
   const calendar = await loadSlaCalendar(conn, new Date(now.getTime() - LOOKBACK_MS), now);
-  const { shown, open } = standingOf(await latestList(conn));
+  const { stays } = standingOf(await latestList(conn));
   return new Set(nonV2Callbacks.filter((r) => {
-    if (open && staysUntilReached(r, shown)) return true;
+    if (staysUntilReached(r, stays)) return true;
     const due = slaDueAt({ ...r, call_ended_at: endedById.get(r.call_log_id) || null }, calendar);
     return due && due.getTime() > floor;
   }).map((r) => r.id));
@@ -1012,10 +1015,10 @@ async function runInner({ now = new Date() } = {}) {
     .map((r) => ({ ...r, call_ended_at: endedById.get(r.call_log_id) || null })));
   const calendar = await loadSlaCalendar(db, new Date(now.getTime() - LOOKBACK_MS), now);
   const latest = await latestList(db);
-  const { meta, shown, open } = standingOf(latest);
+  const { meta, shown, stays } = standingOf(latest);
   let candidates = selectMissed(rows, { now, calendar });
   const inWindow = new Set(candidates.map((r) => r.id));
-  const lingering = open ? rows.filter((r) => !inWindow.has(r.id) && staysUntilReached(r, shown) && !isInternalTestCustomerId(r.customer_id)) : [];
+  const lingering = rows.filter((r) => !inWindow.has(r.id) && staysUntilReached(r, stays) && !isInternalTestCustomerId(r.customer_id));
   // One whose time was moved ahead (a snooze, an edit) is not missed again yet.
   candidates = [...candidates, ...lingering.map((r) => ({ ...r, sla_due_at: slaDueAt(r, calendar) })).filter((r) => r.sla_due_at && r.sla_due_at <= now)];
   // Refresh the proof for the candidate calls first — nothing stamps

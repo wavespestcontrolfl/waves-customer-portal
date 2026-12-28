@@ -37,6 +37,7 @@ test('"DONE!" answers the link they asked for just before, never another ask', a
   expect(await waits(thread('Can you resend the link?', 200))).toBe(1);
   expect(await waits(thread('The portal charged me twice, please refund me'))).toBe(1);
   expect(await waits(thread('I still have ants'))).toBe(1);
+  expect(await waits(thread('Please resend the link and call me'))).toBe(1);
 });
 test('the customer did it themselves', () => {
   expect(isSelfDone('I was able to copy and paste. DONE!')).toBe(true);

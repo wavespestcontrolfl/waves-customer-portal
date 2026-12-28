@@ -74,7 +74,7 @@ const typeOf = (words) => {
 };
 
 // "Next week", "this weekend": the reader's date for these is only a last day, never the visit's.
-const BROAD = /\b(?:weeks?|weekend|months?|few days|couple(?: of)? days|soon|as possible)\b/i;
+const BROAD = /\b(?:mid|end of|weeks?|weekend|months?|few days|couple(?: of)? days|soon|as possible)\b/i;
 
 // The day the promise itself names: the reader's own date, else the words. null for none, false for two, a broad one or one
 // that cannot be read.
@@ -97,14 +97,16 @@ function movePromise(item, sentAt) {
   const due = item.due_text || '';
   const to = (/\bto\b(.*)$/i.exec(item.description) || /\b(?:for|until)\b(.*)$/i.exec(item.description))?.[1] || '';
   const target = namesADay(to) ? to : due;
+  // "To next week": any move would look like it, so the ordinary rules judge it.
+  if (!namesADay(target) && BROAD.test(`${item.description} ${due}`)) return null;
   const clock = clockFields(clockIn(`${to} ${due}`) || daypartIn(`${to} ${due}`));
   if (namesADay(target)) {
     // The reader's date is the new day unless the words tie a day to the visit as it stands.
     const day = onlyDayIn(target, sentAt) || (target === due && item.due_date);
     return day ? { type: 'move', day, ...clock } : null;
   }
-  // Words that name no day the reader still dated ("to the 5th"), unless they name the old day or a broad time.
-  const read = namesADay(item.description) || BROAD.test(`${item.description} ${due}`) ? null : item.due_date;
+  // Words that name no day the reader still dated ("to the 5th"), unless they name the old day.
+  const read = namesADay(item.description) ? null : item.due_date;
   return { type: 'move', ...(read ? { day: read } : {}), ...clock };
 }
 
@@ -152,18 +154,18 @@ async function intakePromise(conn, { item, message, previous, customerId, proper
   const service = serviceIn(item.description);
   if (promise.type === 'visit') return { ...promise, ...service };
   if (promise.type === 'move') return { ...promise, ...service, ...await heldNow(conn, { ...service, words: item.description, message, customerId, propertyId }) };
-  const day = promise.day || await nextVisitDay(conn, { message, customerId, propertyId });
+  const day = promise.day || await nextVisitDay(conn, { ...service, message, customerId, propertyId });
   return day && await holdsOneMeant(conn, { day, ...service, customerId, propertyId }) ? { ...promise, day, ...service } : null;
 }
 
 const cameOffSince = (at) => (query) => query.where((q) => q.whereIn('status', OFF_BOOKS).where('updated_at', '>=', at)).orWhere('held_at', '>=', at);
-async function nextVisitDay(conn, { message, customerId, propertyId }) {
+async function nextVisitDay(conn, { service, message, customerId, propertyId }) {
   const today = etDateString(new Date(message.created_at));
   // The reader runs after the text: when a visit has come off the books since, that was the one meant, not the next.
-  const taken = await conn('scheduled_services').where({ customer_id: customerId }).where(cameOffSince(message.created_at))
+  const taken = await conn('scheduled_services').where({ customer_id: customerId }).modify(ofService(service)).where(cameOffSince(message.created_at))
    .where('scheduled_date', '>=', today).first('id');
   if (taken) return null;
-  const next = await liveVisits(conn, customerId, propertyId).whereNot({ status: 'completed' }).where('scheduled_date', '>=', today)
+  const next = await liveVisits(conn, customerId, propertyId).modify(ofService(service)).whereNot({ status: 'completed' }).where('scheduled_date', '>=', today)
     .orderBy('scheduled_date').first(conn.raw('scheduled_date::text as day'));
   return next?.day || null;
 }
@@ -197,12 +199,12 @@ async function heldNow(conn, { service, words, message, customerId, propertyId }
   return held.length ? { held } : {};
 }
 
-// One of them is off the books or at another time now.
-async function leftItsSlot(conn, held) {
+// Those off the books, or at another time, now.
+async function leftTheirSlot(conn, held) {
   const still = await conn('scheduled_services').whereIn('id', held.map((visit) => visit.id)).modify(notOnHold)
     .where((q) => q.whereNull('status').orWhereNotIn('status', OFF_BOOKS)).select('id', conn.raw(`${SLOT} as slot`));
   const now = new Map(still.map((visit) => [visit.id, visit.slot]));
-  return held.some((visit) => now.get(visit.id) !== visit.slot);
+  return conn('scheduled_services').whereIn('id', held.filter((visit) => now.get(visit.id) !== visit.slot).map((visit) => visit.id)).select('id', 'service_type');
 }
 
 // When the office must hear of it: two hours after the text, or at once when that would be after 9 PM or before 7 AM (the
@@ -237,7 +239,11 @@ async function calendarShows(conn, commitment, customerId) {
   // One that ran anyway is a cancellation missed, never one made; so is one put in its place.
   if (calendar.type === 'remove') return !await visits.first('id');
   if (calendar.type === 'move') {
-    if (calendar.held && !await leftItsSlot(conn, calendar.held)) return false;
+    if (calendar.held) {
+      // The new visit is the old one moved, or the same service booked anew: never another visit that landed there.
+      const gone = await leftTheirSlot(conn, calendar.held);
+      visits.where((q) => q.whereIn('id', gone.map((visit) => visit.id)).orWhereIn('service_type', gone.map((visit) => visit.service_type)));
+    }
     whereMadeSince(visits, conn, since);
   }
   if (calendar.clock) atClock(visits, calendar);

@@ -53,12 +53,15 @@ const SELF_DONE_WINDOW_MS = 2 * 3600000;
 const isSelfService = (words) => SELF_SERVICE_RE.test(words) && !NOT_SELF_SERVICE_RE.test(words) && !hasSchedulingIntent(words);
 
 // The ask that their next text says they did themselves ("Can you resend the link?", then "... DONE!").
+// One ask only: "resend the link and call me" still wants a call.
+const ONE_ASK_RE = /^(?!.*\b(?:and|also|plus|call)\b)[^.!?\n]*[.!?]*$/i;
+const hasPicture = (row) => (Array.isArray(row.media) && row.media.length > 0) || (row.metadata?.media || []).length > 0;
 const doneByThem = (row, next) => Boolean(next) && isSelfDone(next.message_body) && isSelfService(row.message_body)
-  && !(row.media || []).length && new Date(next.created_at) - new Date(row.created_at) <= SELF_DONE_WINDOW_MS;
+  && ONE_ASK_RE.test(straight(row.message_body)) && !hasPicture(row) && new Date(next.created_at) - new Date(row.created_at) <= SELF_DONE_WINDOW_MS;
 
 // A row of loadPendingSmsConversations: does its newest text still want a person? A picture always does.
 function leavesNothingToAnswer(row) {
-  if ((Array.isArray(row.media) ? row.media : []).length || (row.metadata?.media || []).length) return false;
+  if (hasPicture(row)) return false;
   if (isSelfDone(row.message_body)) return true;
   return row.prior_outbound_body != null && closesThread(row.message_body, { awaitingAnswer: asksForAnswer(row.prior_outbound_body) });
 }

@@ -5359,7 +5359,17 @@ postgres('SMS commitments on PostgreSQL', () => {
       expect(await state()).toBe('open');
       await mockPg('scheduled_services').where({ id: visitId }).update({ status: 'cancelled' });
       await tick();
+      expect(await state()).toBe('open'); // the lawn visit there is still not it
+      await visit({ scheduled_date: day, created_at: new Date(message.created_at.getTime() + 60000) });
+      await tick();
       expect(await state()).toBe('fulfilled');
+    });
+
+    test('cancel the lawn visit, no day said: the next lawn visit, not the pest visit before it', async () => {
+      await visit();
+      const day = etDateString(addETDays(new Date(), 9));
+      await visit({ scheduled_date: day, service_type: 'Lawn Care' });
+      expect((await promise('cancel your lawn visit')).sms_context.calendar).toMatchObject({ type: 'remove', day });
     });
 
     test('move the visit of one day: another visit moved to the promised day is not it', async () => {
