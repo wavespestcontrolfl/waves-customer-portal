@@ -56,7 +56,7 @@ describeDb('finding a better price', () => {
       { ...product, id: ids.plus, name: 'Zorvex SC Plus' }, { ...product, id: ids.other, name: 'Brindle Dust' },
     ]);
     await knex('approved_product_generics').insert({ product_name: 'Zorvex SC', product_id: ids.brand, generic_name: 'Quillmark SC', buy_ok: true, approved_on: '2026-12-02' });
-    await price(ids.brand, ids.siteone, 99, { vendor_sku: '70001', branch_name: 'Sarasota' });
+    await price(ids.brand, ids.siteone, 99, { vendor_sku: '70001', branch_name: 'Sarasota', vendor_product_url: 'https://www.siteone.com/en/70001-zorvex-sc-78-oz/p/1' });
     await price(ids.generic, ids.siteone, 86);
     await price(ids.other, ids.siteone, 1);
   }, 60000);
@@ -80,6 +80,13 @@ describeDb('finding a better price', () => {
     await knex('vendor_pricing').where({ product_id: ids.brand }).del();
     const found = await find({ q: 'Zorvex SC' });
     expect([found.result.offers.map((o) => o.price), found.result.best]).toEqual([[86], null]);
+    await price(ids.brand, ids.siteone, 99); // names neither of the two
+    expect((await find({ q: 'Zorvex SC' })).result.best).toBe(offer(await find({ q: 'Zorvex SC' }), 99).id);
+  });
+
+  test('at the same price per ounce the brand is the best, in any size', async () => {
+    await knex('vendor_pricing').where({ product_id: ids.generic }).update({ price: 49.5, price_amount: 49.5, landed_cost: 49.5, quantity: '39 oz' });
+    expect(bestOf(await find({ q: 'Zorvex SC' }))).toMatchObject({ name: 'Zorvex SC', price: 99 });
   });
 
   test('a live deal email that names the item comes with its prices and changes none of them', async () => {

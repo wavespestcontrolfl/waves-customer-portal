@@ -489,7 +489,7 @@ async function runWeeklyScan(opts = {}) {
     logger.info(`[price-scan] weekly scan (select-only): ${specs.length} products x ${vendors.length} vendors (${vendors.map((v) => v.name).join(', ')})`);
     return { ok: true, selectOnly: true, evaluated: specs.length, vendors: vendors.map((v) => v.name), products: specs.map((s) => s.product.name), generics: genericSpecs.map((s) => s.product.name) };
   }
-  if (!specs.length) {
+  if (![...specs, ...genericSpecs].length) {
     logger.info('[price-scan] weekly scan: no products with an approved SiteOne baseline to scan');
     await noteAlone(db, opts);
     return { ok: true, evaluated: 0, scanned: 0, opportunities: 0, draftId: null, vendors: vendors.map((v) => v.name) };

@@ -229,6 +229,8 @@ describe('runWeeklyScan (injected deps)', () => {
     expect(keepPrices.mock.calls[0][0].map(({ product }) => product.name)).toEqual(['A', 'B', 'C', 'Quillmark SC']);
     expect(createDraft).not.toHaveBeenCalled();
     expect(r).toMatchObject({ ok: true, evaluated: 3, scanned: 3, generics: 1, opportunities: 0, pricesKept: 4 });
+    const alone = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs: [], genericSpecs: [generic], scanMany, keepPrices, createDraft, pastAsks: NO_PAST });
+    expect(alone).toMatchObject({ ok: true, evaluated: 0, generics: 1, pricesKept: 4 });
   });
 
   test('no opportunities -> no draft, but breakdown still explains why', async () => {

@@ -77,13 +77,16 @@ async function loadWeek({ conn = dbModule, now = new Date(), days, scoreVendorRo
     runInvoiceCheck({ conn, now, days, scoreVendorRows }), runPriceWatch({ conn, now }), conn(TABLE).orderBy('decided_at', 'desc').select('*'),
     loadProgramHistory(conn, { months: 1 }),
   ]);
-  const { top, rest, checkItems, savedByItem, familyOf, spendByProduct, ...totals } = check;
+  const { top, rest, checkItems, savedByItem, familyOf, items, ...totals } = check;
   const generics = await require('./generic-check').checkGenerics( // here: find-prices.js, which it asks, reads this file
-    { conn, now, spend: spendByProduct, scoreVendorRows },
+    { conn, now, items, scoreVendorRows },
   );
   const decisions = rows.map(toRow);
   const since = addETDays(now, -SKIP_DAYS);
-  const withListing = (finding) => {
+  // Nothing says "buy the generic" that the check below does not call cheaper: then its price is only one to ask Mark for.
+  const isUnproven = ({ productId, best }) => Boolean(best?.generic) && !generics.pairs.some((pair) => pair.verdict === 'cheaper' && pair.generic === best.generic && [pair.brandId, pair.genericId].includes(productId));
+  const withListing = (found) => {
+    const finding = isUnproven(found) ? { ...found, best: { ...found.best, action: 'ask_match' } } : found;
     const line = listingOf(watch.lines, finding);
     const priceNow = priceToday(line);
     return { ...finding, itemNumber: line?.itemNumber ?? null, priceNow, readOn: priceNow == null ? null : line.readOn, overQuote: priceNow != null && line.up.quote > 0 ? line.quote : null };

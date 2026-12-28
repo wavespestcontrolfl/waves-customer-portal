@@ -80,6 +80,15 @@ describeDb('the Price Match week through PostgreSQL', () => {
       'Copycat could stand in for Brindle, 50% less: $25.00 for 1 qt at Seller ($0.78 an ounce), against $50.00 for 1 qt at Seller ($1.56 an ounce). Not approved']);
   });
 
+  test('no finding says to buy a generic that the check does not call cheaper than its brand', async () => {
+    setFindings([finding('A', { productId: 'b1', best: { price: 80, vendor: 'Seller', generic: 'Quillmark SC', action: 'buy', shipping: null } })]);
+    const action = async (verdict) => {
+      checkGenerics.mockResolvedValueOnce({ pairs: [{ brandId: 'b1', genericId: 'g1', generic: 'Quillmark SC', verdict }], possible: [] });
+      return (await week()).week[0].best.action;
+    };
+    expect([await action('cheaper'), await action('no_price'), await action('not_cheaper')]).toEqual(['buy', 'ask_match', 'ask_match']);
+  });
+
   test('a decision keeps its item off the week and the next one takes its place', async () => {
     setFindings([...'ABCDEF'].map((key) => finding(key)).concat(finding('small', { yearlySaving: 12 })));
     expect(names((await week()).week)).toEqual(['A', 'B', 'C', 'D', 'E']);

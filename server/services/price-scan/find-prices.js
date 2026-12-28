@@ -9,7 +9,7 @@ const dbModule = require('../../models/db');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
 const { loadMatchCatalog } = require('../purchase-receipts/product-matcher');
 const {
-  PRICE_MAX_AGE_DAYS, loadItems, loadPrices, loadGenerics, loadListingKeys, productOf, pricesOf, whatToDo, isGenericProduct, beforeTax, isOneContainer, ouncesIn, itemKey, listingKey,
+  PRICE_MAX_AGE_DAYS, loadItems, loadPrices, loadGenerics, loadListingKeys, productOf, pricesOf, whatToDo, isGenericProduct, namesBrand, beforeTax, isOneContainer, ouncesIn, itemKey, listingKey,
 } = require('./invoice-check');
 const { quantityToOz } = require('./extract');
 const { SOURCE } = require('./keep-prices');
@@ -152,12 +152,12 @@ function newestOfEach(offers) {
 
 // A price we can compare: a rate, with a delivery cost that is known, from the store itself.
 const isProven = (offer) => offer.rate != null && offer.deliveryKnown && !offer.shipping?.estimated && !offer.seller;
-const isBrandOffer = (offer) => !offer.generic && offer.action === 'buy'; // names the brand, or no generic it could be instead
+const isBrandOffer = (offer, brand) => !offer.generic && offer.name === brand && namesBrand({ vendor_product_url: offer.url }, { name: brand });
 const canWin = (offer) => offer.rate != null && !offer.shipping?.estimated && !offer.seller && offer.action === 'buy';
-// The cheapest one we can buy. A generic only next to a brand price it beats (owner 2026-12-28): without one nothing proves it cheaper.
+// The cheapest one we can buy. A generic only when it costs less than a proven price of its brand (owner 2026-12-28).
 function bestOf(offers) {
-  const [best] = offers.filter(canWin);
-  return best && (!best.generic || offers.some((offer) => isProven(offer) && isBrandOffer(offer))) ? best : null;
+  const brandOf = (generic) => offers.find((offer) => isProven(offer) && isBrandOffer(offer, generic.brand));
+  return offers.filter(canWin).find((offer) => !offer.generic || offer.rate < brandOf(offer)?.rate);
 }
 
 // The last time we paid for one container of an offer's size, and how much less the offer is; null when we never bought that size.

@@ -28,7 +28,7 @@ describeDb('approved generics against their brand', () => {
     approval_status: 'approved', is_active: true, last_checked_at: new Date('2026-12-20T12:00:00Z'), ...extra,
   });
   const pairIs = (values) => knex('approved_product_generics').update(values);
-  const check = async (spend = []) => checkGenerics({ conn: knex, now, spend: new Map(spend) });
+  const check = async (spend = []) => checkGenerics({ conn: knex, now, items: spend.map(([productId, yearlySpend, extra]) => ({ productId, yearlySpend, title: 'x', latest: { price: 1, on: '2026-12-01' }, ...extra })) });
   const verdict = async () => (await check()).pairs.map((pair) => pair.verdict);
 
   beforeEach(async () => {
@@ -69,6 +69,7 @@ describeDb('approved generics against their brand', () => {
     }],
     ['the brand price does not say which of the two it is', async (row) => {
       await price(row.generic, 10);
+      await pairIs({ buy_ok: true });
       await knex('vendor_pricing').where({ product_id: row.brand }).update({ vendor_product_url: null });
     }],
   ])('no proof, no yes: %s', async (_name, arrange) => {
@@ -76,11 +77,23 @@ describeDb('approved generics against their brand', () => {
     expect(await verdict()).toEqual(['no_price']);
   });
 
+  test('a recent invoice that names the brand proves its price when no store listing does; an old one or a generic one does not', async () => {
+    await price(ids.generic, 80);
+    await knex('vendor_pricing').where({ product_id: ids.brand }).del();
+    const paid = async (extra) => (await check([[ids.brand, 500, { title: 'ZORVEX SC 32 fl oz. Bottle', uom: 'EA', generic: null, latest: { price: 96, on: '2026-12-20' }, ...extra }]])).pairs[0];
+    expect(await paid({})).toMatchObject({ verdict: 'cheaper', brandPrice: { delivered: 96, store: 'SiteOne', checkedOn: '2026-12-20' } });
+    expect((await paid({ latest: { price: 96, on: '2026-08-01' } })).verdict).toBe('no_price');
+    expect((await paid({ generic: 'Quillmark SC' })).verdict).toBe('no_price');
+    expect((await paid({ title: 'SOMETHING ELSE 32 fl oz. Bottle' })).verdict).toBe('no_price');
+  });
+
   test('a pair switched off for its price is still asked about, also with its product off; one off for its label and a renamed product are not', async () => {
     await price(ids.generic, 80);
     await knex('products_catalog').where({ id: ids.generic }).update({ active: false });
     await pairIs({ active: false, off_for_price: true });
     expect((await check()).pairs).toMatchObject([{ verdict: 'cheaper', on: false }]);
+    await pairIs({ generic_product_id: null }); // known by its name alone
+    expect((await check()).pairs).toMatchObject([{ verdict: 'cheaper', genericId: ids.generic }]);
     await pairIs({ off_for_price: false });
     expect(await verdict()).toEqual([]);
     await pairIs({ active: true, former_name: true });

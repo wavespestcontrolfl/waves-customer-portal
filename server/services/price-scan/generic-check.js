@@ -6,8 +6,9 @@
 // It writes nothing. Approving a generic, buying it and switching a pair off or on are the owner's.
 const dbModule = require('../../models/db');
 const { loadMatchCatalog } = require('../purchase-receipts/product-matcher');
-const { isGenericProduct } = require('./invoice-check');
+const { isGenericProduct, namesBrand, ouncesIn, isOneContainer, PRICE_MAX_AGE_DAYS } = require('./invoice-check');
 const { loadAllPrices, rankOffers, isProven, isBrandOffer } = require('./find-prices');
+const { addETDays, etDateString } = require('../../utils/datetime-et');
 
 const SAME_STRENGTH = 0.02; // 40.7% and 40.8% are one strength
 
@@ -17,12 +18,16 @@ async function loadPairs(conn) {
   return rows.map((row) => ({ ...row, isOn: row.active, active: Boolean(row.active || row.off_for_price) }));
 }
 
-// Every product the pairs name, also one that is switched off.
+// Every active product, and each one switched off that a pair names: by its link, or alone by its name.
 async function loadProducts(conn, pairs) {
   const { products } = await loadMatchCatalog(conn);
-  const known = new Set(products.map((product) => product.id));
-  const missing = pairs.flatMap((pair) => [pair.product_id, pair.generic_product_id]).filter((id) => id && !known.has(id));
-  return missing.length ? [...products, ...await conn('products_catalog').whereIn('id', [...new Set(missing)]).select('*')] : products;
+  const off = await conn('products_catalog').whereRaw('active IS NOT TRUE').select('*');
+  const named = pairs.flatMap((pair) => {
+    if (pair.generic_product_id || products.some((product) => isGenericProduct(product, pair))) return [pair.product_id, pair.generic_product_id];
+    const hits = off.filter((product) => isGenericProduct(product, pair));
+    return [pair.product_id, hits.length === 1 ? hits[0].id : null];
+  });
+  return [...products, ...off.filter((product) => named.includes(product.id))];
 }
 
 const shown = (offer) => offer && {
@@ -30,14 +35,23 @@ const shown = (offer) => offer && {
 };
 
 function verdictOf(brand, generic) {
-  if (!brand || !generic) return 'no_price';
+  if (!brand || !generic || brand.per !== generic.per) return 'no_price';
   return generic.rate < brand.rate ? 'cheaper' : 'not_cheaper';
 }
 
+// What we last paid SiteOne for the brand itself, when no store's own listing of it is on file. An invoice is proof of a price too.
+function paidFor(product, items, now) {
+  const [item] = items.filter((one) => one.productId === product.id && !one.generic && namesBrand({ vendor_product_url: one.title }, product))
+    .map((one) => ({ ...one, ounces: ouncesIn(one.title) }))
+    .filter((one) => one.ounces > 0 && isOneContainer(one) && one.latest.on >= etDateString(addETDays(now, -PRICE_MAX_AGE_DAYS)))
+    .sort((a, b) => b.latest.on.localeCompare(a.latest.on));
+  return item && { delivered: item.latest.price, pack: `${item.ounces} oz`, store: 'SiteOne', url: null, checkedOn: item.latest.on, rate: item.latest.price / item.ounces, per: 'oz' };
+}
+
 // One pair's answer. `offers` are the brand's and all its generics', cheapest per ounce first.
-function checkPair(pair, product, offers) {
+function checkPair(pair, product, offers, paid) {
   const proven = offers.filter(isProven);
-  const brand = proven.find((offer) => isBrandOffer(offer) && offer.name === product.name);
+  const brand = proven.find((offer) => isBrandOffer(offer, product.name)) || paid;
   const generic = proven.find((offer) => offer.generic && offer.name === pair.generic_name);
   const verdict = verdictOf(brand, generic);
   return {
@@ -74,8 +88,10 @@ function possibleGenerics(spend, pairs, context) {
   });
 }
 
-/** Every approved pair, and the possible new ones. `spend`: product id -> dollars of the last year. */
-async function checkGenerics({ conn = dbModule, now = new Date(), spend = new Map(), scoreVendorRows } = {}) {
+/** Every approved pair, and the possible new ones. `items`: what we bought in the last year (invoice-check.js). */
+async function checkGenerics({ conn = dbModule, now = new Date(), items = [], scoreVendorRows } = {}) {
+  const spend = new Map();
+  for (const { productId, yearlySpend } of items) spend.set(productId, (spend.get(productId) || 0) + yearlySpend);
   const pairs = await loadPairs(conn);
   const products = await loadProducts(conn, pairs);
   const { aliasRows } = await loadMatchCatalog(conn);
@@ -84,7 +100,7 @@ async function checkGenerics({ conn = dbModule, now = new Date(), spend = new Ma
   const spentOn = (product, pair) => products.filter((p) => p.id === product.id || isGenericProduct(p, pair)).reduce((sum, p) => sum + (spend.get(p.id) || 0), 0);
   const checked = pairs.filter((pair) => pair.active && !pair.former_name && byId.has(pair.product_id)).map((pair) => {
     const product = byId.get(pair.product_id);
-    return { ...checkPair(pair, product, rankOffers(product, context).offers), bought: spentOn(product, pair) > 0 };
+    return { genericId: products.find((p) => p.id !== product.id && isGenericProduct(p, pair))?.id ?? null, ...checkPair(pair, product, rankOffers(product, context).offers, paidFor(product, items, now)), bought: spentOn(product, pair) > 0 };
   });
   return { pairs: checked, possible: possibleGenerics(spend, pairs, context) };
 }
