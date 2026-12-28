@@ -32,12 +32,14 @@ async function isFleaFollowup(visit) {
   return followupVisitMatch(matchServiceProtocol(protocols, visit.service_type, { serviceKey }), isFollowup).reason === 'flea_followup';
 }
 
-/** The stop's facts, or null when it is not one this login may read. A fact that cannot be read is left unknown, which reads Ask Adam. */
+/** The stop's facts, or null when it is not one this login may read. A fact that cannot be read is left unknown, which reads Ask Adam;
+ *  `unread` says one was. */
 async function diagnoseVisit(req, visitId) {
   const visit = await technicianCurrentVisitFilter(req, db('scheduled_services')).where('scheduled_services.id', visitId).first('scheduled_services.*');
   if (!visit) return null;
-  const [grass, taurus, fleaFollowup] = await Promise.all([loadVisitGrassProfile(visit, db, { strict: true }).catch(() => null), taurusYearlyCount(visit), isFleaFollowup(visit).catch(() => true)]);
-  return { id: visit.id, row: visit, line: treatedLine(visit.service_type), grassType: grass?.grassType || null, otherGrasses: grass?.otherGrasses || [], cultivar: grass?.cultivar || null, taurusHigh: taurus?.eligibleHigh === true, fleaFollowup };
+  const lost = () => null;
+  const [grass, taurus, fleaFollowup] = await Promise.all([loadVisitGrassProfile(visit, db, { strict: true }).catch(lost), taurusYearlyCount(visit), isFleaFollowup(visit).catch(lost)]);
+  return { id: visit.id, row: visit, line: treatedLine(visit.service_type), grassType: grass?.grassType || null, otherGrasses: grass?.otherGrasses || [], cultivar: grass?.cultivar || null, taurusHigh: taurus?.eligibleHigh === true, fleaFollowup: fleaFollowup !== false, unread: [grass, taurus, fleaFollowup].includes(null) };
 }
 
 module.exports = { diagnoseVisit };

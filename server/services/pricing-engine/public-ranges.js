@@ -225,7 +225,7 @@ function buildRows() {
           [true, false].map((standalone) => ({ f, roachType, standalone })))),
       ({ f, roachType, standalone }) => sp.pricePestInitialRoach({ footprint: f }, { roachType, standalone }),
       (r) => r.price),
-    notes: 'Standalone treatment, or added to a recurring plan at a lower rate; multi-visit German infestation cleanouts use the cleanout program. Larger homes price higher.',
+    notes: 'Standalone treatment, or added to a recurring plan at a lower rate; the standalone treatment is one price for homes, two visits included. Added to a plan, larger homes price higher.',
   }));
 
   add('one_time_pest', () => rangeRow({

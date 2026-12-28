@@ -112,22 +112,34 @@ const lawnGrassOf = ({ line, grassType, onVisit, rows }) => {
   return ((line === 'lawn' || offered) && grassType) || (offered && !onVisit ? 'st_augustine' : null);
 };
 
+// A label or a gate code. What the stop does not say, its service or its lawn's grass, is what the person picked for the label (`job`);
+// off a stop, where Diagnose was opened (`asked`) counts until something is picked.
+// `pickJob`: what the stop does say, when a label still needs one of the two picked; off a stop it says neither.
+function textFor(json, stop, asked, job) {
+  if (!['label', 'gate_code'].includes(json.shows)) return { text: null, pickJob: null };
+  const { line, grassType } = stop || {};
+  const said = job || (stop ? {} : asked);
+  return {
+    text: textResult(json, line || said.line || '', grassType || said.grassType || ''),
+    pickJob: json.shows === 'label' && (!line || (line === 'lawn' && !grassType)) ? { line: line || null, grassType: grassType || null } : null,
+  };
+}
+
 /** Reads one to five photos of one problem. `visit`: what the stop is (diagnose-visit.js), or null off a visit; `viewer`: who may order.
- *  On a stop its own service and grass count, never the request's. `photos` comes back empty when they may not be kept. */
-async function readDiagnosis({ images, line: askedLine = '', grassType: askedGrass = '', visit = null, viewer }) {
-  const { error, photos } = checkRequest(images, askedLine);
+ *  On a stop its own service and grass count, never the request's, but for `labelJob`, picked for a label the stop cannot place. `photos` comes back empty when they may not be kept. */
+async function readDiagnosis({ images, line: askedLine = '', grassType: askedGrass = '', labelJob = null, visit = null, viewer }) {
+  const { error, photos } = checkRequest(images, labelJob?.line || askedLine);
   if (error) return { ok: false, status: 400, error };
   const { line, grassType } = visit || { line: askedLine, grassType: askedGrass };
   const answer = await look(photos, { system: pickPrompt(), text: `Read the ${photos.length === 1 ? 'photo' : `${photos.length} photos`} above.`, schema: PICK_SCHEMA, timeoutMs: 40 * 1000, validate: rejectPick });
   if (!answer?.ok) return { ok: false, status: 503, error: 'Could not read the photos. Try again.' };
   const { json } = answer;
   const problem = json.shows === 'problem' ? await problemResult(photos, json, { ...visit, line, grassType, viewer }) : { check: null, open: null, rows: [] };
-  const isText = json.shows === 'label' || json.shows === 'gate_code';
   return {
     ok: true,
     line,
     photos: mayKeep(json, photos) ? photos : [],
-    result: { shows: json.shows, grass: GRASSES.includes(json.grass) ? json.grass : 'unknown', lawnGrass: lawnGrassOf({ line, grassType, onVisit: Boolean(visit), rows: problem.rows }), text: isText ? textResult(json, line, grassType || '') : null, ...problem },
+    result: { shows: json.shows, grass: GRASSES.includes(json.grass) ? json.grass : 'unknown', lawnGrass: lawnGrassOf({ line, grassType, onVisit: Boolean(visit), rows: problem.rows }), ...problem, ...textFor(json, visit, { line, grassType }, labelJob) },
   };
 }
 

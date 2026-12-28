@@ -1,0 +1,17 @@
+// Waves never uses foam on rodent exclusion (owner 2026-12-27).
+const { rodent } = require('../config/protocols.json');
+const { PROJECT_TYPES } = require('../services/project-types');
+
+test('no rodent close-out form offers foam', () => {
+  const rodentTypes = Object.entries(PROJECT_TYPES).filter(([key]) => key.startsWith('rodent'));
+  expect(rodentTypes.length).toBeGreaterThan(1);
+  const options = rodentTypes.flatMap(([, type]) => (type.findingsFields || []).flatMap((field) => field.options || []));
+  expect(options).toContain('Hardware cloth');
+  expect(options.filter((option) => /foam/i.test(JSON.stringify(option)))).toEqual([]);
+});
+
+test('rodent protocol cards only mention foam to rule it out', () => {
+  const lines = rodent.visits.flatMap((visit) => `${visit.primary}\n${visit.secondary || ''}`.split('\n')).filter((line) => /\bfoam\b/i.test(line));
+  expect(lines.length).toBeGreaterThan(0);
+  expect(lines.filter((line) => !line.startsWith('Never use foam.'))).toEqual([]);
+});

@@ -2919,9 +2919,8 @@ function generateEstimate(rawInput, opts) {
     lineItems.push(result);
   }
   // Standalone Initial Roach Knockdown — fires when the customer wants the
-  // single-visit knockdown without recurring pest. Priced higher than the
-  // recurring auto-fire above (no future visits to amortize visit-1 burden
-  // across) via the regular_standalone scale in constants.PEST.pestInitialRoach.
+  // cockroach treatment without recurring pest: one price, two visits (owner
+  // 2026-12-27). A saved quote keeps its own price (input.cockroachReplay).
   // Translator skips this when recurring pest already auto-fires the same
   // knockdown via roachModifier, so no double-charge.
   if (services.pestInitialRoach && !useCommercialManualQuote(services.pestInitialRoach, 'pest_control')) {
@@ -2937,7 +2936,7 @@ function generateEstimate(rawInput, opts) {
       const result = pricePestInitialRoach(property, {
         ...pestInitialRoachOptions,
         roachType: standaloneRoachMeta.roachType,
-        standalone: true,
+        standalone: true, soldTerms: input.cockroachReplay,
         buildingSizeMeasured: input.buildingSizeMeasured,
         source: pestInitialRoachOptions.source || 'standalone_native_cockroach_treatment',
       });

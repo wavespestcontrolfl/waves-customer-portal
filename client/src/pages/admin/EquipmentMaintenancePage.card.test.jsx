@@ -41,13 +41,11 @@ async function expandCard() {
 }
 it('names the card opener from its visible details and the expanded state', async () => {
  const opener = await expandCard();
- expect(opener).toHaveAccessibleName(/Collapse/);
  expect(opener).toHaveAccessibleName(/Service truck/);
- expect(opener).toHaveAccessibleName(/Assigned: Sam/);
- expect(opener).toHaveAccessibleName(/vehicle/); // category icon keeps the emoji's accessible text
+ expect(opener).toHaveAccessibleName(/Sam/);
+ expect(opener).toHaveAccessibleName(/1,000 miles/);
  expect(opener).toHaveAttribute('aria-expanded', 'true');
  fireEvent.click(opener);
- expect(opener).toHaveAccessibleName(/Expand/);
  expect(opener).toHaveAttribute('aria-expanded', 'false');
 });
 it('shows a status only when equipment is not active, in the alert tone when lost', async () => {
@@ -56,14 +54,19 @@ it('shows a status only when equipment is not active, in the alert tone when los
  expect(screen.getByText('Lost', { selector: '.ui-tag' }).className).toContain('text-alert-fg');
  expect(screen.queryByText('Active', { selector: '.ui-tag' })).not.toBeInTheDocument();
 });
-it('keeps date and amount cells on one line in the detail tables', async () => {
+it('gives each job, visit and trip one line, with the urgent ones marked', async () => {
  await expandCard();
- expect(screen.getByText('high').className).toContain('text-alert-fg'); // priority keeps its urgency tone
- // The next-due cell holds its line from 640 px up: on a phone its long value wraps inside the record.
- const nowrapCells = text => screen.getByText(text).closest('tr').querySelectorAll('td.whitespace-nowrap, td.sm\\:whitespace-nowrap').length;
- expect(nowrapCells('Oil change')).toBe(2); // next due + estimated cost
- expect(nowrapCells('Tire rotation')).toBe(2); // performed date + total cost
- expect(nowrapCells('$26.80')).toBe(3); // log date + fuel cost + IRS deduction
+ const line = text => screen.getByText(text, { exact: false, selector: 'li *' }).closest('li');
+ expect(line('Oil change')).toHaveTextContent('Every 5,000 mi');
+ expect(line('Oil change')).toHaveTextContent('about $89.50');
+ expect(screen.getByText('High', { selector: '.ui-tag' }).className).toContain('text-alert-fg'); // priority keeps its urgency tone
+ expect(line('Tire rotation')).toHaveTextContent('$60.00');
+ expect(line('IRS $26.80')).toHaveTextContent('40 miles');
+ expect(line('IRS $26.80')).toHaveTextContent('Fuel $12.50');
+});
+it('leaves out what is blank or zero instead of a dash or $0.00', async () => {
+ await expandCard();
+ expect(document.body.textContent).not.toMatch(/--|\$0\.00|undefined|NaN/);
 });
 it('opens one form at a time and keeps the card locked while a save is pending', async () => {
  const opener = await expandCard();

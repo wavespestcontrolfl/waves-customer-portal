@@ -134,7 +134,7 @@ module.exports = {
     ...each(['Spiders'], [1.3, 2.6, 5.2], { ...GENTROL_COMPLETE, warn: 'Not for black widow or brown recluse spiders.' }),
     ...each(['Pantry and carpet beetles'], [null, 2.6, 5.2], GENTROL_COMPLETE),
   ],
-  // The regular one, 9% (EPA 2724-351): one rate whatever the infestation (owner 2026-12-26). Not in the catalog today.
+  // The regular one, 9% (EPA 2724-351): one rate whatever the infestation (owner 2026-12-26). The one on roach visits (owner 2026-12-27).
   'Gentrol IGR': each(['German roaches'], [null, null, 1], { ...PER_GALLON, sprayer: '1', serviceLines: ['pest'], note: '1 gallon covers 1,500 sq ft. Use the mix within 48 hours.' }),
   'Vendetta Plus': [
     { ...gel('German roaches, inside', '4 to 6 spots per 100 sq ft, 12 to 24 if heavy'), unit: 'g a spot', rateMin: 0.25, defaultRate: 0.25, steps: [{ label: 'Low', rate: 0.25 }, { label: 'High', rate: 0.5 }] },

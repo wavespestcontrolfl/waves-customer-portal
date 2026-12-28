@@ -2153,7 +2153,7 @@
             "where": "Broadcast across infested yard and beds",
             "dose": "2 lb per 1,000 sq ft (87 lb per acre), broadcast; once per 12 months; certified applicator only (RUP)",
             "limit": "Not on pavement or near storm drains. Keep 15 ft from fresh water, 60 ft from bays and salt marsh, and 500 ft from scrub jay or sand skink areas",
-            "epa": "432-1217"
+            "epa": "101563-36"
           }
         ]
       },
@@ -2581,7 +2581,7 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nFoam alone, chicken wire and steel wool (it rusts) are not exclusion\nTraps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLeave them in until the final check about a week after sealing; mark Trapping still active on the report so the office books it",
+        "primary": "Exclusion / Entry-Point Repair\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh or steel wool with sealant, or mortar at tile eaves\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nNever use foam. Chicken wire is not exclusion\nTraps already set: log catches by trap number, ask about peanut allergies in the home, then rebait (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nLeave them in until the final check about a week after sealing; mark Trapping still active on the report so the office books it",
         "secondary": "Flag inaccessible or declined repairs in the customer note\nRats still active and no traps set: call the office to add trapping to this visit\nAn entry you cannot reach or find: do not call the home sealed; tell the office trapping must continue\nRecommend sanitation or trimming when pressure is recurring",
         "material_cost": "materials",
         "labor_cost": "scope",
@@ -2613,11 +2613,15 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Seal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves": {
+          "Fasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge": {
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Foam alone, chicken wire and steel wool (it rusts) are not exclusion": {
+          "Seal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh or steel wool with sealant, or mortar at tile eaves": {
+            "scope": "exterior",
+            "treatmentApplied": false
+          },
+          "Never use foam. Chicken wire is not exclusion": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2752,8 +2756,8 @@
       {
         "visit": 6,
         "month": "Any",
-        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set; the final check, about a week after sealing, counts out and removes every trap",
-        "secondary": "Foam alone, chicken wire and steel wool are not exclusion\nTell the customer: call us on a snap or a dead-rat smell",
+        "primary": "Rodent Exclusion & Trapping\nInspect top down and number every entry point (photo each)\nCheck for bats and live animals before sealing: never seal an animal into an occupied void\nSeal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh or steel wool with sealant, or mortar at tile eaves\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nAttic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched\nAsk about peanut allergies in the home before baiting\nScrew or zip-tie every trap; bait pea-size (peanut allergy: Provoke Pro nut-free attractant or dried fruit)\nMap each numbered trap and hang a dated hatch count tag with the number set; the final check, about a week after sealing, counts out and removes every trap",
+        "secondary": "Never use foam. Chicken wire is not exclusion\nTell the customer: call us on a snap or a dead-rat smell",
         "lineMeta": {
           "Attic only: set as many Victor M326 expanded-trigger traps as this attic needs, 8 at most. Number them from A1; spread them out, never bunched": {
             "scope": "interior",
@@ -2775,7 +2779,11 @@
             "scope": "interior",
             "treatmentApplied": false
           },
-          "Seal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar at tile eaves": {
+          "Fasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge": {
+            "scope": "exterior",
+            "treatmentApplied": false
+          },
+          "Seal each numbered entry: 1/4 in galvanized hardware cloth, sheet metal, copper mesh or steel wool with sealant, or mortar at tile eaves": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -2787,7 +2795,7 @@
             "scope": "exterior",
             "treatmentApplied": false
           },
-          "Foam alone, chicken wire and steel wool are not exclusion": {
+          "Never use foam. Chicken wire is not exclusion": {
             "scope": "interior",
             "treatmentApplied": false
           },
@@ -2886,8 +2894,8 @@
         "month": "Any",
         "visit_type": "Roof-Entry Cover / Bird Box Installation",
         "stepsOnly": true,
-        "primary": "Roof-Entry Cover / Bird Box Installation\nCheck overhead power lines and set level, secure ladder footing before roof-edge access\nInspect roof-wall junction, soffit returns, and vents for bats or live animals before sealing (Florida bat maternity blackout Apr 15 to Aug 15: never seal occupied bat roosts)\nMeasure, cut, and fit galvanized flashing or 1/4-inch galvanized hardware cloth bird box with mechanical fasteners and exterior sealant\nPhotograph every finished cover before and after installation",
-        "secondary": "Foam alone, chicken wire, and steel wool are not exclusion\nQuote additional roofline entries or attic trapping separately if fresh rodent evidence is present",
+        "primary": "Roof-Entry Cover / Bird Box Installation\nCheck overhead power lines and set level, secure ladder footing before roof-edge access\nInspect roof-wall junction, soffit returns, and vents for bats or live animals before sealing (Florida bat maternity blackout Apr 15 to Aug 15: never seal occupied bat roosts)\nMeasure, cut, and fit galvanized flashing or 1/4-inch galvanized hardware cloth bird box with self-tapping screws and washers and exterior sealant\nPhotograph every finished cover before and after installation",
+        "secondary": "Never use foam. Chicken wire is not exclusion\nQuote additional roofline entries or attic trapping separately if fresh rodent evidence is present",
         "material_cost": "materials",
         "labor_cost": "scope",
         "notes": "Mechanical exclusion cover only; zero rodenticide or spray prefilled."
@@ -2897,8 +2905,8 @@
         "month": "Any",
         "visit_type": "Rodent Trapping, Exclusion & Sanitation",
         "stepsOnly": true,
-        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal numbered entries with 1/4-in galvanized hardware cloth, sheet metal, copper mesh with sealant, or mortar\nAttic trapping: ask about peanut allergies (if so, Provoke Pro nut-free lure or dried fruit), fasten the Victor M326 traps this attic needs, 8 at most, spread out, numbered from A1; hang a dated hatch count tag; photo each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
-        "secondary": "Foam alone, chicken wire, and steel wool are not exclusion\nTell the customer: call on a snap or odor. Sealing done: the final check is about a week later. The traps come out once it is quiet",
+        "primary": "Rodent Trapping, Exclusion & Sanitation\nPut on biohazard PPE (nitrile gloves, eye protection; fit-tested P100 half-mask for heavy sanitation)\nWet droppings and nesting with 1 part bleach to 9 parts water, wait 5 minutes, and double-bag; never sweep or vacuum dry droppings or saturate drywall\nIf exclusion is in scope: check for bats and live animals first (Apr 15 to Aug 15 bat maternity blackout), then seal numbered entries with 1/4-in galvanized hardware cloth, sheet metal, copper mesh or steel wool with sealant, or mortar\nFasten mesh with self-tapping screws and washers, fold cut edges under, leave no loose edge\nAttic trapping: ask about peanut allergies (if so, Provoke Pro nut-free lure or dried fruit), fasten the Victor M326 traps this attic needs, 8 at most, spread out, numbered from A1; hang a dated hatch count tag; photo each trap and seal\nAfter bleach dries, apply Biokleen Bac-Out enzyme odor spray to accessible soiled zones if needed (never mix with bleach) and document inaccessible limits",
+        "secondary": "Never use foam. Chicken wire is not exclusion\nTell the customer: call on a snap or odor. Sealing done: the final check is about a week later. The traps come out once it is quiet",
         "material_cost": "materials",
         "labor_cost": "scope",
         "notes": "Combined trapping and sanitation (plus exclusion when sold): preserves biohazard PPE, bleach soak, and trap-map rules."
@@ -3799,12 +3807,12 @@
       "Approved same-active generics on the truck (log under the catalog name): Atticus Antapex WSG (formerly Alpine WSG), Advion Evolution Cockroach Gel Bait (or Atticus Savitri Cockroach Gel Bait)."
     ],
     "safety_rules": [
-      "Confirm interior re-entry and ventilation instructions when interior products are applied.",
-      "Keep bait away from spray contamination and cleaning products.",
-      "Cover or remove food, dishes, cooking tools and fish tanks before spraying. Keep people and pets out until the spray is dry.",
-      "Gentrol Complete: indoors only, in cracks, crevices and spots. Never a pin stream or coarse spray across carpet or open hard surfaces, and never on furniture or a mattress where people sit or lie (label).",
-      "Verify progress on German roach jobs by live sightings, and glue boards where placed.",
-      "Schedule follow-up when live German roach activity is confirmed."
+      "To mix and spray: gloves, eye protection, long sleeves and long pants. Inside, the respirator too.",
+      "People and pets stay out until the spray is dry.",
+      "Cover or remove food, dishes, cooking tools and fish tanks before spraying.",
+      "No spray on outlets, wiring or other electrical parts.",
+      "Gentrol: indoors, in cracks, crevices and spots, not across open floors or walls. Never on food, food surfaces, mattresses or bed linens (label).",
+      "Keep bait away from spray and cleaning products."
     ],
     "visits": [
       {
@@ -3833,21 +3841,20 @@
             "scope": "interior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Gentrol Complete EC3"
+              "Gentrol IGR"
             ],
             "completionApplicationMethod": "spot_treatment",
             "labelRatePerGallon": {
-              "amount": 1.3,
-              "amountMax": 5.2,
+              "amount": 1,
               "unit": "fl_oz",
-              "use": "German cockroaches, maintenance to severe",
-              "epa": "89459-119",
+              "use": "cockroaches, cracks, crevices and spots",
+              "epa": "2724-351",
               "carrierGalPer1000": 1
             }
           },
           "Backup growth regulator as a crack-and-crevice spray, 1 gallon per 1,000 sq ft": {
             "scope": "interior",
-            "backupFor": "Gentrol Complete EC3",
+            "backupFor": "Gentrol IGR",
             "treatmentApplied": true,
             "catalogProductHints": [
               "Tekko Pro IGR"
@@ -3870,10 +3877,10 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Antapex WSG and Gentrol on every cleanout; no Gentrol, use Tekko Pro. Never both. Gel bait and glue boards are optional. Never bait a sprayed surface: Gentrol also carries a pyrethroid. Growth regulator once, none at follow-up: Gentrol lasts 3 to 4 months, Tekko Pro up to 6 (labels). Gentrol goes down again only after 21 days. Confirmed live German roaches: follow-up in 10-14 days. Tell the customer: do not spray household sprays over treated cracks or wipe any gel bait placed; keep food sealed and confirm the 10-to-14-day follow-up.",
+        "notes": "Antapex WSG and Gentrol on every cleanout; no Gentrol, use Tekko Pro. Never both. Gel bait and glue boards are optional. Never bait a sprayed surface. Growth regulator once, none at follow-up: Gentrol lasts 4 months, Tekko Pro up to 6 (labels). Confirmed live German roaches: follow-up in 10-14 days. Tell the customer: do not spray household sprays over treated cracks or wipe any gel bait placed; keep food sealed and confirm the 10-to-14-day follow-up.",
         "completionDefaultProducts": [
           "Atticus Antapex WSG",
-          "Gentrol Complete EC3"
+          "Gentrol IGR"
         ],
         "mixRates": [
           {
@@ -3892,23 +3899,22 @@
             "epa": "91234-401"
           },
           {
-            "product": "Gentrol Complete EC3",
+            "product": "Gentrol IGR",
             "where": "Inside: cracks, crevices and spots",
             "perGallon": {
-              "amount": 1.3,
-              "amountMax": 5.2,
+              "amount": 1,
               "unit": "fl oz"
             },
             "sprayers": [
               "bg_1_gal"
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "Wait 21 days before using this mix again. Indoors only; same tank as the Antapex, added last",
-            "epa": "89459-119"
+            "limit": "Same tank as the Antapex. Use the mix within 48 hours",
+            "epa": "2724-351"
           },
           {
             "product": "Tekko Pro IGR",
-            "condition": "Backup, when there is no Gentrol",
+            "condition": "Out of Gentrol? Use Tekko",
             "where": "Inside: cracks, crevices and spots",
             "perGallon": {
               "amount": 2,

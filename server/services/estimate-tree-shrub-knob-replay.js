@@ -1148,6 +1148,7 @@ function applyUnchangedRevisionPricingKnobs(v1Input, storedEstimateData, storedE
     v1Input.foamRecurringPricingKnobs = undefined;
     v1Input.trenchingRenewalReplay = undefined;
     v1Input.germanRoachReplay = undefined;
+    v1Input.cockroachReplay = undefined;
     clearPalmRevisionReplaySignals(v1Input);
   }
   if (!v1Input || typeof v1Input !== 'object' || !storedEstimateData) return v1Input;

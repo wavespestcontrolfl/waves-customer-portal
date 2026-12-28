@@ -472,6 +472,7 @@ const SAME_REGISTRATION = Object.freeze({
   '432-1514': '101563-143', // Suspend PolyZone
   '432-1591': '101563-196', // Tetrino
   '279-3612': '101563-363', // Scion
+  '101563-36': '432-1217', // Topchoice: Envu's 101563-36 label prints the same wind sentence
 });
 
 // A registered product by its EPA number only; a name match is for a product with no registration.

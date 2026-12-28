@@ -76,6 +76,8 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/snap-id\/(analyze|read)$/ },
   // What the person did with their own Diagnose read; the service pins it to the login that made it.
   { bucket: 'own-visits', methods: ['PATCH'], pattern: /^\/api\/tech\/snap-id\/read\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
+  // What Use picked, checked again for one of their own stops when its finish screen opens.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/snap-id\/visit\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/uses$/i },
   // Morning route mix plan, SDS directory, and pure mix/spreader/T&S calculators:
   // read-only / stateless, pinned to the caller's own visits (tech-mix-plan.js).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/mix-plan(\/sds-index)?$/ },

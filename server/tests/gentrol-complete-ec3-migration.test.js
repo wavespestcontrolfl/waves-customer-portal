@@ -215,11 +215,9 @@ describe('20261026070000 Gentrol Complete EC3 identity', () => {
   });
 });
 
-describe('Gentrol Complete EC3 name is the one protocols.json and the service library resolve', () => {
-  test('protocols.json names the new catalog row, never the old one', () => {
-    const text = fs.readFileSync(path.join(__dirname, '../config/protocols.json'), 'utf8');
-    expect(text).not.toContain('"Gentrol IGR"');
-    // The home cockroach card alone names it (owner 2026-12-24): its line, the line of its backup, the close-out list and the mix row.
-    expect((text.match(/"Gentrol Complete EC3"/g) || []).length).toBe(4);
-  });
+test('the home cockroach card names regular Gentrol, never Complete EC3 (owner 2026-12-27)', () => {
+  const text = fs.readFileSync(path.join(__dirname, '../config/protocols.json'), 'utf8');
+  expect(text).not.toContain('"Gentrol Complete EC3"');
+  // Its line, the line of its backup, the close-out list and the mix row.
+  expect((text.match(/"Gentrol IGR"/g) || []).length).toBe(4);
 });

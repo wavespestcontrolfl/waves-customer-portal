@@ -1,6 +1,6 @@
 /**
  * A card line may stand in for another product when that one is out (lineMeta.backupFor names the first choice). Owner
- * 2026-12-24, German roach jobs: Gentrol Complete EC3 first, Tekko Pro when there is no Gentrol, and the visit is good to go.
+ * 2026-12-24, German roach jobs: Gentrol first (the regular one since 2026-12-27), Tekko Pro when there is no Gentrol, and the visit is good to go.
  *
  * A stock count of zero swaps them, when the backup is on hand: an uncounted product is not guessed. So does a first choice
  * that is not an active catalog product.

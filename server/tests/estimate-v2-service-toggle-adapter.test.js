@@ -433,7 +433,7 @@ describe('estimate v2 service toggle adapter', () => {
     expect(regularRoach.summary.oneTimeTotal).toBe(139);
   });
 
-  test('prices standalone regular roach from the standalone knockdown scale', () => {
+  test('prices a standalone regular roach job at the one home price', () => {
     const input = translateV2CallToV1Input(
       {
         ...baseProfile(),
@@ -456,14 +456,14 @@ describe('estimate v2 service toggle adapter', () => {
     const roachLine = estimate.lineItems.find((line) => line.service === 'pest_initial_roach');
     expect(roachLine).toEqual(expect.objectContaining({
       label: 'Cockroach Treatment Service',
-      price: 289,
+      price: 350,
       roachType: 'regular',
       standalone: true,
       source: 'standalone_native_cockroach_treatment',
     }));
   });
 
-  test('keeps standalone regular roach scale when recurring pest has no roach modifier', () => {
+  test('keeps the standalone roach price when recurring pest has no roach modifier', () => {
     const input = translateV2CallToV1Input(
       {
         ...baseProfile(),
@@ -490,7 +490,7 @@ describe('estimate v2 service toggle adapter', () => {
     const estimate = generateEstimate(input);
     const roachLines = estimate.lineItems.filter((line) => line.service === 'pest_initial_roach');
     expect(roachLines).toHaveLength(1);
-    expect(roachLines[0].price).toBe(289);
+    expect(roachLines[0].price).toBe(350);
   });
 
   test('preserves inferred pool cage size for pest pricing confidence', () => {

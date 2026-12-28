@@ -2,10 +2,10 @@
 .stop-brief {
   --tfx-text: var(--text-primary); --tfx-muted: var(--text-secondary); --tfx-border: var(--border-default); --tfx-card: var(--surface-primary);
   --tfx-amber: var(--waves-tint-warn-ink);
-  border-radius: 12px; overflow: hidden;
-  background: var(--surface-primary); color: var(--text-primary); font-size: 15px; line-height: 1.35;
+  color: var(--text-primary); font-size: 15px; line-height: 1.35;
 }
-.stop-brief dl { margin: 0; padding: 2px 12px; }
+.stop-brief-title { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
+.stop-brief-card { margin: 0 0 18px; padding: 2px 14px; border: 1px solid var(--border-default); border-radius: 14px; background: var(--surface-primary); }
 .stop-brief-row { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 10px; padding: 6px 0; }
 .stop-brief-row + .stop-brief-row { border-top: 1px solid var(--border-subtle); }
 .stop-brief-row dt { color: var(--text-secondary); overflow-wrap: anywhere; }
@@ -21,9 +21,12 @@
 .stop-brief-long > span { min-width: 0; }
 .stop-brief-long svg { flex-shrink: 0; color: var(--text-secondary); }
 .stop-brief-long[aria-expanded='true'] svg { transform: rotate(180deg); }
-.stop-brief-more { padding: 0 12px 12px; border-top: 1px solid var(--border-subtle); overflow-wrap: anywhere; }
+.stop-brief-more { padding-bottom: 14px; overflow-wrap: anywhere; }
+.stop-brief-folds { margin-top: 12px; }
+.stop-brief-fold { border-top: 1px solid var(--border-subtle); }
+.stop-brief-folds:first-child { margin-top: 0; }
+.stop-brief-folds:first-child > .stop-brief-fold:first-child { border-top: 0; }
 .stop-brief-status { margin: 12px 0 0; font-size: 14px; color: var(--text-secondary); }
-.stop-brief-photos-title { margin: 14px 0 6px; font-size: 14px; font-weight: 500; }
 .stop-brief-sent + .stop-brief-sent { margin-top: 14px; }
 .stop-brief-photos { display: grid; margin-top: 8px; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .stop-brief-photo { display: block; width: 100%; aspect-ratio: 4 / 3; padding: 0; overflow: hidden; border: 1px solid var(--border-default); border-radius: 10px; background: var(--surface-active); }

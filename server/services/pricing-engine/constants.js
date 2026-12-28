@@ -176,11 +176,9 @@ const PEST = {
       { sqft: 2501, price: r(199) },
       { sqft: Infinity, price: r(249) },
     ],
-    // Standalone Cockroach Treatment (svcRoach=true with roachType='REGULAR'):
-    // priced higher than the cost-recovery auto-fire above because the
-    // standalone customer isn't on a recurring program — no future visits to
-    // amortize the heavier visit-1 burden across. Selected via the
-    // `standalone: true` option in pricePestInitialRoach.
+    // Standalone Cockroach Treatment, quotes made before 2026-12-27 that stored
+    // no price (estimate-german-roach-replay.js). A new home quote is one price,
+    // SPECIALTY.germanRoach.price.
     regular_standalone: [
       { sqft: 1500, price: 202.50 },
       { sqft: 2501, price: r(239) },
@@ -2347,7 +2345,8 @@ const SPECIALTY = {
     defaultCadence: 'quarterly',
   },
   germanRoach: {
-    // Every new home quote is one all-in price (owner 2026-12-26): no severity,
+    // Every new home quote is one all-in price (owner 2026-12-26), and so is the
+    // stand-alone cockroach treatment (owner 2026-12-27): no severity,
     // no setup charge, no footprint factor. Restaurants price separately
     // (priceCommercialGermanRoach).
     price: r(350),

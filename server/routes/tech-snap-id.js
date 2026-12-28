@@ -17,6 +17,7 @@ const featureGates = require('../config/feature-gates');
 const logger = require('../services/logger');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { SNAP_ID_MODE_LIST, analyzeSnapId } = require('../services/tech-snap-id');
+const { usesFor } = require('../services/diagnose-answers');
 const { readDiagnosis } = require('../services/diagnose-read');
 const { noteRead, saveRead } = require('../services/diagnose-reads');
 const { diagnoseVisit } = require('../services/diagnose-visit');
@@ -109,18 +110,28 @@ const answer = (what, run) => async (req, res) => {
 
 // POST /api/tech/snap-id/read: what the photos could be, each with the approved answer for this stop. It counts as one read.
 router.post('/read', requireSnapIdGate, ownerFirst, snapIdLimiter, answer('read', async (req) => {
-  const { images, line, grassType, visitId } = req.body || {};
+  const { images, line, grassType, visitId, labelJob } = req.body || {};
   if (visitId && !UUID_RE.test(visitId)) return { status: 400, error: 'Invalid visit' };
   const readAt = new Date().toISOString(); // an order changed after this shows as changed
   const visit = visitId ? await diagnoseVisit(req, visitId) : null;
   if (visitId && !visit) return { status: 404, error: 'That visit was not found.' };
   const viewer = { isAdmin: req.techRole === 'admin', actorId: req.technicianId };
-  const outcome = await readDiagnosis({ images, line: short(line), grassType: short(grassType), visit, viewer });
+  const outcome = await readDiagnosis({ images, line: short(line), grassType: short(grassType), labelJob: labelJob && { line: short(labelJob.line), grassType: short(labelJob.grassType) }, visit, viewer });
   if (!outcome.ok) return { status: outcome.status, error: outcome.error };
   const { photos, result, line: readAs } = outcome;
   // A label or a gate code is only read, never kept.
   const id = result.text ? null : await saveRead({ technicianId: req.technicianId, visitId: visit?.id || null, line: readAs, photos, result });
   return { status: 200, id, readAt, result };
+}));
+
+// GET /api/tech/snap-id/visit/:id/uses?slugs=: what Use would put down on the stop as it is now, so a finish screen drops a pick its answer
+// no longer gives. No photo is read.
+router.get('/visit/:id/uses', requireSnapIdGate, ownerFirst, answer('uses', async (req) => {
+  if (!UUID_RE.test(req.params.id)) return { status: 400, error: 'Invalid visit' };
+  const visit = await diagnoseVisit(req, req.params.id);
+  if (!visit) return { status: 404, error: 'That visit was not found.' };
+  const slugs = String(req.query.slugs || '').split(',').filter(Boolean).slice(0, 20);
+  return { status: 200, uses: await usesFor(slugs, { ...visit, viewer: { isAdmin: req.techRole === 'admin', actorId: req.technicianId } }) };
 }));
 
 // PATCH /api/tech/snap-id/read/:id: what the person tapped on their own read, and the answers they put on the visit.

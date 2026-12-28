@@ -87,7 +87,7 @@ const PUBLIC_QUOTE_REQUESTS = Object.freeze({
   lawn_pest_knockdown: { lawnPestControl: {} },
   // Owner ruling 2026-09-03: cockroach_control is the two-treatment package
   // priced as ONE standalone knockdown (engine pestInitialRoach on the
-  // regular_standalone footprint scale); the included second visit is booked
+  // home price, $350 since 2026-12-27); the included second visit is booked
   // at completion at no charge (typed-followup-obligation
   // TWO_TREATMENT_PACKAGE_KEYS). Species / severity / price override are
   // staff-scoped — the site prices the native (regular) scale. Instant

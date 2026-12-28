@@ -132,6 +132,14 @@ async function answersFor(slugs, visit) {
   }));
 }
 
+/** The product ids Use would put down on this stop as it is now, by slug; none for one that reads Ask Adam. Nothing at all when the stop
+ *  could not be fully read: that is no reason to drop a pick. */
+async function usesFor(slugs, visit) {
+  if (visit.unread) return {};
+  const answers = await answersFor(slugs, visit);
+  return Object.fromEntries([...answers].map(([slug, { answer, use }]) => [slug, answer === 'use' ? use.products.map(({ id }) => id) : []]));
+}
+
 /** Approves an answer as the owner read it: `hash` is that reading's, so one that changed since is refused. */
 async function approveAnswer({ slug, hash, by }) {
   const row = BY_SLUG.get(slug);
@@ -152,4 +160,4 @@ async function holdAnswer({ slug }) {
 const actOf = ({ slug: _slug, check: _check, sign: _sign, section: _section, ...rest }) => JSON.stringify(rest, (key, value) => (['order', 'yearUse'].includes(key) ? undefined : value));
 const sameAct = (one, other) => actOf(one) === actOf(other);
 
-module.exports = { allAnswers, answersFor, approveAnswer, holdAnswer, sameAct };
+module.exports = { allAnswers, answersFor, approveAnswer, holdAnswer, sameAct, usesFor };

@@ -38,10 +38,10 @@ it("products the program puts in one tank stay one mix", () => {
   }
 });
 
-it("a roach tank gives one wait, the longer of its two products", () => {
+it("a roach tank says how long the mix keeps, and no wait of Complete EC3 (owner 2026-12-27)", () => {
   show("cockroach", 1);
-  expect(screen.getByText("Wait 21 days before using this mix again")).toBeInTheDocument();
-  expect(screen.queryByText(/3 days/)).toBeNull();
+  expect(screen.getByText(/Use the mix within 48 hours/)).toBeInTheDocument();
+  expect(screen.queryByText(/21 days/)).toBeNull();
 });
 
 it("a wasp nest, its residual and carpenter bee wood are never one tank, nor are a roach job's inside and outside sprays", () => {
@@ -211,12 +211,14 @@ it("a roach stop lists its equipment with pictures, and a closed 'only if needed
   vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, status: 200, json: async () => ({ photos: { "tekko-pro-igr": "data:image/webp;base64,dGVra28=" } }) });
   const mixRates = protocols.cockroach.visits[0].mixRates.map((row) => ({ ...row, productId: idOf(row.product) }));
   const products = mixRates.map(({ product }) => ({ id: idOf(product), name: product, verdict: "ok" }));
-  const equipment = [{ key: "bg_sprayer", name: "B&G sprayer", photo: "data:image/webp;base64,Ymc=" }, { key: "glue_boards", name: "Glue boards (optional)", photo: null }];
+  const equipment = [{ key: "bg_sprayer", name: "B&G sprayer", photo: "data:image/webp;base64,Ymc=" }, { key: "glue_boards", name: "Glue boards", photo: null, note: "Optional" }];
   render(<ServiceMixSheet colors={{}} card={{ serviceLine: "pest", products, equipment, protocol: { procedure: { mixRates }, addons: [] } }} />);
-  const section = within(screen.getByRole("heading", { name: "Equipment" }).closest("section"));
+  const section = within(screen.getByRole("list", { name: "Equipment" }));
   expect(section.getByRole("button", { name: "Enlarge picture of B&G sprayer" }).querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,Ymc=");
-  expect(section.getByText("Glue boards (optional)")).toBeInTheDocument();
-  await waitFor(() => expect(screen.getByText("Backup, when there is no Gentrol").closest("summary").querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,dGVra28="));
+  expect(section.getByText("Glue boards").closest("li")).toHaveTextContent("Optional");
+  expect(section.getByText("B&G sprayer").closest("li")).not.toHaveTextContent("Optional");
+  expect(screen.getByText("1 of 2")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText("Out of Gentrol? Use Tekko").closest("summary").querySelector("img")).toHaveAttribute("src", "data:image/webp;base64,dGVra28="));
   vi.restoreAllMocks();
   forgetProductPhotos();
 });

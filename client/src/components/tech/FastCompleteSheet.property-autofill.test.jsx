@@ -24,7 +24,7 @@ const PRODUCTS = [
   { id: 'surf', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
   { id: 'poly', name: 'Suspend Polyzone', category: 'Insecticide', default_rate: '0.75-1.5', default_unit: 'fl_oz/gal' },
   { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR', default_rate: '1', default_unit: 'fl_oz/gal' },
-  { id: 'topchoice', name: 'Topchoice Granular Insecticide', epa_reg_number: '432-1217', category: 'Insecticide', formulation: 'granular', default_rate_per_1000: '2', rate_unit: 'lb/1000sf' },
+  { id: 'topchoice', name: 'Topchoice Granular Insecticide', epa_reg_number: '101563-36', category: 'Insecticide', formulation: 'granular', default_rate_per_1000: '2', rate_unit: 'lb/1000sf' },
   { id: 'trelona', name: 'Trelona Compressed Termite Bait Cartridges', category: 'Termiticide', formulation: 'bait' },
 ];
 
@@ -356,7 +356,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     );
     expect((await screen.findByRole('group', { name: 'Topchoice Granular Insecticide' }).then(() => amountBox('Topchoice Granular Insecticide'))).value).toBe('');
     expect(screen.getByTestId('topchoice-limit-notice').textContent).toContain('2026-06-15');
-    expect(screen.getByTestId('topchoice-limit-notice').textContent).toContain('EPA 432-1217');
+    expect(screen.getByTestId('topchoice-limit-notice').textContent).toContain('EPA 101563-36');
     expect(screen.queryByRole('button', { name: /Use 10 lb/i })).toBeNull();
     cleanup();
 

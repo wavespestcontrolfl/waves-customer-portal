@@ -13,8 +13,8 @@ export const RUN_KINDS = Object.freeze({
   mesh_hard: { key: 'mesh_hard', label: 'Linear Mesh (Hard / Roofline)', shortLabel: 'Hard Mesh', color: '#DC2626', rateLabel: '$22/LF' },
 });
 export const PIN_CATEGORIES = Object.freeze({
-  standard_point: { key: 'standard_point', label: 'Standard Entry Point', priceLabel: '$75', defaultCaption: 'Seal entry gap with galvanized steel wire mesh' },
-  roof_high_point: { key: 'roof_high_point', label: 'Roof / High Entry Point', priceLabel: '$150+', defaultCaption: 'Seal elevated roof-level entry point with heavy-gauge mesh and flashing' },
+  standard_point: { key: 'standard_point', label: 'Standard Entry Point', priceLabel: '$75', defaultCaption: 'Seal the gap with 1/4-inch galvanized steel mesh, fastened with screws and washers' },
+  roof_high_point: { key: 'roof_high_point', label: 'Roof / High Entry Point', priceLabel: '$150+', defaultCaption: 'Seal the gap where the roof lines meet with 1/4-inch galvanized steel mesh, fastened with screws and washers' },
   standard_bird_box: { key: 'standard_bird_box', label: 'Standard Bird Box', priceLabel: '$150', defaultCaption: 'Install custom-fitted metal bird box exclusion at roof return' },
   tile_high_bird_box: { key: 'tile_high_bird_box', label: 'Tile / High Bird Box', priceLabel: '$210', defaultCaption: 'Install tile-profile metal bird box at elevated roof intersection' },
   custom_bird_box: { key: 'custom_bird_box', label: 'Custom Oversized Bird Box', priceLabel: '$250+', defaultCaption: 'Fabricate and install oversized metal bird box at complex roof joint' },

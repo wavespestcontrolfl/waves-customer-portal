@@ -45,9 +45,10 @@ describe('staff field checks', () => {
     // The staff entry carries them too: the Pest ID list, and a stop's screen.
     const entries = sourceFiles(SERVER).filter((f) => /species-staff-entry'/.test(fs.readFileSync(f, 'utf8')));
     expect(entries.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/diagnose-answers.js', 'services/diagnose-read.js', 'services/stop-reference.js']);
-    // The Diagnose answers name problems by the staff entry: the owner's list, and a staff read of a photo.
+    // The Diagnose answers name problems by the staff entry: the owner's list, a staff read of a photo, and the
+    // staff route that checks a pick again (it sends product ids only).
     const answers = sourceFiles(SERVER).filter((f) => /\/diagnose-answers'/.test(fs.readFileSync(f, 'utf8')));
-    expect(answers.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/admin-protocols.js', 'services/diagnose-read.js']);
+    expect(answers.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/admin-protocols.js', 'routes/tech-snap-id.js', 'services/diagnose-read.js']);
     const photoReads = sourceFiles(SERVER).filter((f) => /\/diagnose-reads?'/.test(fs.readFileSync(f, 'utf8')));
     expect(photoReads.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-snap-id.js', 'services/scheduler.js']);
     // The picture cards carry them, so only signed-in staff routes may use the cards.

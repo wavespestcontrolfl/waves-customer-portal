@@ -1944,6 +1944,31 @@ function germanRoachCleanoutCostModel(visits, price) {
   };
 }
 
+// The list price of a cockroach line, with the size evidence behind it. A new stand-alone treatment is one price for a home, the
+// German cleanout's (owner 2026-12-27), so size neither prices it nor holds it, on the quote or on any replay of it. The first-visit
+// fee a pest plan adds reads its size scale, and so does a stand-alone quote sold by size (soldTerms.sized, from
+// estimate-german-roach-replay.js), which keeps its stored price when it has one.
+function roachListPrice(property, { scaleKey, soldTerms, buildingSizeMeasured }) {
+  if (scaleKey === 'regular_standalone' && !soldTerms?.sized) {
+    return { price: soldTerms?.price || SPECIALTY.germanRoach.price, reviewReasons: [], warnings: [], fields: { pricingModel: 'cockroach_flat' } };
+  }
+  const scale = PEST.pestInitialRoach?.[scaleKey];
+  if (!Array.isArray(scale) || scale.length === 0) return null;
+  const size = resolvePestFootprint(property);
+  const bracket = scale.find((b) => size.footprint < b.sqft) || scale[scale.length - 1];
+  return {
+    price: soldTerms?.price || bracket.price,
+    reviewReasons: [...size.manualReviewReasons, ...(buildingSizeMeasured === false ? ['building_size_unmeasured_pest_footprint'] : [])],
+    warnings: size.warnings,
+    fields: {
+      footprintBracket: bracket.sqft === Infinity ? '2500+' : `<${bracket.sqft}`,
+      footprintUsed: size.footprint,
+      footprintSource: size.source,
+      footprintWasDefaulted: size.wasDefaulted,
+    },
+  };
+}
+
 function pricePestInitialRoach(property, options = {}) {
   options = sanitizePricerOptions('initialRoach', options);
   const {
@@ -1967,21 +1992,16 @@ function pricePestInitialRoach(property, options = {}) {
     // bracket is a guess — manual review, never a firm price (codex #3842
     // r4 P1). Staff paths never set the flag and are unchanged.
     buildingSizeMeasured,
+    soldTerms,
   } = options;
   const roachMeta = normalizeRoachType(requestedRoachTypeInput);
   const severityMeta = normalizeRoachSeverity(requestedSeverityInput);
   const roachType = roachMeta.roachType;
   if (roachType === 'none') return null;
-  const footprintResolution = resolvePestFootprint(property);
-
-  // Standalone Cockroach Treatment (without recurring pest) uses a higher
-  // scale — no future visits to amortize the heavier visit-1 burden across.
   const scaleKey = standalone && roachType === 'regular' ? 'regular_standalone' : roachType;
-  const scale = PEST.pestInitialRoach?.[scaleKey];
-  if (!Array.isArray(scale) || scale.length === 0) return null;
-  const footprint = footprintResolution.footprint;
-  const bracket = scale.find((b) => footprint < b.sqft) || scale[scale.length - 1];
-  const bracketPrice = bracket.price;
+  const list = roachListPrice(property, { scaleKey, soldTerms, buildingSizeMeasured });
+  if (!list) return null;
+  const bracketPrice = list.price;
 
   // Per-estimate operator override. The bracket price stays on the result
   // (`bracketPrice`) so the audit trail shows what the engine would have
@@ -1998,16 +2018,14 @@ function pricePestInitialRoach(property, options = {}) {
   const price = overrideValid ? overrideRounded : bracketPrice;
 
   const isGerman = roachType === 'german';
-  const unmeasuredFootprint = buildingSizeMeasured === false;
   const manualReviewReasons = uniqueList([
-    ...footprintResolution.manualReviewReasons,
-    ...(unmeasuredFootprint ? ['building_size_unmeasured_pest_footprint'] : []),
+    ...list.reviewReasons,
     ...(severityMeta.severity === 'severe' && !isGerman
       ? ['severe_native_roach_activity_manual_review']
       : []),
   ]);
   const warnings = uniqueList([
-    ...footprintResolution.warnings,
+    ...list.warnings,
     ...roachMeta.roachWarnings,
     ...severityMeta.warnings,
     ...(severityMeta.severity === 'severe' && isGerman
@@ -2061,11 +2079,8 @@ function pricePestInitialRoach(property, options = {}) {
       : standalone ? 'standalone_native_cockroach_treatment' : 'pest_initial_roach_selected'),
     noRecurringDiscount: true,
     oneTime: true,
-    footprintBracket: bracket.sqft === Infinity ? '2500+' : `<${bracket.sqft}`,
-    footprintUsed: footprint,
-    footprintSource: footprintResolution.source,
-    footprintWasDefaulted: footprintResolution.wasDefaulted,
-    requiresManualReview: footprintResolution.requiresManualReview || manualReviewReasons.length > 0,
+    ...list.fields,
+    requiresManualReview: manualReviewReasons.length > 0,
     manualReviewReasons,
     warnings,
     costs: roachCosting.costs,

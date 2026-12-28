@@ -62,18 +62,31 @@ export function visitRate(visitId, productId) {
 const picksOf = (visitId) => visitId && `picks:${visitId}`;
 
 /** Diagnose's Use: the product starts on the visit's finish screen. `on` false takes it back. `line`: the work it was picked for; a visit
- *  since changed to other work starts over. */
-export function keepVisitPick(visitId, line, productId, on = true) {
+ *  since changed to other work starts over. `slug`: the answer it came from, which the finish screen checks again. */
+export function keepVisitPick(visitId, line, productId, on = true, slug = null) {
   if (!visitId || !productId) return;
-  const { picks = [], added = [] } = picksFor(visitId, line);
+  const { picks = [], added = [], slugs } = picksFor(visitId, line);
   const others = picks.filter((id) => id !== idKey(productId));
-  writeVisit(picksOf(visitId), { line, added, picks: on ? [...others, idKey(productId)] : others });
+  writeVisit(picksOf(visitId), { line, added, picks: on ? [...others, idKey(productId)] : others, slugs: { ...slugs, [idKey(productId)]: slug } });
 }
 
 const picksFor = (visitId, line) => { const kept = keptFor(picksOf(visitId)); return kept.line === line ? kept : {}; };
 
 /** The ids of the products picked with Use for this work on the visit. */
 export const visitPicks = (visitId, line) => picksFor(visitId, line).picks || [];
+
+/** The answers this visit's picks came from. */
+export const pickSlugs = (visitId, line) => {
+  const { picks = [], slugs = {} } = picksFor(visitId, line);
+  return [...new Set(picks.map((id) => slugs[id]).filter(Boolean))];
+};
+
+/** Forgets each pick its answer no longer gives this visit: its grass was corrected, or it became a follow-up. `uses`: product ids by
+ *  answer asked about; a pick made since is left alone. One already on a saved finish screen stays there, with what was recorded for it. */
+export function dropOldPicks(visitId, line, uses) {
+  const { picks = [], slugs = {} } = picksFor(visitId, line);
+  picks.filter((id) => uses[slugs[id]] && !uses[slugs[id]].map(idKey).includes(id)).forEach((id) => forgetVisitPick(visitId, id));
+}
 
 /** A finish screen opening with `here`, the ids it holds: what is picked, and what a pick put on it that was since taken back. */
 export function settleVisitPicks(visitId, line, here) {

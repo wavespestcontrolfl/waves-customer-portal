@@ -60,15 +60,16 @@ function usePhotoReader() {
 
 const options = (list) => Object.entries(list).map(([value, name]) => <option key={value} value={value}>{name}</option>);
 
-// The job a product label is checked for, and on a lawn its grass.
-export function LabelJob({ job, onJob, busy, onCheck }) {
+// The job a product label is checked for, and on a lawn its grass. `known`: what the stop already says, which is not asked.
+export function LabelJob({ job: picked, known, onJob, busy, onCheck }) {
+  const job = { serviceType: known?.line || picked.serviceType, grassType: known?.grassType || picked.grassType };
   const lawn = job.serviceType === "lawn";
   return (
     <div className="space-y-3">
-      <Select aria-label="Service" value={job.serviceType} onChange={(event) => onJob({ serviceType: event.target.value, grassType: "" })}>
+      {!known?.line && <Select aria-label="Service" value={job.serviceType} onChange={(event) => onJob({ serviceType: event.target.value, grassType: "" })}>
         <option value="">Service</option>{options(SERVICES)}
-      </Select>
-      {lawn && <Select aria-label="Grass type" value={job.grassType} onChange={(event) => onJob({ ...job, grassType: event.target.value })}>
+      </Select>}
+      {lawn && !known?.grassType && <Select aria-label="Grass type" value={job.grassType} onChange={(event) => onJob({ ...job, grassType: event.target.value })}>
         <option value="">Grass type</option>{options(GRASSES)}
       </Select>}
       <Button className="w-full" disabled={busy || !job.serviceType || (lawn && !job.grassType)} onClick={onCheck}>Check</Button>

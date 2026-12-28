@@ -9,7 +9,7 @@ test.each([...Object.entries(lawn), ['tree_shrub', protocols.tree_shrub]])('%s s
 });
 
 test('roach jobs limit Gentrol by its label and do not ban carpet for every product', () => {
-  expect(rules(protocols.cockroach)).toMatch(/Gentrol Complete: indoors only.*across carpet or open hard surfaces/);
+  expect(rules(protocols.cockroach)).toMatch(/Gentrol: indoors, in cracks, crevices and spots.*Never on food/);
   expect(rules(protocols.cockroach)).toMatch(/Cover or remove food, dishes.*fish tanks/);
   expect(rules(protocols.cockroach)).not.toMatch(/No spray.*on carpet/);
 });

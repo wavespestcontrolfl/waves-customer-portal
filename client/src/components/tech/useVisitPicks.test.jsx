@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { keepVisitPick, keepVisitRates, visitPicks, visitRate } from '../../lib/visit-rates';
+import { adminFetch } from '../../lib/adminFetch';
 import useVisitPicks from './useVisitPicks';
+
+vi.mock('../../lib/adminFetch', () => ({ adminFetch: vi.fn() }));
 
 const GEL = { id: 'GEL', name: 'Gel' };
 const ON = { productId: 'GEL', added: true };
@@ -55,7 +58,7 @@ it('one a pick added and Diagnose took back comes off a saved draft; the technic
   expect(open([ON]).remove).not.toHaveBeenCalled(); // added by hand since
 
   keepVisitPick('v1', 'pest', 'GEL');
-  open([ON]).close(); // already on the sheet when it was picked
+  open([{ ...ON, added: false }]).close(); // already on the sheet when it was picked
   keepVisitPick('v1', 'pest', 'GEL', false);
   expect(open([ON]).remove).not.toHaveBeenCalled();
 });
@@ -63,4 +66,99 @@ it('one a pick added and Diagnose took back comes off a saved draft; the technic
 it('a visit since changed to other work starts with none of its old picks', () => {
   keepVisitPick('v1', 'lawn', 'GEL');
   expect(open([]).add).not.toHaveBeenCalled();
+});
+
+const uses = (answer) => adminFetch.mockReset().mockImplementation(async () => answer());
+const says = (body) => ({ ok: true, json: async () => body });
+
+it('a pick its answer no longer gives this visit is dropped before the screen adds it', async () => {
+  uses(() => says({ uses: { 'cat-flea': ['OTHER'], 'ghost-ant': ['GEL'] } }));
+  keepVisitPick('v1', 'pest', 'GEL', true, 'ghost-ant');
+  keepVisitPick('v1', 'pest', 'TEKKO', true, 'cat-flea');
+  const sheet = open([]);
+  expect(sheet.add).not.toHaveBeenCalled(); // not before the answer
+  await waitFor(() => expect(sheet.add.mock.calls).toEqual([[GEL]]));
+  expect(visitPicks('v1', 'pest')).toEqual(['gel']);
+  expect(adminFetch).toHaveBeenCalledWith('/tech/snap-id/visit/v1/uses?slugs=ghost-ant,cat-flea');
+});
+
+it('one already on a saved draft stays with what was recorded, though its answer no longer gives it', async () => {
+  uses(() => says({ uses: { 'cat-flea': ['GEL'] } }));
+  keepVisitPick('v1', 'pest', 'GEL', true, 'cat-flea');
+  const first = open([]);
+  await waitFor(() => expect(first.add).toHaveBeenCalled());
+  first.show([ON]);
+  first.close();
+  uses(() => says({ uses: { 'cat-flea': [] } }));
+  const again = open([{ ...ON, amountEntered: true, totalAmount: '4' }]);
+  await waitFor(() => expect(visitPicks('v1', 'pest')).toEqual([]));
+  expect(again.remove).not.toHaveBeenCalled();
+  again.close();
+  expect(open([ON]).remove).not.toHaveBeenCalled(); // nor on the next opening
+});
+
+it('undoing Use leaves a product an amount was recorded for', () => {
+  keepVisitPick('v1', 'pest', 'GEL');
+  const first = open([]);
+  first.show([ON]);
+  first.close();
+  keepVisitPick('v1', 'pest', 'GEL', false);
+  expect(open([{ ...ON, amountEntered: true }]).remove).not.toHaveBeenCalled();
+});
+
+it('one taken off while the check is out is not put back', async () => {
+  let answer;
+  uses(() => new Promise((resolve) => { answer = () => resolve(says({ uses: { 'ghost-ant': ['GEL'] } })); }));
+  keepVisitPick('v1', 'pest', 'GEL', true, 'ghost-ant');
+  const sheet = open([ON]);
+  sheet.show([]);
+  await act(async () => answer());
+  expect(visitPicks('v1', 'pest')).toEqual([]);
+  expect(sheet.add).not.toHaveBeenCalled();
+});
+
+it.each([['no signal', () => { throw new Error('offline'); }], ['a server error', () => ({ ok: false })]])('with %s the pick stands', async (_what, answer) => {
+  uses(answer);
+  keepVisitPick('v1', 'pest', 'GEL', true, 'ghost-ant');
+  const sheet = open([]);
+  await waitFor(() => expect(sheet.add).toHaveBeenCalledWith(GEL));
+});
+
+it('a planned product taken off, picked again and then undone comes off, though the saved draft brings back the plan\'s own row', () => {
+  keepVisitPick('v1', 'pest', 'GEL');
+  const first = open([]); // the technician had taken the planned row off
+  first.show([ON]);
+  first.close();
+  keepVisitPick('v1', 'pest', 'GEL', false);
+  expect(open([{ productId: 'GEL' }]).remove).toHaveBeenCalledWith('GEL');
+});
+
+it('a pick made while the check is out is not touched by it', async () => {
+  let answer;
+  uses(() => new Promise((resolve) => { answer = () => resolve(says({ uses: { 'cat-flea': [] } })); }));
+  keepVisitPick('v1', 'pest', 'OTHER', true, 'cat-flea');
+  const sheet = open([]);
+  keepVisitPick('v1', 'pest', 'GEL', true, 'ghost-ant');
+  await act(async () => answer());
+  await waitFor(() => expect(sheet.add.mock.calls).toEqual([[GEL]]));
+});
+
+it('an answer that stalls halfway, or comes after the screen closed, changes nothing', async () => {
+  vi.useFakeTimers();
+  try {
+    uses(() => ({ ok: true, json: () => new Promise(() => {}) }));
+    keepVisitPick('v1', 'pest', 'GEL', true, 'ghost-ant');
+    const sheet = open([]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5900); });
+    expect(sheet.add).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(sheet.add).toHaveBeenCalledWith(GEL);
+    sheet.close();
+
+    let answer;
+    uses(() => new Promise((resolve) => { answer = () => resolve(says({ uses: { 'ghost-ant': [] } })); }));
+    open([]).close();
+    await act(async () => answer());
+    expect(visitPicks('v1', 'pest')).toEqual(['gel']);
+  } finally { vi.useRealTimers(); }
 });

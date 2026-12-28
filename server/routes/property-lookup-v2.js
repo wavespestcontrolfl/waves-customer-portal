@@ -6076,8 +6076,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
   // Standalone Cockroach Treatment routes by the form's roachType selector:
   //   GERMAN  → priceGermanRoach (two visits, $350; saved quotes keep their own terms)
   //   REGULAR → pricePestInitialRoach('regular', standalone=true) —
-  //             single-visit native knockdown using the standalone scale
-  //             ($202.50/$239/$289 by footprint).
+  //             the same $350, two visits (saved quotes keep their own price).
   // Skip the standalone REGULAR fire when recurring pest already auto-fires
   // the same knockdown via roachModifier='REGULAR' so the same service isn't
   // billed twice.

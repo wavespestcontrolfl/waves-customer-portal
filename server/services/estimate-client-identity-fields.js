@@ -34,6 +34,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'fleaSizeBasisReplay',
   // The price and visits a saved German roach cleanout was sold with (estimate-german-roach-replay).
   'germanRoachReplay',
+  // The price a saved stand-alone cockroach treatment was sold at (same module).
+  'cockroachReplay',
   // Route-set flea inputs of the public website quote (the server lookup's measured home beside the substituted 2,000 default).
   'fleaMeasuredHomeSqFt',
   'homeSqFtIsDefault',

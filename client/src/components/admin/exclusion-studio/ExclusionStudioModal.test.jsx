@@ -244,7 +244,7 @@ describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
     await waitFor(() => expect(screen.getByTestId('studio-pin-editor')).toBeTruthy());
     const select = screen.getByLabelText('Entry point category');
     const captionInput = screen.getByLabelText('Homeowner caption');
-    expect(captionInput.value).toContain('galvanized steel wire mesh');
+    expect(captionInput.value).toContain('1/4-inch galvanized steel mesh, fastened with screws and washers');
 
     fireEvent.change(select, { target: { value: 'custom_bird_box' } });
     expect(captionInput.value).toContain('oversized metal bird box');

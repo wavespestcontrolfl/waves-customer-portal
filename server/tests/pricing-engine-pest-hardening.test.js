@@ -220,16 +220,17 @@ describe('pest-control pricing hardening', () => {
     expect(pricePestInitialRoach({ footprint: 2500 }, { roachType: 'german' }).price).toBe(199);
     expect(pricePestInitialRoach({ footprint: 2501 }, { roachType: 'german' }).price).toBe(249);
 
-    expect(pricePestInitialRoach({ footprint: 1499 }, { roachType: 'regular', standalone: true }).price).toBe(202.50);
-    expect(pricePestInitialRoach({ footprint: 1500 }, { roachType: 'regular', standalone: true }).price).toBe(239);
-    expect(pricePestInitialRoach({ footprint: 2500 }, { roachType: 'regular', standalone: true }).price).toBe(239);
-    expect(pricePestInitialRoach({ footprint: 1800 }, { roachType: 'regular', standalone: true })).toEqual(expect.objectContaining({
+    // A quote made before 2026-12-27 with no stored price: the size scale.
+    expect(pricePestInitialRoach({ footprint: 1499 }, { roachType: 'regular', standalone: true, soldTerms: { sized: true } }).price).toBe(202.50);
+    expect(pricePestInitialRoach({ footprint: 1500 }, { roachType: 'regular', standalone: true, soldTerms: { sized: true } }).price).toBe(239);
+    expect(pricePestInitialRoach({ footprint: 2500 }, { roachType: 'regular', standalone: true, soldTerms: { sized: true } }).price).toBe(239);
+    expect(pricePestInitialRoach({ footprint: 1800 }, { roachType: 'regular', standalone: true, soldTerms: { sized: true } })).toEqual(expect.objectContaining({
       scaleKey: 'regular_standalone',
       price: 239,
       footprintBracket: '<2501',
       margin: 0.619,
     }));
-    expect(pricePestInitialRoach({ footprint: 2501 }, { roachType: 'regular', standalone: true }).price).toBe(289);
+    expect(pricePestInitialRoach({ footprint: 2501 }, { roachType: 'regular', standalone: true, soldTerms: { sized: true } }).price).toBe(289);
 
     const fallback = pricePestInitialRoach({}, { roachType: 'regular' });
     expect(fallback.footprintUsed).toBe(2000);

@@ -329,7 +329,7 @@ first-visit line.
 - The initial knockdown is a fixed first-visit cost-recovery fee, not a
   one-time service discount target. It is not waived by annual prepay and
   is excluded from recurring-customer one-time percentage discounts.
-- Standalone regular roach uses the higher standalone native-roach scale.
+- Standalone regular roach is the same one price for homes as the cleanout.
 - Standalone German roach is the separate German Roach Cleanout program,
   one price for homes (see German Roach Cleanout below).
 
@@ -338,8 +338,9 @@ first-visit line.
   1,500-2,500 sqft, `$169` over 2,500 sqft.
 - Recurring German roach initial: `$169` under 1,500 sqft, `$199` from
   1,500-2,500 sqft, `$249` over 2,500 sqft.
-- Standalone regular roach: `$202.50` under 1,500 sqft, `$239` from
-  1,500-2,500 sqft, `$289` over 2,500 sqft.
+- Standalone cockroach treatment: every new home quote is `$350` for 2 visits,
+  any home size (owner 2026-12-27). A quote saved before that date keeps its
+  own price (`$202.50`, `$239` or `$289` by footprint).
 
 **German Roach Cleanout (`german_roach`).** Every new home quote is one all-in
 price, `$350` for 2 visits (owner 2026-12-26). How bad the infestation is, the
