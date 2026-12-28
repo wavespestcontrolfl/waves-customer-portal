@@ -2,7 +2,9 @@
 const knex = require('knex');
 const { up } = require('../models/migrations/20261228140000_request_confirmation_as_soon_as_we_can');
 
-const pg = process.env.DATABASE_URL ? describe : describe.skip;
+// CI runs a DB suite only when it carries this exact line (tests.yml greps for it).
+const SKIP = !process.env.DATABASE_URL;
+const pg = SKIP ? describe.skip : describe;
 pg('the confirmation text migration', () => {
   let db;
   beforeAll(() => { db = knex({ client: 'pg', connection: process.env.DATABASE_URL }); });
