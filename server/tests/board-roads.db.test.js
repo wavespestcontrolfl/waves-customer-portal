@@ -91,8 +91,8 @@ maybeDescribe('the roads on the Board (live Postgres)', () => {
 
   it('a long day is asked in parts of the cheaper size', async () => {
     const stops = Array.from({ length: 15 }, (_, i) => ({ lat: 27.5, lng: Number((-82.5 + i * 0.01).toFixed(5)) }));
-    await roadOf({ from: null, stops });
-    await roadOf({ from: null, stops }, later(1));
+    const path = await roadOf({ from: null, stops });
+    for (const [i, to] of stops.slice(1).entries()) expect(path).toContainEqual(corner(stops[i], to));
     const sizes = global.fetch.mock.calls.map(([, { body }]) => JSON.parse(body).intermediates.length);
     expect(sizes).toEqual([10, 2]);
   });
@@ -109,7 +109,12 @@ maybeDescribe('the roads on the Board (live Postgres)', () => {
     expect(await roads.loadRoads([{ id: 't9', from: TRUCK, stops: [A] }], { conn: broken, now: NOW })).toEqual({ t9: [TRUCK, A] });
     expect(global.fetch).not.toHaveBeenCalled();
     global.fetch = jest.fn(async () => ({ ok: false, status: 500 }));
-    expect(await roadOf({ from: TRUCK, stops: [A] })).toEqual([TRUCK, A]);
+    expect(await roadOf({ from: TRUCK, stops: [A, B] })).toEqual([TRUCK, A, A, B]);
+    // Not asked for the next road, or a minute later: each try is counted.
+    await roadOf({ from: TRUCK, stops: [A, B] }, later(1));
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    global.fetch = google();
+    expect(await roadOf({ from: TRUCK, stops: [A, B] }, later(6))).toContainEqual(corner(A, B));
   });
 
   it('says and asks nothing while it is switched off', async () => {

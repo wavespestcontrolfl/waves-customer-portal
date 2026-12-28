@@ -53,15 +53,17 @@ export function useRoutes({ techs, jobs, arrivals, colors }) {
 const pinOf = ({ lat, lng }) => (lat == null || lng == null ? null : { lat, lng });
 
 /** The road each technician drives, { [technicianId]: [{ lat, lng }] }: from where they are, through the stops they still have. One whose
- *  roads are not known is left out. Asked again when a stop changes or a truck moves; the server asks Google only for road it has not got. */
+ *  roads are not known is left out. Asked again when a stop changes or a truck moves, and
+ *  every minute, as a road that did not come may come later; the server asks Google only for road it has not got. */
 export function useRoads(routes) {
+  const minute = useClock();
   const asked = routes.map(({ tech, stops }) => ({ id: tech.id, from: tech.out_today ? null : pinOf(tech), stops: stops.map(({ job }) => pinOf(job)).filter(Boolean) }))
     .filter(({ from, stops }) => stops.length + Boolean(from) > 1);
   const body = JSON.stringify({ routes: asked });
   const latest = useRef(body);
   useEffect(() => { latest.current = body; }, [body]);
   const read = useCallback(() => adminFetch('/admin/dispatch/roads', { method: 'POST', body: latest.current }).then(({ roads }) => roads), []);
-  const { data, failed } = useOfficeList(asked.length ? read : null, body);
+  const { data, failed } = useOfficeList(asked.length ? read : null, `${minute} ${body}`);
   return (!failed && data) || {};
 }
 

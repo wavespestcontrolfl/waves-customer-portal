@@ -120,11 +120,15 @@ describe('the roads', () => {
     expect(sent()).toEqual([[{ id: 't1', from: null, stops: [place(2), place(3)] }]]);
   });
 
-  it('are none when they do not load, so the lines are straight', async () => {
-    adminFetch.mockReset().mockRejectedValue(new Error('offline'));
+  it('are none when they do not load, so the lines are straight, and come a minute later', async () => {
+    vi.useFakeTimers();
+    adminFetch.mockReset().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ roads: { t1: [place(1), place(2)] } });
     const rows = [route()];
     const { result } = renderHook(() => useRoads(rows));
     await act(async () => {});
     expect(result.current).toEqual({});
+    await act(async () => { vi.advanceTimersByTime(60000); });
+    expect(result.current).toEqual({ t1: [place(1), place(2)] });
+    vi.useRealTimers();
   });
 });

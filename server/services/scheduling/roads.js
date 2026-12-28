@@ -21,7 +21,7 @@ const KEEP = 500;
 const METERS_PER_DEGREE = 111320;
 
 const legs = new Map(); // "from>to": { to, path, at }, the oldest first
-const asked = new Map(); // "technician|to": when Google was last asked for the road there
+const asked = new Map(); // "technician|from>to", where from may be the truck: when Google was last asked for that road
 const turns = new Map(); // technician: the answer being worked out, so two open boards never pay twice
 
 const nameOf = ({ lat, lng }) => `${lat.toFixed(5)},${lng.toFixed(5)}`;
@@ -103,15 +103,12 @@ function forget(now) {
   for (const [key, at] of asked) if (now - at > ASK_AGAIN_MS) asked.delete(key);
 }
 
-// One request, from the first road that is missing.
-async function learn({ id, points, missing, conn, now }) {
-  const wanted = points.slice(missing, missing + MAX_POINTS);
-  const key = `${id}|${nameOf(wanted[1])}`;
-  forget(now.getTime());
-  if (asked.has(key)) return;
-  asked.set(key, now.getTime());
+// One request, from the road that is missing at `first`. False when there is no use in asking for more now.
+async function learn({ names, points, first, conn, now }) {
+  const wanted = points.slice(first, first + MAX_POINTS);
+  names.slice(first, first + wanted.length - 1).forEach((name) => asked.set(name, now.getTime()));
   try {
-    if (!await takeLookup(conn, now)) return;
+    if (!await takeLookup(conn, now)) return false;
     const paths = await askGoogle(wanted);
     paths.forEach((path, i) => {
       const to = nameOf(wanted[i + 1]);
@@ -119,21 +116,24 @@ async function learn({ id, points, missing, conn, now }) {
       legs.delete(name);
       if (path.length > 1) legs.set(name, { to, path, at: now.getTime() });
     });
+    return true;
   } catch (err) {
     logger.warn(`[roads] no road from Google: ${err.message}`);
+    return false;
   }
 }
 
 async function roadOf({ id, from, stops }, { conn, now }) {
   const points = [from, ...stops].filter(Boolean).filter((point, i, all) => !i || nameOf(point) !== nameOf(all[i - 1]));
   if (points.length < 2) return null;
-  let known = legsOf(from, points);
-  const missing = known.indexOf(null);
-  if (missing >= 0) {
-    await learn({ id, points, missing, conn, now });
-    known = legsOf(from, points);
+  forget(now.getTime());
+  const names = points.slice(1).map((to, i) => `${id}|${from && i === 0 ? 'truck' : nameOf(points[i])}>${nameOf(to)}`);
+  // A day with more stops than one request takes is asked in parts.
+  const missing = () => legsOf(from, points).findIndex((path, i) => !path && !asked.has(names[i]));
+  for (let first = missing(); first >= 0; first = missing()) {
+    if (!await learn({ names, points, first, conn, now })) break;
   }
-  return known.flatMap((path, i) => path || [points[i], points[i + 1]]);
+  return legsOf(from, points).flatMap((path, i) => path || [points[i], points[i + 1]]);
 }
 
 /** `routes`: [{ id, from, stops }], where `from` is the truck or null. { [id]: [{ lat, lng }] }; {} while the gate is off. */
