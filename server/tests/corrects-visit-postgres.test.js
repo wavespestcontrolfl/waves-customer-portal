@@ -140,13 +140,35 @@ postgres('the visit a re-service puts right (real Postgres)', () => {
     await home(c, '1 Palm Ave', { is_primary: true });
     const rental = await home(c, '2 Shell St');
     const atHome = await visit(c, '2064-03-01');
-    const atRental = await visit(c, '2064-03-10', { service_address_line1: '2 shell st ' });
+    const atRental = await visit(c, '2064-03-10', { service_address_line1: '2 shell st ', service_address_zip: '00000' });
     await visit(c, '2064-03-20', { service_address_line1: '9 Old House Rd', technician_id: owner });
     const [main, second] = [await reservice(c, '2064-04-01'), await reservice(c, '2064-04-03', { property_id: rental })];
 
     await sync([main, second]);
 
     expect([await linkOf(main), await linkOf(second)]).toEqual([[atHome, 'automatic'], [atRental, 'automatic']]);
+  });
+
+  test('two units of one building are two homes', async () => {
+    const c = await customer();
+    const [one, two] = [await home(c, '5 Bay Dr', { address_line2: 'Unit 1', is_primary: true }), await home(c, '5 Bay Dr', { address_line2: 'Unit 2', address_key: '5 bay dr unit 2' })];
+    const unitTwo = await visit(c, '2066-03-20', { service_address_line1: '5 Bay Dr', service_address_line2: 'unit 2', service_address_zip: '00000' });
+    const [atOne, atTwo] = [await reservice(c, '2066-04-01', { property_id: one }), await reservice(c, '2066-04-02', { property_id: two })];
+
+    await sync([atOne, atTwo]);
+
+    expect([await linkOf(atOne), await linkOf(atTwo)]).toEqual([[null, null], [unitTwo, 'automatic']]);
+  });
+
+  test('a stored link holds for every record of the re-service, one with another day and service too', async () => {
+    const c = await customer();
+    const original = await visit(c, '2067-03-20');
+    const id = await reservice(c, '2067-04-01', { status: 'completed' });
+    await sync(id);
+    await finish({ id, customer_id: c, technician_id: owner, scheduled_date: '2067-08-01', service_type: 'Lawn Care Re-Service', is_callback: true });
+
+    expect((await linkOf(id))[0]).toBe(original);
+    expect([...await callbacks('2067-08-01', '2067-08-31')]).toEqual([[hire, 1]]);
   });
 
   test('an old record with no visit counts as a second one that fits, and is not offered', async () => {

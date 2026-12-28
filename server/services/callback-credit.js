@@ -14,7 +14,9 @@
  * same customer, in the same service category, with a technician, within
  * LOOKBACK_DAYS before the callback. Both reads, and the visits the office picks
  * from, share ONE rule: SOURCES_SQL + SOURCE_OF_SQL + creditCategory. The
- * two visits are at one property when both name one. On the callback's own date only a record
+ * two visits are at one home (HOME_SQL). A stored link was checked against that
+ * rule when it was set, so every reader takes it as it is, whichever of the
+ * re-service's records it counts. On the callback's own date only a record
  * created before the callback's record counts: a regular visit recorded later
  * that day cannot be the visit the callback corrects. The category is the
  * name classifier the night run uses (auto-dispatch/service-category.js
@@ -44,13 +46,15 @@ const PERFORMED_OUTCOME_SQL = (alias) => `COALESCE(${alias}.structured_notes->>'
 const VISIT_IS_CALLBACK_SQL = (alias) => `(${alias}.is_callback IS TRUE OR (${alias}.scheduled_service_id IS NOT NULL AND EXISTS (
          SELECT 1 FROM service_records vcb WHERE vcb.scheduled_service_id = ${alias}.scheduled_service_id AND vcb.is_callback IS TRUE)))`;
 
+// SQL for an address as one comparable text: street, unit and ZIP.
+const ADDRESS_SQL = (line, zip) => `lower(concat_ws('|', btrim(${line}1), COALESCE(btrim(${line}2), ''), left(btrim(${zip}), 5)))`;
 // SQL for the home a visit was at, as text: its property; else the address saved on it (a customer merge keeps one), as the
-// customer's property on that street, or the street itself when they have none; else the customer's primary home
+// customer's property there, or the address itself when they have none; else the customer's primary home
 // (reservice-fold.js's rule). `visit` names the scheduled_services row, which may be missing.
 const HOME_SQL = (customer, visit) => `COALESCE(${visit}.property_id::text,
          CASE WHEN btrim(${visit}.service_address_line1) <> '' THEN COALESCE((SELECT home.id::text FROM customer_properties home
-           WHERE home.customer_id = ${customer} AND lower(btrim(home.address_line1)) = lower(btrim(${visit}.service_address_line1))
-           ORDER BY home.is_primary DESC, home.active DESC, home.id LIMIT 1), lower(btrim(${visit}.service_address_line1))) END,
+           WHERE home.customer_id = ${customer} AND ${ADDRESS_SQL('home.address_line', 'home.zip')} = ${ADDRESS_SQL(`${visit}.service_address_line`, `${visit}.service_address_zip`)}
+           ORDER BY home.active DESC, home.id LIMIT 1), ${ADDRESS_SQL(`${visit}.service_address_line`, `${visit}.service_address_zip`)}) END,
          (SELECT home.id::text FROM customer_properties home WHERE home.customer_id = ${customer} AND home.is_primary AND home.active LIMIT 1))`;
 // SQL table: the work a callback can correct, one row per visit: the newest completed, performed record of a regular, completed
 // visit (a legacy record with no visit stands for itself), with the home it was at.
@@ -120,40 +124,41 @@ async function callbackCreditByTechnician(conn, {
 }) {
   const side = callbackSide({ distinctVisits, performedSourcesOnly, excludeInternalTests, start, endDate });
   const { rows } = await conn.raw(`
-    WITH src AS MATERIALIZED ${SOURCES_SQL}
+    WITH src AS MATERIALIZED (SELECT * FROM ${SOURCES_SQL} work
+      WHERE work.customer_id IN (SELECT flagged.customer_id FROM service_records flagged WHERE flagged.is_callback IS TRUE))
     SELECT cb.id AS callback_id,
            cb.service_type AS callback_type,
            cb.technician_id AS callback_tech_id,
            ${side.visit} AS callback_visit,
-           cv.corrects_visit_set_by AS link_state,
            COALESCE(src.scheduled_service_id = cv.corrects_visit_id, false) AS linked,
            src.technician_id AS source_tech_id,
            src.service_type AS source_type
       FROM ${side.from} cb
       LEFT JOIN scheduled_services cv ON cv.id = cb.scheduled_service_id
       LEFT JOIN src
-        ON src.id <> cb.id
-       AND ${SOURCE_OF_SQL('src', { customer: 'cb.customer_id', visit: 'cb.scheduled_service_id', scheduled: 'cv', day: 'cb.service_date', recordedAt: 'cb.created_at' })}
-       AND ((src.service_date >= cb.service_date - CAST(? AS integer) AND src.technician_id IS NOT NULL) OR src.scheduled_service_id = cv.corrects_visit_id)
+        ON src.id <> cb.id AND cv.corrects_visit_set_by IS DISTINCT FROM 'cleared'
+       AND ((src.scheduled_service_id = cv.corrects_visit_id AND src.customer_id = cb.customer_id)
+         OR (src.service_date >= cb.service_date - CAST(? AS integer) AND src.technician_id IS NOT NULL
+             AND ${SOURCE_OF_SQL('src', { customer: 'cb.customer_id', visit: 'cb.scheduled_service_id', scheduled: 'cv', day: 'cb.service_date', recordedAt: 'cb.created_at' })}))
      WHERE ${side.where}
        AND cb.service_date >= ?
        AND cb.service_date <= ?
      ORDER BY cb.id, linked DESC, src.service_date DESC NULLS LAST, src.created_at DESC NULLS LAST
   `, [...side.params, LOOKBACK_DAYS, start, endDate]);
 
-  // Rows arrive grouped by callback, the linked visit first, then the newest: the first
-  // one in the callback's category is its source. A linked visit with no technician leaves the
+  // Rows arrive grouped by callback, the linked visit first, then the newest: the linked
+  // one, or else the first in the callback's category, is its source. A linked visit with no technician leaves the
   // callback with its own; an unlinked one with none is passed over.
   const credited = new Map();
   for (const row of rows) {
     const id = distinctVisits ? String(row.callback_visit) : String(row.callback_id);
     let entry = credited.get(id);
     if (!entry) {
-      entry = { techId: row.callback_tech_id ?? null, category: creditCategory(row.callback_type), found: row.link_state === 'cleared' };
+      entry = { techId: row.callback_tech_id ?? null, category: creditCategory(row.callback_type), found: false };
       credited.set(id, entry);
     }
     if (entry.found || row.source_type == null) continue;
-    if (creditCategory(row.source_type) === entry.category) {
+    if (row.linked || creditCategory(row.source_type) === entry.category) {
       entry.techId = row.source_tech_id ?? entry.techId;
       entry.found = true;
     }
