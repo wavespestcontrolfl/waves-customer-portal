@@ -256,13 +256,44 @@ describe('what a code answers and changes', () => {
   });
 });
 
-test('product labels: web links only, label then safety sheet, from active products a technician can pick', async () => {
-  const q = { where: jest.fn(() => q), orderBy: jest.fn(() => q), select: jest.fn(async () => [
-    { id: 'p1', name: 'Alpha', active_ingredient: 'bifenthrin', label_url: 'https://x.example/a.pdf', sds_url: 'https://x.example/a-sds.pdf' },
-    { id: 'p2', name: 'Beta', label_url: '/labels/beta.pdf', sds_url: null },
-  ]) };
-  db.mockImplementation(() => q);
-  const rows = await productLabelLinks();
-  expect(q.where).toHaveBeenCalledWith({ active: true, tech_selectable: true });
-  expect(rows.map((r) => [r.key, r.category, r.name])).toEqual([['label-p1', 'labels', 'Alpha label'], ['sds-p1', 'labels', 'Alpha safety sheet']]);
+describe('product labels', () => {
+  const PRODUCTS = [
+    { id: 'p1', name: 'Alpha', active_ingredient: 'bifenthrin', tech_selectable: true, label_url: 'https://x.example/a.pdf', sds_url: 'https://x.example/a-sds.pdf' },
+    { id: 'p2', name: 'Beta', tech_selectable: true, label_url: '/labels/beta.pdf', sds_url: null },
+    { id: 'p3', name: 'Gamma', tech_selectable: true, label_url: '/admin/gamma.pdf', sds_url: 'gamma.pdf' },
+    { id: 'p4', name: 'Delta', tech_selectable: false, label_url: 'https://x.example/d.pdf', sds_url: null },
+  ];
+  // The query applies its own filter, so a technician's list is proven by its rows.
+  const catalog = () => {
+    let filter = {};
+    const q = { where: jest.fn((f) => { filter = f; return q; }), orderBy: jest.fn(() => q),
+      select: jest.fn(async () => PRODUCTS.filter((p) => filter.tech_selectable === undefined || p.tech_selectable === filter.tech_selectable)) };
+    db.mockImplementation(() => q);
+    return q;
+  };
+
+  test('a technician: only products they can pick, label then safety sheet, our own label files as full links', async () => {
+    const q = catalog();
+    const rows = await productLabelLinks();
+    expect(q.where).toHaveBeenCalledWith({ active: true, tech_selectable: true });
+    expect(rows.map((r) => [r.key, r.category, r.name, r.description])).toEqual([
+      ['label-p1', 'labels', 'Alpha label', undefined], ['sds-p1', 'labels', 'Alpha safety sheet', undefined], ['label-p2', 'labels', 'Beta label', undefined],
+    ]);
+    expect(rows[2].url).toMatch(/^https?:\/\/[^/]+\/labels\/beta\.pdf$/);
+  });
+
+  test('the office: every active product, the ones technicians cannot pick marked', async () => {
+    const q = catalog();
+    const rows = await productLabelLinks({ office: true });
+    expect(q.where).toHaveBeenCalledWith({ active: true });
+    expect(rows.filter((r) => r.description).map((r) => [r.key, r.description])).toEqual([['label-p4', 'Office only: technicians cannot pick this product']]);
+  });
+
+  test('a label file is not a customer link, a pay page reached through its path is', async () => {
+    const req = { techRole: 'technician' };
+    delete process.env[GATE];
+    const say = (body) => technicianTextLinkRefusal(req, { body });
+    expect(await say('Here is the label: https://portal.wavespestcontrol.com/labels/beta.pdf')).toBeNull();
+    expect(await say('See https://portal.wavespestcontrol.com/labels/../pay/abc123')).toMatch(/not turned on/);
+  });
 });
