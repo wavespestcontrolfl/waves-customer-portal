@@ -45,9 +45,8 @@ async function loadEstimateText(estimateId) {
   };
 }
 
-export async function loadBellText(n) {
-  if (n.text === 'estimate') return loadEstimateText(parsedMetadata(n)?.estimateId);
-  const draft = await call(`/admin/notifications/${encodeURIComponent(n.id)}/text-draft`, {});
+// Words the server wrote ({ to, customerId, body }), to go out through the Communications send.
+export function communicationsText(draft) {
   return {
     body: draft.body,
     sentNote: 'Text sent',
@@ -57,6 +56,11 @@ export async function loadBellText(n) {
     accepted: isAcceptedSms,
     request: (text, extras) => ({ ...extras, to: draft.to, body: text, ...(draft.customerId ? { customerId: draft.customerId } : {}), ...(draft.fromNumber ? { fromNumber: draft.fromNumber } : {}) }),
   };
+}
+
+export async function loadBellText(n) {
+  if (n.text === 'estimate') return loadEstimateText(parsedMetadata(n)?.estimateId);
+  return communicationsText(await call(`/admin/notifications/${encodeURIComponent(n.id)}/text-draft`, {}));
 }
 
 // extras: photos and what the text's Quick Links must say, for the Communications send.

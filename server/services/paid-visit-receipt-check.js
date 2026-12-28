@@ -128,11 +128,15 @@ function legOf(value) {
 // deliver); the others are final, and the close pass closes an open bell on them, so they are read first. Throws on a
 // failed read; the caller fails the row closed.
 async function receiptNotOwed(conn, row) {
-  const emailed = await conn('email_messages').whereIn('trigger_event_id', [`invoice_receipt:${row.id}`, `invoice:${row.id}:receipt`])
+  // After an undone payment only a receipt sent since then is this payment's (receipt-round.js).
+  const { suffix, since } = await require('./receipt-round').receiptRound(row.id, conn);
+  const textKey = `invoice:${row.id}:receipt${suffix}`;
+  const emailed = await conn('email_messages').whereIn('trigger_event_id', [`invoice_receipt:${row.id}`, textKey])
+    .where('created_at', '>=', since)
     .where((q) => q.whereIn('status', EMAILED_STATUSES).orWhereNotNull('delivered_at').orWhereNotNull('opened_at').orWhereNotNull('clicked_at'))
     .first('id');
   if (emailed) return 'receipt emailed';
-  if (row.customer_id && await findAcceptedBillingTextLeg(conn, row.customer_id, `invoice:${row.id}:receipt`)) return 'receipt texted';
+  if (row.customer_id && await findAcceptedBillingTextLeg(conn, row.customer_id, textKey)) return 'receipt texted';
   // One job row per invoice (receipt_delivery_jobs.invoice_id is the enqueue's conflict key).
   const job = await conn('receipt_delivery_jobs').where({ invoice_id: row.id }).first('status', 'sms_result', 'email_result');
   const sms = legOf(job?.sms_result);

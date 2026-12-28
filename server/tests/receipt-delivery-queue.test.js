@@ -6,6 +6,10 @@ jest.mock('../models/db', () => {
   return dbMock;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/receipt-round', () => ({
+  ...jest.requireActual('../services/receipt-round'),
+  autoReceiptEmailKey: jest.fn(async (id) => `receipt_email_auto:${id}`),
+}));
 jest.mock('../services/invoice', () => ({ sendReceipt: jest.fn() }));
 jest.mock('../services/invoice-email', () => ({ sendReceiptEmail: jest.fn() }));
 
@@ -158,6 +162,19 @@ describe('processReceiptDeliveryJob email-leg gating (payment_receipt kill switc
 
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  test('sends no email and retries when the undo look-up behind the once-only key fails', async () => {
+    primeDb({
+      invoice: { id: 'inv1', customer_id: 'c1', payer_id: null, invoice_number: 'WPC-1', receipt_sent_at: null },
+      prefs: {},
+    });
+    InvoiceService.sendReceipt.mockResolvedValue({ sent: true });
+    require('../services/receipt-round').autoReceiptEmailKey.mockRejectedValueOnce(new Error('undo look-up failed'));
+
+    await expect(ReceiptDeliveryQueue.processReceiptDeliveryJob(job)).resolves.toMatchObject({ ok: false, error: 'undo look-up failed' });
+    expect(sendReceiptEmail).not.toHaveBeenCalled();
+    expect(jobsTable.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'retry_scheduled' }));
   });
 
   test('the drain passes the job\'s persisted payment provenance into sendReceipt (Codex P1, PR #3598)', async () => {

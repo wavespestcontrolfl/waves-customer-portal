@@ -84,6 +84,30 @@ postgres('truck miles kept, on PostgreSQL', () => {
     for (const read of rows) expect((await read()).is_business).toBe(false);
   });
 
+  test('every drive of a truck the tax register has at a confirmed 100% business is business; any other truck is left alone', async () => {
+    const [{ id: taxId }] = await db('equipment_register').insert({
+      name: `Synthetic Van ${tag}`, asset_category: 'vehicle', purchase_date: '2026-01-01', purchase_cost: 1000,
+      make_model: `Synthetic van (VIN VIN${tag})`, active: true, business_use_pct: 100, business_use_confirmed: false,
+    }).returning('id');
+    const tax = (patch) => db('equipment_register').where({ id: taxId }).update(patch);
+    const tag100 = () => mileage.tagAllBusinessTrips({ sinceDate: '2026-12-10' });
+    const read = await trip(ELSEWHERE, ELSEWHERE);
+    const left = [
+      await trip(ELSEWHERE, ELSEWHERE, { classification_method: 'manual_review' }), await trip(ELSEWHERE, ELSEWHERE, { purpose: 'personal' }),
+      await trip(ELSEWHERE, ELSEWHERE, { trip_date: '2027-01-05' }), await trip(ELSEWHERE, ELSEWHERE, { equipment_id: null }),
+    ];
+    await tag100();
+    expect((await read()).is_business).toBe(false);
+    await tax({ business_use_confirmed: true, business_use_pct: 80 });
+    await tag100();
+    expect((await read()).is_business).toBe(false);
+    await tax({ business_use_pct: 100 });
+    await tag100();
+    expect(await read()).toMatchObject({ is_business: true, purpose: 'business', classification_method: 'auto_all_business', deduction_amount: '7.60' });
+    for (const other of left) expect((await other()).is_business).toBe(false);
+    expect(await db('mileage_daily_summary').where({ equipment_id: truckId }).first()).toMatchObject({ business_miles: '10.00' });
+  });
+
   const tripEnd = (odometer, receivedAt) => db('bouncie_webhook_log').insert({
     event_type: 'trip-end', vehicle_imei: imei, webhook_verified: true, received_at: receivedAt,
     payload: JSON.stringify({ vin: `VIN${tag}`, end: { odometer, tripNumber: 1, timestamp: receivedAt } }),

@@ -9,6 +9,10 @@ jest.mock('../models/db', () => {
   return db;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/receipt-round', () => ({
+  ...jest.requireActual('../services/receipt-round'),
+  autoReceiptEmailKey: jest.fn(async (id) => `receipt_email_auto:${id}`),
+}));
 jest.mock('../services/audit-log', () => ({ recordAuditEvent: jest.fn(async () => {}) }));
 jest.mock('../routes/estimate-public', () => ({ acceptanceServiceLists: jest.fn() }));
 jest.mock('../services/lead-scorer', () => ({}));

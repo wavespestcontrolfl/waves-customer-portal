@@ -33,9 +33,11 @@ const { chemicalAddonHoldStamp } = require('../services/invoice-helpers');
 const {
   ADMIN_ROOM,
   SCREEN_POP_EVENT,
+  SCREEN_POP_END_EVENT,
   buildScreenPopForCall,
   listActiveScreenPopCalls,
   notifyInboundCallScreenPop,
+  notifyInboundCallEnded,
   _test: { deriveUnansweredTexts, pickFiveBestSlots },
 } = require('../services/call-screen-pop');
 
@@ -162,6 +164,72 @@ describe('GATE_CALL_SCREEN_POP dark-by-default and admin-only isolation', () => 
     const r3 = await notifyInboundCallScreenPop({ callSid: 'CA-UNK', stage: 'answered', db: unknownDb, io, push });
     expect(r3).toMatchObject({ ok: true, emitted: true, pushed: true, caller_type: 'new' });
     expect(push.sendToAdmins).toHaveBeenCalledWith(expect.objectContaining({ title: 'Answered call: +19415550199' }), { adminOnly: true });
+  });
+});
+
+describe('call end signal', () => {
+  const savedGate = process.env.GATE_CALL_SCREEN_POP;
+  beforeEach(() => { process.env.GATE_CALL_SCREEN_POP = 'true'; });
+  afterAll(() => {
+    if (savedGate === undefined) delete process.env.GATE_CALL_SCREEN_POP;
+    else process.env.GATE_CALL_SCREEN_POP = savedGate;
+  });
+  const endCall = async (row) => {
+    const emit = jest.fn();
+    const io = { to: jest.fn(() => ({ emit })) };
+    const chain = makeChain(row);
+    const db = jest.fn(() => chain);
+    const res = await notifyInboundCallEnded({ callSid: 'CA-END', db, io });
+    return { res, emit, io, db, chain };
+  };
+
+  test('goes to the admin room on its own event with only the call id and hang-up time', async () => {
+    const { res, emit, io, chain } = await endCall({ id: CALL_ID, customer_id: 'cust-1', from_phone: '+19415550101', status: 'completed', created_at: '2035-01-02T15:00:00Z', metadata: { ended_at: '2035-01-02T15:04:00.000Z' } });
+    expect(res).toEqual({ ok: true, emitted: true });
+    expect(io.to).toHaveBeenCalledWith(ADMIN_ROOM);
+    expect(SCREEN_POP_END_EVENT).not.toBe(SCREEN_POP_EVENT);
+    expect(emit.mock.calls).toEqual([[SCREEN_POP_END_EVENT, { call_id: CALL_ID, ended_at: '2035-01-02T15:04:00.000Z' }]]);
+    expect(chain.where).toHaveBeenCalledWith({ twilio_call_sid: 'CA-END', direction: 'inbound' });
+    expect(chain.whereRaw).toHaveBeenCalledWith(expect.stringMatching(/^NOT /));
+  });
+
+  test('does nothing while the gate is off', async () => {
+    delete process.env.GATE_CALL_SCREEN_POP;
+    const { res, io, db } = await endCall({ id: CALL_ID });
+    expect(res).toEqual({ skipped: 'gate_off' });
+    expect(db).not.toHaveBeenCalled();
+    expect(io.to).not.toHaveBeenCalled();
+  });
+
+  test('a call saved without a Twilio time still gives a reconnecting card its closing time', async () => {
+    const row = { id: CALL_ID, customer_id: null, from_phone: '+19415550101', status: 'completed', created_at: '2035-01-02T15:00:00Z', metadata: { hangup_seen_at: '2035-01-02T15:04:00.000Z' } };
+    const detail = await buildScreenPopForCall(row, { now: new Date('2035-01-02T15:30:00Z'), db: jest.fn(() => makeChain([])) });
+    expect(detail).toMatchObject({ state: 'ended', ended_at: '2035-01-02T15:04:00.000Z' });
+    // The list measures its 15 minutes from the same time, not from the start of a call with no length.
+    const accepted = { ...row, duration_seconds: 0, metadata: { ...row.metadata, forward_acceptance: { accepted_at: '2035-01-02T15:00:08Z' } } };
+    const activeAt = async (now) => (await listActiveScreenPopCalls({ now: new Date(now), db: jest.fn((table) => makeChain(table === 'call_log' ? [accepted] : [])) })).calls;
+    expect(await activeAt('2035-01-02T15:18:00Z')).toMatchObject([{ call_id: CALL_ID, state: 'ended', ended_at: '2035-01-02T15:04:00.000Z' }]);
+    expect(await activeAt('2035-01-02T15:20:00Z')).toEqual([]);
+    // A row first written when the call ended started earlier than it was written.
+    const late = { ...accepted, created_at: '2035-01-02T15:04:00Z', duration_seconds: 240, metadata: { ...accepted.metadata, source: 'status_callback', inserted_on_status: 'completed' } };
+    expect((await buildScreenPopForCall(late, { now: new Date('2035-01-02T15:05:00Z'), db: jest.fn(() => makeChain([])) })).started_at).toEqual(new Date('2035-01-02T15:00:00Z'));
+    accepted.status = 'in-progress'; // a late write put the finished call back in flight
+    expect(await activeAt('2035-01-02T15:20:00Z')).toEqual([]);
+  });
+
+  test('uses the current time when the row has no hang-up stamp, and stays silent when no call matches', async () => {
+    const before = Date.now();
+    const { emit } = await endCall({ id: CALL_ID, status: 'no-answer', created_at: '2035-01-02T15:00:00Z', metadata: {} });
+    expect(Date.parse(emit.mock.calls[0][1].ended_at)).toBeGreaterThanOrEqual(before);
+    const none = await endCall(null);
+    expect(none.res).toEqual({ skipped: 'not_found' });
+    expect(none.emit).not.toHaveBeenCalled();
+  });
+
+  test('a missed dial with no hang-up stamp gives the card no closing time (the caller may be leaving a voicemail)', async () => {
+    const row = { id: CALL_ID, customer_id: null, from_phone: '+19415550101', status: 'no-answer', created_at: '2035-01-02T15:00:00Z', metadata: {} };
+    const now = new Date('2035-01-02T15:01:00Z');
+    expect(await buildScreenPopForCall(row, { now, db: jest.fn(() => makeChain([])) })).toMatchObject({ state: 'ended', ended_at: null });
   });
 });
 
@@ -300,9 +368,9 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
     });
     const res = await listActiveScreenPopCalls({ now, db: fakeDb });
     expect(res.enabled).toBe(true);
-    expect(res.calls.map((c) => [c.call_id, c.state])).toEqual([
-      ['33333333-3333-4333-8333-333333333333', 'live'],
-      [CALL_ID, 'ended'],
+    expect(res.calls.map((c) => [c.call_id, c.state, c.ended_at])).toEqual([
+      ['33333333-3333-4333-8333-333333333333', 'live', null],
+      [CALL_ID, 'ended', '2035-01-02T15:04:00Z'],
     ]);
     delete process.env.GATE_CALL_SCREEN_POP;
   });

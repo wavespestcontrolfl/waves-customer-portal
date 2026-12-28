@@ -5596,7 +5596,7 @@ async function createSelfBooking(payload = {}) {
       // service_id; a label-only self-book names no catalog service and is
       // left alone) — gate-dark, savepoint-isolated
       // (package-followup-booking.js).
-      await require('../services/package-followup-booking').ensurePackageFollowUpVisit({ trx, primary: scheduledRow });
+      await require('../services/package-followup-booking').ensurePackageFollowUpVisit({ trx, primary: await require('../services/corrects-visit').linkIfReservice(trx, scheduledRow) });
 
       // Mark abandoned-booking recovery intents converted ATOMICALLY with the
       // booking (same transaction), so converted_at is visible the instant the

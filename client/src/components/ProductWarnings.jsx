@@ -4,8 +4,8 @@ import { isUnread, unreadOnly, withoutYearly } from "../lib/quiet-notes";
 import PLAN_PROBLEMS from "../../../shared/lawn-plan-problem-codes.json";
 
 // Product warnings on the visit screens (over a label rate, a yearly limit, rotation, a ban, off plan, wrong grass), on or off
-// (owner 2026-12-26: "techs get nothing, only alerts are admin alerts for now"). One switch with the technician alerts,
-// GATE_TECH_ALERTS; the office hears of a label or legal limit when the visit is completed (completion-label-audit.js).
+// (owner 2026-12-28: "Product warnings would be only admin"). The server sends `tech_alerts` false for everyone, whatever GATE_TECH_ALERTS
+// says; admins hear of a label or legal limit when the visit is completed (completion-label-audit.js).
 // Every other page shows them. Amounts, mixing steps, missing answers and errors are not warnings and always show.
 const Shown = createContext(true);
 

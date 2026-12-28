@@ -9146,13 +9146,13 @@ async function completeScheduledService(completionInput, packetContext = null, l
         // old (customer_id, technician_id, service_date) soft-join
         // collided on same-day same-customer-same-tech double visits.
         [record] = await trx('service_records').insert(recordInsert).returning('*');
+        await require('./corrects-visit').linkIfReservice(trx, svc);
         // "Already left a review" (GATE_REVIEW_ALREADY_REVIEWED): the tech's off reason for a first review ask
         // marks the customer as reviewed in this transaction, beside the record that says why, so every later
         // ask skips them (already_reviewed). An existing mark keeps its own date.
         if (reviewFirstAskLock?.optOutReason
           && reviewFirstAskLock.optOutReason === require('./review-request').ALREADY_LEFT_REVIEW_REASON) {
-          await trx('customers')
-            .where({ id: svc.customer_id })
+          await trx('customers').where({ id: svc.customer_id })
             .where((q) => q.whereNull('has_left_google_review').orWhere('has_left_google_review', false))
             .update({ has_left_google_review: true, review_marked_at: new Date(), updated_at: new Date() });
         }

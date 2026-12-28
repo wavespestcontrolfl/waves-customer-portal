@@ -200,13 +200,16 @@ const WORDS = {
   },
   complete_visit({ preview, contract }) {
     if (preview.preview !== true || !Array.isArray(preview.products)) return null;
+    const visit = `${whose(preview.customer_name)} ${visitName(preview.service)}`;
     return {
-      title: `Complete ${whose(preview.customer_name)} ${visitName(preview.service)}?`,
+      title: preview.closed ? `Close ${visit} as ${preview.closed}?` : `Complete ${visit}?`,
       // Every product: never cut to a readable length.
       rows: preview.products.map((product) => ({ label: product.name, value: `${product.amount}, ${product.method}` })),
       quote: preview.report,
-      lines: ['The customer reads this report.', ...contract.effects.filter((e) => e.kind === 'comms' && !CONTACTED.test(e.label) && !e.label.startsWith('Report the customer reads')).map((e) => e.label)],
-      button: 'Complete visit', done: 'The visit is completed.', not_done: 'Not completed.', says: ['contact'],
+      lines: [preview.report && 'The customer reads this report.', ...contract.effects.filter((e) => e.kind === 'comms' && !CONTACTED.test(e.label) && !e.label.startsWith('Report the customer reads')).map((e) => e.label)],
+      ...(preview.closed ? { button: 'Close visit', done: 'The visit is closed.', not_done: 'Not closed.' } : { button: 'Complete visit', done: 'The visit is completed.', not_done: 'Not completed.' }),
+      ...(preview.held ? { done: 'It goes out in one minute. Open the visit to stop it.' } : {}),
+      says: ['contact'],
       // Only a card with these words may be confirmed by pressing twice on the glasses (glasses-commands.js).
       aloud: require('./complete-visit-tools').cardAloud(preview),
     };

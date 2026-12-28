@@ -256,7 +256,16 @@ describe('Morning Ops & Money Audit Email', () => {
     expect(shortName('', '')).toBe('Customer');
   });
 
-  test('Matt launch watch is auto-quiet outside Jan 4–31, 2027', async () => {
+  test('Matt launch watch: a solo stop is early until Feb 1, his first day alone', async () => {
+    const raw = jest.fn(async (sql) => ({ rows: [{ cnt: sql.includes('scheduled_services') ? 2 : 0 }] }));
+    const riding = await checkMattLaunchWatch({ raw }, new Date('2027-01-31T15:00:00Z'));
+    expect(riding.items.map((i) => i.title)).toEqual(['2 solo stops assigned to Matt before Feb 1']);
+    expect(raw.mock.calls[0][1]).toEqual(['2027-01-31', '2027-02-01']);
+    expect((await checkMattLaunchWatch({ raw }, new Date('2027-02-01T15:00:00Z'))).items).toEqual([]);
+    expect((await checkMattLaunchWatch({ raw }, new Date('2027-01-17T15:00:00Z'))).meta.skipped).toBe('outside_window');
+  });
+
+  test('Matt launch watch is auto-quiet outside Jan 18 – Feb 14, 2027', async () => {
     const raw = jest.fn();
     const res = await checkMattLaunchWatch({ raw }, SAMPLE_DATE);
     expect(res.meta.skipped).toBe('outside_window');

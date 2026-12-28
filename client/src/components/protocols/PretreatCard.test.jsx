@@ -104,6 +104,20 @@ describe("the card", () => {
     expect(card("Settings").getByText("25 PSI or less")).toBeInTheDocument();
   });
 
+  it("covers a slab's thick edge, and only on a slab", () => {
+    show();
+    tab("Mix");
+    expect(card("Add to the total").getByText("Sides of a thick edge trench")).toBeInTheDocument();
+    tab("Spray");
+    expect(card("Amounts").getByText("Thick edge trench").closest("li")).toHaveTextContent("1 gal per 10 sq ft");
+    expect(card("Where").getByText("Thick edge: bottom and sides of the edge trench")).toBeInTheDocument();
+    expect(card("Where").getByText("Never below the thick edge")).toBeInTheDocument();
+    for (const job of ["Footers", "Outside"]) {
+      tab(job);
+      expect(screen.queryByText(/thick edge/i)).toBeNull();
+    }
+  });
+
   it("opens how to run the pump, or the backpack on a small job", () => {
     const steps = (line) => [{ title: "Start", lines: [line], ordered: true }];
     show({ slabSqFt: 2000, steps: { pump: steps("Check the pump oil."), backpack: steps("Put in a charged battery.") } });

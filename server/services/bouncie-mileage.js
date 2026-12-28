@@ -16,6 +16,7 @@ const { isInternalTestContact } = require('./internal-test-customers');
 // Classification method tokens (must stay <= 20 chars for mileage_log.classification_method varchar(20)).
 const AUTO_JOB_MATCH_METHOD = 'auto_job_match';
 const AUTO_JOB_RETURN_METHOD = 'auto_job_return';
+const ALL_BUSINESS_METHOD = 'auto_all_business';
 const RATE_PENDING_JOB_METHOD = 'rate_pending_job';
 const AUTO_REVERTED_METHOD = 'auto_reverted';
 const JOB_RETURN_LOOKBACK_DAYS = 45;
@@ -1280,6 +1281,39 @@ async function tagJobReturnTrips({ sinceDate = null, apply = true, conn = db, de
   return { ...result, miles: parseFloat(result.miles.toFixed(2)) };
 }
 
+// Trucks the tax register holds, by VIN, at a confirmed 100% business use.
+const allBusinessTrucks = (conn) => conn('equipment as truck')
+  .join('equipment_register as tax', conn.raw("length(truck.vin) > 10 AND strpos(concat_ws(' ', tax.make_model, tax.notes), truck.vin) > 0"))
+  .where({ 'truck.category': 'vehicle', 'tax.active': true, 'tax.business_use_confirmed': true, 'tax.business_use_pct': 100 })
+  .select('truck.id');
+
+/**
+ * Every drive of a truck used only for business is business (owner 2026-12-28, "all miles with the transit are business miles").
+ * A trip marked by hand, reverted or personal is left alone, and so is a day with no verified IRS rate yet.
+ */
+async function tagAllBusinessTrips({ sinceDate = null, conn = db, deps = {} } = {}) {
+  const open = () => whereAutoTagEligible(conn('mileage_log')).where('is_business', false);
+  const trips = await open().whereIn('equipment_id', allBusinessTrucks(conn))
+    .where('trip_date', '>=', sinceDate || etDateString(addETDays(new Date(), -JOB_RETURN_LOOKBACK_DAYS)))
+    .select('id', 'trip_date', 'distance_miles', 'equipment_id');
+  const touchedRows = [];
+  for (const trip of trips) {
+    const tripDay = tripCalendarDate(trip.trip_date);
+    const irsRate = getIrsRate(tripDay);
+    if (!(irsRate > 0)) continue;
+    const miles = Math.max(0, Number(trip.distance_miles) || 0);
+    const changed = await open().where('id', trip.id).update({
+      is_business: true, purpose: 'business', classification_method: ALL_BUSINESS_METHOD, irs_rate: irsRate,
+      deduction_amount: parseFloat((miles * irsRate).toFixed(2)),
+      classification_notes: 'Auto business: the tax register has this truck at 100% business use.',
+      updated_at: conn.fn.now(),
+    });
+    if (changed) touchedRows.push({ equipment_id: trip.equipment_id, trip_date: tripDay });
+  }
+  await recomputeSummariesIfNeeded(touchedRows, deps);
+  return { scanned: trips.length, tagged: touchedRows.length };
+}
+
 async function recomputeSummariesIfNeeded(touchedRows, deps) {
   if (!touchedRows.length) return { dailyRecomputed: 0, monthlyRecomputed: 0, failures: 0 };
   return recomputeSummariesForTrips(touchedRows, {
@@ -1325,6 +1359,7 @@ module.exports = {
   saveTruckMiles,
   autoMatchUnclassifiedTrips,
   tagJobReturnTrips,
+  tagAllBusinessTrips,
   loadWorkedNonTestJob,
   loadActivePersonalFences,
   tripHitsPersonalFence,

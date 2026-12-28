@@ -83,7 +83,7 @@ const CHANGE_PLACES = [
   ['money', 'send_payout cancel_payout enter_expense run_tax_advisor'],
   ['staff', 'staff_login draft_staff_document'],
   ['equipment', 'adjust_stock save_shelf_counts create_restock_request update_restock_request'],
-  ['marketing', 'submit_gsc_sitemap hold_newsletter open_blog_preview publish_blog_post post_to_social'],
+  ['marketing', 'submit_gsc_sitemap hold_newsletter open_blog_preview publish_blog_post post_to_social unschedule_social_post'],
   ['systems', `redeploy_railway_service restart_railway_service set_railway_gate resolve_sentry_issue ignore_sentry_issue assign_sentry_issue purge_cloudflare_cache
     retry_cloudflare_pages_build rerun_failed_github_checks add_github_pr_label request_codex_review set_growthbook_feature_environment save_field_dev_note`],
   ['customers schedule', 'switch_appointment_property optimize_all_routes optimize_tech_route assign_technician swap_tech_assignments resolve_dispatch_alert'],

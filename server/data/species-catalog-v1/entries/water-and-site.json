@@ -834,6 +834,154 @@
     }
   },
   {
+    "slug": "cold-stress-turf",
+    "kind": "disorder",
+    "common_name": "Cold Stress (turf)",
+    "aka": [
+      "lawn freeze damage",
+      "winter browning"
+    ],
+    "aliases": [
+      "lawn freeze damage",
+      "winter browning",
+      "frosted lawn"
+    ],
+    "scientific_name": null,
+    "rank": "condition",
+    "group": "water-and-site",
+    "subgroup": null,
+    "site_category": "Lawn & plant problems",
+    "stages": [],
+    "sign_of": [],
+    "traits": [
+      "Grass looks wilted, then turns white, tan or brown after a cold night",
+      "Worst in the most open spots; grass under cover stays greener",
+      "Damaged grass may mat down flat and smell rotten"
+    ],
+    "look_alikes": [
+      {
+        "slug": "large-patch",
+        "difference": "Large patch has a yellow-to-orange edge and rotted leaf bases that pull out easily; cold browning has no ring and is worst in open spots",
+        "next_photo": "A close-up of blades pulled from the edge of the brown area, showing their bases.",
+        "photo_can_confirm": false
+      },
+      {
+        "slug": "drought-irrigation-stress",
+        "difference": "Dry grass folds, turns blue-gray and greens up within days of watering; cold browning follows a cold night and watering does not bring it back",
+        "next_photo": "A wide photo of the brown area a few days after watering it well.",
+        "photo_can_confirm": false
+      }
+    ],
+    "where": [
+      "lawn-garden"
+    ],
+    "looks": [
+      "wilting-dieback"
+    ],
+    "verdict": "watch",
+    "role": "plant_disorder",
+    "risk": "low",
+    "action": "fix_conditions",
+    "season_basis": "observed",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "occasional",
+    "active_months": [
+      12,
+      1,
+      2
+    ],
+    "peak_months": [
+      1
+    ],
+    "service": {
+      "line": "none",
+      "key": null,
+      "label": "No Treatment Needed",
+      "inspection_first": false,
+      "referral": null
+    },
+    "urgency": "low",
+    "copy": {
+      "what_it_means": "Grass that browns soon after a cold night, worst in the open spots, suggests cold stress, but a photo cannot tell resting grass from dead grass. Most lawns green up again in spring. Water lightly, mow high and hold off on fertilizer until then.",
+      "fact": "Brown grass is not always dead grass: warm-season lawns can brown in the cold and grow back from the same runners in spring."
+    },
+    "tech_notes": "Ask about the last cold night. Tug a few blades at the edge to rule out large patch. Do not fertilize to green it up; wait for spring growth. Mow at the highest height for the grass and never scalp it. Stay off frozen or thawing turf. Judge what is dead in spring, before replacing any sod.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://gardeningsolutions.ifas.ufl.edu/lawns/problems-and-solutions/cold-damage-to-turf/",
+      "https://gardeningsolutions.ifas.ufl.edu/lawns/maintenance-and-care/how-to-help-your-lawn-survive-the-chill/",
+      "https://www.lsuagcenter.com/topics/lawn_garden/commercial_horticulture/turfgrass/management-practices/cultural-maintenance-practices/winter-injury"
+    ],
+    "verification": [],
+    "review": {
+      "status": "owner_approved",
+      "notes": "",
+      "approval_hash": "1cfd9d10d0d1ca9246dfdda37e8d249e4018411efb5b796faa1cc6442b2ce795"
+    },
+    "condition": {
+      "hosts": [
+        "turf"
+      ],
+      "signs": [],
+      "symptoms": [
+        "Grass looks wilted, then turns white, tan or brown after a cold night",
+        "Worst in the most open spots; grass under cover stays greener",
+        "Damaged grass may mat down flat and smell rotten"
+      ],
+      "required_signature": {
+        "text": "The browning followed a cold night, and a plug kept warm shows whether the grass is alive. A photo cannot tell resting grass from dead grass.",
+        "elements": [
+          "Grass looks wilted, then turns white, tan or brown after a cold night",
+          "Worst in the most open spots; grass under cover stays greener"
+        ],
+        "confirmable_by": "field_test"
+      },
+      "field_tests": [
+        {
+          "name": "Warm plug test",
+          "who": "technician",
+          "how": "Cut a small plug with its roots, pot it, and keep it in a warm, sunny spot.",
+          "reads_as": "New growth means the grass was only resting. No growth points to dead grass."
+        },
+        {
+          "name": "Tug test",
+          "who": "customer",
+          "how": "Grab a handful of blades at the edge of the brown area and pull gently.",
+          "reads_as": "Blades that slide out with dark, soft bases point to large patch instead."
+        }
+      ],
+      "differentials": [
+        {
+          "slug": "chinch-bug",
+          "difference": "Chinch bugs do their damage in hot, sunny spots, with bugs at the edge; cold browning follows a cold night, with no bugs.",
+          "next_observation": "Pour soapy water on the edge of the patch and watch for small black-and-white bugs climbing up in a few minutes, or a technician checks.",
+          "photo_can_confirm": false
+        }
+      ],
+      "site_factors": [
+        "cold_event"
+      ],
+      "outcome": "cultural_fix",
+      "recovery_note": "Most lawns green up again as spring warms. Spots that stay brown may need plugs or sod."
+    }
+  },
+  {
     "slug": "transplant-shock",
     "kind": "disorder",
     "common_name": "Transplant Shock",

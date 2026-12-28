@@ -3432,11 +3432,15 @@ async function resolveLineDiscount(input, baseAmount, customer, serviceContext =
 // tiered/dues member does, not the flat nonmember price. The caller is
 // responsible for only ever setting this from evidence that already passed
 // the active-customer guard (activeCustomerHasLiveRecurringCoverage).
+// alreadyOnPlan: that same live-coverage evidence, for the minimum. A customer already on a plan pays at least $149, as on an
+// estimate (owner 2026-12-28 "Yes", one-time-minimum.js); one buying a first plan with this booking keeps $199.
 // Returns null when the caller's own catalog fallback should apply as-is.
-function mosquitoOneTimeDefaultPrice(customer, catalogBasePrice = null, { recurringOverride = false } = {}) {
-  const isRecurringCustomer = !!recurringOverride || hasMembership(customer || {});
+function mosquitoOneTimeDefaultPrice(customer, catalogBasePrice = null, { recurringOverride = false, alreadyOnPlan } = {}) {
+  const isMember = hasMembership(customer || {});
+  const isRecurringCustomer = !!recurringOverride || isMember;
+  const planCustomerMinimum = customer?.active !== false && (isMember || alreadyOnPlan === true);
   const lotSqFt = Number(customer?.lot_sqft);
-  if (Number.isFinite(lotSqFt) && lotSqFt > 0) {
+  if (lotSqFt > 0) {
     try {
       const { priceOneTimeMosquito } = require('../services/pricing-engine');
       // Gross lot only: the customer row has no footprint source —
@@ -3446,23 +3450,24 @@ function mosquitoOneTimeDefaultPrice(customer, catalogBasePrice = null, { recurr
       // therefore sit one step above the estimate path for the same
       // property; the estimate path stays the precise one and the operator
       // can always override the price.
-      const quote = priceOneTimeMosquito({ lotSqFt }, { isRecurringCustomer });
+      const quote = priceOneTimeMosquito({ lotSqFt }, { isRecurringCustomer, planCustomerMinimum });
       const price = Number(quote?.price);
-      if (Number.isFinite(price) && price > 0) return price;
+      if (price > 0) return price;
     } catch (e) {
       logger.warn(`[schedule] mosquito ladder default failed, using catalog price: ${e.message}`);
     }
   }
   const base = Number(catalogBasePrice);
-  if (!Number.isFinite(base) || base <= 0) return null;
+  if (!(base > 0)) return null;
   if (!isRecurringCustomer) return null;
   const { WAVEGUARD, ONE_TIME } = require('../services/pricing-engine/constants');
-  const rate = Number(WAVEGUARD?.recurringCustomerOneTimePerk) || 0;
+  const rate = Number(WAVEGUARD.recurringCustomerOneTimePerk);
   if (!(rate > 0)) return null;
   // The one-time minimum binds after the perk here too, as in the engine
-  // (owner 2026-10-25: a member's visit is $199, not $169), but never lifts a
+  // ($199, or $149 for a customer already on a plan), but never lifts a
   // member above the catalog price a non-member pays.
-  const floor = Math.max(0, Number(ONE_TIME?.mosquito?.floor) || 0);
+  const { oneTimeMinimum } = require('../services/pricing-engine/one-time-minimum');
+  const floor = oneTimeMinimum(Math.max(0, Number(ONE_TIME.mosquito.floor) || 0), planCustomerMinimum);
   return Math.min(base, Math.max(floor, Math.round(base * (1 - rate))));
 }
 
@@ -3519,7 +3524,9 @@ async function assertWdoTableHomeUnchanged(table, { customerId, propertyId = nul
 // booking price the same home the same way.
 async function blankLineServerPrice(service, context) {
   if (service?.service_key === 'mosquito_one_time') {
-    return mosquitoOneTimeDefaultPrice(context.customer, service.base_price, { recurringOverride: context.recurringMembershipBooking });
+    return mosquitoOneTimeDefaultPrice(context.customer, service.base_price, {
+      recurringOverride: context.recurringMembershipBooking, alreadyOnPlan: context.alreadyOnPlan,
+    });
   }
   if (!isWdoInspectionService(service) || !context.customer?.id) return null;
   if (context.wdoTable === undefined) {
@@ -3548,7 +3555,7 @@ router.get('/mosquito-onetime-quote', requireAdmin, async (req, res, next) => {
     }
     const customer = await db('customers')
       .where({ id: customerId })
-      .first('id', 'lot_sqft', 'waveguard_tier', 'monthly_rate');
+      .first('id', 'active', 'lot_sqft', 'waveguard_tier', 'monthly_rate');
     if (!customer) throw httpError(404, 'Customer not found');
     const catalogRow = await db('services')
       .where({ service_key: 'mosquito_one_time' })
@@ -3735,7 +3742,7 @@ function bookingCreatesWaveGuardCoverage({ isRecurring, isCallback, serviceType,
   return uniqueServiceFamilies(detectWaveGuardPlanKeys(row)).length > 0;
 }
 
-async function buildAppointmentPricing({ serviceRecord, serviceType, serviceId, estimatedPrice, primaryLinePrice, primaryLineDiscount, serviceAddons, discountId, discountType, discountAmount, customer, recurringMembershipBooking = false, refillContext = null, wdoTable, wdoExpectedPrice, conn = db }) {
+async function buildAppointmentPricing({ serviceRecord, serviceType, serviceId, estimatedPrice, primaryLinePrice, primaryLineDiscount, serviceAddons, discountId, discountType, discountAmount, customer, recurringMembershipBooking = false, alreadyOnPlan, refillContext = null, wdoTable, wdoExpectedPrice, conn = db }) {
   if (discountType && !discountId) {
     throw httpError(400, 'discountId is required for appointment-level discounts');
   }
@@ -3762,7 +3769,7 @@ async function buildAppointmentPricing({ serviceRecord, serviceType, serviceId, 
   // reads it again. A booking screen that showed a blank WDO line's price
   // passes it as `wdoExpectedPrice`: a different price, or no WDO line to
   // check it against, refuses (409) before any write (wdoPriceCheck).
-  const serverPricing = { customer, recurringMembershipBooking, refillContext, conn, wdoTable };
+  const serverPricing = { customer, recurringMembershipBooking, alreadyOnPlan, refillContext, conn, wdoTable };
   const wdoCheck = wdoPriceCheck(wdoExpectedPrice);
   // The main line at a base price: its line discount and its net.
   const priceMainLine = async (base) => {
@@ -11114,9 +11121,7 @@ async function scheduleCreateHandler(req, res, next) {
               excludeStatuses: ADMIN_OCCUPANCY_EXCLUDE_STATUSES,
               technicianId: boosterData.technician_id || null, // see the parent probe
             });
-            if (boosterClash.length) {
-              bookingWarnings.push(slotOverlapWarning(boosterDate));
-            }
+            if (boosterClash.length) bookingWarnings.push(slotOverlapWarning(boosterDate));
           }
           const [boosterRow] = await trx('scheduled_services').insert(boosterData).returning('*');
           approvalRows.push(boosterRow);
@@ -11127,6 +11132,7 @@ async function scheduleCreateHandler(req, res, next) {
           createdAppointments.push({ id: boosterRow.id, date: boosterDate, confirmation: false });
         }
       }
+      await require('../services/corrects-visit').linkIfReservice(trx, approvalRows);
 
       // Prepaid stamping records financial state, so it belongs in the same
       // transaction as the appointment series. If it fails, no appointment rows
@@ -18910,9 +18916,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
           const date = dateOnly(row.scheduled_date);
           if (!lockedRecurrenceDates.has(date)
             || !arrivalRouteFenceKeys.has(`${row.technician_id || 'unassigned'}:${date}`)) {
-            throw Object.assign(httpError(409, 'Appointments changed routes while saving — reload and save again.'), {
-              code: 'VISIT_CHANGED_RETRY',
-            });
+            throw Object.assign(httpError(409, 'Appointments changed routes while saving — reload and save again.'), { code: 'VISIT_CHANGED_RETRY' });
           }
           const start = normalizeHHMM(row.window_start);
           if (!start) continue;
@@ -18944,6 +18948,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         await require('../services/scheduling/arrival-route').placeMovedVisit(trx, { serviceId: req.params.id, staffSave: true, lateDays: true });
       }
       await require('../services/scheduling/same-hour-tie-order').reconcileSameHourTiesAfterStaffEdit(trx, { scheduleMoveForNotice, assignmentNeedsChange, routeNumberTyped, commsPeek });
+      await require('../services/corrects-visit').syncReserviceLinks(trx, [req.params.id, ...addressUpdatedIds], { wholePlan: true });
       onSiteContactChanged = (await require('../services/onsite-contact').saveOnSiteContactInTx(trx, { scheduledServiceId: req.params.id, parsed: parsedEditOnSiteContact, updatedBy: req.technicianId })).changed;
       // Every refusal in this handler has passed: only now do the Stripe cancels of the planned session
       // release run (they are external and cannot roll back with a rejected edit).

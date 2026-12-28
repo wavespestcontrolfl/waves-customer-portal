@@ -396,7 +396,7 @@ async function processReceiptDeliveryJob(job) {
       : receiptKillSwitch
         ? { ok: false, error: 'receipt_opted_out' }
         : await sendReceiptEmail(invoice.id, {
-          idempotencyKey: `receipt_email_auto:${invoice.id}`,
+          idempotencyKey: await require('./receipt-round').autoReceiptEmailKey(invoice.id),
           billingDeliveryCategory: 'payment_receipt',
         }).catch((err) => ({ ok: false, error: err.message }));
     if (actionableEmailFailure(emailResult)) {
@@ -475,8 +475,8 @@ async function processDueReceiptDeliveryJobs({ limit = 10, id = workerId() } = {
 // (receipt_delivery_jobs, unique per invoice, no invoice foreign key) is the commit point every operator receipt send passes before it
 // sends, and the session lock in receipt-send-lock.js is held only by the operator send. So a sender takes this lock inside its claim transaction and
 // re-reads the invoice status under it (claimReceiptJobForOperatorSend, requirePaid), and Undo (invoice-manual-payment-undo.js) takes it
-// before its invoice row lock and probes for a claim under it: either Undo commits first and the sender sees the reopened invoice and
-// claims nothing, or the claim commits first and Undo sees it and refuses. Held only for the length of the claim insert, never across a
+// before its invoice row lock and probes for a running claim under it: either Undo commits first and the sender sees the reopened invoice
+// and claims nothing, or the claim commits first and Undo sees it and refuses until it has finished. Held only for the length of the claim insert, never across a
 // send. Lock order for Undo: combined-session lock, this lock, invoice row. The claim takes only this lock (its invoice read is unlocked).
 async function lockInvoiceReceiptClaim(trx, invoiceId) {
   await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['invoice-receipt-claim', String(invoiceId)]);

@@ -105,6 +105,9 @@ function captionsOf(post) {
   return Object.fromEntries(openSites(post).map((site) => [site, typeof stored[site] === 'string' ? stored[site] : (post.description || post.title || '')]));
 }
 
+// Next on the page, soonest first.
+const waitingPosts = () => db('social_media_posts').whereIn('publish_status', WAITING).whereNotNull('scheduled_for').orderBy('scheduled_for').limit(LIST_MAX);
+
 async function listPosts({ offset = 0 } = {}) {
   const recent = new Date(Date.now() - RECENT_FAILURE_DAYS * 86400000);
   const [notPosted, next, posted] = await Promise.all([
@@ -113,7 +116,7 @@ async function listPosts({ offset = 0 } = {}) {
       // A failed share that was never scheduled has no Fix; it ages out.
       .orWhere((q) => q.where('status', 'failed').whereNull('publish_status').where('created_at', '>', recent))
       .orderBy('created_at', 'desc').limit(LIST_MAX),
-    db('social_media_posts').whereIn('publish_status', WAITING).whereNotNull('scheduled_for').orderBy('scheduled_for').limit(LIST_MAX),
+    waitingPosts(),
     db('social_media_posts').where('status', 'published')
       .orderByRaw('COALESCE(published_at, created_at) DESC, id').offset(offset).limit(POSTED_PAGE + 1),
   ]);
@@ -231,4 +234,4 @@ async function dismissPost(id) {
   await closeBell(id, 'Left unposted');
 }
 
-module.exports = { headlineOf, postedResults, listPosts, parkUnposted, fixPost, dismissPost };
+module.exports = { waitingPosts, present, headlineOf, postedResults, listPosts, parkUnposted, fixPost, dismissPost };

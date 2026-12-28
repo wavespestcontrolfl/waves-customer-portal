@@ -1050,11 +1050,8 @@ async function completeProjectBackedService({
 
     // Attach photos captured before closeout while the visit lock is still
     // held, so durable uploads cannot remain indefinitely in staging.
-    await promoteStagedServicePhotos({
-      scheduledServiceId: scheduledService.id,
-      serviceRecordId: serviceRecord.id,
-      knex: trx,
-    });
+    await promoteStagedServicePhotos({ scheduledServiceId: scheduledService.id, serviceRecordId: serviceRecord.id, knex: trx });
+    await require('./corrects-visit').linkIfReservice(trx, scheduledService);
 
     const followupAlert = await createProjectFollowupAlert({
       scheduledService,

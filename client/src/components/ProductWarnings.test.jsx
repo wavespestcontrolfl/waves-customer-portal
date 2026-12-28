@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Product warnings on the visit screens follow one switch (GATE_TECH_ALERTS, read as the `tech_alerts` flag). Each case is drawn
+// Product warnings on the visit screens follow the `tech_alerts` flag, which the server sends false for everyone. Each case is drawn
 // twice: with the switch on the warning shows as it always did, with it off it is gone and what is not a warning stays.
 import React from "react";
 import { cleanup, render } from "@testing-library/react";

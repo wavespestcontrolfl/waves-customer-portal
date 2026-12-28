@@ -2428,7 +2428,7 @@ async function sendNoShowFeeReceipt({ invoice, customerId, amount, feeLabel, rea
       // dedupe against this delivered one instead of emailing a second
       // copy of the receipt.
       const emailResult = await require('./invoice-email').sendReceiptEmail(invoice.id, {
-        idempotencyKey: `receipt_email_auto:${invoice.id}`,
+        idempotencyKey: await require('./receipt-round').autoReceiptEmailKey(invoice.id),
         billingDeliveryCategory: 'payment_receipt',
       });
       if (emailResult?.ok) {
