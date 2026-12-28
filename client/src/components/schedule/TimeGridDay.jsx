@@ -1535,7 +1535,7 @@ export default function TimeGridDay({
   onViewAudit,
   owesCompletion,
   onViewCustomer,
-  onChange,
+  onChange, refreshing,
   onCreateSlot,
   onDateChange,
   hideUnassignedRail = false,
@@ -1564,6 +1564,9 @@ export default function TimeGridDay({
     setPending(null);
     setDragging(null);
   }, [date]);
+
+  // A saved change stands where it was dropped until the day is read again (`refreshing`): the visit never goes back first.
+  useEffect(() => { if (!refreshing) setOptimistic(null); }, [refreshing]);
 
   const allServices = optimistic || services;
 
@@ -1737,7 +1740,6 @@ export default function TimeGridDay({
           return result;
         });
       }
-      setOptimistic(null);
       setPending(null);
       onChange?.();
     } catch (err) {
@@ -1790,7 +1792,6 @@ export default function TimeGridDay({
       if (Array.isArray(resizeResult?.warnings) && resizeResult.warnings.length) {
         showScheduleSaveNotice(`Resized.\n\n${resizeResult.warnings.join('\n\n')}`);
       }
-      setOptimistic(null);
       onChange?.();
     } catch (err) {
       showScheduleSaveNotice('Resize failed: ' + err.message);

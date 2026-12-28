@@ -5,7 +5,7 @@ import useDispatchReadiness from './useDispatchReadiness';
 
 const service = (id, status = 'confirmed') => ({ id, status });
 const response = visits => ({ ok: true, json: async () => ({ enabled: true, visits }) });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe('page readiness reader', () => {
   it('fetches bounded batches once for both layouts and skips completed visits', async () => {

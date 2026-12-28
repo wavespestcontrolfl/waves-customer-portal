@@ -1,22 +1,8 @@
 // admin-ui-standard: v1
-import { CalendarDays } from 'lucide-react';
-import { etDateString, formatETDateOnly } from '../../lib/timezone';
+import { etDateString } from '../../lib/timezone';
 import MobileDayStrip from './MobileDayStrip';
 import ScheduleClientSearch from './ScheduleClientSearch';
 import './phoneSchedule.css';
-
-// The day's controls while its first visits load.
-export function PendingDayControls({ date, onToday }) {
-  return (
-    <div className="route-date-controls">
-      <button type="button" className="route-calendar" onClick={onToday} aria-label="Go to today">
-        <CalendarDays aria-hidden="true" size={19} />
-        <span>{formatETDateOnly(date, { weekday: 'short', month: 'short', day: 'numeric' })}</span>
-        Today
-      </button>
-    </div>
-  );
-}
 
 // The phone's Schedule is one day (owner 2026-12-24): the search, then the days to slide and tap.
 export default function PhoneScheduleDay({ date, onSelect, onAppointment }) {

@@ -2,11 +2,11 @@
 // Every upcoming visit nobody has yet, one slide each, in the phone Schedule's card beside the unbooked callers
 // (owner 2026-12-26). One tap on a name gives the visit to that technician; yellow is the one the booking rules
 // would pick. Office only. It texts no customer.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge, Button } from '../../components/ui';
 import { showScheduleSaveNotice } from '../../components/schedule/ScheduleSaveNotice';
-import useReadAgain from '../../hooks/useReadAgain';
+import useKeptRead from '../../hooks/useKeptRead';
 import { formatETDateOnly } from '../../lib/timezone';
 import { adminFetch } from '../../utils/admin-fetch';
 
@@ -78,27 +78,23 @@ export function UnassignedVisit({ visit, onAssign }) {
   );
 }
 
+export const readUnassignedVisits = async () => {
+  const res = await adminFetch('/admin/schedule/unassigned');
+  return Array.isArray(res?.visits) ? res.visits : [];
+};
+
 // The list and its one action, from what the Schedule page knows: a phone's day view, for the office, with a live
 // schedule. `data` is the day on screen: a visit given out there leaves the card at once.
 export function useUnassignedVisits({ phoneDay, isAdminRole, offlineSnapshotAt, data, refreshKey, onAssigned }) {
   const enabled = Boolean(phoneDay && isAdminRole && !offlineSnapshotAt);
-  const [visits, setVisits] = useState([]);
-  const [given, setGiven] = useState(0);
-  const [round, failed] = useReadAgain();
-  useEffect(() => {
-    if (!enabled) return undefined;
-    let current = true;
-    adminFetch('/admin/schedule/unassigned')
-      .then((res) => { if (current) setVisits(Array.isArray(res?.visits) ? res.visits : []); }, (err) => { if (current) failed(err); });
-    return () => { current = false; };
-  }, [enabled, refreshKey, given, round, failed]);
+  const { value: visits = [], change, reread, known, answered } = useKeptRead('unassigned', readUnassignedVisits, { enabled, again: refreshKey });
   const onAssign = useCallback(async (visit, technicianId) => {
     const saved = await adminFetch(`/admin/schedule/${visit.id}/assign`, { method: 'PUT', body: JSON.stringify({ technicianId }) });
-    setVisits((rows) => rows.filter((row) => row.id !== visit.id));
-    setGiven((count) => count + 1); // reads the list again: the next visit waiting, and suggestions for the routes as they are now
+    change((rows) => rows.filter((row) => row.id !== visit.id));
+    reread(); // reads the list again: the next visit waiting, and suggestions for the routes as they are now
     if (saved?.warnings?.length) showScheduleSaveNotice(`Assigned.\n\n${saved.warnings.join('\n\n')}`);
     onAssigned();
-  }, [onAssigned]);
+  }, [onAssigned, change, reread]);
   const taken = new Set((data?.services || []).filter((service) => service.technicianId).map((service) => service.id));
-  return { unassigned: enabled ? visits.filter((visit) => !taken.has(visit.id)) : [], onAssign };
+  return { unassigned: enabled ? visits.filter((visit) => !taken.has(visit.id)) : [], onAssign, known, answered };
 }

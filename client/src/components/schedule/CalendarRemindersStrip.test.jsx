@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import CalendarRemindersStrip, { EditReminderModal, ReminderModalPanel } from './CalendarRemindersStrip';
+import CalendarRemindersStrip, { EditReminderModal, ReminderModalPanel, useReminders } from './CalendarRemindersStrip';
+
+// The page reads the reminders and hands them to the strip.
+const Strip = ({ refreshKey, ...props }) => <CalendarRemindersStrip {...props} read={useReminders({ date: props.date, request: props.request, refreshKey })} />;
 
 afterEach(cleanup);
 
@@ -31,7 +34,7 @@ describe('CalendarRemindersStrip', () => {
     });
 
     render(
-      <CalendarRemindersStrip
+      <Strip
         date="2026-12-03"
         isAdmin
         currentUserId="admin-1"
@@ -72,7 +75,7 @@ describe('CalendarRemindersStrip', () => {
     });
 
     render(
-      <CalendarRemindersStrip
+      <Strip
         date="2026-12-03"
         isAdmin={false}
         currentUserId="t1"
@@ -122,7 +125,7 @@ describe('CalendarRemindersStrip', () => {
     });
 
     render(
-      <CalendarRemindersStrip
+      <Strip
         date="2026-12-03"
         isAdmin={false}
         currentUserId="t1"
@@ -194,7 +197,7 @@ describe('CalendarRemindersStrip', () => {
     });
 
     const { rerender } = render(
-      <CalendarRemindersStrip
+      <Strip
         date="2026-12-03"
         role="technician"
         staff={{ id: 't1' }}
@@ -206,7 +209,7 @@ describe('CalendarRemindersStrip', () => {
     expect(await screen.findByText('Morning check')).toBeTruthy();
 
     rerender(
-      <CalendarRemindersStrip
+      <Strip
         date="2026-12-03"
         role="technician"
         staff={{ id: 't1' }}
@@ -269,7 +272,7 @@ describe('CalendarRemindersStrip', () => {
     });
 
     const { rerender } = render(
-      <CalendarRemindersStrip date="2026-12-03" role="technician" staff={{ id: 't1' }} request={request} />
+      <Strip date="2026-12-03" role="technician" staff={{ id: 't1' }} request={request} />
     );
 
     expect(await screen.findByText('Day 1 reminder')).toBeTruthy();
@@ -278,7 +281,7 @@ describe('CalendarRemindersStrip', () => {
     fireEvent.click(screen.getByRole('button', { name: /Save Reminder/i }));
 
     rerender(
-      <CalendarRemindersStrip date="2026-12-04" role="technician" staff={{ id: 't1' }} request={request} />
+      <Strip date="2026-12-04" role="technician" staff={{ id: 't1' }} request={request} />
     );
     expect(await screen.findByText('Day 2 reminder')).toBeTruthy();
 
@@ -295,7 +298,7 @@ describe('CalendarRemindersStrip', () => {
     const request = vi.fn(async () => ({ reminders: [] }));
 
     const { container } = render(
-      <CalendarRemindersStrip
+      <Strip
         date="2026-12-04"
         isAdmin
         currentUserId="admin-1"
@@ -328,7 +331,7 @@ describe('CalendarRemindersStrip', () => {
 
     const onEdit = vi.fn();
     render(
-      <CalendarRemindersStrip
+      <Strip
         date="2026-12-04"
         isAdmin
         currentUserId="admin-1"
