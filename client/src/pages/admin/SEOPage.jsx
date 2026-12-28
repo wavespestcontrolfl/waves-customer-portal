@@ -2612,14 +2612,20 @@ function LegalAttestationLine({ p }) {
 // Raw POST that returns the parsed body even on non-2xx, so we can read the
 // structured {code}. (adminFetch throws on non-2xx and loses the code.)
 async function outreachPost(path, body) {
-  const r = await fetch(`${API_BASE}${path}`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body || {}),
-  });
+  let r;
+  try {
+    r = await fetch(`${API_BASE}${path}`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body || {}),
+    });
+  } catch {
+    // No answer at all (a dropped connection). Answer like a refusal, so the caller says so and is not left busy.
+    return { ok: false, status: 0, data: { error: "No answer from the server. Check your connection, then try again." } };
+  }
   let data = {};
   try {
     data = await r.json();
