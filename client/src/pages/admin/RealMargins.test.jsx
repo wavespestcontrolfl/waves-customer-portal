@@ -36,6 +36,14 @@ it("ranks no service with a third of its visits at no product cost, and marks on
   expect(screen.queryByText(/an hour, lawn/)).not.toBeInTheDocument();
 });
 
+it("names the larger gap, and ranks no service that a third of its visits have no time for", async () => {
+  const services = fixture.services.map((service) => (service.key === "pest" ? { ...service, noTime: 20 } : service));
+  adminFetch.mockImplementation(() => answer({ ...fixture, services }));
+  show();
+  expect(await screen.findByText("20 of 40 without time")).toHaveClass("text-alert-fg");
+  expect(screen.queryByText(/an hour, lawn/)).not.toBeInTheDocument();
+});
+
 it("ranks only services with enough visits and takes the office bills off one month", async () => {
   show();
   expect(await screen.findByText("Pest keeps $91 an hour, lawn $72")).toBeInTheDocument();

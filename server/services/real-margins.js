@@ -64,7 +64,7 @@ const ledger = (db, from, to) => db('job_costs as jc')
 
 const visitRows = (db, from, to) => ledger(db, from, to)
   .select('jc.scheduled_service_id', 'jc.technician_id', 'jc.service_date', 'jc.service_type', 'jc.revenue', 'jc.labor_cost', 'jc.drive_cost',
-    'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'jc.service_record_id',
+    'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'jc.service_record_id', 'sr.structured_notes',
     db.raw('(COALESCE(ss.is_callback, false) OR COALESCE(sr.is_callback, false)) AS is_callback'));
 
 /** The loaded labor rate a visit of a given day was costed at, read once per rate change. */
@@ -80,24 +80,25 @@ const droveTo = (visit) => num(visit.charged_drive_minutes ?? visit.drive_cost) 
 async function drivesByVisit(db, rows) {
   const ids = rows.filter((row) => row.scheduled_service_id && droveTo(row)).map((row) => row.scheduled_service_id);
   const legs = await db('visit_gps_legs').where({ status: 'matched' }).whereIn('scheduled_service_id', ids).orderBy('scheduled_service_id')
-    .select('scheduled_service_id', 'leg_group_key', 'drive_minutes', 'drive_miles', 'shared_stop_count');
+    .select('scheduled_service_id', 'leg_group_key', 'technician_id', 'service_date', 'drive_minutes', 'drive_miles', 'shared_stop_count');
   const taken = new Set();
   return new Map(legs.map((leg) => {
-    const first = !taken.has(leg.leg_group_key);
-    taken.add(leg.leg_group_key);
+    const trip = [leg.leg_group_key, leg.technician_id, dateOnlyString(leg.service_date)].join();
+    const first = !taken.has(trip);
+    taken.add(trip);
     return [leg.scheduled_service_id, first ? jobCosting.driveOfLeg(leg) : NO_DRIVE];
   }));
 }
 
 /** Products applied on a visit that its costing could not price, by service record. They cost $0 in the ledger and are not in its list. */
 async function uncostedByRecord(db, rows) {
-  const costed = new Map(rows.filter((row) => row.service_record_id).map((row) => [row.service_record_id, new Set((row.products_used || []).map((used) => used.product_id))]));
-  const applied = await db('property_application_history').whereIn('service_record_id', [...costed.keys()]).whereNull('retracted_at').whereNotNull('product_id')
-    .select('service_record_id', 'product_id', 'quantity_applied', 'quantity_unit');
-  const left = applied.filter((use) => !costed.get(use.service_record_id).has(use.product_id));
-  const byRecord = new Map(left.map((use) => [use.service_record_id, []]));
-  for (const use of left) byRecord.get(use.service_record_id).push({ product_id: use.product_id, qty: use.quantity_applied, unit: use.quantity_unit, line: 0 });
-  return byRecord;
+  const records = rows.filter((row) => row.service_record_id);
+  const applied = await db('property_application_history').whereIn('service_record_id', records.map((row) => row.service_record_id)).whereNull('retracted_at')
+    .select('service_record_id', 'product_id', 'service_product_id', 'quantity_applied', 'quantity_unit');
+  const byRecord = new Map(records.map((row) => [row.service_record_id, []]));
+  for (const use of applied) byRecord.get(use.service_record_id).push(use);
+  return new Map(records.map((row) => [row.service_record_id, jobCosting.uncostedApplications(byRecord.get(row.service_record_id), row.structured_notes, row.products_used || [])
+    .map((use) => ({ product_id: use.product_id, qty: use.quantity_applied, unit: use.quantity_unit, line: 0 }))]));
 }
 
 /** Today's cost card of every technician in the visits, or the owner's card for one who has none. */
@@ -112,40 +113,45 @@ async function cardsByTechnician(db, technicianIds, today) {
 
 const DEFAULT_DRIVE = { minutes: jobCosting.DEFAULT_DRIVE_MINUTES_PER_STOP, miles: jobCosting.DEFAULT_DRIVE_MILES_PER_STOP };
 
-/** Minutes on the job. A cost row typed in by hand has no visit, and its labor was not worked out at the loaded rate, so its time is not known. */
-function onJobMinutes(visit, rateOn) {
-  if (visit.charged_on_job_minutes != null) return num(visit.charged_on_job_minutes);
-  return visit.scheduled_service_id ? (num(visit.labor_cost) / rateOn(dateOnlyString(visit.service_date))) * 60 : 0;
-}
-
 /** One visit's minutes, and its time in cents on both bases. */
-function priceVisit(visit, { rateOn, drives, uncosted, cards, buyerRate }) {
-  const onJob = onJobMinutes(visit, rateOn);
+function timeOf(visit, { rateOn, drives, cards, buyerRate }) {
+  // A cost row typed in by hand has no visit and no minutes to price again, so both columns keep the costs typed.
+  if (!visit.scheduled_service_id) {
+    const typed = { labor: toCents(visit.labor_cost), drive: toCents(visit.drive_cost), van: 0 };
+    return { onJob: 0, drive: 0, drove: false, tracked: false, yours: typed, buyer: typed };
+  }
+  const onJob = visit.charged_on_job_minutes != null ? num(visit.charged_on_job_minutes) : (num(visit.labor_cost) / rateOn(dateOnlyString(visit.service_date))) * 60;
   const drove = droveTo(visit);
   const leg = drives.get(visit.scheduled_service_id);
   const drive = drove ? leg || DEFAULT_DRIVE : NO_DRIVE;
   const card = cards.get(visit.technician_id);
-  const products = toCents(visit.products_cost);
-  const other = toCents(visit.total_cost) - toCents(visit.labor_cost) - toCents(visit.drive_cost) - products;
   return {
-    month: dateOnlyString(visit.service_date).slice(0, 7),
-    key: serviceKeyOf(visit),
-    billed: toCents(visit.revenue),
-    products,
-    other,
     onJob,
     drive: drive.minutes,
     drove,
     tracked: drove && Boolean(leg),
-    listed: [...(visit.products_used || []), ...(uncosted.get(visit.service_record_id) || [])],
-    noProducts: products === 0 && !NO_PRODUCTS_EXPECTED.test(visit.service_type),
-    noTime: onJob === 0,
     yours: card && {
       labor: Math.round((onJob / 60) * card.laborPerWorkedHourCents),
       drive: Math.round((drive.minutes / 60) * card.laborPerWorkedHourCents + (drive.miles * card.vehicle.perMileTenThousandths) / 100),
       van: Math.round(((onJob + drive.minutes) / 60) * card.vehicle.fixedPerWorkedHourCents),
     },
     buyer: { labor: Math.round((onJob / 60) * buyerRate * 100), drive: Math.round((drive.minutes / 60) * buyerRate * 100), van: 0 },
+  };
+}
+
+function priceVisit(visit, context) {
+  const time = timeOf(visit, context);
+  const products = toCents(visit.products_cost);
+  return {
+    ...time,
+    month: dateOnlyString(visit.service_date).slice(0, 7),
+    key: serviceKeyOf(visit),
+    billed: toCents(visit.revenue),
+    products,
+    other: toCents(visit.total_cost) - toCents(visit.labor_cost) - toCents(visit.drive_cost) - products,
+    listed: [...(visit.products_used || []), ...(context.uncosted.get(visit.service_record_id) || [])],
+    noProducts: products === 0 && !NO_PRODUCTS_EXPECTED.test(visit.service_type),
+    noTime: time.onJob === 0,
   };
 }
 

@@ -7,8 +7,8 @@ export const money = (n) => `${n < 0 ? "-" : ""}$${Math.abs(Math.round(n)).toLoc
 export const plural = (n, noun) => `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
 const inside = (name) => name.charAt(0).toLowerCase() + name.slice(1);
 
-/** A service whose margin can be judged: enough visits, and under a third of them have no product cost. */
-export const sure = ({ visits, noProducts }) => visits >= ENOUGH && noProducts * 3 < visits;
+/** A service whose margin can be judged: enough visits, and under a third of them with no product cost or no time. */
+export const sure = ({ visits, noProducts, noTime }) => visits >= ENOUGH && Math.max(noProducts, noTime) * 3 < visits;
 
 /** What each service keeps for an hour of work and driving, most first. A service that cannot be judged is not ranked. */
 export function perHour(services, buyerRate) {
@@ -41,9 +41,9 @@ export function afterOffice({ month, bills, buyer }) {
 
 export const tooFew = ({ visits }) => visits < ENOUGH;
 
-/** The one problem worth a line on a closed row. `alert` when it touches a third or more of the visits. */
+/** The one problem worth a line on a closed row, the larger of the two. `alert` when it touches a third or more of the visits. */
 export function problem({ visits, noProducts, noTime }) {
-  const [n, what] = noProducts > 0 ? [noProducts, "products"] : [noTime, "time"];
+  const [n, what] = noProducts >= noTime ? [noProducts, "products"] : [noTime, "time"];
   return visits > 0 && n > 0 ? { text: `${n} of ${visits} without ${what}`, alert: n * 3 >= visits } : null;
 }
 

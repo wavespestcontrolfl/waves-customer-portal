@@ -140,7 +140,13 @@ postgres('real margins (live Postgres)', () => {
     await visit('2026-12-01', 'Mosquito Service', { ...costs, drive_cost: 8 }, { leg, scheduled: { id: ids[1] } });
     let margins = await read();
     expect([serviceOf(margins, 'lawn').driveMinutes, serviceOf(margins, 'mosquito').driveMinutes]).toEqual([0, 30]);
+    const other = randomUUID();
+    await trx('technicians').insert({ id: other, name: 'Second Tech' });
+    await trx('visit_gps_legs').where({ scheduled_service_id: ids[1] }).update({ technician_id: other });
     await trx('job_costs').update({ drive_cost: 8 });
+    margins = await read(); // two technicians drove there: two trips
+    expect([serviceOf(margins, 'lawn').driveMinutes, serviceOf(margins, 'mosquito').driveMinutes]).toEqual([30, 30]);
+    await trx('visit_gps_legs').where({ scheduled_service_id: ids[1] }).update({ technician_id: technicianId });
     margins = await read();
     expect([serviceOf(margins, 'lawn').driveMinutes, serviceOf(margins, 'mosquito').driveMinutes]).toEqual([30, 0]);
   });
@@ -152,18 +158,22 @@ postgres('real margins (live Postgres)', () => {
     const applied = (product_id, more) => trx('property_application_history').insert({ customer_id: customerId, service_record_id: record.id, product_id, application_date: '2026-12-03', quantity_applied: 2, quantity_unit: 'lb', ...more });
     await applied(costed);
     await applied(missed);
+    await applied(costed, { quantity_applied: 9, area_addon_key: 'sample_add_on' }); // a second use, of another amount, that was not costed
+    const corrected = randomUUID();
+    await trx('products_catalog').insert({ id: corrected, name: `Sample ${corrected}` });
+    await applied(corrected, { quantity_applied: 5 }); // costed at 3, corrected to 5 since
     await applied(takenBack, { retracted_at: '2026-12-04T12:00:00Z' });
-    await visit('2026-12-03', 'Lawn Care Service', { service_record_id: record.id, products_cost: 4, total_cost: 4, products_used: JSON.stringify([{ product_id: costed, qty: 2, unit: 'lb', line: 4 }]) });
+    await visit('2026-12-03', 'Lawn Care Service', { service_record_id: record.id, products_cost: 5, total_cost: 5, products_used: JSON.stringify([{ product_id: costed, qty: 2, unit: 'lb', line: 4 }, { product_id: corrected, qty: 3, unit: 'lb', line: 1 }]) });
     expect(serviceOf(await read(), 'lawn').productLines.map(({ id, cost, amounts, uses, unpriced }) => [id, cost, amounts[0].amount, uses, unpriced]))
-      .toEqual([[costed, 4, 2, 1, 0], [missed, 0, 2, 1, 1]]);
+      .toEqual([[costed, 4, 11, 2, 1], [corrected, 1, 3, 1, 0], [missed, 0, 2, 1, 1]]);
   });
 
-  it('does not guess the time of a cost row typed in by hand, and knows a callback flagged on the record alone', async () => {
-    await trx('job_costs').insert({ customer_id: customerId, service_date: '2026-12-02', service_type: 'Lawn Care Service', labor_cost: 11, total_cost: 11, revenue: 50, products_used: '[]' });
+  it('keeps the costs of a row typed in by hand, without guessing its time, and knows a callback flagged on the record alone', async () => {
+    await trx('job_costs').insert({ customer_id: customerId, service_date: '2026-12-02', service_type: 'Lawn Care Service', labor_cost: 11, drive_cost: 4, total_cost: 15, revenue: 50, products_used: '[]' });
     const [record] = await trx('service_records').insert({ customer_id: customerId, technician_id: technicianId, service_date: '2026-12-03', service_type: 'Lawn Care Service', status: 'completed', is_callback: true }).returning('id');
     await visit('2026-12-03', 'Lawn Care Service', { service_record_id: record.id, labor_cost: 40, total_cost: 40 });
     const margins = await read();
-    expect(serviceOf(margins, 'lawn')).toMatchObject({ visits: 1, onJobMinutes: 0, noTime: 1 });
+    expect(serviceOf(margins, 'lawn')).toMatchObject({ visits: 1, onJobMinutes: 0, noTime: 1, yours: { cost: 15, kept: 35 }, buyer: { cost: 15, kept: 35 } });
     expect(serviceOf(margins, 'returns')).toMatchObject({ visits: 1, onJobMinutes: 60 });
     expect(margins.reconciled).toBe(true);
   });
