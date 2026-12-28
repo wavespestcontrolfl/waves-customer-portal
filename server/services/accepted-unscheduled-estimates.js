@@ -8,7 +8,7 @@
 const { excludeAssessmentBookings } = require('./assessment-booking');
 const { isReService } = require('./re-service');
 const { etDateString } = require('../utils/datetime-et');
-const { stampCustomerLeft } = require('./customer-stages');
+const { loadCustomerLeft } = require('./customer-stages');
 
 const TERMINAL_UNBOOKED_STATUSES = Object.freeze(['cancelled', 'rescheduled', 'skipped', 'no_show']);
 const ACCEPT_WINDOW_SLACK_MS = 60 * 60 * 1000;
@@ -119,7 +119,7 @@ async function findAcceptedUnscheduledIds(conn, estimates = []) {
   }
 
   const visits = await loadCandidateVisits(conn, acceptedRows, linkedSvcIds);
-  const accepted = await stampCustomerLeft(conn, acceptedRows.map((e) => ({ id: String(e.id), customer_id: e.customer_id, created_at: e.accepted_at || e.created_at })));
+  const accepted = await loadCustomerLeft(conn, acceptedRows.map((e) => ({ id: String(e.id), customer_id: e.customer_id, created_at: e.accepted_at || e.created_at })));
   const left = new Set(accepted.filter((e) => e.customer_left_at).map((e) => e.id));
   const unscheduled = new Set();
   for (const e of acceptedRows) {

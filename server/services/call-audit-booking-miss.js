@@ -9,7 +9,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { raiseAdminAlert, cutAtWord, MAX_HEADLINE_CHARS } = require('./admin-alert-compose');
 const { etDateString } = require('../utils/datetime-et');
-const { stampCustomerLeft } = require('./customer-stages');
+const { loadCustomerLeft } = require('./customer-stages');
 
 const BELL_DEDUPE_PREFIX = 'call-booking-miss';
 const AUDIT_BELL_DEDUPE_PREFIX = `${BELL_DEDUPE_PREFIX}:audit:`;
@@ -268,7 +268,7 @@ async function runAuditBookingMissPass({ now, windowStart, remainingBudget }, de
       'processing_started_at', 'metadata', 'duration_seconds', 'recording_duration_seconds', 'bridged_at',
       db.raw(deps.liveDecisionSelect),
       db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"));
-  await stampCustomerLeft(db, calls);
+  await loadCustomerLeft(db, calls);
   const candidates = selectAuditMissCandidates(calls.filter((call) => !call.customer_left_at), findingsByCall, now, deps);
   if (!candidates.length) return { misses: 0, alerted: 0 };
   const { namesakes, accounts } = await deps.loadNamesakeAccounts(candidates);

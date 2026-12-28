@@ -22,7 +22,7 @@ const NotificationService = require('./notification-service');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { etDateString } = require('../utils/datetime-et');
 const { runExclusive } = require('../utils/cron-lock');
-const { stampCustomerLeft } = require('./customer-stages');
+const { loadCustomerLeft } = require('./customer-stages');
 
 const { isRealConversation } = require('./call-held-visits');
 const { AGREED_ONE_TIME_JOB_ALERT_PREFIX } = require('./call-one-time-job');
@@ -204,7 +204,7 @@ async function loadBookingCloseEvidence(db, bookingRows, wd) {
     'id', 'twilio_call_sid', 'recording_sid', 'customer_id', 'direction', 'created_at',
     'from_phone', 'to_phone', 'ai_extraction_enriched', 'metadata',
   );
-  await stampCustomerLeft(db, calls);
+  await loadCustomerLeft(db, calls);
   const callMap = new Map(calls.map((c) => [String(c.id), c]));
   const items = [];
   for (const row of bookingRows) {
@@ -495,7 +495,7 @@ async function runCallBookingRescueWatchdog({ db = defaultDb, now = new Date() }
           'duration_seconds', 'recording_duration_seconds', 'bridged_at',
           db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"),
         );
-      const calls = (await stampCustomerLeft(db, scanned || [])).filter((c) => !c.held_visit_dismissed_at && !c.customer_left_at);
+      const calls = (await loadCustomerLeft(db, scanned || [])).filter((c) => !c.held_visit_dismissed_at && !c.customer_left_at);
       const alreadyAlerted = async (dedupeKey) => Boolean(
         await db('notifications').where({ recipient_type: 'admin' }).whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey]).first('id'),
       );

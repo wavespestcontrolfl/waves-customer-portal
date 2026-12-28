@@ -63,7 +63,7 @@
  *   - for a confirmed row, the booking-miss bell's own verdict says the visit is on another day or time, is done,
  *     or the agreed day is long past (classifyOpenBookingMiss), so the list and the bell agree;
  *   - the office closed the call's triage cards;
- *   - the call's customer has left since the call (stampCustomerLeft, owner 2026-12-28): a cancelled plan takes its visits
+ *   - the call's customer has left since the call (loadCustomerLeft, owner 2026-12-28): a cancelled plan takes its visits
  *     off the calendar, which used to bring the call's old promise back;
  *   - the office pressed Dismiss on the row (owner 2026-11-01): dismissHeldVisit stamps
  *     call_log.metadata.held_visit_dismissed, and the call never shows again on any day.
@@ -92,7 +92,7 @@ const {
   NAMESAKE_LIVE_STATUSES: LIVE_STATUSES,
 } = require('./call-booking-miss-watchdog');
 const { etDateString } = require('../utils/datetime-et');
-const { stampCustomerLeft } = require('./customer-stages');
+const { loadCustomerLeft } = require('./customer-stages');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { callEndedWithNothingToDo } = require('./call-triage-flags');
 
@@ -461,7 +461,7 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
       db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at"));
   const candidates = heldCandidates(calls, dateET, now, { promisedCallIds, overdueDates });
   if (!candidates.length) return [];
-  await stampCustomerLeft(db, candidates.map((c) => c.call));
+  await loadCustomerLeft(db, candidates.map((c) => c.call));
 
   const confirmed = candidates.filter((c) => c.kind === 'confirmed');
   const { namesakes } = confirmed.length ? await loadNamesakeAccounts(confirmed) : { namesakes: new Map() };

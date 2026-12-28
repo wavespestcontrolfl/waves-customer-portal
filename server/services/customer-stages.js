@@ -58,7 +58,7 @@ function churnedAfter(customer, since) {
 // Marks each call_log row ({ customer_id, created_at }) whose linked customer has left since the call with
 // `customer_left_at`: nothing agreed on it is still to be booked (owner 2026-12-28). A call after the churn (a
 // customer coming back) and an unlinked call are never marked. Returns the same rows.
-async function stampCustomerLeft(conn, calls) {
+async function loadCustomerLeft(conn, calls) {
   const ids = [...new Set(calls.map((call) => call.customer_id).filter(Boolean))];
   if (!ids.length) return calls;
   const churned = await conn('customers').whereIn('id', ids).where({ pipeline_stage: 'churned' })
@@ -191,7 +191,7 @@ async function promoteCustomerOnBooking(database, customerId, { serviceType = nu
 }
 
 module.exports = {
-  churnedAfter, stampCustomerLeft,
+  churnedAfter, loadCustomerLeft,
   CUSTOMER_STAGES, FORMER_CUSTOMER_STAGES, ALL_PIPELINE_STAGES, whereLiveCustomer,
   CONVERSION_DATE_SQL, stageLifecycleStamps, promoteCustomerOnBooking,
 };
