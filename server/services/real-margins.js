@@ -10,6 +10,9 @@
  *   Yours        today's technician and vehicle cost cards (tech-cost-rates.js)
  *   Buyer        what a hired technician costs: the all-in pricing rate (global_labor_rate), van included
  *
+ * `measuredPct` is the share of a column's cost with a record behind it: a drive on GPS, a product logged, a bill, a job timed by the clock.
+ * The rest is an estimate: the owner's standard minutes or the booked length, a drive with no GPS, a default bait amount.
+ *
  * Money is in whole cents per visit, so every service adds up to the ledger. `reconciled` says that it does.
  * The plan beside it is planned-costs.js. Office bills are a line of their own (monthly-financial-snapshot.js), never inside a service.
  */
@@ -76,7 +79,7 @@ const ledger = (db, from, to) => finished(db).whereBetween('jc.service_date', [f
 
 const visitRows = (db, from, to) => ledger(db, from, to)
   .select('jc.id', 'jc.scheduled_service_id', 'jc.technician_id', 'jc.service_date', 'jc.service_type', 'jc.revenue', 'jc.labor_cost', 'jc.drive_cost',
-    'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'ss.service_key_snapshot', 'ss.service_category_snapshot', 'jc.service_record_id', 'sr.structured_notes',
+    'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'ss.estimated_duration_minutes', 'ss.service_key_snapshot', 'ss.service_category_snapshot', 'jc.service_record_id', 'sr.structured_notes',
     db.raw('(COALESCE(ss.is_callback, false) OR COALESCE(sr.is_callback, false)) AS is_callback'), db.raw(`${UNTREATED} AS untreated`));
 
 /** Finished visits that are on no service here: no cost row, or one this screen cannot count. A visit closed by hand skips the step that writes it. */
@@ -150,7 +153,7 @@ function timeOf(visit, { rateOn, drives, cards, buyerRate }) {
   // A cost row typed in by hand has no visit and no minutes to price again, so both columns keep the costs typed.
   if (!visit.scheduled_service_id) {
     const typed = { labor: toCents(visit.labor_cost), drive: toCents(visit.drive_cost), van: 0 };
-    return { onJob: 0, drive: 0, drove: false, tracked: false, yours: typed, buyer: typed };
+    return { onJob: 0, drive: 0, drove: false, tracked: false, timed: true, driveMeasured: true, yours: typed, buyer: typed };
   }
   const onJob = visit.charged_on_job_minutes != null ? num(visit.charged_on_job_minutes) : (num(visit.labor_cost) / rateOn(dateOnlyString(visit.service_date))) * 60;
   const leg = drives.get(visit.scheduled_service_id);
@@ -162,6 +165,9 @@ function timeOf(visit, { rateOn, drives, cards, buyerRate }) {
     drive: drive.minutes,
     drove,
     tracked: drove && Boolean(leg),
+    // Minutes equal to the booked length are the booked length: job costing falls back to it when nothing timed the job.
+    timed: jobCosting.standardLaborMinutesFor(visit) == null && Math.round(onJob) !== num(visit.estimated_duration_minutes),
+    driveMeasured: Boolean(leg),
     yours: card && cardCents(card, onJob, drive),
     buyer: { labor: Math.round((onJob / 60) * buyerRate * 100), drive: Math.round((drive.minutes / 60) * buyerRate * 100), van: 0 },
   };
@@ -189,6 +195,7 @@ function priceVisit(visit, context) {
     products,
     other: toCents(visit.total_cost) - toCents(visit.labor_cost) - toCents(visit.drive_cost) - products,
     listed: inCents([...visit.products_used, ...(context.uncosted.get(visit.service_record_id) || [])]),
+    guessedProducts: sum(visit.products_used.filter((used) => used.source === 'service_product_usage_default'), (used) => toCents(used.line)),
     noProducts: products === 0 && !visit.untreated && !NO_PRODUCTS_EXPECTED.test(visit.service_type),
     noTime: time.onJob === 0,
     plan: context.plans.get(visit.service_record_id),
@@ -201,6 +208,7 @@ function basisOf(visits, basis) {
   const [labor, drive, van] = ['labor', 'drive', 'van'].map((part) => sum(visits, (visit) => visit[basis][part]));
   const billed = sum(visits, (visit) => visit.billed);
   const cost = labor + drive + van + sum(visits, (visit) => visit.products + visit.other);
+  const measured = sum(visits, (visit) => (visit.timed ? visit[basis].labor + visit[basis].van : 0) + (visit.driveMeasured ? visit[basis].drive : 0) + visit.products - visit.guessedProducts + visit.other);
   // An hour's profit comes only from visits whose time is known: the others would add money and no hours.
   const timed = visits.filter((visit) => !visit.noTime);
   const hours = sum(timed, (visit) => visit.onJob + visit.drive) / 60;
@@ -210,6 +218,7 @@ function basisOf(visits, basis) {
     drive: drive / 100,
     van: van / 100,
     cost: cost / 100,
+    measuredPct: cost > 0 ? Math.round((measured / cost) * 100) : null,
     kept: (billed - cost) / 100,
     marginPct: billed > 0 ? Math.round(((billed - cost) / billed) * 1000) / 10 : null,
     keptPerHour: hours > 0 ? Math.round(timedKept / hours) / 100 : null,

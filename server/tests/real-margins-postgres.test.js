@@ -124,12 +124,29 @@ postgres('real margins (live Postgres)', () => {
     const margins = await read();
     const [lawn, mosquito] = ['lawn', 'mosquito'].map((key) => serviceOf(margins, key));
     expect(lawn).toMatchObject({ onJobMinutes: 60, driveMinutes: 30, trips: 1, trackedTrips: 1, billed: 100, products: 5, other: 0 });
+    // Measured: the GPS drive and the products. The hour on the job is the owner's standard.
     // Yours: $10 on the job, $5 driving + $5 miles, $3 van, $5 products. Buyer: $30 + $15 at the all-in rate, $5 products.
-    expect(lawn.yours).toEqual({ labor: 10, drive: 10, van: 3, cost: 28, kept: 72, marginPct: 72, keptPerHour: 48 });
-    expect(lawn.buyer).toEqual({ labor: 30, drive: 15, van: 0, cost: 50, kept: 50, marginPct: 50, keptPerHour: 33.33 });
+    expect(lawn.yours).toEqual({ labor: 10, drive: 10, van: 3, cost: 28, measuredPct: 54, kept: 72, marginPct: 72, keptPerHour: 48 });
+    expect(lawn.buyer).toEqual({ labor: 30, drive: 15, van: 0, cost: 50, measuredPct: 40, kept: 50, marginPct: 50, keptPerHour: 33.33 });
     expect(mosquito.yours).toEqual(lawn.yours);
     expect(mosquito.buyer).toEqual(lawn.buyer);
     expect(margins).toMatchObject({ buyerRate: 30, reconciled: true });
+  });
+
+  it('counts as measured only what has a record behind it', async () => {
+    const share = async (key) => serviceOf(await read(), key).buyer.measuredPct;
+    // An hour on the job is $30 and the default 10 minute drive has no GPS.
+    const hour = { labor_cost: 40, drive_cost: 8, total_cost: 48, revenue: 100 };
+    await visit('2026-12-10', 'Bed Bug Treatment Service', hour, { scheduled: { estimated_duration_minutes: 60 } }); // nothing timed it: the booked length
+    expect(await share('bed_bug')).toBe(0);
+    await visit('2026-12-11', 'Termite Trenching Service', hour, { scheduled: { estimated_duration_minutes: 90 } }); // timed by the clock
+    const { labor, cost } = serviceOf(await read(), 'termite').buyer;
+    expect(labor).toBe(30);
+    expect(await share('termite')).toBe(Math.round((30 / cost) * 100));
+    // Bait nobody logged is a default amount; the bill tied to the visit is real.
+    const bait = [{ product_id: randomUUID(), qty: 16, unit: 'g', line: 6, source: 'service_product_usage_default' }];
+    await visit('2026-12-12', 'Rodent Bait Station Service', { products_cost: 6, products_used: JSON.stringify(bait), total_cost: 10 }); // $4 of bills, no time
+    expect(await share('rodent')).toBe(40);
   });
 
   it('has no Yours column while the cost cards are switched off', async () => {

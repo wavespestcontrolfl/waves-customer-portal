@@ -52,6 +52,21 @@ function Costs({ service: { yours, buyer, billed, products, other, onJobMinutes,
   );
 }
 
+/** How much of the cost has a record behind it, and what has none at all. */
+function Basis({ service: { visits, noProducts, noTime, yours, buyer } }) {
+  const share = (of) => ({ yours: yours?.measuredPct == null ? "" : `${of(yours.measuredPct)}%`, buyer: buyer?.measuredPct == null ? "" : `${of(buyer.measuredPct)}%` });
+  const missing = (count) => `${count} of ${plural(visits, "visit")}`;
+  return (
+    <div>
+      <Heads>Where the costs come from</Heads>
+      <CostLine name="Measured" from="Tracked drives, logged products, bills" {...share((pct) => pct)} />
+      <CostLine name="Estimated" from="Standard minutes, untracked drives" {...share((pct) => 100 - pct)} />
+      {noProducts > 0 && <CostLine name="Missing products" from={missing(noProducts)} />}
+      {noTime > 0 && <CostLine name="Missing time" from={missing(noTime)} />}
+    </div>
+  );
+}
+
 /** What today's program and the 10-minute drive would cost for these visits, beside what they did, at the buyer's rate. */
 function BesidePlan({ service: { visits, trips, plan, buyer }, driveMinutes }) {
   const { products } = plan;
@@ -113,9 +128,9 @@ function Details({ service, free, driveMinutes }) {
   const line = byMonth(service.months);
   return (
     <div className="space-y-4 pb-4">
-      <div><Costs service={service} /><BesidePlan service={service} driveMinutes={driveMinutes} /><Products lines={service.productLines} /></div>
+      <div><Costs service={service} /><Basis service={service} /><BesidePlan service={service} driveMinutes={driveMinutes} /><Products lines={service.productLines} /></div>
       {line && <Exhibit card={false} className="px-4" headline={line}><SmoothLine label={line.sub} points={line.points} /></Exhibit>}
-      <div>{service.months.map((month) => <VisitsRow key={month.month} name={longMonth(`${month.month}-01`)} visits={month} free={free}><Costs service={month} /><BesidePlan service={month} driveMinutes={driveMinutes} /><Products lines={month.productLines} /></VisitsRow>)}</div>
+      <div>{service.months.map((month) => <VisitsRow key={month.month} name={longMonth(`${month.month}-01`)} visits={month} free={free}><Costs service={month} /><Basis service={month} /><BesidePlan service={month} driveMinutes={driveMinutes} /><Products lines={month.productLines} /></VisitsRow>)}</div>
       <div className="flex gap-6 px-4 text-14">
         <Link className={LINK} to={`/admin/dispatch?tab=protocols&view=${SOPS[service.key] || "pest"}`}>SOP</Link>
         <Link className={LINK} to="/admin/inventory?tab=price-match">Price match</Link>
