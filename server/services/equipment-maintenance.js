@@ -12,15 +12,28 @@ const { truckUse, oneTruck } = require('./vehicle-mileage');
 const { addDateOnlyDays, addMonthsSameDay, validDateOnly } = require('../utils/date-only');
 
 // Overdue or due soon, by date, miles or hours, whichever comes first. `current_miles` and
-// `current_hours` are the equipment's own readings.
+// `current_hours` are the equipment's own readings. `nearest` is the reading that says so: { unit, left }.
 function dueStateOf({ next_due_at: at, next_due_miles: miles, next_due_hours: hours, notify_days_before: notice, current_miles: milesNow, current_hours: hoursNow }) {
-  const left = [
-    [at ? etCalendarDaysUntil(at) : Infinity, notice || 7],
-    [miles && milesNow ? miles - milesNow : Infinity, 500],
-    [hours && hoursNow ? parseFloat(hours) - parseFloat(hoursNow) : Infinity, 10],
-  ];
-  const isOverdue = left.some(([remaining]) => remaining <= 0);
-  return { isOverdue, isDueSoon: !isOverdue && left.some(([remaining, soon]) => remaining <= soon) };
+  const due = [
+    ['days', at ? etCalendarDaysUntil(at) : Infinity, notice || 7],
+    ['miles', miles && milesNow ? miles - milesNow : Infinity, 500],
+    ['hours', hours && hoursNow ? parseFloat(hours) - parseFloat(hoursNow) : Infinity, 10],
+  ].filter(([, left, soon]) => left <= soon).sort((a, b) => a[1] / a[2] - b[1] / b[2]);
+  const nearest = due.length ? { unit: due[0][0], left: due[0][1] } : null;
+  const isOverdue = Boolean(nearest) && nearest.left <= 0;
+  return { isOverdue, isDueSoon: Boolean(nearest) && !isOverdue, nearest };
+}
+
+// The service one truck is due for, as its technician reads it: [{ task, unit, left }], the most urgent first.
+async function servicesDueOn(equipmentId, conn = db) {
+  const schedules = await conn('maintenance_schedules')
+    .join('equipment', 'maintenance_schedules.equipment_id', 'equipment.id')
+    .where({ 'maintenance_schedules.is_active': true, 'equipment.id': equipmentId })
+    .orderBy('maintenance_schedules.task_name')
+    .select('maintenance_schedules.*', 'equipment.current_miles', 'equipment.current_hours');
+  return schedules.map((schedule) => ({ task: schedule.task_name, ...dueStateOf(schedule).nearest }))
+    .filter(({ unit }) => unit)
+    .sort((a, b) => Number(a.left > 0) - Number(b.left > 0));
 }
 
 // ─── Nightly Maintenance Check ───────────────────────────────────
@@ -508,6 +521,26 @@ async function reportEquipmentIssue({ equipmentId, technicianId, description, se
 /**
  * Check for warranties expiring within 30 days. Called weekly.
  */
+const WARRANTY_MILES_NOTICE = 1000;
+
+// A truck whose warranty ends by miles is alerted once, and that one rings: it is the last chance for a free repair.
+async function warnMilesWarranties() {
+  const ending = await db('equipment').where({ category: 'vehicle' }).whereNotIn('status', ['retired', 'sold', 'lost'])
+    .whereRaw('warranty_miles > current_miles AND warranty_miles - current_miles <= ?', [WARRANTY_MILES_NOTICE])
+    .whereNotExists(db('maintenance_alerts').whereRaw('maintenance_alerts.equipment_id = equipment.id').where('alert_type', 'warranty_miles'))
+    .select('id', 'name', 'current_miles', 'warranty_miles');
+  for (const truck of ending) {
+    const left = truck.warranty_miles - truck.current_miles;
+    const [alert] = await db('maintenance_alerts').insert({
+      equipment_id: truck.id, alert_type: 'warranty_miles', severity: 'high', status: 'new',
+      title: `Warranty ends soon: ${truck.name}`,
+      description: `Warranty ends at ${truck.warranty_miles.toLocaleString('en-US')} miles, ${left.toLocaleString('en-US')} from now.`,
+    }).returning('*');
+    await require('./service-due-bell').noteWarrantyEnding({ alert, truck, left });
+  }
+  return ending.length;
+}
+
 async function checkWarrantyExpirations() {
   const tag = '[equipment-maintenance] checkWarrantyExpirations';
   try {
@@ -545,6 +578,7 @@ async function checkWarrantyExpirations() {
       alertCount++;
     }
 
+    alertCount += await warnMilesWarranties();
     logger.info(`${tag} ${alertCount} warranty expiration alerts generated`);
     return { alertCount };
   } catch (err) {
@@ -561,4 +595,5 @@ module.exports = {
   getFleetOverview,
   reportEquipmentIssue,
   checkWarrantyExpirations,
+  servicesDueOn,
 };

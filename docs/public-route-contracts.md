@@ -7372,13 +7372,19 @@ off = `/api/public/pricing-ranges`, `/api/public/services/menu`, and
 `/api/public/quote/calculate` stay byte-identical; on = `lawn_plugging` sweeps
 12"-only whole 64-plug trays up to 4 trays (256 sq ft, removing 6"/9" rates
 `$6.31-$14.17/sf`), `/api/public/services/menu` + `/api/public/quote/calculate`
-admit keyed instant quotes for `area_addon_fire_ant_yard` (`$129` standalone min
-up to 5,000 sq ft) and `area_addon_web_sweep` (`$89` standalone); self-booking
+admitted keyed instant quotes for `area_addon_fire_ant_yard` and
+`area_addon_web_sweep` until both came off the list (below); self-booking
 links and direct `/api/booking/*` availability/confirmation both follow each
 rows' `services.booking_enabled` switch, and confirming `area_addon_fire_ant_yard`
 (standalone only; composite bookings combining fire-ant or two-visit packages are
 refused with `409 PACKAGE_COMBO_UNSUPPORTED` before checking history) enforces the
 property-locked TopChoice annual application limit.
+Nineteen services taken off the list (2026-12-28, owner; `REMOVED_SERVICES` in `retired-sale-catalog.js`): none is returned by
+`/api/public/services/menu`. A saved form that posts one is still accepted on `/api/public/quote/calculate`: `area_addon_fire_ant_yard` and
+`area_addon_web_sweep` as a quote on request with no price, `pest_initial_cleanout` at the one-time pest price. `/book?service=` ignores `tick_control`,
+`area_addon_web_sweep` and `area_addon_fire_ant_yard` unless the link carries an estimate or accept token.
+`GET /api/booking/availability` and `POST /api/booking/find-slots` answer with no times for those three, and `POST /api/booking/confirm` with
+`409 SERVICE_NOT_BOOKABLE`, unless the estimate named carries that service (at confirm, an estimate that belongs to the booker).
 `estimate-public` strips `pricingKnobs` on `plugging` rows while
 replaying saved pre-V2 and V2 plugging quotes verbatim via `pluggingReplayOverrides`.
 Dead rodent removal row & rodent inspection copy (2026-12-02, owner "skip 1050., do your picks"):
@@ -11993,3 +11999,5 @@ Handled alerts leave the iPhone screen (owner 2026-12-23, `server/services/shown
 **Timesheet auto-approval (`GATE_TIMESHEET_AUTO_APPROVE`, owner 2026-12-27): no public route changes.** `POST /api/tech/timetracking/sign-week` keeps its staff sign-in guard, body, responses and status codes. With the gate on, a signed week with no problems is also approved right after it is signed.
 
 **Month-end company statements (`GATE_PAYER_STATEMENT_AUTO_CLOSE`, owner 2026-12-27): no public route changes.** With the gate on, the daily job closes and emails a statement as the staff "Close and send" button does. The statement pay page (`/:token`) keeps its responses and status codes. The new gate is read only by that job.
+
+**Staff turn off Auto Pay (owner 2026-12-28): no public route changes.** Adds `POST /api/admin/customers/:id/autopay-off` (admin only, no body). It runs the portal's own Auto Pay-off (`services/autopay-disable.js`) and answers `{ success, turned_off }`, with `turned_off: false` when Auto Pay was already off; an unknown or deleted customer is a 404. The saved card stays, and the customer gets the existing Auto Pay-off email when `GATE_PAYMENT_METHOD_CHANGE_EMAILS` is on.

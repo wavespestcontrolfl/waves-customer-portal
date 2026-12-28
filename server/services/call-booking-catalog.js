@@ -645,7 +645,7 @@ const KEYWORD_SERVICE_RULES = [
   { serviceKey: 'rodent_exclusion', matches: (h) => hasAffirmativeRodentMention(h) && /\btrap/i.test(h) && /\bexclu|seal/i.test(h) },
   { serviceKey: 'rodent_trapping', matches: (h) => hasAffirmativeRodentMention(h) && /\btrap/i.test(h) },
   { serviceKey: 'rodent_exclusion_only', matches: (h) => hasAffirmativeRodentMention(h) && /\bexclu|seal/i.test(h) },
-  { serviceKey: 'rodent_general_one_time', matches: (h) => hasAffirmativeRodentMention(h) },
+  { serviceKey: 'rodent_inspection', matches: (h) => hasAffirmativeRodentMention(h) },
 ];
 
 // `strict`: a caller that must tell "the read failed" from "nothing is bookable" gets the

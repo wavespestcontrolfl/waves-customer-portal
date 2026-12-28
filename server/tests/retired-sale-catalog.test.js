@@ -14,8 +14,18 @@ const {
   isSellableTreeShrubTier,
   isOfficeOnlyTreeShrubTier,
   isStaffTreeShrubTier,
+  retiredSaleKeyForLabel,
 } = require('../services/pricing-engine/retired-sale-catalog');
 const constants = require('../services/pricing-engine/constants');
+
+// Taken off the list by the owner, 2026-12-27 and 2026-12-28.
+const REMOVED = [
+  'lawn_care_one_time', 'area_addon_bed_pre_emergent', 'area_addon_lawn_insect_spot', 'area_addon_lawn_insect_preventive',
+  'area_addon_hardscape_weed', 'area_addon_fire_ant_yard', 'fire_ant', 'tick_control',
+  'honey_bee_removal', 'termite_monitoring', 'vehicle_roach_addon', 'new_customer_inspection',
+  'pest_inspection', 'pest_initial_cleanout', 'rodent_general_one_time', 'area_addon_web_sweep',
+  'trap_only_retainer_standard', 'trap_only_retainer_plus', 'trap_only_retainer_monthly',
+];
 
 describe('RETIRED_SALE_SERVICE_KEYS', () => {
   test('contains tree_shrub_quarterly, tree_shrub_6week, lawn_care_quarterly, german_roach_initial, and lawn_care_recurring', () => {
@@ -27,6 +37,7 @@ describe('RETIRED_SALE_SERVICE_KEYS', () => {
       'german_roach',
       'top_dressing',
       'dethatching',
+      ...REMOVED,
       'lawn_care_recurring',
     ]);
   });
@@ -214,12 +225,20 @@ describe('client mirror of the label matcher (codex r30)', () => {
     }
   });
 
-  test('the client mirror lists the same retired catalog keys', () => {
-    const fs = require('fs');
-    const path = require('path');
-    const client = fs.readFileSync(path.join(__dirname, '..', '..', 'client/src/constants/retiredSaleLabels.js'), 'utf8');
-    const keys = client.match(/RETIRED_SALE_SERVICE_KEYS = new Set\((\[[^\]]*\])\)/)?.[1];
-    expect(keys).toBeTruthy();
-    expect(new Set(JSON.parse(keys.replace(/'/g, '"')))).toEqual(RETIRED_SALE_SERVICE_KEYS);
+  test('the client mirror lists the same retired catalog keys, and knows the removed ones by the same names', () => {
+    const source = require('fs').readFileSync(require('path').join(__dirname, '../../client/src/constants/retiredSaleLabels.js'), 'utf8');
+    const client = new Function(`${source.replace(/^export /gm, '')}; return { RETIRED_SALE_SERVICE_KEYS, retiredSaleKeyForLabel };`)();
+    expect(new Set(client.RETIRED_SALE_SERVICE_KEYS)).toEqual(RETIRED_SALE_SERVICE_KEYS);
+    expect(['Fire Ant Treatment Service', 'Rodent Inspection Service'].map(client.retiredSaleKeyForLabel)).toEqual(['fire_ant', null]);
+  });
+
+  test('the catalog short name of a removed service gets its catalog row checked', () => {
+    const { labelMayNameRetiredSale } = require('../services/pricing-engine/retired-sale-catalog');
+    expect(['Pest Cleanout', 'fire ants', 'Rodent One-Time', 'Trap Plus', 'Rodent Inspection', 'Rodent Trapping'].map(labelMayNameRetiredSale)).toEqual([true, true, true, true, false, false]);
+  });
+
+  test('a removed service is known by its whole name, never by a mention of it', () => {
+    expect(['Fire Ant Treatment Service', 'pest inspection', 'Web Sweep Service', 'Plus Trap-Only Retainer Service'].map(retiredSaleKeyForLabel)).toEqual(['fire_ant', 'pest_inspection', 'area_addon_web_sweep', 'trap_only_retainer_plus']);
+    expect(['Rodent Inspection Service', 'One-Time Lawn Pest Control Service', 'Rodent Trapping Service', 'Waves Assessment', 'Pest inspection and fire ants in back'].map(retiredSaleKeyForLabel)).toEqual([null, null, null, null, null]);
   });
 });

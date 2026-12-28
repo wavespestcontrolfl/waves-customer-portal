@@ -255,4 +255,4 @@ function caseOf(row) {
   };
 }
 
-module.exports = { summarize, caseOf, actionsOf, actionLabel, restrictedOf, SMALL_SAMPLE, ACTION_TYPES, ESCALATION_KINDS, CURRENT_ESCALATION_KINDS, FIRST_JUDGE };
+module.exports = { summarize, caseOf, actionsOf, actionLabel, restrictedOf, SMALL_SAMPLE, ACTION_TYPES, ESCALATION_KINDS, CURRENT_ESCALATION_KINDS, FIRST_JUDGE, redactCorpusText };

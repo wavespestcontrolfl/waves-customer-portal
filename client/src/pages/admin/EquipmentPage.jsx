@@ -216,7 +216,6 @@ const EMPTY_EQUIP = {
   location: "van",
   assigned_vehicle_id: "",
   kit_key: "",
-  condition_rating: 8,
   purchase_date: "",
   purchase_price: "",
   current_hours: "",
@@ -230,7 +229,7 @@ const EMPTY_EQUIP = {
 };
 // The row as the edit form holds it (blanks for nulls, the loaded truck,
 // status and version for the stale-form checks).
-const BLANK_FOR_NULL = ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value", "asset_tag", "location", "assigned_vehicle_id", "assigned_to", "kit_key", "condition_rating"];
+const BLANK_FOR_NULL = ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value", "asset_tag", "location", "assigned_vehicle_id", "assigned_to", "kit_key"];
 const editableRow = e => ({
   ...e,
   ...Object.fromEntries(BLANK_FOR_NULL.map(key => [key, e[key] ?? ""])),
@@ -345,7 +344,7 @@ function EquipmentTab({
       setSaving(true);
       try {
         const payload = { ...editing };
-        ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value", "condition_rating"].forEach(k => {
+        ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value"].forEach(k => {
           payload[k] = payload[k] === "" || payload[k] == null ? null : Number(payload[k]);
         });
         ["assigned_to", "assigned_vehicle_id", "asset_tag", "location", "kit_key"].forEach(k => {
@@ -448,7 +447,6 @@ function EquipmentForm({
               <Input list="equipment-kit-keys" {...input("kit_key")} />
             </Field>}
           {choice("location", "Kept", locationOptions)}
-          {field("condition_rating", "Condition (1 to 10)", "number")}
           {field("purchase_date", "Purchase Date", "date")}
           {field("purchase_price", "Purchase Price ($)", "number")}
           {e.category === "vehicle" && field("current_miles", "Miles", "number")}

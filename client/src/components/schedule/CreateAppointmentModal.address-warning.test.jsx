@@ -3295,6 +3295,7 @@ describe('a pinned quote owned by another customer is unlinked on a customer swi
   // Neither quote is accepted: the cleanout is honored as sold, the retired shrub plan is not.
   it.each([
     ['keeps a German roach cleanout', { name: 'German Roach Cleanout Service', serviceKey: 'german_roach', serviceId: null, price: 450, cadence: 'one_time', duration: 60 }, true],
+    ['keeps Tick Control, off the list since', { name: 'Tick Control', serviceKey: 'tick_control', serviceId: null, price: 149, cadence: 'one_time', duration: 45 }, true],
     ['drops a retired shrub plan', { name: 'Tree & Shrub Care', serviceKey: null, serviceId: null, price: 150, cadence: 'quarterly', duration: 30 }, false],
   ])('%s on a pinned lead quote that was only sent', async (_name, line, kept) => {
     const leadQuote = { id: 'est-sent', customerId: null, status: 'sent', lines: [line] };

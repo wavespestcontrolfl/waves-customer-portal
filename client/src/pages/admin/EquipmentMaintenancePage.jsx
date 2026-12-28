@@ -63,45 +63,6 @@ function EquipmentCategoryIcon({
 const FLEET_SEARCH_FIELDS = ["name", "make", "model", "asset_tag", "serial_number", "category", "status"];
 // A stored value as words: "in_service" reads "In service".
 const plainWords = value => String(value).replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
-function ConditionBar({
-  rating
-}) {
-  // Nobody has rated this asset: a made-up 5/10 would read as a rating.
-  if (rating == null) return <span className="text-14 text-ink-tertiary">Not rated</span>;
-  const r = rating;
-  const color = r >= 8 ? "var(--text-primary)" : r >= 5 ? "var(--text-secondary)" : "var(--waves-ring-alert)";
-  return <div style={{
-    display: "flex",
-    alignItems: "center",
-    gap: 6
-  }}>
-      {" "}
-      <div style={{
-      flex: 1,
-      height: 6,
-      background: "var(--surface-hover)",
-      borderRadius: 3,
-      overflow: "hidden",
-      minWidth: 60
-    }}>
-        {" "}
-        <div style={{
-        width: `${r * 10}%`,
-        height: "100%",
-        background: color,
-        borderRadius: 3
-      }} />{" "}
-      </div>{" "}
-      <span style={{
-      fontSize: 14,
-      color,
-      fontWeight: 500,
-      minWidth: 20
-    }}>
-        {r}/10
-      </span>{" "}
-    </div>;
-}
 
 // ═══════════════════════════════════════════════════════════════════
 // MAIN COMPONENT
@@ -237,8 +198,6 @@ export default function EquipmentMaintenancePage({
     if (filterStatus) list = list.filter(e => e.status === filterStatus);
     list.sort((a, b) => {
       if (sortBy === "name") return (a.name || "").localeCompare(b.name || "");
-      // Worst first; an asset nobody has rated goes last.
-      if (sortBy === "condition") return (a.condition_rating ?? 11) - (b.condition_rating ?? 11);
       if (sortBy === "cost") return (b.avg_maintenance_cost || 0) - (a.avg_maintenance_cost || 0);
       return 0;
     });
@@ -428,7 +387,6 @@ function FleetTab({
         </Select>
         <Select aria-label="Sort by" value={sortBy} onChange={e => setSortBy(e.target.value)} className="sm:!w-auto sm:min-w-[130px]">
           <option value="name">Sort: Name</option>
-          <option value="condition">Sort: Condition</option>
           {!readOnly && <option value="cost">Sort: Cost</option>}
         </Select>
       </EquipmentListFilters>
@@ -607,15 +565,13 @@ function EquipmentDetail({ detail, readOnly, actions, mileage }) {
 }
 
 const EQUIPMENT_TONES = { lost: "alert" };
-// What a closed row says: how far it has run, its condition, who has it, and its next job.
+// What a closed row says: how far it has run, who has it, and its next job.
 function RowFacts({ eq }) {
   const next = eq.next_maintenance;
   const run = eq.category === "vehicle" ? count(eq.current_miles, " miles") : count(eq.current_hours, " hours");
-  const poor = eq.condition_rating != null && eq.condition_rating < 5;
   return <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-14 text-ink-secondary">
       {eq.status !== "active" && <Badge tone={EQUIPMENT_TONES[eq.status]}>{plainWords(eq.status)}</Badge>}
       {run && <span className="u-nums">{run}</span>}
-      {eq.condition_rating != null && <span className={cn("u-nums", poor && "text-alert-fg")}>Condition {eq.condition_rating}/10</span>}
       {eq.assigned_tech_name && eq.assigned_tech_name !== "Unassigned" && <span>{eq.assigned_tech_name}</span>}
       {next && <span className={cn("w-full", next.is_overdue && "font-medium text-alert-fg")}>
           {next.is_overdue ? "Overdue: " : "Next: "}{[next.task_name, formatETDateOnly(next.next_due_at)].filter(Boolean).join(", ")}
@@ -678,12 +634,10 @@ const MAINTENANCE_TYPES = [
   ["scheduled", "Scheduled"], ["reactive", "Breakdown"], ["inspection", "Inspection"],
   ["repair", "Repair"], ["upgrade", "Upgrade"], ["recall", "Recall"],
 ];
-const RATING = { type: "number", min: "1", max: "10" };
 const DOLLARS = { type: "number", step: "0.01" };
 const MAINTENANCE_FIELDS = [
   ["performedBy", "Done by"], ["vendorName", "Vendor"],
   ["milesAtService", "Miles at service", { type: "number" }], ["hoursAtService", "Hours at service", { type: "number", step: "0.1" }],
-  ["conditionBefore", "Condition before (1 to 10)", RATING], ["conditionAfter", "Condition after (1 to 10)", RATING],
   ["partsCost", "Parts ($)", DOLLARS], ["laborCost", "Labor ($)", DOLLARS], ["vendorCost", "Vendor bill ($)", DOLLARS],
   ["downtimeHours", "Hours out of use", { type: "number", step: "0.5" }],
 ];
@@ -705,8 +659,6 @@ export function MaintenanceForm({
     vendorName: "",
     milesAtService: "",
     hoursAtService: "",
-    conditionBefore: "",
-    conditionAfter: "",
     partsCost: "0",
     laborCost: "0",
     vendorCost: "0",
@@ -750,8 +702,6 @@ export function MaintenanceForm({
             vendorName: form.vendorName || null,
             milesAtService: form.milesAtService ? parseInt(form.milesAtService) : null,
             hoursAtService: form.hoursAtService ? parseFloat(form.hoursAtService) : null,
-            conditionBefore: form.conditionBefore ? parseInt(form.conditionBefore) : null,
-            conditionAfter: form.conditionAfter ? parseInt(form.conditionAfter) : null,
             partsCost: parseFloat(form.partsCost) || 0,
             laborCost: parseFloat(form.laborCost) || 0,
             vendorCost: parseFloat(form.vendorCost) || 0,
@@ -889,12 +839,6 @@ function AnalyticsTab({
               }}>
                   Monthly
                 </TH>
-                <TH style={{
-                textAlign: "center",
-                color: "var(--text-tertiary)"
-              }}>
-                  Condition
-                </TH>
               </TR>
             </THead>
             <TBody>
@@ -943,9 +887,6 @@ function AnalyticsTab({
               }}>
                     {fmt(c.monthly_cost)}
                   </TD>
-                  <TD>
-                    <ConditionBar rating={c.condition_rating} />
-                  </TD>
                 </TR>)}
             </TBody>
             {costs.length > 0 && <tfoot>
@@ -975,7 +916,6 @@ function AnalyticsTab({
               }}>
                     {fmt(costs.reduce((s, c) => s + c.monthly_cost, 0))}
                   </TD>
-                  <TD />
                 </TR>
               </tfoot>}
           </Table>

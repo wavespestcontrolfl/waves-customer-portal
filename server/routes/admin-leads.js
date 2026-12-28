@@ -607,11 +607,12 @@ router.get('/sources', async (req, res, next) => {
 router.get('/sources/:id', async (req, res, next) => {
   try {
     const { start_date, end_date } = req.query;
-    const roi = await leadAttribution.calculateSourceROI(
-      req.params.id,
+    const all = await leadAttribution.calculateAllSourceROI(
       start_date ? parseInclusiveStart(start_date) : undefined,
       parseInclusiveEnd(end_date),
+      { includeInactive: true },
     );
+    const roi = all.find(({ source }) => source.id === req.params.id);
     if (!roi) return res.status(404).json({ error: 'Source not found' });
 
     const recentLeads = await db('leads')

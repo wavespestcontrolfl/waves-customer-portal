@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect } from "react";
 import { Checkbox, Field, Input, Select } from "../ui";
 import {
   LARGER_TIER,
@@ -12,6 +12,7 @@ import {
   tierSelectValue,
   withTierChoice,
 } from "../../lib/areaAddOns";
+import { REMOVED_SERVICES } from "../../constants/retiredSaleLabels";
 
 // "Add-on treatments" on the staff estimator (GATE_AREA_ADDONS). Tier 1 admin
 // style: ui primitives plus the zinc ramp, like the plugging
@@ -206,13 +207,11 @@ function useReseededEntries(selection, catalog, knownAreas, onChange) {
 export default function AreaAddOnsGroup({
   catalog, value, onChange, visit = STANDALONE_VISIT, onVisitChange, knownAreas, grassChoices, pickedGrass = null, oneTimeHostSelected,
 }) {
-  const [userOpen, setUserOpen] = useState(null);
   const selection = value && typeof value === "object" && !Array.isArray(value) ? value : {};
   useReseededEntries(selection, catalog, knownAreas, onChange);
   const count = countAreaAddOns(selection);
   const offered = catalog?.enabled ? catalog.items : [];
   if (offered.length === 0 && count === 0) return null;
-  const expanded = userOpen ?? count > 0;
   const names = new Map((catalog?.items || []).map((item) => [item.key, item.name]));
   const offeredKeys = new Set(offered.map((item) => item.key));
   const unavailableKeys = Object.keys(selection).filter((key) => !offeredKeys.has(key));
@@ -221,44 +220,30 @@ export default function AreaAddOnsGroup({
       <div className="mt-3 mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
         <h4 className="text-16 font-medium text-zinc-900 m-0">Add-on treatments</h4>
         {count > 0 && <span className={NOTE}>{count} selected</span>}
-        <button
-          data-ui-text-action
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => setUserOpen(!expanded)}
-          className="text-14 underline cursor-pointer"
-        >
-          {expanded ? "Hide" : "Show"}
-        </button>
       </div>
-      {expanded && (
-        <>
-          <div className={`${NOTE} mb-2`}>Sold on their own visit or with another service.</div>
-          {offered.map((item) => (
-            <OfferedRow
-              key={item.key}
-              item={item}
-              entry={selection[item.key]}
-              knownAreas={knownAreas}
-              grassChoices={grassChoices}
-              pickedGrass={pickedGrass}
-              value={selection}
-              onChange={onChange}
-            />
-          ))}
-          {count > 0 && offered.length > 0 && <VisitField visit={visit} oneTimeHostSelected={oneTimeHostSelected} onVisitChange={onVisitChange} />}
-          {unavailableKeys.map((key) => (
-            <UnavailableRow
-              key={key}
-              addOnKey={key}
-              name={names.get(key) || key}
-              enabled={!!catalog?.enabled}
-              value={selection}
-              onChange={onChange}
-            />
-          ))}
-        </>
-      )}
+      {offered.map((item) => (
+        <OfferedRow
+          key={item.key}
+          item={item}
+          entry={selection[item.key]}
+          knownAreas={knownAreas}
+          grassChoices={grassChoices}
+          pickedGrass={pickedGrass}
+          value={selection}
+          onChange={onChange}
+        />
+      ))}
+      {count > 0 && offered.length > 0 && <VisitField visit={visit} oneTimeHostSelected={oneTimeHostSelected} onVisitChange={onVisitChange} />}
+      {unavailableKeys.map((key) => (
+        <UnavailableRow
+          key={key}
+          addOnKey={key}
+          name={names.get(key) || REMOVED_SERVICES[`area_addon_${key}`] || key}
+          enabled={!!catalog?.enabled}
+          value={selection}
+          onChange={onChange}
+        />
+      ))}
     </div>
   );
 }

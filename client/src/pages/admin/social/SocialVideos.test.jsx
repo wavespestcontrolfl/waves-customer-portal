@@ -8,10 +8,10 @@ import SocialVideos from "./SocialVideos";
 vi.mock("../../../components/tech/DictationButton", () => ({ default: () => null }));
 
 const API = "/api/admin/social-videos";
-const VIDEO = { id: "v1", status: "ready", technician: "Test Tech", caption: "A nest came down.", problems: [], posts: [], video: "https://s.test/v.mp4", poster: null };
+const VIDEO = { id: "v1", status: "ready", technician: "Test Tech", caption: "A nest came down.", problems: [], posts: [], platforms: ["instagram", "facebook"], video: "https://s.test/v.mp4", poster: null };
 let list;
 let refuse;
-const show = (video) => { list = { status: 200, body: { videos: [{ ...VIDEO, ...video }], platforms: ["instagram", "facebook"] } }; return render(<SocialVideos />); };
+const show = (video) => { list = { status: 200, body: { videos: [{ ...VIDEO, ...video }] } }; return render(<SocialVideos />); };
 const button = (name) => screen.findByRole("button", { name });
 const press = async (name) => fireEvent.click(await button(name));
 const sent = () => fetch.mock.calls.filter(([, options]) => options.method === "POST").map(([url, options]) => [url.replace(`${API}/v1/`, ""), JSON.parse(options.body)]);

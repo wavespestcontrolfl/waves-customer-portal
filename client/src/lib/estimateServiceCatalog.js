@@ -60,9 +60,9 @@ export const ESTIMATE_SERVICES = [
     ask: [{ field: 'bedbugRooms', label: 'How many rooms?', always: true, number: true }] },
   { key: 'svcWasp', label: 'Bee and wasp nest removal', group: 'Pest', lines: ['stinging_insect'], details: true,
     say: ['bee', 'bees', 'wasp', 'wasps', 'hornet', 'hornets', 'yellow jackets', 'nest removal', 'wasp nest', 'stinging insects', 'mud daubers'] },
-  { key: 'svcFireAnt', label: 'Fire ant yard treatment', group: 'Pest', lines: ['area_addon_fire_ant_yard'], flag: 'newServices', details: true, size: 'lawn',
+  { key: 'svcFireAnt', label: 'Fire ant yard treatment', group: 'Pest', lines: ['area_addon_fire_ant_yard'], flag: 'notSold', details: true, size: 'lawn',
     say: ['fire ant', 'fire ants'] },
-  { key: 'svcTickControl', label: 'Tick control', group: 'Pest', lines: ['tick_control'], flag: 'newServices', details: true, size: 'lawn',
+  { key: 'svcTickControl', label: 'Tick control', group: 'Pest', lines: ['tick_control'], flag: 'notSold', details: true, size: 'lawn',
     say: ['tick', 'ticks'] },
 
   { key: 'svcLawn', label: 'Lawn care', group: 'Lawn', lines: ['lawn_care'], size: 'lawn',
@@ -116,9 +116,8 @@ export const ESTIMATE_SERVICES = [
     say: ['rodent', 'rodents', 'rodent bait', 'rat bait', 'mouse bait', 'bait boxes', 'rodent stations', 'rodent control'],
     commercial: { lines: ['commercial_rodent_bait'], ask: [BUSINESS] } },
   { key: 'svcRodentTrap', label: 'Rodent trapping', group: 'Rodent', lines: ['rodent_trapping', 'rodent_trapping_emergency_surcharge', 'rodent_trapping_followup'], size: 'home', details: true,
-    say: ['trapping', 'traps', 'rat', 'rats', 'mouse', 'mice', 'rat traps', 'mouse traps'] },
-  { key: 'svcTrapOnlyRetainer', plan: true, label: 'Trap-only monitoring', group: 'Rodent', lines: ['trap_only_retainer'], details: true,
-    say: ['trap only', 'trap monitoring', 'declined exclusion'] },
+    say: ['trapping', 'traps', 'rat', 'rats', 'mouse', 'mice', 'rat traps', 'mouse traps', 'trap only', 'trap monitoring', 'declined exclusion'] },
+  { key: 'svcTrapOnlyRetainer', plan: true, label: 'Trap-only monitoring', group: 'Rodent', lines: ['trap_only_retainer'], flag: 'notSold', details: true, say: [] },
   { key: 'svcExclusion', label: 'Rodent exclusion', group: 'Rodent', lines: ['rodent_exclusion'], details: true,
     say: ['exclusion', 'seal up', 'seal the house', 'close the holes', 'rodent proofing', 'entry points'],
     ask: [NEEDS_DETAILS('Exclusion needs the openings to seal', hasExclusionScope)] },
@@ -142,7 +141,7 @@ export const serviceByKey = (key) => ESTIMATE_SERVICES.find((service) => service
 // The service as it is sold at this property.
 export const serviceAt = (service, commercial) => (commercial && service.commercial ? { ...service, ...service.commercial } : service);
 
-// What this estimate may offer now. A service already on the estimate always stays in the list.
+// What this estimate may offer now. A service already on the estimate always stays in the list, one no longer sold (`notSold`) too.
 export function offeredServices(flags = {}, form = {}) {
   return ESTIMATE_SERVICES.filter((service) => !service.flag || flags[service.flag] === true || form[service.key] === true);
 }

@@ -102,8 +102,13 @@ describe('intent schema', () => {
 
   test('live bee relocation is not an autonomous removal option', () => {
     const intent = baseIntent();
-    intent.services = { stinging: { species: 'HONEY_BEE', tier: 2, removal: 'RELOCATE' } };
+    intent.services = { stinging: { species: 'PAPER_WASP', tier: 2, removal: 'RELOCATE' } };
     expect(validateIntent(intent).valid).toBe(false);
+  });
+
+  test('honey bees are no longer drafted; the other stinging insects are', () => {
+    const badSpecies = (species) => validateIntent({ ...baseIntent(), services: { stinging: { species, tier: 2, removal: 'SMALL' } } }).errors?.some((e) => /species|stinging/i.test(JSON.stringify(e))) || false;
+    expect([badSpecies('HONEY_BEE'), badSpecies('PAPER_WASP')]).toEqual([true, false]);
   });
 
   test('a skip with empty evidence is still valid', () => {

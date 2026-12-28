@@ -104,6 +104,19 @@ describe("the card", () => {
     expect(card("Settings").getByText("25 PSI or less")).toBeInTheDocument();
   });
 
+  it("opens how to run the pump, or the backpack on a small job", () => {
+    const steps = (line) => [{ title: "Start", lines: [line], ordered: true }];
+    show({ slabSqFt: 2000, steps: { pump: steps("Check the pump oil."), backpack: steps("Put in a charged battery.") } });
+    expect(screen.queryByRole("button", { name: "Tank #2" })).toBeNull();
+    fireEvent.click(card("Spray").getByRole("button", { name: "Udor KAPPA-18/12-HP pump" }));
+    const page = screen.getByRole("dialog", { name: "Udor KAPPA-18/12-HP pump" });
+    expect(page).toHaveTextContent("Check the pump oil.");
+    fireEvent.click(within(page).getByRole("button", { name: "Close" }));
+    tab("Mix"); type("Slab sq ft", "100"); tab("Bring");
+    fireEvent.click(card("Spray").getByRole("button", { name: /^FlowZone #2 or #3/ }));
+    expect(screen.getByRole("dialog", { name: "FlowZone #2 or #3" })).toHaveTextContent("Put in a charged battery.");
+  });
+
   it("gives no amounts for a product that is not cleared", () => {
     show({ products: [], notReady: "LESCO Crosscheck Plus" });
     expect(screen.getByRole("alert")).toHaveTextContent("Call the office before you mix");
