@@ -1053,13 +1053,13 @@ async function collectMorningDigestActionSections(now = new Date()) {
  * with an hour-old draft_claimed_at either settle against an existing
  * thread draft or release back to NULL for a clean retry.
  */
-// A released claim is re-drafted for a customer request, scheduling email or complaint, and for a lead email only
-// when THIS email created the lead from a real sender (the one case handleLeadInquiry drafts). A reclassified
-// email that kept an older claim, a skipped lead and a relay sender get no new-customer reply.
+// A released claim is re-drafted for a customer request, scheduling email or complaint, and for a lead email
+// that created or joined a lead from a real sender (the two cases handleLeadInquiry drafts). A reclassified email
+// that kept an older claim, a skipped lead and a relay sender get no reply.
 function redraftEligible(row) {
   if (['customer_request', 'scheduling', 'complaint'].includes(row.classification)) return true;
   if (row.classification !== 'lead_inquiry') return false;
-  if (row.auto_action !== 'lead_created' || !row.lead_id) return false;
+  if (!['lead_created', 'linked_to_existing_lead'].includes(row.auto_action) || !row.lead_id) return false;
   const { isAutomatedSender } = require('./email-actions');
   return !isAutomatedSender(row.from_address);
 }
@@ -1181,13 +1181,15 @@ async function reconcilePendingDrafts(now = new Date()) {
       // this module.
       if (n && !hasDraft && !hasNewerSent && redraftEligible(row)) {
         try {
-          const { draftReplyForEmail, findUniqueLiveCustomerByEmail } = require('./email-actions');
+          const { draftReplyForEmail, draftOpenLeadReply, findUniqueLiveCustomerByEmail } = require('./email-actions');
           const customer = await findUniqueLiveCustomerByEmail(row.from_address);
           // Returns a real draft id only when a Gmail draft was created —
           // null covers gate-off and internally handled failures; counting
           // those would report recoveries that never happened.
           const tone = { complaint: 'complaint', lead_inquiry: 'lead' }[row.classification] || 'service';
-          const draftId = await draftReplyForEmail(row, { customer: tone === 'lead' ? null : customer, tone });
+          const draftId = row.classification === 'lead_inquiry' && row.auto_action === 'linked_to_existing_lead'
+            ? await draftOpenLeadReply(row, { leadId: row.lead_id })
+            : await draftReplyForEmail(row, { customer: tone === 'lead' ? null : customer, tone });
           if (draftId) counts.redrafted += 1;
         } catch (e) {
           logger.warn(`[inbox-hygiene] released-claim redraft failed (email ${row.id}): ${e.message}`);

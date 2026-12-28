@@ -1299,6 +1299,19 @@ const emailHeardAbout = (email, extracted, automatedSender) => (
     : null
 );
 
+// Owner 2026-12-28 ("build drafts for leads who write back first"): an open lead who emails again gets a Gmail draft too.
+// Always a draft: only the 'lead' tone can reach the automatic first reply. A failure never undoes the lead link.
+async function draftOpenLeadReply(email, { leadId, extracted = null, classification = null }) {
+  if (isAutomatedSender(email.from_address)) return null;
+  try {
+    const customer = await findUniqueLiveCustomerByEmail(email.from_address);
+    return await draftReplyForEmail(email, { customer, tone: 'open_lead', leadId, extracted, classification });
+  } catch (e) {
+    logger.warn(`[email-actions] open lead reply draft failed (link stands, email ${email.id}): ${e.message}`);
+    return null;
+  }
+}
+
 async function handleLeadInquiry(email, classification) {
   const extracted = classification.extracted || {};
 
@@ -1451,6 +1464,7 @@ async function handleLeadInquiry(email, classification) {
         await notifyFollowUpLeadDraftBell(email, existingLead, classification, followUpDraft);
       }
     }
+    await draftOpenLeadReply(email, { leadId: existingLead.id, extracted, classification });
     return {
       action: 'linked_to_existing_lead',
       leadId: existingLead.id,
@@ -1779,6 +1793,7 @@ const DRAFT_TONE_RULES = Object.freeze({
   service: 'Answer what can be answered and offer a concrete next step.',
   complaint: 'This is a COMPLAINT — acknowledge specifically, apologize once without admitting fault beyond what the message states, and commit to a concrete next step.',
   lead: 'This is a NEW CUSTOMER INQUIRY from someone who is not a Waves customer yet. Thank them for reaching out, answer only what the COMPANY FACTS answer, and ask only for what Waves still needs to quote: the service address if the message has none, and a phone number if the message has none. Never quote a price, a visit date or a time.',
+  open_lead: 'This person already asked Waves for service and is WRITING BACK, so never thank them for reaching out as if they were new. Answer each question they ask that the facts below answer. Name anything the facts do not answer as something we still need to confirm, without saying when. Use what they already told us and never ask for it again. If they want to add or change a service, name it and say the estimate needs an update for it. Never quote a price, a visit date or a time.',
 });
 
 const PARAGRAPH_RULE = 'Layout: the greeting alone on the first line, then two or three short paragraphs of 1 to 2 sentences each, one topic per paragraph, with a blank line between them. Never put the whole reply in one block.';
@@ -1790,7 +1805,7 @@ const GENERIC_GREETING_RE = /^(hi|hello|hey)(?: there)?(?=\s*[,!])/i;
 const PERSON_NAME_RE = /^\p{L}[\p{L}\p{M}'\u2019-]{1,24}(?: \p{L}[\p{L}\p{M}'\u2019.-]{0,24}){1,3}$/u;
 const NOT_A_PERSON_RE = /\b(?:llc|inc|corp|ltd|co|company|rentals?|propert(?:y|ies)|management|realty|group|vacation|homes|hoa|association|trust|partners|services?|office|desk|team|department|dept|billing|accounts?|accounting|sales|support|admin|info|manager|maintenance|pest|control|unknown|the|dr|mrs?|ms)\b/i;
 function greetLeadByName(text, { email, extracted, tone }) {
-  if (tone !== 'lead') return text;
+  if (tone !== 'lead' && tone !== 'open_lead') return text;
   const personName = (extracted || parseSavedClassification(email.extracted_data)?.extracted)?.person_name;
   const { firstName, lastName } = parseExtractedPersonName(personName, email.from_name);
   const fullName = `${firstName} ${lastName}`.trim();
@@ -2636,7 +2651,9 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service', le
     const firstName = String(customer?.first_name || '')
       .replace(/[^A-Za-z' -]/g, '').trim().slice(0, 40) || 'there';
     const unifiedOn = require('../../config/feature-gates').emailUnifiedReplyContextLive();
-    const prompt = await buildEmailReplyPrompt({ email, customer, tone, firstName, unifiedOn });
+    const prompt = await require('./open-lead-facts').withOpenLeadFacts(
+      await buildEmailReplyPrompt({ email, customer, tone, firstName, unifiedOn }), { email, customer, tone, leadId },
+    );
     // Constraints ride the SYSTEM channel; the attacker-controlled message
     // (and any cross-channel untrusted context block) rides user-priority text
     // only — inbound email must never out-rank the drafting rules (prompt injection).
@@ -2872,6 +2889,7 @@ module.exports = {
   isTransactionalOrAccountEmail,
   emailAutoDraftsEnabled,
   draftReplyForEmail,
+  draftOpenLeadReply,
   senderOwnsCustomerFacts,
   emailAsksWhyPaymentFailed,
   findUniqueLiveCustomerByEmail,
