@@ -2,7 +2,7 @@
 // Truck kit plumbing (docs/tool-inventory-tracker-scope.md, PR 0): the Assets
 // tab shows which truck an item rides on and who holds it, filters one
 // truck's roster, and the dialog writes asset_tag, location,
-// assigned_vehicle_id and condition_rating through pickers instead of a bare
+// assigned_vehicle_id through pickers instead of a bare
 // uuid text input.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
@@ -73,7 +73,6 @@ describe('assets custody', () => {
     mountAssets();
     const card = within(cardOf(await screen.findByText(TOOL.name) && TOOL.name));
     for (const text of ['T-001', 'Synthetic truck', 'Synthetic tech']) expect(card.getByText(text)).toBeInTheDocument();
-    expect(card.getByText('7/10')).toBeInTheDocument();
     expect(card.getByText('van')).toBeInTheDocument();
     // A row on no truck with no holder carries no custody line.
     expect(within(cardOf(LOOSE.name)).queryByText(/^(Truck|Holder)$/)).not.toBeInTheDocument();
@@ -111,13 +110,12 @@ describe('assets custody', () => {
     expect(within(holder).queryByRole('option', { name: 'Prospective placeholder' })).not.toBeInTheDocument();
     expect(dialog.getByLabelText('Asset tag')).toHaveValue('T-001');
 
-    fireEvent.change(dialog.getByLabelText('Condition (1 to 10)'), { target: { value: '6' } });
     fireEvent.change(dialog.getByLabelText('Kept'), { target: { value: 'storage' } });
     fireEvent.change(truck, { target: { value: '' } });
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).toEqual(expect.objectContaining({
-      asset_tag: 'T-001', location: 'storage', assigned_vehicle_id: null, assigned_to: 't1', condition_rating: 6,
+      asset_tag: 'T-001', location: 'storage', assigned_vehicle_id: null, assigned_to: 't1',
       // The status the form loaded rides along, so a stale form cannot resurrect a lost item.
       expected_status: 'active', expected_assigned_vehicle_id: 'v1', expected_updated_at: '2026-10-23T12:00:00.000Z',
     }));

@@ -101,14 +101,16 @@ describe('Assets tab', () => {
   it('shows a technician the asset with no cost, book value or "$"', async () => {
     mountPage('tab=assets', 'technician');
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${VEHICLE.name}`), expanded: false }));
-    expect(screen.getByText('Condition')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: new RegExp(`^${VEHICLE.name}`), expanded: true })).toBeInTheDocument();
+    expect(screen.queryByText('Condition')).not.toBeInTheDocument();
     cleanText();
   });
 
   it('shows a technician no money even if a payload still carried it', async () => {
     mountPage('tab=assets', 'technician', { vehicle: MONEY_VEHICLE });
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${VEHICLE.name}`), expanded: false }));
-    expect(screen.getByText('Condition')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: new RegExp(`^${VEHICLE.name}`), expanded: true })).toBeInTheDocument();
+    expect(screen.queryByText('Condition')).not.toBeInTheDocument();
     expect(screen.queryByText('Cost')).not.toBeInTheDocument();
     expect(screen.queryByText('Book')).not.toBeInTheDocument();
   });

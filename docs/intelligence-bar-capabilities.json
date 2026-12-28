@@ -42441,9 +42441,9 @@
       },
       "baselineFingerprint": "bD_41INF407Nfe5lkbpyWSOyxmkFJFySU41hFSaJVG0",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "g2suWWmd8J3_gZVofZdOcV889U17bsdn7KrwcfE7TRI",
+      "reviewedFingerprint": "G_kLdJD656n-Jzk1cpuSHENz3U64oukP9igEfOKA17c",
       "exception": {
-        "review": "PR #11376 (2026-12-26): the form tests cover the day sent with the record; equipment-past-work-postgres.test.js covers what the server does with it.",
+        "review": "PR #11376 (2026-12-26): the form tests cover the day sent with the record; equipment-past-work-postgres.test.js covers what the server does with it. 2026-12-28: the two condition ratings left the form (docs/design/decisions/2026-12-28-truck-service-and-warranty.md).",
         "reason": "Same endpoint, method and permission. The record now carries the day the work was done (today by default). Staff bookkeeping; no Intelligence Bar tool or claimed parity; this surface remains unsupported/unverified in the capability denominator."
       }
     },

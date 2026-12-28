@@ -47,6 +47,30 @@ async function ring(items) {
   });
 }
 
+// The miles warranty of a truck is about to end. closeSettledBells closes this bell too, once its alert is resolved.
+async function ringWarranty({ alert, truck, left }) {
+  const { fitAction } = require('./admin-alert-names');
+  await require('./admin-alert-compose').raiseAdminAlert('truck_kit', {
+    area: 'Inventory',
+    action: fitAction('Inventory', plain(truck.name), [(name) => `use the warranty on ${name}`]),
+    why: `It ends in ${left.toLocaleString('en-US')} miles; have the dealer fix anything wrong before then.`,
+    severity: 'needs-you',
+    link: '/admin/equipment?tab=maintenance',
+    subject: { type: 'equipment', id: truck.id },
+    doneWhen: DONE_WHEN,
+    who: 'person',
+  }, { dedupeKey: `${KEY_PREFIX}${alert.id}`, bellDefault: true, metadata: { alertIds: [alert.id] } });
+}
+
+/** Never throws, like noteServiceDue. */
+async function noteWarrantyEnding(warranty) {
+  try {
+    await ringWarranty(warranty);
+  } catch (err) {
+    logger.error(`[service-due-bell] warranty failed: ${err.code || err.name || 'error'}`);
+  }
+}
+
 /** Never throws: the nightly check must finish whatever happens to its bell. */
 async function noteServiceDue(items) {
   for (const step of [closeSettledBells, () => (items.length ? ring(items) : null)]) {
@@ -58,4 +82,4 @@ async function noteServiceDue(items) {
   }
 }
 
-module.exports = { noteServiceDue };
+module.exports = { noteServiceDue, noteWarrantyEnding };
