@@ -421,6 +421,19 @@ describe('model-switchboard', () => {
     expect(heroAlt.primary.model).toBe(MODELS.TEXT_POLICIES.visionAnalysis.primary.model);
   });
 
+  it('a lane lists every model it runs, not only its first two (#3810 item 1)', () => {
+    const { TEXT_POLICIES: policies } = MODELS;
+    const { lanes } = sb.getSwitchboard();
+    const also = (id) => lanes.find((l) => l.id === id).also.map((leg) => leg.model);
+    const { EXAM_LEG_ROUTES } = require('../services/sms-sealed-eval');
+    const exam = lanes.find((l) => l.id === 'sealed_eval');
+    expect([exam.primary, exam.fallback, ...exam.also].map((leg) => leg.model).sort())
+      .toEqual(Object.values(EXAM_LEG_ROUTES).map((leg) => leg.model).sort());
+    expect(also('mentions_prober')).toEqual(['gpt-5-search-api', 'gemini-3.5-flash-lite', 'sonar']);
+    expect(also('sms_pathology')).toEqual([policies.deepAnalysis.primary.model, policies.deepAnalysis.fallback.model]);
+    expect(also('wdo_project_brief')).toEqual([policies.contentDraft.primary.model, policies.contentDraft.fallback.model]);
+  });
+
   it('locks the lanes a generic picker must not move', () => {
     const { lanes, selectors } = sb.getSwitchboard();
     for (const id of ['call_extraction', 'transcription', 'embeddings', 'image_gen', 'mentions_prober']) {
