@@ -20,6 +20,8 @@ async function runLockedAutoMatch(sinceDays, label) {
     const matched = await mileageService.autoMatchUnclassifiedTrips({ sinceDate });
     const returns = await mileageService.tagJobReturnTrips();
     logger.info(`[bouncie-crons] ${label}: ${returns.tagged} trip(s) back from a job tagged`);
+    const allBusiness = await mileageService.tagAllBusinessTrips();
+    logger.info(`[bouncie-crons] ${label}: ${allBusiness.tagged} trip(s) of all-business trucks tagged`);
     return matched;
   });
   if (lockRes?.skipped) {
