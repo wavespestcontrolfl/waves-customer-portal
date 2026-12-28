@@ -9,6 +9,7 @@ import ProductDocumentLink from "../ProductDocumentLink";
 import { Button } from "../ui";
 import PretreatCard from "./PretreatCard";
 import SheetRows, { InfoSheet, OpenRow, RowCard } from "./SheetRows";
+import TreeShrubCard from "./TreeShrubCard";
 
 /** A link's look. `document` is what ProductDocumentLink opens inside the portal; without one it is a link to `href`. */
 export function DocLink({ href, document = { product: {} }, children }) {
@@ -43,6 +44,7 @@ export const mainSteps = ({ service, primaryLines }) => primaryLines.filter((lin
 function SopContent({ sop, pdf, layer, onProduct }) {
   const [safety, steps, ifNeeded, notes] = sop.labels.sections;
   if (sop.pretreat) return <><PretreatCard card={sop.pretreat} layer={layer} />{pdf}</>;
+  if (sop.treeShrub) return <><TreeShrubCard card={sop.treeShrub} layer={layer} />{pdf}</>;
   return <>
     {pdf}
     {sop.products.length > 0 && <Section title="Products">{sop.products.map((product, i) => <ProductSlide key={i} product={product} onOpen={onProduct && (() => onProduct(product))} />)}</Section>}
@@ -77,7 +79,8 @@ function SopBody({ detail, retry, ...content }) {
 // pop-up, in the library only.
 export default function ServiceSopSheet({ service, choice, detail, retry, layer, onClose, getPdf, onProduct, onMessage, after = null }) {
   const sop = detail?.data?.available ? detail.data : null;
-  const visit = sop && [!choice && sop.grass, !choice && sop.service.month, sop.service.visitTitle !== service.name && sop.service.visitTitle].filter(Boolean).join(" · ");
+  const perYear = sop?.treeShrub?.perYear;
+  const visit = sop && [perYear && `${perYear} a year`, !choice && sop.grass, !choice && sop.service.month, sop.service.visitTitle !== service.name && sop.service.visitTitle].filter(Boolean).join(" · ");
   return (
     <InfoSheet title={service.name} note={visit} ariaLabel={service.name + (service.checklist ? " checklist" : " SOP")} swipeToClose={!after} layer={layer} onClose={onClose}>
       {choice}

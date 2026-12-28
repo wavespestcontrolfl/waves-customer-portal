@@ -24,7 +24,7 @@ function Today({ rings }) {
   );
 }
 
-const PACE = { above_bar: 'Above bar. Payroll confirms any route share.', on_pace: 'On pace' };
+const PACE = { above_bar: 'Above bar. Payroll confirms any production share.', on_pace: 'On pace' };
 
 function Week({ pace }) {
   if (!pace?.configured || !pace.shiftsWorked) return null;

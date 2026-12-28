@@ -71,6 +71,14 @@ it.each([
     oldText: "111",
     newText: "222",
   },
+  {
+    button: "Suppressions",
+    endpoint: "/suppressions?",
+    oldPayload: { suppressions: [{ id: "old-suppression", email: "older@example.invalid" }] },
+    newPayload: { suppressions: [{ id: "new-suppression", email: "newer@example.invalid" }] },
+    oldText: "older@example.invalid",
+    newText: "newer@example.invalid",
+  },
 ])("keeps the newer $button read when an older background response resolves last", async ({ button, endpoint, oldPayload, newPayload, oldText, newText }) => {
   let finishOlder;
   let reads = 0;
@@ -96,6 +104,23 @@ it.each([
   await act(async () => finishOlder({ ok: true, json: async () => oldPayload }));
   expect(screen.getByText(newText)).toBeInTheDocument();
   expect(screen.queryByText(oldText)).not.toBeInTheDocument();
+});
+
+it("offers Retry when suppressions fail to load, with no Refresh button", async () => {
+  let fail = true;
+  vi.stubGlobal("fetch", vi.fn(async (url) => {
+    if (!String(url).includes("/suppressions?")) return { ok: true, json: async () => ({ templates: [], groups: [] }) };
+    if (fail) return { ok: false, status: 503, json: async () => ({ error: "List offline" }) };
+    return { ok: true, json: async () => ({ suppressions: [{ id: "one", email: "one@example.invalid" }] }) };
+  }));
+  render(<EmailTemplatesPanelV2 />);
+  fireEvent.click(await screen.findByRole("button", { name: "Suppressions" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Suppressions load failed: List offline");
+  expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
+  fail = false;
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("one@example.invalid")).toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("discards a stale template detail response when switching templates quickly", async () => {

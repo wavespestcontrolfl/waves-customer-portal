@@ -61,7 +61,7 @@ let mockPg;
 jest.setTimeout(120000);
 
 postgres('complete_visit on real Postgres', () => {
-  const GATES = ['GATE_IB_PLATFORM', 'GATE_IB_COMPLETE_VISIT', 'GATE_IB_COMPLETE_TREE_LAWN', 'GATE_IB_COMPLETE_TRAP_MOSQUITO', 'GATE_RESERVICE_ASKS'];
+  const GATES = ['GATE_IB_PLATFORM', 'GATE_IB_COMPLETE_VISIT', 'GATE_IB_COMPLETE_TREE_LAWN', 'GATE_IB_COMPLETE_TRAP_MOSQUITO', 'GATE_IB_COMPLETE_TERMITE', 'GATE_RESERVICE_ASKS'];
   const saved = {}; const made = [];
   const product = { id: randomUUID(), name: `Fixture Barrier ${randomUUID().slice(0, 8)}` };
   let tool; let techId;
@@ -186,6 +186,8 @@ postgres('complete_visit on real Postgres', () => {
     ['mosquito_monthly', { is_recurring: true }, { tank_gallons: 3 }, [['Suspend Polyzone', 3.3], ['Tekko Pro IGR', 3]]],
     ['mosquito_monthly', { is_recurring: true }, { products: [{ name: 'dunk', amount: 2, unit: 'each' }] }, [['Summit Mosquito Dunk Tablets', 2]]],
     ['mosquito_one_time', {}, { products: [{ name: 'Suspend Polyzone', amount: 3, unit: 'fl oz' }] }, [['Suspend Polyzone', 3]]],
+    ['termite_trenching', { price: 900 }, { products: [{ name: 'Termidor SC' }], termite: { feet: 120, depth_ft: 1, notice_posted: true } }, [['Termidor SC', 38.4]]],
+    ['foam_drill', {}, { products: [{ name: 'Termidor Foam', amount: 20, unit: 'oz' }], termite: { notice_posted: true, areas: ['Wall void'] } }, [['Termidor Foam', 20]]],
   ])('%s: completes with its own findings, prints the approved report and texts once', async (key, { price = null, ...visit }, said, used) => {
     const f = await seed(key, { price, visit: { is_recurring: false, ...visit } });
     const mapped = Boolean(said.traps?.caught_in);

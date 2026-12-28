@@ -3,6 +3,10 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const closest = vi.hoisted(() => ({ now: {} }));
+vi.mock('./closest', () => ({ useClosest: () => closest.now }));
+
 import BoardRoster from './BoardRoster';
 
 const NOW = new Date('2026-12-25T15:00:00Z');
@@ -127,4 +131,23 @@ describe('visits nobody has', () => {
     rerender(roster([]));
     expect(screen.getByRole('status')).toHaveTextContent('No technicians and no unassigned visits.');
   });
+});
+
+it('an open report is said once by its customer, however many services are there, and not that they are still there', () => {
+  const visit = job({ technician_id: 't1' });
+  const on = tech({ status: 'on_site', current_job_id: 'j1' });
+  render(
+    <MemoryRouter>
+      <BoardRoster routes={[{ tech: on, name: 'Tech One', color: 'navy', stops: [{ job: visit, left: true }, { job: { ...visit, id: 'j2' }, left: true }], next: undefined }]} jobs={[visit]} jobsById={new Map([['j1', visit]])} onOpenTech={vi.fn()} onOpenJob={vi.fn()} />
+    </MemoryRouter>,
+  );
+  expect(techRow()).toHaveTextContent(/^Tech OneReport open: Sample A\.$/);
+  expect(screen.getByText('Report open: Sample A.')).toHaveClass('text-alert-fg');
+});
+
+it('a visit nobody has names who would take it', () => {
+  closest.now = { j1: 'Tech, 9 min more' };
+  render(roster([], [job()]));
+  expect(rows('Unassigned')[0]).toHaveTextContent('Tech, 9 min more');
+  closest.now = {};
 });

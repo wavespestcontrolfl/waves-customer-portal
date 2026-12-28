@@ -886,7 +886,7 @@ function PayoutModal({
                 className="!h-auto flex-col gap-1 p-3"
               >
                 <span>{label}</span>
-                <span className="font-normal">{unavailable ? "Unavailable" : note}</span>
+                <span className="font-normal">{unavailable && instantAvailable != null ? "$0.00 to send" : note}</span>
               </Button>
             );
           })}

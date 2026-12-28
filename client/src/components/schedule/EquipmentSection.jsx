@@ -6,8 +6,7 @@ import SheetRows, { InfoSheet, OpenRow, RowCard } from '../protocols/SheetRows';
 import { Section, gearPicture } from './SlideParts';
 import { Slide } from './SlideRow';
 
-/** How to run one piece of equipment, over the screen it was tapped on. */
-export function StepsSheet({ item, layer, onClose }) {
+function StepsSheet({ item, layer, onClose }) {
   return (
     <InfoSheet title={item.name} layer={layer} onClose={onClose}>
       {item.steps.map(({ title, rows, lines, ordered }) => (rows
@@ -15,6 +14,13 @@ export function StepsSheet({ item, layer, onClose }) {
         : <SheetRows key={title} title={title} lines={lines} ordered={ordered} />))}
     </InfoSheet>
   );
+}
+
+/** For a card that lists its own equipment: what a row's tap opens, or nothing without steps, and the page once it is open. */
+export function useEquipmentSteps(steps = {}, layer) {
+  const [open, setOpen] = useState(null);
+  const opens = (key, name) => steps[key] && (() => setOpen({ name, steps: steps[key] }));
+  return [opens, open && <StepsSheet item={open} layer={layer} onClose={() => setOpen(null)} />];
 }
 
 // A tap on a piece with steps opens them, so only one without steps enlarges its picture.

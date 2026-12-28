@@ -195,11 +195,11 @@ describe('models registry — cross-provider routing', () => {
     }
   });
 
-  test('adsAdvisor policy is Fable 5.1 at effort high with the OpenAI report writer behind it (owner 2026-10-01); MODEL_ADS_ADVISOR moves only its Anthropic leg', () => {
+  test('adsAdvisor policy is Fable 5.2 at effort high with the OpenAI report writer behind it (owner 2026-10-01); MODEL_ADS_ADVISOR moves only its Anthropic leg', () => {
     const M = require('../config/models');
     expect(M.TEXT_POLICIES.adsAdvisor.primary).toEqual({ provider: 'anthropic', model: M.ADS_ADVISOR, effort: 'high' });
     expect(M.TEXT_POLICIES.adsAdvisor.fallback).toEqual({ provider: 'openai', model: M.OPENAI_REPORT_WRITER });
-    expect(M.ADS_ADVISOR).toBe(process.env.MODEL_ADS_ADVISOR || 'claude-fable-5-1');
+    expect(M.ADS_ADVISOR).toBe(process.env.MODEL_ADS_ADVISOR || 'claude-fable-5-2');
     expect(M.MODEL_CATALOG[M.ADS_ADVISOR].requires).toBe('deep');
     const saved = process.env.MODEL_ADS_ADVISOR;
     jest.resetModules();

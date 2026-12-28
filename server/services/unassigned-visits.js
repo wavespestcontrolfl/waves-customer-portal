@@ -77,15 +77,16 @@ async function describeStop(conn, [first, ...others], { places, addons }) {
     id: first.id, date, windowStart: facts.windowStart, customerName: tidyName(fullName(first)) || 'Customer',
     service: [...new Set([first, ...others].map((row) => row.service_type).filter(Boolean))].join(' + '), city: place?.city || null,
     technicians: technicians.map(({ id, name }) => ({ id, name })),
-    suggestedId: check.technician?.id || null, longDriveMinutes: check.drive?.long ? check.drive.addedMinutes : null,
+    suggestedId: check.technician?.id || null, longDriveMinutes: check.drive?.long ? check.drive.addedMinutes : null, addedMinutes: check.drive?.addedMinutes ?? null, visitIds: ids,
   };
 }
 
-/** Soonest first: [{ id, date, windowStart, customerName, service, city, technicians, suggestedId, longDriveMinutes }] */
-async function listUnassignedVisits({ conn = db, now = new Date() } = {}) {
+/** Soonest first: [{ id, date, windowStart, customerName, service, city, technicians, suggestedId, longDriveMinutes, addedMinutes, visitIds }].
+ *  `todayOnly` for the Board. */
+async function listUnassignedVisits({ conn = db, now = new Date(), todayOnly = false } = {}) {
   const rows = await unassignedVisits(conn)
     .leftJoin('customers as c', 'c.id', 's.customer_id')
-    .where('s.scheduled_date', '>=', etDateString(now))
+    .where('s.scheduled_date', todayOnly ? '=' : '>=', etDateString(now))
     .orderBy([{ column: 's.scheduled_date' }, { column: 's.window_start' }, { column: 's.id' }])
     .limit(LISTED * 5)
     .select('s.id', 's.visit_id', 's.customer_id', 's.scheduled_date', 's.window_start', 's.window_end', 's.service_type', 's.service_id',

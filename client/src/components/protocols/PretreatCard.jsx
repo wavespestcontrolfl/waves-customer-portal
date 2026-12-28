@@ -5,7 +5,7 @@ import React, { useState } from "react";
 import { HelpCircle, Package } from "lucide-react";
 import { computePretreatChemistry, lookupPretreatProduct } from "../../lib/termitePretreatRates";
 import ProductPhoto from "../ProductPhoto";
-import { StepsSheet } from "../schedule/EquipmentSection";
+import { useEquipmentSteps } from "../schedule/EquipmentSection";
 import { ActionFeedback, Button, Field, Input, Select, Tab, TabList, Tabs } from "../ui";
 import SheetRows, { OpenRow, RowCard } from "./SheetRows";
 
@@ -55,11 +55,9 @@ const Icon = ({ of: Shape }) => <span className="flex h-14 w-14 shrink-0 items-c
 // A tap on the picture shows it large, except on a row that opens something itself.
 const Item = ({ url, name, ...row }) => <OpenRow name={name} {...row} picture={url ? <ProductPhoto url={url} size={56} enlarge={row.href || row.onOpen ? undefined : name} /> : <Icon of={Package} />} />;
 
-function Bring({ job, product, mix, pictures, steps = {}, layer }) {
-  const [open, setOpen] = useState(null);
+function Bring({ job, product, mix, pictures, steps, layer }) {
+  const [opens, page] = useEquipmentSteps(steps, layer);
   const tank = mix.sprayer === TANK;
-  // What a tap on a sprayer or the pump opens: how to run it.
-  const opens = (key, name) => steps[key] && (() => setOpen({ name, steps: steps[key] }));
   return <>
     <RowCard title="Spray">
       <Item url={pictures[mix.sprayer.picture]} name={mix.sprayer.name} note={`${mix.sprayer.gallons} gal`} onOpen={opens(mix.sprayer.picture, mix.sprayer.name)} />
@@ -78,7 +76,7 @@ function Bring({ job, product, mix, pictures, steps = {}, layer }) {
       <Item url={product.labelPicture || product.picture} href={product.labelUrl || undefined} name={`${product.name} label`} />
       <Item url={pictures.sticker} name="Treatment sticker" />
     </RowCard>
-    {open && <StepsSheet item={open} layer={layer} onClose={() => setOpen(null)} />}
+    {page}
   </>;
 }
 

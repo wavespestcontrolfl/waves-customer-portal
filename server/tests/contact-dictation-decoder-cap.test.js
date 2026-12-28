@@ -53,7 +53,7 @@ test('the Gemini leg asks for 8192 output tokens, not the shared 2048 default', 
   expect(out.emails[0].candidates[0].value).toBe('brighton@gmail.com');
   const gemini = fetchMock.mock.calls.filter(([u]) => String(u).includes('generativelanguage'));
   expect(gemini).toHaveLength(1);
-  expect(String(gemini[0][0])).toContain('gemini-2.5-pro');
+  expect(String(gemini[0][0])).toContain('gemini-3.8-flash');
   const body = JSON.parse(gemini[0][1].body);
   expect(body.generationConfig.maxOutputTokens).toBe(8192);
   expect(body.generationConfig.temperature).toBe(0);

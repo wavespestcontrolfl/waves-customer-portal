@@ -46,8 +46,7 @@ const { isLaterPackageVisit } = require('../services/protocol-package-stage');
 const { activeProtocolProducts } = require('../services/lawn-protocol-retired');
 const { fertilizerSafetyRules } = require('../services/lawn-fertilizer-safety');
 const jobCard = require('../services/job-card');
-const { loadVisitSop, withPriceList } = require('../services/visit-sop');
-const { withPretreatCard } = require('../services/pretreat-card');
+const { loadVisitSop, withPriceList, withServiceCard } = require('../services/visit-sop');
 const { withGearPhotos } = require('../services/visit-gear');
 const { programToRead, visitToRead } = require('../config/protocol-step-instructions');
 const stepReports = require('../services/sop-step-reports');
@@ -92,7 +91,7 @@ const {
   renderServiceSopPdf,
 } = require('../services/protocol-service-library');
 
-// Only a spreader card (not a hand-shaker bait, a sprayed product or a SKIP line) gets a spreader number.
+// Only a spreader card (not a hand-spreader bait, a sprayed product or a SKIP line) gets a spreader number.
 const spreaderForTankLine = (product, line, amounts) => (amounts?.application === 'spreader' && amounts.applicator === 'spreader'
   ? spreaderForLine({ productName: product.name, raw: line.raw, rate: amounts.ratePer1000, rateUnit: amounts.rateUnit, substituted: Boolean(line.substitution) })
   : null);
@@ -2500,7 +2499,7 @@ async function handleServiceLibraryQuery(req, res, protocols) {
       await sendSopPdf(res, detail);
       return true;
     }
-    res.json(sopForViewer(req, await withPretreatCard(detail, db)));
+    res.json(sopForViewer(req, await withServiceCard(detail, db)));
     return true;
   }
   const list = await listFieldServices(db, protocols, { month, grass });

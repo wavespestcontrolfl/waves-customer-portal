@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
 vi.mock('../../../utils/admin-fetch', () => ({ adminFetch }));
 
-import { arrivalWords, timeOf, useArrivals, useRoads, useRoutes, weatherWords } from './routes';
+import { arrivalWords, leaveWords, timeOf, useArrivals, useRoads, useRoutes, weatherWords } from './routes';
 
 const tech = (id, name, patch) => ({ id, name, status: 'idle', current_job_id: null, out_today: false, ...patch });
 const job = (id, technician, start, patch) => ({ id, technician_id: technician, status: 'confirmed', window_start: start, ...patch });
@@ -131,5 +131,28 @@ describe('the roads', () => {
     await act(async () => { vi.advanceTimersByTime(60000); });
     expect(result.current).toEqual({ t1: [place(1), place(2)] });
     vi.useRealTimers();
+  });
+});
+
+describe('a stop the truck left open', () => {
+  const known = { t1: [{ ...stop('a', null), left: true }, { ...stop('b'), leave_by: 763 }] };
+  const jobs = [job('a', 't1', '09:00', { lat: 1, lng: -82 }), job('b', 't1', '11:00', { lat: 2, lng: -82 })];
+  const shown = (patch) => routes([tech('t1', 'Tech One', { lat: 3, lng: -82, status: 'on_site', current_job_id: 'a', ...patch })], jobs, known)[0];
+
+  it('is not where they are nor where they go next, and the road does not go back to it', async () => {
+    const route = shown();
+    expect(route.stops.map(({ at, left }) => [at, left])).toEqual([[false, true], [false, false]]);
+    expect(route.next.job.id).toBe('b');
+    expect(arrivalWords(route.stops[0])).toBe('Report open');
+    adminFetch.mockReset().mockResolvedValue({ roads: {} });
+    renderHook(() => useRoads([route]));
+    await act(async () => {});
+    expect(JSON.parse(adminFetch.mock.calls[0][1].body).routes[0].stops).toEqual([{ lat: 2, lng: -82 }]);
+  });
+
+  it('the next one says when to leave, but not to someone who drives already or is late', () => {
+    expect(leaveWords(shown().stops[1])).toBe('Leave by 12:43');
+    expect(leaveWords(shown({ status: 'driving' }).stops[1])).toBeNull();
+    expect(leaveWords({ leave: 763, late: true })).toBeNull();
   });
 });

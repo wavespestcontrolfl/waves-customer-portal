@@ -5,25 +5,31 @@
  * complete-visit-tools.js owns the card, the bill and the completion. A line says which visits are its own, what its Complete
  * sheet asks for, and what that sheet adds to the /complete body. Pest is the first (owner 2026-12-24). Tree & shrub and the
  * lawn re-service (owner "Yes, build the glasses plan in that order" 2026-12-28) are dark behind GATE_IB_COMPLETE_TREE_LAWN;
- * rodent trapping and mosquito visits behind GATE_IB_COMPLETE_TRAP_MOSQUITO. Off, they are refused as any other kind. Each
+ * rodent trapping and mosquito visits behind GATE_IB_COMPLETE_TRAP_MOSQUITO; termite treatments behind
+ * GATE_IB_COMPLETE_TERMITE. Off, they are refused as any other kind. Each
  * reads the visit through its own sheet's context, so it takes no visit that sheet would not.
  */
 const db = require('../../models/db');
 const { etDateString } = require('../../utils/datetime-et');
 const { serviceKeys: TRAPPING_KEYS } = require('../../../shared/rodent-trapping-short-form.json');
 const { serviceKeys: MOSQUITO_KEYS, mixes: MOSQUITO_MIXES } = require('../../../shared/mosquito-short-form.json');
+const { serviceKeys: TERMITE_KEYS } = require('../../../shared/termite-short-form.json');
+const { workOf, termiteProduct, soilGallons, termiteApplication, termiteValues } = require('../termite-visit-record');
 
 const METHOD_WORDS = {
   spot_treatment: 'spot treatment', perimeter_spray: 'perimeter spray', bait_placement: 'bait placement', granular_broadcast: 'granular broadcast',
   broadcast_spray: 'broadcast spray', foliar_spray: 'foliar spray', soil_drench: 'soil drench',
 };
-// Mosquito methods come from the product, so they are never asked or offered.
-const PRODUCT_METHOD_WORDS = { station_check: 'station check' };
+// Mosquito and termite methods come from the product and the work, so they are never asked or offered.
+const PRODUCT_METHOD_WORDS = { station_check: 'station check', foam: 'foam', wood_spray: 'wood treatment' };
 // The pest sheet's own areas (fast-complete-voice-fill.js PEST_SHEET_*; the unit test holds them equal).
 const AREAS = ['Inside', 'Outside', 'Garage'];
 
 // What a kind of visit has nothing of its own for.
-const NOTHING_MORE = { mixed: () => [], counted: () => false, work: () => null, workWords: () => [], workRefusal: () => null };
+const NOTHING_MORE = {
+  mixed: () => [], mixOf: () => undefined, counted: () => false, onProduct: () => ({}),
+  work: () => null, workWords: () => [], workRefusal: () => null,
+};
 
 const PEST = {
   ...NOTHING_MORE,
@@ -207,7 +213,7 @@ function tankProducts({ tank_gallons: gallons }, { ctx: { mix }, named }, missin
     missing.push('which product was sprayed, and how much of it');
   }
   return tank.map(({ name, flOzPerGallon }) => ({
-    name, unit: 'fl_oz', amount: Math.max(0.01, Math.round(gallons * flOzPerGallon * 100) / 100), tank: { rate: flOzPerGallon, rateUnit: 'fl_oz/gal', sprayedGallons: gallons },
+    name, unit: 'fl_oz', amount: Math.max(0.01, Math.round(gallons * flOzPerGallon * 100) / 100), mix: { ozPerGal: flOzPerGallon, gallons },
   }));
 }
 
@@ -227,13 +233,98 @@ const MOSQUITO = {
   read: (id) => shortSheetContext(id, require('../termite-treatment-fast-context').buildMosquitoFastContext),
   needsSqft: () => false,
   methodOf: (product) => mosquitoWork(product).method,
-  areaOf: (product, ctx) => (ctx.typed ? '' : mosquitoWork(product).area || ''),
   // A dunk, briquet or station is counted; the catalog often has no unit for one.
   counted: (product) => LARVICIDE.test(product.name) || MOSQUITO_STATION.test(product.name),
-  targets: ['Mosquitoes'],
+  onProduct: ({ row, mix }, { ctx }) => ({
+    targets: ['Mosquitoes'],
+    applicationArea: ctx.typed ? '' : mosquitoWork(row).area || '',
+    ...(mix ? { rate: mix.ozPerGal, rateUnit: 'fl_oz/gal', sprayedGallons: mix.gallons } : {}),
+  }),
   mixed: tankProducts,
   refuses: () => null,
   body: ({ products, ctx }) => ({ ...mosquitoBody({ products, ctx }), includePayLink: true, requestReview: true, reviewTiming: 'auto' }),
+};
+
+// ── Termite treatments: feet and depth, or gallons, and the posted notice (FastCompleteTermiteTreatmentSheet.jsx) ──
+
+const TERMITES = ['Subterranean termites', 'Formosan subterranean termites', 'Drywood termites'];
+const TERMITE_EVIDENCE = [
+  'Live termites observed', 'Active shelter tubes', 'Inactive shelter tubes', 'Wood damage observed', 'Swarmers / discarded wings',
+  'Frass / pellets', 'Previous treatment evidence',
+];
+const TERMITE_AREAS = [
+  'Foundation perimeter', 'Exterior perimeter', 'Garage / slab edge', 'Interior slab penetrations', 'Plumbing penetrations',
+  'Expansion joints', 'Wall void', 'Attic framing', 'Crawlspace', 'Exposed wood framing',
+];
+const above = (value, most) => (Number.isFinite(value) && value > 0 && value <= most ? value : null);
+
+function termiteWork({ termite: said = {}, tank_gallons: tank }, ctx, missing) {
+  const work = workOf(said.work) ? said.work : ctx.bookedWork;
+  const { soilRun } = workOf(work);
+  const [feet, depth] = [above(said.feet, 5000), above(said.depth_ft, 20)];
+  const onFile = [ctx.tracedFeet, ctx.quotedFeet, ctx.homeFeet].find((size) => size > 0);
+  const asks = [
+    [soilRun && !feet, `how many feet were treated${onFile ? ` (${Math.round(onFile)} on file)` : ''}`],
+    [soilRun && !depth, `how many feet deep${ctx.quotedDepthFt ? ` (${ctx.quotedDepthFt} quoted)` : ''}`],
+    [typeof said.notice_posted !== 'boolean', 'whether the treatment notice is posted'],
+    [soilRun && said.notice_posted === false, 'to post the notice first, then say it is posted'],
+  ];
+  missing.push(...asks.filter(([unsaid]) => unsaid).map(([, words]) => words));
+  const listed = (value, known) => known.filter((name) => Array.isArray(value) && value.includes(name));
+  return {
+    work, feet, depth, tank, strength: said.strength, notice: said.notice_posted,
+    termite: TERMITES.includes(said.kind) ? said.kind : null, evidence: listed(said.evidence, TERMITE_EVIDENCE), areas: listed(said.areas, TERMITE_AREAS),
+  };
+}
+
+// A concentrate is recorded by the gallons of finished mix: as said, else the label's for the feet and depth when it is the
+// only product. Undefined for a product that is not mixed by the gallon, null while something is still to be said.
+function termiteMix(row, said, { counts, alone }, missing) {
+  const { kind, ozPerGal, strength } = termiteProduct(row, counts.work, counts.strength);
+  if (kind !== 'mix') return undefined;
+  const { feet, depth, work } = counts;
+  const amount = said.amount ?? (alone ? counts.tank : null);
+  const byLabel = alone && amount == null && workOf(work).soilRun;
+  if (byLabel && !(feet && depth)) return null; // both are asked for already
+  const inGallons = said.amount == null || said.unit === 'gal';
+  const gallons = byLabel ? soilGallons(feet, depth) : inGallons && above(amount, 5000);
+  if (!gallons) {
+    missing.push(`how many gallons of ${row.name} mix`);
+    return null;
+  }
+  return { row, amount: Math.round(gallons * ozPerGal * 100) / 100, unit: 'fl_oz', method: termiteApplication(row, work), mix: { ozPerGal, strength, gallons } };
+}
+
+const termiteWords = ({ work, feet, depth, notice, termite, evidence, areas }) => [
+  `${workOf(work).method}${workOf(work).soilRun ? `, ${feet} feet, ${depth} ${depth === 1 ? 'foot' : 'feet'} deep` : ''}`,
+  areas.length && `Treated ${areas.join(', ')}`,
+  termite && `For ${termite}`,
+  evidence.length && `Seen: ${evidence.join(', ')}`,
+  notice ? 'Notice posted' : 'Notice not posted',
+].filter(Boolean);
+
+const TERMITE = {
+  ...NOTHING_MORE,
+  serviceLine: 'termite',
+  keys: new Set(Object.keys(TERMITE_KEYS)),
+  oneTime: true, noAsks: true,
+  methods: [], areas: [],
+  read: (id) => shortSheetContext(id, require('../termite-treatment-fast-context').buildTermiteTreatmentFastContext),
+  needsSqft: () => false,
+  methodOf: (row, { counts }) => termiteApplication(row, counts.work),
+  mixOf: termiteMix,
+  refuses: (row) => (termiteProduct(row, 'spot').strength && row.epa_reg_number ? null : `The strength or EPA number of ${row.name} is not on file.`),
+  work: termiteWork, workWords: termiteWords,
+  onProduct: ({ row, mix }, { counts }) => ({
+    targets: counts.termite ? [counts.termite] : [],
+    applicationArea: counts.areas.join(', '),
+    ...(mix ? { rate: mix.ozPerGal, rateUnit: 'fl_oz/gal' } : {}),
+    ...(termiteApplication(row, counts.work) === 'soil_drench' ? { areaValue: counts.feet, areaUnit: 'linear_ft' } : {}),
+  }),
+  body: ({ products, work }) => ({
+    structuredFindings: { type: 'termite_treatment', values: termiteValues({ ...work, products }) },
+    includePayLink: true, requestReview: true, reviewTiming: 'auto',
+  }),
 };
 
 const RESERVICE_KEYS = new Set(['pest_re_service', ...LAWN_RESERVICE.keys]);
@@ -241,10 +332,10 @@ const RESERVICE_KEYS = new Set(['pest_re_service', ...LAWN_RESERVICE.keys]);
 /** The line a visit belongs to. Pest for anything not named here: its own checks refuse the rest. */
 async function lineOf(id) {
   const gates = require('../../config/feature-gates');
-  const live = [...(gates.ibCompleteTreeLawnLive() ? [TREE_SHRUB, LAWN_RESERVICE] : []), ...(gates.ibCompleteTrapMosquitoLive() ? [TRAPPING, MOSQUITO] : [])];
+  const live = [...(gates.ibCompleteTreeLawnLive() ? [TREE_SHRUB, LAWN_RESERVICE] : []), ...(gates.ibCompleteTrapMosquitoLive() ? [TRAPPING, MOSQUITO] : []), ...(gates.ibCompleteTermiteLive() ? [TERMITE] : [])];
   if (!live.length) return PEST;
   const { profile } = await require('../pest-recap').resolveEligibility(id, db, { strict: true });
   return live.find((line) => line.keys.has(profile?.serviceKey)) || PEST;
 }
 
-module.exports = { METHOD_WORDS, PRODUCT_METHOD_WORDS, AREAS, RODENTS, TRAP_ACTIONS, PEST, TREE_SHRUB, LAWN_RESERVICE, TRAPPING, MOSQUITO, RESERVICE_KEYS, lineOf };
+module.exports = { METHOD_WORDS, PRODUCT_METHOD_WORDS, AREAS, RODENTS, TRAP_ACTIONS, TERMITES, TERMITE_EVIDENCE, TERMITE_AREAS, PEST, TREE_SHRUB, LAWN_RESERVICE, TRAPPING, MOSQUITO, TERMITE, RESERVICE_KEYS, lineOf };

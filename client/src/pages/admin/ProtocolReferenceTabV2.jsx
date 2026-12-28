@@ -75,8 +75,7 @@ function visitTabMeta(visit, idx = 0) {
 }
 
 function ProtocolTierLegend({ isLawnTrack, visits }) {
-  // Only the tree & shrub program carries tier_9x.
-  const isShrubTrack = visits?.some((v) => v.tier_9x !== undefined);
+  const isShrubTrack = visits?.some((v) => v.fieldGuide);
   const hasSpotReserve = visits?.some((v) => parseFloat(v.conditional_cost) > 0);
   if (!isLawnTrack && !isShrubTrack && !hasSpotReserve) return null;
   return (
