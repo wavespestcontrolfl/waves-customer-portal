@@ -16,7 +16,8 @@ run('the roach picked on a visit', () => {
   let trx;
   let customerId;
   beforeAll(() => { conn = knex({ client: 'pg', connection: process.env.DATABASE_URL }); });
-  afterAll(() => conn.destroy());
+  // The card's call history is read on the app's own connection, which keeps the test process open until it is closed.
+  afterAll(async () => { await conn.destroy(); await require('../models/db').destroy(); });
   beforeEach(async () => {
     trx = await conn.transaction();
     [{ id: customerId }] = await trx('customers').insert({ first_name: 'Test', last_name: 'Roach', phone: '+19415550100' }).returning('id');
