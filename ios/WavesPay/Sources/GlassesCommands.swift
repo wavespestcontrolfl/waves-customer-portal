@@ -150,7 +150,8 @@ final class GlassesCommands {
     // Kept before it is sent, so that iOS stopping the app in between does not lose it either.
     func ask(_ words: String, visitId: String?) {
         let said = KeptCommand(id: UUID().uuidString.lowercased(), words: words, at: Int(Date().timeIntervalSince1970 * 1000), visitId: visitId,
-                               photoAt: visitId != nil && lastPhoto?.visitId == visitId ? lastPhoto?.takenAt : nil)
+                               photoAt: visitId != nil && lastPhoto?.visitId == visitId ? lastPhoto?.takenAt : nil,
+                               place: SpokenSos.read(words) == .help ? bridge.lastPlace : nil)
         let sos = SpokenSos.read(words), isKept = sos == nil && kept.add(said) // an SOS, or its end, is for now or never
         sendPhotos() // and what waits for signal, this one included
         take(outOfTime: { [self] in
@@ -429,11 +430,18 @@ struct KeptCommand: Codable, Equatable {
     let at: Int
     let visitId: String?
     let photoAt: String?
+    var place: Place? // only with a call for help, which is never kept
+
+    struct Place: Codable, Equatable {
+        let lat, lng, accuracy: Double
+        let at: Int
+    }
 
     func body(late: Bool) -> [String: Any] {
         var body: [String: Any] = ["id": id, "words": words, "at": at]
         if let visitId { body["visitId"] = visitId }
         if let photoAt { body["photoAt"] = photoAt }
+        if let place { body["place"] = ["lat": place.lat, "lng": place.lng, "accuracy": place.accuracy, "at": place.at] as [String: Any] }
         if late { body["late"] = true }
         return body
     }

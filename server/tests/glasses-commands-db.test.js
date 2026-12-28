@@ -195,6 +195,19 @@ suite('commands from the glasses', () => {
       expect((await say('Emergency')).body.say).toBe('If this is an emergency, call 911 yourself now. An SOS is in the office bell. It does not say where you are. Nobody may have seen it yet.');
     });
 
+    test('with where the iPhone was, the alert has it and he hears so; a bad position never holds the alert back', async () => {
+      const place = { lat: 27.3364, lng: -82.5307, accuracy: 8, at: Date.now() - 60000 };
+      expect((await say('SOS, I fell', { place })).body.say).toBe('If this is an emergency, call 911 yourself now. An SOS is in the office bell, with the last known location of your phone. Nobody may have seen it yet.');
+      const [alert] = await bell();
+      expect(alert.metadata.place).toEqual({ ...place, at: new Date(place.at).toISOString() });
+      expect(alert.detail).toMatch(/Phone was here at \d{1,2}:\d{2} [AP]M, within 26 ft: https:\/\/www\.google\.com\/maps\/search\/\?api=1&query=27\.3364,-82\.5307/);
+      const [audit] = await db('audit_log').where({ actor_id: owner, action: 'tech_sos_alert', resource_id: alert.metadata.incidentId });
+      expect(audit.metadata).toMatchObject({ hasPlace: true });
+      expect(JSON.stringify(audit)).not.toContain('27.3364');
+      expect((await say('SOS', { place: { lat: 'x' } })).body.say).toContain('It does not say where you are.');
+      expect((await bell())[0].metadata.place).toBeUndefined();
+    });
+
     test('when no row reaches the bell he hears that the office was not alerted', async () => {
       process.env.GATE_OPS_DIGESTS_IN_APP = 'false';
       expect((await say('SOS')).body.say).toBe('The office was not alerted. If this is an emergency, call 911 yourself now.');

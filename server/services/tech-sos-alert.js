@@ -1,10 +1,12 @@
 /**
  * The one Emergency SOS alert (owner 2026-11-28). The phone's SOS button (routes/tech-sos.js) and a spoken SOS from the
  * glasses (glasses-sos.js) both raise it here: one ringing row in the office bell and one audit_log line. It texts, emails
- * and calls nobody, and it carries the visit when there is one, never a GPS position.
+ * and calls nobody, and it carries the visit when there is one. A spoken
+ * one also carries where the iPhone was, when that is known (owner "Yes, location's fine." 2026-12-28); the button does not.
  */
 const { recordOwnerAlert, whyFromFreeText } = require('./owner-alerts');
 const { recordAuditEvent } = require('./audit-log');
+const { formatETTime } = require('../utils/datetime-et');
 const logger = require('./logger');
 
 const SOS_CATEGORIES = Object.freeze({
@@ -31,8 +33,10 @@ function whyOf({ techName, label, note, fromGlasses }) {
   return note || `${techName} tapped Emergency SOS for ${label.toLowerCase()} on the route.`;
 }
 
+const placeLine = ({ lat, lng, accuracy, at }) => `\nPhone was here at ${formatETTime(new Date(at))}, within ${Math.max(1, Math.round(accuracy * 3.281))} ft: https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+
 /** Raises the alert once per `incidentId`. Answers recordOwnerAlert's result: without `ok` nobody was alerted. */
-async function raiseTechSos({ technicianId, techName, category, incidentId, note, serviceId, occurredAt, fromGlasses = false }) {
+async function raiseTechSos({ technicianId, techName, category, incidentId, note, serviceId, occurredAt, fromGlasses = false, place = null }) {
   const label = SOS_CATEGORIES[category];
   const source = fromGlasses ? { from: 'glasses' } : {};
   const alert = await recordOwnerAlert('tech-sos', {
@@ -40,12 +44,12 @@ async function raiseTechSos({ technicianId, techName, category, incidentId, note
     why: whyOf({ techName, label, note, fromGlasses }),
     link: serviceId ? `/admin/schedule?appointment=${encodeURIComponent(serviceId)}` : '/admin/schedule',
     subject: { type: 'check', id: incidentId },
-    text: `SOS (${label}) from ${techName}${note ? `: ${note}` : ''}`,
+    text: `SOS (${label}) from ${techName}${note ? `: ${note}` : ''}${place ? placeLine(place) : ''}`,
     dedupeKey: `owner-alert:tech-sos:${technicianId}:${incidentId}`,
     itemKeys: [incidentId],
-    metadata: { category, technicianId, serviceId, occurredAt, incidentId, ...source },
+    metadata: { category, technicianId, serviceId, occurredAt, incidentId, ...source, ...(place ? { place } : {}) },
   });
-  if (alert?.ok) await audit('tech_sos_alert', technicianId, incidentId, { category, label, serviceId, occurredAt, hasNote: Boolean(note), ...source });
+  if (alert?.ok) await audit('tech_sos_alert', technicianId, incidentId, { category, label, serviceId, occurredAt, hasNote: Boolean(note), hasPlace: Boolean(place), ...source });
   return alert;
 }
 

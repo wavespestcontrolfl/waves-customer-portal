@@ -88,6 +88,12 @@ export function staffRoleFromToken() {
   }
 }
 
+// Where the phone was at a spoken SOS (server tech-sos-alert.js), on a map.
+export function placeLinkFor(n, type) {
+  const place = type === 'admin' ? parsedMetadata(n)?.place : null;
+  return Number.isFinite(place?.lat) && Number.isFinite(place?.lng) ? `https://www.google.com/maps/search/?api=1&query=${place.lat},${place.lng}` : null;
+}
+
 // A positive-WDO finding bell carries metadata.draftQuoteLink (relative /admin/
 // URL to open the estimate builder prefilled for a termite treatment quote).
 const ADMIN_DRAFT_QUOTE_LINK_RE = /^\/admin\/(?:estimates|pipeline)(?:[/?#]|$)/;
