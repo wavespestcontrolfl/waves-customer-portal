@@ -129,10 +129,11 @@ function asHeard({ conversationHistory: turns = [], ...saved }) {
   return [...turns.slice(0, -1), { ...last, content: last.content.replace(saved.response, () => shortQuestion(saved).say) }];
 }
 
-/** The part of a request the bar reads. `spokenBudget` is asked before the long, dearer path may start. */
-function barRequest(holder, body, spokenBudget) {
+/** The part of a request the bar reads. `spokenBudget` is asked before the long, dearer path may start; `spokenPhotoAt` = when he
+ * took his last photo at this visit, null for none (photo-label-tools.js). */
+function barRequest(holder, body, { spokenBudget, spokenPhotoAt = null } = {}) {
   return { body, headers: { authorization: barAuthorization(holder) }, params: {}, query: {}, get: () => undefined,
-    technician: holder.tech, technicianId: holder.tech.id, techRole: holder.tech.role, spokenBudget };
+    technician: holder.tech, technicianId: holder.tech.id, techRole: holder.tech.role, spokenBudget, spokenPhotoAt };
 }
 
 /** Runs one of the bar's handlers and returns what it answered: { status, body }. */
@@ -155,10 +156,10 @@ async function tellLimitReached() {
 }
 
 /** The words through the bar. A long answer pays for each step before it (voice-spend.js) and ends where the money does. */
-async function askBar(holder, body, wallet) {
+async function askBar(holder, body, wallet, spoken) {
   const { queryHandler } = require('../routes/admin-intelligence-bar');
   try {
-    const answered = await Wallet.within(wallet, () => answerOf(queryHandler, barRequest(holder, body, (taskId) => Spend.openWallet(wallet, taskId))));
+    const answered = await Wallet.within(wallet, () => answerOf(queryHandler, barRequest(holder, body, { ...spoken, spokenBudget: (taskId) => Spend.openWallet(wallet, taskId) })));
     if (!wallet.refused) return answered;
   } catch (err) {
     if (!wallet.refused) throw err;
@@ -170,7 +171,7 @@ async function askBar(holder, body, wallet) {
 }
 
 /** One command: { answer, seq, asksAloud }, `answer` = what the phone gets. A call for help also says what its notification reads. */
-async function run(holder, { id, words, visitId }) {
+async function run(holder, { id, words, visitId, photoAt }) {
   const sos = glassesSosLive() ? readSos(words) : null; // before any model and any limit
   if (sos) return answerSos(holder, sos, { id, words, visitId });
   const startedAt = Date.now();
@@ -187,7 +188,7 @@ async function run(holder, { id, words, visitId }) {
     answered = await askBar(holder, { prompt: words, context: 'schedule', session_id: holder.passId, request_key: id,
       // Always, whatever the phone sends: this mark puts a card on every change (owner-direct.js, DICTATED WORDS).
       dictation_used: true,
-      pageData: { route: '/admin/schedule', ...(visitId ? { appointment_id: visitId } : {}) }, ...await conversation(holder.passId, row.seq) }, wallet);
+      pageData: { route: '/admin/schedule', ...(visitId ? { appointment_id: visitId } : {}) }, ...await conversation(holder.passId, row.seq) }, wallet, { spokenPhotoAt: photoAt });
   } catch (err) {
     logger.error(`[glasses-commands] command failed (${err.code || err.name || 'error'})`);
   }

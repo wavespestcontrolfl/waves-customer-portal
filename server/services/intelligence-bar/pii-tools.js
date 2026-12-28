@@ -69,6 +69,8 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'mark_en_route',
   // split_visit previews name the customer and the services at the stop.
   'split_visit',
+  // label_visit_photo previews name the customer and hold what he said about their home.
+  'label_visit_photo',
   // complete_visit previews name the customer and can quote what they reported.
   'complete_visit',
   // place_call previews name the person and show their number.

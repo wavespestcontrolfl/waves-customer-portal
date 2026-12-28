@@ -194,6 +194,8 @@ const WRITE_TWO_STEP_TOOL_NAMES = new Set([
   'mark_en_route',
   // split_visit (owner ruling 2026-12-24): the day board's Separate button behind a card on every login; it can't be put back.
   'split_visit',
+  // label_visit_photo (owner 2026-12-28): the photo list's description box behind a card on every login; the customer reads it on the report.
+  'label_visit_photo',
   // complete_visit (owner ruling 2026-12-24): the pest Complete sheet behind a card on every login; it messages and can bill.
   'complete_visit',
   // place_call (owner ruling 2026-12-24): the Call button behind a card on every login; it rings a staff phone, then the customer.

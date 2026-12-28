@@ -99,9 +99,9 @@ describe('a card that pressing twice may confirm', () => {
 });
 
 describe('one bar, two ways in', () => {
-  test('one change may ask aloud, and one card has words for the ear: a new one is a decision, so it is added here too', () => {
-    expect(Object.keys(policy).filter((name) => 'asks_aloud' in policy[name])).toEqual(['complete_visit']);
-    expect(fs.readFileSync(path.join(__dirname, '../services/intelligence-bar/plain-card.js'), 'utf8').match(/^\s+aloud:/gm)).toHaveLength(1);
+  test('two changes may ask aloud, and their cards have words for the ear: a new one is a decision, so it is added here too', () => {
+    expect(Object.keys(policy).filter((name) => 'asks_aloud' in policy[name]).sort()).toEqual(['complete_visit', 'label_visit_photo']);
+    expect(fs.readFileSync(path.join(__dirname, '../services/intelligence-bar/plain-card.js'), 'utf8').match(/^\s+aloud:/gm)).toHaveLength(2);
   });
   test('say_aloud is on reads only: a new one is a decision, so it is added here too', () => {
     const marked = Object.entries(policy).filter(([, entry]) => 'say_aloud' in entry);

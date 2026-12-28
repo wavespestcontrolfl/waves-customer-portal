@@ -390,6 +390,7 @@
   "GATE_IB_SERIES_MOVE": ["Ask Waves: move recurring series", "Lets Ask Waves move a recurring visit along with its later visits after you confirm."],
   "GATE_IB_SET_BILL_TO": ["Ask Waves: change who pays", "Lets an admin set a separate bill payer for a customer from Ask Waves."],
   "GATE_IB_SOCIAL_POST": ["Ask Waves: post to social media", "Lets the owner post to Facebook, LinkedIn, Google and X from Ask Waves."],
+  "GATE_IB_LABEL_PHOTO": ["Ask Waves: label a visit photo", "Saves what an admin says a photo shows as its label; the customer reads it on the report."],
   "GATE_IB_SPLIT_VISIT": ["Ask Waves: split shared visit", "Lets an admin separate one service from a shared stop using Ask Waves."],
   "GATE_IB_STAFF_AUTOPAY_OFF": ["Ask Waves: remove autopay card", "Lets Ask Waves turn off a customer's Auto Pay and then remove that card, after you confirm."],
   "GATE_IB_STAFF_LOGINS": ["Ask Waves: staff logins", "Lets the owner add technicians, change sign-in emails and turn logins off or on from Ask Waves."],

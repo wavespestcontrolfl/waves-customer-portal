@@ -1048,6 +1048,10 @@ const PINNED_DISPLAY_BUILDERS = {
   split_visit: (params, preview) => (preview?.preview === true && preview.tool === 'split_visit'
     ? { customer: preview.customer_name, service: preview.service, stays: preview.stays_at_stop.join(', ') }
     : null),
+  // label_visit_photo: the card names the customer, the photo by its time, and the label.
+  label_visit_photo: (params, preview) => (preview?.preview === true && preview.tool === 'label_visit_photo'
+    ? { customer: preview.customer_name, photo: `taken at ${preview.taken_at}`, label: preview.label }
+    : null),
   // complete_visit: the card names the customer, the service and each product with its amount.
   complete_visit: (params, preview) => (preview?.preview === true && preview.tool === 'complete_visit'
     ? { customer: preview.customer_name, service: preview.service, products: preview.products.map((p) => `${p.name} ${p.amount}`).join(', ') }
@@ -1211,6 +1215,11 @@ const PINNED_DISPLAY_BUILDERS = {
     : null),
 };
 
+// What a card's first preview settled and Confirm's second one has to start from: the edit, or which photo.
+const PREVIEW_PINS = {
+  propose_admin_edit: (version) => (version ? { _approved_edit_pin: version } : {}),
+  label_visit_photo: (version) => (version ? { _approved_photo: version.photo } : {}),
+};
 // Where a fingerprint-verified preview's `_version` rides to the executor,
 // which re-asserts that exact state under its own locks — never a freshly
 // sampled one. Inventory writes bind the resolved product + full-precision
@@ -1279,6 +1288,8 @@ const VERIFIED_VERSION_PARAMS = {
   schedule_sms: '_verified_schedule_sms_version',
   // split_visit binds the stop and every live service on it.
   split_visit: '_verified_split_visit_version',
+  // label_visit_photo binds the photo, its new label and kind, and what it said before.
+  label_visit_photo: '_verified_photo_label_version',
   // complete_visit binds the visit, everything sent to the completion, and the bill.
   complete_visit: '_verified_complete_visit_version',
   // mark_en_route binds the visit, its technician, the customer's message setting and the other visits at the stop.
@@ -1656,7 +1667,7 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
     // lets ActionRegistry.execute's own allowed() check pass for an outside-
     // service write proposed by the full-access owner, and correctly refuse
     // one from anyone else even if a forged tool_use reached this far.
-    preview = await executeToolByName(toolUse.name, { ...params }, techContextForExecution(req), { fullAccess: ibFullAccess(req), staffAuthorization: req.headers.authorization, typedText: typedText(req) });
+    preview = await executeToolByName(toolUse.name, { ...params }, techContextForExecution(req), { fullAccess: ibFullAccess(req), staffAuthorization: req.headers.authorization, typedText: typedText(req), photoTakenAt: req.spokenPhotoAt });
     // A stock write's failed preview is judged by the stock layer below (it
     // may offer a "choose the product" card instead).
     if (isToolFailure(preview) && !STOCK_WRITE_TOOL_NAMES.has(toolUse.name)) {
@@ -1675,8 +1686,8 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
     if (toolUse.name === 'create_customer' && preview?.already_exists) {
       return { failed: true, modelResult: preview };
     }
-    // propose_admin_edit: the confirmed run must rebuild exactly the plan the card showed.
-    if (toolUse.name === 'propose_admin_edit' && preview?._version) params._approved_edit_pin = preview._version;
+    // The confirmed run must rebuild exactly the plan the card showed.
+    Object.assign(params, PREVIEW_PINS[toolUse.name]?.(preview?._version));
     if (toolUse.name === 'update_lead_contact' && preview?.lead_id) {
       // Pin the resolved lead: a lead_name proposal must never re-resolve to
       // a different row at Confirm (the preview fingerprint also binds it).
@@ -3919,6 +3930,7 @@ RULES:
 - Expenses: enter_expense (when it is in your tools) records ONE business expense, behind a confirmation card. Ask for the amount or the date if it wasn't said. Leave the category out unless the operator named one; it answers with the one Waves picked, and you call it again with that name.
 - Calling: place_call (when it is in your tools) calls ONE customer or lead, behind a confirmation card. Waves rings the operator's phone first and dials the person after they press 1. Look the person up first; with more than one match, ask which. Only numbers saved on their record can be called.
 - Splitting a stop: split_visit (when it is in your tools) separates ONE service from the others at its stop, behind a confirmation card. It can't be put back. If it isn't clear which service comes off, ask. Visits can't be grouped.
+- Labeling a photo: label_visit_photo (when it is in your tools) saves what the operator says the last photo of an open visit shows, behind a confirmation card. The customer reads the label on the report. Pass their own words; never describe a photo yourself.
 - Completing a visit: complete_visit (when it is in your tools) completes ONE of today's regular pest visits or pest re-services (tree & shrub, regular lawn, lawn re-service, rodent trapping, mosquito and termite treatment visits too, where switched on: try it, the tool answers), behind a confirmation card. Pass only products, amounts, units, methods and areas the operator said; when it answers with what is missing, ask them. NEVER fill in an amount yourself. When they say the visit was not finished, declined, only looked at, needs a follow-up or raised a concern, pass that as outcome, never a normal completion. Any other visit is completed from its own sheet.
 - When showing customer lists, include: name, city, tier, relevant dates, and the specific data point the query is about
 - Look up stored customer, property, service and product facts before asking the operator to retype them. If consequential identity or write scope remains ambiguous, ask one concise clarification. Never guess a write target.
@@ -4363,7 +4375,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
       ...conversationHistory.slice(-10).map(stripInternalHistoryMarkers),
       { role: 'user', content: buildUserMessageContent(`Current Eastern date: ${etDateString()}\n\n${prompt}`,
         images, taskContext ? { ...pageData, validated_task_context: ModelContext.modelContext(taskContext),
-          ...(await currentStopHint({ technicianId: req.technicianId, taskContext })) } : pageData) },
+          ...(await currentStopHint({ technicianId: req.technicianId, taskContext, spokenEarlier: req.spokenEarlier })) } : pageData) },
     ];
 
     let currentMessages = req.ibResumedTask?.checkpoint?.length ? [...IbTasks.stripLegacySearchBlocks(req.ibResumedTask.checkpoint)] : messages;

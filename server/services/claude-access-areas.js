@@ -86,7 +86,7 @@ const CHANGE_PLACES = [
   ['marketing', 'submit_gsc_sitemap hold_newsletter open_blog_preview publish_blog_post post_to_social unschedule_social_post'],
   ['systems', `redeploy_railway_service restart_railway_service set_railway_gate resolve_sentry_issue ignore_sentry_issue assign_sentry_issue purge_cloudflare_cache
     retry_cloudflare_pages_build rerun_failed_github_checks add_github_pr_label request_codex_review set_growthbook_feature_environment save_field_dev_note`],
-  ['customers schedule', 'switch_appointment_property optimize_all_routes optimize_tech_route assign_technician swap_tech_assignments resolve_dispatch_alert'],
+  ['customers schedule', 'switch_appointment_property optimize_all_routes optimize_tech_route assign_technician swap_tech_assignments resolve_dispatch_alert label_visit_photo'],
   ['customers messages', 'send_sms send_email_reply reply_via_sms cancel_queued_message place_call schedule_sms compose_email approve_agent_review_draft revise_agent_review_draft ignore_agent_review_draft'],
   ['customers money', `save_customer_estimate update_customer bulk_update_customers create_pending_estimate create_agent_estimate_draft toggle_estimate_v2_view set_estimate_presentation
     toggle_show_one_time_option correct_invoice_address remove_saved_payment_method void_invoice apply_account_credit change_invoice_amounts edit_invoice archive_invoice

@@ -643,6 +643,90 @@ suite('commands from the glasses', () => {
       expect(mockS3).not.toHaveBeenCalled();
     }, 30000);
 
+    describe('and what it shows', () => {
+      const NEWER = '2026-12-28T15:10:00Z';
+      const label = async (visitId, over, ...input) => {
+        mockModel.mockReset();
+        mockModel.mockResolvedValueOnce(unknown());
+        for (const each of input) mockModel.mockResolvedValueOnce(uses('label_visit_photo', { appointment_id: visitId, ...each }));
+        mockModel.mockResolvedValueOnce(words('Can you say that again in a minute, when the photo is in Waves?'));
+        return (await say('That photo is termite tubes on the garage wall', { visitId, ...over })).body;
+      };
+      const TUBES = { label: 'Termite tubes on the garage wall' };
+      const labels = async (visitId) => (await saved(visitId).orderBy('captured_at')).map(({ caption, photo_type }) => [caption, photo_type]);
+      beforeAll(() => { Object.assign(process.env, { GATE_IB_LABEL_PHOTO: 'true', GATE_GLASSES_PRESS_FINISH: 'true', GATE_IB_COMPLETE_VISIT: 'true' }); });
+      afterAll(() => { for (const gate of ['GATE_IB_LABEL_PHOTO', 'GATE_GLASSES_PRESS_FINISH', 'GATE_IB_COMPLETE_VISIT']) delete process.env[gate]; });
+
+      test('he hears the label with the time of the photo he took last, and two presses save it on that one', async () => {
+        const visitId = await mine('Abe');
+        await photo(visitId, jpeg());
+        await photo(visitId, jpeg(), { at: NEWER });
+        const card = await label(visitId, { photoAt: takenAt }, { ...TUBES, photo_type: 'issue' });
+        expect(card).toMatchObject({ ends: 'press', say: `Label the 10:04 AM photo for Abe ${name}: Termite tubes on the garage wall. It is marked as a problem photo. The customer reads it on the report. Press twice to save it.` });
+        expect(await labels(visitId)).toEqual([[null, 'progress'], [null, 'progress']]);
+        expect((await press(card)).body).toEqual({ done: true, say: 'Done.' });
+        expect(await labels(visitId)).toEqual([[TUBES.label, 'issue'], [null, 'progress']]);
+      }, 60000);
+
+      test('a photo that is not here yet: no other photo takes its label, and he is asked to say it again', async () => {
+        const visitId = await mine('Bo');
+        await photo(visitId, jpeg());
+        const body = await label(visitId, { photoAt: NEWER }, TUBES);
+        expect(body).toMatchObject({ ends: null, say: 'Can you say that again in a minute, when the photo is in Waves?' });
+        expect(body).not.toHaveProperty('cardId');
+        expect(await labels(visitId)).toEqual([[null, 'progress']]);
+      }, 60000);
+
+      test('no photo time with his words, for the last press saved none: the photo before it takes no label', async () => {
+        const visitId = await mine('Bea');
+        await photo(visitId, jpeg());
+        expect(await label(visitId, {}, TUBES)).not.toHaveProperty('cardId');
+        expect(JSON.stringify(mockModel.mock.calls.at(-1))).toContain('no_new_photo');
+        expect(await labels(visitId)).toEqual([[null, 'progress']]);
+      }, 60000);
+
+      test('a photo that changed after the readback keeps what it says', async () => {
+        const visitId = await mine('Cy');
+        await photo(visitId, jpeg());
+        const card = await label(visitId, { photoAt: takenAt }, TUBES);
+        await saved(visitId).update({ caption: 'Typed on the phone' });
+        expect((await press(card)).body.done).toBe(false);
+        expect(await labels(visitId)).toEqual([['Typed on the phone', 'progress']]);
+      }, 60000);
+
+      test.each([['a gate code', { label: 'The gate code is 4821#' }], ['words no customer may read', { label: 'Safe for pets and kids' }]])('%s makes no card', async (_label, input) => {
+        const visitId = await mine('Di');
+        await photo(visitId, jpeg());
+        expect(await label(visitId, { photoAt: takenAt }, input)).not.toHaveProperty('cardId');
+        expect(await labels(visitId)).toEqual([[null, 'progress']]);
+      }, 60000);
+
+      test('the front yard photo of the lawn check takes no label, and neither does another photo', async () => {
+        const visitId = await mine('Ed');
+        await photo(visitId, jpeg(), { at: '2026-12-28T14:00:00Z' });
+        const { customer_id: customerId } = await db('scheduled_services').where({ id: visitId }).first('customer_id');
+        const [{ id: assessment }] = await db('lawn_assessments').insert({ customer_id: customerId, service_id: visitId, service_date: addDays(0) }).returning('id');
+        await db('lawn_assessment_photos').insert({ assessment_id: assessment, customer_id: customerId, s3_key: 'synthetic/front.jpg', filename: 'glasses-front-abc.jpg' });
+        const { executePhotoLabelTool } = require('../services/intelligence-bar/photo-label-tools');
+        expect(await executePhotoLabelTool('label_visit_photo', { appointment_id: visitId, ...TUBES }, { photoTakenAt: '2026-01-01T15:04:05Z' })).toMatchObject({ code: 'in_lawn_check' });
+        await db('lawn_assessment_photos').where({ assessment_id: assessment }).del();
+        await db('lawn_assessments').where({ id: assessment }).del();
+      }, 60000);
+
+      test('from the box it is the newest photo, and a finished visit takes none', async () => {
+        const visitId = await mine('Flo');
+        await photo(visitId, jpeg(), { at: NEWER });
+        await photo(visitId, jpeg());
+        const { executePhotoLabelTool } = require('../services/intelligence-bar/photo-label-tools');
+        const ask = () => executePhotoLabelTool('label_visit_photo', { appointment_id: visitId, ...TUBES });
+        expect(await ask()).toMatchObject({ preview: true, taken_at: '10:10 AM' });
+        const { customer_id: customerId } = await db('scheduled_services').where({ id: visitId }).first('customer_id');
+        const [{ id: record }] = await db('service_records').insert({ customer_id: customerId, scheduled_service_id: visitId, service_date: addDays(0), service_type: 'Pest' }).returning('id');
+        expect(await ask()).toMatchObject({ code: 'visit_completed' });
+        await db('service_records').where({ id: record }).del();
+      }, 60000);
+    });
+
     test('stays on the phone when the visit has ten', async () => {
       const visitId = await mine('Yul');
       const first = jpeg();
