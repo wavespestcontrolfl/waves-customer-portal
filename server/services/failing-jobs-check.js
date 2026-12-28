@@ -6,8 +6,8 @@
 // it (agent-watchdog-snapshot.js) last polled on 2026-09-05. This job reads the
 // same classifier once a night and posts one engineering FIX row to the ops
 // digest. The row lists each job that has had no good run for 2 hours and
-// whose last run failed or has not ended. It retires itself on the first
-// clean night (ops-digest-fall-off.js).
+// whose last run failed, was cut off by restarts twice in a row, or has not
+// ended. It retires itself on the first clean night (ops-digest-fall-off.js).
 //
 // Two rules keep jobs that are off on purpose, and jobs that recovered, off
 // the list:
