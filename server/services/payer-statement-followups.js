@@ -114,7 +114,7 @@ async function markCompleted(seqId) {
  *                                   never silently advances.
  *
  * `forceRetry` (the explicit operator path) walks past terminally-blocked
- * generations to a FresultH key (`forcedRetryKey`) so a reminder whose key was once
+ * generations to a FRESH key (`forcedRetryKey`) so a reminder whose key was once
  * suppressed can actually reach AP after the suppression is cleared — instead of
  * deduping against the dead blocked row forever.
  */
