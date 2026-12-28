@@ -22,7 +22,8 @@ const sendgrid = require('../services/sendgrid-mail');
 const { getScheduledJobHealth } = require('../services/intelligence-bar/job-health-tools');
 const { deliverOpsDigest } = require('../services/ops-digest');
 const { retireIfClean } = require('../services/ops-digest-fall-off');
-const { DEAD_RUN_ERROR } = require('../utils/cron-lock');
+const db = require('../models/db');
+const { DEAD_RUN_ERROR, DEPLOY_INTERRUPTED_STATUS } = require('../utils/cron-lock');
 const { runFailingJobsCheck, OPS_KEY, RECENT_RUN_DAYS } = require('../services/failing-jobs-check');
 
 // Thu Nov 5, 11:31 PM ET (EST, UTC-5).
@@ -76,7 +77,7 @@ describe('runFailingJobsCheck', () => {
     expect(deliverOpsDigest).not.toHaveBeenCalled();
   });
 
-  test('jobs with >=2 consecutive failures or hung >=2h post one standing FIX row; 1-off failures and deploy_interrupted do not page', async () => {
+  test('jobs with >=2 consecutive failures or hung >=2h post one standing FIX row; 1-off failures and a 1-off deploy kill do not page', async () => {
     const readHealth = health(
       job('seo-sweep', 'stuck', '2026-11-06T01:00:00.000Z', '2026-11-05T01:05:00.000Z'),
       job('inbox-hygiene', 'failing', '2026-11-05T11:50:00.000Z', '2026-11-04T11:50:00.000Z', {
@@ -88,12 +89,12 @@ describe('runFailingJobsCheck', () => {
         last_error: 'transient network error',
       }),
       job('deploy-interrupted-job', 'interrupted', '2026-11-05T11:50:00.000Z', '2026-11-04T11:50:00.000Z', {
-        consecutive_failures: 0,
+        last_status: DEPLOY_INTERRUPTED_STATUS,
         last_error: DEAD_RUN_ERROR,
       }),
-      job('property-enrich-backfill', 'failing', '2026-11-05T08:55:00.000Z', '2026-11-03T08:55:00.000Z', {
-        consecutive_failures: 2,
-        last_error: DEAD_RUN_ERROR,
+      job('property-enrich-backfill', 'interrupted', '2026-11-05T08:55:00.000Z', '2026-11-03T08:55:00.000Z', {
+        last_status: DEPLOY_INTERRUPTED_STATUS,
+        last_error: `${DEAD_RUN_ERROR} [interrupts=2]`,
       }),
       job('review-sync', 'healthy', iso(NOW - HOUR), iso(NOW - HOUR)),
     );
@@ -131,12 +132,37 @@ describe('runFailingJobsCheck', () => {
     expect(args.html).toContain('<strong>inbox-hygiene</strong>');
   });
 
+  // Through the real classifier on a job_health row as settleDeadRunningJobs writes it.
+  test.each([
+    ['nightly', 20 * HOUR, 44 * HOUR],
+    ['weekly', 3 * DAY, 17 * DAY],
+  ])('a %s job that restarts killed on its last two runs is listed', async (name, startedAgo, successAgo) => {
+    db.mockReturnValueOnce({
+      orderBy: async () => [{
+        job_name: name,
+        last_status: DEPLOY_INTERRUPTED_STATUS,
+        last_started_at: new Date(NOW - startedAgo),
+        last_success_at: new Date(NOW - successAgo),
+        consecutive_failures: 0,
+        last_error: `${DEAD_RUN_ERROR} [interrupts=2]`,
+      }],
+    });
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(NOW);
+    const readHealth = () => jest.requireActual('../services/intelligence-bar/job-health-tools')
+      .getScheduledJobHealth({ isRegistered: () => true });
+
+    const result = await runFailingJobsCheck({ readHealth, now }).finally(() => clock.mockRestore());
+
+    expect(result.failing).toEqual([name]);
+    expect(plain(digestArgs().text)).toContain(`- ${name}: a deploy restart killed the last run (2 in a row).`);
+  });
+
   test('jobs that are off on purpose or recovered are not listed; a weekly repeated failure is', async () => {
     const readHealth = health(
       // Gate off after a deploy killed its last run, 6 weeks ago.
-      job('sms-sealed-eval-autorun', 'failing', '2026-09-24T09:10:00.000Z', '2026-09-23T09:10:00.000Z', {
-        consecutive_failures: 1,
-        last_error: DEAD_RUN_ERROR,
+      job('sms-sealed-eval-autorun', 'stale', '2026-09-24T09:10:00.000Z', '2026-09-23T09:10:00.000Z', {
+        last_status: DEPLOY_INTERRUPTED_STATUS,
+        last_error: `${DEAD_RUN_ERROR} [interrupts=3]`,
       }),
       // Gate off or code removed: no run for 11 days, last run fine.
       job('signup-runner', 'stale', '2026-10-25T07:30:00.000Z', '2026-10-25T07:31:00.000Z'),

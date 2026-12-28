@@ -277,24 +277,13 @@ async function stampSendMarker(now = new Date(), conn = db) {
 async function runMonthlyServiceTimeGpsCheck(opts = {}) {
   const now = opts.now || new Date();
   if (await (opts.sentThisMonth || sentThisMonth)(now)) return { skipped: 'recent_send' };
-  let rows;
-  try {
-    rows = await (opts.loadVisits || loadRecentGpsVisits)(now);
-  } catch (err) {
-    logger.error(`[service-time-gps-monthly] query failed: ${err.message}`);
-    return { skipped: 'query_failed' };
-  }
+  // A failed read or alert write throws, so job health records the run as failed.
+  const rows = await (opts.loadVisits || loadRecentGpsVisits)(now);
   const monthKey = etDateString(now).slice(0, 7);
   const minSamples = opts.minSamples ?? MIN_SAMPLES;
   const { drifts, summaries } = findServiceTimeDrifts(rows, opts);
-  let outcome;
-  try {
-    const composed = composeGpsDriftAlert(drifts, monthKey, { summaries, minSamples, rowsCount: rows.length });
-    outcome = await (opts.writeAlert || writeDriftAlert)(composed, now);
-  } catch (err) {
-    logger.error(`[service-time-gps-monthly] alert write failed: ${err.message}`);
-    return { sent: false, error: true, driftCount: drifts.length };
-  }
+  const composed = composeGpsDriftAlert(drifts, monthKey, { summaries, minSamples, rowsCount: rows.length });
+  const outcome = await (opts.writeAlert || writeDriftAlert)(composed, now);
   await (opts.stampSendMarker || stampSendMarker)(now);
   return { sent: outcome === 'raised', outcome, driftCount: drifts.length, checkedGroups: summaries.length };
 }
