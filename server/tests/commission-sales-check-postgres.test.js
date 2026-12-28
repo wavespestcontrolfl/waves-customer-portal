@@ -446,17 +446,23 @@ postgres('sales check', () => {
     expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-18' });
   });
 
-  it('counts the first visit as paid by the combined first-application invoice', async () => {
+  it('counts a first-day visit as billed by the combined first-application invoice on the visit beside it', async () => {
     const id = await sale(await seller(), '2027-01-08');
     await save(id);
     const first = await visit(id, '2027-01-11');
+    const beside = await visit(id, '2027-01-11');
     await visit(id, '2027-01-14', paidAhead('2027-01-14'));
     await step(id, { firstCompletedOn: '2027-01-11' });
     const invoiceId = idOf((await trx('invoices').insert({
-      customer_id: first.customerId, invoice_number: 'SAMPLE-SC-5', token: randomUUID(), status: 'paid', paid_at: '2027-01-15T16:00:00Z',
+      customer_id: first.customerId, scheduled_service_id: first.id, invoice_number: 'SAMPLE-SC-5', token: randomUUID(), status: 'sent',
       subtotal: '80.00', total: '80.00', line_items: '[]',
     }).returning('id'))[0]);
-    await trx('scheduled_services').where({ id: first.id }).update({ first_application_invoice_id: invoiceId });
+    await trx('scheduled_services').whereIn('id', [first.id, beside.id]).update({ first_application_invoice_id: invoiceId });
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ due: false });
+    // The bill holds the visit beside it, whatever day its own visit is on now.
+    await trx('scheduled_services').where({ id: first.id }).update({ status: 'cancelled', completed_at: null });
+    await expect(step(id, { secondPaidOn: '2027-01-14' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    await trx('invoices').where({ id: invoiceId }).update({ status: 'paid', paid_at: '2027-01-15T16:00:00Z' });
     expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-15' });
   });
 

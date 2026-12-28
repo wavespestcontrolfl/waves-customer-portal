@@ -244,13 +244,14 @@ const loadSales = (trx, weekEnd) => trx('commission_sales as s')
 
 async function lineageOf(trx, sale) {
   const estimateId = String(sale.estimate_id);
-  const visits = await trx('scheduled_services')
+  const booked = await trx('scheduled_services')
     .where(function ofEstimate() {
       this.where('source_estimate_id', estimateId).orWhereRaw("area_addon_scope->>'sourceEstimateId' = ?", [estimateId]);
-    })
-    .select('id', 'customer_id', 'first_application_invoice_id');
+    }).pluck('id');
   // The second visit of a one-time job can carry its own bill and no estimate: completion-followup-booking.js links it to the first.
-  if (sale.one_time && visits.length) visits.push(...await readFollowUps(trx, visits.map((v) => v.id)));
+  const followUps = sale.one_time && booked.length ? await readFollowUps(trx, booked) : [];
+  const visits = await trx('scheduled_services').whereIn('id', [...booked, ...followUps])
+    .select('id', 'customer_id', 'first_application_invoice_id');
   const addons = await trx('scheduled_service_addons')
     .whereRaw("area_addon_scope->>'sourceEstimateId' = ?", [estimateId])
     .select('id', 'scheduled_service_id', 'service_key_snapshot');

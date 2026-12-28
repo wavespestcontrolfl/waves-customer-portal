@@ -6,8 +6,10 @@
  * (verified-commission-plan.js) and payroll (payroll-commission.js) all ask here, so they cannot disagree.
  */
 const { ANNUAL_PREPAY_PREPAID_METHOD, membershipDuesCoverVisit } = require('./billing-lane');
+const { findFirstApplicationInvoiceForEstimateService } = require('./estimate-first-application-invoice');
 const { applyCollectedDuesPaymentFilter, applyStampedDuesInvoiceFilter } = require('./monthly-dues-evidence');
 const { NON_CHARGEABLE_CLOSEOUT_OUTCOMES } = require('./visit-outcomes');
+const { etDateString } = require('../utils/datetime-et');
 const { STAFF_TIME_ZONE } = require('../utils/staff-time-work-date');
 
 const day = (column, alias) => `to_char(${column}, 'YYYY-MM-DD') AS ${alias}`;
@@ -24,11 +26,13 @@ const SOLD_RECURRING_SQL = `COALESCE(e.accepted_service_mode = 'recurring', EXIS
   WHERE rv.source_estimate_id = e.id AND rv.status <> 'cancelled' AND (COALESCE(rv.is_recurring, FALSE)
     OR LOWER(TRIM(COALESCE(rv.recurring_pattern, ''))) NOT IN ('', 'one_time', 'once'))))`;
 
+// An invoice with nothing left to pay. Any other status is a bill still open.
+const PAID_STATUSES = ['paid', 'prepaid'];
+const CLOSED_STATUSES = [...PAID_STATUSES, 'void', 'canceled', 'cancelled', 'refunded'];
+const CLOSED_INVOICE = `(${CLOSED_STATUSES.map((status) => `'${status}'`).join(', ')})`;
+
 // A visit the plan counts, as isPlanSeriesRow (recurring-series-cancel-reseed.js) decides it: never a callback, an included
 // follow-up, a booster or a one-off.
-// An invoice with nothing left to pay. Any other status is a bill still open.
-const CLOSED_INVOICE = "('paid', 'prepaid', 'void', 'canceled', 'cancelled', 'refunded')";
-
 const PLAN_VISIT = `ss.is_callback IS NOT TRUE AND ss.followup_included IS NOT TRUE
   AND (ss.is_recurring OR (ss.is_recurring IS NULL AND ss.recurring_parent_id IS NOT NULL))`;
 
@@ -38,13 +42,13 @@ const PLAN_ESTIMATE = 'COALESCE(ss.source_estimate_id, parent.source_estimate_id
 const VISIT_INVOICE = `(i.scheduled_service_id = ss.id
   OR i.id IN (SELECT k.invoice_id FROM visit_completion_packet_items k WHERE k.scheduled_service_id = ss.id)
   OR i.id IN (SELECT ldj.invoice_id FROM linked_day_jobs ldj WHERE ldj.scheduled_service_id = ss.id)
-  OR i.id = ss.first_application_invoice_id
   OR i.id IN (SELECT apt.prepay_invoice_id FROM annual_prepay_terms apt
     WHERE apt.source_estimate_id = ${PLAN_ESTIMATE}))`;
 
 // The first two plan visit days on record for each plan, and the day each was paid: its own invoice, the shared invoice of
-// visits finished together, the combined first-application invoice, the plan's yearly invoice, or money taken ahead that covers the whole price (complete-scheduled-service.js
-// prepaidCovered; a yearly prepay stamp is judged by its invoice and plan instead). Monthly dues come after, in addDuesPayments.
+// visits finished together, the plan's yearly invoice, or money taken ahead that covers the whole price
+// (complete-scheduled-service.js prepaidCovered; a yearly prepay stamp is judged by its invoice and plan instead). The combined
+// first-application invoice comes after, in addCombinedInvoice, then monthly dues, in addDuesPayments.
 // A day with several services is paid once every one of them is: a service left unpaid (unless discounted to $0) or an
 // invoice still open holds it back. A day with nothing to pay has no payment, and the first half comes
 // after payment for both visits, so it is shown as unpaid for the office to decide. Offered to the admin, never saved alone.
@@ -52,7 +56,7 @@ async function readVisitDays(conn, estimateIds) {
   if (!estimateIds.length) return new Map();
   const { rows } = await conn.raw(`
     WITH done AS (
-      SELECT ${PLAN_ESTIMATE} AS estimate_id,
+      SELECT ss.id, ss.customer_id, ss.source_estimate_id, ss.scheduled_date, ${PLAN_ESTIMATE} AS estimate_id,
              (COALESCE(ss.completed_at AT TIME ZONE '${STAFF_TIME_ZONE}', ss.scheduled_date))::date AS done_on,
              ss.is_recurring, ss.payer_id, COALESCE(ss.estimated_price, 0) > 0 AS priced,
              COALESCE(ss.estimated_price = 0 AND ss.primary_line_price > 0, false) AS free,
@@ -69,18 +73,41 @@ async function readVisitDays(conn, estimateIds) {
         LEFT JOIN annual_prepay_terms term ON term.id = COALESCE(ss.annual_prepay_term_id, parent.annual_prepay_term_id)
        WHERE ${PERFORMED} AND ${PLAN_VISIT}
          AND ${PLAN_ESTIMATE} = ANY(?::uuid[])
-    ), days AS (
-      SELECT estimate_id, done_on, MAX(paid_on) AS paid_on, BOOL_AND(NOT owes AND (free OR paid_on IS NOT NULL)) AS covered,
-             BOOL_OR(owes) AS owes, BOOL_OR(is_recurring) AS is_recurring,
-             MAX(payer_id) AS payer_id, BOOL_OR(priced) AS priced, ROW_NUMBER() OVER (PARTITION BY estimate_id ORDER BY done_on) AS n
-        FROM done GROUP BY estimate_id, done_on
-    )
-    SELECT estimate_id, n::int AS n, ${day('done_on', 'done_on')}, ${day('GREATEST(done_on, paid_on)', 'settled_on')},
-           covered AND paid_on IS NOT NULL AS paid, owes, is_recurring, payer_id, priced
-      FROM days WHERE n <= 2`, [ANNUAL_PREPAY_PREPAID_METHOD, estimateIds]);
+    ), ranked AS (SELECT done.*, DENSE_RANK() OVER (PARTITION BY estimate_id ORDER BY done_on) AS n FROM done)
+    SELECT id, customer_id, source_estimate_id, scheduled_date, estimate_id, n::int AS n, ${day('done_on', 'done_on')},
+           ${day('paid_on', 'paid_on')}, free, owes, is_recurring, payer_id, priced
+      FROM ranked WHERE n <= 2 ORDER BY estimate_id, n, id`, [ANNUAL_PREPAY_PREPAID_METHOD, estimateIds]);
   const byEstimate = new Map();
-  for (const row of rows) byEstimate.set(row.estimate_id, { ...byEstimate.get(row.estimate_id), [row.n]: row });
+  for (const visit of rows) {
+    await addCombinedInvoice(conn, visit);
+    const days = byEstimate.get(visit.estimate_id) || {};
+    byEstimate.set(visit.estimate_id, { ...days, [visit.n]: [...(days[visit.n] || []), visit] });
+  }
+  for (const days of byEstimate.values()) for (const n of Object.keys(days)) days[n] = foldDay(days[n]);
   return byEstimate;
+}
+
+const latest = (days) => days.filter(Boolean).sort().pop() || null;
+
+// The invoice made at acceptance for the whole first application also bills the visits beside its own.
+async function addCombinedInvoice(conn, visit) {
+  const { invoice, liveBeside } = await findFirstApplicationInvoiceForEstimateService(visit, conn);
+  for (const bill of [invoice, liveBeside].filter(Boolean)) {
+    if (!CLOSED_STATUSES.includes(bill.status)) visit.owes = true;
+    const paidAt = PAID_STATUSES.includes(bill.status) && (bill.paid_at || bill.prepaid_at);
+    if (paidAt) visit.paid_on = latest([visit.paid_on, etDateString(new Date(paidAt))]);
+  }
+}
+
+// The visits of one day as one.
+function foldDay(visits) {
+  const paidOn = latest(visits.map((visit) => visit.paid_on));
+  return {
+    done_on: visits[0].done_on, settled_on: latest([visits[0].done_on, paidOn]),
+    paid: Boolean(paidOn) && visits.every((visit) => !visit.owes && (visit.free || visit.paid_on)),
+    owes: visits.some((visit) => visit.owes), is_recurring: visits.some((visit) => visit.is_recurring),
+    payer_id: visits.find((visit) => visit.payer_id)?.payer_id || null, priced: visits.some((visit) => visit.priced),
+  };
 }
 
 // What monthly dues say about a member's visit, which has no invoice of its own: { paidOn } once they are settled, { owes }
@@ -136,13 +163,12 @@ function bothSettledOn(row, visits) {
 const FOLLOWUP_OF = (visit) => `(f.followup_source_service_id = ${visit}.id OR (f.parent_service_id = ${visit}.id AND f.followup_included))
   AND f.is_callback IS NOT TRUE`;
 
-/** The visits that follow these in the same job, however many in a row. */
+/** The ids of the visits that follow these in the same job, however many in a row. */
 async function readFollowUps(conn, visitIds) {
   const { rows } = await conn.raw(`
     WITH RECURSIVE job AS (SELECT unnest(?::uuid[]) AS id UNION SELECT f.id FROM job JOIN scheduled_services f ON ${FOLLOWUP_OF('job')})
-    SELECT f.id, f.customer_id, f.first_application_invoice_id FROM job JOIN scheduled_services f USING (id)
-     WHERE f.id <> ALL(?::uuid[])`, [visitIds, visitIds]);
-  return rows;
+    SELECT id FROM job WHERE id <> ALL(?::uuid[])`, [visitIds, visitIds]);
+  return rows.map((row) => row.id);
 }
 
 /**
