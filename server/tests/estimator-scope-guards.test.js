@@ -418,6 +418,14 @@ describe('extractAddressCandidates', () => {
     expect(verdict(`quote for ${text}`, line1.replace(/ [EW]$/, ''), city, zip)).toBe('no');
   });
 
+  test.each([
+    ['100 Avenue of the Flowers Longboat Key, FL 34228'],
+    ['100 Avenue of the Flowers Longboat Key FL 34228'],
+  ])('a street that starts with a suffix word keeps its name: %s', (text) => {
+    expect(verdict(`quote for ${text}`, '100 Avenue of the Flowers', 'Longboat Key', '34228')).toBe('match');
+    expect(verdict(`quote for ${text}`, '100 Avenue of the Flowers', 'Venice', '34285')).toBe('no');
+  });
+
   test('locality forms at the edges of the street run', () => {
     // Longer than the captured run: the city is split between run and tail.
     expect(extractAddressCandidates('100 Dr Martin Luther King Jr Blvd North Port, FL')[0].locality).toBe(', North Port');

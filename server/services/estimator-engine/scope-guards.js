@@ -228,9 +228,13 @@ function isKnownCity(words) {
 }
 
 // Where the city starts in comma-free words that run up to the FL marker
-// ("Palm Ave Venice"): after the last street SUFFIX. No suffix: the last word.
-// words.length means no city.
+// ("Palm Ave Venice"). The longest ending that is a city we serve wins: it
+// needs no suffix rule, so "Avenue of the Flowers Longboat Key" and "53rd Ave
+// E Bradenton" split right and "North Port" stays whole. Otherwise after the
+// last street SUFFIX; no suffix: the last word. words.length means no city.
 function cityStartIndex(words) {
+  const known = words.findIndex((_, i) => i > 0 && isKnownCity(words.slice(i)));
+  if (known > 0) return known;
   const lower = words.map((w) => String(w).toLowerCase());
   const boundaries = lower.map((_, i) => i).filter((i) => CITY_BOUNDARY_SUFFIXES.has(lower[i]));
   // Walk back off boundaries that are really CITY PREFIXES — "St James City",
@@ -245,13 +249,8 @@ function cityStartIndex(words) {
   // A NUMERIC token right after the suffix is the route number, part of the
   // STREET ("123 State Road 64 Bradenton FL").
   while (boundaries.length && /^\d+$/.test(lower[start] || '')) start += 1;
-  // A directional there belongs to the STREET when what follows is a city we
-  // serve or nothing ("53rd Ave E Bradenton"), unless the two together are
-  // one ("North Port"). Anything else stays whole ("North Fort Myers").
-  const next = words.slice(start + 1);
-  const endsStreet = DIRECTIONAL_TOKENS.has(lower[start]) && !isKnownCity(words.slice(start))
-    && (!next.length || isKnownCity(next));
-  return endsStreet ? start + 1 : start;
+  // A directional with nothing after it is the street's ("53rd Ave E FL").
+  return start === words.length - 1 && DIRECTIONAL_TOKENS.has(lower[start]) ? start + 1 : start;
 }
 
 // Locality with no comma after the street. In order: an FL marker the street
