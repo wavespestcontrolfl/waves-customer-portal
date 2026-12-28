@@ -192,6 +192,18 @@ describe('the office buys what a technician asked for', () => {
     expect(screen.getByRole('button', { name: 'Decline Sam' })).toBeTruthy();
   });
 
+  it('and the open cart follows it by itself, also once the price is there', async () => {
+    asked({ id: 'q1', state: 'ready', count: 1, inStock: 1, totalCents: 10700, branchId: '9', branch: 'Sarasota' });
+    answers['order-cart'].techs.asked[0].auto = true;
+    mount(true);
+    const button = await screen.findByRole('button', { name: 'Cart 1' });
+    vi.useFakeTimers();
+    await act(async () => { fireEvent.click(button); });
+    answers['order-cart'].techs.asked[0].auto = false; // handed to the office
+    await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+    expect(screen.getByRole('button', { name: 'Buy from North Supply for $107.00' })).toBeTruthy();
+  });
+
   it('or asks the store again when the price is too old', async () => {
     asked(null);
     mount(true);
