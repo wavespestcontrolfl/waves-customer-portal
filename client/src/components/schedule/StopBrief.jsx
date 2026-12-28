@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 // What to know about a stop, around its products on the one visit screen (owner 2026-12-27): how to get in, what to be careful of,
-// why we are here and what to collect come first; the home's notes, the customer's photos and requests, past visits, the SOP and Details last.
+// why we are here and the price come first; the home's notes, the customer's photos and requests, past visits, the SOP and Details last.
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Button, UiSurface } from '../ui';
@@ -17,6 +17,7 @@ import HomeNoteSection from '../../pages/tech/HomeNoteSection';
 import { visitNoteRows, withCardNotes } from './VisitNotes';
 import { NOT_OCCUPYING } from './openHours';
 import { groupServicesIntoStops } from '../../pages/tech/routeStops';
+import StopPrice from './StopPrice';
 import StopBriefPhotos, { customerPhotoSets } from './StopBriefPhotos';
 import { carefulRows } from './stopBriefWarnings';
 import { useProductWarnings } from '../ProductWarnings';
@@ -41,7 +42,7 @@ function useStopBriefs(services) {
     turn.current += 1;
     const mine = turn.current;
     const ids = JSON.parse(key).map(([id]) => id);
-    return Promise.allSettled(ids.map((id) => adminFetch(`/admin/schedule/${encodeURIComponent(id)}/visit-brief?peek=1`))).then((results) => {
+    return Promise.allSettled(ids.map((id) => adminFetch(`/admin/schedule/${encodeURIComponent(id)}/visit-brief?peek=1&price=1`))).then((results) => {
       if (turn.current !== mine) return;
       setState((prev) => {
         // A later read that fails leaves what is already shown.
@@ -184,7 +185,6 @@ function briefRows(services, memberBits, byService, productWarnings) {
     ...notes.filter((row) => !row.warn),
     ...visitRows(memberBits),
     lastVisitRow(primary, memberBits),
-    moneyRow(services),
     prepaidYearRow(services),
     addonRow(memberBits),
   ].filter(Boolean);
@@ -291,6 +291,7 @@ export function StopBrief({ services, card = null, access = null, onOpenDetails,
     const { facts, accessFlags, brief } = byService[service.id]?.brief || {};
     return { service, facts, accessFlags, wdo: brief?.type === 'wdo_inspection' ? brief.brief : null };
   });
+  const prices = services.map(({ id }) => ({ id, ...byService[id]?.brief?.price })).filter((price) => price.groups);
   const rows = briefRows([withCardNotes(services[0], card), ...services.slice(1)], memberBits, byService, useProductWarnings());
   return (
     <UiSurface density="touch">
@@ -313,6 +314,7 @@ export function StopBrief({ services, card = null, access = null, onOpenDetails,
           </dl>
         </section>}
       </div>
+      <div className="stop-brief"><StopPrice prices={prices} collect={moneyRow(services)} /></div>
       {children}
       <More services={services} memberBits={memberBits} byService={byService} loaded={loaded} failed={failed} onSaved={reload} onOpenDetails={onOpenDetails} />
     </UiSurface>
