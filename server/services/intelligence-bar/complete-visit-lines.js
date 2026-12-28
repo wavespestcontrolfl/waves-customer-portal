@@ -122,16 +122,21 @@ function mappedTraps(pins, { count, caught, caughtIn, notReached }, missing) {
   return pins.map((pin) => ({ id: pin.id, ...(statusOf(pin.station_number) ? { status: statusOf(pin.station_number), touched: true } : { status: 'ok' }) }));
 }
 
-function trapWork({ traps = {} }, { pins, check }, missing) {
+// Traps he checked, caught something in or brought back were out before today, whatever is on file (the sheet's trapVisitFor).
+function trapWork({ traps = {} }, { pins, check: booked }, missing) {
   const list = (value) => [...new Set(Array.isArray(value) ? value : [])];
-  const said = { count: wholeIn(traps.count, 99), caught: check ? wholeIn(traps.caught, 99) : null, caughtIn: list(traps.caught_in), notReached: list(traps.not_reached) };
-  if (said.count == null || (!check && said.count === 0)) missing.push(check ? 'how many traps were checked' : 'how many traps were set');
-  if (check && said.caught == null) missing.push('how many rodents were caught');
+  const [set, checked, caught] = [traps.set, traps.checked, traps.caught].map((value) => wholeIn(value, 99));
+  const used = wholeIn(Math.abs(traps.from_truck), 99) ? traps.from_truck : 0;
+  const check = booked || checked != null || caught > 0 || used < 0;
+  const said = { count: check ? checked : set, caught: check ? caught : null, caughtIn: list(traps.caught_in), notReached: list(traps.not_reached) };
+  const asks = check
+    ? [[checked == null, 'how many traps were checked'], [caught == null, 'how many rodents were caught'], [set > 0 && !used, 'how many new traps came off the truck']]
+    : [[!set, 'how many traps were set']];
+  missing.push(...asks.filter(([unsaid]) => unsaid).map(([, words]) => words));
   const stations = pins.length ? mappedTraps(pins, said, missing) : [];
   // The phone form drops these on a setup too: traps going out today cannot have been reset or moved.
   const actions = check ? TRAP_ACTIONS.filter((action) => list(traps.actions).includes(action)) : [];
-  const used = check && Number.isInteger(traps.from_truck) && Math.abs(traps.from_truck) <= 99 ? traps.from_truck : 0;
-  return { ...said, check, actions, used, stations, rodent: RODENTS.includes(traps.rodent) ? traps.rodent : null };
+  return { ...said, check, actions, used: check ? used : 0, stations, rodent: RODENTS.includes(traps.rodent) ? traps.rodent : null };
 }
 
 const trapWords = ({ check, count, caught, caughtIn, notReached, actions, used, rodent }) => [

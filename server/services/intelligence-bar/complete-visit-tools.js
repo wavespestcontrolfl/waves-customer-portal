@@ -68,7 +68,8 @@ Use for: "complete Dana's visit, 4 ounces of Suspend SC, perimeter spray outside
           type: 'object',
           description: 'Rodent trapping visits, only what was said. No products on these.',
           properties: {
-            count: { type: 'integer', description: 'Traps set on a first visit, or checked on a later one' },
+            set: { type: 'integer', description: 'Traps they said they set or put out' },
+            checked: { type: 'integer', description: 'Traps already out that they said they checked' },
             caught: { type: 'integer', description: 'Rodents caught. 0 only when they said none' },
             caught_in: { type: 'array', maxItems: 99, items: { type: 'integer' }, description: 'Trap numbers on the map that caught something' },
             not_reached: { type: 'array', maxItems: 99, items: { type: 'integer' }, description: 'Trap numbers on the map they could not reach' },

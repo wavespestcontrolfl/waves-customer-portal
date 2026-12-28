@@ -446,7 +446,7 @@ describe('rodent trapping and mosquito visits', () => {
   test('a first trapping visit asks only for the traps set, and says so in the glasses', async () => {
     trapping();
     expect((await preview(say())).missing).toEqual(['how many traps were set']);
-    const card = await preview(say({ traps: { count: 8, rodent: 'Roof rat', caught: 3, actions: ['Traps reset'] } }));
+    const card = await preview(say({ traps: { set: 8, rodent: 'Roof rat', caught: 0, actions: ['Traps reset'] } }));
     expect(card._version.body).toMatchObject({ products: [], structuredFindings: { type: 'rodent_trapping', values: { species: 'Roof rat', trap_visit_type: 'Initial setup', traps_checked: '8' } } });
     expect(card._version.body.structuredFindings.values).not.toHaveProperty('captures');
     expect(card._version.body.structuredFindings.values).not.toHaveProperty('trap_actions');
@@ -456,29 +456,40 @@ describe('rodent trapping and mosquito visits', () => {
 
   test('a trap check with no map records what was checked, caught and taken off the truck', async () => {
     trapping({ trapsOut: true });
-    expect((await preview(say({ traps: { count: 8 } }))).missing).toEqual(['how many rodents were caught']);
-    const body = await bodyOf({ traps: { count: 8, caught: 0, actions: ['Traps reset'], from_truck: 2 } });
+    expect((await preview(say({ traps: { checked: 8 } }))).missing).toEqual(['how many rodents were caught']);
+    const body = await bodyOf({ traps: { checked: 8, caught: 0, actions: ['Traps reset'], from_truck: 2 } });
     expect(body).toMatchObject({ trapsUsed: 2, structuredFindings: { values: { species: 'Unknown', trap_visit_type: 'Follow-up check', traps_checked: '8', captures: '0', trap_actions: 'Traps reset' } } });
     expect(body).not.toHaveProperty('termiteStations');
+  });
+
+  test('with no earlier visit on file, traps he checked, caught in or brought back are still a check, never a setup', async () => {
+    trapping();
+    const back = await bodyOf({ traps: { checked: 3, caught: 0, from_truck: -3 } });
+    expect(back).toMatchObject({ trapsUsed: -3, structuredFindings: { values: { trap_visit_type: 'Follow-up check', traps_checked: '3' } } });
+    expect((await bodyOf({ traps: { checked: 8, caught: 0 } })).structuredFindings.values.trap_visit_type).toBe('Follow-up check');
+    const missing = async (traps) => (await preview(say({ traps }))).missing;
+    expect(await missing({ set: 3, from_truck: -3 })).toEqual(['how many traps were checked', 'how many rodents were caught']);
+    expect(await missing({ caught: 1 })).toEqual(['how many traps were checked']);
+    expect(await missing({ checked: 8, caught: 0, set: 2 })).toEqual(['how many new traps came off the truck']);
   });
 
   test('traps on the map: the numbers have to add up before a card is made', async () => {
     trapping(); mapped();
     const missing = async (traps) => (await preview(say({ traps }))).missing;
-    expect(await missing({ count: 2, caught: 0 })).toEqual(['which trap numbers they could not reach (the map has 3 traps)']);
-    expect(await missing({ count: 3, caught: 1 })).toEqual(['which trap numbers caught something']);
-    expect(await missing({ count: 3, caught: 1, caught_in: [9] })).toEqual(['which traps: the map has no trap 9']);
-    expect(await missing({ count: 3, caught: 0, caught_in: [1] })).toEqual(['how many rodents were caught, and in which traps']);
-    const body = await bodyOf({ traps: { count: 2, caught: 1, caught_in: [1], not_reached: [3] } });
+    expect(await missing({ checked: 2, caught: 0 })).toEqual(['which trap numbers they could not reach (the map has 3 traps)']);
+    expect(await missing({ checked: 3, caught: 1 })).toEqual(['which trap numbers caught something']);
+    expect(await missing({ checked: 3, caught: 1, caught_in: [9] })).toEqual(['which traps: the map has no trap 9']);
+    expect(await missing({ checked: 3, caught: 0, caught_in: [1] })).toEqual(['how many rodents were caught, and in which traps']);
+    const body = await bodyOf({ traps: { checked: 2, caught: 1, caught_in: [1], not_reached: [3] } });
     expect(body.termiteStations).toEqual([{ id: 's1', status: 'activity', touched: true }, { id: 's2', status: 'ok' }, { id: 's3', status: 'inaccessible', touched: true }]);
     expect(body.structuredFindings.values).toMatchObject({ trap_visit_type: 'Follow-up check', traps_checked: '2', captures: '1' });
   });
 
   test('a map made today, all traps taken out, or a product goes to the phone', async () => {
     trapping(); mapped(new Date());
-    expect(await preview(say({ traps: { count: 3, caught: 0 } }))).toMatchObject({ code: 'own_questions' });
+    expect(await preview(say({ traps: { checked: 3, caught: 0 } }))).toMatchObject({ code: 'own_questions' });
     mapped();
-    expect(await preview(say({ traps: { count: 3, caught: 0, actions: ['All traps removed (final check)'] } }))).toMatchObject({ code: 'own_questions' });
+    expect(await preview(say({ traps: { checked: 3, caught: 0, actions: ['All traps removed (final check)'] } }))).toMatchObject({ code: 'own_questions' });
     expect(await preview(say({ products: [{ name: 'Talstar', amount: 1, unit: 'oz' }] }))).toMatchObject({ code: 'own_questions' });
   });
 

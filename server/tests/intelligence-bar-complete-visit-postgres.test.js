@@ -181,8 +181,8 @@ postgres('complete_visit on real Postgres', () => {
   });
 
   test.each([
-    ['rodent_trapping', { price: 195 }, { traps: { count: 6, rodent: 'Roof rat' } }, []],
-    ['rodent_trapping_followup', {}, { traps: { count: 2, caught: 1, caught_in: [1], not_reached: [3], rodent: 'Roof rat' } }, []],
+    ['rodent_trapping', { price: 195 }, { traps: { set: 6, rodent: 'Roof rat' } }, []],
+    ['rodent_trapping_followup', {}, { traps: { checked: 2, caught: 1, caught_in: [1], not_reached: [3], rodent: 'Roof rat' } }, []],
     ['mosquito_monthly', { is_recurring: true }, { tank_gallons: 3 }, [['Suspend Polyzone', 3.3], ['Tekko Pro IGR', 3]]],
     ['mosquito_monthly', { is_recurring: true }, { products: [{ name: 'dunk', amount: 2, unit: 'each' }] }, [['Summit Mosquito Dunk Tablets', 2]]],
     ['mosquito_one_time', {}, { products: [{ name: 'Suspend Polyzone', amount: 3, unit: 'fl oz' }] }, [['Suspend Polyzone', 3]]],
@@ -204,7 +204,7 @@ postgres('complete_visit on real Postgres', () => {
     expect(lines.map((line) => [line.product_name, Number(line.total_amount)]).sort()).toEqual(used);
     if (said.traps) {
       const data = typeof record.service_data === 'string' ? JSON.parse(record.service_data) : record.service_data;
-      expect(data.typedReportSnapshot.values).toMatchObject({ species: 'Roof rat', traps_checked: String(said.traps.count) });
+      expect(data.typedReportSnapshot.values).toMatchObject({ species: 'Roof rat', traps_checked: String(said.traps.set ?? said.traps.checked) });
     }
     const checks = await mockPg('termite_station_checks as c').join('termite_stations as s', 's.id', 'c.station_id').where({ 's.customer_id': f.customerId }).orderBy('s.station_number').pluck('c.status');
     expect(checks).toEqual(mapped ? ['activity', 'ok', 'inaccessible'] : []);
