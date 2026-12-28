@@ -1,8 +1,3 @@
 {
-  "tests/admin-communications-log-fallback-postgres.test.js": "3 of 16 tests fail on an empty CI-shaped database with no query error: the needs-response history after a customer's phone change, and the authoritative pending flag. The code or the test moved after 2026-10-02; diagnose before wiring (sweep #7246 B1 follow-up).",
-  "tests/callback-alerts-postgres.test.js": "Needs the managed local QA database's synthetic seed rows; on a fresh migrated copy its fixtures find no rows (sweep #7246 B1 follow-up).",
-  "tests/callback-ledger-postgres.test.js": "Needs the managed local QA database's synthetic seed rows; on a fresh migrated copy its fixtures find no rows (sweep #7246 B1 follow-up).",
-  "tests/products-catalog-label-fields.test.js": "Pins prod-parity data (admin-corrected EPA registration numbers) that a fresh migration cannot hold; left out on purpose (tests.yml header).",
-  "tests/staff-documents-postgres.test.js": "Needs the managed local QA database's synthetic seed rows; on a fresh migrated copy its fixtures find no rows (sweep #7246 B1 follow-up).",
-  "tests/termite-annual-renewal-decline-coverage-postgres.test.js": "Flakes under load: a module keeps the previous test's destroyed knex handle, so the anchor test misses its billing_mode stamp (2 of 6 runs at 3-way concurrency, 2026-10-31). Fix the isolation, then drop the tests.yml grep -v and this line."
+  "tests/products-catalog-label-fields.test.js": "Pins prod-parity data (admin-corrected EPA registration numbers) that a fresh migration cannot hold; left out on purpose (tests.yml header)."
 }

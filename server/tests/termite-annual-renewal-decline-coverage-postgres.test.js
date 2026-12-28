@@ -133,6 +133,9 @@ async function createScratchDb() {
     scheduled_date date,
     window_start time,
     estimated_duration_minutes int,
+    is_recurring boolean,
+    recurring_parent_id uuid,
+    recurring_pattern text,
     notes text,
     prepaid_amount numeric,
     prepaid_method text,
@@ -212,6 +215,9 @@ describeOrSkip('termite annual renewal decline — coverage, renew supersession,
       });
       return { raised: true, stationCount: 12 };
     });
+    // Background work left by the previous test can require '../models/db' again
+    // after afterEach's reset, which caches that test's destroyed handle.
+    jest.resetModules();
     jest.doMock('../models/db', () => db);
     jest.doMock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
     jest.doMock('../services/notification-service', () => ({ notifyAdmin }));

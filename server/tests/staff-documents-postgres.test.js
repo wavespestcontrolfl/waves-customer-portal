@@ -3,6 +3,7 @@ jest.setTimeout(30000);
 
 // Explicit, worktree-owned Railway QA DB only. Ordinary Jest runs skip this suite.
 const enabled = process.env.WAVES_STAFF_DOCUMENT_TEST_DB === '1';
+const { etDateString } = require('../utils/datetime-et');
 const describeDb = enabled ? describe : describe.skip;
 if (enabled) {
   const expected = `/waves_qa_${String(process.env.WAVES_WORKTREE_ID || '').replaceAll('-', '')}`;
@@ -127,7 +128,7 @@ describeDb('controlled staff documents on PostgreSQL', () => {
     await expect(documents.saveDraft({ id: handbook.document.id, base_version_id: first.id, source: source() }, admin)).rejects.toMatchObject({ status: 409 });
   });
   test('one failed document review rolls back the entire policy change', async () => {
-    const shortReview = source(); shortReview.metadata.review_on = at(86400).toISOString().slice(0, 10);
+    const shortReview = source(); shortReview.metadata.review_on = etDateString(at(86400)); // the service compares Eastern dates
     const guarded = await documents.saveDraft({ key: `qa-${run}-review`, kind: 'policy', access: 'staff', source: shortReview }, admin);
     await issue(guarded.document.id, guarded.version.id, at(-8), admin);
     const before = await db('document_template_versions').count('* as n').first();
