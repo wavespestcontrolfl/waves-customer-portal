@@ -183,6 +183,14 @@ postgres('real margins (live Postgres)', () => {
       .toEqual([[costed, 4, 11, 2, 1], [corrected, 1, 3, 1, 0], [missed, 0, 2, 1, 1]]);
   });
 
+  it('still reads when an old record holds a malformed deduction list', async () => {
+    const id = await visit('2026-12-07', 'Lawn Care Service', { revenue: 50 });
+    const service_record_id = randomUUID();
+    await trx('service_records').insert({ id: service_record_id, scheduled_service_id: id, customer_id: customerId, technician_id: technicianId, service_date: '2026-12-07', service_type: 'Lawn Care Service', status: 'completed', structured_notes: JSON.stringify({ inventoryDeductions: { status: 'odd' } }) });
+    await trx('job_costs').where({ scheduled_service_id: id }).update({ service_record_id });
+    expect(serviceOf(await read(), 'lawn').visits).toBe(1);
+  });
+
   it('keeps the costs of a row typed in by hand, without guessing its time, and knows a callback flagged on the record alone', async () => {
     await trx('job_costs').insert({ customer_id: customerId, service_date: '2026-12-02', service_type: 'Lawn Care Service', labor_cost: 11, drive_cost: 4, total_cost: 15, revenue: 50, products_used: JSON.stringify({ typed: 'by hand' }) });
     await trx('job_costs').insert({ customer_id: customerId, service_date: '2026-12-02', service_type: 'Mosquito Service', revenue: 50, products_used: JSON.stringify([{ product_id: 'typed by hand', line: 2 }, null]) });

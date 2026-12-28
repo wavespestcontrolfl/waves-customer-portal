@@ -100,7 +100,7 @@ it("does not call an out-of-date price current", async () => {
   adminFetch.mockImplementation(() => answer({ ...fixture, services }));
   show();
   fireEvent.click(await screen.findByRole("button", { name: /^Lawn/ }));
-  expect(screen.getByText("$30.00 for 50 lb, out of date since Dec 2")).toHaveClass("text-alert-fg");
+  expect(screen.getByText("$30.00 for 50 lb, out of date, checked Dec 2")).toHaveClass("text-alert-fg");
 });
 
 it("opens a month of a service to its own costs and products", async () => {

@@ -66,7 +66,7 @@ const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cos
 const { hasAuthoritativeZeroPrice } = require('./billing-lane');
 const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
 const { calculateInventoryCost } = require('./inventory-cost');
-const { storedThousandths } = require('./flagged-product-lines');
+const { flaggedDeductionsOf, storedThousandths } = require('./flagged-product-lines');
 const { DEFAULT_LABOR_RATE, resolveConfiguredLaborRate } = require('./labor-rate');
 const { SERVICE_TIME_STANDARDS, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes } = require('./scheduling/service-time-standards');
 const { lawnVisitMethod } = require('./scheduling/lawn-visit-method');
@@ -1478,14 +1478,11 @@ function unmatchedLedgerRows(rows, flagged, costedMovements) {
   return candidates.filter((_, idx) => !matched[idx]);
 }
 
-/** The completion's implausible amounts, which are never costed. */
-const implausibleLines = (structuredNotes) => (parseJsonObject(structuredNotes).inventoryDeductions || []).filter((d) => d?.status === 'not_deducted_implausible');
-
 /** The applications of one record that its stored `products_used` does not cost, matched one to one as the costing
  * matches them (real-margins.js). An amount corrected after it was costed is still costed: only applications beyond a product's costed lines count. */
 function uncostedApplications(rows, structuredNotes, productsUsed) {
   const costed = productsUsed.map((used) => ({ productId: used.product_id, serviceProductId: null, qty: Number(used.qty), baseUnit: baseQuantityUnit(used.unit) || '' }));
-  const flagged = implausibleLines(structuredNotes);
+  const flagged = flaggedDeductionsOf(structuredNotes);
   const spare = (id) => rows.filter((row) => row.product_id === id && !isFlaggedLedgerRow(flagged, row)).length - costed.filter((used) => used.productId === id).length;
   const taken = {};
   return unmatchedLedgerRows(rows, flagged, costed).filter(({ product_id: id }) => {
@@ -1501,7 +1498,7 @@ async function calcLedgerFallbackCost(db, serviceRecordId, structuredNotes, cost
     // A line the completion flagged as an implausible amount wrote no movement and no cost, so the ledger fallback skips
     // that line too, by the service product it was recorded on (owner 2026-11-26). A correction that changes the amount is
     // a new service product and is costed.
-    const flagged = implausibleLines(structuredNotes);
+    const flagged = flaggedDeductionsOf(structuredNotes);
     const rows = await db('property_application_history')
       .where({ service_record_id: serviceRecordId })
       // Retracted applications (recap corrections) carry no material cost.

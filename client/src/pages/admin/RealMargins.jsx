@@ -40,7 +40,7 @@ function Costs({ service: { yours, buyer, billed, products, other, onJobMinutes,
   const both = (part) => ({ yours: show(yours, part), buyer: show(buyer, part) });
   return (
     <div>
-      {billed > 0 && <CostLine name="Billed" yours={money(billed)} buyer={money(billed)} />}
+      {billed > 0 && <CostLine name="Billed" from="As booked in the job cost" yours={money(billed)} buyer={money(billed)} />}
       <CostLine name="Labor" from={`${hours(onJobMinutes)} on the job`} {...both("labor")} />
       <CostLine name="Driving" from={`${trackedTrips} of ${plural(trips, "trip")} tracked`} {...both("drive")} />
       <CostLine name="Van" from="Van cost card" yours={yours && money(yours.van)} buyer="In labor" />
@@ -55,7 +55,7 @@ function Costs({ service: { yours, buyer, billed, products, other, onJobMinutes,
 function priceNow({ price, pack, previousPrice, stale, priceDate }) {
   if (price == null) return "No price";
   const was = previousPrice == null ? "" : `, was ${cents(previousPrice)}`;
-  return `${cents(price)}${pack ? ` for ${pack}` : ""}${was}${stale ? `, out of date${priceDate ? ` since ${day(priceDate)}` : ""}` : ""}`;
+  return `${cents(price)}${pack ? ` for ${pack}` : ""}${was}${stale ? `, out of date${priceDate ? `, checked ${day(priceDate)}` : ""}` : ""}`;
 }
 
 function Product({ product }) {
