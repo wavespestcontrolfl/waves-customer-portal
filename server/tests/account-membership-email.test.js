@@ -278,7 +278,7 @@ describe('account and membership email sender', () => {
     }));
   });
 
-  test.each(['urgent', 'routine'])('a %s request with no reply time given gets the chat\'s one business hour (owner 2026-11-02, "match")', async (urgency) => {
+  test.each(['urgent', 'routine'])('a %s request with no reply time given promises no time (owner 2026-12-28)', async (urgency) => {
     setDbQueues({
       customers: [chain({ first: customer() })],
       customer_interactions: [chain()],
@@ -289,10 +289,10 @@ describe('account and membership email sender', () => {
       request: { id: 'req-2', category: 'pest_issue', subject: 'Ants', status: 'new', urgency, created_at: '2026-11-02' },
     });
 
-    expect(AccountMembershipEmail.REQUEST_RESPONSE_TIME).toBe('one business hour (8 AM to 8 PM)');
+    expect(AccountMembershipEmail.REQUEST_RESPONSE_TIME).toBe('As soon as we can');
     expect(EmailTemplates.sendTemplate).toHaveBeenCalledWith(expect.objectContaining({
       templateKey: 'account.request_received',
-      payload: expect.objectContaining({ response_time: 'one business hour (8 AM to 8 PM)' }),
+      payload: expect.objectContaining({ response_time: 'As soon as we can' }),
     }));
   });
 

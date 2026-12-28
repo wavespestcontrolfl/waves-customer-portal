@@ -343,9 +343,9 @@ Built on top of the commitments slice, all behind the same
 - **Overdue bell** (`services/call-commitments-watchdog.js`, daily 7:20am ET):
   a Waves promise is overdue when its stated due time passed, or, for the
   prompt kinds, when its implicit deadline passed (`implicitDueAt`): an
-  estimate 24 hours after the call (`OVERDUE_IMPLICIT_ESTIMATE_HOURS`, the
-  promised-estimate watcher's grace), a callback at the end of the call's
-  ET day (the EOD digest's contract), confirmation / report / paperwork
+  estimate, a report or paperwork 24 hours after the call
+  (`OVERDUE_IMPLICIT_ESTIMATE_HOURS`), a callback at the end of the call's
+  ET day (the EOD digest's contract), a confirmation
   after `OVERDUE_IMPLICIT_DAYS` (3); a human-recorded promise ages from
   its own `created_at`. The queue's SQL ordering (`effectiveDueSql`) is the
   same rule. One bell per promise per ET day (dedupeKey), `bell: true`,

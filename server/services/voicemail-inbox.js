@@ -11,7 +11,8 @@
  *
  * Done is the 1-tap stamp (voicemail_done_at) or a return after the voicemail
  * (owner 2026-12-21): a staff call back that reached the person, a delivered
- * staff text (staff-contact.js, as the voicemail callback reminder reads them),
+ * staff text, an email or portal message a person sent (staff-contact.js, as the
+ * voicemail callback reminder reads them; owner 2026-12-28, "any form of communication"),
  * or the caller's later call a person or the AI answered. A return is read,
  * never stamped, so one from any screen counts. Reopen sets
  * voicemail_reopened_at: only a later return counts again.
@@ -23,7 +24,8 @@
  */
 
 const db = require('../models/db');
-const { personCallBackSql, operatorReplySql, smsDeliveredSql } = require('./staff-contact');
+const { personCallBackSql, operatorReplySql, smsDeliveredSql, personPortalMessages } = require('./staff-contact');
+const { personSentFilter } = require('./email/email-customer-link');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
@@ -72,11 +74,14 @@ function whereNotDeadAir(qb) {
       .whereRaw(`created_at < now() - interval '${DEAD_AIR_GRACE_MINUTES} minutes'`))));
 }
 
+// Row time `at` is after the voicemail was left, or reopened.
+const sinceLeft = (at) => `${at} > COALESCE(call_log.voicemail_reopened_at, call_log.created_at)`;
+
 // Row `t` is with the caller of the outer call_log voicemail (its `peer` phone),
 // after the voicemail was left (or reopened): the same customer, or the same 10-digit phone.
 const digits = (col) => `RIGHT(regexp_replace(COALESCE(${col}, ''), '[^0-9]', '', 'g'), 10)`;
 function withCallerSince(q, t, peer = 'to_phone') {
-  q.whereRaw(`${t}.created_at > COALESCE(call_log.voicemail_reopened_at, call_log.created_at)`)
+  q.whereRaw(sinceLeft(`${t}.created_at`))
     .whereRaw(`(${t}.customer_id = call_log.customer_id
       OR (length(${digits('call_log.from_phone')}) = 10 AND ${digits(`${t}.${peer}`)} = ${digits('call_log.from_phone')}))`);
 }
@@ -94,6 +99,24 @@ const textedBack = () => db('sms_log as s')
   .modify((q) => excludeUnresolvedSendReservations(q, 's'))
   .modify(withCallerSince, 's');
 
+// An email a person sent the caller's customer record: email-customer-link.js emailCustomerLink as SQL. Every
+// recipient is known (Cc and Bcc were captured), the customer's own address is one of them, no other customer's is,
+// and nobody else's mail is in the thread. Never one the lead agent sent by itself (auto_sent).
+const RECIPIENTS = "regexp_split_to_array(LOWER(CONCAT_WS(',', e.to_address, e.cc_address, e.bcc_address)), '[][[:space:],;:<>(){}\"]+')";
+const emailedBack = () => db('emails as e')
+  .joinRaw('JOIN customers ec ON ec.id = call_log.customer_id AND ec.deleted_at IS NULL')
+  .whereRaw(sinceLeft('e.received_at'))
+  .whereRaw(personSentFilter('e'))
+  .whereNotNull('e.cc_address').whereNotNull('e.bcc_address')
+  .whereRaw(`LOWER(TRIM(ec.email)) = ANY(${RECIPIENTS})`)
+  .whereRaw(`NOT EXISTS (SELECT 1 FROM customers oc WHERE oc.deleted_at IS NULL AND oc.id <> ec.id AND LOWER(TRIM(oc.email)) = ANY(${RECIPIENTS}))`)
+  .whereRaw(`NOT EXISTS (SELECT 1 FROM emails et WHERE et.gmail_thread_id = e.gmail_thread_id
+    AND (et.customer_id <> ec.id OR et.draft_gmail_id = 'auto_sent:' || e.gmail_id))`);
+
+const portalBack = () => personPortalMessages(db)
+  .whereRaw('pc.customer_id = call_log.customer_id')
+  .whereRaw(sinceLeft('pm.created_at'));
+
 // Never a call that asked for a callback itself (voicemail_callback_alerted_at: the AI's provider-failure callback).
 const answeredBy = (who, t) => () => db(`call_log as ${t}`)
   .where({ [`${t}.direction`]: 'inbound', [`${t}.status`]: 'completed', [`${t}.answered_by`]: who })
@@ -102,9 +125,10 @@ const answeredBy = (who, t) => () => db(`call_log as ${t}`)
   .modify(withCallerSince, t, 'from_phone');
 
 const RETURNS = [['call', calledBack, 'r'], ['text', textedBack, 's'],
+  ['email', emailedBack, 'e', 'received_at'], ['portal', portalBack, 'pm'],
   ['answered', answeredBy('human', 'a'), 'a'], ['ai_answered', answeredBy('ai_agent', 'b'), 'b']];
 
-// The caller of the outer call_log row has not been called back, texted back or answered since.
+// The caller of the outer call_log row has not been called back, written to or answered since.
 function whereNotReturned(q) {
   RETURNS.forEach(([, query]) => q.whereNotExists(query().select(db.raw('1'))));
 }
@@ -151,12 +175,12 @@ async function summary(only = everyCall) {
 }
 
 // The returns of the given open inbound voicemails: [{ id, via, at }], via
-// 'call', 'text', 'answered' or 'ai_answered', at the first return after the voicemail (or its reopen).
+// 'call', 'text', 'email', 'portal', 'answered' or 'ai_answered', at the first return after the voicemail (or its reopen).
 async function returned(ids, only = everyCall) {
   const wanted = [...new Set(ids)].slice(0, RETURNED_IDS_MAX);
   if (!wanted.length) return [];
   const rows = await db('call_log')
-    .select('id', ...RETURNS.map(([via, query, t]) => query().min(`${t}.created_at`).as(via)))
+    .select('id', ...RETURNS.map(([via, query, t, at = 'created_at']) => query().min(`${t}.${at}`).as(via)))
     .modify(only)
     .whereIn('id', wanted)
     .where('direction', 'inbound')

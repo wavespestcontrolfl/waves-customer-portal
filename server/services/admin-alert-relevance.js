@@ -333,8 +333,8 @@ function bellEventAt(row) {
   return times.length ? new Date(Math.max(...times.map((d) => d.getTime()))) : null;
 }
 
-// When the customer asked, for a portal item bell: metadata.askedAt when present, else created_at. The late
-// re-ring (portal-late-rering.js) bumps created_at to move the row to the top and stamps askedAt first, so
+// When the customer asked, for a portal item bell: metadata.askedAt when present, else created_at. The
+// owed-estimate re-ring (portal-late-rering.js) bumps created_at to move the row to the top and stamps askedAt first, so
 // a person's reply that landed between the ask and the re-ring still counts as an answer.
 function askedAtOf(row, meta = parseMeta(row.metadata)) {
   const stamped = meta.askedAt ? new Date(meta.askedAt) : null;
@@ -550,7 +550,7 @@ function estimatePricesRequest(estimate, serviceKey) {
 // fence. An add-service REQUEST bell (bundle_quote_requested with its request id) also needs the estimate to price
 // the request's own service, read from the request row; a request whose service no estimate line can name never
 // closes this way (fail closed: a person marks it handled). The chat and repeat-form classes carry no service and
-// keep the customer-level rule. Also read by the late re-ring (portal-late-rering.js), so an estimate for another
+// keep the customer-level rule. Also read by the owed-estimate re-ring (portal-late-rering.js), so an estimate for another
 // service is no answer there either.
 async function quoteAnswered(conn, { meta, customerId, bellAt }) {
   const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
@@ -1467,7 +1467,7 @@ function textAnswered(s) {
   const c = s.contact;
   if (!c) return null;
   // An email or an estimate names its own customer, so either answers a shared phone's text too (owner 2026-12-24).
-  const action = staffActionAnswer(c) || (contactAfter(c, c.replyAt) ? 'Answered by email' : (c.quote ? 'Estimate was sent' : null));
+  const action = staffActionAnswer(c) || writtenAnswer(c) || (c.quote ? 'Estimate was sent' : null);
   if (c.shared) {
     if (contactAfter(c, c.textAt)) return 'Answered by text';
     if (contactAfter(c, c.backAt) || contactAfter(c, c.inAt)) return 'Answered by a call';
@@ -1481,6 +1481,12 @@ function textAnswered(s) {
   return 'Answered, or no reply needed';
 }
 
+// A person's email, or their message in the customer's portal, after the bell's event.
+function writtenAnswer(c) {
+  if (contactAfter(c, c.replyAt)) return 'Answered by email';
+  return contactAfter(c, c.portalAt) ? 'Answered in the portal' : null;
+}
+
 // A staff action for the text's customer after the text ("Stuck Alert Fixes" F1: a visit a person
 // booked in the admin, or a payment a person recorded, within 24 hours, by customer id).
 let staffActionReasons;
@@ -1492,14 +1498,15 @@ function staffActionAnswer(c) {
 
 // A voicemail callback request: a person called back and
 // spoke with them, the customer called in and a person answered, a person's
-// text or email reached them, a visit was booked, or a quote was handed off.
+// text, email or portal message reached them, a visit was booked, or a quote was handed off.
 function callerReached(s) {
   const c = s.contact;
   if (!c) return null;
   if (contactAfter(c, c.backAt)) return 'A person called back';
   if (contactAfter(c, c.inAt)) return 'A person answered their call';
   if (contactAfter(c, c.textAt)) return 'Answered by text';
-  if (contactAfter(c, c.replyAt)) return 'Answered by email';
+  const written = writtenAnswer(c);
+  if (written) return written;
   if (contactAfter(c, c.visitAt)) return 'A visit was booked';
   return c.quote ? 'Estimate was sent' : null;
 }
@@ -1553,13 +1560,12 @@ function leadContacted(s) {
 }
 
 // The first fact, in order, that a person reached the customer after the bell's anchor: a call back, an
-// answered call, a text, a Gmail send. The reasons are plain words (they become the bell's resolution).
+// answered call, a text, a Gmail send, a portal message. The reasons are plain words (they become the bell's resolution).
 function personContactReason(c) {
   if (contactAfter(c, c.backAt)) return 'A person called back';
   if (contactAfter(c, c.inAt)) return 'A person answered their call';
   if (contactAfter(c, c.textAt)) return 'Answered by text';
-  if (contactAfter(c, c.replyAt)) return 'Answered by email';
-  return null;
+  return writtenAnswer(c);
 }
 // A portal chat hand-off (owner 2026-10-31: "a chat item closes itself
 // when someone texts, calls or emails that customer after the request"): a person called back, answered
@@ -2352,27 +2358,14 @@ async function runAdminAlertRelevanceSweep({ now = new Date(), clock } = {}) {
   const retired = Object.values(byClass).reduce((a, b) => a + b, 0);
   if (retired) logger.info(`[alert-relevance] retired ${retired} of ${scanned} unread alert(s): ${JSON.stringify(byClass)}`);
   if (rearmed) logger.info(`[alert-relevance] put back ${rearmed} alert(s) whose subject is relevant again`);
-  const lateReRung = await lateReRingPass(now);
   const estimateReRung = await estimateReRingPass(now);
   const bookingsRaised = await unfinishedBookingsPass(now);
   const reminders = await reminderPasses(now, clock);
-  return { skipped: false, scanned, retired, byClass, rearmed, ...(lateReRung ? { lateReRung } : {}), ...(estimateReRung ? { estimateReRung } : {}), ...(bookingsRaised ? { bookingsRaised } : {}), ...reminders };
-}
-
-// Portal items past their one business hour ring once more (portal-late-rering.js).
-// After the closes above, so a bell this run just closed is not rung. A
-// failure is logged and never fails the sweep.
-async function lateReRingPass(now) {
-  try {
-    return (await require('./portal-late-rering').runPortalLateRering({ now })).rung;
-  } catch (err) {
-    logger.warn(`[alert-relevance] the late re-ring pass failed: ${errSummary(err)}`);
-    return null;
-  }
+  return { skipped: false, scanned, retired, byClass, rearmed, ...(estimateReRung ? { estimateReRung } : {}), ...(bookingsRaised ? { bookingsRaised } : {}), ...reminders };
 }
 
 // An add-service request still owed its estimate after 2 business days rings once
-// more (portal-late-rering.js), whatever a person has said since. After the late re-ring pass. A
+// more (portal-late-rering.js), whatever a person has said since. After the closes above. A
 // failure is logged and never fails the sweep.
 async function estimateReRingPass(now) {
   try {
@@ -2384,7 +2377,7 @@ async function estimateReRingPass(now) {
 }
 
 // A visitor who started to book and left rings ONE admin bell (portal-unfinished-
-// bookings.js). After the re-ring passes, so a bell this run just raised is judged by the next sweep. A failure is logged and never fails the sweep.
+// bookings.js). After the re-ring pass, so a bell this run just raised is judged by the next sweep. A failure is logged and never fails the sweep.
 async function unfinishedBookingsPass(now) {
   try {
     return (await require('./portal-unfinished-bookings').runPortalUnfinishedBookings({ now })).raised;

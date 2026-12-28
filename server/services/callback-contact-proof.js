@@ -1,13 +1,15 @@
 /**
  * What else keeps a "we'll call you back" promise besides our own call or text (owner 2026-12-26: "text call, or him
  * calling us, or even an email should reset this"; his 2026-09-29 ruling on calls in, which the 2026-10-05 audit rule
- * had undone): the customer called in and talked with a person, or a person emailed them. A voicemail, a missed call, a
+ * had undone): the customer called in and talked with a person, or a person emailed them or wrote to them in the portal
+ * (owner 2026-12-28). A voicemail, a missed call, a
  * call the AI answered and a pickup under a minute ("can I call you back?") keep nothing.
  */
 const MIN_TALK_SECONDS = 60;
 const CALLED_IN_BASIS = 'callback_customer_called_in_and_talked';
 const EMAILED_BASIS = 'callback_answered_by_person_email';
-const CONTACT_BASES = [CALLED_IN_BASIS, EMAILED_BASIS];
+const PORTAL_BASIS = 'callback_answered_by_person_portal_message';
+const CONTACT_BASES = [CALLED_IN_BASIS, EMAILED_BASIS, PORTAL_BASIS];
 
 /** SQL: call_log row `t` finished processing and is not spam. */
 const settledCallSql = (t = 'call_log') => require('./call-commitments').settledNonSpamCallbackSql(t);
@@ -54,7 +56,17 @@ async function personEmail(conn, { after, customerId }) {
     strength: 'direct', basis: EMAILED_BASIS, judged_customer_id: customerId } : null;
 }
 
-const contactKeepingCallback = async (conn, evidence, phoneWhere) => (await answeredCallIn(conn, evidence, phoneWhere)) || personEmail(conn, evidence);
+/** The first message a person wrote in this customer's portal thread after `after`. */
+async function portalMessage(conn, { after, customerId }) {
+  if (!customerId) return null;
+  const row = await require('./staff-contact').personPortalMessages(conn).where('pc.customer_id', customerId)
+    .where('pm.created_at', '>', after).orderBy('pm.created_at', 'asc').first('pm.id', 'pm.created_at');
+  return row ? { kind: 'portal_message', record_type: 'message', record_id: row.id, matched_at: row.created_at,
+    strength: 'direct', basis: PORTAL_BASIS, judged_customer_id: customerId } : null;
+}
+
+const contactKeepingCallback = async (conn, evidence, phoneWhere) => (await answeredCallIn(conn, evidence, phoneWhere))
+  || (await personEmail(conn, evidence)) || portalMessage(conn, evidence);
 
 /**
  * Calls whose callback promise was closed since `since` on one of these proofs that may no longer hold: the promise's

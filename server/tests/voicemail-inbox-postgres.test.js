@@ -25,7 +25,7 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
   const RUN = randomUUID().slice(0, 8);
   const DAY = 24 * 60 * 60 * 1000;
   const ago = (ms) => new Date(Date.now() - ms);
-  const ids = { calls: [], customers: [], sms: [] };
+  const ids = { calls: [], customers: [], sms: [], emails: [] };
   let db;
   let server;
   let base;
@@ -59,6 +59,22 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
     }).returning('id');
     ids.sms.push(row.id);
   }
+  const madeCustomer = async (fields = {}) => {
+    const [row] = await db('customers').insert({ first_name: 'Pat', last_name: `Synthetic${RUN}`, phone: phone(), email: `vm-${randomUUID()}@example.invalid`, ...fields }).returning(['id', 'email']);
+    ids.customers.push(row.id);
+    return row;
+  };
+  async function email(to, fields = {}) {
+    const [row] = await db('emails').insert({ gmail_id: randomUUID(), gmail_thread_id: randomUUID(), from_address: 'office@wavespestcontrol.com',
+      to_address: `Pat Synthetic <${to}>`, cc_address: '', bcc_address: '', label_ids: JSON.stringify(['SENT']), received_at: new Date(), ...fields }).returning(['id', 'gmail_id', 'gmail_thread_id']);
+    ids.emails.push(row.id);
+    return row;
+  }
+  async function portalMessage(customerId, fields = {}) {
+    const thread = await db('conversations').where({ customer_id: customerId, channel: 'portal' }).first('id')
+      || (await db('conversations').insert({ customer_id: customerId, channel: 'portal', our_endpoint_id: 'portal' }).returning('id'))[0];
+    await db('messages').insert({ conversation_id: thread.id, channel: 'portal', direction: 'outbound', author_type: 'admin', body: 'Hello', ...fields });
+  }
   const returnedFor = async (list) => (await (await fetch(`${base}/returned?ids=${list.join(',')}`)).json()).returned;
 
   // The count is company-wide; compare against the count before this run's rows.
@@ -83,6 +99,7 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
     if (server) await new Promise((resolve) => server.close(resolve));
     if (ids.calls.length) await db('call_log').whereIn('id', ids.calls).del();
     if (ids.sms.length) await db('sms_log').whereIn('id', ids.sms).del();
+    if (ids.emails.length) await db('emails').whereIn('id', ids.emails).del();
     if (ids.customers.length) await db('customers').whereIn('id', ids.customers).del();
   });
 
@@ -170,6 +187,32 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
     expect(await returnedFor([called])).toEqual([]);
     await reachedCall(calledPhone);
     expect(await count()).toBe(before + 3);
+  });
+
+  test('an email or a portal message a person sent the caller counts as done (owner 2026-12-28); an automatic one, the Waves AI, one to somebody else too, or one from before does not', async () => {
+    const before = await count();
+    const left = async (fields = {}) => {
+      const customer = await madeCustomer(fields);
+      return { ...customer, vm: await call({ customer_id: customer.id, created_at: ago(60 * 60 * 1000) }) };
+    };
+    const earlier = ago(2 * 60 * 60 * 1000);
+    const [emailed, messaged, auto, ai, early, shared, uncaptured] = [await left(), await left(), await left(), await left(), await left(), await left(), await left()];
+    const other = await madeCustomer();
+    await email(emailed.email);
+    await portalMessage(messaged.id);
+
+    const sent = await email(auto.email);
+    ids.emails.push((await db('emails').insert({ gmail_id: randomUUID(), gmail_thread_id: sent.gmail_thread_id, from_address: auto.email,
+      label_ids: JSON.stringify(['INBOX']), draft_gmail_id: `auto_sent:${sent.gmail_id}`, received_at: earlier }).returning('id'))[0].id);
+    await portalMessage(ai.id, { author_type: 'agent' });
+    await portalMessage(early.id, { created_at: earlier });
+    await email(early.email, { received_at: earlier });
+    await email(shared.email, { cc_address: other.email });
+    await email(uncaptured.email, { cc_address: null });
+
+    expect(await count()).toBe(before + 5);
+    expect((await returnedFor([emailed, messaged, auto, ai, early, shared, uncaptured].map((c) => c.vm))).map(({ id, via }) => ({ id, via }))
+      .sort((a, b) => a.via.localeCompare(b.via))).toEqual([{ id: emailed.vm, via: 'email' }, { id: messaged.vm, via: 'portal' }]);
   });
 
   test('their later call that a person or the AI answered counts as done; a missed one, or one that asked for a callback itself, does not', async () => {

@@ -3155,20 +3155,20 @@ async function resolveCallback(ctx) {
   // an unlinked call keeps the phone-level match. No outer window: a
   // callback returned late was still returned. No card-policy attempt
   // — this promise's or any other's, whose parent-leg duration says
-  // nothing about the customer leg — is ever judged by this rule, and
-  // once one exists for this promise a text no longer stands in for the
-  // conversation it promised.
+  // nothing about the customer leg — is ever judged by this rule. A text
+  // closes it even after such an attempt, like an email (owner 2026-12-28).
   const outbound = phone ? await returnedOutboundCall(conn, { ...evidence, until: null }) : null;
   if (outbound) return { kind: "outbound_call", record_type: "call_log", record_id: outbound.id, matched_at: outbound.at, strength: "direct", basis: "callback_returned_connected_outbound_call" };
-  const cardAttempt = await conn('call_log').whereRaw(policyLink, policyBindings).first('id');
-  const text = phone && !cardAttempt ? await humanTextTo(conn, { ...evidence, until: null }) : null;
+  const text = phone ? await humanTextTo(conn, { ...evidence, until: null }) : null;
   // No local catch: a failed lookup must reach refreshFulfillment's
   // `failed` accounting so the watchdog leaves this call out of the bell.
   if (text) return { kind: "sms_sent", record_type: "sms_log", record_id: text.id, matched_at: text.at, strength: "direct", basis: "callback_returned_by_human_text" };
   // They called in and talked with a person, or a person emailed them (owner
-  // 2026-12-26). A card attempt that did not reach them takes neither away.
+  // 2026-12-26) or wrote to them in the portal. A card attempt that did not
+  // reach them takes none of these away.
   const contact = await contactKeepingCallback(conn, evidence, phoneWhere);
-  if (contact || cardAttempt) return contact;
+  if (contact) return contact;
+  if (await conn('call_log').whereRaw(policyLink, policyBindings).first('id')) return null;
   // Nothing else keeps a callback: not a visit booked, an estimate sent, or a
   // call in that no person answered.
   return associationProof(ctx, []);
@@ -4003,9 +4003,10 @@ async function listLapsedAssociationCloses(conn) {
 // implicit deadline per kind preserves what the lanes this queue takes
 // over from already enforced, so handing a promise to the pager never
 // loosens it: an estimate is owed within 24 hours (the promised-estimate
-// watcher's grace), a callback by the end of the call's ET day (the
-// end-of-day unworked digest), the other prompt kinds (confirmation,
-// report, paperwork) within OVERDUE_IMPLICIT_DAYS. Follow-up visits and
+// watcher's grace), a report or paperwork within 24 hours too (owner
+// 2026-12-28), a callback by the end of the call's ET day (the
+// end-of-day unworked digest), a confirmation within
+// OVERDUE_IMPLICIT_DAYS. Follow-up visits and
 // scheduling without a date are not judged this way — they wait for the
 // office to set a time. The clock starts at the call for an AI row and at
 // the moment it was recorded for a human one (a promise the office adds to
@@ -4013,6 +4014,7 @@ async function listLapsedAssociationCloses(conn) {
 // `effectiveDueSql` is the same rule for the queue's SQL ordering.
 const OVERDUE_IMPLICIT_DAYS = 3;
 const OVERDUE_IMPLICIT_ESTIMATE_HOURS = 24;
+const DAY_KINDS = ['send_estimate', 'send_report', 'send_paperwork'];
 const PROMPT_KINDS = new Set(['send_estimate', 'send_appointment_confirmation', 'callback', 'send_report', 'send_paperwork']);
 
 // The first ET midnight after `date`.
@@ -4025,7 +4027,7 @@ function implicitDueAt(row) {
   const basis = row.source === 'human' ? row.created_at : (row.call_started_at || row.created_at);
   const from = basis ? new Date(basis) : null;
   if (!from || Number.isNaN(from.getTime())) return null;
-  if (row.kind === 'send_estimate') return new Date(from.getTime() + OVERDUE_IMPLICIT_ESTIMATE_HOURS * 60 * 60 * 1000);
+  if (DAY_KINDS.includes(row.kind)) return new Date(from.getTime() + OVERDUE_IMPLICIT_ESTIMATE_HOURS * 60 * 60 * 1000);
   // A callback card's staffed deadline; a card left undated (calendar or
   // configuration failure at preparation) keeps the legacy implicit
   // deadline — the end of the call's ET day — so it stays in the reminder
@@ -4063,7 +4065,7 @@ function effectiveDueSql(cc = 'cc', cl = 'cl') {
   const callbackDue = cardsEnabled ? `COALESCE(${cc}.callback_due_at, ${legacyCallbackDue})` : legacyCallbackDue;
   const deadline = `CASE WHEN ${cc}.due_at IS NOT NULL THEN ${cc}.due_at`
     + ` WHEN ${cc}.party <> 'waves' THEN NULL`
-    + ` WHEN ${cc}.kind = 'send_estimate' THEN (${basis}) + interval '${OVERDUE_IMPLICIT_ESTIMATE_HOURS} hours'`
+    + ` WHEN ${cc}.kind IN (${DAY_KINDS.map((k) => `'${k}'`).join(', ')}) THEN (${basis}) + interval '${OVERDUE_IMPLICIT_ESTIMATE_HOURS} hours'`
     + ` WHEN ${cc}.kind = 'callback' THEN ${callbackDue}`
     + ` WHEN ${cc}.kind IN (${promptKinds}) THEN (${basis}) + interval '${OVERDUE_IMPLICIT_DAYS} days'`
     + ' ELSE NULL END';
