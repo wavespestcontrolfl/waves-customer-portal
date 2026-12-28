@@ -47,8 +47,8 @@ function isAmazonAddress(value) {
 
 /**
  * Amazon's settings, or null when one is missing or wrong. The mode is said in full, 'test' or 'live': a slip reads as off,
- * never as the other one. `extraCents`: the most Amazon's own order safeguards let an order cost over its cart (price and
- * shipping); without a limit on Amazon's side ours would not hold. Both modes need it, because Amazon's page, not this
+ * never as the other one. `extraCents`: the most Amazon's own order safeguards let an order cost over its cart (shipping: its
+ * price safeguard is per piece and must allow no increase); without a limit on Amazon's side ours would not hold. Both modes need it, because Amazon's page, not this
  * setting, decides if an order is real.
  */
 function settings(env = process.env) {
@@ -176,10 +176,10 @@ async function tellOffice(trx, order) {
 }
 
 /** Writes how the order went, once: only a row still `placing` can be settled. `status`: placed, failed or needs_review. */
-async function settle(conn, order, { status, error = null, answer = null }) {
+async function settle(conn, order, { status, error = null, answer = null, staleBefore = null }) {
   return conn.transaction(async (trx) => {
     const now = new Date();
-    const changed = await trx('vendor_orders').where({ id: order.id, status: 'placing' }).update({
+    const changed = await trx('vendor_orders').where({ id: order.id, status: 'placing' }).where('updated_at', '<', staleBefore || 'infinity').update({
       status, error, updated_at: now, ...(status === 'failed' ? {} : { placed_at: now }), ...(answer == null ? {} : { response_payload: JSON.stringify({ cxmlStatus: answer }) }),
     });
     if (changed !== 1) return false;
@@ -219,8 +219,8 @@ async function buyCart({ cartId, totalCents, maxCents, adminId, env = process.en
   const config = mustBeOn(env);
   const { cart, order, poNumber } = await db.transaction((trx) => claimCart(trx, { cartId, totalCents, maxCents, adminId, config, env }));
   const body = cxml.orderRequest(headerOf(config), { poNumber, userEmail: config.userEmail, lines: cart.lines, itemCents: cart.item_cents, shippingCents: cart.shipping_cents, taxCents: cart.tax_cents });
-  // Last look before it goes out: if this process stood still and recovery took the order for lost, nothing is sent.
-  if (await db('vendor_orders').where({ id: order.id, status: 'placing' }).update({ updated_at: new Date() }) !== 1) return { state: 'check' };
+  // Last look before it goes out: if this process stood still long enough for recovery to take the order for lost, nothing is sent.
+  if (await db('vendor_orders').where({ id: order.id, status: 'placing' }).where('updated_at', '>=', new Date(Date.now() - DEAD_MS)).update({ updated_at: new Date() }) !== 1) return { state: 'check' };
   const code = await post(config.orderUrl, body, fetchImpl).then(cxml.readStatus).catch((err) => {
     logger.error(`[amazon-cart] ${cart.id} order sent, no answer: ${err.name}`);
     return null;
@@ -233,9 +233,9 @@ async function buyCart({ cartId, totalCents, maxCents, adminId, env = process.en
 }
 
 /** Orders whose process died before it wrote Amazon's answer: a person looks. Never sent again. */
-async function markDeadOrders({ conn = db, now = new Date() } = {}) {
-  const dead = await amazonOrders(conn).where({ status: 'placing' }).where('updated_at', '<', new Date(now.getTime() - DEAD_MS)).select('id', 'vendor_id', 'amount_cents', 'amazon_cart_id');
-  for (const order of dead) await settle(conn, order, { status: 'needs_review', error: 'stale_placing: the portal stopped while it was sent' });
+async function markDeadOrders({ conn = db, now = new Date(), staleBefore = new Date(now.getTime() - DEAD_MS) } = {}) {
+  const dead = await amazonOrders(conn).where({ status: 'placing' }).where('updated_at', '<', staleBefore).select('id', 'vendor_id', 'amount_cents', 'amazon_cart_id');
+  for (const order of dead) await settle(conn, order, { status: 'needs_review', error: 'stale_placing: the portal stopped while it was sent', staleBefore });
   return dead.length;
 }
 

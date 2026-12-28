@@ -4,15 +4,17 @@ const { randomUUID, createHash } = require('crypto');
 const knex = require('knex');
 
 let mockTrx;
+let mockBeforeNext = null; // runs once, right before the service's next transaction
 let mockAfterNext = null; // runs once, right after the next transaction the service commits
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../models/db', () => new Proxy(function db() {}, {
   apply: (_target, _this, args) => mockTrx(...args),
-  get: (_target, key) => (key === 'transaction' && mockAfterNext ? async (fn) => {
-    const after = mockAfterNext;
-    mockAfterNext = null;
+  get: (_target, key) => (key === 'transaction' && (mockBeforeNext || mockAfterNext) ? async (fn) => {
+    const [before, after] = [mockBeforeNext, mockAfterNext];
+    [mockBeforeNext, mockAfterNext] = [null, null];
+    await before?.();
     const out = await mockTrx.transaction(fn);
-    await after();
+    await after?.();
     return out;
   } : typeof mockTrx[key] === 'function' ? mockTrx[key].bind(mockTrx) : mockTrx[key]),
 }));
@@ -256,6 +258,24 @@ const SKIP = !process.env.DATABASE_URL;
       expect(await buy(cart, fetchImpl)).toEqual({ state: 'check' });
       expect(mockAfterNext).toBeNull();
       expect(fetchImpl).not.toHaveBeenCalled();
+    });
+    test('a sender that stood still sends nothing, also when recovery has not run yet', async () => {
+      const cart = await waiting();
+      const fetchImpl = status(200);
+      mockAfterNext = () => mockTrx('vendor_orders').where({ amazon_cart_id: cart.id }).update({ updated_at: new Date(Date.now() - 11 * 60 * 1000) });
+      expect(await buy(cart, fetchImpl)).toEqual({ state: 'check' });
+      expect(fetchImpl).not.toHaveBeenCalled();
+      await amazon.markDeadOrders();
+      expect((await order(cart)).status).toBe('needs_review');
+    });
+    test('recovery leaves an order alone whose sender went on in the same moment', async () => {
+      const cart = await waiting();
+      mockAfterNext = () => mockTrx('vendor_orders').where({ amazon_cart_id: cart.id }).update({ updated_at: new Date(Date.now() - 11 * 60 * 1000) });
+      await buy(cart, status(200));
+      mockBeforeNext = () => mockTrx('vendor_orders').where({ amazon_cart_id: cart.id }).update({ updated_at: new Date() });
+      await amazon.markDeadOrders();
+      expect(mockBeforeNext).toBeNull();
+      expect((await order(cart)).status).toBe('placing');
     });
     test('a removed cart cannot be bought', async () => {
       const cart = await waiting();
