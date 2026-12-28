@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { addETDays, etDateString } from '../../../lib/timezone';
 
@@ -61,6 +61,9 @@ const card = () => screen.findByRole('region', { name: 'Codes from messages' });
 const lines = async () => within(await card()).getAllByRole('listitem').map((row) => row.textContent);
 const tap = (name, where = screen) => fireEvent.click(where.getByRole('button', { name }));
 const sheet = async () => within(await screen.findByRole('dialog'));
+const question = () => screen.findByRole('dialog', { name: 'Confirmation' });
+const answer = async (label) => tap(label, within(await question()));
+const noQuestion = () => waitFor(() => expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull());
 
 it("each code stands beside the customer's own words; Save keeps it as it is, and its row goes", async () => {
   render(page());
@@ -71,16 +74,44 @@ it("each code stands beside the customer's own words; Save keeps it as it is, an
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
-it('Dismiss drops one; a refusal is said in its row', async () => {
+it('Dismiss asks first, then drops the code; a refusal is said in its row', async () => {
   answers.dismiss = () => { throw refusal('That code was already decided'); };
   render(page());
   await card();
   tap('Dismiss the code from Pat Sample');
+  expect(await question()).toHaveTextContent('Dismiss the code from Pat Sample?');
+  await answer('Cancel');
+  await noQuestion();
+  expect(calls('dismiss')).toHaveLength(0);
+  tap('Dismiss the code from Pat Sample');
+  await answer('Dismiss');
   expect(await screen.findByRole('alert')).toHaveTextContent('Not dismissed. That code was already decided');
   answers.dismiss = settle;
   tap('Dismiss the code from Pat Sample');
+  await answer('Dismiss');
   expect(await screen.findByText('Nothing to review.')).toBeInTheDocument();
   expect(sent('dismiss').at(-1)[0]).toBe('/admin/access-codes/f1/dismiss');
+});
+
+it('closing a code with something typed in it asks first, and so does opening its customer', async () => {
+  const Where = () => { const { pathname, search } = useLocation(); return <output>{pathname + search}</output>; };
+  render(<MemoryRouter><Review words="" version={0} linkTo={(id) => `/open/${id}`} /><Where /></MemoryRouter>);
+  await card();
+  tap(/^Pat Sample/);
+  const popUp = await sheet();
+  fireEvent.change(popUp.getByLabelText('Directions'), { target: { value: 'Side gate' } });
+  tap('Close', popUp);
+  expect(await question()).toHaveTextContent('Leave without saving?');
+  await answer('Cancel');
+  await noQuestion();
+  expect(popUp.getByLabelText('Directions')).toHaveValue('Side gate');
+  tap('Pat Sample', popUp);
+  await answer('Leave');
+  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('/admin/customers?customerId=c1'));
+  tap('Close', popUp);
+  await answer('Leave');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(calls('accept')).toHaveLength(0);
 });
 
 it('its name opens the message, where every part can be changed before it is saved', async () => {
@@ -193,11 +224,11 @@ it('an answer that comes after its code was closed leaves the one open now alone
   expect((await sheet()).getByRole('link', { name: 'Kim Sample' })).toBeInTheDocument();
 });
 
-it.each([403, 404])('where codes from messages are off (%i) nothing is said about them', async (status) => {
+it.each([403, 404])('a refused read of the codes from messages (%i) is said, not shown as nothing to review', async (status) => {
   answers.codes = () => { throw refusal('Not found', status); };
   render(page());
-  expect(await screen.findByText('Nothing to review.')).toBeInTheDocument();
-  expect(screen.queryByRole('alert')).toBeNull();
+  expect(await screen.findByText('This did not load.')).toBeInTheDocument();
+  expect(screen.queryByText('Nothing to review.')).toBeNull();
 });
 
 it('a list that did not load says so with Retry; a search keeps the codes it names', async () => {
