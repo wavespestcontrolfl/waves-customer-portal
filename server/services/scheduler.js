@@ -1334,6 +1334,27 @@ async function runWeeklyTaxReport() {
   }
 }
 
+async function runGoogleLsaSyncTick() {
+  try {
+    const googleLsa = require('./ads/google-lsa');
+    if (!googleLsa.isConfigured()) return;
+    const sync = () => runExclusive('google-lsa-sync', async () => {
+      logger.info('Running: Google Local Services daily sync');
+      await googleLsa.runDailySync();
+      logger.info('Google Local Services daily sync complete');
+    });
+    try {
+      await sync();
+    } catch (err) {
+      logger.warn(`Google Local Services sync failed, trying again in 5 minutes: ${err.message}`);
+      await new Promise((resolve) => setTimeout(resolve, 5 * 60000));
+      await sync();
+    }
+  } catch (err) {
+    logger.error(`Google Local Services sync failed: ${err.message}`);
+  }
+}
+
 function initScheduledJobs() {
   const { isEnabled, logGateStatus } = require('../config/feature-gates');
   logGateStatus();
@@ -8694,9 +8715,10 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // EVERY 2 HOURS — Adjust ad budgets based on capacity
+  // EVERY 2 HOURS at :05 — Adjust ad budgets based on capacity. Five past, so the 6 AM run reads the spend after the
+  // 6:00 Google Ads sync has finished (it takes about a minute) instead of while it runs.
   // =========================================================================
-  cron.schedule('0 */2 * * *', async () => {
+  cron.schedule('5 */2 * * *', async () => {
     logger.info('Running: ad budget adjustment');
     try {
       const BudgetManager = require('./ads/budget-manager');
@@ -8876,21 +8898,12 @@ function initScheduledJobs() {
   // one ad_campaigns row and its ad_performance_daily days (platform='google_lsa'), so the Ads page
   // shows its cost and its charged leads. Read-only; it runs before the 6:25
   // cost allocation. runExclusive records job_health ('google-lsa-sync'). A
-  // failed step throws with Google's reason, so the job reads failed.
+  // failed step throws with Google's reason, so the job reads failed. A failed
+  // run tries once more five minutes later (still before 5:30 and 6:25): one
+  // short Google outage at 6:10 left the spend marked stale until the next day
+  // (2026-12-27). The lock is not held while it waits.
   // =========================================================================
-  cron.schedule('10 5,6 * * *', async () => {
-    try {
-      const googleLsa = require('./ads/google-lsa');
-      if (!googleLsa.isConfigured()) return;
-      await runExclusive('google-lsa-sync', async () => {
-        logger.info('Running: Google Local Services daily sync');
-        await googleLsa.runDailySync();
-        logger.info('Google Local Services daily sync complete');
-      });
-    } catch (err) {
-      logger.error(`Google Local Services sync failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  cron.schedule('10 5,6 * * *', runGoogleLsaSyncTick, { timezone: 'America/New_York' });
 
   // =========================================================================
   // HOURLY :12 — Google Local Services lead match, step A (owner 2026-11-23)

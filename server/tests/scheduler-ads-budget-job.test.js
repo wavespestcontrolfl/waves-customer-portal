@@ -45,7 +45,7 @@ const { initScheduledJobs } = require('../services/scheduler');
 
 function budgetTick() {
   initScheduledJobs();
-  const regs = cron.schedule.mock.calls.filter(([e, cb]) => e === '0 */2 * * *' && cb.toString().includes('adjustBudgets'));
+  const regs = cron.schedule.mock.calls.filter(([e, cb]) => e === '5 */2 * * *' && cb.toString().includes('adjustBudgets'));
   expect(regs).toHaveLength(1);
   return regs[0][1];
 }

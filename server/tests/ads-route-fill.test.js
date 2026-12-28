@@ -180,6 +180,17 @@ describe('route-fill shadow mode & read-only drift verification', () => {
     expect(partners.problems[0]).toMatch(/Search Partners/);
   });
 
+  test('a stale spend sync is the only problem reported: no raise, and the ZIP check still reads the real 32', async () => {
+    const { conn } = fakeConn({ jobHealthRows: [
+      { job_name: 'google-ads-sync', last_status: 'success', last_success_at: NOW.toISOString() },
+      { job_name: 'google-lsa-sync', last_status: 'failed', last_success_at: NOW.toISOString() },
+    ], campaigns: [campaign(), { ...campaign(), id: 'lsa-1', platform: 'google_lsa', metadata: null }] });
+    const out = await routeFill.recordRun({ now: NOW, conn });
+    expect(out.problems).toEqual([expect.stringMatching(/Monthly spend sync incomplete \(google-lsa-sync\)$/)]);
+    expect(out.campaigns[0]).toMatchObject({ budget_mode: null, targets: { ok: true, current: 32 } });
+    expect(out.campaigns[0].zips).toHaveLength(32);
+  });
+
   test('shadow runs persist state ONLY in state.shadow and NEVER mutate state.live', async () => {
     mockLoadCapacity14d.mockResolvedValue(capBundle({ pestOpen: 2 }));
     const existingLive = { 'c-pest': { lowStreak: 0, stoppedAt: '2026-12-20T15:00:00.000Z', restoreCeilingCents: 1000, appliedStopCents: 30, stopPending: false } };

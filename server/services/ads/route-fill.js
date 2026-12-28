@@ -365,11 +365,10 @@ function applyStopDecision(decision, guardKey, guardResult, reason) {
   decision.reason = reason;
 }
 
+// No budget mode and a problem on the item: preflightSkipReason lets no raise through. The ZIP list stays, so the ZIP
+// check reports what is on Google and not a second, false problem.
 function markGuardFailure(item, problems, message) {
-  if (item.decision.budget_mode !== 'stop') {
-    item.decision.budget_mode = null;
-    item.decision.zips = [];
-  }
+  if (item.decision.budget_mode !== 'stop') item.decision.budget_mode = null;
   item.problems.push(message);
   problems.push(message);
 }
