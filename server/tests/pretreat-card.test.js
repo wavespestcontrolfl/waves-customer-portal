@@ -49,6 +49,7 @@ test('only the pre-treat procedure gets the card', async () => {
 test('every item has its picture, and the label opens when it is on file', async () => {
   const card = await pretreatCard(conn);
   expect(Object.values(card.pictures).every(Boolean)).toBe(true);
+  expect(Object.values(card.steps).map((page) => page[0].title)).toEqual(['Safety', 'Safety']);
   expect(card.products[0]).toMatchObject({ labelUrl: 'https://example.test/termidor.pdf', picture: expect.any(String), labelPicture: expect.any(String) });
 });
 
@@ -59,7 +60,7 @@ test('labels that cannot be read leave the card standing', async () => {
 test('an SOP shows the card for a pre-treat, and any other SOP stays as it is', async () => {
   const sop = { available: true, service: { programKey: 'termite', visitNumber: 7 } };
   mockJob.mockResolvedValue({ squareFootage: 900, productName: null });
-  expect((await withPretreatCard(sop, conn)).pretreat.slabSqFt).toBeNull();
+  expect((await withPretreatCard(sop, conn)).pretreat).toMatchObject({ slabSqFt: null, parts: ['Bring', 'Check', 'Mix', 'Spray', 'Finish'] });
   expect((await withPretreatCard(sop, conn, 'v1')).pretreat.slabSqFt).toBe(900);
   for (const other of [{ ...sop, service: { programKey: 'termite', visitNumber: 3 } }, { available: false }, null]) {
     expect(await withPretreatCard(other, conn, 'v1')).toBe(other);

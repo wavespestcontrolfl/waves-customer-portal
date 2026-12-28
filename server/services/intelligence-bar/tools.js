@@ -139,7 +139,7 @@ When a name search (no digits) finds nothing exact on the first page, it falls b
   {
     name: 'find_overdue_customers',
     description: `Find customers who are overdue for service based on their expected frequency.
-service_category: "pest" (quarterly = 90 days), "lawn" (monthly = 30 days), "mosquito" (21 days), "tree_shrub" (per customer: bi-monthly 60 days, every 6 weeks 42 days, grandfathered quarterly 90 days), "termite" (annual).
+service_category: "pest" (quarterly = 90 days), "lawn" (monthly = 30 days), "mosquito" (21 days), "tree_shrub" (per customer: 6 a year = 60 days, 4 a year = 90 days, else the plan's own spacing), "termite" (annual).
 overdue_days: how many days past their expected service date to flag (e.g. 0 = due now, 30 = a month overdue).
 Only returns live customers on a recurring plan for that service who have had a visit for it; a one-time buyer is never overdue. total_found counts them all, also when the list is cut to the limit.`,
     input_schema: {
@@ -886,8 +886,8 @@ async function findOverdueCustomers(input) {
     tree_shrub: 42,  // catalog-key floor only; the SQL prefilter uses the shortest cadence a plan line can run at (below)
     termite: 365,    // annual
   };
-  // T&S runs at the customer's own cadence (6x default, 9x upsell,
-  // grandfathered 4x) — read from their ACTIVE recurring T&S plan, falling
+  // T&S runs at the customer's own cadence (6 a year, 4 a year,
+  // or an older plan's own spacing) — read from their ACTIVE recurring T&S plan, falling
   // back to their latest completed T&S service_type (codex r13: history lags
   // a plan switch until the first new-cadence visit completes).
   // Catalog identity first: engine-converted plans keep the generic

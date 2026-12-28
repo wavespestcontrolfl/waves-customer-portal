@@ -1,0 +1,22 @@
+[
+  {
+    "id": "5305a16849a08d39282633b0",
+    "module": "AutopayDetails.jsx",
+    "ui": {
+      "file": "client/src/components/admin/AutopayDetails.jsx",
+      "line": 26,
+      "handler": "turnOff"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/customers/:param/autopay-off",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "s1lf6iSEPrppeHhGoTFLqHv94xFqhCLRuKz4el_CnB0",
+    "exception": {
+      "review": "client/src/components/admin/AutopayDetails.test.jsx; server/tests/admin-customer-autopay-off.test.js",
+      "reason": "Turns a customer's Auto Pay off and keeps the saved card on file. The bar's own staff Auto Pay-off step always removes the card with it (services/intelligence-bar/billing-write-tools.js), so no tool does this alone and it stays unsupported/unverified; it is not claimed as covered."
+    }
+  }
+]

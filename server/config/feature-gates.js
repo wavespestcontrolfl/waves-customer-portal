@@ -190,6 +190,7 @@
  *   GATE_IB_COMPLETE_VISIT=true (the Intelligence Bar's complete_visit write tool, owner ruling 2026-12-24: an admin can complete ONE of today's regular pest visits or pest re-services by running the Complete sheet's own completion (complete-scheduled-service.js) on a confirm card (never owner-direct) that lists the products, the report, what the customer is sent and the bill. It asks for anything missing. Needs GATE_IB_PLATFORM. Read at call time via ibCompleteVisitLive(), strict 'true'; unset = kill)
  *   GATE_IB_COMPLETE_TREE_LAWN=true (needs GATE_IB_COMPLETE_VISIT; complete_visit also takes regular tree & shrub visits and lawn re-services, owner "Yes, build the glasses plan in that order" 2026-12-28. Same card, same completion, same refusals: it asks for the product, amount and method, and the square feet where that method or product needs them. It has a gate because it messages the customer and can bill or charge a saved card. With GATE_GLASSES_PRESS_FINISH on, these cards take the double press too. Read at call time via ibCompleteTreeLawnLive(), strict 'true', dark by default; off = these visits are refused like any other kind. Kill: unset.)
  *   GATE_IB_COMPLETE_TRAP_MOSQUITO=true (needs GATE_IB_COMPLETE_VISIT; complete_visit also takes rodent trapping visits (traps set or checked, and caught) and mosquito visits (the gallons of the visit's own mix, or a product and its amount), owner "Yes, build the glasses plan in that order" 2026-12-28. Same card, same completion, same refusals. It has a gate because it messages the customer and can bill or charge a saved card. With GATE_GLASSES_PRESS_FINISH on, these cards take the double press too. Read at call time via ibCompleteTrapMosquitoLive(), strict 'true', dark by default; off = these visits are refused like any other kind. Kill: unset.)
+ *   GATE_IB_COMPLETE_TERMITE=true (needs GATE_IB_COMPLETE_VISIT; complete_visit also takes termite treatments: trench, rod, drill, foam, spot and wood. The gallons come from the feet and depth at the label rate the phone form uses, and a trench or rod job waits for the posted notice. Owner "Yes, build the glasses plan in that order" 2026-12-28. It has a gate because it messages the customer and can bill or charge a saved card. With GATE_GLASSES_PRESS_FINISH on, these cards take the double press too. Read at call time via ibCompleteTermiteLive(), strict 'true', dark by default; off = these visits are refused like any other kind. Kill: unset.)
  *   GATE_IB_PLACE_CALL=true (the Intelligence Bar's place_call write tool, owner ruling 2026-12-24: an admin can call ONE customer or lead at a number saved on their record by running the Call button's handler (POST /admin/communications/call) in process on a confirm card (never owner-direct). Waves rings the staff phone first; the customer is dialed only on press 1. Needs GATE_IB_PLATFORM. Read at call time — ibPlaceCallLive())
  *   GATE_IB_SEND_CONTRACT=true (the Intelligence Bar's send_contract write tool, owner ruling 2026-12-24: an admin can send ONE document that already exists for ONE customer, or remind them about it, with the delivery behind the Contracts page's Email, SMS and Remind buttons, on a confirm card (never owner-direct). Only to the customer's own email or phone on file; it never makes or changes a document. Needs GATE_IB_PLATFORM. Read at call time — ibSendContractLive())
  *   GATE_IB_NEW_CONTRACT=true (the Intelligence Bar's new_contract write tool, owner ruling 2026-12-24: an admin can fill in ONE new document for ONE customer and send it, with the Contracts page's own create handler (POST /admin/document-templates/:key/contracts) and delivery, on a confirm card (never owner-direct) that shows every blank and the whole document. Only blanks the operator filled in; only to the customer's own email or phone on file. Needs GATE_IB_PLATFORM. Read at call time — ibNewContractLive())
@@ -316,6 +317,7 @@
  *   GATE_IB_SEND_ESTIMATE=true (the Intelligence Bar's send_estimate sends ONE existing unsent draft estimate to the customer from the bar, through the same handler the estimate page's Send dialog uses (same preview, review pins, send attempt record and pricing-authority gate), always behind a confirm card that shows the recipient, channel, the exact message and the totals; owner ruling 2026-11-24. Read at call time via ibSendEstimateLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, sending nothing.)
  *   GATE_SERIES_MOVE_CARRIES_VISIT=true (staff whole-schedule moves carry each grouped visit partner to the new stop in the same transaction instead of refusing with VISIT_SERIES_MOVE_UNSUPPORTED; read at call time via seriesMoveCarriesVisitLive(), dark by default; customer self-serve moves unchanged; frozen visits still refuse)
  *   GATE_WDO_AUTO_LOOKUP=true (owner 2026-12-24: the WDO form opened from a visit looks up the property and its past treatments by itself when it opens, fills the construction when blank and turns previous treatment to Yes when a record shows one; the WDO Intelligence panel is not shown there. Has a gate because each opening of a new form can make paid AI web searches (up to 8); a saved report and a recent address reuse the earlier answer; read at call time via wdoAutoLookupLive(), dark by default; off = the panel with its buttons, as before)
+ *   GATE_DASHBOARD_READER=true (owner 2026-12-28 "Okay, go ahead": once a morning, inside the Morning Ops job, Claude Opus 5.6 writes the Dashboard's chart headlines and says in that email which numbers look wrong. Has a gate because it is paid AI: about $0.30 a day, stopped at $0.50 a day. Off = the page's fixed rules write every headline and the email has no AI section. DARK by default)
  *   GATE_VISIT_CAPTURE=true (owner 2026-12-27 "Let's just get it implemented": Video and Photos on Complete service. A technician films one lap or takes photos, and AI fills in the note, the photos and, for traps and bait stations, the pins, all checked by the technician before the visit is finished. Has a gate because each read is paid AI: the server books the most a read can cost before it is sent and stops at VISIT_CAPTURE_MONTH_CAP_CENTS a month, 100 unless set; read at call time via visitCaptureLive(), dark by default; off = no Video or Photos buttons and every /api/admin/visit-captures route answers 404)
  *   GATE_SOCIAL_VIDEOS=true (owner 2026-12-26 "Yes": a technician adds a clip on Complete service, and it becomes a short captioned video that posts by itself once the visit is completed (owner 2026-12-27); one with a problem waits for the office on the Social page. Has a gate because it posts publicly and the edit uses paid AI; read at call time via socialVideosLive(), dark by default; off = no + Clip and every /api/admin/social-videos route answers 404)
  *   GATE_FINISH_PEST_AND_BAIT=true (owner 2026-12-24: New Appointment books a rodent bait station service added to a pest visit as its own appointment, same day, time and technician; a rodent bait station visit finished on the same sheet as the pest visit of the same stop joins the pest report as a section, and the pest visit's completion text and report email are the only ones the customer gets; each visit keeps its own completion, price and invoice, and a bait station bill that needs its pay link still sends its own text. Has a gate because it changes which texts and emails a customer gets; services/finished-together.js; read at call time via finishPestAndBaitLive(), dark by default; reports already joined stay joined when it goes off)
@@ -5290,6 +5292,11 @@ function ibCompleteTrapMosquitoLive() {
   return process.env.GATE_IB_COMPLETE_TRAP_MOSQUITO === 'true' && ibCompleteVisitLive();
 }
 
+// GATE_IB_COMPLETE_TERMITE read at CALL time: strict `=== 'true'`, dark. It messages customers and can bill. Kill: unset.
+function ibCompleteTermiteLive() {
+  return process.env.GATE_IB_COMPLETE_TERMITE === 'true' && ibCompleteVisitLive();
+}
+
 // GATE_IB_ENTER_EXPENSE read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence
 // Bar's enter_expense tool (services/intelligence-bar/enter-expense-tools.js). It writes the books. Kill: unset.
 function ibEnterExpenseLive() {
@@ -8251,6 +8258,7 @@ module.exports.ibSplitVisitLive = ibSplitVisitLive;
 module.exports.ibCompleteVisitLive = ibCompleteVisitLive;
 module.exports.ibCompleteTreeLawnLive = ibCompleteTreeLawnLive;
 module.exports.ibCompleteTrapMosquitoLive = ibCompleteTrapMosquitoLive;
+module.exports.ibCompleteTermiteLive = ibCompleteTermiteLive;
 module.exports.ibPlaceCallLive = ibPlaceCallLive;
 module.exports.ibSendContractLive = ibSendContractLive;
 module.exports.ibNewContractLive = ibNewContractLive;
@@ -10739,3 +10747,10 @@ function estimateSavedSizesLive(env = process.env) {
 }
 // GATE_ESTIMATE_SAVED_SIZES reader, on its own line so gate PRs never conflict.
 module.exports.estimateSavedSizesLive = estimateSavedSizesLive;
+
+// GATE_DASHBOARD_READER read at CALL time (owner 2026-12-28, DARK by default). Strict `=== 'true'`. Paid AI.
+function dashboardReaderLive(env = process.env) {
+  return env.GATE_DASHBOARD_READER === 'true';
+}
+// GATE_DASHBOARD_READER reader, on its own line so gate PRs never conflict.
+module.exports.dashboardReaderLive = dashboardReaderLive;

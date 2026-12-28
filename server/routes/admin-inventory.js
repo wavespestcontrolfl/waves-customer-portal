@@ -3413,8 +3413,8 @@ router.post('/restock-requests', async (req, res, next) => {
   }
 });
 
-// POST /item-asks — a technician asks for something that is not in Inventory or Equipment (multipart, up to 4 `photos`).
-// Pinned to the signed-in technician. The office adds items itself, so an admin login is refused.
+// POST /item-asks — puts something that is not in Inventory or Equipment on the Order list (multipart, up to 4 `photos`).
+// Pinned to the signed-in login. A technician's rings the office; the office's own rings nobody. Buys nothing.
 const itemAskRoute = (work) => async (req, res, next) => {
   try {
     res.json(await work(req));
@@ -3423,9 +3423,8 @@ const itemAskRoute = (work) => async (req, res, next) => {
     return next(err);
   }
 };
-const technicianOnly = (req, res, next) => (req.techRole === 'technician' ? next() : res.status(403).json({ error: 'Only a technician asks here.' }));
-router.post('/item-asks', technicianOnly, require('../middleware/staff-chat-upload'),
-  itemAskRoute((req) => itemAsks.createAsk({ login: req.technician, body: req.body, files: req.files })));
+router.post('/item-asks', require('../middleware/staff-chat-upload'),
+  itemAskRoute((req) => itemAsks.createAsk({ login: req.technician, isAdmin: req.techRole === 'admin', body: req.body, files: req.files })));
 // POST /item-asks/:id/action — { action: bought | decline } (admin-only). Buys nothing.
 router.post('/item-asks/:id/action', requireAdmin,
   itemAskRoute((req) => itemAsks.closeAsk({ id: req.params.id, action: req.body?.action, adminId: req.technicianId })));

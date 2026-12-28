@@ -48,6 +48,7 @@ function installFetch() {
     if (/\/equipment-maintenance\/v1$/.test(u)) {
       return ok({ equipment: payload.vehicle, schedules: [payload.schedule], recentRecords: [payload.record], costOfOwnership: payload.cost });
     }
+    if (u.includes('/equipment-maintenance/v1/photos')) return ok({ sets: [] });
     if (u.includes('/equipment-maintenance/v1/mileage')) return ok({
       logs: [{ id: 1, log_date: '2026-01-14', total_miles: 20, fuel_gallons: 2, irs_deduction_amount: 14 }],
       summary: { total_miles: 20, business_miles: 20, total_fuel_cost: 30, total_irs_deduction: 14 },
@@ -100,14 +101,16 @@ describe('Assets tab', () => {
   it('shows a technician the asset with no cost, book value or "$"', async () => {
     mountPage('tab=assets', 'technician');
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${VEHICLE.name}`), expanded: false }));
-    expect(screen.getByText('Condition')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: new RegExp(`^${VEHICLE.name}`), expanded: true })).toBeInTheDocument();
+    expect(screen.queryByText('Condition')).not.toBeInTheDocument();
     cleanText();
   });
 
   it('shows a technician no money even if a payload still carried it', async () => {
     mountPage('tab=assets', 'technician', { vehicle: MONEY_VEHICLE });
     fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${VEHICLE.name}`), expanded: false }));
-    expect(screen.getByText('Condition')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: new RegExp(`^${VEHICLE.name}`), expanded: true })).toBeInTheDocument();
+    expect(screen.queryByText('Condition')).not.toBeInTheDocument();
     expect(screen.queryByText('Cost')).not.toBeInTheDocument();
     expect(screen.queryByText('Book')).not.toBeInTheDocument();
   });

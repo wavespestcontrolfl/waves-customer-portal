@@ -96,6 +96,26 @@ describeDb('Diagnose answers (PostgreSQL)', () => {
     expect(grass('ghost-ant')).toBe('');
   });
 
+  test('a better product with no stock unit goes on the Order list by its name, and says when it is there', async () => {
+    const { answersFor } = require('../services/diagnose-answers');
+    for (const [name, inventory_unit] of [['Advion Fire Ant Bait', 'lb'], ['Extinguish Plus', null]]) {
+      const epa_reg_number = name === 'Extinguish Plus' ? '2724-496' : '100-1481';
+      await mockPg('products_catalog').where({ name }).update({ active: false });
+      await mockPg('products_catalog').insert({ name, category: 'insecticide', active: true, tech_selectable: true, epa_reg_number, inventory_unit });
+    }
+    const { hash } = (await send()).body.answers.find(({ slug }) => slug === 'bigheaded-ant');
+    await send('POST', '/bigheaded-ant/approve', { hash });
+    const viewer = { isAdmin: true, actorId: '11111111-1111-4111-8111-111111111111' };
+    const read = async () => (await answersFor(['bigheaded-ant'], { viewer })).get('bigheaded-ant');
+    const first = await read();
+    expect(first.gear.map(({ name }) => name)).toEqual(['Hand spreader']);
+    expect(first.use.products[0].order).toMatchObject({ orderSize: { unit: 'lb' } });
+    expect(first.use.products[0].order.byName).toBeUndefined();
+    expect(first.better.products[0].order).toMatchObject({ byName: true, onList: null });
+    await mockPg('item_asks').insert({ technician_id: viewer.actorId, client_id: viewer.actorId, kind: 'product', name: 'Extinguish Plus', quantity: 1 });
+    expect((await read()).better.products[0].order.onList).toBe('On the list');
+  });
+
   test('a line that changed since waits for him again', async () => {
     expect((await send('POST', '/ghost-ant/approve', { hash: 'older words' })).status).toBe(409);
     expect((await send('POST', '/no-such-pest/approve', { hash: 'x' })).status).toBe(404);

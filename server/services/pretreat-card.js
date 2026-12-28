@@ -6,6 +6,7 @@ const logger = require('./logger');
 const { productThumb } = require('./product-thumbs');
 const { documentLink } = require('./protocol-product-documents');
 const { resolvePretreatEstimateJob } = require('./pretreat-estimate-job');
+const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 const { pretreatCrosscheckLive } = require('../config/feature-gates');
 
 // From each EPA stamped label's pre-construction directions. The mix and the gallons are in client lib/termitePretreatRates.js.
@@ -43,11 +44,15 @@ async function pretreatCard(conn, { squareFootage = null, productName = null } =
   const ready = PRODUCTS.filter(({ name }) => name !== 'LESCO Crosscheck Plus' || pretreatCrosscheckLive());
   const sold = productName && ready.filter(({ name }) => name === productName);
   return {
+    // What "This step is wrong" can name (sop-step-reports.js): the card's own steps.
+    parts: ['Bring', 'Check', 'Mix', 'Spray', 'Finish'],
     slabSqFt: squareFootage,
     // A product sold that is not cleared here: no amounts at all, never another product's.
     ...(sold?.length === 0 && { notReady: productName }),
     products: (sold || ready).map((product) => ({ ...product, picture: productThumb(product.name), labelPicture: productThumb(`${product.name} label`), labelUrl: labels.get(product.epa) || null })),
     pictures: Object.fromEntries(Object.entries(PICTURES).map(([key, name]) => [key, productThumb(name)])),
+    // How to run what it sprays with, by the picture's key.
+    steps: { pump: EQUIPMENT_STEPS.tank_2_pump, backpack: EQUIPMENT_STEPS.backpack_sprayer },
   };
 }
 

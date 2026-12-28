@@ -18,6 +18,8 @@ const { hourAt, zoneHourlyOutlooks } = require('./stop-rain');
 const { annotateRowRamps } = require('./tech-ramp');
 const { homeFromMap, loadTechStartPoints } = require('./tech-start-point');
 const { minutesToHHMM } = require('./window-rules');
+const { LEFT_STOP_CLOSED_SQL, LEFT_STOP_WAITING_SQL } = require('../tech-notice-scope');
+const { TYPE: LEFT_STOP } = require('../truck-left-stop');
 
 const COLUMNS = [
   'id', 'technician_id', 'customer_id', 'property_id', 'source_estimate_id', 'visit_id', 'status', 'route_order', 'window_start', 'window_end',
@@ -83,24 +85,34 @@ function startOf(rows, here, day) {
 
 // Late is the rule of the day list (owner 2026-12-23): leaving now, the drive there alone ends past the 2-hour window. Work still open
 // at earlier stops is not added. As there, a stop they are driving to is not late, nor one whose drive cannot be measured.
-function isLate(row, drive, nowMin) {
-  if (drive == null || row.status === 'en_route') return false;
+function lastStart(row, drive) {
+  if (drive == null || row.status === 'en_route') return null;
   const range = effectiveWindowRange(row);
-  return Boolean(range) && nowMin + drive > range.endMin;
+  return range ? range.endMin - drive : null;
 }
+
+// They have to set off by then for their next stop. Said in its last half hour.
+const SOON_MIN = 30;
+const isSoon = (by, nowMin) => by != null && by >= nowMin && by - nowMin <= SOON_MIN;
+
+// The question names one visit of the stop; the others there were left with it.
+const leftStop = (row, open, ids) => open.some(({ id, visit_id: group }) => ids?.has(id) && (id === row.id || (group && group === row.visit_id)));
 
 const samePin = (a, b) => Boolean(a && b) && a.lat === b.lat && a.lng === b.lng;
 
 /**
- * The stops one technician still has, in the order they drive them: [{ job_id, arrival_min, late }]. `arrival_min` is the minute of the
- * day, null when it cannot be known: they are there already, no time is booked, or a stop before it has no pin.
+ * The stops one technician still has, in the order they drive them: [{ job_id, arrival_min, late, leave_by, left }]. `arrival_min` is the
+ * minute of the day, null when it cannot be known: they are there already, no time is booked, or a stop before it has no pin.
+ * `leave_by` is the minute they have to set off for their next stop, once it is near. `left`: the truck drove off and the visit is still
+ * open (truck-left-stop.js), so nobody is there.
  */
 function arrivalsOf(rows, day) {
   const open = rows.filter((row) => row.status !== 'completed');
-  const here = open.filter((row) => row.status === 'on_site');
+  const left = open.filter((row) => row.status === 'on_site' && leftStop(row, open, day.left));
+  const here = open.filter((row) => row.status === 'on_site' && !left.includes(row));
   // The stop they are driving to comes before the rest of the route.
   const driving = open.filter((row) => row.status === 'en_route');
-  const ahead = [...driving, ...open.filter((row) => !here.includes(row) && !driving.includes(row))];
+  const ahead = [...driving, ...open.filter((row) => ![here, left, driving].some((group) => group.includes(row)))];
   const start = startOf(rows, here, day);
   const planned = ahead.map(feedRow);
   attachPlannedBlocks(planned, { departureMin: start.at, home: start.from, blockedIntervals: day.blockedIntervals });
@@ -111,9 +123,14 @@ function arrivalsOf(rows, day) {
     // Services at one address share the drive there.
     if (index === 0 || !samePin(pin, from)) drive = from && pin ? driveMin(from, pin) : null;
     from = pin;
-    return { job_id: row.id, arrival_min: planned[index].plannedStopArrivalMin, late: isLate(row, drive, day.nowMin) };
+    const by = lastStart(row, drive);
+    return {
+      job_id: row.id, arrival_min: planned[index].plannedStopArrivalMin, late: by != null && day.nowMin > by,
+      leave_by: index === 0 && isSoon(by, day.nowMin) ? by : null, left: false,
+    };
   });
-  return [...here.map((row) => ({ job_id: row.id, arrival_min: null, late: false })), ...coming];
+  const there = (row) => ({ job_id: row.id, arrival_min: null, late: false, leave_by: null, left: left.includes(row) });
+  return [...left.map(there), ...here.map(there), ...coming];
 }
 
 function loadRows(conn, date) {
@@ -130,6 +147,13 @@ function loadRows(conn, date) {
     .whereNotNull('scheduled_services.technician_id')
     .where(bookedVisitOrLiveHold)
     .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.window_start ASC NULLS LAST, scheduled_services.created_at ASC');
+}
+
+// The visits a truck left open, as the office was told of them. One the technician is coming back to was answered.
+async function loadLeft(conn, techIds) {
+  const cards = await conn('tech_notifications').whereIn('technician_id', techIds).where({ type: LEFT_STOP }).whereNull('dismissed_at')
+    .whereRaw(`NOT ${LEFT_STOP_WAITING_SQL}`).whereRaw(`NOT ${LEFT_STOP_CLOSED_SQL}`).select('payload');
+  return new Set(cards.map(({ payload }) => payload.visit_id));
 }
 
 // The day list's forecast areas (stopForecastZone reads the row as the day query gives it, with the address of the visit in `city` and `zip`).
@@ -172,16 +196,17 @@ async function loadLiveArrivals({ conn = db, now = new Date() } = {}) {
   if (!techIds.length) return {};
   await require('../property-sizing-sync').attachPropertySizing(conn, rows);
   await annotateRowRamps(conn, rows);
-  const [departureMin, homes, blocks, positions] = await Promise.all([
+  const [departureMin, homes, blocks, left, positions] = await Promise.all([
     dayDepartureMinutes(conn),
     loadTechStartPoints(conn, techIds),
     loadDayScheduleBlocks(conn, date),
+    loadLeft(conn, techIds),
     conn('tech_status').whereIn('tech_id', techIds).whereRaw("location_updated_at >= NOW() - INTERVAL '24 hours'").select('tech_id', 'lat', 'lng', 'location_updated_at'),
   ]);
   const byTech = {};
   for (const id of techIds) {
     const day = {
-      date, nowMin: hour * 60 + minute, departureMin, home: homeFromMap(homes, id),
+      date, nowMin: hour * 60 + minute, departureMin, left, home: homeFromMap(homes, id),
       position: positions.find((row) => row.tech_id === id), blockedIntervals: blockedIntervalsFor(blocks, id),
     };
     try {

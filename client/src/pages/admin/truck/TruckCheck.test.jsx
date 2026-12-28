@@ -102,8 +102,11 @@ it('says why a save failed and keeps the answers: the ones last sent go again as
   expect(new Set(keys).size).toBe(3);
   expect(onSaved).not.toHaveBeenCalled();
   await screen.findByRole('alert');
+  // The answers are saved nowhere yet, so the X asks first.
   fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button', { name: 'Leave' }));
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
 });
 
 it('reloads a list the office changed, and asks for another look before it saves', async () => {
@@ -187,4 +190,24 @@ it('shows what the server said when the list does not load, and tries again', as
   status = () => reply({ truck: TRUCK, truckParts: PARTS, kit: [METER] });
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('Moisture meter')).toBeInTheDocument();
+});
+
+it('says what service the truck is due for above the list, and nothing when none is', async () => {
+  const services = [
+    { task: 'Brake Inspection', unit: 'days', left: -2 },
+    { task: 'Oil change (5W-30)', unit: 'miles', left: 400 },
+    { task: 'Air filter', unit: 'days', left: 1 },
+  ];
+  status = () => reply({ truck: TRUCK, truckParts: PARTS, kit: [], services });
+  open();
+  const oil = await screen.findByText('Oil change due in 400 miles.');
+  expect(oil.compareDocumentPosition(screen.getByRole('heading', { name: 'Truck' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByText('Brake Inspection overdue.')).toHaveClass('text-alert-fg');
+  expect(oil).not.toHaveClass('text-alert-fg');
+  expect(screen.getByText('Air filter due in 1 day.')).toBeInTheDocument();
+  cleanup();
+  status = () => reply({ truck: TRUCK, truckParts: PARTS, kit: [], services: [] });
+  open();
+  await screen.findByText('Tires');
+  expect(screen.queryByText(/due in|overdue/)).not.toBeInTheDocument();
 });

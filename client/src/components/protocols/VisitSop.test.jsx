@@ -88,6 +88,13 @@ describe("SOP on the visit", () => {
     expect(screen.queryByRole("button", { name: "This step is wrong" })).not.toBeInTheDocument();
   });
 
+  it("offers the steps of the card on the screen, not the written ones it took the place of", async () => {
+    const treeShrub = { parts: ["Bring", "Spread: Snapshot 2.5TG", "Finish"], home: null, spread: [], finds: [], palmSizes: [], pictures: {} };
+    open(async () => answer({ ...sop, treeShrub }));
+    fireEvent.click(await screen.findByRole("button", { name: "This step is wrong" }));
+    expect([...screen.getByLabelText("Step").options].map(({ text }) => text)).toEqual(["Choose a step", ...treeShrub.parts]);
+  });
+
   it("reports one step with its revision, and keeps the words when the send fails", async () => {
     let fail = true;
     const fetchMock = open(async (url, init) => (init?.method !== "POST" ? answer(sop) : fail ? answer({ error: "Fixture refusal" }, false, 409) : answer({ id: "r1" }, true, 201)));

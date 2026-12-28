@@ -85,7 +85,7 @@ describe('LawnPlanTab', () => {
     const note = JSON.stringify(protocols).match(/"notes":"([^"]*Advion Insect Granule bait, 3 lb per 1,000 sq ft[^"]*)"/)?.[1];
     expect(note).toBeTruthy();
     // What GET /admin/treatment-plans sends as `objectiveDescription` for that note (the server's describeLine output).
-    const objectiveDescription = 'BLACKOUT. K-Flow (soil-test gated). N rate: ★ Chinch IPM threshold defined. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, of treated area by hand shaker, on the tunnel areas, once per spot per year. Fall adults: Dylox.';
+    const objectiveDescription = 'BLACKOUT. K-Flow (soil-test gated). N rate: ★ Chinch IPM threshold defined. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, of treated area by hand spreader, on the tunnel areas, once per spot per year. Fall adults: Dylox.';
     const { container } = render(<LawnPlanTab plan={{ ...plan, protocol: { ...plan.protocol, objective: note, objectiveDescription } }} loading={false} error="" onRefresh={() => {}} />);
     expect(container.textContent).toContain('Advion Insect Granule bait');
     expect(container.textContent).not.toMatch(/3 lb|per 1,000 sq ft|\$/);

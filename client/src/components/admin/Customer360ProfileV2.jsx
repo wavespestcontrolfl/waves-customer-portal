@@ -123,6 +123,7 @@ import {
   isChurnReasonMissing,
 } from "./ChurnReasonPicker";
 import RemovePaymentMethodDialog from "./RemovePaymentMethodDialog";
+import AutopayDetails from "./AutopayDetails";
 import { CONTACT_ROLE_OPTIONS, contactRoleLabel, contactRoleTitle } from "../../lib/contact-roles";
 const ZoneMarkingStep = lazyPanel(() => import("../../pages/admin/SchedulePage").then((module) => ({ default: module.ZoneMarkingStep })));
 import Customer360OutlinesSection from "./Customer360OutlinesSection";
@@ -3160,13 +3161,9 @@ function AdminAutopayPanelV2({
   // Three distinct states: still reading, could not read (retry offered), and
   // the status the server returned. "unknown" is only for a 200 with no state.
   // A failed re-read (e.g. after Charge now) keeps the last status, flagged.
-  const readFailed = loadError && !state;
-  const stateLabel = readFailed
-    ? "Could not read"
-    : state
-      ? state.state || "unknown"
-      : "Loading…";
-  const isAlertState = stateLabel === "paused" || stateLabel === "failed";
+  const unreadLabel = loadError ? "Could not read" : "Loading…";
+  const stateLabel = state ? state.state || "unknown" : unreadLabel;
+  const isAlertState = ["paused", "failed"].includes(stateLabel);
 
   return (
       <Card className="mb-4">
@@ -3191,16 +3188,8 @@ function AdminAutopayPanelV2({
                   </Button>
               </div>
             )}
-            {state && (
-                <div className="text-14 text-ink-secondary mt-2 leading-relaxed">
-                {state.next_charge_date && <>Next charge {fmtDateOnly(state.next_charge_date)}</>}
-                {state.paused_until && (
-                  <>
-                    {" · "}Paused until {fmtDate(state.paused_until)}
-                  </>
-                )}
-              </div>
-            )}
+            <AutopayDetails state={state} canTurnOff={canCharge && !loadError} fmtDate={fmtDate} fmtDateOnly={fmtDateOnly}
+              customerId={customerId} customerName={customerName} onDone={() => { load(); return onCharged(); }} />
           </div>
           {canCharge && (
               <div className="flex items-center gap-2 flex-wrap w-full sm:w-auto">

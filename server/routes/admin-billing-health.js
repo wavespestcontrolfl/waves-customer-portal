@@ -8,6 +8,7 @@ const logger = require('../services/logger');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { renderRequiredSmsTemplate } = require('../services/sms-template-renderer');
 const { logAutopay } = require('../services/autopay-log');
+const { AUTOPAY_OFF_UPDATES, disableAutopayInTransaction, sendAutopayDisabledNotice } = require('../services/autopay-disable');
 const { etDateString, etParts, addETDays } = require('../utils/datetime-et');
 const { isPaused, autopayActivePredicate } = require('../services/autopay-eligibility');
 const { whereRecurringPlanCustomer } = require('../services/mrr-breakdown');
@@ -63,6 +64,29 @@ router.get('/customers/:id/autopay-state', async (req, res, next) => {
       monthly_rate: customer.monthly_rate,
       recent_events,
     });
+  } catch (err) { next(err); }
+});
+
+/**
+ * POST /api/admin/customers/:id/autopay-off — staff turn Auto Pay off and the
+ * saved card stays on file (owner 2026-12-28: a customer who would rather pay by
+ * Zelle). The portal's own disable (services/autopay-disable.js), so the opt-out
+ * is logged with it and the customer gets the portal's notice when those emails
+ * are on. Card holds and agreed late-cancel fees are separate and unchanged.
+ */
+router.post('/customers/:id/autopay-off', async (req, res, next) => {
+  try {
+    const customerId = req.params.id;
+    const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id');
+    if (!customer) return res.status(404).json({ error: 'Customer not found' });
+
+    const { transition, methodId } = await db.transaction((trx) => disableAutopayInTransaction(trx, customerId, {
+      updates: { ...AUTOPAY_OFF_UPDATES },
+      details: { source: 'admin_customer_page', actor_id: req.technicianId || null },
+    }));
+    // Only the call that flipped it sends; the sender never rejects.
+    if (transition) void sendAutopayDisabledNotice({ customerId, paymentMethodId: methodId });
+    res.json({ success: true, turned_off: transition });
   } catch (err) { next(err); }
 });
 

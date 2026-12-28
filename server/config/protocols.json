@@ -105,7 +105,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "BLACKOUT. K-Flow (soil-test gated). N rate: 0 lb. ★ Chinch IPM threshold defined. ★ Irrigation audit #2 w/ VWC documentation. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand shaker, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
+          "notes": "BLACKOUT. K-Flow (soil-test gated). N rate: 0 lb. ★ Chinch IPM threshold defined. ★ Irrigation audit #2 w/ VWC documentation. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand spreader, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
           "conditional_cost": "1.85"
         },
         {
@@ -121,7 +121,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "Celsius app 2/3. ★ Chinch MOA rotation: LESCO Crosscheck Plus (3A) → Arena (4A) if no knockdown 7d. Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand shaker, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
+          "notes": "Celsius app 2/3. ★ Chinch MOA rotation: LESCO Crosscheck Plus (3A) → Arena (4A) if no knockdown 7d. Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand spreader, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
           "conditional_cost": "1.75"
         },
         {
@@ -321,7 +321,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "BLACKOUT. K-Flow (soil-test gated). PGR cycle 4. ★ Armyworm IPM threshold defined. ★ Irrigation audit #2. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand shaker, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
+          "notes": "BLACKOUT. K-Flow (soil-test gated). PGR cycle 4. ★ Armyworm IPM threshold defined. ★ Irrigation audit #2. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand spreader, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
           "conditional_cost": "1.78"
         },
         {
@@ -337,7 +337,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "Celsius replaces SpeedZone (>85°F). PGR cycle 5. ★ Armyworm MOA rotation: Bifen (3A) → chlorantraniliprole (28). Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand shaker, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
+          "notes": "Celsius replaces SpeedZone (>85°F). PGR cycle 5. ★ Armyworm MOA rotation: Bifen (3A) → chlorantraniliprole (28). Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand spreader, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
           "conditional_cost": "1.57"
         },
         {
@@ -531,7 +531,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "BLACKOUT. K-Flow (soil-test gated). PGR lower frequency. ★ Irrigation audit #2. Overwatering on Zoysia = fall large patch setup. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand shaker, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
+          "notes": "BLACKOUT. K-Flow (soil-test gated). PGR lower frequency. ★ Irrigation audit #2. Overwatering on Zoysia = fall large patch setup. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand spreader, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
           "conditional_cost": "0.90"
         },
         {
@@ -547,7 +547,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "Celsius for summer. SpeedZone BANNED Jul-Sep. ★ PGR response doc — if turf thinning, reduce rate IMMEDIATELY. Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand shaker, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
+          "notes": "Celsius for summer. SpeedZone BANNED Jul-Sep. ★ PGR response doc — if turf thinning, reduce rate IMMEDIATELY. Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand spreader, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
           "conditional_cost": "0.45"
         },
         {
@@ -744,7 +744,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "BLACKOUT. K-Flow (irrigated only, soil-test gated). ★ Mole cricket soap flush #2 with defined threshold and Dylox curative. ★ Non-irrigated properties: reduced product load. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand shaker, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
+          "notes": "BLACKOUT. K-Flow (irrigated only, soil-test gated). ★ Mole cricket soap flush #2 with defined threshold and Dylox curative. ★ Non-irrigated properties: reduced product load. Mole cricket nymph spots (UF/IFAS and Clemson: treat small nymphs from mid-June through July): Advion Insect Granule bait, 3 lb per 1,000 sq ft of treated area by hand spreader, on the tunnel areas, once per spot per year. Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. On this hose visit it goes on after the micronutrient pass has dried. Fall adults: Dylox.",
           "conditional_cost": "4.03"
         },
         {
@@ -760,7 +760,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "No Celsius (not labeled for bahia). ★ Seed head customer talk STRUCTURED — proactive, not reactive. Mowing upsell opportunity if mowing division/partner available. Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand shaker, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
+          "notes": "No Celsius (not labeled for bahia). ★ Seed head customer talk STRUCTURED — proactive, not reactive. Mowing upsell opportunity if mowing division/partner available. Mole cricket nymph spots: Advion Insect Granule bait, 3 lb per 1,000 sq ft by hand spreader, on new tunnel areas not baited in June (once per spot per year). Water the spot lightly first if the soil is dry, apply to dry grass, then no irrigation for 3 days. Fall adults: Dylox.",
           "conditional_cost": "0.45"
         },
         {
@@ -859,7 +859,7 @@
       "Waves palm fertilizer chart: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb, 22 ft = 4.6 lb, 24 ft = 5.4 lb). Weigh each palm separately and spread evenly over the whole canopy circle, not a ring, never piled at the trunk, off hardscape and 10 ft from water. This is the company canopy chart, distinct from the bag directions. Keep feedings about 3 months apart, at most four per year; count both palm fertilizers together. ÷ 105 keeps one application under the 1 lb nitrogen per 1,000 sq ft limit in the Sarasota County fertilizer codes. Do not raise the rate.",
       "Palm scout every visit, and record only what you see (symptom + photo, never a disease name without a diagnosis): oldest fronds with translucent yellow-orange spots or dead tips (potassium) or a broad yellow band (magnesium); newest fronds small and frizzled (manganese, mainly queen, royal, pygmy date); a collapsed spear or bronzing from the oldest fronds up; a hard shelf/conk on the lower 4-5 ft of trunk; fronds dying down one side; royal palm bug, spiraling whitefly, scale, or sooty mold; over-pruning.",
       "Palm diagnosis-only issues: suspected lethal bronzing, Ganoderma butt rot, or Fusarium wilt gets a photo, a note, and a call to the owner that it needs a diagnosis; do not quote a treatment on symptoms, and never promise the fertilizer program prevents them. Lethal-bronzing injections are preventive only, for healthy palms, palms near an infected one, or palms that tested negative; a symptomatic, positive, or infected palm is handled outside the injection service. Do not cut off potassium-yellowed fronds (it speeds decline; old fronds never re-green, new growth recovers over 1-2+ years), and never prune above the 9-to-3 o'clock line.",
-      "Visits start on the customer's signup date (6x about every 60 days, 9x about every 40). Each visit uses the card for its calendar month; the palm 3-month rule, Snapshot 60-day/quarter rule and the June 1–Sept 30 N/P blackout decide what is due.",
+      "Visits start on the customer's signup date (6 a year about every 60 days, 4 a year about every 90). Each visit uses the card for its calendar month; the palm 3-month rule, Snapshot 60-day/quarter rule and the June 1–Sept 30 N/P blackout decide what is due.",
       "After a freeze: no extra palm feeding and no foliar micronutrient spray. Leave brown fronds until the cold season ends. Tug each spear leaf. Spear pulls out: photo, note and call the office; do not drench the bud, because no copper label for a palm bud drench is verified yet. Spear firm: no treatment. Tell the customer the result shows in 4 to 7 months.",
       "Account that also has mosquito service: check for scale, sooty mold and mites at every visit; photo any find.",
       "LESCO 13-0-13 bed fertilizer: On the Feb, Mar, Apr, May, Oct, Nov and Dec cards, only when a documented plant or site need supports feeding and the history rule says it is due. Timing alone is not a need. Spring and late fall only, at most twice in 12 months, at least 5 months apart, never June 1 to Sept. 30. Beds 0.75 lb per 100 sq ft; trees and large shrubs ½ lb per inch of trunk diameter, never more than 0.75 lb per 100 sq ft of the area under the canopy. The bag allows 1 to 1½ lb per 100 sq ft, but that is over the county 1 lb nitrogen per 1,000 sq ft limit, so do not raise the rate. Sequestar 6% Fe EDDHA is for iron chlorosis only. Label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear.",
@@ -944,7 +944,7 @@
         "P07: Reliant Systemic Fungicide (phosphite) for root/oomycete/Phytophthora-type support where justified.",
         "M01/M1: Copper only for a diagnosed labeled bacterial or leaf disease, after the exact container label is verified; not a routine program line.",
         "3: Propizol only for labeled diagnosed tree diseases; not routine palm health.",
-        "Leaf-spot and mildew fungicides need 7 to 28 day intervals; the 40 to 60 day visit cannot protect foliage. No routine fungicide on the base program."
+        "Leaf-spot and mildew fungicides need 7 to 28 day intervals; the 60 to 90 day visit cannot protect foliage. No routine fungicide on the base program."
       ]
     },
     "injection_add_ons": {
@@ -987,7 +987,6 @@
     ],
     "tiers": {
       "six_x": "6 visits a year, about every 60 days. Palms fed 3 times: two 8-0-12 feedings outside the blackout and one 0-0-16 in summer, each about 3 months after the last.",
-      "nine_x": "9 visits a year, about every 40 days. Adds scout and recheck visits; palms fed up to 4 times, each about 3 months after the last.",
       "four_x": "4 visits a year, about every 90 days. Weed barrier and palm feeding at each visit when due; palms fed up to 4 times, each about 3 months after the last."
     },
     "final_operating_sentence": "Every tree/shrub treatment must be legal by ordinance zone, safe for pollinators and plant stress, and documented before application with the host, target and live stage or a label-supported preventive reason. Nutrition is need-based, not calendar-only. A scout-only visit with no treatment is valid. Record product, rate, IRAC/FRAC group, plant group and a customer-facing note for any application.",
@@ -1003,7 +1002,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Spreader-first visit. Do not apply neonicotinoids to blooming plants or where bees are actively foraging. New accounts require plant inventory, bed sq ft, palm canopy sq ft, and photos. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1064,7 +1062,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Do not use turf disease language here. For T&S, document leaf spot, anthracnose, Phytophthora/root rot, palm disease diagnosis, mites, scale, or whitefly by plant group.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1144,7 +1141,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "March is intentionally the non-neonic systemic/IGR month unless severe pressure justifies rescue chemistry.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1226,7 +1222,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Do not make oil plus pyrethroid a default combo. Broad-spectrum insecticide requires documented pest pressure and mite/beneficial risk review. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1298,7 +1293,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Last clean nutrition window before June 1 for Sarasota/Manatee landscape accounts. North Port landscape fertility must be route-tagged and not confused with turf. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1371,7 +1365,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "No N/P landscape fertilizer in Sarasota/Manatee June 1-Sept. 30. Do not run Merit as a standard June drench.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1448,7 +1441,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "July palm/ornamental N/P fertilizer is blocked on Sarasota/Manatee landscape accounts. Snapshot is fine; LESCO 8-0-12 #511542 and 13-0-13 are not.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1517,7 +1509,6 @@
         "labor_cost": "scout",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "August is low product, high observation. Customer value comes from catching decline early and explaining plant stress clearly.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1585,7 +1576,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Final blackout month for Sarasota/Manatee. Do not make Merit automatic.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1646,7 +1636,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Visible fall reset: Snapshot + legal fertility + fall inspection. Keep this as a granular-first production visit whenever possible. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1710,7 +1699,6 @@
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Call this cool-season cleanup, not dormant spray. SWFL ornamentals are not truly dormant like northern landscapes.",
         "conditional_cost": null,
         "fieldGuide": {
@@ -1772,7 +1760,6 @@
         "labor_cost": "report",
         "tier_4x": true,
         "tier_6x": true,
-        "tier_9x": true,
         "notes": "Retention month. The annual report should read like an agronomic plant-health-care program, not random spraying. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
         "conditional_cost": null,
         "fieldGuide": {

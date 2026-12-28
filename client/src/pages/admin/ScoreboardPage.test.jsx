@@ -195,9 +195,9 @@ describe('Overview', () => {
     expect(screen.queryByRole('region', { name: 'This week' })).toBeNull();
   });
 
-  it('says that payroll confirms a route share, once the week is above its bar', async () => {
+  it('says that payroll confirms a production share, once the week is above its bar', async () => {
     await open('', lean({ weeklyPace: { configured: true, shiftsWorked: 5, pacePct: 112, paceBand: 'above_bar', fourDayBarProtected: true } }));
-    expect(rows('This week')).toEqual(['PaceAbove bar. Payroll confirms any route share.112%', 'Shifts4-shift bar protected5']);
+    expect(rows('This week')).toEqual(['PaceAbove bar. Payroll confirms any production share.112%', 'Shifts4-shift bar protected5']);
   });
 
   it('the score opens the months before and the levels; a part opens its goal, its count and its weight', async () => {

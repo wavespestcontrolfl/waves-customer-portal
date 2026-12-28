@@ -16,7 +16,7 @@ const STATUS_META = {
   mode_mismatch: { label: "Mode mismatch", tone: "alert" },
   never_ran: { label: "Not run yet", tone: "neutral" },
 };
-const PORTFOLIO_LABELS = { ok: "Under cap", warning_80: "80% warning", tripped: "Cap reached", sync_stale: "Sync stale", awaiting_sync: "Awaiting sync", unavailable: "Unavailable" };
+const PORTFOLIO_LABELS = { ok: "Under cap", warning_80: "80% warning", tripped: "Cap reached", sync_stale: "Sync stale", awaiting_sync: "Awaiting sync", unavailable: "Could not be read" };
 const PORTFOLIO_TONE = { tripped: "alert", sync_stale: "alert", warning_80: "warn", awaiting_sync: "warn", ok: "ok" };
 const ROW_TONE = { alert: "text-alert-fg font-medium", ok: "text-green-700 font-medium", warn: "text-amber-700 font-medium", default: "text-ink-primary" };
 const MODE_LABEL = { base: "Normal", spent: "Spent", stop: "1% stop" };
@@ -128,7 +128,7 @@ function StatusCard({ data }) {
 }
 
 function cpaRowText(cpa) {
-  if (!cpa || cpa.status === "unavailable") return { text: "Unavailable", tone: "default" };
+  if (!cpa || cpa.status === "unavailable") return { text: "Not in the last check", tone: "default" };
   if (cpa.status === "tripped" || cpa.status === "latched") return { text: `Locked (${fmtDollars(cpa.spend)} spent)`, tone: "alert" };
   if (cpa.status === "warning_500") return { text: `Warning (${fmtDollars(cpa.spend)} · 0 wins)`, tone: "warn" };
   return { text: "No recorded warning", tone: "default" };

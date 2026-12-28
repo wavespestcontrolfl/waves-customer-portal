@@ -256,7 +256,7 @@ export function CustomerAccountPanel({ account, profile }) {
   if (!account?.recognized) {
     return (
       <div className="border-b border-zinc-200 bg-zinc-50 px-4 py-3 text-ui-body leading-5 text-zinc-600">
-        No unambiguous customer account match. This will price as a new-customer estimate unless staff links the correct account.
+        No customer account matched. Priced as a new customer.
       </div>
     );
   }
@@ -270,9 +270,6 @@ export function CustomerAccountPanel({ account, profile }) {
           <div className="flex items-center gap-2 text-ui-body font-medium text-zinc-950">
             <CheckCircle2 size={18} aria-hidden="true" /> Existing customer recognized
           </div>
-          <p className="mt-1 text-ui-body leading-5 text-zinc-900">
-            Current services and their paid prices stay unchanged. They establish the starting tier; the estimator applies the combined tier only to requested additions.
-          </p>
         </div>
         <span className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-white px-3 py-1 text-ui-body text-zinc-900">
           {tier ? <TierMark tier={tier} /> : account.active_plan ? "Active plan" : "No active plan"}
@@ -341,7 +338,7 @@ export function CustomerAccountPanel({ account, profile }) {
             </div>
           );
         }) : (
-          <div className="px-3 py-3 text-ui-body text-zinc-600">Account matched, but no active recurring service rows were found.</div>
+          <div className="px-3 py-3 text-ui-body text-zinc-600">No active recurring services</div>
         )}
       </div>
     </div>
@@ -450,9 +447,6 @@ function DraftSummary({ draft, contact, account, onPreview, onSendOutcome, sendM
               ? ` · ${draft.service_template_keys.map(serviceTemplateLabel).join(" + ")}`
               : ""}
           </div>
-          {account?.recognized && (
-            <div className="mt-1 text-ui-body text-zinc-500">Expansion estimate; current services are not duplicated in this presentation.</div>
-          )}
         </div>
       )}
       {draft.lane_reasons?.length > 0 && (
@@ -980,7 +974,7 @@ export default function AgentEstimatePage() {
                     <div className="space-y-2 py-2" role="status">
                       <div className="h-3 w-11/12 animate-pulse rounded bg-zinc-100" />
                       <div className="h-3 w-9/12 animate-pulse rounded bg-zinc-100" />
-                      <div className="text-ui-body text-zinc-500">Checking evidence, property facts, protocols, inventory, and pricing…</div>
+                      <div className="text-ui-body text-zinc-500">Checking…</div>
                     </div>
                   )}
 

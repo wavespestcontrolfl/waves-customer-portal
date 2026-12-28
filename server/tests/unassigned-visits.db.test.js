@@ -114,6 +114,23 @@ postgres('unassigned visits (real queries)', () => {
     }
   });
 
+  test('today only, for the Board: with the added driving, and each service of the stop', async () => {
+    // Technicians left by other suites would leave nobody single to suggest, so no drive to measure.
+    const others = await db('technicians').whereNot({ id: tech.id }).where({ field_dispatchable: true }).pluck('id');
+    await db('technicians').whereIn('id', others).update({ field_dispatchable: false });
+    try {
+      const [stop] = await db('service_visits').insert({ customer_id: ranch.id, scheduled_date: DAY, status: 'open', created_by: 'test', stop_base_key: `synthetic-${randomUUID()}` }).returning('*');
+      const both = [await visit(ranch, '09:00', { visit_id: stop.id }), await visit(ranch, '09:00', { visit_id: stop.id, service_type: 'Lawn Care' })];
+      await visit(venice, '09:00', { scheduled_date: '2098-04-04' });
+      const rows = (await list({ now: new Date(`${DAY}T14:00:00Z`), todayOnly: true })).filter((row) => row.customerName.startsWith('Synthetic'));
+      expect(rows).toHaveLength(1);
+      expect([...rows[0].visitIds].sort()).toEqual(both.map((row) => row.id).sort());
+      expect(rows[0].addedMinutes).toEqual(expect.any(Number));
+    } finally {
+      await db('technicians').whereIn('id', others).update({ field_dispatchable: true });
+    }
+  });
+
   test('services booked as one stop are one row', async () => {
     const [stop] = await db('service_visits').insert({ customer_id: ranch.id, scheduled_date: DAY, status: 'open', created_by: 'test', stop_base_key: `synthetic-${randomUUID()}` }).returning('*');
     await visit(ranch, '09:00', { visit_id: stop.id });

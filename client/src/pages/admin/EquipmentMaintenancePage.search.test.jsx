@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Admin audit 2026-12-19 (Equipment, Maintenance tab): search comes before the
 // filters, the Status filter offers only what the list holds, an asset nobody
-// rated shows no condition, and the two forms say why they will not save. Synthetic rows only.
+// rated or not shows no condition, and the two forms say why they will not save. Synthetic rows only.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
@@ -102,14 +102,10 @@ describe('search and filters', () => {
 });
 
 describe('condition', () => {
-  it('an asset nobody rated shows no condition, and sorts after the rated ones', async () => {
+  it('is not shown or sorted by, on a rated item either (owner 2026-12-27)', async () => {
     mount();
-    const row = (await screen.findByText(REEL.name)).closest('li');
-    expect(within(row).queryByText(/Condition/)).not.toBeInTheDocument();
-    expect(screen.getByText('Condition 3/10').className).toContain('text-alert-fg');
-    expect(screen.getByText('Condition 6/10').className).not.toContain('text-alert-fg');
-    fireEvent.change(screen.getByRole('combobox', { name: 'Sort by' }), { target: { value: 'condition' } });
-    expect(cards()).toEqual([SPRAYER.name, TRUCK.name, REEL.name]);
+    await screen.findByText(SPRAYER.name);
+    expect(screen.queryByText(/Condition/)).not.toBeInTheDocument();
   });
 });
 
@@ -142,19 +138,19 @@ describe('toast', () => {
 describe('record maintenance form', () => {
   it('does not save a task name of only spaces', () => {
     render(<MaintenanceForm equipmentId="eq-1" schedules={[]} onDone={() => {}} />);
-    fireEvent.change(inputAfter('Task Name *'), { target: { value: '   ' } });
+    fireEvent.change(screen.getByLabelText('Task *'), { target: { value: '   ' } });
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-    fireEvent.change(inputAfter('Task Name *'), { target: { value: 'Oil change' } });
+    fireEvent.change(screen.getByLabelText('Task *'), { target: { value: 'Oil change' } });
     expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();
   });
 
   it('a follow-up needs its date: without one the nightly reminder never fires', () => {
     render(<MaintenanceForm equipmentId="eq-1" schedules={[]} onDone={() => {}} />);
-    fireEvent.change(inputAfter('Task Name *'), { target: { value: 'Oil change' } });
+    fireEvent.change(screen.getByLabelText('Task *'), { target: { value: 'Oil change' } });
     fireEvent.click(screen.getByLabelText('Follow-up needed'));
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(screen.getByText('Needed for the reminder')).toBeInTheDocument();
-    fireEvent.change(inputAfter('Follow-up Date'), { target: { value: '2027-01-15' } });
+    fireEvent.change(inputAfter('Follow-up date'), { target: { value: '2027-01-15' } });
     expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();
     expect(screen.queryByText('Needed for the reminder')).not.toBeInTheDocument();
   });

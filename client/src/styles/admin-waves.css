@@ -679,9 +679,6 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
 .admin-shell-v2 .waves-ring-ocean { stroke: var(--waves-ocean); }
 .admin-shell-v2 .waves-ring-quality { stroke: var(--waves-ring-quality); }
 .admin-shell-v2 .waves-ring-reports { stroke: var(--waves-ring-reports); }
-.admin-shell-v2 .waves-ring-tier-gold { stroke: var(--waves-ring-gold); }
-.admin-shell-v2 .waves-ring-tier-silver { stroke: var(--waves-ocean); }
-.admin-shell-v2 .waves-ring-tier-none { stroke: var(--text-tertiary); }
 .admin-shell-v2 .waves-ring-ink { color: var(--waves-navy); }
 .admin-shell-v2 .tech-field .waves-ring-track { stroke: var(--tf-line, #d4d4d8); }
 .admin-shell-v2 .tech-field .waves-ring-ocean { stroke: var(--tf-ink, #18181b); }

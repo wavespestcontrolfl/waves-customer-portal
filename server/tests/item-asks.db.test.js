@@ -37,7 +37,7 @@ describeDb('asks for something not listed', () => {
     other: { id: crypto.randomUUID(), name: 'Lee Fixture', role: 'technician' },
     office: { id: crypto.randomUUID(), name: 'Office Fixture', role: 'admin' },
   };
-  const techIds = [staff.matt.id, staff.other.id];
+  const techIds = [staff.matt.id, staff.other.id, staff.office.id];
   let db;
   let server;
 
@@ -64,8 +64,8 @@ describeDb('asks for something not listed', () => {
 
   beforeAll(async () => {
     db = require('../models/db');
-    for (const login of [staff.matt, staff.other]) {
-      const [row] = await db('technicians').insert({ id: login.id, name: login.name, role: 'technician', active: true }).returning('auth_token_version');
+    for (const login of Object.values(staff)) {
+      const [row] = await db('technicians').insert({ id: login.id, name: login.name, role: login.role, active: true }).returning('auth_token_version');
       login.auth_token_version = row.auth_token_version;
     }
     const app = express();
@@ -116,11 +116,18 @@ describeDb('asks for something not listed', () => {
     expect(seen).toMatchObject({ id, photos: [] });
   });
 
-  test("another technician's ask id is refused, and so is an office login", async () => {
+  test("another technician's ask id is refused", async () => {
     const clientId = crypto.randomUUID();
     await ask('matt', { clientId });
     expect((await ask('other', { clientId })).status).toBe(409);
-    expect((await ask('office')).status).toBe(403);
+  });
+
+  test('the office puts one on the list itself, and its own rings nobody', async () => {
+    const { status, body } = await ask('office');
+    expect(status).toBe(200);
+    expect(await bells(body.id)).toEqual([]);
+    expect(await mine('office', body.id)).toMatchObject({ kind: 'equipment', status: 'open', askedBy: 'Office Fixture' });
+    expect(await mine('matt', body.id)).toBeUndefined();
   });
 
   test.each([
