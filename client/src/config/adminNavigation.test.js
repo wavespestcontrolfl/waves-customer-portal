@@ -117,7 +117,7 @@ describe("getAdminMobileMenu", () => {
     ]);
     expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)).not.toContain("today");
     expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toEqual(["staff"]);
-    expect(menu.systemLinks.map(({ id }) => id)).toEqual(["agents", "settings"]);
+    expect(menu.systemLinks.map(({ id }) => id)).toEqual(["approvals", "agents", "settings"]);
   });
 
   it("puts each phone Menu page under the same group name as the desktop sidebar", () => {
@@ -201,7 +201,7 @@ describe("admin navigation registry", () => {
   it("uses the 5-group consolidated admin taxonomy", () => {
     const owner = getAdminWorkspaceGroups("admin", { agent_estimate: true });
     expect(owner.map(({ id, items }) => ({ id, itemIds: items.map((item) => item.id) }))).toEqual([
-      { id: "daily", itemIds: ["schedule", "communications", "pipeline", "customers", "dashboard"] },
+      { id: "daily", itemIds: ["schedule", "communications", "pipeline", "customers", "approvals", "dashboard"] },
       { id: "money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },
       { id: "fieldOps", itemIds: ["jobs", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"] },
       { id: "growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
