@@ -54,7 +54,8 @@ describe('visit gear', () => {
 
   test('a sprayer the mix names is added only when none brought fits it', () => {
     const spray = (sprayers) => ({ products: [use({ name: 'Sample' }, { sprayers })] });
-    expect(keys('Bed Bug Treatment', spray(['bg_1_gal', 'flowzone_4_gal']))).toEqual(['vacuum', 'flashlight', 'bg_sprayer']);
+    expect(keys('Bed Bug Treatment', spray(['bg_1_gal', 'flowzone_4_gal']))).toEqual(['vacuum', 'flashlight', 'bulb_duster', 'gloves', 'respirator', 'safety_glasses', 'bg_sprayer']);
+    expect(keys('Flea Control Service', spray(['bg_1_gal']))).toEqual(['antapex_cup', 'flashlight', 'gloves', 'respirator', 'safety_glasses', 'bg_sprayer']);
     expect(keys('Quarterly Pest Control', { ...spray(['bg_1_gal', 'flowzone_4_gal']), required: [tool('backpack_sprayer')] })).toEqual(['backpack_sprayer', 'flowzone_battery']);
   });
 

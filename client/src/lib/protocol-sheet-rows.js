@@ -18,8 +18,8 @@ const MOST_PLANNED_GALLONS = 8;
 const CARDS = {
   flea_service: { strengths: [[/\bantapex\b/i, 10], [/\btekko\b/i, 0.66]], sharedTank: true, sqFtPerGallon: 1000 },
   flea_followup: { strengths: [[/\bonslaught\b/i, 0.5]], optional: true },
-  bed_bug_treatment: { strengths: [[/\bcrossfire\b/i, 13], [/\bantapex\b/i, 20]] },
-  bed_bug_followup: { strengths: [[/\bcrossfire\b/i, 13], [/\bantapex\b/i, 20]], optional: true },
+  bed_bug_treatment: { strengths: [[/\bcrossfire\b/i, 13]] },
+  bed_bug_followup: { strengths: [[/\bcrossfire\b/i, 13]], optional: true },
 };
 const cardOf = (response) => CARDS[response?.matchedVisit?.reason] || null;
 

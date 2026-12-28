@@ -2684,7 +2684,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
   // Owner 2026-11-26: two services that each declare their own tank rate (Antapex 20 g on a bed bug card, 10 g on the flea card)
   // are a conflict like two label rates: one labeled amount per service.
   test('a bed bug visit with a flea add-on shows one Antapex amount per service', async () => {
-    const protocols = require('../config/protocols.json');
+    const protocols = require('./fixtures/antapex-20g-card');
     const antapex = { id: 'antapex', name: 'Atticus Antapex WSG', default_rate: '10-30', default_unit: 'g/gal', label_verified_at: '2026-07-12' };
     const rows = { scheduled_services: [{ customer_id: 'c1', scheduled_date: '2026-12-09', service_type: 'Bed Bug Treatment Service', service_category: 'specialty', service_key: 'bed_bug_treatment' }], products_catalog: [antapex], equipment_calibrations: [], product_aliases: [],
       scheduled_service_addons: [{ service_name: 'Flea Control Service', category: 'specialty', service_key: 'flea_tick' }] };
@@ -2706,7 +2706,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
 
   // Owner 2026-11-26: an "if needed" line keeps its card's exact rate; the selection warning rides beside it.
   test('an "if needed" Antapex line shows the card rate, not the whole catalog band', async () => {
-    const protocols = require('../config/protocols.json');
+    const protocols = require('./fixtures/antapex-20g-card');
     const antapex = { id: 'antapex', name: 'Atticus Antapex WSG', default_rate: '10-30', default_unit: 'g/gal', label_verified_at: '2026-07-12' };
     const rows = { scheduled_services: [{ customer_id: 'c1', scheduled_date: '2026-12-09', service_type: 'Bed Bug Treatment Service', service_category: 'specialty', service_key: 'bed_bug_treatment', followup_source_service_id: 'first' }], products_catalog: [antapex], equipment_calibrations: [], product_aliases: [], scheduled_service_addons: [] };
     const dbh = (t) => {
@@ -2790,7 +2790,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
 
   // Owner 2026-11-26: an "if needed" line of the same product on another booked service is a row of its own, marked for confirmation.
   test('a bed bug follow-up with a flea add-on shows the conditional Antapex row beside the flea row', async () => {
-    const protocols = require('../config/protocols.json');
+    const protocols = require('./fixtures/antapex-20g-card');
     const antapex = { id: 'antapex', name: 'Atticus Antapex WSG', default_rate: '10-30', default_unit: 'g/gal', label_verified_at: '2026-07-12' };
     const rows = { scheduled_services: [{ customer_id: 'c1', scheduled_date: '2026-12-09', service_type: 'Bed Bug Treatment Service', service_category: 'specialty', service_key: 'bed_bug_treatment', followup_source_service_id: 'first' }], products_catalog: [antapex], equipment_calibrations: [], product_aliases: [],
       scheduled_service_addons: [{ service_name: 'Flea Control Service', category: 'specialty', service_key: 'flea_tick' }] };

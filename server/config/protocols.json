@@ -4242,7 +4242,8 @@
       "People and pets stay out of treated rooms until the spray is dry. Cover or remove fish tanks, pet bowls and pet toys before spraying.",
       "Do not spray pets. The customer gets a flea product from the vet in the same week.",
       "Spray surfaces to damp, not wet. Do not apply as a fog or a space spray.",
-      "Outdoors, keep spray off open blooms and at least 25 ft from ponds, lakes and canals."
+      "Outdoors, keep spray off open blooms and at least 25 ft from ponds, lakes and canals.",
+      "To mix and spray: gloves, eye protection, long sleeves, long pants, shoes and socks. Inside, the respirator too; the Onslaught FastCap label requires it."
     ],
     "visits": [
       {
@@ -4378,20 +4379,21 @@
   "bed_bug": {
     "name": "Bed Bug Control Protocol",
     "notes": [
-      "Inspection, 2 treatments 14 days apart, then a clearance check. Third treatment: heavy jobs only (owner ruling 2026-11-23).",
+      "Inspection, 2 treatments 14 days apart, then clearance checks. Third treatment: heavy jobs only (owner ruling 2026-11-23).",
       "Three cards: inspection, treatment 1, and one follow-up card for every later visit (treatment 2 at day 14, each clearance check, a heavy job's third treatment).",
       "Heavy job (book 3 treatments) if any: more than 20 live bugs; 2 or more rooms; bugs off the bed (sofa, baseboards, outlets, wall hangings); heavy clutter or prep not done; attached unit, neighbor not checked; bug bombs, a failed treatment, or older than 3 months.",
       "Add the third treatment if: day 14 has a live adult, large nymph or more than 10 bugs in the cups; or day 28 has any bug caught since day 14.",
-      "Clear: cups empty at 2 checks 14 days apart and no live bugs found.",
+      "Clear: 3 checks in a row, 14 days apart, with cups empty, no live bugs and no new customer reports (owner ruling 2026-12-28). Day 14 counts when nothing is found. Any bug starts the count again.",
       "No heat treatment, no fogging, no growth regulator on bed bugs.",
       "Last job of the day. Bag vacuum waste in the room; carry tools in a sealed tote."
     ],
     "safety_rules": [
       "Confirm the prep is done before treating: bedding and clothes bagged for a hot dryer cycle, clutter cleared from the bed area.",
-      "Only the mattress-labeled spray goes on a mattress or box spring. The crack-and-crevice spray and the dust never do.",
+      "Dust goes inside the box spring frame only, never on a mattress or where people sleep. Spray first; dust only dry cracks that were not sprayed.",
       "Crossfire: test a hidden spot of fabric for staining first (label).",
-      "People and pets stay out until the spray is dry. Cover fish tanks and turn off their air pumps.",
-      "Do not apply any product as a fog or space spray. Keep dust out of electrical boxes and off surfaces people touch."
+      "People, pets and birds stay out until the spray is dry. Cover fish tanks and turn off their air pumps.",
+      "Do not apply any product as a fog or space spray. Keep dust out of electrical boxes and off surfaces people touch.",
+      "Wear long sleeves, long pants, shoes and socks (Crossfire label). Gloves too; safety glasses and the respirator when dusting."
     ],
     "visits": [
       {
@@ -4412,8 +4414,8 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Bed Bug Treatment 1\nVacuum bugs and eggs from seams, frames and baseboards; bag the waste in the room\nCrossfire on mattress and box spring seams, bed frame, headboard and furniture seams: 13 fl oz in 115 fl oz of water makes 1 gallon for 1,000 sq ft, damp not wet\nAntapex 20 g per gallon as a crack-and-crevice and spot spray on baseboards, carpet edges and furniture frames, never on a mattress",
-        "secondary": "Silica dust (CimeXa): wall voids, bed frame joints, under the box spring cover; light film, about 2 oz per 100 sq ft; none in electrical boxes\nEncasements (if bought): fit after the spray is dry\nPlace or reset interceptor cups under each bed and sofa leg\nDocument rooms treated, products, re-entry time, unreached areas\nBook the follow-up visit for day 14",
+        "primary": "Bed Bug Treatment 1\nTake the bed apart: headboard off the wall, slats out, box spring cover pulled back. Check screw holes and under sofas and recliners\nScrape off egg clusters, then vacuum seams, frames and baseboards; bag the waste in the room\nCrossfire on mattress and box spring seams, bed frame, headboard and furniture seams: 13 fl oz in 115 fl oz of water makes 1 gallon for 1,000 sq ft, damp not wet\nCrossfire from the same tank, cracks and spots only: baseboards, carpet edges and furniture frames",
+        "secondary": "After the spray is dry, silica dust (CimeXa) in cracks that were not sprayed: wall voids, bed frame joints, inside the box spring frame; light film, about 2 oz per 100 sq ft; none in electrical boxes\nEncasements (if bought): fit after the spray is dry\nInterceptor cups: one under each bed and sofa leg, and 4 more in each treated room along walls and corners\nBed 6 in from the wall, bedding off the floor\nDocument rooms treated, products, re-entry time, unreached areas\nBook the follow-up visit for day 14",
         "material_cost": "inventory",
         "labor_cost": "room_count",
         "tiers": {
@@ -4422,7 +4424,7 @@
           "enhanced": false,
           "premium": true
         },
-        "notes": "Do not merge bed bug with general pest: own prep, price and follow-up. Tell the customer: stay out of treated rooms until sprays are completely dry; keep interceptor cups under bed and sofa legs and confirm the day-14 follow-up.",
+        "notes": "Do not merge bed bug with general pest: own prep, price and follow-up. Tell the customer: stay out of treated rooms until sprays are completely dry; keep sleeping in your bed; no store sprays or foggers; leave the interceptor cups in place; confirm the day-14 follow-up.",
         "lineMeta": {
           "Crossfire on mattress and box spring seams, bed frame, headboard and furniture seams: 13 fl oz in 115 fl oz of water makes 1 gallon for 1,000 sq ft, damp not wet": {
             "scope": "interior",
@@ -4432,27 +4434,22 @@
             ],
             "completionApplicationMethod": "spot_treatment"
           },
-          "Antapex 20 g per gallon as a crack-and-crevice and spot spray on baseboards, carpet edges and furniture frames, never on a mattress": {
+          "Crossfire from the same tank, cracks and spots only: baseboards, carpet edges and furniture frames": {
             "scope": "interior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Atticus Antapex WSG"
+              "MGK Crossfire Bed Bug Concentrate"
             ],
-            "completionApplicationMethod": "spot_treatment",
-            "tankRatePerGallon": {
-              "amount": 20,
-              "unit": "g"
-            }
+            "completionApplicationMethod": "spot_treatment"
           }
         },
         "completionDefaultProducts": [
-          "MGK Crossfire Bed Bug Concentrate",
-          "Atticus Antapex WSG"
+          "MGK Crossfire Bed Bug Concentrate"
         ],
         "mixRates": [
           {
             "product": "MGK Crossfire Bed Bug Concentrate",
-            "where": "Mattress seams, bed frame, furniture",
+            "where": "Mattress seams, bed frame, furniture; cracks and spots on baseboards and carpet edges",
             "perGallon": {
               "amount": 13,
               "unit": "fl oz"
@@ -4460,28 +4457,13 @@
             "sprayers": [
               "bg_1_gal"
             ],
-            "sprayVolume": "13 fl oz plus 115 fl oz of water makes 1 gal",
-            "limit": "Mix only what the job needs",
+            "sprayVolume": "13 fl oz plus 115 fl oz of water makes 1 gal, for 1,000 sq ft",
+            "limit": "Shake before each use. Use the mix within 24 hours",
             "epa": "1021-2776"
           },
           {
-            "product": "Atticus Antapex WSG",
-            "generic": "formerly Alpine WSG",
-            "where": "Baseboards and off-bed cracks, never on a mattress",
-            "perGallon": {
-              "amount": 20,
-              "unit": "g"
-            },
-            "sprayers": [
-              "bg_1_gal"
-            ],
-            "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "3 days between applications",
-            "epa": "91234-401"
-          },
-          {
             "product": "CimeXa Insecticide Dust",
-            "where": "Wall voids, bed frame joints, under the box spring cover; none inside electrical boxes",
+            "where": "Dry cracks that were not sprayed: wall voids, bed frame joints, inside the box spring frame; none in electrical boxes",
             "dose": "2 oz per 100 sq ft, a light film",
             "epa": "73079-12"
           }
@@ -4490,10 +4472,10 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Bed Bug Follow-Up Visit (every visit after treatment 1)\nCount and empty the interceptor cups, and note the count for each bed\nReinspect treated and next rooms: mattress seams, bed frame, furniture seams, baseboards, reported areas\nDocument live activity, new evidence, or no activity",
-        "secondary": "Live bugs or fresh eggs: check missed hiding places and untreated rooms, then Crossfire only where found\nBugs found off the bed: Antapex 20 g per gallon on those baseboards and furniture frames, never on a mattress\nTop up silica dust only where it was cleaned away\nDay 14, live adult or large nymph, or more than 10 bugs in cups: tell the office to add the third treatment\nDay 28 or later, any bug caught since last visit: tell the office to add the third treatment\nStandard: 2 treatments. Heavy: 3. Never more without the office\nCups empty at 2 checks 14 days apart, no live bugs: clear. No spray at a clear check\nNot clear: book 14 days out; repeat laundry, bagging, clutter and luggage advice",
+        "primary": "Bed Bug Follow-Up Visit (every visit after treatment 1)\nCount and empty the interceptor cups, and note the count for each bed\nReinspect treated and next rooms: mattress seams, bed frame, furniture seams, baseboards, reported areas\nDay 14 (treatment 2), always: Crossfire on the bed, frame and every spot that had bugs at treatment 1, plus anything new\nDocument live activity, new evidence, or no activity",
+        "secondary": "Later visits, live bugs or fresh eggs: check missed hiding places and untreated rooms, then Crossfire only where found\nTop up silica dust only where it was cleaned away\nBefore a third treatment, check: missed furniture, box spring, mix strength, customer sprays, neighbor units, new items\nDay 14, live adult or large nymph, or more than 10 bugs in cups: tell the office to add the third treatment\nDay 28 or later, any bug caught since last visit: tell the office to add the third treatment\nStandard: 2 treatments. Heavy: 3. Never more without the office\nClear: 3 checks in a row, 14 days apart, cups empty, no live bugs, no new customer reports. Any bug starts the count again\nThe third clear check may be the customer's photo of the empty cups. No spray at a clear check after day 14\nNot clear: book 14 days out; repeat laundry, bagging, clutter and luggage advice",
         "lineMeta": {
-          "Live bugs or fresh eggs: check missed hiding places and untreated rooms, then Crossfire only where found": {
+          "Day 14 (treatment 2), always: Crossfire on the bed, frame and every spot that had bugs at treatment 1, plus anything new": {
             "scope": "interior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -4501,17 +4483,13 @@
             ],
             "completionApplicationMethod": "spot_treatment"
           },
-          "Bugs found off the bed: Antapex 20 g per gallon on those baseboards and furniture frames, never on a mattress": {
+          "Later visits, live bugs or fresh eggs: check missed hiding places and untreated rooms, then Crossfire only where found": {
             "scope": "interior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Atticus Antapex WSG"
+              "MGK Crossfire Bed Bug Concentrate"
             ],
-            "completionApplicationMethod": "spot_treatment",
-            "tankRatePerGallon": {
-              "amount": 20,
-              "unit": "g"
-            }
+            "completionApplicationMethod": "spot_treatment"
           }
         },
         "material_cost": "inventory",
@@ -4522,11 +4500,11 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Every visit after treatment 1: treatment 2 at day 14, each clearance check, a heavy job's third treatment. Check first. Spray only where live bugs or fresh eggs are found.",
+        "notes": "Every visit after treatment 1: treatment 2 at day 14, each clearance check, a heavy job's third treatment. Check first. Day 14 is always sprayed; later visits only where live bugs or fresh eggs are found.",
         "mixRates": [
           {
             "product": "MGK Crossfire Bed Bug Concentrate",
-            "where": "Only where live bugs or fresh eggs are found",
+            "where": "Day 14: bed, frame and spots that had bugs. Later: only where live bugs or fresh eggs are found",
             "perGallon": {
               "amount": 13,
               "unit": "fl oz"
@@ -4534,24 +4512,9 @@
             "sprayers": [
               "bg_1_gal"
             ],
-            "sprayVolume": "13 fl oz plus 115 fl oz of water makes 1 gal",
-            "limit": "Mix only what the job needs",
+            "sprayVolume": "13 fl oz plus 115 fl oz of water makes 1 gal, for 1,000 sq ft",
+            "limit": "Shake before each use. Use the mix within 24 hours",
             "epa": "1021-2776"
-          },
-          {
-            "product": "Atticus Antapex WSG",
-            "generic": "formerly Alpine WSG",
-            "where": "Bugs found off the bed, never on a mattress",
-            "perGallon": {
-              "amount": 20,
-              "unit": "g"
-            },
-            "sprayers": [
-              "bg_1_gal"
-            ],
-            "sprayVolume": "1 gal per 1,000 sq ft",
-            "limit": "3 days between applications",
-            "epa": "91234-401"
           },
           {
             "product": "CimeXa Insecticide Dust",
