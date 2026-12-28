@@ -74,33 +74,15 @@ function pipelineFacts(stats) {
   ].filter(Boolean);
 }
 
-function routingFacts(report) {
-  if (!count(report.total)) return [];
-  const wrong = count(report.denied);
-  const actions = report.byAction.slice(0, 6).map((row) => {
-    const name = String(row.key || "pending review").replace(/_/g, " ");
-    return [name[0].toUpperCase() + name.slice(1), `${count(row.denied)} wrong of ${count(row.total)}`];
-  });
-  return [
-    ["Reviewed", count(report.total)],
-    ["Right", count(report.accepted)],
-    wrong > 0 && ["Wrong", `${wrong} (${Math.round(count(report.denyRate) * 100)}%)`],
-    ...actions,
-  ].filter(Boolean);
-}
-
-// How the call system itself is doing: recordings being written up, and how often staff marked the AI's routing wrong.
+// How the call system itself is doing: recordings being written up.
 export function CallProcessingCard({ reports = {}, feed }) {
-  const { callPipeline, routeCalibration } = reports;
-  if (callPipeline && routeCalibration && !pipelineFacts(callPipeline).length && !routingFacts(routeCalibration).length) return null;
+  const { callPipeline } = reports;
+  if (callPipeline && !pipelineFacts(callPipeline).length) return null;
   return (
     <ChartCard title="Call processing" className="mb-4">
       <div className="space-y-5">
         <DashboardFeed {...feed("callPipeline", callPipeline, "call recordings")}>
           {callPipeline && <Facts title="Recordings" facts={pipelineFacts(callPipeline)} />}
-        </DashboardFeed>
-        <DashboardFeed {...feed("routeCalibration", routeCalibration, "AI routing reviews")}>
-          {routeCalibration && <Facts title={`AI routing, last ${routeCalibration.windowDays || 30} days`} facts={routingFacts(routeCalibration)} />}
         </DashboardFeed>
       </div>
     </ChartCard>

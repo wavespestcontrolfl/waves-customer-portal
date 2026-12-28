@@ -41,27 +41,16 @@ it("keeps a template until deletion is explicitly approved", async () => {
   expect(writes()[0][0]).toMatch(/sms-templates\/fixture$/);
 });
 
-it("cancels a callback and distinguishes canceled routing feedback from an empty note", async () => {
+it("asks before a callback, and Cancel calls nobody", async () => {
   const call = {
     id: "fixture", direction: "inbound", from_phone: "+15555550101", answered_by: "human",
-    created_at: new Date().toISOString(), routeDecision: { finalAction: "ring" },
+    created_at: new Date().toISOString(),
   };
   fetch.mockImplementation(async (url) => reply(String(url).includes("/ai/admin/calls") ? { calls: [call] } : {}));
   render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>);
   fireEvent.click((await rowCalls())[0]);
   await cancel();
-  fireEvent.click(screen.getByRole("button", { name: "(555) 555-0101" }));
-  fireEvent.click(screen.getByRole("button", { name: "Details" }));
-  const wrong = screen.getByRole("button", { name: "Wrong" });
-  fireEvent.click(wrong);
-  expect(question().getByRole("textbox")).toHaveValue("routing");
-  await cancel();
-  fireEvent.click(wrong);
-  fireEvent.change(question().getByRole("textbox"), { target: { value: "" } });
-  fireEvent.click(question().getByRole("button", { name: "Save feedback" }));
-  await waitFor(() => expect(writes()).toHaveLength(1));
-  expect(writes()[0][0]).toMatch(/fixture\/route-feedback$/);
-  expect(JSON.parse(writes()[0][1].body)).toMatchObject({ verdict: "deny", wrongFields: ["routing"] });
+  expect(writes()).toHaveLength(0);
 });
 
 // Voicemail and Calls are two views of one mounted call log: a history sort chosen on Calls stays when the

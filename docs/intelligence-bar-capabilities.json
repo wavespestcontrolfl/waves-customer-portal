@@ -9553,27 +9553,6 @@
       }
     },
     {
-      "id": "3793a6a62572e63c551bf2f0",
-      "module": "CallLogTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/CallLogTabV2.jsx",
-        "line": 725,
-        "handler": "handleRouteFeedback"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/calls/:param/route-feedback",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "uWeQoGISDKBVVvjDu4uF0Y4eBa368an2_OxO4fAXbLM",
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "y8a3zVx6G6abfc2Tp0Hcs6bZCgsJ8qc1auSfiID9VRE",
-      "exception": {
-        "review": "PR #5446 (auto-routed verdict binding): the calls-tab route-feedback POST now also sends routeDecisionRevision (the decision row's xmin, which changes on every update) beside routeDecisionId; the server rejects a stale displayed decision with 409 and the tab reloads the call.",
-        "reason": "Same existing request, method and handler; the payload gains the displayed decision id and its revision (the row's xmin) so the server can refuse a verdict on a decision refreshed or superseded since it rendered (409 STALE_ROUTE_DECISION). No new Intelligence Bar tool or verified capability is introduced: this site remains unsupported/unverified."
-      }
-    },
-    {
       "id": "37b7e77053920ebb5819c740",
       "module": "CostCardsSection.jsx",
       "ui": {
@@ -36077,24 +36056,6 @@
       }
     },
     {
-      "id": "d96c3b40de6a9de0e2813126",
-      "module": "CallLogTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/CallLogTabV2.jsx",
-        "line": 502,
-        "handler": "loadCalls"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/calls/route-calibration",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "MvZ4mJ4rudBJLuh4YaG4Eg01yHhXNr4KJWZlvCHS9dU",
-      "reviewedFingerprint": "4wS9u8i4Cpl8FYb7_vH8pGgXDasTng16pSm10jLU3Z0",
-      "status": "reviewed_unmapped",
-      "exception": {"review":"2026-12-22 technician office messages: Vitest and fixture browser checks.","reason":"Read-only call list. A technician skips the routing review and pipeline reads the server would refuse. No write or Intelligence Bar action."}
-    },
-    {
       "id": "d97a6da8ae132b6593f3e995",
       "module": "PricingStrategyPage.jsx",
       "ui": {
@@ -53739,18 +53700,6 @@
           "line": 549,
           "method": "POST",
           "path": "/:id/verdict",
-          "guards": []
-        },
-        {
-          "line": 772,
-          "method": "GET",
-          "path": "/auto-routed",
-          "guards": []
-        },
-        {
-          "line": 821,
-          "method": "POST",
-          "path": "/auto-routed/:callLogId/verdict",
           "guards": []
         }
       ]

@@ -109,9 +109,7 @@ describe("CallLogTabV2 summary block", () => {
   function renderWithCalls(calls) {
     vi.stubGlobal("fetch", vi.fn(async (url) => ({
       ok: true,
-      json: async () => String(url).includes("route-calibration")
-        ? {}
-        : String(url).includes("/admin/call-recordings/stats")
+      json: async () => String(url).includes("/admin/call-recordings/stats")
         ? { processing: 0, stalledClaims: 0, failed: 0, retrying: 0, reviewOpen: 0, parkedRecordings: 0 }
         : { calls },
     })));
@@ -216,9 +214,7 @@ describe("CallLogTabV2 reload while a summary is being written", () => {
     const state = { calls: initial };
     const fetchMock = vi.fn(async (url) => ({
       ok: true,
-      json: async () => String(url).includes("route-calibration")
-        ? {}
-        : String(url).includes("/admin/call-recordings/stats")
+      json: async () => String(url).includes("/admin/call-recordings/stats")
         ? { processing: 0, stalledClaims: 0, failed: 0, retrying: 0, reviewOpen: 0, parkedRecordings: 0 }
         : { calls: state.calls },
     }));
