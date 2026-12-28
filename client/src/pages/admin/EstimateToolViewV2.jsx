@@ -2414,6 +2414,12 @@ function preslabSizeWarning(form) {
   return parsePositiveNumber(form.preslabSqft) ? null : "Pre-Slab Termiticide Treatment needs slab sqft.";
 }
 
+/** The size the job is priced on: the slab's, or the slab that takes the footers' gallons. */
+function preslabPricedSqFt(form) {
+  const footers = preslabFootersFromForm(form);
+  return footers ? footers.gallons * 10 : parsePositiveNumber(form.preslabSqft);
+}
+
 function PreSlabSizeFields({ footers }) {
   const job = (
     <Field label="Job" id="estimate-preslabJobType" className="mb-4">
@@ -2464,7 +2470,7 @@ function PreSlabWarrantyField({ form, estimate, preSlabLargeRulesAvailable }) {
           {
             value: "EXTENDED",
             label: preSlabExtendedWarrantyOptionLabel(
-              parsePositiveNumber(form.preslabSqft),
+              preslabPricedSqFt(form),
               largeRulesActiveForLabel,
             ),
           },

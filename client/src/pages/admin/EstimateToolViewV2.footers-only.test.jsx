@@ -9,7 +9,7 @@ import { openQuestion, serviceByKey } from '../../lib/estimateServiceCatalog';
 
 vi.mock('../../components/admin/EstimateSendDialog', () => ({ useEstimateSend: () => vi.fn() }));
 
-const RESULT = { recurring: { services: [] }, oneTime: { total: 437, items: [] }, results: {}, totals: {} };
+const RESULT = { recurring: { services: [] }, oneTime: { total: 437, items: [] }, results: {}, totals: {}, preSlabLargeRules: true };
 const SOURCE = {
   id: 'qa', status: 'draft', editable: true, editVersion: 'v1', customerName: 'QA Contact', address: '300 Example Court, Venice, FL 34285',
   inputs: { svcPreslab: true, homeSqFt: '2400', lotSqFt: '9000', stories: '1', preslabSqft: '2400' },
@@ -42,6 +42,17 @@ it('a footers-only job asks for the footer instead of the slab and sends the foo
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/calculate-estimate'))).toBe(true));
   const { options } = JSON.parse(fetchMock.mock.calls.find(([url]) => String(url).endsWith('/calculate-estimate'))[1].body);
   expect(options.preslabFooters).toMatchObject({ linearFt: 180, depthFt: 1, sides: 2, gallons: 144 });
+});
+
+it('the extended warranty shows the price of the footers, not of the slab size left on the form', async () => {
+  render(<MemoryRouter><EstimateToolViewV2 editEstimateId="qa" /></MemoryRouter>);
+  await screen.findByLabelText('Slab Sq Ft');
+  fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+  fireEvent.change(screen.getByLabelText('Job'), { target: { value: 'footers' } });
+  expect(await screen.findByRole('option', { name: 'Extended 5-yr (+$170, scales >2,500 sf)' })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Footer length (ft)'), { target: { value: '500' } });
+  fireEvent.change(screen.getByLabelText('Sides sprayed'), { target: { value: '2' } });
+  expect(screen.getByRole('option', { name: 'Extended 5-yr (+$270)' })).toBeInTheDocument();
 });
 
 it('the quick estimate asks for the footer or the slab, never both', () => {

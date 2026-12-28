@@ -60,6 +60,11 @@ test.each([
   expect(priced(footers, 'termidor_sc', { preslabSqft: 2400 }).line).toMatchObject({ price: null, quoteRequired: true, requiresManualReview: true });
 });
 
+test('a big footer job never carries the large-slab warning', () => {
+  expect(priced({ linearFt: 1000, depthFt: 1, sides: 2 }, 'termidor_sc').line.warnings.join()).not.toMatch(/Large slab/);
+  expect(priced(undefined, 'termidor_sc', { preslabSqft: 8000 }).line.warnings.join()).toMatch(/Large slab/);
+});
+
 test('a slab still prices by its square feet', () => {
   expect(priced(undefined, 'termidor_sc', { preslabSqft: 2500 }).line).toMatchObject({ slabSqFt: 2500 });
 });

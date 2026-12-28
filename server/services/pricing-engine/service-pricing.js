@@ -8687,7 +8687,7 @@ function resolvePreSlabLargeRulesMeta(options, measurement, largeCfg) {
   const preSlabLargeRules = typeof options.preSlabLargeRules === 'boolean'
     ? options.preSlabLargeRules
     : Boolean(require('../../config/feature-gates').preSlabLargeRulesLive?.());
-  const largeSlabAdvisory = measurement.value !== null && measurement.value > largeCfg.thresholdSqFt
+  const largeSlabAdvisory = measurement.sizes.slabSqFt > largeCfg.thresholdSqFt
     ? ['Large slab (>5,000 sq ft): verify footings, penetrations, pour count, final exterior perimeter, and commercial warranty terms.']
     : [];
   return { preSlabLargeRules, largeSlabAdvisory };
