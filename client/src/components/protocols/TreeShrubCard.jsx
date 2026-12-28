@@ -102,10 +102,15 @@ function Spread({ card }) {
     {skipped.length > 0 && <RowCard title="Skip today">
       {skipped.map((product) => <Item key={product.key} url={product.picture} name={product.name} note={<ProductWarning of={product.skip}>{product.skip}</ProductWarning>} />)}
     </RowCard>}
-    {spread.length > 0 && <SheetRows title="After" lines={["Blow granules off pavement, back into the beds"]} />}
+    {spread.length > 0 && <SheetRows title="After" lines={["Blow granules off pavement, back into the beds", "Do not breathe the dust, and wash up after"]} />}
     {spread.length > 0 && <RowCard title="Keep off">
       <OpenRow name="Ponds, canals and drains" value="10 ft" />
-      {spread.some(({ key }) => key === "snapshot") && <OpenRow name="Beds with annual flowers" value="No Snapshot" />}
+      {spread.some(({ kind }) => kind === "palms") && <OpenRow name="North Port wetlands" note="No fertilizer in swales" value="25 ft" />}
+    </RowCard>}
+    {spread.some(({ key }) => key === "snapshot") && <RowCard title="No Snapshot">
+      <OpenRow name="Annual flowers, now or within a year" />
+      <OpenRow name="New plants, until the soil settles" />
+      <OpenRow name="Groundcover still filling in" />
     </RowCard>}
   </>;
 }
@@ -130,6 +135,8 @@ function Find({ find, pictures, onBack }) {
     {find.skip && <RowCard title="Skip today"><OpenRow name={find.name} note={<ProductWarning of={find.skip}>{find.skip}</ProductWarning>} /></RowCard>}
     {spray && SPRAYERS.map(([name, gallons]) => <RowCard key={name} title={name}>{amountRows(spray, gallons).map(([label, value]) => <OpenRow key={label} name={label} value={value} />)}</RowCard>)}
     <SheetRows title="Amount" lines={doses} />
+    {find.most.length > 0 && <RowCard title="No more than">{find.most.map(([name, value, note]) => <OpenRow key={name} name={name} note={note} value={value} />)}</RowCard>}
+    <SheetRows title="How" lines={find.how} />
     {spray && <SheetRows title="Spray" lines={["Only the plants that have it", "Under the leaves first, then the tops", "People and pets out until it dries"]} />}
     <RowCard title={spray ? "Do not spray" : "Do not use"}>{find.stop.map((line) => <OpenRow key={line} name={line} />)}</RowCard>
     <Button variant="ghost" density="touch" className="w-full" onClick={onBack}>Back</Button>
@@ -149,6 +156,7 @@ function Finish({ card }) {
   return <>
     <SheetRows title="Photos" lines={["Front beds", "A palm or feature plant", "The problem spot, if there is one"]} />
     {spread.some(pounds) && <RowCard title="Used today">{spread.filter(pounds).map((product) => <OpenRow key={product.key} name={product.name} value={pounds(product)} />)}</RowCard>}
+    <SheetRows title="Log" lines={["Every product used, and how much", "Each spray: the plants, the pest and its stage"]} />
     <SheetRows title="Site" lines={["Pavement is clean", "Yard sign by the front walk", spread.length > 0 && "Tell the customer: ½ inch of water within 24 hours"]} />
     {card.nextDay && <RowCard title="Next visit"><OpenRow name={formatETDateOnly(card.nextDay, { month: "long", day: "numeric" })} /></RowCard>}
   </>;

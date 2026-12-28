@@ -2,7 +2,7 @@
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/tree-shrub-dose-plan', () => ({ ...jest.requireActual('../services/tree-shrub-dose-plan'), dosePlanForCard: jest.fn() }));
 const { dosePlanForCard } = require('../services/tree-shrub-dose-plan');
-const { withTreeShrubCard, FINDS, STOP } = require('../services/tree-shrub-card');
+const { withTreeShrubCard, FINDS, STOP, MOST } = require('../services/tree-shrub-card');
 const { treeShrubDueReason } = require('../services/tree-shrub-completion-defaults');
 const { tree_shrub: program } = require('../config/protocols.json');
 const YEAR = require('../../shared/tree-shrub-year.json');
@@ -60,6 +60,22 @@ test('every month has a card whose finds are its own products, each with a pictu
     }
   }
   expect([...new Set(FINDS.flatMap(({ use }) => use))].sort()).toEqual(Object.keys(STOP).sort());
+});
+
+test('every limit per area in the field guide is on the card, with the same number', () => {
+  const { products } = require('../config/tree-shrub-field-guide.json');
+  for (const key of Object.keys(STOP)) {
+    const { limits = [], mixRates } = products[key];
+    const text = [...limits, ...mixRates.map(({ limit }) => limit || '')].join('\n');
+    const caps = [
+      ...[...text.matchAll(/at most ([\d.]+) gal of mix/g)].map(([, n]) => `${n} gal`),
+      ...[...text.matchAll(/(?:year|limit)[^\n]*?([\d.]+) fl oz per 1,000 sq ft/gi)].map(([, n]) => `${n} fl oz`),
+      ...[...text.matchAll(/more than ([\d.]+) lb per 100 sq ft/gi)].map(([, n]) => `${n} lb`),
+      ...[...text.matchAll(/([\d.]+) fl oz(?:\/acre\/| per acre per )year/g)].map(([, n]) => `${(n / 43.56).toFixed(2)} fl oz`),
+    ];
+    const shown = (MOST[key] || []).map(([, value]) => value);
+    expect([key, caps.filter((cap) => !shown.includes(cap))]).toEqual([key, []]);
+  }
 });
 
 test('another service keeps its SOP as it is', async () => {

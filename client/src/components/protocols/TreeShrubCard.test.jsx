@@ -10,12 +10,12 @@ afterEach(cleanup);
 const palmSizes = [{ key: "small", label: "Small", hint: "8 to 10 ft wide", lb: 0.5 }, { key: "medium", label: "Medium", hint: "11 to 15 ft wide", lb: 1 }, { key: "large", label: "Large", hint: "16 ft or wider", lb: 2 }];
 const snapshot = { key: "snapshot", kind: "beds", name: "Snapshot 2.5TG", use: "Weed barrier", rate: 3.45, lb: 6.9, scoops: 6.5, skip: null };
 const palm = { key: "f8012", kind: "palms", name: "LESCO 8-0-12", use: "Palm food", lb: 5, scoops: 5, skip: null };
-const find = (see, fields) => ({ see, key: see, name: "TriStar 8.5 SL", gloves: "nitrile14", stop: ["Bees on the plant"], rates: [{ perGallon: { amount: 0.085, amountMax: 0.165, unit: "fl oz" } }], ...fields });
+const find = (see, fields) => ({ see, key: see, name: "TriStar 8.5 SL", gloves: "nitrile14", stop: ["Bees on the plant"], most: [["Mix per 1,000 sq ft", "3.5 gal"]], how: [], rates: [{ perGallon: { amount: 0.085, amountMax: 0.165, unit: "fl oz" } }], ...fields });
 const CARD = {
   month: "Jan", perYear: 6, nextDay: "2027-03-04", palmSizes, pictures: {},
   home: { beds: { sqft: 2000, confirmed: true }, palms: { small: 2, medium: 0, large: 2 }, palmsOnFile: null },
   spread: [snapshot, palm],
-  finds: [find("Whitefly"), find("Borers", { name: "Merit 2F", gloves: "nitrile", rates: [{ dose: "0.2 fl oz per inch of trunk. Trunks 15 in or larger: 0.4 fl oz." }], stop: ["Plants in bloom"] })],
+  finds: [find("Whitefly"), find("Borers", { name: "Merit 2F", gloves: "nitrile", rates: [{ dose: "0.2 fl oz per inch of trunk. Trunks 15 in or larger: 0.4 fl oz." }], stop: ["Plants in bloom"], most: [["A year", "0.59 fl oz", "Lawn imidacloprid counts"]], how: ["Never a tank"] })],
 };
 const show = (fields) => render(<TreeShrubCard card={{ ...CARD, ...fields }} />);
 const step = (name) => fireEvent.click(screen.getByRole("tab", { name }));
@@ -45,9 +45,12 @@ it("mixes a find for each sprayer inside the label's range, and goes back to the
   expect(part("FlowZone, 4 gal").getByText("2¼ tsp")).toBeInTheDocument();
   expect(part("FlowZone, 4 gal").getByText("3¾ tsp")).toBeInTheDocument();
   expect(part("Do not spray").getByText("Bees on the plant")).toBeInTheDocument();
+  expect(part("No more than").getByText("3.5 gal")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   fireEvent.click(screen.getByRole("button", { name: /Borers/ }));
   expect(part("Amount").getByText("0.2 fl oz per inch of trunk")).toBeInTheDocument();
+  expect(part("No more than").getByText("Lawn imidacloprid counts")).toBeInTheDocument();
+  expect(part("How").getByText("Never a tank")).toBeInTheDocument();
   expect(screen.queryByText("B&G, 1 gal")).toBeNull();
   step("Treat");
   fireEvent.click(screen.getByRole("button", { name: /Nothing/ }));

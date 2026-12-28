@@ -30,18 +30,38 @@ const FINDS = [
 // When not to use each, in a few words, from the label limits in tree-shrub-field-guide.json.
 const WEEK = 'Same spray in the last 7 days';
 const STOP = {
-  tristar: ['Bees on the plant', WEEK, '4 sprays already this year', 'Fruit trees with fruit'],
-  mainspring: ['Plants in flower, or bees on them', WEEK, 'Mixed with a sticker'],
-  tritek: ['Hotter than 90°F', 'Cold snap in the next 7 days', 'Thirsty plants', 'Mixed with fertilizer, sulfur, captan, carbaryl or dimethoate'],
-  floramite: ['Bees in the area', '2 sprays already this year', 'Used here the last time'],
+  tristar: ['Bees on the plant', WEEK, '4 sprays already this year', 'Hard (armored) scale', 'Fruit trees with fruit'],
+  mainspring: ['Plants in flower, or bees on them', 'In the rain', WEEK, 'Mixed with a sticker'],
+  tritek: ['Hotter than 90°F', 'Cold snap in the next 7 days', 'Thirsty plants', 'Plants the label lists as sensitive to oil', 'Mixed with fertilizer, sulfur, captan, carbaryl or dimethoate'],
+  floramite: ['Bees in the area', '2 sprays already this year', 'Used in either of the last 2 mite sprays here', 'Broad, rust or flat mites'],
   acelepryn: [WEEK, 'Rain in the next 48 hours'],
   conserve: ['Flowers bees may visit in the next 3 hours', WEEK, 'Used here the last 2 times'],
   dipel: ['Rain in the next 24 hours', 'Onto water'],
-  merit: ['Plants in bloom', 'Fruit trees and coconut palms', 'Linden and basswood', 'Soaked soil, or heavy rain coming'],
+  merit: ['Plants in bloom, or petals not yet fallen', 'Fruit trees and coconut palms', 'Linden and basswood', 'Soaked soil, or heavy rain coming'],
   sequestar: ['Mixed with oil', 'Onto concrete, pavers or stucco: it stains'],
-  mnsulfate: ['Onto walls or pavement: it stains'],
-  reliant: ['Same spray in the last 14 days', 'Rain in the next 24 hours', 'Plants stressed by heat or dry soil', 'Mixed with copper'],
-  f13013: ['June 1 to September 30', 'Fed with it in the last 5 months'],
+  mnsulfate: ['Old fronds bad, new fronds fine', 'Onto walls or pavement: it stains'],
+  reliant: ['Same spray in the last 14 days', 'Rain in the next 24 hours', 'Dormant plants, or stressed by heat or dry soil', 'Mixed with copper', 'As a soil drench: call the office'],
+  f13013: ['No need on file', 'June 1 to September 30', 'Fed with it in the last 5 months', '2 feedings already this year'],
+};
+// The most of each the label or the county allows, in the guide's own numbers.
+const MIX_AREA = 'Mix per 1,000 sq ft';
+const YEAR_AREA = 'A year, per 1,000 sq ft';
+const MOST = {
+  tristar: [[MIX_AREA, '3.5 gal'], [YEAR_AREA, '2.12 fl oz']],
+  mainspring: [[YEAR_AREA, '0.73 fl oz']],
+  floramite: [[MIX_AREA, '4.5 gal'], [YEAR_AREA, '0.73 fl oz']],
+  acelepryn: [[MIX_AREA, '2.3 gal'], [YEAR_AREA, '0.88 fl oz', 'Lawn Acelepryn counts']],
+  merit: [[YEAR_AREA, '0.59 fl oz', 'Lawn imidacloprid counts']],
+  sequestar: [['Citrus or fruit tree', '1 lb']],
+  f13013: [['Per 100 sq ft under a tree or shrub', '0.75 lb']],
+};
+const OFF_WATER = '10 ft from ponds, canals and drains. North Port: 25 ft from wetlands, none in swales';
+// How it goes down, for what is not sprayed.
+const HOW = {
+  merit: ['In a bucket or the FlowZone soil injector', 'Bucket: pull the mulch back, at least 10 gal of water per 1,000 sq ft around the trunk', 'Injector: at least 4 holes, 2½ ft apart, low pressure', 'Keep the soil moist 7 to 10 days'],
+  sequestar: ['In its own bucket or watering can, never a tank', 'Pour at the root zone, water in the same day', 'Spill on pavement: rinse it at once'],
+  mnsulfate: ['Spread by hand, evenly under the canopy', 'Sweep it off pavement and walls', OFF_WATER],
+  f13013: ['Spread evenly from the leaf edge in to the trunk', 'Sweep it off pavement', OFF_WATER],
 };
 const SPREAD = { snapshot: 'Weed barrier', f8012: 'Palm food', f0016: 'Palm food, no nitrogen' };
 const PICTURES = {
@@ -65,7 +85,7 @@ function findsOf(keys, labels) {
     const { name, mixRates } = named(key);
     const rates = row ? mixRates.filter(({ where }) => row.test(where)) : mixRates;
     const { epa } = mixRates[0];
-    return [{ see, key, name, picture: pictureOf(key), labelUrl: labels.get(epa) || null, gloves: GLOVES[labelGloves({ epa_reg_number: epa })] || 'nitrile', stop: STOP[key],
+    return [{ see, key, name, picture: pictureOf(key), labelUrl: labels.get(epa) || null, gloves: GLOVES[labelGloves({ epa_reg_number: epa })] || 'nitrile', stop: STOP[key], most: MOST[key] || [], how: HOW[key] || [],
       rates: (rates.length ? rates : mixRates).map(({ where, dose, perGallon, smallSprayer }) => ({ where, dose, perGallon, smallSprayer })) }];
   });
 }
@@ -124,4 +144,4 @@ async function withTreeShrubCard(sop, conn, visitId = null) {
   return step?.fieldGuide ? { ...sop, treeShrub: await treeShrubCard(conn, step, visitId) } : sop;
 }
 
-module.exports = { withTreeShrubCard, FINDS, STOP };
+module.exports = { withTreeShrubCard, FINDS, STOP, MOST };
