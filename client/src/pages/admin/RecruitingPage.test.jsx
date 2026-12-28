@@ -136,7 +136,7 @@ describe('RecruitingPage — stage change dialog', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     await openInterviewStageDialog();
-    fireEvent.click(screen.getByRole('button', { name: /^Confirm/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([u, o]) => String(u).endsWith('/admin/careers/app-1/status') && o?.method === 'PATCH')).toBe(true));
     // the detail switches to applicant B while A's PATCH is still pending
     fireEvent.click(screen.getAllByText('Casey Kim')[0]);
@@ -192,7 +192,7 @@ describe('RecruitingPage — stage change dialog', () => {
 
     expect(fetchMock.mock.calls.some(([url]) => url.includes('/stage-preview?status=interview'))).toBe(true);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
     await waitFor(() => expect(patchedBody).not.toBeNull());
     expect(patchedBody.status).toBe('interview');
@@ -294,6 +294,60 @@ describe('RecruitingPage — stage change dialog', () => {
     expect(screen.queryByRole('button', { name: 'Send link' })).toBeNull();
   });
 
+  it('names the yellow button for what it does: Send while a message goes out, Move once nothing does', async () => {
+    vi.stubGlobal('fetch', buildFetchMock());
+    await openInterviewStageDialog();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Move' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Move without notifying'));
+    expect(screen.getByRole('button', { name: 'Move' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+  });
+
+  it('Move with every channel unticked carries no message to send', async () => {
+    let patchedBody = null;
+    vi.stubGlobal('fetch', buildFetchMock({ onPatch: (body) => { patchedBody = body; } }));
+    await openInterviewStageDialog();
+    fireEvent.click(screen.getByLabelText(/Text \(941\)/));
+    fireEvent.click(screen.getByLabelText(/^Email j/));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+    await waitFor(() => expect(patchedBody).not.toBeNull());
+    expect(patchedBody.status).toBe('interview');
+    expect(patchedBody).not.toHaveProperty('notify');
+  });
+
+  it('says a held invite sends by itself instead of asking for a resend', async () => {
+    const held = detailFixture({ status: 'interview', has_interview_link: true, comms_history: [{ id: 'c1', at: '2026-09-10T02:00:00Z', stage: 'interview_invite', channel: 'sms', outcome: 'deferred' }] });
+    const base = buildFetchMock();
+    vi.stubGlobal('fetch', vi.fn((url, options) => (url.endsWith('/admin/careers/app-1') ? Promise.resolve(apiResponse({ application: held })) : base(url, options))));
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('Jordan Lee'));
+    expect(await screen.findByText('Link held for the 8 AM–8 PM window. It sends by itself.')).toBeInTheDocument();
+    expect(screen.queryByText(/not delivered/)).not.toBeInTheDocument();
+  });
+
+  it('a resend with no channel ticked moves nobody: the button says Save and keeps the note', async () => {
+    let patchedBody = null;
+    const linked = detailFixture({ status: 'interview', has_interview_link: true });
+    const base = buildFetchMock({ onPatch: (body) => { patchedBody = body; } });
+    vi.stubGlobal('fetch', vi.fn((url, options) => (url.endsWith('/admin/careers/app-1') ? Promise.resolve(apiResponse({ application: linked })) : base(url, options))));
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('Jordan Lee'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Resend link' }));
+    await screen.findByRole('heading', { name: 'Resend interview link' });
+    expect(await screen.findByRole('button', { name: 'Send' })).toBeEnabled();
+
+    fireEvent.click(screen.getByLabelText(/Text \(941\)/));
+    fireEvent.click(screen.getByLabelText(/^Email j/));
+    expect(screen.queryByRole('button', { name: 'Move' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Left a voicemail' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(patchedBody).not.toBeNull());
+    expect(patchedBody).toMatchObject({ status: 'interview', resend: true, note: 'Left a voicemail' });
+    expect(patchedBody).not.toHaveProperty('notify');
+  });
+
   it('omits notify entirely when "Move without notifying" is checked', async () => {
     let patchedBody = null;
     const fetchMock = buildFetchMock({ onPatch: (body) => { patchedBody = body; } });
@@ -302,7 +356,7 @@ describe('RecruitingPage — stage change dialog', () => {
     await openInterviewStageDialog();
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Move without notifying' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
 
     await waitFor(() => expect(patchedBody).not.toBeNull());
     expect(patchedBody.status).toBe('interview');
@@ -328,15 +382,15 @@ describe('RecruitingPage — stale stage decision (audit R1)', () => {
     }));
 
     await openInterviewStageDialog();
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
     expect(await screen.findByText(/now 'rejected', not 'new'/)).toBeInTheDocument();
     expect(screen.queryByText(/Text sent/)).not.toBeInTheDocument();
     // the detail under the dialog now shows the newer stage and why
     expect(within(screen.getByRole('dialog', { name: /Jordan Lee/ })).getByText('Rejected')).toBeInTheDocument();
     expect(screen.getByText('No license')).toBeInTheDocument();
-    // this dialog was opened on the old stage: Confirm could only 409 again
-    expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
+    // this dialog was opened on the old stage: the move could only 409 again
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   });
 });
 
@@ -365,8 +419,9 @@ describe('RecruitingPage — stage history and notes (audit R2)', () => {
     fireEvent.click(within(await screen.findByRole('group', { name: 'Move to stage' })).getByRole('button', { name: 'Reviewed' }));
     await screen.findByRole('heading', { name: 'Move to Reviewed' });
     fireEvent.change(await screen.findByLabelText('Note'), { target: { value: 'Called back, strong fit' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
-    await screen.findByText('No message sent.');
+    fireEvent.click(screen.getByRole('button', { name: 'Move' }));
+    // A move that sent nothing closes its own dialog: no second screen to close.
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Move to Reviewed' })).not.toBeInTheDocument());
 
     // the detail under the stage dialog now lists the saved note
     expect(await screen.findByText('Called back, strong fit')).toBeInTheDocument();
@@ -545,6 +600,36 @@ describe('RecruitingPage — the same person\'s other records (same phone number
     expect(await screen.findByRole('heading', { name: 'Jordan L, Technician' })).toBeInTheDocument();
     expect(screen.getByText(/^Jordan Lee · New · Online form · Sep 10, /)).toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/admin/careers/app-2'))).toHaveLength(1);
+  });
+
+  it('reads the applicant again after a contact save, so the same-phone block follows the new phone', async () => {
+    const base = fetchWithTwoRecords();
+    let saved = false;
+    const fetchMock = vi.fn((url, options = {}) => {
+      if (url.endsWith('/admin/careers/app-1/contact')) {
+        saved = true;
+        return Promise.resolve(apiResponse({ application: detailFixture({ contact_snapshot: { name: 'Jordan Lee', phone: '9415550000' } }) }));
+      }
+      // The read in place after the save: the new phone has no other record.
+      if (saved && url.endsWith('/admin/careers/app-1?peek=1')) {
+        return Promise.resolve(apiResponse({ application: detailFixture({ contact_snapshot: { name: 'Jordan Lee', phone: '9415550000' } }), reply_media: {}, same_phone: [] }));
+      }
+      return base(url, options);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('Jordan Lee'));
+    expect(await screen.findByText('Same phone number')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByLabelText('Phone'), { target: { value: '9415550000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(screen.queryByText('Same phone number')).not.toBeInTheDocument());
+    // In place: one more read of this applicant, marked as a peek, and the dialog stays open on them.
+    expect(fetchMock.mock.calls.filter(([url]) => url.endsWith('/admin/careers/app-1?peek=1'))).toHaveLength(1);
+    expect(screen.getByRole('heading', { name: 'Jordan Lee, Technician' })).toBeInTheDocument();
   });
 
   it('shows no block for an applicant with one record', async () => {
@@ -834,42 +919,122 @@ describe('RecruitingPage — pre-hire verification checklist', () => {
     }
   });
 
-  it('uses MobileListFilters beside search on phones and preserves stage and query on clear', async () => {
+  it('closing a pre-hire note without Save drops what was typed, so a later tick does not save it', async () => {
+    const patches = [];
+    const blank = { done: false, checked_at: null, initials: null, note: null };
+    const detail = detailFixture({ prehire_checks: { part2_signed: blank, fdle_reviewed: blank, mvr_insurer_approved: blank, references_called: blank, interview_completed: blank } });
+    const base = buildFetchMock();
+    vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
+      if (url.endsWith('/admin/careers/app-1/prehire-checks')) {
+        patches.push(JSON.parse(options.body));
+        return Promise.resolve(apiResponse({ application: detail }));
+      }
+      if (url.endsWith('/admin/careers/app-1')) return Promise.resolve(apiResponse({ application: detail }));
+      return base(url, options);
+    }));
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByText('Jordan Lee'));
+    const row = (await screen.findByLabelText('FDLE Florida criminal check reviewed ($25)')).closest('li');
+    fireEvent.click(within(row).getByRole('button', { name: 'Add note' }));
+    fireEvent.change(within(row).getByLabelText(/note$/), { target: { value: 'Typed, then thrown away' } });
+    fireEvent.click(within(row).getByRole('button', { name: 'Close' }));
+    fireEvent.click(within(row).getByRole('checkbox'));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toEqual({ key: 'fdle_reviewed', done: true, initials: '', note: '' });
+  });
+});
+
+describe('RecruitingPage — search and the list', () => {
+  it('searches as the words are typed, in one box with no filter button, role filter or Search button', async () => {
     vi.stubGlobal('innerWidth', 390);
     const fetchMock = buildFetchMock();
     vi.stubGlobal('fetch', fetchMock);
 
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
     await screen.findByText('Jordan Lee');
-
-    const search = screen.getByRole('searchbox', { name: 'Search applicants' });
-    const toggle = screen.getByRole('button', { name: 'Filters' });
-    expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: /Filters/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Filter by role' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Search' })).not.toBeInTheDocument();
 
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Application status' })).getByRole('button', { name: /Reviewed/ }));
+    const search = screen.getByRole('searchbox', { name: 'Search applicants' });
+    const lastList = () => fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes('/admin/careers?')).at(-1);
+    // No press: the list asks for the typed words after a short pause, and keeps the stage.
     fireEvent.change(search, { target: { value: 'Jordan' } });
-    fireEvent.submit(search.closest('form'));
-    fireEvent.click(toggle);
-    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by role' }), { target: { value: 'technician' } });
-    expect(screen.getByRole('button', { name: /^Filters/ })).toHaveTextContent('1');
+    await waitFor(() => expect(lastList()).toContain('q=Jordan'));
+    expect(lastList()).toContain('status=reviewed');
+    expect(lastList()).not.toContain('role=');
 
-    await waitFor(() => {
-      const last = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes('/admin/careers?')).at(-1);
-      expect(last).toContain('status=reviewed');
-      expect(last).toContain('role=technician');
-      expect(last).toContain('q=Jordan');
-    });
+    // An emptied box drops the search.
+    fireEvent.change(search, { target: { value: '' } });
+    await waitFor(() => expect(lastList()).not.toContain('q='));
+    expect(lastList()).toContain('status=reviewed');
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
-    expect(search).toHaveValue('Jordan');
-    expect(screen.getByRole('combobox', { name: 'Filter by role' })).toHaveValue('');
-    expect(within(screen.getByRole('navigation', { name: 'Application status' })).getByRole('button', { name: /Reviewed/ })).toHaveAttribute('aria-current', 'page');
-    await waitFor(() => {
-      const last = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes('/admin/careers?')).at(-1);
-      expect(last).toContain('status=reviewed');
-      expect(last).toContain('q=Jordan');
-      expect(last).not.toContain('role=');
-    });
+  it('says No matches when a search finds nobody', async () => {
+    vi.stubGlobal('fetch', vi.fn((url) => Promise.resolve(apiResponse(
+      String(url).includes('q=') ? { applications: [], counts: {} } : { applications: [{ id: 'app-1', role: 'technician', status: 'new', contact_snapshot: { name: 'Jordan Lee' }, created_at: '2026-09-10T12:00:00Z' }], counts: { new: 1 } },
+    ))));
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    await screen.findByText('Jordan Lee');
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search applicants' }), { target: { value: 'zzzz' } });
+    expect(await screen.findByText('No matches')).toBeInTheDocument();
+    expect(screen.queryByText(/No new applications/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the rows on screen, held, while a search reloads the stage, so the list does not jump at every word', async () => {
+    const row = (name) => ({ id: name, role: 'technician', status: 'new', contact_snapshot: { name }, created_at: '2026-09-10T12:00:00Z' });
+    let answerSearch;
+    vi.stubGlobal('fetch', vi.fn((url) => (String(url).includes('q=')
+      ? new Promise((resolve) => { answerSearch = () => resolve(apiResponse({ applications: [row('Morgan Diaz')], counts: { new: 1 } })); })
+      : Promise.resolve(apiResponse({ applications: [row('Jordan Lee')], counts: { new: 1 } })))));
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    await screen.findByText('Jordan Lee');
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search applicants' }), { target: { value: 'diaz' } });
+    await waitFor(() => expect(answerSearch).toBeDefined());
+    // The earlier row stays where it was and cannot be opened until the answer is in.
+    expect(screen.queryByText('Loading applications…')).not.toBeInTheDocument();
+    expect(screen.getByText('Jordan Lee').closest('fieldset')).toBeDisabled();
+
+    answerSearch();
+    expect(await screen.findByText('Morgan Diaz')).toBeInTheDocument();
+    expect(screen.queryByText('Jordan Lee')).not.toBeInTheDocument();
+    expect(screen.getByText('Morgan Diaz').closest('fieldset')).toBeEnabled();
+  });
+
+  it('reads the list again from the top when the next page hands back a listed row, so nobody is listed twice', async () => {
+    const row = (n) => ({ id: `app-${n}`, role: 'technician', status: 'new', contact_snapshot: { name: `Applicant ${n}` }, created_at: '2026-09-10T12:00:00Z' });
+    let moved = false;
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      // Applicant 0 arrives on top after the first read: the second page then starts with a row already listed.
+      if (String(url).includes('offset=2')) { moved = true; return Promise.resolve(apiResponse({ applications: [row(2), row(3)], counts: { new: 4 } })); }
+      return Promise.resolve(apiResponse(moved
+        ? { applications: [row(0), row(1), row(2), row(3)], counts: { new: 4 } }
+        : { applications: [row(1), row(2)], counts: { new: 3 } }));
+    }));
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    await screen.findByText('Applicant 1');
+    fireEvent.click(screen.getByRole('button', { name: /^Load/ }));
+    expect(await screen.findByText('Applicant 0')).toBeInTheDocument();
+    for (const n of [1, 2, 3]) expect(screen.getAllByText(`Applicant ${n}`)).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: /^Load/ })).not.toBeInTheDocument();
+  });
+
+  it('a search that fails shows the error with Retry, never the rows of the search before it', async () => {
+    let fail = false;
+    const base = buildFetchMock();
+    vi.stubGlobal('fetch', vi.fn((url, options) => (fail && String(url).includes('q=')
+      ? Promise.resolve({ ok: false, status: 500, clone: () => ({ json: async () => ({ error: 'Failed to load applications' }) }) })
+      : base(url, options))));
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    await screen.findByText('Jordan Lee');
+    fail = true;
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search applicants' }), { target: { value: 'lee' } });
+    expect(await screen.findByText('Failed to load applications')).toBeInTheDocument();
+    expect(screen.queryByText('Jordan Lee')).not.toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByText('Jordan Lee')).toBeInTheDocument();
   });
 });

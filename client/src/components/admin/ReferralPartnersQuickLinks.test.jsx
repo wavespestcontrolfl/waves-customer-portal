@@ -3,6 +3,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
+import { MemoryRouter } from "react-router-dom";
 import InsertLinkSheet, { buildLinkGroups } from "./InsertLinkSheet";
 import PartnerHeadsUpBar from "./PartnerHeadsUpBar";
 import ReferralPartnersCard from "./ReferralPartnersCard";
@@ -158,11 +159,13 @@ describe("Referral Partners in Quick Links", () => {
     adminFetch.mockResolvedValue({ ok: true, partner: SAMPLE_PARTNER_ROW });
 
     render(
-      <ReferralPartnersCard
-        partners={[{ ...SAMPLE_PARTNER_ROW, active: true, notifySmsEnabled: false }]}
-        partnerNotifySmsEnabled={false}
-        onChanged={onChanged}
-      />,
+      <MemoryRouter>
+        <ReferralPartnersCard
+          partners={[{ ...SAMPLE_PARTNER_ROW, active: true, notifySmsEnabled: false }]}
+          partnerNotifySmsEnabled={false}
+          onChanged={onChanged}
+        />
+      </MemoryRouter>,
     );
 
     expect(screen.getByText(/Suncoast Mowing Test/)).toBeInTheDocument();
@@ -195,5 +198,27 @@ describe("Referral Partners in Quick Links", () => {
       );
     });
     expect(onChanged).toHaveBeenCalled();
+  });
+
+  it("every partner row waits while one change is being saved, so no tap is dropped unseen", async () => {
+    let finish;
+    adminFetch.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
+    render(
+      <MemoryRouter>
+        <ReferralPartnersCard
+          partners={[
+            { ...SAMPLE_PARTNER_ROW, active: true },
+            { ...SAMPLE_PARTNER_ROW, id: 2, businessName: "Bay Wildlife Test", active: true },
+          ]}
+          onChanged={() => {}}
+        />
+      </MemoryRouter>,
+    );
+    const pauses = screen.getAllByRole("button", { name: "Pause" });
+    fireEvent.click(pauses[0]);
+    await waitFor(() => expect(pauses[1]).toBeDisabled());
+    expect(screen.getByRole("button", { name: "Remove Bay Wildlife Test" })).toBeDisabled();
+    finish({ ok: true });
+    await waitFor(() => expect(pauses[1]).toBeEnabled());
   });
 });

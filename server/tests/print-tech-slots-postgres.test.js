@@ -406,6 +406,14 @@ postgres('reusable print technician slots (PostgreSQL)', () => {
       created_at: new Date('2027-02-10T15:10:00Z'),
     });
 
+    // Not surely a plan, so payroll waits for the office check.
+    const check = (estimateId, acceptedOn) => ({
+      estimate_id: estimateId, technician_id: tech2, customer_id: cust, service_category: 'one_time', is_recurring: false,
+      accepted_on: acceptedOn, locked_rate_bps: 500,
+    });
+    await syncCommissionLines(trx, { weekEnd: '2027-02-14' });
+    expect(await trx('commission_sales').where({ estimate_id: wizardEst }).first()).toBeUndefined();
+    await trx('commission_plan_events').insert(check(wizardEst, '2027-02-10'));
     await syncCommissionLines(trx, { weekEnd: '2027-02-14' });
     const sale = await trx('commission_sales').where({ estimate_id: wizardEst }).first();
     expect(sale).toBeTruthy();
@@ -521,6 +529,10 @@ postgres('reusable print technician slots (PostgreSQL)', () => {
       created_at: new Date('2027-04-10T16:00:00Z'),
     });
 
+    await trx('commission_plan_events').insert([[est1, '2027-01-10'], [minted.id, '2027-04-10']].map(([estimateId, acceptedOn]) => ({
+      estimate_id: estimateId, technician_id: tech2, customer_id: cust, service_category: 'one_time', is_recurring: false,
+      accepted_on: acceptedOn, locked_rate_bps: 500,
+    })));
     await syncCommissionLines(trx, { weekEnd: '2027-04-14' });
     const sales = await trx('commission_sales')
       .whereIn('estimate_id', [est1, minted.id])
@@ -588,6 +600,12 @@ postgres('reusable print technician slots (PostgreSQL)', () => {
         created_at: new Date('2027-03-05T15:00:00Z'),
       });
 
+      // The office checked it for techB, so only a sync that reads the new Sold by pays it.
+      await database('commission_plan_events').insert({
+        estimate_id: estId, technician_id: techB, customer_id: custId, service_category: 'one_time', is_recurring: false,
+        accepted_on: '2027-03-05', locked_rate_bps: 500,
+      });
+
       // Tx1 holds FOR UPDATE on estimates (simulating an admin Sold by edit in flight from techA -> techB)
       let releaseTx1;
       const gate = new Promise((r) => { releaseTx1 = r; });
@@ -623,6 +641,7 @@ postgres('reusable print technician slots (PostgreSQL)', () => {
       expect(sale).toBeTruthy();
       expect(sale.technician_id).toBe(techB);
     } finally {
+      await database('commission_plan_events').where({ estimate_id: estId }).del().catch(() => {});
       await database.raw('ALTER TABLE commission_sales DISABLE TRIGGER protect_commission_sales').catch(() => {});
       await database('commission_sales').where({ estimate_id: estId }).del().catch(() => {});
       await database.raw('ALTER TABLE commission_sales ENABLE TRIGGER protect_commission_sales').catch(() => {});

@@ -74,7 +74,7 @@ describe('Recruiting applicant dialog footer', () => {
     const dialog = await openApplicant();
     expect((await within(dialog).findByRole('group', { name: 'Move to stage' })).closest('.ui-dialog-footer')).toHaveClass(PHONE_FOOTER);
     fireEvent.click(within(dialog).getByRole('button', { name: 'Interview' }));
-    const confirm = await screen.findByRole('button', { name: 'Confirm' });
+    const confirm = await screen.findByRole('button', { name: 'Move' });
     expect(confirm.closest('.ui-dialog-footer')).toHaveClass(PHONE_FOOTER);
   });
 

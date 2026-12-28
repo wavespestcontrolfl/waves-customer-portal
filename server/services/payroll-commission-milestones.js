@@ -2,15 +2,12 @@
 
 /**
  * Offer Letter v11 2-half recurring milestone payout loader and entry builder
- * (50% after Visit #2 paid, 50% after Day 180 verified active while employed on max(day180, visit2)).
+ * (50% once the first two visits are done and paid, visit_2_paid_on; 50% after Day 180, counted from Visit #1, verified
+ * active while employed on max(day180, visit2)).
  * Persisted automatic payment refunds (milestone_auto_refund_cents) are updated by payroll-commission.js
  * using the canonical invoice lineage / share / showsFullRefund / 12-month cutoff helpers.
  */
-const {
-  STARTER_FLOOR_BPS,
-  MILESTONE_DAY_180_DAYS,
-  computeRecurringMilestoneSchedule,
-} = require('./dynamic-sales-ladder');
+const { STARTER_FLOOR_BPS, computeRecurringMilestoneSchedule } = require('./dynamic-sales-ladder');
 const { addStaffWorkDays, staffWeekStartForWorkDate } = require('../utils/staff-time-work-date');
 const { isEmployedOnDate } = require('./technician-employment-periods');
 
@@ -49,7 +46,7 @@ function loadMilestonePlanEvents(trx, weekEnd, { technicianId = null, includeCus
   if (technicianId) query.where('p.technician_id', technicianId);
   const cols = [
     'p.id', 'p.estimate_id', 'p.customer_id', 'p.technician_id', 'p.service_category', 'p.locked_rate_bps',
-    'p.first_year_value_cents', 'p.milestone_refund_cents', 'p.milestone_auto_refund_cents',
+    'p.first_year_value_cents', 'p.flat_value_cents', 'p.milestone_refund_cents', 'p.milestone_auto_refund_cents',
     trx.raw("to_char(p.accepted_on, 'YYYY-MM-DD') as accepted_on"),
     trx.raw("to_char((p.accepted_on + interval '12 months' - interval '1 day')::date, 'YYYY-MM-DD') as window_end"),
     trx.raw("to_char(p.visit_2_paid_on, 'YYYY-MM-DD') as visit_2_paid_on"),
@@ -93,6 +90,7 @@ function milestoneEntryRow(ev, { prefix, amountCents, payOn, spanFrom, spanTo, l
     basis_type: 'milestone',
     milestone_label: milestoneLabel,
     rate_bps: centsOf(ev.locked_rate_bps) || STARTER_FLOOR_BPS,
+    flat_value_cents: centsOf(ev.flat_value_cents),
     counted_cents: String(countedCents),
     refund_counted_cents: String(refundCents),
     commission_cents: String(amountCents),
@@ -104,23 +102,23 @@ function milestoneEntryRow(ev, { prefix, amountCents, payOn, spanFrom, spanTo, l
   };
 }
 
+// The day Half 2 is earned: max(day180, visit2PaidOn). Null until visit 1 is recorded.
+const half2DayOf = (ev) => (ev.day_180_on && ev.visit_2_paid_on > ev.day_180_on ? ev.visit_2_paid_on : ev.day_180_on);
+
 function milestoneScheduleInput(ev, techState, weekEnd) {
-  const day180 = ev.day_180_on || addStaffWorkDays(ev.accepted_on, MILESTONE_DAY_180_DAYS);
-  // Employment for Half 2 is strictly checked on the milestone date max(day180, visit2PaidOn),
-  // NEVER shifted by delayed office verification (verification only releases payout).
-  const milestoneDate = ev.visit_2_paid_on && day180 < ev.visit_2_paid_on ? ev.visit_2_paid_on : day180;
   return {
     firstYearValueCents: centsOf(ev.first_year_value_cents),
+    flatValueCents: centsOf(ev.flat_value_cents),
     refundedCashCents: effectiveRefundOf(ev),
     rateBps: centsOf(ev.locked_rate_bps) || STARTER_FLOOR_BPS,
-    acceptedOn: ev.accepted_on,
     visit2PaidOn: ev.visit_2_paid_on,
-    day180On: day180,
+    day180On: ev.day_180_on,
     day180ActiveVerifiedOn: ev.day_180_active_verified_on,
     cancelledOn: ev.cancelled_on,
     asOfDate: weekEnd,
     employedOnVisit2: employedOn(techState, ev.visit_2_paid_on),
-    employedOnDay180: employedOn(techState, milestoneDate),
+    // Checked on the day it was earned, never on the day the office confirmed it.
+    employedOnDay180: employedOn(techState, half2DayOf(ev)),
   };
 }
 
@@ -149,8 +147,7 @@ function milestoneEntriesForEvent(ev, techState, weekEnd) {
     }));
   }
   if (sched.half2Date) {
-    const day180 = ev.day_180_on || addStaffWorkDays(ev.accepted_on, MILESTONE_DAY_180_DAYS);
-    const milestoneDate = ev.visit_2_paid_on && day180 < ev.visit_2_paid_on ? ev.visit_2_paid_on : day180;
+    const milestoneDate = half2DayOf(ev);
     const from = ev.visit_2_paid_on && ev.visit_2_paid_on <= milestoneDate ? ev.visit_2_paid_on : ev.accepted_on;
     rows.push(milestoneEntryRow(ev, {
       prefix: 'm2', amountCents: sched.half2EarnedCents, payOn: sched.half2Date,

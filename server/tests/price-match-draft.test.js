@@ -14,7 +14,7 @@ function makeFakeDb() {
     return a === b;
   };
   const db = () => {
-    const state = { where: null, whereIn: null, ops: [], nulls: [] };
+    const state = { where: null, whereIn: null, ops: [], nulls: [], columns: null };
     const matches = (r) => (!state.where || Object.keys(state.where).every((k) => r[k] === state.where[k]))
       && (!state.whereIn || state.whereIn.arr.includes(r[state.whereIn.col]))
       && state.ops.every(({ col, op, val }) => cmp(op, r[col], val))
@@ -27,6 +27,7 @@ function makeFakeDb() {
       },
       whereNull(col) { state.nulls.push(col); return builder; },
       whereIn(col, arr) { state.whereIn = { col, arr }; return builder; },
+      select(columns) { state.columns = columns; return builder; },
       orderBy() { return builder; },
       limit() { return builder; },
       first() { return Promise.resolve(rows.find(matches)); },
@@ -55,7 +56,8 @@ function makeFakeDb() {
         };
       },
       then(resolve, reject) {
-        return Promise.resolve(rows.filter(matches)).then(resolve, reject);
+        const only = (r) => (state.columns ? Object.fromEntries(state.columns.map((c) => [c, r[c]])) : r);
+        return Promise.resolve(rows.filter(matches).map(only)).then(resolve, reject);
       },
     };
     return builder;
@@ -377,6 +379,18 @@ describe('price-match-draft service', () => {
     db._rows[1].status = 'sending';
     const active = await listDrafts(db, { status: ['pending', 'sending'] });
     expect(active).toHaveLength(2);
+  });
+
+  // The list is read every minute; each email is tens of kilobytes and is read alone, when it is opened.
+  test('the list carries a line per draft, never the email; one draft read alone carries it all', async () => {
+    const db = makeFakeDb();
+    const draft = await createDraft(db, [proofMatch]);
+    await dismissDraft(db, draft.id, { actor: 'Owner' });
+    const [line] = await listDrafts(db, { status: null });
+    expect(Object.keys(line).sort()).toEqual(['created_at', 'dismissed_at', 'id', 'included_count', 'sent_at', 'status', 'subject']);
+    expect(line).toMatchObject({ id: draft.id, status: 'dismissed', subject: draft.subject, included_count: 1 });
+    expect(line.dismissed_at).toBeTruthy();
+    expect(await getDraft(db, draft.id)).toMatchObject({ html: draft.html, matches: draft.matches, sent_by: 'Owner' });
   });
 
   test('listDrafts filters by status', async () => {

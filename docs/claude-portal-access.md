@@ -13,6 +13,7 @@ ask '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"query_custo
 - 401: no key, or it was renewed, deleted, switched off or ran out. Tell the owner to open Settings > Account > Access.
 - `area_off`: the owner turned that area off. Name the area. Never look for a way around it.
 - `find_admin_reads` finds an admin screen no other look-up covers; `read_admin_data` reads it.
+  This key opens about 420 screens and gets up to 200,000 characters. A screen that changes something, calls an outside or paid service, or hands out a file or a link stays closed. When a new screen should open too, run `npm run claude:open-reads` and commit the list.
 - To ask for a change: `find_changes` with a few words, look up the record's id, then `suggest_change` with `change`, `input` and `why` (the owner's own words). Only when the owner asked for it. One change per call. Then say it is waiting under "Waiting for you" in Ask Waves, never that it is done. It waits a day. Look the record up again to see whether it changed.
 - A staff document: `read_staff_document` gives its exact words, then `suggest_change` with `draft_staff_document`. The tap saves a draft. The owner issues it himself on the Staff documents page; say so.
 - No `suggest_change` in the list: "Make changes" is off, or the key is an old one.

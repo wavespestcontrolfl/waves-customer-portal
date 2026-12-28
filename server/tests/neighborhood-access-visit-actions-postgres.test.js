@@ -601,7 +601,8 @@ postgres('neighborhood gate codes from a visit', () => {
     });
     const [bell] = await bells(id);
     expect(bell).toMatchObject({ title: 'Schedule — check the gate code at Alder Run', body: 'Synthetic Tech changed a gate code.', read_at: null });
-    expect(JSON.stringify(bell)).not.toContain('5678');
+    // Its ids are random and can hold those four digits. Everything else, the link and the metadata included, must not.
+    expect(withoutIds(bell)).not.toContain('5678');
 
     // Read, then changed again: it rings again on the same row. The office's own answer closes it.
     await bells(id).update({ read_at: new Date() });

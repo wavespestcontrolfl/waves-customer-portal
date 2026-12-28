@@ -42,7 +42,7 @@ function soldRow(line) {
   const half = line.basisType === 'milestone' && (line.milestoneLabel || 'Milestone');
   return {
     key: line.id, name: line.planLabel, cents: line.commissionCents,
-    note: [dayLabel(line.paymentOn), half, `${line.rateBps / 100}% of ${centsToDollars(line.countedCents)}`, SALE_STATUS[line.status] || 'Open'].filter(Boolean).join(' · '),
+    note: [dayLabel(line.paymentOn), half, `${line.rateBps / 100}%${line.mixedRate ? ' and 5%' : ''} of ${centsToDollars(line.countedCents)}`, SALE_STATUS[line.status] || 'Open'].filter(Boolean).join(' · '),
   };
 }
 
@@ -65,7 +65,7 @@ function OwnerMoney({ board }) {
     stayRow(stayBonus),
   ].filter(Boolean);
   const coming = [
-    { name: 'Waiting for the second visit', cents: ladder?.prepayAwaitingVisit2Cents || 0 },
+    { name: 'Waiting for the first two visits', cents: ladder?.prepayAwaitingVisit2Cents || 0 },
     { name: 'Refunds off future commission', cents: -(ladder?.pendingRefundOffsetCents || 0) },
   ].filter(({ cents }) => cents !== 0);
   const sold = (leanV3?.fridayPay?.ownSoldPlanLines || []).map(soldRow);
@@ -175,7 +175,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
   </Card>;
 }
 
-// The ladder's start decides which one-time sales need a check, so saving it reloads the Sales card.
+// The ladder's start decides the rate a check locks, so saving it reloads the Sales card.
 export function SalesCards({ onSaved }) {
   const [starts, setStarts] = useState(0);
   return <><SalesCheck onSaved={onSaved} refresh={starts} /><LadderStart onSaved={() => { setStarts(n => n + 1); onSaved?.(); }} /></>;

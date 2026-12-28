@@ -2,6 +2,7 @@
 import React, { useState } from "react";
 import { X } from "lucide-react";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { adminFetch } from "../../utils/admin-fetch";
 import { Card, CardHeader, CardTitle, CardBody } from "../ui/Card";
 import { Button } from "../ui/Button";
@@ -22,7 +23,8 @@ const EMPTY_FORM = {
 const displayHost = (url) => String(url || "").replace(/^https?:\/\//, "");
 
 function PartnerRow({ row, busyId, onToggleActive, onToggleNotify, onRemove }) {
-  const busy = busyId === row.id;
+  // One change at a time: every row waits while one is being saved, so no tap is dropped unseen.
+  const busy = busyId != null;
   const links = [
     row.googleProfileUrl ? `Google: ${displayHost(row.googleProfileUrl)}` : null,
     row.websiteUrl ? `Web: ${displayHost(row.websiteUrl)}` : null,
@@ -124,6 +126,8 @@ export default function ReferralPartnersCard({ partners = [], partnerNotifySmsEn
   const [busyId, setBusyId] = useState(null);
   const [notice, setNotice] = useState(null);
   const { ask, dialog } = useAdminDialogs();
+  // A partner typed and not yet added: leaving the tab asks first.
+  useUnsavedLeaveGuard(JSON.stringify(form) !== JSON.stringify(EMPTY_FORM));
   const setField = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
   const handleAdd = async (e) => {
