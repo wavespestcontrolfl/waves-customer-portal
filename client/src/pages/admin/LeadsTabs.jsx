@@ -43,6 +43,7 @@ import {
   TablePagination,
   Textarea,
   UiSurface,
+  buttonStyles,
   cn,
   useConfirmDialog,
 } from "../../components/ui";
@@ -1478,7 +1479,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
         outcomes={desk.outcomes(estimate, leadToClose(person, estimate))}
       >
         {estimates.length > 0 && <div className="mb-3">{estimates.map((e) => desk.renderEstimate(e, leadToClose(person, e)))}</div>}
-        {customerId && <Button variant="ghost" className="-ml-4" onClick={() => desk.openHistory(customerId)}>Customer</Button>}
+        {customerId && <AdminLink href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`} className={buttonStyles({ variant: "ghost", className: "-ml-4" })}>Customer</AdminLink>}
         {lead && renderOpenLead(lead)}
       </PersonRow>
     );

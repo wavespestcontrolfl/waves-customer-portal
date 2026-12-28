@@ -84,6 +84,7 @@ import ChemicalReviewHoldBanner, {
 //   refund-error. Watch for decorative misuse.
 import { useState, useEffect, useCallback, useRef } from "react";
 import { cleanSearchInput } from "@search-query";
+import AdminLink from "../../components/admin/AdminLink";
 import { TierMark } from "../../components/admin/TierShield";
 import { splitInvoiceStatusWords } from "../../lib/invoiceSearchStatus";
 import {
@@ -1679,6 +1680,14 @@ function InvoiceRowFacts({ inv, lineItems, cardOnFile }) {
   const depositApplied = invoiceDepositCreditTotal(lineItems);
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-ui-body text-ink-secondary">
+      {inv.customer_id && (
+        <AdminLink
+          className="inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] no-underline u-focus-ring"
+          href={`/admin/customers?customerId=${encodeURIComponent(inv.customer_id)}`}
+        >
+          Customer
+        </AdminLink>
+      )}
       <span>
         {inv.title ||
           lineItems[0]?.description ||

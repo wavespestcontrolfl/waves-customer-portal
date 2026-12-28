@@ -11,8 +11,10 @@ import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 // V2 zinc system + components/ui; alert-fg is used for OVERDUE only.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatPhone } from "../../lib/formatPhone";
-import { ActionFeedback, Badge, Button, SearchInput, UiSurface, useConfirmDialog } from "../../components/ui";
+import { ActionFeedback, Badge, Button, buttonStyles, SearchInput, UiSurface, useConfirmDialog } from "../../components/ui";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
+import CallBridgeLink from "../../components/admin/CallBridgeLink";
+import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import AdminFollowThroughCards from "../../components/admin/AdminFollowThroughCards";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
@@ -155,11 +157,25 @@ export function proofQuote(row) {
 // Null for a customer whose profile this login cannot open (the server marks it).
 const profileHref = (row) => (row.customer_id && !row.profile_closed ? `/admin/customers?customerId=${encodeURIComponent(row.customer_id)}` : null);
 
+const phoneOf = (row) => (String(row.direction || "").startsWith("outbound") ? row.to_phone : row.from_phone);
+
 export function whoLabel(row) {
   const name = [row.customer_first_name, row.customer_last_name].filter(Boolean).join(" ");
   if (name) return name;
-  const phone = String(row.direction || "").startsWith("outbound") ? row.to_phone : row.from_phone;
-  return formatPhone(phone) || "Unknown caller";
+  return formatPhone(phoneOf(row)) || "Unknown caller";
+}
+
+// Call or text the person the promise is to, without opening the call first.
+function ContactButtons({ row }) {
+  const openMessages = useCustomerSms();
+  const phone = phoneOf(row);
+  const customer = { id: row.customer_id || null, firstName: row.customer_first_name || "", lastName: row.customer_last_name || "", phone };
+  return (
+    <>
+      <CallBridgeLink styledButton className={buttonStyles({ variant: "primary" })} phone={phone} customerName={whoLabel(row)} customerIdHint={row.customer_id}>Call</CallBridgeLink>
+      {openMessages && <Button onClick={() => openMessages(customer, { layout: "sheet" })}>Text</Button>}
+    </>
+  );
 }
 
 export function isOverdueNow(row, now = Date.now()) {
@@ -483,6 +499,7 @@ export default function OwedTabV2({ navigation }) {
               )}
               <div className="flex md:flex-wrap gap-2 u-mobile-slider u-action-row">
                 {state.enabled && <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Done</Button>}
+                {canOpenCall && phoneOf(row) && <ContactButtons row={row} />}
                 {canOpenCall && <Button onClick={() => openCall(row)}>Open call</Button>}
                 {state.enabled && <Button variant="ghost" disabled={busyId === row.id} onClick={() => dismiss(row)}>Dismiss</Button>}
               </div>
