@@ -103,7 +103,8 @@ postgres('records looked at once a week (live Postgres)', () => {
     await bill({ scheduled_service_id: await visit('2003-12-10', { property_id, service_type: 'Lawn Care Service' }) });
     await bill({ scheduled_service_id: await visit('2003-12-10', { property_id }), tax_amount: 7 });
     expect(await check('number_tax')).toEqual({ off: false, line: 'Sales tax, 90 days: all 3 bills have a property type, and the commercial ones their tax.' });
-    await bill({ scheduled_service_id: await visit('2003-12-10', { property_id }) });
+    // Taxed only at a business: the customer's own card has no type, so the property has to say it.
+    await bill({ scheduled_service_id: await visit('2003-12-10', { property_id, service_type: 'Monthly Mosquito Control Service' }) });
     await bill();
     const { line } = await check('number_tax');
     expect(line).toContain('1 bill for a commercial property with no tax, about $7 (Sample Customer)');
