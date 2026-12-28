@@ -34,7 +34,7 @@ const GEAR = {
   // The pump stays on the truck, so no Bring list has it: only the Brief and the SOP do, for how to run them (owner 2026-12-28).
   lawn_rig: { name: 'Udor KAPPA-55/GR5 Pump + Honda GX160', machine: 'Udor KAPPA-55/GR5 Pump + Honda GX160' },
   sprinkler_gauges: { name: 'Sprinkler gauges', machine: 'NYKKOLA sprinkler gauge' },
-  push_spreader: { name: 'LESCO spreader', machine: 'LESCO 50 lb broadcast spreader' },
+  push_spreader: { name: 'LESCO spreader', machine: 'LESCO 80 lb broadcast spreader (stainless)' },
   hand_spreader: { name: 'Hand spreader', machine: 'LESCO 5 lb handheld spreader' },
   mist_blower: { name: 'Invatech sprayer', machine: 'Invatech Italia Mister Duster' },
   eye_ear_protection: { name: 'Eye and ear protection', machine: 'eye-and-ear-protection' },

@@ -83,7 +83,8 @@ const Check = ({ card }) => <>
 
 function BedsCard({ product }) {
   return <RowCard title={product.use}>
-    <Item url={product.picture} name={product.name} note="All beds, two passes" value={pounds(product) || `${product.rate} lb per 1,000 sq ft`} />
+    <Item url={product.picture} name={product.name} note="All beds, two passes" value={pounds(product)} />
+    <OpenRow name="Measure" value={product.cups} />
     {product.scoops > 0 && <OpenRow name="Scoops" value={scoopText(product.scoops).replace(/ scoops?$/, "")} />}
   </RowCard>;
 }

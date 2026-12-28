@@ -114,6 +114,7 @@ describe('buildJobMatchClassification', () => {
   test('keeps every classification_method token <= 20 chars for varchar(20) column', () => {
     for (const token of [
       mileageService.AUTO_JOB_MATCH_METHOD,
+      mileageService.AUTO_JOB_RETURN_METHOD,
       mileageService.RATE_PENDING_JOB_METHOD,
       mileageService.AUTO_REVERTED_METHOD,
     ]) {
@@ -316,8 +317,8 @@ describe('revertAutoJobMatchedTrips & POST /admin/mileage/revert-auto-job-match'
       deps: { computeDailySummary: dailySpy, computeMonthlySummary: monthlySpy },
     });
 
+    expect(updateChain._state.whereIn).toEqual([['classification_method', ['auto_job_match', 'auto_job_return']]]);
     expect(updateChain._state.where).toEqual([
-      ['classification_method', 'auto_job_match'],
       ['trip_date', '>=', '2026-11-01'],
       ['trip_date', '<=', '2026-12-31'],
     ]);

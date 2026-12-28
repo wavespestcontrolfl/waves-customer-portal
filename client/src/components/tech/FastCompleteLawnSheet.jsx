@@ -151,7 +151,7 @@ import { surfactantSpotPlan, tankWarningsForRow } from '../../lib/lawn-tank-warn
 import { convertAmount, gallonsDose, gallonsOf, isGallonSpot, joinMix, mixKeyOf, mixesOf, weedSpotAsk, withLawnGallons } from '../../lib/lawn-weed-gallons';
 import WeedMixCard from './WeedMixCard';
 import { areaRateOf, tankRateOf } from '../../lib/spray-gallons';
-import { atLawnSize, inUsageUnit, isWorkedOut, lawnAmountText, lawnRateText, lawnSizeWarnings, lawnTank, rateWorkedOut, spotAmountText, visitLawnSqft } from '../../lib/lawn-sheet-rows';
+import { atLawnSize, dialText, inUsageUnit, isWorkedOut, lawnAmountText, lawnRateText, lawnSizeWarnings, lawnTank, rateWorkedOut, spotAmountText, visitLawnSqft } from '../../lib/lawn-sheet-rows';
 import SprayGallons, { LawnGallons } from './SprayGallons';
 import { spotTargetsOf, targetBodyFields } from '../../lib/lawn-spot-target';
 import { lastTreatedOfType, troubleAreasOf, troubleTypeOfProduct } from '../../lib/lawn-trouble-places';
@@ -2526,7 +2526,8 @@ function ProductDetails({ row, methods, lawnSqft, locked, onChange, editing }) {
   const shown = inUsageUnit(row);
   // The whole lawn is in the box above; a planned product's own different area is said here.
   const area = requirementOf(row)?.unit === 'sqft' ? areaOf(row, lawnSqft) : null;
-  const rate = lawnRateText(shown, rateOf(row) || rateWorkedOut(shown, area));
+  const putDown = rateOf(row) || rateWorkedOut(shown, area);
+  const rate = [lawnRateText(shown, putDown), dialText(shown, putDown)].filter(Boolean).join(' · ');
   const how = (row.added || !row.method) && <MethodSection row={row} methods={fittingChoices(methods, row.product, 'lawn', [row.plannedMethod, row.method])} locked={locked} onChange={onChange} layout="select" />;
   // A program spray is a spot spray; one added from the search can be moved to the whole lawn.
   if (isGallonSpot(row)) return <><SprayGallons row={row} locked={locked} onChange={onChange} />{!row.fromProtocol && how}</>;

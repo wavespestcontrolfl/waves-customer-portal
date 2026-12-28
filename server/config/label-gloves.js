@@ -6,24 +6,18 @@
  */
 // Nitrile is on the label's list, at 14 mil or more.
 const NITRILE_14 = [
-  '7969-210', // Termidor SC
-  '53883-279', // Taurus SC
-  '59639-226', // Certainty
   '100-1084', // Fusilade II
-  '432-1591', '101563-196', // Tetrino, and its number since Envu took the label over
   '91234-309', // Vendra II
   '8033-106', // TriStar 8.5 SL
   '74578-8', // Propizol
   '74578-10', '74578-12', // Tree-age G-4 and R10
   '100-1680', // Acelepryn Xtra
   '100-1448', // Medallion SC
-  '7969-272', // Drive XLR8
   '7969-295', // Trinity
   '89442-35', // Azoxy 50WDG Select
   '53883-433', // Quali-Pro Mefenoxam 2 AQ
   '1001-92', // Anuew EZ
   '228-610', // GrubOut
-  '101563-365', '279-3621', // Xonerate 2SC
   '64405-1', // Bora-Care: its label lists nitrile with no thickness; 14 mil is the owner's choice (2026-12-28)
 ];
 // Nitrile is not on the label's list. Barrier laminate is on every one of them.
@@ -31,7 +25,6 @@ const BARRIER_LAMINATE = [
   '59639-96', // Distance IGR
   '91234-58', // Defiance IGR
   '53883-371', // Quali-Pro Abamectin 0.15 EC
-  '93182-23', // Navigator SC
   '53883-431', // Quali-Pro Myclobutanil 20EW T&O
   '62719-542', // Dimension 2EW
   '53883-500', // Dithiopyr 2EW
@@ -40,7 +33,9 @@ const BARRIER_LAMINATE = [
 ];
 const GLOVES = new Map([...NITRILE_14.map((epa) => [epa, 'nitrile_gloves_14']), ...BARRIER_LAMINATE.map((epa) => [epa, 'laminate_gloves'])]);
 
-/** The gear key of the gloves a product's label asks for, or undefined when the disposable ones do. */
+// No line, the owner's call (2026-12-28), though each label asks for more than the disposable gloves: Taurus SC 53883-279, Termidor SC
+// 7969-210, Navigator SC 93182-23, Certainty 59639-226, Drive XLR8 7969-272, Tetrino 432-1591 and 101563-196, Xonerate 101563-365 and 279-3621.
+/** The gear key of the gloves to list for a product, or undefined for none. */
 const labelGloves = (product) => GLOVES.get(String(product.epa_reg_number || '').trim().split('-').slice(0, 2).join('-'));
 
 module.exports = { labelGloves };

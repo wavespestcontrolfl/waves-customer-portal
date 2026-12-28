@@ -101,8 +101,10 @@ describe('visit gear', () => {
     const gloves = (...products) => gearFor({ services: [{ name: 'Quarterly Pest Control' }], required: [[]], products })
       .filter(({ key }) => /gloves/.test(key)).map(({ name, note }) => [name, note]);
     // A distributor's number is the same label, and one product listed twice is said once.
-    const taurus = labelled('Taurus SC', '53883-279-1234');
-    expect(gloves(taurus, taurus, labelled('Termidor SC', '7969-210'))).toEqual([['14 mil nitrile gloves', 'For Taurus SC, Termidor SC']]);
+    const trinity = labelled('Trinity', '7969-295-1234');
+    expect(gloves(trinity, trinity, labelled('Medallion SC', '100-1448'))).toEqual([['14 mil nitrile gloves', 'For Trinity, Medallion SC']]);
+    // The owner left these off the list.
+    expect(gloves(labelled('Taurus SC', '53883-279'), labelled('Termidor SC', '7969-210'), labelled('Navigator SC', '93182-23'))).toEqual([]);
     // Bora-Care's label gives no thickness; the owner chose the 14 mil pair for it.
     expect(gloves(labelled('Bora-Care', '64405-1'))).toEqual([['14 mil nitrile gloves', 'For Bora-Care']]);
     // Used only if the pest is found: the gloves still have to be on the truck.

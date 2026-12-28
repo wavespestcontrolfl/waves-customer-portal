@@ -271,7 +271,7 @@ describe('catalog tools', () => {
   test('list_services does NOT exclude foam_drill/termite_pretreatment/rodent one-time keys — they are FORMERLY_PUBLIC_KEYS (quote-menu-only), never RETIRED_SALE_SERVICE_KEYS (codex P1 round 2)', async () => {
     const { FORMERLY_PUBLIC_KEYS } = require('../services/public-services-menu');
     const { RETIRED_SALE_SERVICE_KEYS } = require('../services/pricing-engine/retired-sale-catalog');
-    for (const key of ['foam_drill', 'termite_pretreatment', 'rodent_trapping_exclusion']) {
+    for (const key of ['foam_drill', 'termite_pretreatment', 'rodent_exclusion_only']) {
       expect(FORMERLY_PUBLIC_KEYS.has(key)).toBe(true);
       expect(RETIRED_SALE_SERVICE_KEYS.has(key)).toBe(false);
     }

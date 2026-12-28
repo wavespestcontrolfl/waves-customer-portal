@@ -6,7 +6,7 @@
 const logger = require('./logger');
 const { productThumb } = require('./product-thumbs');
 const { documentLink } = require('./protocol-product-documents');
-const { dosePlanForCard, BED_LB_PER_1000 } = require('./tree-shrub-dose-plan');
+const { dosePlanForCard, BED_CUPS } = require('./tree-shrub-dose-plan');
 const { dueKeyFor } = require('./tree-shrub-fast-context');
 const { labelGloves } = require('../config/label-gloves');
 const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
@@ -135,7 +135,7 @@ async function treeShrubCard(conn, step, visitId) {
     home: plan && { beds: plan.beds, palms: plan.palms, palmsOnFile: plan.palmsOnFile },
     palmSizes,
     spread: spreadKeys.map((key) => ({ key, kind: key === 'snapshot' ? 'beds' : 'palms', name: named(key).name, use: SPREAD[key], picture: pictureOf(key),
-      ...(BED_LB_PER_1000[key] && { rate: BED_LB_PER_1000[key] }), ...doseOf(key) })),
+      ...(BED_CUPS[key] && { cups: BED_CUPS[key] }), ...doseOf(key) })),
     finds,
     pictures: Object.fromEntries(Object.entries(PICTURES).map(([key, name]) => [key, productThumb(name)])),
     // How to run its sprayers, by the picture's key.

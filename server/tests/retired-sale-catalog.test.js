@@ -25,6 +25,7 @@ const REMOVED = [
   'honey_bee_removal', 'termite_monitoring', 'vehicle_roach_addon', 'new_customer_inspection',
   'pest_inspection', 'pest_initial_cleanout', 'rodent_general_one_time', 'area_addon_web_sweep',
   'trap_only_retainer_standard', 'trap_only_retainer_plus', 'trap_only_retainer_monthly',
+  'rodent_monitoring', 'rodent_wire_mesh', 'rodent_bird_box', 'rodent_trapping_exclusion', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation', 'wildlife_trapping',
 ];
 
 describe('RETIRED_SALE_SERVICE_KEYS', () => {
@@ -61,7 +62,7 @@ describe('RETIRED_SALE_SERVICE_KEYS', () => {
   });
 
   test('does not contain FORMERLY_PUBLIC_KEYS members that are still fully sold (codex P1 round 2)', () => {
-    for (const key of ['foam_drill', 'termite_pretreatment', 'rodent_trapping_exclusion']) {
+    for (const key of ['foam_drill', 'termite_pretreatment', 'rodent_exclusion_only']) {
       expect(RETIRED_SALE_SERVICE_KEYS.has(key)).toBe(false);
     }
   });
@@ -239,6 +240,9 @@ describe('client mirror of the label matcher (codex r30)', () => {
 
   test('a removed service is known by its whole name, never by a mention of it', () => {
     expect(['Fire Ant Treatment Service', 'pest inspection', 'Web Sweep Service', 'Plus Trap-Only Retainer Service'].map(retiredSaleKeyForLabel)).toEqual(['fire_ant', 'pest_inspection', 'area_addon_web_sweep', 'trap_only_retainer_plus']);
+    expect(['Rodent Trapping + Exclusion Service', 'Rodent Trapping & Exclusion', 'Rodent Trapping and Sanitation Service', 'Rodent Trapping, Exclusion & Sanitation Service', 'Monthly Rodent Bait Station Service', 'Roof-Entry Cover / Bird Box Service'].map(retiredSaleKeyForLabel))
+      .toEqual(['rodent_trapping_exclusion', 'rodent_trapping_exclusion', 'rodent_trapping_sanitation', 'rodent_trapping_exclusion_sanitation', 'rodent_monitoring', 'rodent_bird_box']);
+    expect(['Rodent Exclusion Service', 'Rodent Bait Station Service', 'Quarterly Rodent Bait Station Service', 'Rodent Sanitation Service — Light'].map(retiredSaleKeyForLabel)).toEqual([null, null, null, null]);
     expect(['Rodent Inspection Service', 'One-Time Lawn Pest Control Service', 'Rodent Trapping Service', 'Waves Assessment', 'Pest inspection and fire ants in back'].map(retiredSaleKeyForLabel)).toEqual([null, null, null, null, null]);
   });
 });

@@ -17,7 +17,7 @@ const products = [product("snap", "Snapshot 2.5TG"), product("palm", "LESCO 8-0-
 const dose = (productId, basis, extra) => ({ productId, basis, ifNeeded: false, skip: null, ...extra });
 const PLAN = {
   beds: { sqft: 1200, confirmed: true }, palms: { small: 1, medium: 2, large: 1 }, palmsOnFile: null, palmSizes,
-  doses: [dose("snap", "beds", { lb: 4.1, scoops: 4 }), dose("palm", "palms", { lb: 4.5, scoops: 4.5 }), dose("f13013", "beds", { ifNeeded: true, lb: 9, scoops: 9 })],
+  doses: [dose("snap", "beds", { cups: "1 cup per 100 sq ft", lb: 4.1, scoops: 4 }), dose("palm", "palms", { lb: 4.5, scoops: 4.5 }), dose("f13013", "beds", { ifNeeded: true, lb: 9, scoops: 9 })],
 };
 const show = (plan, props = {}) => render(
   <TreeShrubMixSheet colors={{}} card={{ serviceId: "visit-1", products, protocol: { procedure: { fieldGuide: { products: {}, mixRates } }, addons: [] }, treeShrubPlan: plan && { ...PLAN, ...plan } }} {...props}><p>Full cards</p></TreeShrubMixSheet>,
@@ -36,6 +36,7 @@ describe("the tree & shrub mix sheet", () => {
     const put = within(section("Put down"));
     expect(put.getByText("Spread 4 scoops")).toBeInTheDocument();
     expect(put.getByText("4.1 lb")).toBeInTheDocument();
+    expect(put.getByText("Spread 1 cup per 100 sq ft over all the beds, then water in.")).toBeInTheDocument();
     expect(put.getByText("Spread 4½ scoops")).toBeInTheDocument();
     expect(put.getByText("2 medium").nextSibling).toHaveTextContent("1 scoop each");
     expect(put.queryByText("LESCO 13-0-13")).toBeNull();

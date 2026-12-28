@@ -558,8 +558,8 @@ describe('admin customers route helpers', () => {
     // completion resolves the typed rodent_bait_station profile.
     expect(serviceCatalogMatch({ service: 'rodent_bait' }, serviceIndex)?.service_key).toBe('rodent_bait_quarterly');
     expect(serviceCatalogMatch({ name: 'Rodent Bait Stations' }, serviceIndex)?.service_key).toBe('rodent_bait_quarterly');
-    // Explicit monthly monitoring text keeps the monthly service.
-    expect(serviceCatalogMatch({ name: 'Monthly rodent monitoring' }, serviceIndex)?.service_key).toBe('rodent_monitoring');
+    // Bait stations are quarterly only, whatever an old line calls them.
+    expect(serviceCatalogMatch({ name: 'Monthly rodent monitoring' }, serviceIndex)?.service_key).toBe('rodent_bait_quarterly');
     // Bare "bait station" text no longer satisfies the termite pick — only
     // genuinely termite-worded lines do.
     expect(serviceCatalogMatch({ name: 'Termite bait stations' }, serviceIndex)?.service_key).toBe('termite_bait');
@@ -856,13 +856,6 @@ describe('admin customers route helpers', () => {
       disambiguatedIndex,
       { isRecurring: false },
     )).toBeNull();
-  });
-
-  test('rodent bait falls back to monthly monitoring when the catalog lacks the quarterly row', () => {
-    const legacyIndex = indexServicesForSchedule([
-      { id: 2, service_key: 'rodent_monitoring', name: 'Rodent Monitoring (Monthly)', short_name: 'Rodent Monitor' },
-    ]);
-    expect(serviceCatalogMatch({ service: 'rodent_bait' }, legacyIndex)?.service_key).toBe('rodent_monitoring');
   });
 
   test('tick-only lines resolve to tick_control, not the flea-only rebranded service (Codex P2)', () => {

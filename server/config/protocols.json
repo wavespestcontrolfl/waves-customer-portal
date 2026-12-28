@@ -5156,7 +5156,7 @@
         },
         "labelFacts": {
           "soldAreaNoun": "of bed",
-          "rate": "3.45 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Granular; water in.",
+          "rate": "1 cup per 100 sq ft of bed, about 3.45 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Granular; water in.",
           "ratePer1000": 3.45,
           "rateUnit": "lb",
           "area": "Bed square feet treated.",
@@ -5167,7 +5167,7 @@
           {
             "product": "Snapshot 2.5TG",
             "where": "Sold landscape bed square footage only",
-            "dose": "3.45 lb per 1,000 sq ft of bed (label range 2.3 to 4.6 by target weed; 1 lb = 3 cups). Weigh for bed area, apply in two crossing passes, and water in 1/2 in within 24 hours.",
+            "dose": "1 cup per 100 sq ft of bed, about 3.45 lb per 1,000 sq ft of bed (label range 2.3 to 4.6 by target weed; 1 lb = 3 cups). Apply in two crossing passes, and water in 1/2 in within 24 hours.",
             "limit": "Max 600 lb/acre (13.8 lb/1,000 sq ft) in 12 months; wait at least 60 days between applications at 3.45 lb or higher.",
             "epa": "62719-175"
           }

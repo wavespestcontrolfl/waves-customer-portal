@@ -85,12 +85,20 @@ const REMOVED_SERVICES = {
   trap_only_retainer_standard: 'Standard Trap-Only Retainer',
   trap_only_retainer_plus: 'Plus Trap-Only Retainer',
   trap_only_retainer_monthly: 'Monthly Trap-Only Retainer',
+  rodent_monitoring: 'Monthly Rodent Bait Station',
+  rodent_wire_mesh: 'Rodent Wire Mesh Exclusion',
+  rodent_bird_box: 'Roof-Entry Cover / Bird Box',
+  rodent_trapping_exclusion: 'Rodent Trapping & Exclusion',
+  rodent_trapping_sanitation: 'Rodent Trapping & Sanitation',
+  rodent_trapping_exclusion_sanitation: 'Rodent Trapping, Exclusion & Sanitation',
+  wildlife_trapping: 'Wildlife Trapping',
 };
 // The catalog's short names for them: a booking that types one still has its catalog row checked.
 const REMOVED_SHORT_NAMES = new Set(['lawn one-time', 'bed pre-emergent', 'lawn insect spot', 'lawn insect preventive', 'hardscape weed', 'fire ant yard', 'fire ants',
-  'honey bees', 'termite monitor', 'vehicle add-on', 'new cust insp', 'pest cleanout', 'rodent one-time', 'trap std', 'trap plus', 'trap monthly']);
+  'honey bees', 'termite monitor', 'vehicle add-on', 'new cust insp', 'pest cleanout', 'rodent one-time', 'trap std', 'trap plus', 'trap monthly',
+  'rodent monitor', 'wire mesh', 'bird box', 'trap + excl', 'trap + sanitize', 'full rodent bundle', 'wildlife trap']);
 const removedServiceKey = (text) => {
-  const name = text.trim().toLowerCase().replace(/\s+service$/, '');
+  const name = text.trim().toLowerCase().replace(/\s+service$/, '').replace(/ (?:\+|and) /g, ' & ');
   return Object.keys(REMOVED_SERVICES).find((key) => REMOVED_SERVICES[key].toLowerCase() === name) || null;
 };
 

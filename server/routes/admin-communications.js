@@ -5311,6 +5311,16 @@ function placeCallFromAlert({ body, technicianId }) {
   });
 }
 module.exports.placeCallFromAlert = placeCallFromAlert;
+// A technician's question about a customer's texts (services/intelligence-bar/tech-account-reads.js) runs the SAME handler as
+// GET /log, without an HTTP request, so it reads what Messages shows that login. `caller` is { techRole, technicianId }.
+// Resolves { status, json }; an error passed to next() rejects.
+const smsLogRoute = router.stack.find((layer) => layer.route?.path === '/log' && layer.route.methods.get).route;
+async function readSmsLog({ caller, query }) {
+  const { res, out } = collectedReply();
+  await smsLogRoute.stack.at(-1).handle({ ...caller, query }, res, (err) => { throw err; });
+  return { status: out.status, json: out.body };
+}
+module.exports.readSmsLog = readSmsLog;
 // The phone an office login's call rings first, as callHandler picks it, for the Intelligence Bar's card: { bridgePhone, own }.
 module.exports.staffBridgePhone = (technicianId) => resolveCallBridgePhone({ technicianId, adminPhone: process.env.ADAM_PHONE || '+19415993489' });
 // The like's text (POST /messages/:id/like): the same handler with the fields
