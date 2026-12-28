@@ -8501,7 +8501,7 @@ const InvoiceService = {
 
     // Annual-prepay coverage callout (null for ordinary invoices). Built from
     // the parsed line items so setup-fee-waived detection sees the real text.
-    const annual_prepay = await loadInvoiceAnnualPrepay({ ...invoice, line_items }, database);
+    const annual_prepay = await loadInvoiceAnnualPrepay({ ...invoice, line_items }, database, { customerDocument: true });
 
     return {
       ...invoice,

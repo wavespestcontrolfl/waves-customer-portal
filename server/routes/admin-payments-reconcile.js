@@ -286,7 +286,8 @@ function buildReconcilePaymentRecord(invoice, { invoiceId, collectedVia, collect
     amount: collectedAmount,
     status: 'paid',
     description: `Invoice ${invoice.invoice_number} — ${collectedVia}`,
-    payment_date: etDateString(),
+    // A verified Stripe charge is dated the day Stripe took the money, not the day it was matched here.
+    payment_date: etDateString(settledEpoch ? new Date(settledEpoch * 1000) : undefined),
     stripe_charge_id: stripeChargeId || null,
     processor: stripeChargeId ? 'stripe' : null,
     metadata: JSON.stringify({

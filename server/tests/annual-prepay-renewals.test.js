@@ -7064,6 +7064,8 @@ describe('createTermForAnnualPrepay born-already-paid reconcile', () => {
         // Coverage-window slide check (real-clock floor shifts this past-dated
         // fixture): empty columnInfo → no term_end column → slide skipped.
         query({ columnInfo: {} }),
+        // Paid late with every visit booked: the first-visit stamp's own column check.
+        query({ columnInfo: {} }),
         query({ returning: [TERM] }),
       ],
       scheduled_services: [

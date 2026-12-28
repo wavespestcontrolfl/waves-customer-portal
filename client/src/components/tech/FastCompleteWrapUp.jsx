@@ -49,7 +49,7 @@ import { isDictationPending } from '../../hooks/dictationPending';
 import VisitFollowUpComposer, { useVisitFollowUpComposerState } from './VisitFollowUpComposer';
 import { TimeOnSite } from './FastCompleteParts';
 import { onSiteMinutesOf } from '../../lib/on-site-time';
-import { Button, Checkbox, Input, Select } from '../ui';
+import { Button, Checkbox, Input, Select, buttonStyles, useUiDensity } from '../ui';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
 import '../../styles/tech-workflow.css';
 
@@ -421,13 +421,15 @@ function NextVisitBlock({ nextVisit, note, onNote }) {
 }
 
 function Visit1TrappingPrompt({ prompt }) {
+  // The link takes the shared button look and the size of the screen it is on (48px on the sheets).
+  const density = useUiDensity();
   if (!prompt) return null;
   return (
     <div className="tech-wrapup-block" role="region" aria-label="Same-day exclusion prompt">
       <span className="tech-product-editor-label">Quote exclusion today</span>
       {prompt.isAdmin && (
         <a
-          className="ui-btn ui-btn-secondary tech-visit-action"
+          className={buttonStyles({ variant: 'primary', density, className: 'tech-visit-action no-underline' })}
           href={prompt.href}
           target="_blank"
           rel="noopener noreferrer"

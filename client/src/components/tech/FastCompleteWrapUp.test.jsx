@@ -5,7 +5,10 @@
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { setDictationPending } from '../../hooks/dictationPending';
+import { UiSurface } from '../ui';
 import FastCompleteWrapUp, { Visit1TrappingExclusionPrompt, useWrapUp } from './FastCompleteWrapUp';
 
 const FOUR_FLAGS = { sendCompletionSms: true, requestReview: true, includePayLink: true, reviewTiming: 'auto' };
@@ -535,6 +538,9 @@ describe('Visit-1 rodent trapping same-day exclusion prompt', () => {
     expect(link.getAttribute('href')).toBe('/admin/pipeline?tab=new&serviceInterest=rodent_exclusion&customerId=cust-9');
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
+    // It does something, so it is the shared yellow button, not the retired white one.
+    expect(link.className).toContain('ui-btn-primary');
+    expect(link.className).not.toContain('ui-btn-secondary');
     expect(link.getAttribute('href')).not.toContain('Jane');
     expect(link.getAttribute('href')).not.toContain('Main');
     expect(document.body.textContent).not.toMatch(/\$/);
@@ -583,5 +589,37 @@ describe('Visit-1 rodent trapping same-day exclusion prompt', () => {
       />,
     );
     expect(screen.queryByRole('region', { name: 'Same-day exclusion prompt' })).toBeNull();
+  });
+
+  test('the Quote link takes the 48px field size on a Complete service sheet', () => {
+    setRole('admin');
+    render(
+      <UiSurface density="touch">
+        <Visit1TrappingExclusionPrompt service={{ id: 'svc-full-1', customerId: 'cust-77', serviceType: 'Rodent Trapping Service', completionProfile: { findingsType: 'rodent_trapping', serviceKey: 'rodent_trapping' } }} />
+      </UiSurface>,
+    );
+    const link = screen.getByRole('link', { name: 'Quote' });
+    expect(link.className).toContain('ui-action');
+    expect(link.className).toContain('ui-control-touch');
+  });
+});
+
+// jsdom lays nothing out, so these read the stylesheet. Measured in the browser 2026-12-28: the lawn, termite and
+// tree and shrub sheets held the wrap-up's Remove at 44px, and the bar's 40px mic had a 40px press area.
+describe('48px on every Complete service sheet', () => {
+  // vitest runs from client/ (the CI job and the repo's own scripts).
+  const css = readFileSync(path.resolve(process.cwd(), 'src/styles/tech-workflow.css'), 'utf8');
+  const body = (selector) => css.split('\n').find((line) => line.startsWith(`${selector} {`)) || '';
+
+  test('the lawn sheet class does not pull a wrap-up button under the wrap-up\'s own 48px', () => {
+    expect(body('.tech-wrapup .ui-action.tech-visit-action')).toContain('min-height: 48px');
+    expect(body('.tech-lawn-sheet .ui-action.tech-visit-action:where(:not(.tech-visit-close))')).toContain('min-height: 48px');
+    expect(body('.tech-lawn-sheet .ui-action.tech-visit-action.tech-protocol-addon-add')).toContain('min-height: 48px');
+  });
+
+  test('the 40px tools of a bar or note box have a 48px press area, and two of them do not overlap', () => {
+    expect(body('.tech-tap-tools button.ui-mic')).toContain('position: relative');
+    expect(body('.tech-tap-tools button.ui-mic::after')).toContain('inset: -5px');
+    expect(body('.tech-visit-note-row--inside .tech-visit-note-mic')).toContain('gap: 8px');
   });
 });
