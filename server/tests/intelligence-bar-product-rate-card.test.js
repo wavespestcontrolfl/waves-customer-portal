@@ -91,12 +91,30 @@ test('the lawn program yearly limit is left out while that program is off', asyn
   expect((await ask({})).yearly_limit).toBeUndefined();
 });
 
-test('a program product with no water on file gives its rate and no tank amount; an area still sizes it', async () => {
-  const inTank = await ask({ product_name: 'artavia', water_gal: 0.5 });
-  expect(inTank.uses[0].rates[0]).toMatchObject({ rate: '0.38 fl oz per 1,000 sq ft' });
-  expect(inTank.uses[0].rates[0].amount).toBeUndefined();
-  expect(inTank.uses[0].water_note).toMatch(/no tank amount/);
-  expect((await ask({ product_name: 'artavia', area_sqft: 1000 })).uses[0].rates[0]).toMatchObject({ amount: '0.38 fl oz', covers_sqft: 1000 });
+test('the nine lawn products size a tank from the water the owner set: 2 gal per 1,000 sq ft, and 1 for Celsius alone', async () => {
+  const names = ['Velista', 'Artavia 2 SC (Azoxy)', 'Celsius WG', 'Tetrino Insecticide', 'Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide', 'Acelepryn Insecticide', 'Blindside Herbicide', 'Dismiss 64 oz', 'Dispatch Sprayable Wetting Agent'];
+  for (const name of names) {
+    mockCatalog = [{ name, active: true, label_verified_at: VERIFIED }];
+    const { uses } = await ask({ product_name: name, water_gal: 4 });
+    for (const use of uses) {
+      const gallons = use.use === 'Weed spots, Celsius alone' ? 1 : 2;
+      expect([name, use.water]).toEqual([name, `${gallons} gal per 1,000 sq ft`]);
+      for (const { amount, covers_sqft } of use.rates) expect([Boolean(amount), covers_sqft]).toEqual([true, 4000 / gallons]);
+    }
+  }
+});
+
+test('Velista starts at 14.2 g for large patch, Acelepryn is for caterpillars only, and Dismiss says not on sand', async () => {
+  const card = async (name) => { mockCatalog = [{ name, active: true, label_verified_at: VERIFIED }]; return (await ask({ product_name: name, water_gal: 4 }, TECH)).uses; };
+  const velista = await card('Velista');
+  const large = velista.find(({ use }) => use === 'Large patch');
+  expect(large.rates.map(({ rate }) => parseFloat(rate))).toEqual([14.2, 17, 19.8]);
+  expect(large.rates[0]).toMatchObject({ start_here: true, amount: '28.4 g' });
+  expect(velista.find(({ use }) => use === 'Brown patch').rates.map(({ rate }) => parseFloat(rate))).toEqual([8.5, 11.3, 14.2]);
+  const acelepryn = await card('Acelepryn Insecticide');
+  expect(acelepryn.map(({ use }) => use)).toEqual(['Caterpillars (armyworms, cutworms, sod webworms)']);
+  expect(acelepryn[0].note).toMatch(/caterpillars only/i);
+  expect((await card('Dismiss 64 oz'))[0].warning).toMatch(/sand with under 1% organic matter/);
 });
 
 test('Strobe Pro in a backpack takes the label\'s 5 gal per 1,000 sq ft, so it stays under 0.62 fl oz a gallon', async () => {
