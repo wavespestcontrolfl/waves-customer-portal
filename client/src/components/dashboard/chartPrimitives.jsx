@@ -113,20 +113,6 @@ export function BarRow({ as: Component = 'div', label, value, share, color = CHA
   );
 }
 
-// Bars on one shared scale: the longest `amount` fills the track unless `max` is given.
-export function BarList({ rows, max = Math.max(...rows.map((row) => Number(row.amount) || 0)), label }) {
-  return (
-    <ul className="m-0 list-none space-y-3 p-0" aria-label={label}>
-      {rows.map((row) => (
-        <BarRow as="li" key={row.key || row.label} label={row.label} value={row.value} color={row.color}
-          share={max > 0 ? (row.amount / max) * 100 : 0}>
-          {row.note && <div className="mt-1 text-14 text-ink-secondary u-nums">{row.note}</div>}
-        </BarRow>
-      ))}
-    </ul>
-  );
-}
-
 // One bar split into the parts of a whole, each named with its own figure below.
 export function SplitBar({ parts }) {
   return (

@@ -12,6 +12,7 @@ import { adminFetch } from "../../utils/admin-fetch";
 import BoardRoster from "./board/BoardRoster";
 import TechnicianSheet from "./board/TechnicianSheet";
 import { useArrivals, useRoads, useRoutes } from "./board/routes";
+import { useStormWarnings } from "./board/stormWarnings";
 import { OVER } from "./board/whereabouts";
 
 const ALL = "all";
@@ -60,22 +61,36 @@ function useDrop({ selectedJobId, refreshTechs }) {
   return { dragging, said: useBetweenDrags(said, dragging), saved, drop, start: () => setDragging(true), end: () => setDragging(false) };
 }
 
-function BoardParts({ board, routes, roads, arrivals, shown, onShow, dropped, wide }) {
-  const { jobs, jobsById, selectedJobId, setSelectedJobId, refreshTechs } = board;
-  const { dragging, said, saved, drop, start, end } = dropped;
+// What is said above the map. It comes and goes between drags only.
+function BoardLines({ board, arrivals, storms, dropped: { dragging, said } }) {
   const late = useBetweenDrags(useLasting(board.boardStatus !== "live", LATE_MS), dragging);
   const unread = useBetweenDrags(arrivals.failed, dragging);
+  const unwarned = useBetweenDrags(storms.failed, dragging);
+  const warned = useBetweenDrags(storms.lines.join("\n"), dragging);
+  return (
+    <>
+      {warned && <ActionFeedback error className="mb-4 whitespace-pre-line font-medium">{warned}</ActionFeedback>}
+      {unwarned && <ActionFeedback error className="mb-4" onRetry={storms.read}>The storm warnings did not load.</ActionFeedback>}
+      {late && <ActionFeedback className="mb-4">The board may be out of date.</ActionFeedback>}
+      {said && <ActionFeedback error={said.error} className="mb-4">{said.text}</ActionFeedback>}
+      {unread && <ActionFeedback error className="mb-4" onRetry={arrivals.read}>The arrival times did not load.</ActionFeedback>}
+    </>
+  );
+}
+
+function BoardParts({ board, routes, roads, arrivals, shown, onShow, dropped, wide }) {
+  const { jobs, jobsById, selectedJobId, setSelectedJobId, refreshTechs } = board;
+  const { dragging, saved, drop, start, end } = dropped;
+  const storms = useStormWarnings();
   const one = routes.find((route) => route.tech.id === shown);
   const done = jobs.filter((job) => job.status === "completed" && (!one || job.technician_id === shown));
   const loose = one ? [] : jobs.filter((job) => !job.technician_id && !OVER.includes(job.status));
   return (
     <>
-      {late && <ActionFeedback className="mb-4">The board may be out of date.</ActionFeedback>}
-      {said && <ActionFeedback error={said.error} className="mb-4">{said.text}</ActionFeedback>}
-      {unread && <ActionFeedback error className="mb-4" onRetry={arrivals.read}>The arrival times did not load.</ActionFeedback>}
+      <BoardLines board={board} arrivals={arrivals} storms={storms} dropped={dropped} />
       <div className="flex flex-1 flex-col gap-4 lg:grid lg:grid-cols-[22rem_minmax(0,1fr)] lg:items-start lg:gap-6">
         <Card className="relative h-[22rem] shrink-0 overflow-hidden lg:sticky lg:top-40 lg:order-last lg:h-[calc(100dvh-16.5rem)]">
-          <DispatchMap routes={one ? [one] : routes} roads={roads} done={done} loose={loose} shown={shown} gestureHandling={wide ? "auto" : "greedy"}
+          <DispatchMap routes={one ? [one] : routes} roads={roads} storms={storms.areas} done={done} loose={loose} shown={shown} gestureHandling={wide ? "auto" : "greedy"}
             onOpenTech={onShow} onOpenJob={setSelectedJobId} drag={wide && !one ? { start, end, drop } : undefined} />
         </Card>
         {one

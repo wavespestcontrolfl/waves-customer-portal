@@ -32,10 +32,11 @@ describe("AdsFunnelAttributionCard", () => {
     expect(fetchMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Show funnel & sources" }));
 
-    expect(await screen.findByText("Acquisition funnel")).toBeInTheDocument();
+    expect(await screen.findByText("22 of 40 ad leads became finished jobs")).toBeInTheDocument();
     expect(screen.getAllByText("40")).toHaveLength(2);
     expect(screen.getByText("$7,200.00")).toBeInTheDocument();
     expect(screen.getByText("3.6x")).toBeInTheDocument();
+    expect(screen.getByText("Google Ads brings in the most, 69% of revenue")).toBeInTheDocument();
     expect(screen.getByText("Google Ads")).toBeInTheDocument();
     expect(screen.getByText("$5,000.00")).toBeInTheDocument();
     expect(screen.getByText("4.1x ROAS")).toBeInTheDocument();

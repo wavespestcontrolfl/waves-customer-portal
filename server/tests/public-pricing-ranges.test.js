@@ -6,8 +6,7 @@ const { computePublicPricingRanges, _internals } = require('../services/pricing-
 const EXPECTED_KEYS = [
   'general_pest_quarterly',
   'cockroach_treatment',
-  'german_roach_cleanout',
-  // No german_roach_initial: retired 2026-10-25 (owner), never published.
+  // No German roach row: one Cockroach Treatment for any roach (owner 2026-12-27).
   'bed_bug_treatment',
   'mosquito_program',
   'wasp_hornet_removal',

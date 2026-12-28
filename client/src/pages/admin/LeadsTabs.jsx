@@ -1478,7 +1478,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
         outcomes={desk.outcomes(estimate, leadToClose(person, estimate))}
       >
         {estimates.length > 0 && <div className="mb-3">{estimates.map((e) => desk.renderEstimate(e, leadToClose(person, e)))}</div>}
-        {customerId && <Button variant="ghost" className="-ml-4" onClick={() => desk.openHistory(customerId)}>Customer</Button>}
+        {customerId && <AdminLink href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`} className="inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] no-underline u-focus-ring">Customer</AdminLink>}
         {lead && renderOpenLead(lead)}
       </PersonRow>
     );

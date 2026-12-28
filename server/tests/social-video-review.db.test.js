@@ -29,7 +29,7 @@ const postgres = SKIP ? describe.skip : describe;
 
 postgres('the office reviewing social videos', () => {
   const db = require('../models/db');
-  const { waiting, post, retry, reject } = require('../services/social-videos/review');
+  const { waiting, post, postFinished, retry, reject } = require('../services/social-videos/review');
   const { engagementTargets } = require('../services/social-engagement');
   const BOTH = { platforms: ['instagram', 'facebook'], caption: 'A nest came down today.' };
   let id;
@@ -181,6 +181,90 @@ postgres('the office reviewing social videos', () => {
     await expect(post(id, BOTH)).rejects.toMatchObject({ status: 400, message: 'Claims safety' });
     expect(mockReel).not.toHaveBeenCalled();
     expect(await sites()).toEqual({});
+  });
+
+  describe('by itself', () => {
+    const CAPTION = 'A nest came down today.';
+    let visit;
+    let customer;
+    const finish = (change) => db('scheduled_services').where({ id: visit }).update(change);
+    beforeEach(async () => {
+      process.env.GATE_SOCIAL_VIDEOS = 'true';
+      [{ id: customer }] = await db('customers').insert({ first_name: 'Test', last_name: 'Clip', phone: `941555${Date.now() % 10000}` }).returning('id');
+      [{ id: visit }] = await db('scheduled_services')
+        .insert({ customer_id: customer, scheduled_date: '2026-12-27', service_type: 'Pest Control', status: 'completed' }).returning('id');
+      await db('social_videos').where({ id }).update({ scheduled_service_id: visit, caption: CAPTION });
+    });
+    afterEach(async () => {
+      delete process.env.GATE_SOCIAL_VIDEOS;
+      await db('scheduled_services').where({ customer_id: customer }).del();
+      await db('customers').where({ id: customer }).del();
+    });
+
+    it('posts a finished video to every open site, once', async () => {
+      await postFinished();
+      await postFinished();
+      expect(await sites()).toEqual({ instagram: 'posted', facebook: 'posted' });
+      expect(await status()).toBe('posted');
+      expect(mockReel.mock.calls).toEqual([[CAPTION, 'https://storage.test/v.mp4']]);
+      expect(mockFacebook).toHaveBeenCalledTimes(1);
+    });
+
+    it('posts once when two servers look at the same moment', async () => {
+      await Promise.all([postFinished(), postFinished()]);
+      expect(mockReel).toHaveBeenCalledTimes(1);
+      expect(mockFacebook).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not ask a site again that did not take the video', async () => {
+      mockReel.mockRejectedValue(new Error('Instagram media 400: no'));
+      await postFinished();
+      await postFinished();
+      expect(await sites()).toEqual({ instagram: 'failed', facebook: 'posted' });
+      expect(mockReel).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['its visit is not completed', () => finish({ status: 'on_site' })],
+      ['it is held', () => db('social_videos').where({ id }).update({ status: 'held' })],
+      ['posting is paused', () => mockReady.mockResolvedValue({ ready: false })],
+      ['the gate is off', () => { delete process.env.GATE_SOCIAL_VIDEOS; }],
+    ])('waits while %s', async (_name, set) => {
+      await set();
+      await postFinished();
+      expect(await sites()).toEqual({});
+      expect(mockReel).not.toHaveBeenCalled();
+    });
+
+    it('stops before the next video when posting is paused while one goes up', async () => {
+      const [next] = await db('scheduled_services')
+        .insert({ customer_id: customer, scheduled_date: '2026-12-27', service_type: 'Pest Control', status: 'completed' }).returning('id');
+      await video({ scheduled_service_id: next.id, caption: CAPTION });
+      mockReel.mockImplementation(async () => { mockReady.mockResolvedValue({ ready: false }); return REEL; });
+      await postFinished();
+      expect(mockReel).toHaveBeenCalledTimes(1);
+      expect(await status()).toBe('ready');
+    });
+
+    it('leaves a video alone that the office posted meanwhile, when it may already be on the site', async () => {
+      mockFacebook.mockRejectedValue(new Error('timed out'));
+      mockJudge.mockImplementationOnce(async () => {
+        await send({ platforms: ['facebook'], caption: CAPTION });
+        return { ok: true, compliant: true, violations: [] };
+      });
+      await postFinished();
+      expect(mockFacebook).toHaveBeenCalledTimes(1);
+      expect(await sites()).toEqual({ facebook: 'unsure' });
+    });
+
+    it('leaves refused words with the office, headline included, and does not ask again', async () => {
+      mockJudge.mockResolvedValue({ ok: true, compliant: false, violations: ['Claims a permanent fix'] });
+      await postFinished();
+      await postFinished();
+      expect(mockJudge.mock.calls).toEqual([[`Wasps\n${CAPTION}`]]);
+      expect(await sites()).toEqual({});
+      expect((await waiting()).videos).toMatchObject([{ status: 'ready', problems: [{ text: 'Claims a permanent fix' }] }]);
+    });
   });
 
   it('rejects a video, but calls one that may be on a site posted', async () => {

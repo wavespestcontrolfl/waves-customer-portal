@@ -278,3 +278,102 @@ it("another photo drops the answer; a read that failed keeps the photos", async 
   expect(screen.getByRole("alert")).toHaveTextContent("Could not read the photos. Try again.");
   expect(screen.getAllByRole("img")).toHaveLength(2);
 });
+
+const noSignal = async () => { throw new TypeError("Failed to fetch"); };
+const WAITS = "No signal. The photos wait on this phone. Open Diagnose here again to read them.";
+const signalBack = () => act(async () => { answers["/tech/snap-id/read"] = async () => reply({ id: "r1", readAt: "2026-12-27T12:00:00Z", result }); window.dispatchEvent(new Event("online")); });
+const reads = () => sent("/tech/snap-id/read").length;
+
+it("with no signal the photos wait, and are read once when it is back", async () => {
+  answers["/tech/snap-id/read"] = noSignal;
+  await diagnose({ line: "pest", visitId: "wait-1" }, "a", "b");
+  expect(screen.getByRole("alert")).toHaveTextContent(WAITS);
+  await signalBack();
+  expect(await screen.findByRole("button", { name: /^Ghost Ant/ })).toBeVisible();
+  expect(sent("/tech/snap-id/read")[1]).toEqual(sent("/tech/snap-id/read")[0]);
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  expect(reads()).toBe(2);
+});
+
+it("photos left waiting are read when Diagnose is next opened on that visit, and on no other", async () => {
+  answers["/tech/snap-id/read"] = noSignal;
+  await diagnose({ line: "pest", visitId: "wait-2" });
+  cleanup();
+  await signalBack();
+  render(<PhotoDiagnosis line="pest" visitId="wait-3" onClose={vi.fn()} />);
+  await act(async () => {});
+  expect(reads()).toBe(1);
+  cleanup();
+  render(<PhotoDiagnosis line="pest" visitId="wait-2" onClose={vi.fn()} />);
+  expect(await screen.findByRole("button", { name: /^Ghost Ant/ })).toBeVisible();
+  expect(screen.getByAltText("Photo 1")).toBeVisible();
+  cleanup();
+  render(<PhotoDiagnosis line="pest" visitId="wait-2" onClose={vi.fn()} />);
+  await act(async () => {});
+  expect(reads()).toBe(2); // read once, so nothing waits any more
+});
+
+it("another login never gets photos left waiting, and one taken off is not read", async () => {
+  localStorage.setItem("waves_admin_user", JSON.stringify({ id: "adam" }));
+  answers["/tech/snap-id/read"] = noSignal;
+  await diagnose({ line: "pest", visitId: "wait-4" });
+  cleanup();
+  localStorage.setItem("waves_admin_user", JSON.stringify({ id: "matt" }));
+  await signalBack();
+  render(<PhotoDiagnosis line="pest" visitId="wait-4" onClose={vi.fn()} />);
+  await act(async () => {});
+  expect(reads()).toBe(1);
+  cleanup();
+  answers["/tech/snap-id/read"] = noSignal;
+  await diagnose({ line: "pest", visitId: "wait-5" });
+  await tap("Remove photo 1");
+  await signalBack();
+  expect(reads()).toBe(2);
+});
+
+it("a read the server refused does not wait: it was no signal problem", async () => {
+  answers["/tech/snap-id/read"] = async () => reply({ error: "Could not read the photos. Try again." }, false);
+  await diagnose({ line: "pest", visitId: "wait-6" });
+  await signalBack();
+  expect(reads()).toBe(1);
+});
+
+it("waiting photos the server then refuses are not sent again without a tap, unless the sign-in ran out", async () => {
+  const reopen = async (visitId) => { cleanup(); render(<PhotoDiagnosis line="pest" visitId={visitId} onClose={vi.fn()} />); await act(async () => {}); };
+  const refuse = (status) => { answers["/tech/snap-id/read"] = async () => ({ ...reply({ error: "Not now." }, false), status }); };
+  answers["/tech/snap-id/read"] = noSignal;
+  await diagnose({ line: "pest", visitId: "wait-7" });
+  refuse(503);
+  await reopen("wait-7");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Not now.");
+  expect(screen.getByAltText("Photo 1")).toBeVisible(); // still there for a tap
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  await reopen("wait-7");
+  expect(reads()).toBe(2);
+  cleanup();
+  answers["/tech/snap-id/read"] = noSignal;
+  await diagnose({ line: "pest", visitId: "wait-8" });
+  refuse(401);
+  await reopen("wait-8");
+  await reopen("wait-8");
+  expect(reads()).toBe(5);
+});
+
+it("photos stay with the login that sent them when it signs out before the read fails", async () => {
+  const login = (id) => localStorage.setItem("waves_admin_user", JSON.stringify({ id }));
+  let fail;
+  login("adam");
+  answers["/tech/snap-id/read"] = () => new Promise((_ok, no) => { fail = () => no(new TypeError("Failed to fetch")); });
+  await diagnose({ line: "pest", visitId: "wait-9" });
+  login("matt");
+  await act(async () => { fail(); });
+  cleanup();
+  await signalBack();
+  render(<PhotoDiagnosis line="pest" visitId="wait-9" onClose={vi.fn()} />);
+  await act(async () => {});
+  expect(reads()).toBe(1);
+  cleanup();
+  login("adam");
+  render(<PhotoDiagnosis line="pest" visitId="wait-9" onClose={vi.fn()} />);
+  expect(await screen.findByRole("button", { name: /^Ghost Ant/ })).toBeVisible();
+});

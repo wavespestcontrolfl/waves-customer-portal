@@ -40,7 +40,6 @@ const RODENT_FAMILY = ['rodent_bait_program', 'rodent_trapping', 'rodent_exclusi
 const GENERAL_PEST = ['general_pest_quarterly', 'one_time_pest'];
 const MOSQUITO = ['mosquito_program', 'one_time_mosquito'];
 const LAWN = ['lawn_care_program', 'one_time_lawn'];
-const GERMAN_ROACH = ['german_roach_cleanout'];
 
 // Canonical service phrase → the feed rows that price exactly that service.
 // Phrases are in normalized form (lowercase, "&" → "and", punctuation and
@@ -96,8 +95,8 @@ const CANONICAL_PRICE_PHRASES = Object.freeze({
   'cockroach control': ['cockroach_treatment'],
   'roach control': ['cockroach_treatment'],
   'cockroach treatment': ['cockroach_treatment'],
-  'german roach treatment': GERMAN_ROACH,
-  'german cockroach treatment': GERMAN_ROACH,
+  'german roach treatment': ['cockroach_treatment'],
+  'german cockroach treatment': ['cockroach_treatment'],
   'palm injection': ['palm_injection'],
   'palm tree injection': ['palm_injection'],
 });

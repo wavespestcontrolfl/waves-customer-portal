@@ -52,6 +52,8 @@ import { lazyPanel } from "../../components/LazyPanel";
 import { buildOnSiteMessageTarget } from "../../components/schedule/OnSiteContactRow";
 import { createPortal } from "react-dom";
 import { VisitDetailsContext } from "../../components/schedule/VisitDetailsButton";
+import { CustomerRecordContext } from "../../components/tech/FastCompleteHeaderParts";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import {
   DispatchOfflineBanner,
@@ -752,6 +754,28 @@ function useScheduleCalendar(params, calendarRef, place, isMobile) {
   return { date, setDate, viewMode: isMobile ? "day" : mode, setViewMode };
 }
 
+// What waits behind an open sheet and comes back when it closes: the Brief behind Details, and a Complete form behind
+// Details or the customer's record. `brief` is cleared by an action that changes the visit or leaves for another screen.
+function useWayBack({ detailService, setDetailService, setProtocolService }) {
+  const brief = useRef(null);
+  const [record, setRecord] = useState(null);
+  useEffect(() => { if (!detailService) brief.current = null; }, [detailService]);
+  useUnsavedLeaveGuard(Boolean(record?.overForm), "Leave the open Complete form?");
+  return {
+    brief,
+    openRecord: (customerId) => setRecord({ customerId, overForm: true }),
+    openAudit: (svc) => setRecord({ customerId: svc.customerId || svc.customer_id, tab: "services", visitId: svc.id }),
+    waiting: Boolean(detailService || record),
+    closeDetails: () => {
+      if (brief.current) setProtocolService(brief.current);
+      setDetailService(null);
+    },
+    record: record?.customerId && (
+      <Customer360ProfileV2 customerId={record.customerId} initialTab={record.tab} initialScheduledServiceId={record.visitId} onClose={() => setRecord(null)} />
+    ),
+  };
+}
+
 function useScheduleCustomer(isAdminRole) {
   const navigate = useNavigate();
   const [sidebarService, setSelectedScheduleService] = useState(null);
@@ -1059,7 +1083,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     setProtocolSection("lawn_plan");
     setProtocolService(svc);
   };
-  const [auditContext, setAuditContext] = useState(null);
+  const wayBack = useWayBack({ detailService, setDetailService, setProtocolService });
   const { selectedScheduleService, setSelectedScheduleService, openScheduleCustomer, openListCustomer } = useScheduleCustomer(isAdminRole);
   const ibSelectedService = [detailService, selectedScheduleService, editingService, rescheduleService, completingService, treeShrubFastService, lawnReserviceFastService, shortFormService, lawnFastService, pestFastService, continueProjectService].find(Boolean);
   usePublishIntelligenceBarPageData({
@@ -1359,6 +1383,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   // visit or leaves for another screen (move, cancel, billing, edit, checkout,
   // treatment plan, book next) closes it too, so it never completes a stale row.
   const closeFastSheetsBehindDetails = () => {
+    wayBack.brief.current = null;
     [setPestFastService, setTreeShrubFastService, setLawnReserviceFastService, setShortFormService, setLawnFastService, setAssessmentFastService].forEach((set) => set(null));
   };
   // Close the body-level details portal before opening the next panel.
@@ -1385,7 +1410,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
     request: adminFetch,
     operatorId: fastCompleteOperatorId,
     onFullForm: (service) => handleComplete(service, { fullForm: true }),
-    suspended: !!detailService,
+    suspended: wayBack.waiting,
   };
   // The props a Fast Complete sheet is opened with, for a schedule row: one builder per sheet
   // (the lawn sheet's, lawnSheetService, has its own module).
@@ -1664,7 +1689,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   const technicians = safeData.technicians || [];
   const reminderCtx = buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, setShowBlockModal });
   const { inlineReminderIds } = reminderCtx;
-  const zoneColors = safeData.zoneColors || {};
 
   // Stats source by viewMode:
   //   - Day:           single-day `services` from /admin/schedule?date=X.
@@ -1916,12 +1940,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
               onProtocol={(svc) => setProtocolService(svc)}
               onTreatmentPlan={openTreatmentPlan}
               onViewCustomer={openScheduleCustomer}
-              onViewAudit={(svc) =>
-                setAuditContext({
-                  customerId: svc.customerId || svc.customer_id,
-                  scheduledServiceId: svc.id,
-                })
-              }
+              onViewAudit={wayBack.openAudit}
               onChange={() => fetchSchedule(date)}
               onDateChange={setDate}
               showOpenHours={canBook}
@@ -1954,12 +1973,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
             onEnRoute={handleEnRoute} onMessage={openCustomerMessages} onMessageLate={messageLate}
             onOpenStopMenu={setStopMenuService}
             onProtocol={(svc) => setProtocolService(svc)}
-            onViewAudit={(svc) =>
-              setAuditContext({
-                customerId: svc.customerId || svc.customer_id,
-                scheduledServiceId: svc.id,
-              })
-            }
+            onViewAudit={wayBack.openAudit}
           />
           </DaySwipe>
           )}
@@ -1967,9 +1981,10 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       )}
 
       {/* Modals — V1 components, unchanged */}
+      <CustomerRecordContext.Provider value={wayBack.openRecord}>
       <Suspense fallback={null}>
       {closingVisit && <VisitCloseoutSheet
-        key={closingVisit.visitId} visitId={closingVisit.visitId} openedFrom={closingVisit} operatorId={fastCompleteOperatorId}
+        suspended={wayBack.waiting} key={closingVisit.visitId} visitId={closingVisit.visitId} openedFrom={closingVisit} operatorId={fastCompleteOperatorId}
         onClose={() => setClosingVisit(null)}
         onSaved={() => {
           setScheduleRefreshKey((value) => value + 1);
@@ -1978,6 +1993,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       />}
       {completingService && (
         <CompletionPanel
+          suspended={wayBack.waiting}
           service={completingService}
           onClose={closeCompletionPanel}
           onSubmit={handleCompleteSubmit}
@@ -2068,7 +2084,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           // sheet stays mounted (suspended) so its entries survive, and comes back
           // when Details closes (owner 2026-10-09).
           onViewDetails={detailsOf(treeShrubFastService)}
-          suspended={!!detailService}
+          suspended={wayBack.waiting}
         />
       )}
       <RoutedFastSheet
@@ -2146,7 +2162,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           // sheet stays mounted (suspended) so its entries survive, and comes back
           // when Details closes (owner 2026-10-09).
           onViewDetails={detailsOf(assessmentFastService)}
-          suspended={!!detailService}
+          suspended={wayBack.waiting}
         />
       )}
       {pestFastService && (
@@ -2177,11 +2193,12 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           // sheet stays mounted (suspended) so its entries survive, and comes back
           // when Details closes (owner 2026-10-09).
           onViewDetails={detailsOf(pestFastService)}
-          suspended={!!detailService}
+          suspended={wayBack.waiting}
         />
       )}
       {projectService && (
         <CreateProjectModal
+          suspended={wayBack.waiting}
           theme="light"
           presentation="sheet"
           defaultCustomerId={projectService.customerId}
@@ -2405,7 +2422,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       )}
       {protocolService && (
         <ProtocolPanel
-          service={protocolService} dayServices={services} onOpenDetails={setDetailService}
+          service={protocolService} dayServices={services} onOpenDetails={(visit) => { wayBack.brief.current = protocolService; setDetailService(visit); }}
           initialSection={protocolSection}
           onLawnSaved={rereadChecks}
           onClose={() => { setProtocolService(null); setProtocolSection(null); }}
@@ -2419,7 +2436,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           // lands here too) sees no office-only controls the server refuses.
           adminActions={verifiedRole === "admin"} canEditPrice={safeData.techPriceChanges} canCancel={safeData.techCancelVisits}
           openCancelPanel={cancelPanelFor === detailService}
-          onClose={() => setDetailService(null)}
+          onClose={wayBack.closeDetails}
           onMessage={(svc) => { closeFastSheetsBehindDetails(); openCustomerMessages(svc); }}
           onMessageOnSite={(svc, contact) => { closeFastSheetsBehindDetails(); openOnSiteMessages(svc, contact); }}
           // GATE_TECH_PRICE_CHANGES: a technician's Edit is the visit's price; the office's is the whole appointment.
@@ -2730,14 +2747,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
           }}
         />
       )}
-      {auditContext?.customerId && (
-        <Customer360ProfileV2
-          customerId={auditContext.customerId}
-          initialTab="services"
-          initialScheduledServiceId={auditContext.scheduledServiceId}
-          onClose={() => setAuditContext(null)}
-        />
-      )}
+      {wayBack.record}
       {selectedScheduleService && (
         <ScheduleCustomerSidebar service={selectedScheduleService} canCancel={safeData.techCancelVisits} onClose={() => setSelectedScheduleService(null)} onMessageOnSite={openOnSiteMessages}
           onEdit={(svc) => {
@@ -2776,6 +2786,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
         />
       )}
       </Suspense>
+      </CustomerRecordContext.Provider>
       <ScheduleMessageSheet
         target={messageTarget}
         isAdmin={isAdminRole}

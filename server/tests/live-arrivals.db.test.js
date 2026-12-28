@@ -18,6 +18,7 @@ maybeDescribe('live arrivals (live Postgres)', () => {
   const NOW = new Date('2031-01-15T14:30:00Z');
   const A = { lat: 27.52, lng: -82.45 };
   const B = { lat: 27.4, lng: -82.5 };
+  const CALM = { rain: null, storms: false, wind: null, heat: null };
   const TRUCK = { lat: 27.48, lng: -82.45 };
 
   beforeAll(async () => {
@@ -48,9 +49,9 @@ maybeDescribe('live arrivals (live Postgres)', () => {
     expect(arrivals[idle.id]).toBeUndefined();
     expect(arrivals[one.id].map((stop) => stop.job_id)).toEqual([first.id, second.id]);
     // The position is older than the stop they finished at A since, so the first of these two is where they stand.
-    expect(arrivals[one.id][0]).toEqual({ job_id: first.id, arrival_min: 9 * 60 + 30, late: false, rain: null });
+    expect(arrivals[one.id][0]).toEqual({ job_id: first.id, arrival_min: 9 * 60 + 30, late: false, ...CALM });
     expect(arrivals[one.id][1].arrival_min).toBe(11 * 60);
-    expect(arrivals[two.id]).toEqual([{ job_id: other.id, arrival_min: 13 * 60, late: false, rain: null }]);
+    expect(arrivals[two.id]).toEqual([{ job_id: other.id, arrival_min: 13 * 60, late: false, ...CALM }]);
   });
 
   it('counts from where the truck is', async () => {
@@ -59,10 +60,10 @@ maybeDescribe('live arrivals (live Postgres)', () => {
     await trx('tech_status').insert({ tech_id: tech.id, status: 'en_route', ...TRUCK, location_updated_at: new Date() });
     const stop = await visit(tech, customer, '08:00', B, { status: 'en_route' });
     const arrivals = await loadLiveArrivals({ conn: trx, now: NOW });
-    expect(arrivals[tech.id]).toEqual([{ job_id: stop.id, arrival_min: 9 * 60 + 30 + driveMin(TRUCK, B), late: false, rain: null }]);
+    expect(arrivals[tech.id]).toEqual([{ job_id: stop.id, arrival_min: 9 * 60 + 30 + driveMin(TRUCK, B), late: false, ...CALM }]);
   });
 
-  it('gives each stop the chance of rain in its own area at the hour they get there, without the paid backup', async () => {
+  it('gives each stop the weather in its own area at the hour they get there, without the paid backup', async () => {
     const tech = await add('technicians', { name: 'Sample Rain' });
     const customer = await add('customers', { first_name: 'Sample', last_name: 'Wet', phone: '+15555550102', address_line1: '3 Sample St', city: 'Venice', state: 'FL', zip: '34285' });
     await trx('tech_status').insert({ tech_id: tech.id, status: 'idle', ...TRUCK, location_updated_at: new Date() });
@@ -70,11 +71,12 @@ maybeDescribe('live arrivals (live Postgres)', () => {
     const late = await visit(tech, customer, '08:00', TRUCK, { route_order: 1 });
     const north = await visit(tech, customer, '13:00', A, { route_order: 2, service_address_line1: '9 Other St', service_address_city: 'Parrish', service_address_zip: '34219' });
     const unread = await visit(tech, customer, '15:00', A, { route_order: 3, service_address_line1: '8 Other St', service_address_city: 'Sarasota', service_address_zip: '34236' });
-    const hour = (h, rainChance) => ({ startTime: `2031-01-15T${h}:00:00-05:00`, rainChance });
-    const byLat = { [ZONE_COORDS.venice_north_port.lat]: [hour('08', 90), hour('09', 20), hour('13', 30)], [ZONE_COORDS.parrish.lat]: [hour('09', 10), hour('13', 70)] };
+    const hour = (h, rainChance, more) => ({ startTime: `2031-01-15T${h}:00:00-05:00`, rainChance, ...more });
+    const byLat = { [ZONE_COORDS.venice_north_port.lat]: [hour('08', 90), hour('09', 20, { shortForecast: 'Slight Chance T-storms', windMph: 24, windGustMph: 29, temperatureF: 88, relativeHumidity: 60 }), hour('13', 30)], [ZONE_COORDS.parrish.lat]: [hour('09', 10), hour('13', 70, { shortForecast: 'Showers And Thunderstorms', windMph: 26, windGustMph: 34, temperatureF: 95, relativeHumidity: 60 })] };
     forecast.getNwsHourlyRain.mockImplementation(async (lat) => byLat[lat] || null);
     const arrivals = await loadLiveArrivals({ conn: trx, now: NOW });
-    expect(arrivals[tech.id].map((stop) => [stop.job_id, stop.rain])).toEqual([[late.id, 20], [north.id, 70], [unread.id, null]]);
+    const weather = arrivals[tech.id].map(({ job_id, rain, storms, wind, heat }) => [job_id, { rain, storms, wind, heat }]);
+    expect(weather).toEqual([[late.id, { ...CALM, rain: 20 }], [north.id, { rain: 70, storms: true, wind: 34, heat: 113 }], [unread.id, CALM]]);
     expect(forecast.getHourlyRainOutlook).not.toHaveBeenCalled();
   });
 });

@@ -8627,12 +8627,10 @@ function initScheduledJobs() {
         if (result.blogCount > 0 || result.socialCount > 0) {
           logger.info(`Content scheduler: ${result.blogCount} blog(s), ${result.socialCount} social post(s) published`);
         }
-        if (result.socialSkipped) {
-          // social portion was skipped by feature flag — don't log noise
-        }
         // Re-drive newsletter social shares stranded by a crash between
         // send-completion and the fire-and-forget share in sendCampaign.
         await ContentScheduler.retryStrandedNewsletterShares();
+        await require('./social-videos/review').postFinished();
       });
     } catch (err) {
       logger.error(`Content scheduler failed: ${err.message}`);

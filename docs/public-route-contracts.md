@@ -5294,6 +5294,8 @@ Technician booking from a stop (staff-only, not public; `GATE_TECH_BOOK_VISIT`, 
 
 Technician books a plan or sets a price (staff-only, not public; `GATE_TECH_BOOK_SERIES`, owner 2026-12-26): the `next-visit` pair above also takes `repeat` (`weekly`, `biweekly`, `monthly`, `every_6_weeks`, `bimonthly`, `quarterly`, `triannual`, `semiannual`, `annual`, `seasonal_feb_oct`) on both, and `ownPrice` (dollars, a number) on the `POST`. The `GET` adds `plans: true` and `covered` (a monthly membership pays for that plan, so `price` is null). Gate off, neither key is in the answer and either field in a request is a 403. An unknown repeat or a bad price is a 400; a plan the customer already has is the office's own 409. No public or token route changes.
 
+Termite pre-treat card (staff-only, not public; `GATE_PRETREAT_CROSSCHECK`, owner 2026-12-28): a pre-treat's SOP (`GET /api/admin/protocols/programs?serviceId=` and `/visit-sop/:serviceId`) and its job card's `protocol.procedure` carry `pretreat`: `slabSqFt` and the product its estimate sold, each product's label facts, and pictures. The gate adds LESCO Crosscheck Plus to the products; off, a job sold with it carries `notReady` and no products. No public route, auth, header or payload changes.
+
 Technician changes a plan (staff-only, not public; `GATE_TECH_CHANGE_PLAN`, owner 2026-12-26): `GET /api/admin/schedule/:id/plan` answers `{ repeat, repeats, price, from }` for the plan of a visit on the technician's own route; `PUT` takes `{ repeat, price, was, version }`. A new `repeat` without `version` answers `{ preview }` and changes nothing; with it, it saves that outcome alone. The customer app's frequency routes and their payloads are unchanged.
 
 Technician adds a customer (staff-only, not public; owner 2026-12-26): `POST /api/admin/customers` also takes a technician, with the name, phone, email, address and `notes` alone (any other field is dropped), and answers `{ id }`; a phone number on another record is a 409 that does not say whose. `GET /api/admin/customers/:id` carries `bookFor` for a technician (their id for 7 days after they added the customer while `GATE_TECH_BOOK_VISIT` is on, else null). `GET` and `POST /api/admin/schedule/new-customer/:customerId/next-visit` are the stop booking pair above for such a customer. The office's request and answer are unchanged.
@@ -7353,17 +7355,16 @@ public payload is byte-identical today. The gate also feeds the payload's
 cache signature and the blog price-card exclusion like the other gated rows.
 German roach initial row retired (2026-10-25, owner "retire"): the payload no
 longer carries `german_roach_initial` (the legacy $100 "German Roach Initial
-Service (3-Visit)"). German roach work publishes only as
-`german_roach_cleanout`; the engine still prices the legacy series so stored
+Service (3-Visit)"). The engine still prices the legacy series so stored
 estimates replay as sent. The Astro JSON-LD offer map and its fallback
 snapshot drop the key in the paired astro PR.
 German roach cleanout folded into the Cockroach Treatment (2026-12-27, owner): `german_roach`
 leaves `/api/public/services/menu` and stays accepted on `/api/public/quote/calculate` as a
-quote on request (cached pages). The `german_roach_cleanout` row stays in
-`/api/public/pricing-ranges`, since the website's saved price cards name it; its price is the
-Cockroach Treatment's. On `/api/estimates/:token/data` a one-price cockroach row carries
-`pricingModel: "cockroach_flat"` and the `cockroach_treatment` page copy; rows of quotes sent
-before are unchanged. Online booking of `cockroach_control` still needs no advance notice.
+quote on request (cached pages). `/api/public/pricing-ranges` no longer carries
+`german_roach_cleanout`: German roach work publishes as `cockroach_treatment` (the paired astro PR drops
+the key from its snapshot first; no blog price card names it). On `/api/estimates/:token/data` a
+one-price cockroach row carries `pricingModel: "cockroach_flat"` and the `cockroach_treatment` page copy;
+rows of quotes sent before are unchanged. Online booking of `cockroach_control` still needs no advance notice.
 Turf Specialties Pricing V2 (`GATE_TURF_PRICING_V2`, dark, owner 2026-12-02):
 off = `/api/public/pricing-ranges`, `/api/public/services/menu`, and
 `/api/public/quote/calculate` stay byte-identical; on = `lawn_plugging` sweeps

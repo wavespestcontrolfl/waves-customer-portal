@@ -240,7 +240,13 @@ const editableRow = e => ({
   expected_updated_at: e.updated_at ?? null
 });
 // The save field and id of what this page was opened for: a receipt line, or a technician's ask. Neither: an empty id.
-const linkedField = (params) => (params.get("receipt_line") ? ["receipt_line_id", params.get("receipt_line")] : ["item_ask_id", params.get("item_ask") || ""]);
+// The truck check's Add opens the form with that truck picked (truck=<id>).
+const linkedField = (params) => {
+  const [param, field] = [["receipt_line", "receipt_line_id"], ["truck", "assigned_vehicle_id"]].find(([key]) => params.get(key)) || ["item_ask", "item_ask_id"];
+  return [field, params.get(param) || ""];
+};
+// Where the form goes back to, saved or not, when something else opened it: an ask still has to be bought on the Order list.
+const LINK_BACK = { item_ask_id: "/admin/inventory?tab=restock", assigned_vehicle_id: "/admin/dispatch?tab=truck&check=1" };
 
 function EquipmentTab({
   showToast,
@@ -323,10 +329,9 @@ function EquipmentTab({
     setSearchParams(params, { replace: true });
   };
   const navigate = useNavigate();
-  // An ask goes back to the Order list either way: the item still has to be bought there.
   const closeEdit = (saved) => {
     setEditing(null);
-    if (editing.item_ask_id) navigate("/admin/inventory?tab=restock", { replace: true });
+    if (linkId && LINK_BACK[linkField]) navigate(LINK_BACK[linkField], { replace: true });
     else if (saved && linkId) clearLink();
   };
   const vehicles = items.filter(isLiveTruck);

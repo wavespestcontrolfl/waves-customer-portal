@@ -84,6 +84,7 @@ import ChemicalReviewHoldBanner, {
 //   refund-error. Watch for decorative misuse.
 import { useState, useEffect, useCallback, useRef } from "react";
 import { cleanSearchInput } from "@search-query";
+import AdminLink from "../../components/admin/AdminLink";
 import { TierMark } from "../../components/admin/TierShield";
 import { splitInvoiceStatusWords } from "../../lib/invoiceSearchStatus";
 import {
@@ -1679,6 +1680,14 @@ function InvoiceRowFacts({ inv, lineItems, cardOnFile }) {
   const depositApplied = invoiceDepositCreditTotal(lineItems);
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-3 text-ui-body text-ink-secondary">
+      {inv.customer_id && (
+        <AdminLink
+          className="inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] no-underline u-focus-ring"
+          href={`/admin/customers?customerId=${encodeURIComponent(inv.customer_id)}`}
+        >
+          Customer
+        </AdminLink>
+      )}
       <span>
         {inv.title ||
           lineItems[0]?.description ||
@@ -2462,33 +2471,33 @@ function InvoiceList({
                         className="border-0 border-t border-solid border-zinc-200 bg-zinc-50 pb-4"
                       >
                         <InvoiceRowFacts inv={inv} lineItems={lineItems} cardOnFile={canCollect ? cardOnFile : null} />
-                        <InvoiceRowActions
-                          inv={inv}
-                          can={payerActions}
-                          canCollect={canCollect}
-                          canSendReceipt={sendReceiptEnabled && inv.status === "paid"}
-                          canUndoPayment={isAdminUser && undoPaymentEnabled && offersUndoPayment(inv)}
-                          isAdmin={isAdminUser}
-                          busy={{
-                            row: rowActionBusy === inv.id,
-                            tapToPay: tapToPayInvoiceId !== null,
-                            reverse: reversingId !== null,
-                            cancelPlan: cancellingPlanInvoiceId === inv.id,
+                        <OpenInvoiceBody
+                          showToast={showToast}
+                          actions={{
+                            inv,
+                            can: payerActions,
+                            canCollect,
+                            canSendReceipt: sendReceiptEnabled && inv.status === "paid",
+                            canUndoPayment: isAdminUser && undoPaymentEnabled && offersUndoPayment(inv),
+                            isAdmin: isAdminUser,
+                            busy: {
+                              row: rowActionBusy === inv.id,
+                              tapToPay: tapToPayInvoiceId !== null,
+                              reverse: reversingId !== null,
+                              cancelPlan: cancellingPlanInvoiceId === inv.id,
+                            },
+                            on: rowActionHandlers,
                           }}
-                          on={rowActionHandlers}
-                        />
-                        <div className="px-4">
+                        >
                         <OpenRecordForAsk invoice_id={inv.id} />
                         <InvoiceTimeline invoice={inv} canCollect={canCollect} isAdmin={isAdminUser} onReleased={reload} showToast={showToast} />
-                        {/* Mounted only for the expanded row so attachment fetches stay lazy. */}
-                        <InvoiceAttachmentsPanel invoiceId={inv.id} showToast={showToast} />
                         {canCollect && inv.status !== "draft" && (
                           <FollowupPanel
                             invoiceId={inv.id}
                             showToast={showToast}
                           />
                         )}
-                        </div>
+                        </OpenInvoiceBody>
                       </div>
                     )}
                   </div>
@@ -2866,17 +2875,14 @@ function InvoiceTimeline({ invoice, canCollect, isAdmin, onReleased, showToast }
     </>
   );
 }
-function InvoiceAttachmentsPanel({ invoiceId, showToast }) {
-  const [confirm, confirmDialog] = useConfirmDialog();
+// The open invoice's files: the state, what Add files does, and the list once there is one.
+function useInvoiceFiles(invoiceId, showToast) {
   const uploadingRef = useRef(false);
-  const deletingIdRef = useRef(false);
   const [attachments, setAttachments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState("");
   const [uploading, setUploading] = useState(false);
-  const [deletingId, setDeletingId] = useState(null);
   const fileRef = useRef(null);
-  const statusId = `invoice-attachments-${invoiceId}-status`;
   const load = useCallback(async () => {
     setLoading(true);
     setReadError("");
@@ -2917,14 +2923,24 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast }) {
       setUploading(false);
     }
   };
+  const addFiles = {
+    onClick: () => fileRef.current?.click(),
+    disabled: loading || Boolean(readError) || uploading || !canAddInvoiceAttachments(attachments),
+    loading: uploading,
+  };
+  return { attachments, load, readError, addFiles, fileRef, handleFiles };
+}
+function InvoiceFileList({ invoiceId, files, showToast }) {
+  const { attachments, load, readError } = files;
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const deletingIdRef = useRef(false);
+  const [deletingId, setDeletingId] = useState(null);
   const openAttachment = async (attachment) => {
     // Safari blocks a tab opened after a wait, so it opens during the tap.
     const tab = window.open("", "_blank");
     if (tab) tab.opener = null;
     try {
-      const { url } = await adminFetch(
-        `/admin/invoices/${invoiceId}/attachments/${attachment.id}/url`,
-      );
+      const { url } = await adminFetch(`/admin/invoices/${invoiceId}/attachments/${attachment.id}/url`);
       if (tab) tab.location.assign(url);
       else window.open(url, "_blank", "noopener,noreferrer");
     } catch (err) {
@@ -2938,12 +2954,7 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast }) {
     deletingIdRef.current = true;
     setDeletingId(attachment.id);
     try {
-      await adminFetch(
-        `/admin/invoices/${invoiceId}/attachments/${attachment.id}`,
-        {
-          method: "DELETE",
-        },
-      );
+      await adminFetch(`/admin/invoices/${invoiceId}/attachments/${attachment.id}`, { method: "DELETE" });
       showToast("Attachment removed");
       await load();
     } catch (err) {
@@ -2953,75 +2964,68 @@ function InvoiceAttachmentsPanel({ invoiceId, showToast }) {
       setDeletingId(null);
     }
   };
-  const canAdd = canAddInvoiceAttachments(attachments);
   if (readError)
-    return (
-      <ActionFeedback error onRetry={load} className="my-4">
-        {readError}
-      </ActionFeedback>
-    );
+    return <ActionFeedback error onRetry={load} className="my-4">{readError}</ActionFeedback>;
+  if (!attachments.length) return null;
   return (
-    <RowPanel
-      title={ATTACHMENTS_TITLE}
-      aside={
-        <TapButton
-          onClick={() => fileRef.current?.click()}
-          disabled={!canAdd || uploading}
-          aria-describedby={statusId}
-          loading={uploading}
-        >
-          <Upload size={14} strokeWidth={2.2} />
-          Add files
-        </TapButton>
-      }
-    >
+    <RowPanel title={ATTACHMENTS_TITLE}>
       {confirmDialog}
+      <div className="mt-2 grid gap-2">
+        {attachments.map((attachment) => (
+          <div
+            key={attachment.id}
+            className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center rounded-md border border-solid border-zinc-200 bg-white"
+          >
+            <TapButton
+              onClick={() => openAttachment(attachment)}
+              aria-label={`Open ${attachment.file_name}`}
+              variant="ghost"
+              className="min-w-0 !justify-start text-left"
+            >
+              <FileText size={15} strokeWidth={2.1} className="shrink-0" />
+              <span className="truncate">{attachment.file_name}</span>
+            </TapButton>
+            <span className="whitespace-nowrap text-ui-body text-ink-secondary">
+              {formatFileSize(attachment.file_size_bytes)}
+            </span>
+            <TapButton
+              onClick={() => deleteAttachment(attachment)}
+              disabled={deletingId === attachment.id}
+              aria-label={`Remove ${attachment.file_name}`}
+              variant="ghost"
+            >
+              <Trash2 size={15} strokeWidth={2.2} />
+            </TapButton>
+          </div>
+        ))}
+      </div>
+      {!canAddInvoiceAttachments(attachments) && (
+        <div role="status" className="mt-2 text-ui-body text-ink-secondary">{invoiceAttachmentLimitLabel(attachments)}</div>
+      )}
+    </RowPanel>
+  );
+}
+// Files load with the open row only.
+function OpenInvoiceBody({ showToast, actions, children }) {
+  const files = useInvoiceFiles(actions.inv.id, showToast);
+  return (
+    <>
+      <InvoiceRowActions {...actions} addFiles={files.addFiles} />
       <input
-        id={`invoice-attachments-${invoiceId}`}
+        id={`invoice-attachments-${actions.inv.id}`}
         name="invoice_attachments"
-        ref={fileRef}
+        ref={files.fileRef}
         type="file"
         multiple
         accept={ATTACHMENT_ACCEPT}
-        onChange={handleFiles}
-        aria-describedby={statusId}
+        onChange={files.handleFiles}
         className="hidden"
       />
-      {attachments.length > 0 && (
-        <div className="mt-2 grid gap-2">
-          {attachments.map((attachment) => (
-            <div
-              key={attachment.id}
-              className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center rounded-md border border-solid border-zinc-200 bg-white"
-            >
-              <TapButton
-                onClick={() => openAttachment(attachment)}
-                aria-label={`Open ${attachment.file_name}`}
-                variant="ghost"
-                className="min-w-0 !justify-start text-left"
-              >
-                <FileText size={15} strokeWidth={2.1} className="shrink-0" />
-                <span className="truncate">{attachment.file_name}</span>
-              </TapButton>
-              <span className="whitespace-nowrap text-ui-body text-ink-secondary">
-                {formatFileSize(attachment.file_size_bytes)}
-              </span>
-              <TapButton
-                onClick={() => deleteAttachment(attachment)}
-                disabled={deletingId === attachment.id}
-                aria-label={`Remove ${attachment.file_name}`}
-                variant="ghost"
-              >
-                <Trash2 size={15} strokeWidth={2.2} />
-              </TapButton>
-            </div>
-          ))}
-        </div>
-      )}
-      <div id={statusId} role="status" aria-live="polite" className="mt-2 text-ui-body text-ink-secondary">
-        {loading ? "Loading attachments…" : attachments.length > 0 && invoiceAttachmentLimitLabel(attachments)}
+      <div className="px-4">
+        {children}
+        <InvoiceFileList invoiceId={actions.inv.id} files={files} showToast={showToast} />
       </div>
-    </RowPanel>
+    </>
   );
 }
 function contactRoleLabel(role) {

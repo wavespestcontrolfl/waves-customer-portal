@@ -6,9 +6,10 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The page itself is under test: the board's data and its pop-ups are stand-ins, and so is Google's map.
-const board = vi.hoisted(() => ({ now: {}, arrivals: {}, maps: 0, map: null, visit: null, person: null }));
+const board = vi.hoisted(() => ({ now: {}, arrivals: {}, storms: {}, maps: 0, map: null, visit: null, person: null }));
 vi.mock('../../hooks/useDispatchBoard', () => ({ useDispatchBoard: () => board.now }));
 vi.mock('./board/routes', async (load) => ({ ...await load(), useArrivals: () => board.arrivals }));
+vi.mock('./board/stormWarnings', () => ({ useStormWarnings: () => board.storms }));
 vi.mock('../../components/dispatch/JobDrawer', () => ({ default: (props) => { board.visit = props; return null; } }));
 vi.mock('./board/TechnicianSheet', () => ({ default: (props) => { board.person = props; return null; } }));
 vi.mock('../../components/dispatch/DispatchMap', async () => {
@@ -31,7 +32,7 @@ const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
 
 beforeEach(() => {
   widthOf(1440);
-  Object.assign(board, { arrivals: { data: {}, failed: false, read: vi.fn() }, maps: 0, map: null, visit: null, person: null, now: {
+  Object.assign(board, { arrivals: { data: {}, failed: false, read: vi.fn() }, storms: { lines: [], areas: [], failed: false, read: vi.fn() }, maps: 0, map: null, visit: null, person: null, now: {
     techs: [tech], jobs: [], jobsById: new Map(), selectedJobId: null, setSelectedJobId: vi.fn(),
     loading: false, error: null, refreshTechs: vi.fn(async () => {}), boardStatus: 'live',
   } });
@@ -100,6 +101,19 @@ describe('All, and one technician', () => {
     tap('Retry');
     expect(board.arrivals.read).toHaveBeenCalledTimes(1);
   });
+});
+
+it('says each storm warning over the map and draws it, and says when they did not load', () => {
+  board.storms = { ...board.storms, lines: ['Tornado warning until 2:45 PM', 'Flash flood warning'], areas: [['area']] };
+  open();
+  expect(screen.getByRole('alert').textContent).toBe('Tornado warning until 2:45 PM\nFlash flood warning');
+  expect(board.map.storms).toEqual([['area']]);
+  cleanup();
+  board.storms = { ...board.storms, lines: [], areas: [], failed: true };
+  open();
+  expect(screen.getByRole('alert')).toHaveTextContent('The storm warnings did not load.');
+  tap('Retry');
+  expect(board.storms.read).toHaveBeenCalledTimes(1);
 });
 
 describe('a visit dropped on a technician', () => {

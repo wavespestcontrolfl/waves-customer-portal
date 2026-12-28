@@ -117,13 +117,14 @@ function OpenActions(props) {
   );
 }
 
-// The open invoice's buttons: the main step, Payment, and More for the rest.
+// The open invoice's buttons: the main step, Payment, More for the rest, and Add files.
 export default function InvoiceRowActions(props) {
-  const { inv, busy, on } = props;
+  const { inv, busy, on, addFiles } = props;
   return (
     <div role="group" aria-label="Invoice actions" className="u-mobile-slider u-action-row mb-3 flex gap-2 px-4 md:flex-wrap">
       {inv.status === "void" ? <VoidedActions {...props} /> : <OpenActions {...props} />}
       {inv.archived_at && <Button disabled={busy.row} onClick={() => on.unarchive(inv.id)}>Unarchive</Button>}
+      {addFiles && <Button variant="row" {...addFiles}>Add files</Button>}
     </div>
   );
 }

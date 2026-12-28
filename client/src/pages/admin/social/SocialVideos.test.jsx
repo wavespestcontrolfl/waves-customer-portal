@@ -48,6 +48,12 @@ it("has nothing to post with no site on or no caption", async () => {
   expect(await button("Post")).toBeDisabled();
 });
 
+it("says why a video did not post by itself, and posts it with new words", async () => {
+  show({ problems: [{ text: "Claims a permanent fix" }] });
+  expect(await screen.findByText("Claims a permanent fix")).toBeInTheDocument();
+  expect(await button("Post")).toBeEnabled();
+});
+
 it("says why a post was refused and keeps the caption", async () => {
   refuse = "Contains safety overclaim";
   show();

@@ -1,4 +1,5 @@
 // Headlines for the social and portal use charts. How they work: chartHeadlines.js.
+import { leader } from "../components/dashboard/slide-parts";
 import { count, soleLeader } from "./chartHeadlines";
 
 // `rows` count posts that were sent or failed; scheduled and draft posts have no result yet.
@@ -47,3 +48,22 @@ export function lostCallsHeadline(reasons = []) {
 }
 
 export const lostCallRows = (reasons = []) => reasons.map((r) => ({ key: r.reason, label: LOSS_LABELS[r.reason] || r.reason, amount: r.count, value: `${r.pct}%` }));
+
+export function workloadHeadline(rows, month) {
+  const name = "Tech workload";
+  const top = leader(rows, (row) => row.amount);
+  return top ? { say: `${top.label} has the most visits, ${count(top.amount)}`, sub: `${name}, ${month}` } : { say: name, sub: month };
+}
+
+export function payoutHeadline(rows) {
+  const name = "Leaderboard";
+  const top = leader(rows, (row) => row.amount);
+  return top ? { say: `${top.label} earned the most, ${top.value}`, sub: name } : { say: name };
+}
+
+const JOB_TIME_TARGET = 70;
+export function utilizationWords(latest) {
+  const share = Math.round(latest);
+  const side = share === JOB_TIME_TARGET ? "right at" : share > JOB_TIME_TARGET ? "above" : "below";
+  return `Utilization was ${share}% in the latest week, ${side} the ${JOB_TIME_TARGET}% target`;
+}

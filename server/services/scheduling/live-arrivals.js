@@ -2,6 +2,8 @@
 // where they are now instead of from the morning's departure. DISPLAY ONLY: free straight-line drive times, nothing written or sent.
 const db = require('../../models/db');
 const logger = require('../logger');
+const { heatIndexF } = require('../heat-index');
+const { classifyWeatherHazard } = require('../weather-forecast');
 const { etDateString, etParts } = require('../../utils/datetime-et');
 const { driveMin } = require('../auto-dispatch/geo');
 const { effectiveWindowRange, baseWorkDuration } = require('../route-reorder-window-fit');
@@ -12,7 +14,7 @@ const { attachPlannedBlocks } = require('./planned-blocks');
 const { ZONE_COORDS, stopForecastZone } = require('./forecast-zones');
 const { bookedVisitOrLiveHold } = require('./reservation-occupancy');
 const { hasGeo } = require('./stop-drive-legs');
-const { attachStopRain, zoneHourlyOutlooks } = require('./stop-rain');
+const { hourAt, zoneHourlyOutlooks } = require('./stop-rain');
 const { annotateRowRamps } = require('./tech-ramp');
 const { homeFromMap, loadTechStartPoints } = require('./tech-start-point');
 const { minutesToHHMM } = require('./window-rules');
@@ -133,19 +135,35 @@ function loadRows(conn, date) {
 // The day list's forecast areas (stopForecastZone reads the row as the day query gives it, with the address of the visit in `city` and `zip`).
 const zoneOf = (row) => stopForecastZone({ ...row, city: row.service_address_city ?? row.customer_city, zip: row.service_address_zip ?? row.customer_zip });
 
-// `rain`: the chance of it, 0 to 100, at the hour they get there. Null when that hour or its forecast is not known.
-// Board asks every minute, so never the paid backup forecast.
-async function addRain(rows, date, byTech) {
-  const zones = new Map(rows.map((row) => [row.id, zoneOf(row)]));
-  const stops = Object.values(byTech).flat();
-  const reached = stops.filter((stop) => stop.arrival_min != null)
-    .map((stop) => ({ stop, zone: zones.get(stop.job_id), windowStart: minutesToHHMM(stop.arrival_min) }));
-  attachStopRain(reached, date, await zoneHourlyOutlooks(reached.map(({ zone }) => zone), ZONE_COORDS, { nwsOnly: true }));
-  for (const stop of stops) stop.rain = null;
-  for (const { stop, rainAtStop } of reached) stop.rain = rainAtStop;
+const CALM = { rain: null, storms: false, wind: null, heat: null };
+
+// The weather in the hour they get there. `rain`: the chance of it, 0 to 100. `storms`: that rain comes with thunder. `wind` (mph) and
+// `heat` (what it feels like, in F) only from where the storm watch warns of them.
+function weatherOf(hour) {
+  if (!hour) return CALM;
+  const { hasThunder, advisories } = classifyWeatherHazard([hour], [], { now: new Date(hour.startTime), endMin: 60, startMin: 0 });
+  const warned = (category) => advisories.some((advisory) => advisory.category === category);
+  return {
+    rain: Number.isFinite(hour.rainChance) ? hour.rainChance : null,
+    storms: hasThunder,
+    wind: warned('wind_advisory') ? Math.round(Math.max(hour.windMph || 0, hour.windGustMph || 0)) : null,
+    heat: warned('heat_advisory') ? Math.round(heatIndexF(hour.temperatureF, hour.relativeHumidity)) : null,
+  };
 }
 
-/** Today's remaining stops of every technician: { [technicianId]: arrivalsOf, each with its `rain` }. One whose day cannot be worked out is left out. */
+// Board asks every minute, so never the paid backup forecast.
+async function addWeather(rows, date, byTech) {
+  const zones = new Map(rows.map((row) => [row.id, zoneOf(row)]));
+  const stops = Object.values(byTech).flat();
+  const reached = stops.filter((stop) => stop.arrival_min != null);
+  const outlooks = await zoneHourlyOutlooks(reached.map((stop) => zones.get(stop.job_id)), ZONE_COORDS, { nwsOnly: true });
+  for (const stop of stops) {
+    const hours = stop.arrival_min == null ? null : outlooks[zones.get(stop.job_id)];
+    Object.assign(stop, weatherOf(hourAt(hours, date, minutesToHHMM(stop.arrival_min))));
+  }
+}
+
+/** Today's remaining stops of every technician: { [technicianId]: arrivalsOf, each with its weather }. One whose day cannot be worked out is left out. */
 async function loadLiveArrivals({ conn = db, now = new Date() } = {}) {
   const date = etDateString(now);
   const { hour, minute } = etParts(now);
@@ -172,7 +190,7 @@ async function loadLiveArrivals({ conn = db, now = new Date() } = {}) {
       logger.warn(`[live-arrivals] day not worked out for ${id}: ${err.message}`);
     }
   }
-  await addRain(rows, date, byTech);
+  await addWeather(rows, date, byTech);
   return byTech;
 }
 

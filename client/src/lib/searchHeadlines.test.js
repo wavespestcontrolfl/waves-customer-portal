@@ -8,7 +8,7 @@ describe("search headlines follow the numbers", () => {
     expect(words(3350, 2991)).toEqual({ say: "Website visits are up 12%", sub: "3,350 in 30 days vs the 30 days before" });
     expect(words(2700, 2991).say).toBe("Website visits are down 10%");
     expect(words(3000, 2991).say).toBe("Website visits held steady");
-    expect(words(30, 10)).toEqual({ say: "30 website visits", sub: "Last 30 days and the 30 days before" });
+    expect(words(30, 10)).toEqual({ say: "Website visits", sub: "Last 30 days and the 30 days before" });
     expect(changePct(5, 0)).toBeNull();
   });
 
@@ -17,7 +17,7 @@ describe("search headlines follow the numbers", () => {
     expect(words(212, 304)).toEqual({ say: "Google clicks are up 43%", sub: "Clicks by week since Oct 7, latest 304" });
     expect(words(304, 212).say).toBe("Google clicks are down 30%");
     expect(words(300, 304).say).toBe("Google clicks held steady");
-    expect(words(3, 9)).toEqual({ say: "9 Google clicks in the latest week", sub: "Clicks by week since Oct 7" });
+    expect(words(3, 9)).toEqual({ say: "Google clicks", sub: "Clicks by week since Oct 7, latest 9" });
   });
 
   it("puts being left out before being named, and a drop before a rank", () => {

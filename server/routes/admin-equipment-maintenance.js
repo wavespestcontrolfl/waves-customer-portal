@@ -8,11 +8,13 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const truckKit = require('../services/truck-kit');
+const { photoLinks, PART_ALERT_TYPES } = require('../services/truck-check-extras');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
 const equipmentService = require('../services/equipment-maintenance');
 const { etDateString, etParts, addETDays } = require('../utils/datetime-et');
 const { runBoundedPool, effectivePoolConcurrency } = require('../utils/bounded-pool');
+const { truckUse, pickTruck, oneTruck, truckDays } = require('../services/vehicle-mileage');
 const techProjection = require('../services/equipment-tech-projection');
 const { sendCharts } = require('../services/chart-window');
 const { productThumb } = require('../services/product-thumbs');
@@ -471,109 +473,26 @@ router.get('/records/recent', async (req, res, next) => {
 // VEHICLE MILEAGE
 // ═══════════════════════════════════════════════════════════════════
 
-// GET /:id/mileage — vehicle mileage log. Admin only (owner ruling D5 A,
-// 2026-11-04): the log holds personal miles, fuel cost and the IRS
-// deduction, for any truck.
+// GET /:id/mileage — a truck's days and totals. Admin only (owner ruling D5 A,
+// 2026-11-04): it holds personal miles, fuel cost and the IRS deduction, for any truck.
 router.get('/:id([0-9a-fA-F-]{36})/mileage', requireAdmin, async (req, res, next) => {
   try {
-    const { start_date, end_date, limit = 90 } = req.query;
-
-    let query = db('vehicle_mileage_log')
-      .where('vehicle_id', req.params.id)
-      .orderBy('log_date', 'desc')
-      .limit(parseInt(limit));
-
-    if (start_date) query = query.where('log_date', '>=', start_date);
-    if (end_date) query = query.where('log_date', '<=', end_date);
-
-    const logs = await query;
-
-    const summary = await db('vehicle_mileage_log')
-      .where('vehicle_id', req.params.id)
-      .select(
-        db.raw('COALESCE(SUM(total_miles), 0) as total_miles'),
-        db.raw('COALESCE(SUM(business_miles), 0) as business_miles'),
-        db.raw('COALESCE(SUM(personal_miles), 0) as personal_miles'),
-        db.raw('COALESCE(SUM(fuel_cost), 0) as total_fuel_cost'),
-        db.raw('COALESCE(SUM(fuel_gallons), 0) as total_fuel_gallons'),
-        db.raw('COALESCE(SUM(irs_deduction_amount), 0) as total_irs_deduction'),
-        db.raw('COALESCE(SUM(jobs_serviced), 0) as total_jobs_serviced'),
-        db.raw('COUNT(*) as log_count')
-      )
-      .first();
-
-    const avgMpg = parseFloat(summary.total_fuel_gallons) > 0
-      ? Math.round((parseFloat(summary.total_miles) / parseFloat(summary.total_fuel_gallons)) * 10) / 10
-      : null;
-
-    res.json({
-      logs,
-      summary: {
-        ...summary,
-        total_miles: parseFloat(summary.total_miles),
-        business_miles: parseFloat(summary.business_miles),
-        personal_miles: parseFloat(summary.personal_miles),
-        total_fuel_cost: parseFloat(summary.total_fuel_cost),
-        total_fuel_gallons: parseFloat(summary.total_fuel_gallons),
-        total_irs_deduction: parseFloat(summary.total_irs_deduction),
-        avg_mpg: avgMpg,
-      },
-    });
+    const { start_date: from, end_date: to, limit = 90 } = req.query;
+    const [logs, summary] = await Promise.all([truckDays(req.params.id, { from, to, limit: parseInt(limit) }), oneTruck(req.params.id)]);
+    res.json({ logs, summary });
   } catch (err) {
     next(err);
   }
 });
 
-// POST /:id/mileage — log mileage
-router.post('/:id([0-9a-fA-F-]{36})/mileage', async (req, res, next) => {
-  try {
-    const result = await equipmentService.logMileage({
-      vehicleId: req.params.id,
-      ...req.body,
-    });
-    res.status(201).json({ mileage: result });
-  } catch (err) {
-    next(err);
-  }
-});
-
-// GET /mileage/summary — fleet mileage summary with IRS deductions
+const FLEET_FIELDS = ['total_miles', 'business_miles', 'personal_miles', 'total_fuel_gallons', 'total_irs_deduction', 'total_jobs'];
+// GET /mileage/summary — every truck's miles, fuel and IRS deduction in a year
 router.get('/mileage/summary', async (req, res, next) => {
   try {
-    const { year } = req.query;
-    const targetYear = year || etParts().year;
-    const yearStart = `${targetYear}-01-01`;
-    const yearEnd = `${targetYear}-12-31`;
-
-    const vehicles = await db('vehicle_mileage_log')
-      .join('equipment', 'vehicle_mileage_log.vehicle_id', 'equipment.id')
-      .where('vehicle_mileage_log.log_date', '>=', yearStart)
-      .where('vehicle_mileage_log.log_date', '<=', yearEnd)
-      .groupBy('equipment.id', 'equipment.name', 'equipment.asset_tag')
-      .select(
-        'equipment.id',
-        'equipment.name',
-        'equipment.asset_tag',
-        db.raw('COALESCE(SUM(total_miles), 0) as total_miles'),
-        db.raw('COALESCE(SUM(business_miles), 0) as business_miles'),
-        db.raw('COALESCE(SUM(personal_miles), 0) as personal_miles'),
-        db.raw('COALESCE(SUM(fuel_cost), 0) as total_fuel_cost'),
-        db.raw('COALESCE(SUM(fuel_gallons), 0) as total_fuel_gallons'),
-        db.raw('COALESCE(SUM(irs_deduction_amount), 0) as total_irs_deduction'),
-        db.raw('COALESCE(SUM(jobs_serviced), 0) as total_jobs')
-      );
-
-    const fleetTotals = vehicles.reduce((acc, v) => ({
-      total_miles: acc.total_miles + parseFloat(v.total_miles),
-      business_miles: acc.business_miles + parseFloat(v.business_miles),
-      personal_miles: acc.personal_miles + parseFloat(v.personal_miles),
-      total_fuel_cost: acc.total_fuel_cost + parseFloat(v.total_fuel_cost),
-      total_fuel_gallons: acc.total_fuel_gallons + parseFloat(v.total_fuel_gallons),
-      total_irs_deduction: acc.total_irs_deduction + parseFloat(v.total_irs_deduction),
-      total_jobs: acc.total_jobs + parseInt(v.total_jobs),
-    }), { total_miles: 0, business_miles: 0, personal_miles: 0, total_fuel_cost: 0, total_fuel_gallons: 0, total_irs_deduction: 0, total_jobs: 0 });
-
-    res.json({ year: targetYear, vehicles, fleet_totals: fleetTotals });
+    const year = req.query.year || etParts().year;
+    const { trucks, fuelCost } = await truckUse({ from: `${year}-01-01`, to: `${year}-12-31` });
+    const sum = (field) => trucks.reduce((all, truck) => all + truck[field], 0);
+    res.json({ year, vehicles: trucks, fleet_totals: { ...Object.fromEntries(FLEET_FIELDS.map((field) => [field, sum(field)])), total_fuel_cost: fuelCost } });
   } catch (err) {
     next(err);
   }
@@ -698,9 +617,9 @@ router.get('/analytics/overview', async (req, res, next) => {
 // GET /analytics/costs — cost of ownership all equipment
 router.get('/analytics/costs', async (req, res, next) => {
   try {
-    const equipment = await db('equipment').whereNot('status', 'retired').orderBy('name');
+    const [equipment, { trucks }] = await Promise.all([db('equipment').whereNot('status', 'retired').orderBy('name'), truckUse()]);
     const costs = await Promise.all(
-      equipment.map(eq => equipmentService.costOfOwnership(eq.id).catch(() => null))
+      equipment.map(eq => equipmentService.costOfOwnership(eq.id, (id) => pickTruck(trucks, id)).catch(() => null))
     );
     res.json({ costs: costs.filter(Boolean) });
   } catch (err) {
@@ -759,7 +678,7 @@ router.get('/alerts', async (req, res, next) => {
       query = query.where('maintenance_alerts.status', status);
     }
 
-    const alerts = await query;
+    const alerts = await Promise.all((await query).map(async (row) => ({ ...row, photos: await photoLinks(row.photos) })));
     res.json({ alerts: techProjection.isTechnicianCaller(req) ? techProjection.mapRows(alerts, techProjection.stripAlert) : alerts });
   } catch (err) {
     next(err);
@@ -773,6 +692,11 @@ router.get('/alerts', async (req, res, next) => {
 const TOOL_OUTCOME_STATUS = { found: null, repaired: null, replaced: null, lost: 'lost', retired: 'retired' };
 // A missing tool is found, replaced or lost; a damaged one repaired, replaced or retired.
 const OUTCOMES_BY_ALERT_TYPE = { tool_missing: ['found', 'replaced', 'lost'], tool_damaged: ['repaired', 'replaced', 'retired'] };
+// The truck's own parts (tires, lights, leaks, warning lights) are fixed; the truck itself is never lost or retired from here.
+for (const type of PART_ALERT_TYPES) OUTCOMES_BY_ALERT_TYPE[type] = ['repaired'];
+const ALERT_THING = { tool_missing: 'a missing tool', tool_damaged: 'a damaged tool' };
+// The truck whose bell waits for this alert: a problem with the truck itself sits on the truck's own row.
+const truckOfAlert = (alert, item) => (PART_ALERT_TYPES.includes(alert.alert_type) ? alert.equipment_id : item?.assigned_vehicle_id);
 const OPEN_TOOL_ALERT_STATUSES = ['new', 'acknowledged'];
 
 // Why a status change on an alert is refused, or null. A truck-check alert
@@ -787,7 +711,7 @@ function alertTransitionRefusal({ toolAlert, alertType, status, outcome, techRol
       return { code: 400, error: 'outcome must be found, repaired, replaced, lost or retired' };
     }
     const allowed = OUTCOMES_BY_ALERT_TYPE[alertType] || [];
-    if (!allowed.includes(outcome)) return { code: 400, error: `a ${alertType === 'tool_missing' ? 'missing' : 'damaged'} tool resolves as ${allowed.join(', ')}` };
+    if (!allowed.includes(outcome)) return { code: 400, error: `${ALERT_THING[alertType] || 'a truck problem'} resolves as ${allowed.join(', ')}` };
     if (status !== 'resolved') return { code: 400, error: 'an outcome resolves the alert' };
   }
   // (The Fleet tab lists status=new only, so an acknowledged tool alert
@@ -805,7 +729,7 @@ router.put('/alerts/:id', async (req, res, next) => {
     const { status, resolved_by, outcome } = req.body;
     const existing = await db('maintenance_alerts').where('id', req.params.id).first();
     if (!existing) return res.status(404).json({ error: 'Alert not found' });
-    const toolAlert = truckKit.TOOL_ALERT_TYPES.includes(existing.alert_type);
+    const toolAlert = Boolean(OUTCOMES_BY_ALERT_TYPE[existing.alert_type]);
     const refusal = alertTransitionRefusal({ toolAlert, alertType: existing.alert_type, status, outcome, techRole: req.techRole });
     if (refusal) return res.status(refusal.code).json({ error: refusal.error });
     const updates = { status, updated_at: db.fn.now() };
@@ -854,7 +778,8 @@ router.put('/alerts/:id', async (req, res, next) => {
           actor_type: 'admin', actor_id: req.technicianId || null, action: 'tool_alert_resolved', resource_type: 'maintenance_alerts', resource_id: row.id,
           metadata: { outcome, equipment_id: row.equipment_id, alert_type: row.alert_type, item_status: nextStatus }, critical: true, trx,
         });
-        if (item?.assigned_vehicle_id) await truckKit.closeTruckBellIfClear(item.assigned_vehicle_id, new Date(), trx);
+        const truckId = truckOfAlert(row, item);
+        if (truckId) await truckKit.closeTruckBellIfClear(truckId, new Date(), trx);
       }
       return row;
     });

@@ -26,8 +26,8 @@ function stopsOf(tech, jobs, coming = []) {
   return open.sort((a, b) => (b.id === here) - (a.id === here) || inOrder(a, b)).map((job) => {
     const at = job.id === here && Boolean(stopOf(tech, job));
     // Nobody is on the way to the stops of someone who is out.
-    const { arrival_min: arrival = null, late = false, rain = null } = (!at && !tech.out_today && known.get(job.id)) || {};
-    return { job, at, arrival, late, rain };
+    const { arrival_min: arrival = null, late = false, rain = null, storms = false, wind = null, heat = null } = (!at && !tech.out_today && known.get(job.id)) || {};
+    return { job, at, arrival, late, rain, storms, wind, heat };
   });
 }
 
@@ -37,7 +37,7 @@ function shortNames(techs) {
   return techs.map((tech, i) => (first.filter((name) => name === first[i]).length > 1 ? tech.name : first[i]) || 'Technician');
 }
 
-/** [{ tech, name, color, stops: [{ job, at, arrival, late, rain }], next }], in the order of `techs`. */
+/** [{ tech, name, color, stops: [{ job, at, arrival, late, rain, storms, wind, heat }], next }], in the order of `techs`. */
 export function useRoutes({ techs, jobs, arrivals, colors }) {
   return useMemo(() => {
     const names = shortNames(techs);
@@ -77,5 +77,7 @@ export function arrivalWords({ at, arrival, late }) {
   return time && `Arrives ${time}`;
 }
 
-/** "Rain 60%", only where the day list says rain is coming: half or more. */
-export const rainWords = ({ rain }) => (rain >= 50 ? `Rain ${rain}%` : null);
+/** What the weather is like when they get there, only where it matters: ["Storms 80%", "Wind 28 mph"]. Rain from half, as on the day list. */
+export const weatherWords = ({ rain, storms, wind, heat }) => [
+  rain >= 50 && `${storms ? 'Storms' : 'Rain'} ${rain}%`, wind && `Wind ${wind} mph`, heat && `Feels like ${heat}\u00b0`,
+].filter(Boolean);

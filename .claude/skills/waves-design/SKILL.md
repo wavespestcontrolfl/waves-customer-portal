@@ -27,7 +27,7 @@ Never put a sentence, subtitle, caption or list of examples under or beside a ti
 
 ## Fewer clicks (admin and technician screens, owner 2026-12-24)
 
-Get the technician and the office where they need to be in as few clicks as possible. What people came for shows when the screen opens. Never make someone click to make something appear, such as a closed section, a Show or View button, or a menu that hides an action. If you find one on a screen you are changing, fix it. Clicks that stay: opening a record, switching sections, filters, loading more of a long list, and confirming something that contacts a customer, moves money or deletes. Before showing a screen, count the clicks for its main job. A change never adds one.
+Get the technician and the office where they need to be in as few clicks as possible. This is about clicks to get somewhere (owner 2026-12-28): a link opens the item itself, not a list or a page on the way to it; one step leads to the next; closing something returns people to where they were. Drop-downs and closed sections are not what it means: leave the ones a screen has. If you find one on a screen you are changing, fix it. Clicks that stay: opening a record, switching sections, filters, loading more of a long list, and confirming something that contacts a customer, moves money or deletes. Before showing a screen, count the clicks for its main job. A change never adds one.
 
 ## No clutter (admin and technician screens, owner 2026-12-26)
 

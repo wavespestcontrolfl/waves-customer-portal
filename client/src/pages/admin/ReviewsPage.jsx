@@ -3,7 +3,8 @@ import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CompactStatSummary } from "../../components/admin/CompactStatSummary";
-import { BarList } from "../../components/dashboard/chartPrimitives";
+import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
+import { payoutHeadline } from "../../lib/teamHeadlines";
 import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
 import {
   CheckCircle2,
@@ -1226,6 +1227,18 @@ function RepairCandidateCard({
 const PAYOUT_LEDGER_INITIAL_LIMIT = 50;
 const countOf = (n, one, many = `${one}s`) => `${n || 0} ${Number(n) === 1 ? one : many}`;
 
+function PayoutLeaders({ leaders }) {
+  const rows = leaders.map((row, index) => ({
+    key: row.technicianId || index, label: row.technicianName, amount: row.earnedCents,
+    value: money(row.earnedCents), reviews: `${row.reviewCount} review${row.reviewCount === 1 ? "" : "s"}`,
+  }));
+  return (
+    <Exhibit headline={payoutHeadline(rows)}>
+      <BarRows rows={rows.map((row) => ({ ...row, value: `${row.value} · ${row.reviews}` }))} />
+    </Exhibit>
+  );
+}
+
 function PayoutLedgerCard({
   payouts,
   pendingCount,
@@ -1825,16 +1838,7 @@ function ReviewIncentivesPanel() {
           </Card>
 
           <div className="grid grid-cols-1 md:grid-cols-[minmax(260px,0.8fr)_minmax(0,1.4fr)] items-start gap-[14px]">
-            <Card className="p-[16px]">
-              <div className="text-ui-body font-medium text-zinc-900 mb-[12px]">
-                Leaderboard
-              </div>
-              <BarList label="Leaderboard" rows={(data.leaderboard || []).map((row, index) => ({
-                key: row.technicianId || index, label: row.technicianName,
-                value: money(row.earnedCents), amount: row.earnedCents,
-                note: `${row.reviewCount} review${row.reviewCount === 1 ? "" : "s"}`,
-              }))} />
-            </Card>
+            <PayoutLeaders leaders={data.leaderboard || []} />
 
             <PayoutLedgerCard
               payouts={payouts}

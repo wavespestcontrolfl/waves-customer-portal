@@ -130,6 +130,15 @@ test('Lost resolves the alert, marks the item lost and closes the truck bell', a
   expect(updateAt).toBeGreaterThan(lockAt);
 });
 
+test('a problem with the truck itself is only ever fixed, and closes the bell of that truck', async () => {
+  db.__state.alerts['a-lights'] = { id: 'a-lights', equipment_id: TRUCK, alert_type: 'truck_lights', status: 'new' };
+  for (const outcome of ['lost', 'retired', undefined]) expect((await put('a-lights', { status: 'resolved', outcome })).statusCode).toBe(400);
+  expect((await put('a-lights', { status: 'resolved', outcome: 'repaired' }, 'technician')).statusCode).toBe(403);
+  expect((await put('a-lights', { status: 'resolved', outcome: 'repaired' })).statusCode).toBe(200);
+  expect(db.__state.equipment[TRUCK].status).toBe('active');
+  expect(truckKit.closeTruckBellIfClear).toHaveBeenCalledWith(TRUCK, expect.any(Date), db);
+});
+
 test('a stale Lost on an alert the truck check already closed is refused and marks nothing', async () => {
   db.__state.alerts['a-missing'].status = 'resolved';
   const res = await put('a-missing', { status: 'resolved', outcome: 'lost' });

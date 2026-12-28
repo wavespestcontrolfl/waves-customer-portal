@@ -83,6 +83,7 @@ function ReadyVideo({ video, platforms, load }) {
     <>
       <video controls playsInline preload="none" src={video.video} poster={video.poster} aria-label="Video" className="mx-auto aspect-[9/16] w-full max-w-[280px] rounded-md object-cover md:mx-0" />
       <div {...swipeHold(caption !== (video.caption || ""))} className="flex min-w-0 flex-1 flex-col gap-3">
+        {video.problems.length > 0 && <div className="text-alert-fg">{video.problems.map(problemWords).join(" ")}</div>}
         <BoxWithTools value={caption} tools={(
           <DictationButton title="Dictate caption" size={38} onAppend={(words) => setCaption((prev) => (prev.trim() ? `${prev.trimEnd()} ${words}` : words))} />
         )}>

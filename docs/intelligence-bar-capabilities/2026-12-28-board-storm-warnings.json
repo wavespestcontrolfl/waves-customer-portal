@@ -1,0 +1,3 @@
+[
+  {"id":"e56315d7903d6fc18dafbcf2","module":"board","ui":{"file":"client/src/pages/admin/board/stormWarnings.js","line":7,"handler":"readWarnings"},"operation":{"method":"GET","endpoint":"/admin/dispatch/storm-warnings","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"OHoFtBak7V5qdRmQgfAfEUIjD0o2T2N3wDOdG8AdY8s","exception":{"review":"client/src/pages/admin/board/stormWarnings.test.js; server/tests/storm-warnings.test.js; docs/design/decisions/2026-12-28-board-weather.md","reason":"Read only and admin only: the National Weather Service's storm warnings in our counties, for Board. It changes nothing."}}
+]

@@ -11,6 +11,7 @@ const logger = require('./logger');
 const mileageService = require('./bouncie-mileage');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { fillRecentTripCoordinates } = require('./mileage-trip-coords');
+const { fillTripGallons } = require('./vehicle-mileage');
 const { runExclusive } = require('../utils/cron-lock');
 
 async function runLockedAutoMatch(sinceDays, label) {
@@ -61,7 +62,7 @@ function initBouncieMileageCrons() {
 
       // Copy GPS start/end points from the trip-data log into trips that lack coordinates (never throws).
       // Before auto-matching, the summary, and the 01:40 trip link, which read those coordinates.
-      await fillRecentTripCoordinates(db);
+      await Promise.all([fillRecentTripCoordinates(db), fillTripGallons(db)]);
       try { await runLockedAutoMatch(3, 'Daily auto-match'); } catch (err) {
         logger.error(`[bouncie-crons] Daily auto-match error: ${err.message}`);
       }

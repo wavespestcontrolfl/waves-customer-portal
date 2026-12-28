@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Badge, Button, Card, CardHeader, CardTitle, Field, Input, Table, TBody, TD, TH, THead, TR, UiSurface, cn } from "../../../components/ui";
 import useIsMobile from "../../../hooks/useIsMobile";
 import { etDateString, formatETDateOnly } from "../../../lib/timezone";
+import { utilizationWords } from "../../../lib/teamHeadlines";
 import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
 import { adminFetch, dayWords, errMessage, fmt, resolveLaborRate, ymdOnly } from "./staffShared";
 
@@ -34,11 +35,11 @@ function NumCell({ label, tone, children }) {
 }
 
 // One card per read-out. A phone shows each row as a record under its first column; a wide screen shows a table.
-function Section({ title, note, empty, children }) {
+function Section({ title, say, note, empty, children }) {
   return (
     <Card role="region" aria-label={title} className="min-w-0 overflow-hidden">
       <CardHeader className="grid gap-1">
-        <CardTitle className="m-0">{title}</CardTitle>
+        <CardTitle className="m-0">{say || title}</CardTitle>
         {note && <p className="m-0 text-ui-caption text-ink-secondary">{note}</p>}
       </CardHeader>
       {empty ? <p className="m-0 px-4 py-3 text-ui-body text-ink-secondary">{empty}</p> : children}
@@ -271,7 +272,7 @@ function UtilizationChart({ weeks }) {
 function UtilizationSection({ trend }) {
   const weeks = utilizationWeeks(trend);
   return (
-    <Section title="Utilization, last 12 weeks" empty={weeks.length ? null : "No trend data yet."}>
+    <Section title="Utilization, last 12 weeks" say={weeks.length > 0 && utilizationWords(weeks.at(-1).util)} note={weeks.length > 0 && "Utilization, last 12 weeks"} empty={weeks.length ? null : "No trend data yet."}>
       <div className="px-4 py-3"><UtilizationChart weeks={weeks} /></div>
     </Section>
   );

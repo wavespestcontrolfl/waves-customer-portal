@@ -4,6 +4,7 @@
 // only with Diagnose. Staff only; for now only the owner's login has it.
 import React, { useEffect, useRef, useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
+import { dropWaiting, keepPhotos, photoOwner, waitingPhotos } from "../../lib/diagnose-waiting";
 import { keepVisitPick, visitPicks } from "../../lib/visit-rates";
 import { uuid } from "../../utils/ibSession";
 import { OrderControl } from "../schedule/StockOrderRow";
@@ -23,10 +24,47 @@ const RED = { color: "var(--waves-ring-alert)" };
 async function readPhotos(photos, ask) {
   // A label already read is checked again by its words, never by a second paid read.
   const body = ask.label ? ask : { ...ask, images: photos.map(({ data, mediaType }) => ({ data, mediaType })) };
-  const res = await adminFetch("/tech/snap-id/read", { method: "POST", body }).catch(() => { throw new Error("Check your connection and try again."); });
+  const res = await adminFetch("/tech/snap-id/read", { method: "POST", body }).catch(() => { throw Object.assign(new Error("Check your connection and try again."), { noSignal: true }); });
   const answer = await res.json().catch(() => ({}));
-  if (!res.ok || !answer.result) throw new Error(answer.error || "Could not read the photos. Try again.");
+  if (!res.ok || !answer.result) throw Object.assign(new Error(answer.error || "Could not read the photos. Try again."), { signedOut: res.status === 401 });
   return { ...answer, shownAt: Date.now() };
+}
+
+// The photos of a read with no signal wait on this phone. They are read once the signal is back, or when Diagnose is next opened here.
+// Diagnose was already tapped for them, and each try is one read.
+function useWaiting(ask, { photos, busy, diagnose }) {
+  const place = { visitId: ask.visitId, line: ask.line };
+  const now = useRef({});
+  now.current = { photos, busy, diagnose, ask };
+  useEffect(() => {
+    let here = true;
+    const readWaiting = async () => {
+      const waiting = await waitingPhotos(place).catch(() => []);
+      const { photos: shown, busy: working, diagnose: read, ask: current } = now.current;
+      // Photos added since wait for their own tap on Diagnose.
+      const same = !shown.length || shown.map(({ id }) => id).join() === waiting.map(({ id }) => id).join();
+      if (here && waiting.length && same && !working) read(current, waiting);
+    };
+    readWaiting();
+    window.addEventListener("online", readWaiting);
+    return () => { here = false; window.removeEventListener("online", readWaiting); };
+  }, [place.visitId, place.line]);
+}
+
+// Once the server has answered, even with a no, another try is another tap: it can be another paid read. Only a sign-in that ran out keeps
+// them waiting, since nothing was read.
+async function readOrKeep(photos, ask) {
+  if (ask.label) return readPhotos(photos, ask);
+  const owner = photoOwner();
+  try {
+    const answer = await readPhotos(photos, ask);
+    await dropWaiting(ask);
+    return answer;
+  } catch (err) {
+    if (!err.noSignal && !err.signedOut) await dropWaiting(ask);
+    if (err.noSignal && await keepPhotos(ask, photos, owner)) throw new Error("No signal. The photos wait on this phone. Open Diagnose here again to read them.", { cause: err });
+    throw err;
+  }
 }
 
 // Kept beside the read: what was tapped, how fast, and what was used. A note that does not land never stops the work.
@@ -179,14 +217,16 @@ function PhotoPicker({ photos, busy, read, onAdd, onRemove, onRead }) {
 /** `line`: the service line it was opened from. `visitId` and `grass`: the stop's own; off a stop there is no Use. */
 export default function PhotoDiagnosis({ line = "", grass = "st_augustine", visitId = null, isAdmin = false, other, layer, onClose }) {
   const lawnGrass = (line === "lawn" && grass) || "";
-  const { photos, busy, error, answer: read, add, remove, diagnose } = useDiagnosis(readPhotos);
+  const diagnosis = useDiagnosis(readOrKeep);
+  const { photos, busy, error, answer: read, add, remove, diagnose } = diagnosis;
   const [job, setJob] = useState({ serviceType: line, grassType: visitId ? "" : lawnGrass });
   const ask = { line, grassType: lawnGrass, ...(visitId && { visitId }) };
+  useWaiting(ask, diagnosis);
   const answers = useRef(null);
   useEffect(() => { if (read) answers.current?.focus({ preventScroll: true }); }, [read]);
   return (
     <InfoSheet title="Diagnose" layer={layer} onClose={onClose}>
-      <PhotoPicker photos={photos} busy={busy} read={read} onAdd={add} onRemove={remove} onRead={() => diagnose(ask)} />
+      <PhotoPicker photos={photos} busy={busy} read={read} onAdd={add} onRemove={(id) => { dropWaiting(ask); remove(id); }} onRead={() => diagnose(ask)} />
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       <div ref={answers} tabIndex={-1} aria-live="polite" className="space-y-5 outline-none empty:hidden">{read && <Answer key={read.shownAt} read={read} photos={photos} visitId={visitId} line={line} isAdmin={isAdmin} />}</div>
       {/* On a visit the read already checked the label for that visit, unless its service or its grass is not known. */}

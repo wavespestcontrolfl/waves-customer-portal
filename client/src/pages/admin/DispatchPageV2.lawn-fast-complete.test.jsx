@@ -5,6 +5,7 @@
 // keep the long form exactly as before. The technician portal is not touched.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
+import { CustomerRecordContext } from '../../components/tech/FastCompleteHeaderParts';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,13 +19,19 @@ vi.mock('./SchedulePage', () => ({
   CompletionPanel: ({ service }) => <div>Completion panel for {service.id}</div>,
   RescheduleModal: () => null,
   EditServiceModal: () => null,
-  ProtocolPanel: () => null,
+  ProtocolPanel: ({ service, onClose, onOpenDetails }) => <div>Brief for {service.id}<button type="button" onClick={() => { onClose(); onOpenDetails(service); }}>Brief details</button></div>,
   completionResumeOwed: () => false,
 }));
 vi.mock('../../components/tech/FastCompleteTreeShrubSheet', () => ({
   default: ({ service }) => <div>Tree and shrub sheet for {service.id}</div>,
 }));
 vi.mock('../../components/tech/FastCompleteLawnReserviceSheet', () => ({ default: ({ service }) => <div>Lawn re-service sheet for {service.id}</div> }));
+// As the sheet's own contact row does it (CompleteServiceContactBlock).
+function SheetCustomer({ id }) {
+  const openRecord = React.useContext(CustomerRecordContext);
+  return <button type="button" onClick={() => openRecord(id)}>Sheet customer</button>;
+}
+vi.mock('../../components/admin/Customer360ProfileV2', () => ({ default: ({ customerId, onClose }) => <div>Record of {customerId}<button type="button" onClick={onClose}>Record back</button></div> }));
 vi.mock('../../components/tech/FastCompleteLawnSheet', () => ({
   default: ({ service, operatorId, catalog, onClose, onCompleted, onFullForm, onViewDetails, suspended }) => (
     <div data-suspended={String(!!suspended)}>
@@ -36,13 +43,15 @@ vi.mock('../../components/tech/FastCompleteLawnSheet', () => ({
       <button type="button" onClick={() => onCompleted({ invoiceId: 'inv-fixture', invoiceToken: 'tok-fixture', invoiceTotal: 85, invoicePaymentActionRequired: true })}>Sheet completed unpaid</button>
       <button type="button" onClick={onFullForm}>Sheet full form</button>
       <button type="button" onClick={() => onViewDetails()}>Sheet details</button>
+      <SheetCustomer id={service.customerId} />
       <span>Sheet knows {service.customerId} / {service.fullAddress} / {service.customerPhone}</span>
       <span>Sheet on-site {String(service.onSiteAt)}</span>
       <span>Sheet trace {String(service.traceEligible)}</span>
     </div>
   ),
 }));
-vi.mock('../../components/schedule/MobileDispatchList', () => ({ default: ({ services = [], onEdit }) => <div>
+vi.mock('../../components/schedule/MobileDispatchList', () => ({ default: ({ services = [], onEdit, onProtocol }) => <div>
+  <button onClick={() => onProtocol(services[0])}>Open brief</button>
   {services.map((service) => <button key={service.id} aria-label={`Open mobile ${service.id}`} onClick={() => onEdit(service)}>Mobile visit</button>)}
   {/* A visit that is not in the selected day's list. */}
   <button aria-label="Open week-only visit" onClick={() => onEdit({ id: 'svc-lawn-week', customerName: 'Fixture week', address: '200 Example Lane', serviceType: 'Lawn Care', status: 'on_site', scheduledDate: '2026-09-14', propertyId: 'prop-fixture', completionProfile: { category: 'lawn_care', serviceKey: 'lawn_care_recurring', findingsType: null }, lawnFastCompleteEnabled: true })}>Week visit</button>
@@ -176,6 +185,33 @@ describe('Dispatch completion routing for lawn', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sheet details' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Details cancel' }));
     await waitFor(() => expect(screen.queryByText(/Lawn sheet for/)).not.toBeInTheDocument());
+  });
+
+  it('the customer opens over the sheet, which waits with everything kept', async () => {
+    mount([visit('svc-lawn-customer', { customerId: 'cust-9' })]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open mobile svc-lawn-customer' }));
+    const sheet = (await screen.findByText(/Lawn sheet for svc-lawn-customer/)).closest('[data-suspended]');
+    fireEvent.click(screen.getByRole('button', { name: 'Sheet customer' }));
+    expect(await screen.findByText('Record of cust-9')).toBeInTheDocument();
+    expect(sheet).toHaveAttribute('data-suspended', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Record back' }));
+    expect(screen.queryByText('Record of cust-9')).not.toBeInTheDocument();
+    // The same sheet, never closed and opened again.
+    expect(sheet).toBeInTheDocument();
+    expect(sheet).toHaveAttribute('data-suspended', 'false');
+  });
+
+  it('closing Details opened from the Brief returns to the Brief, and a cancelled visit does not', async () => {
+    mount([visit('svc-lawn-brief')]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open brief' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Brief details' }));
+    expect(await screen.findByText('Details sheet for svc-lawn-brief')).toBeInTheDocument();
+    expect(screen.queryByText('Brief for svc-lawn-brief')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Details close' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Brief details' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Details cancel' }));
+    await waitFor(() => expect(screen.queryByText(/Details sheet/)).not.toBeInTheDocument());
+    expect(screen.queryByText('Brief for svc-lawn-brief')).not.toBeInTheDocument();
   });
 
   it('passes the sheet the check-in time by the full form\'s rule: the on-site status-log entry, else checkInTime', async () => {

@@ -7,6 +7,8 @@ const { validDateOnly } = require('../utils/date-only');
 
 // The cards themselves, open above the route.
 const NOTICES_URL = '/admin/dispatch?tab=schedule&notices=1';
+// A message from the office, open in its own sheet (FieldCommands). A phone on the older app still gets the cards.
+const OFFICE_MESSAGE_URL = `${NOTICES_URL}&office=1`;
 // The same for an alert an admin gets too: with technician alerts off (tech-alerts.js) there are no cards, so the route.
 const noticesUrl = () => (require('./tech-alerts').techAlertsOn() ? NOTICES_URL : require('./tech-alerts').SCHEDULE_URL);
 
@@ -17,4 +19,4 @@ function visitAlertUrl(visitId, date, alert = 'visit') {
   return `/admin/dispatch?tab=schedule&date=${date}&appointment=${encodeURIComponent(visitId)}&alert=${alert}`;
 }
 
-module.exports = { NOTICES_URL, noticesUrl, visitAlertUrl };
+module.exports = { NOTICES_URL, OFFICE_MESSAGE_URL, noticesUrl, visitAlertUrl };

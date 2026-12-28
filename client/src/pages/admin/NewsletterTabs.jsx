@@ -31,7 +31,9 @@ import {
 } from "../../components/ui";
 import { MIN_BASE } from "../../lib/chartHeadlines";
 import { formatETDate } from "../../lib/timezone";
-import { BarList, ChartFigures } from "../../components/dashboard/chartPrimitives";
+import { ChartFigures } from "../../components/dashboard/chartPrimitives";
+import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
+import { campaignHeadline, quizHeadline, reactionsHeadline } from "../../lib/salesHeadlines";
 import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function formatEtDateTime(value) {
@@ -334,12 +336,14 @@ function CampaignRecord({ send: s, onClose }) {
           {formatEtDateTime(s.sent_at)}
           {s.segment_filter && <Badge tone="neutral">Segmented</Badge>}
         </div>
-        <BarList label="Results" rows={[
-          { label: "Sent", amount: s.recipient_count, value: s.recipient_count },
-          { label: "Delivered", amount: s.delivered_count, value: ofWhole(s.delivered_count, s.recipient_count) },
-          { label: "Opened", amount: s.opened_count, value: ofWhole(s.opened_count, s.delivered_count) },
-          { label: "Clicked", amount: s.clicked_count, value: ofWhole(s.clicked_count, s.delivered_count) },
-        ]} />
+        <Exhibit card={false} headline={campaignHeadline({ opened: s.opened_count, delivered: s.delivered_count })}>
+          <BarRows rows={[
+            { key: "sent", label: "Sent", amount: s.recipient_count, value: s.recipient_count },
+            { key: "delivered", label: "Delivered", amount: s.delivered_count, value: ofWhole(s.delivered_count, s.recipient_count) },
+            { key: "opened", label: "Opened", amount: s.opened_count, value: ofWhole(s.opened_count, s.delivered_count) },
+            { key: "clicked", label: "Clicked", amount: s.clicked_count, value: ofWhole(s.clicked_count, s.delivered_count) },
+          ]} />
+        </Exhibit>
         <ChartFigures items={[
           ["Bounced", s.bounced_count, manyBounced(s) && "text-alert-fg"],
           ["Unsubscribed", s.unsubscribed_count],
@@ -371,47 +375,11 @@ function QuizResultsBreakdown({ data }) {
         {data.responseRate}% of {data.totalRecipients} recipient
         {data.totalRecipients === 1 ? "" : "s"}
       </div>
-      {data.quizzes.map((q) => {
-        const max = Math.max(1, ...q.answers.map((a) => a.count));
-        return (
-          <div
-            key={q.quizId}
-            className="border-hairline border-zinc-200 rounded-sm p-3 bg-white"
-          >
-            <div className="text-ui-body font-medium text-zinc-900 mb-2">
-              {q.question}
-            </div>
-            <div className="space-y-1.5">
-              {q.answers.map((a) => {
-                const share = q.responses
-                  ? Math.round((a.count / q.responses) * 100)
-                  : 0;
-                return (
-                  <div
-                    key={a.key}
-                    className="flex items-center gap-2 text-ui-body"
-                  >
-                    <span className="w-28 shrink-0 text-ink-secondary truncate">
-                      {a.label}
-                    </span>
-                    <span className="flex-1 h-3 bg-zinc-100 rounded-sm overflow-hidden">
-                      <span
-                        className="block h-full bg-[var(--waves-ocean)]"
-                        style={{
-                          width: `${Math.round((a.count / max) * 100)}%`,
-                        }}
-                      />
-                    </span>
-                    <span className="w-16 shrink-0 text-right u-nums text-ink-secondary">
-                      {a.count} · {share}%
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })}
+      {data.quizzes.map((q) => (
+        <Exhibit key={q.quizId} headline={quizHeadline(q)}>
+          <BarRows rows={q.answers.map((a) => ({ key: a.key, label: a.label, amount: a.count, value: ofWhole(a.count, q.responses) }))} />
+        </Exhibit>
+      ))}
     </div>
   );
 }
@@ -449,10 +417,6 @@ function FeedbackBreakdown({ data }) {
   const missing = data?.feedback?.missing || {};
   const total = Object.values(reactions).reduce((sum, n) => sum + n, 0);
   if (!total) return null;
-  const max = Math.max(
-    1,
-    ...FEEDBACK_REACTION_LABELS.map((r) => reactions[r.key] || 0),
-  );
   const missingEntries = Object.entries(FEEDBACK_MISSING_LABELS)
     .map(([key, label]) => ({
       key,
@@ -462,33 +426,9 @@ function FeedbackBreakdown({ data }) {
     .filter((m) => m.count > 0);
   return (
     <div className="space-y-3">
-      <div className="text-ui-body text-ink-secondary u-nums">
-        {total} reaction{total === 1 ? "" : "s"}
-      </div>
-      <div className="border-hairline border-zinc-200 rounded-sm p-3 bg-white space-y-1.5">
-        {FEEDBACK_REACTION_LABELS.map((r) => {
-          const count = reactions[r.key] || 0;
-          const share = total ? Math.round((count / total) * 100) : 0;
-          return (
-            <div key={r.key} className="flex items-center gap-2 text-ui-body">
-              <span className="w-28 shrink-0 text-ink-secondary truncate">
-                {r.label}
-              </span>
-              <span className="flex-1 h-3 bg-zinc-100 rounded-sm overflow-hidden">
-                <span
-                  className="block h-full bg-[var(--waves-ocean)]"
-                  style={{
-                    width: `${Math.round((count / max) * 100)}%`,
-                  }}
-                />
-              </span>
-              <span className="w-16 shrink-0 text-right u-nums text-ink-secondary">
-                {count} · {share}%
-              </span>
-            </div>
-          );
-        })}
-      </div>
+      <Exhibit headline={reactionsHeadline({ great: reactions.great, total })}>
+        <BarRows rows={FEEDBACK_REACTION_LABELS.map((r) => ({ key: r.key, label: r.label, amount: reactions[r.key] || 0, value: ofWhole(reactions[r.key], total) }))} />
+      </Exhibit>
       {missingEntries.length > 0 && (
         <div className="border-hairline border-zinc-200 rounded-sm p-3 bg-white">
           <div className="text-ui-body font-medium text-zinc-900 mb-2">
