@@ -422,9 +422,11 @@ function nullDefaults(row) {
 
 // The rate the visit's own plan gave a product, which a cut or a cap for the day can move off the protocol's rate.
 function planRateOf(plan, productId) {
-  const rated = (plan?.mixCalculator?.items || []).filter((item) => String(item?.product?.id || '') === String(productId || '') && Number(item.mix?.ratePer1000) > 0);
-  const { mix } = rated.find((item) => item.selected) || rated[0] || {};
-  return mix ? { rate: mix.ratePer1000, unit: mix.rateUnit } : null;
+  // A spot treatment has no mix; its rate is under `spot`.
+  const rated = (plan?.mixCalculator?.items || []).filter((item) => String(item?.product?.id || '') === String(productId || ''))
+    .map(({ selected, mix, spot }) => ({ selected, ...(mix || spot) })).filter(({ ratePer1000 }) => Number(ratePer1000) > 0);
+  const planned = rated.find(({ selected }) => selected) || rated[0];
+  return planned ? { rate: planned.ratePer1000, unit: planned.rateUnit } : null;
 }
 
 function appliedActualMetadata(serviceProduct, substitution, planRate) {

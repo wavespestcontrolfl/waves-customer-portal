@@ -47,11 +47,12 @@ function checkProduct(row) {
   const name = row.product_name;
   if (row.status === 'skipped') return { problem: { kind: 'left_out', name, reason: row.metadata.reasonSupplied ? row.skip_reason : null } };
   if (row.status === 'substituted_applied') return { fine: true };
-  // Surfactant goes in the tank with other products and is on no protocol's list.
-  if (row.status === 'off_protocol_applied') return /surfactant/i.test(name) ? { fine: true } : { problem: { kind: 'not_in_protocol', name } };
+  // Surfactant goes in the tank by its share of the water, so it has no rate for the area, and most protocols do not list it.
+  const surfactant = /surfactant/i.test(name);
+  if (row.status === 'off_protocol_applied') return surfactant ? { fine: true } : { problem: { kind: 'not_in_protocol', name } };
   const planned = plannedRate(row);
   const used = planned && usedRate(row, planned.unit);
-  if (!used) return {};
+  if (!used) return surfactant ? { fine: true } : {};
   return isOff(used, planned.rate) ? { problem: { kind: 'rate', name, used, planned: planned.rate, unit: planned.unit } } : { fine: true };
 }
 

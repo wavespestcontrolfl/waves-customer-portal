@@ -54,6 +54,7 @@ describe('one product against the protocol', () => {
     expect(used(30, { status: 'off_protocol_applied' }).problem).toMatchObject({ kind: 'not_in_protocol' });
     expect(used(90, { status: 'substituted_applied' }, { planRate: null })).toEqual({ fine: true });
     expect(used(1, { status: 'off_protocol_applied', product_name: 'Sample Nonionic Surfactant' })).toEqual({ fine: true });
+    expect(used(1, { product_name: 'Sample Nonionic Surfactant', planned_rate_per_1000: null }, { planRate: null })).toEqual({ fine: true }); // on the protocol, with no rate
   });
 
   test('what cannot be compared is not called fine', () => {
