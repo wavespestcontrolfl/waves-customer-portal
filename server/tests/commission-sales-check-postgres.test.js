@@ -285,6 +285,10 @@ postgres('sales check', () => {
       subtotal: '50.00', total: '50.00', line_items: JSON.stringify([{ description: 'Dues', membership_dues_month: '2027-01' }]),
     }).returning('id'))[0]);
     await expect(step(id, { secondPaidOn: '2027-01-20' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    // Dues paid for the month do not hide the open bill.
+    await trx('payments').insert({ customer_id: customerId, amount: '50.00', payment_date: '2027-01-16', description: 'WaveGuard Monthly', status: 'paid' });
+    await expect(step(id, { secondPaidOn: '2027-01-20' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    await trx('payments').where({ customer_id: customerId }).del();
     await trx('invoices').where({ id: invoiceId }).update({ status: 'paid', paid_at: '2027-01-19T16:00:00Z' });
     expect(await itemFor('2027-01-25', id)).toMatchObject({ due: true, suggestedOn: '2027-01-19' });
     await step(id, { secondPaidOn: '2027-01-19' });

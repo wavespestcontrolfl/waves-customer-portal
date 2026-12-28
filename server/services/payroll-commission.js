@@ -879,7 +879,7 @@ async function moneyOf(trx, sale, entries, techState = null) {
   for (const entry of applied) {
     const invoice = byId.get(entry.invoice_id);
     const estimateId = String(entry.payment_id).toLowerCase();
-    if (invoice) money.set(moneyKey(entry), applicationPayment(estimateId, invoice, depositApplications(invoice).get(estimateId) || 0n, ledgers.get(estimateId), sale, techState));
+    if (invoice) money.set(moneyKey(entry), applicationPayment(estimateId, invoice, depositApplications(invoice).get(estimateId) || 0n, ledgers.get(estimateId), { ...sale, jobDoneOn: entry.job_done_on }, techState));
   }
   return money;
 }
@@ -925,7 +925,7 @@ function evaluatePaymentEntry(entry, payment, sale, today, techState) {
   const cleared = clearedOn(payment, liveDate, entry.job_done_on);
   const outOfWindow = Boolean(cleared < sale.accepted_on || cleared > sale.window_end);
   const paymentOn = earnedOn(payment, liveDate, entry.job_done_on);
-  const ineligible = Boolean(techState && !employedWhenEarned(techState, settledOn, sale));
+  const ineligible = Boolean(techState && !isEmployedOnDate(techState, laterDay(settledOn, entry.job_done_on)));
   if (ineligible || outOfWindow || !payment || !COUNTED_STATUSES.includes(payment.status) || !settledStatementRow(payment)) {
     return { entry, counted: 0n, commission: 0n, refund: previous, paymentOn };
   }
@@ -961,10 +961,11 @@ const entryRow = (sale, figure) => ({
 async function countedFigures(trx, { sale, existing, waiting, paidIds }, weekEnd, today, techState) {
   const isOld = (entry) => sale.one_time && !entry.job_done_on && !paidIds.has(entry.id);
   const old = existing.filter(isOld);
-  const fixedDoneOn = existing.find((entry) => entry.job_done_on)?.job_done_on;
-  const figures = await entryFigures(trx, { ...sale, jobDoneOn: fixedDoneOn }, existing.filter((entry) => !isOld(entry)), weekEnd, today, techState);
+  const figures = await entryFigures(trx, sale, existing.filter((entry) => !isOld(entry)), weekEnd, today, techState);
   if (waiting) {
-    return [...figures, ...old.map((entry) => ({ entry, counted: 0n, commission: 0n, refund: BigInt(entry.refund_counted_cents) }))];
+    // Refunds are still followed, so one made during the wait is not lost.
+    const held = await entryFigures(trx, sale, old, weekEnd, today, techState);
+    return [...figures, ...held.map((figure) => ({ ...figure, counted: 0n, commission: 0n }))];
   }
   const requalified = old.map((entry) => ({
     ...entry, job_done_on: sale.jobDoneOn, payment_on: laterDay(entry.payment_on, sale.jobDoneOn), requalified: true,

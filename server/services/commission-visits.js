@@ -26,6 +26,9 @@ const SOLD_RECURRING_SQL = `COALESCE(e.accepted_service_mode = 'recurring', EXIS
 
 // A visit the plan counts, as isPlanSeriesRow (recurring-series-cancel-reseed.js) decides it: never a callback, an included
 // follow-up, a booster or a one-off.
+// An invoice with nothing left to pay. Any other status is a bill still open.
+const CLOSED_INVOICE = "('paid', 'prepaid', 'void', 'canceled', 'cancelled', 'refunded')";
+
 const PLAN_VISIT = `ss.is_callback IS NOT TRUE AND ss.followup_included IS NOT TRUE
   AND (ss.is_recurring OR (ss.is_recurring IS NULL AND ss.recurring_parent_id IS NOT NULL))`;
 
@@ -50,7 +53,7 @@ async function readVisitDays(conn, estimateIds) {
              (COALESCE(ss.completed_at AT TIME ZONE '${STAFF_TIME_ZONE}', ss.scheduled_date))::date AS done_on,
              ss.is_recurring, ss.payer_id, COALESCE(ss.estimated_price, 0) > 0 AS priced,
              COALESCE(ss.estimated_price = 0 AND ss.primary_line_price > 0, false) AS free,
-             EXISTS (SELECT 1 FROM invoices i WHERE i.status NOT IN ('paid', 'prepaid', 'void', 'canceled', 'cancelled', 'refunded')
+             EXISTS (SELECT 1 FROM invoices i WHERE i.status NOT IN ${CLOSED_INVOICE}
                AND ${VISIT_INVOICE}) AS owes,
              COALESCE((SELECT MAX(COALESCE(i.paid_at, i.prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date FROM invoices i
                WHERE i.status IN ('paid', 'prepaid') AND ${VISIT_INVOICE}),
@@ -88,14 +91,14 @@ async function readDues(conn, row, visit) {
   });
   if (!covered) return {};
   const month = visit.done_on.slice(0, 7);
+  const billed = (options) => applyStampedDuesInvoiceFilter(conn('invoices').where({ customer_id: row.customer_id }), month, options);
+  if (await billed({ openInvoiceCovers: true }).whereRaw(`invoices.status NOT IN ${CLOSED_INVOICE}`).first('id')) return { owes: true };
   const payment = await applyCollectedDuesPaymentFilter(conn('payments').where({ customer_id: row.customer_id }), month, { statuses: ['paid'] })
     .orderBy('payment_date').first(conn.raw(day('payment_date', 'paid_on')));
   if (payment) return { paidOn: payment.paid_on };
-  const billed = (options) => applyStampedDuesInvoiceFilter(conn('invoices').where({ customer_id: row.customer_id }), month, options);
   const invoice = await billed({ openInvoiceCovers: false, settledOnly: true })
     .first(conn.raw(day(`COALESCE(paid_at, prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}'`, 'paid_on')));
-  if (invoice) return { paidOn: invoice.paid_on };
-  return { owes: Boolean(await billed({ openInvoiceCovers: true }).first('id')) };
+  return { paidOn: invoice?.paid_on };
 }
 
 async function addDuesPayments(conn, rows, visits) {
@@ -125,9 +128,13 @@ function bothSettledOn(row, visits) {
   return visits[1].settled_on > visits[2].settled_on ? visits[1].settled_on : visits[2].settled_on;
 }
 
+// `f` is a later visit of the same job as `visit`. A callback is not.
+const FOLLOWUP_OF = (visit) => `(f.followup_source_service_id = ${visit}.id OR (f.parent_service_id = ${visit}.id AND f.followup_included))
+  AND f.is_callback IS NOT TRUE`;
+
 /**
- * The day each one-time job was finished: Map estimate id -> day, without the jobs still under way. The day the office
- * recorded wins (visit_1_completed_on of a one-time sale). Otherwise every visit planned for the job is over, at least one
+ * The day each one-time job was finished: Map estimate id -> day, without the jobs still under way. A day payroll
+ * already counted money by stays. Then the day the office recorded wins (visit_1_completed_on of a one-time sale). Otherwise every visit planned for the job is over, at least one
  * was done, and the day is the last one done. The job is the visits booked from the quote, the visits its add-ons are on, and
  * their follow-ups. A treatment sold as two owes its second even before it is booked. Callbacks are not part of it, and
  * a job finished after the sale was recorded as cancelled earns nothing.
@@ -144,23 +151,25 @@ async function readJobDoneDays(conn, estimateIds) {
     ), job AS (
       SELECT estimate_id, id FROM own
       UNION SELECT own.estimate_id, f.id FROM own JOIN scheduled_services o ON o.id = own.id
-        JOIN scheduled_services f ON f.followup_source_service_id = o.id OR (f.parent_service_id = o.id AND f.followup_included)
+        JOIN scheduled_services f ON ${FOLLOWUP_OF('o')}
     ), done AS (
       SELECT job.estimate_id, MAX((COALESCE(ss.completed_at AT TIME ZONE '${STAFF_TIME_ZONE}', ss.scheduled_date))::date)
                FILTER (WHERE ${PERFORMED}) AS done_on,
              ARRAY_AGG(ss.id) FILTER (WHERE ${PERFORMED} AND ss.followup_included IS NOT TRUE AND ss.followup_source_service_id IS NULL
-               AND NOT EXISTS (SELECT 1 FROM scheduled_services f WHERE ss.id IN (f.followup_source_service_id, f.parent_service_id)
+               AND NOT EXISTS (SELECT 1 FROM scheduled_services f WHERE ${FOLLOWUP_OF('ss')}
                  AND f.status NOT IN ('cancelled', 'skipped', 'no_show'))) AS without_followup
         FROM job JOIN scheduled_services ss ON ss.id = job.id
        WHERE ss.is_callback IS NOT TRUE
        GROUP BY job.estimate_id
       HAVING BOOL_AND(ss.status IN ('cancelled', 'skipped', 'no_show') OR (ss.status = 'completed' AND ${OUTCOME} <> 'incomplete'))
     )
-    SELECT sold.estimate_id, ${day('COALESCE(p.visit_1_completed_on, done.done_on)', 'done_on')},
-           CASE WHEN p.visit_1_completed_on IS NULL THEN done.without_followup END AS without_followup
+    SELECT sold.estimate_id, ${day('COALESCE(counted.done_on, p.visit_1_completed_on, done.done_on)', 'done_on')},
+           CASE WHEN COALESCE(counted.done_on, p.visit_1_completed_on) IS NULL THEN done.without_followup END AS without_followup
       FROM sold LEFT JOIN commission_plan_events p USING (estimate_id)
       LEFT JOIN done ON done.estimate_id = sold.estimate_id AND (p.cancelled_on IS NULL OR done.done_on <= p.cancelled_on)
-     WHERE COALESCE(p.visit_1_completed_on, done.done_on) IS NOT NULL`, [estimateIds]);
+      LEFT JOIN LATERAL (SELECT MIN(n.job_done_on) AS done_on FROM commission_entries n JOIN commission_sales s ON s.id = n.sale_id
+        WHERE s.estimate_id = sold.estimate_id) counted ON TRUE
+     WHERE COALESCE(counted.done_on, p.visit_1_completed_on, done.done_on) IS NOT NULL`, [estimateIds]);
   const days = new Map();
   for (const row of rows) if (!(await owesSecondTreatment(conn, row.without_followup))) days.set(row.estimate_id, row.done_on);
   return days;

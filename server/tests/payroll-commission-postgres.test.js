@@ -613,6 +613,9 @@ postgres('payroll commission ledger', () => {
         await visit(cust, est, { scheduled_date: '2026-10-01' });
         await syncTo('2026-09-20');
         expect(await cents()).toEqual([1000]);
+        // The office list agrees: the job is not offered as unfinished again.
+        const { readJobDoneDays } = require('../services/commission-visits');
+        expect((await readJobDoneDays(trx, [est])).get(est)).toBe('2026-09-02');
       });
 
       it('dates a payment made after the job by the payment, and follows its refund', async () => {
@@ -643,8 +646,11 @@ postgres('payroll commission ledger', () => {
       it('waits for the second treatment of a two-treatment package, booked or not', async () => {
         const { cust, est } = await job();
         const first = await visit(cust, est, { ...done('2026-08-20'), service_key_snapshot: 'cockroach_control' });
+        // A callback is not the second treatment.
+        const callback = await visit(cust, null, { ...done('2026-08-22'), followup_source_service_id: first, is_callback: true });
         await syncTo('2026-08-23');
         expect(await cents()).toEqual([]);
+        await set(callback, { status: 'cancelled' });
         const second = await visit(cust, null, { scheduled_date: '2026-09-03', followup_source_service_id: first, followup_included: true });
         await syncTo('2026-09-06');
         expect(await cents()).toEqual([]);
@@ -721,6 +727,7 @@ postgres('payroll commission ledger', () => {
         await approvedWeek(tech, '2026-08-17');
         const run = await draft('2026-08-17');
         expect((await finalize(run.body.run.id)).status).toBe(200);
+        await trx('commission_entries').update({ job_done_on: null });
         await trx('commission_plan_events').where({ estimate_id: est }).del();
         // The paid one is not taken off the technician's next commission.
         const next = await job({ seller: tech });
@@ -744,6 +751,33 @@ postgres('payroll commission ledger', () => {
         await trx('technician_employment_periods').where({ technician_id: tech }).del();
         await trx('technician_employment_periods').insert({ technician_id: tech, started_on: '2026-08-01', ended_on: '2026-08-25' });
         await syncTo('2026-09-06');
+        expect(await cents()).toEqual([]);
+      });
+
+      it('keeps a paid old entry whole when a later one of the sale gets a finish day after the technician left', async () => {
+        const { tech, cust, est, inv } = await job();
+        const id = await visit(cust, est, done('2026-08-18'));
+        await approvedWeek(tech, '2026-08-17');
+        expect((await finalize((await draft('2026-08-17')).body.run.id)).status).toBe(200);
+        await trx('commission_entries').update({ job_done_on: null });
+        await payment(cust, inv, '2026-08-19', '100.00');
+        await set(id, done('2026-09-02'));
+        await trx('technician_employment_periods').insert({ technician_id: tech, started_on: '2026-08-01', ended_on: '2026-08-25' });
+        for (let i = 0; i < 2; i += 1) await syncTo('2026-09-06');
+        expect((await entries()).map((entry) => Number(entry.commission_cents)).sort()).toEqual([1000]);
+      });
+
+      it('follows a refund made while an old entry waits, past the 12 months too', async () => {
+        const { cust, est, pay } = await job();
+        const id = await visit(cust, est, done('2026-08-18'));
+        await syncTo('2026-08-23');
+        await trx('commission_entries').update({ job_done_on: null });
+        await set(id, { status: 'confirmed', completed_at: null });
+        await trx('payments').where({ id: pay }).update({ refund_amount: '200.00', status: 'refunded' });
+        await syncTo('2026-08-23');
+        await set(id, done('2026-08-20'));
+        nowSpy.mockReturnValue(Date.parse('2027-09-01T16:00:00Z'));
+        await syncTo('2026-08-30');
         expect(await cents()).toEqual([]);
       });
 
