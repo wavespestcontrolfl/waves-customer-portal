@@ -755,7 +755,6 @@ async function runIntradayLlmCostCheck({ now = new Date(), conn = db } = {}) {
 }
 
 module.exports = {
-  FEED_URL,
   REFUSED_STATUSES,
   audioInputRates,
   AUDIO_INPUT_LANES,
