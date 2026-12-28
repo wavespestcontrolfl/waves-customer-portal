@@ -402,6 +402,11 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
       await leaves(id, hours(-2));
       expect(await waits()).toBe(0);
       expect(await drafts()).toEqual([false, false]);
+      // A draft staff wrote after they left is new work, even for a lead from before.
+      await mockTrx('leads').where({ id: leadId }).update({ created_at: hours(-200) });
+      await leaves(id, hours(-90));
+      expect(await drafts()).toEqual([true, true]);
+      await leaves(id, hours(-2));
       await mockTrx('sms_log').insert({ customer_id: id, direction: 'inbound', from_phone: '+12025550123', to_phone: '+12025550100', message_body: 'Fixture', created_at: hours(-1) });
       expect(await waits()).toBe(1);
     });

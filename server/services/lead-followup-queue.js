@@ -225,7 +225,7 @@ async function loadStaleDraftsBucket(conn, now) {
     })
     .whereNull('l.deleted_at')
     .whereNull('l.converted_at')
-    .whereRaw(`COALESCE(l.is_commercial, false) = false AND NOT ${leadCustomerLeftSql('l')}`)
+    .whereRaw(`COALESCE(l.is_commercial, false) = false AND NOT ${leadCustomerLeftSql('l', 'e.created_at')}`)
     .whereIn('l.status', OPEN_LEAD_STATUSES)
     .where('e.status', 'draft')
     .whereNull('e.sent_at')
