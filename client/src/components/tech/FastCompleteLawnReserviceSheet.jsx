@@ -384,6 +384,8 @@ function useProductRows(ctx) {
     ]));
   }, [lastAmounts, ctx]);
   const removeRow = useCallback((productId) => setRows((prev) => prev.filter((row) => row.productId !== productId)), []);
+  // A product the note takes back: an added one leaves, a tile turns off and keeps nothing the note filled.
+  const takeBack = useCallback((row) => (row.added ? removeRow(row.productId) : updateRow(row.productId, { active: false, totalAmount: '' })), [removeRow, updateRow]);
   useVisitPicks(ctx.visit?.id, 'lawn', ctx.products, rows, addProduct, removeRow);
   const addMix = useCallback((mix, patch) => setRows((prev) => [...prev, ...mix.items.map((item) => ({ ...mixRow(item, mix, ctx), ...patch }))]), [ctx]);
   // Voice fill: a row built the way "+ Other product" builds it, and the read's
@@ -415,7 +417,7 @@ function useProductRows(ctx) {
     }));
   }, []);
   const shown = useMemo(() => rows.map((row) => withGallonsDose(row, ctx)), [rows, ctx]);
-  return { rows: shown, updateRow, activate, addProduct, addMix, removeRow, applyStock, makeRow, applyVoiceFill };
+  return { rows: shown, updateRow, activate, addProduct, addMix, removeRow, applyStock, makeRow, applyVoiceFill, takeBack };
 }
 
 const amountAskOf = (row) => (isMixRow(row) ? weedSpotAsk(row, `Enter the amount for ${row.name}.`) : sprayAsk(row));

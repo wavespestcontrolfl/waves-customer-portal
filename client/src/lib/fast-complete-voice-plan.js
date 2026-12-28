@@ -285,7 +285,7 @@ function planVisitMethod(plan, visit) {
   const wanted = visit.method || hints[0]?.method || '';
   if (!wanted) return;
   const current = plan.form.method;
-  const open = current === plan.filled.method || (current === plan.ops.defaultMethod && !plan.form.methodPicked);
+  const open = !plan.form.methodPicked && [plan.filled.method, plan.ops.defaultMethod].includes(current);
   if (current !== wanted && open) setField(plan, 'method', wanted);
   for (const hint of hints.filter((h) => h.method !== wanted)) {
     addCheck(plan, `${hint.name} went down a different way from the How row.`, 'form:method');
@@ -311,6 +311,16 @@ function planVisit(plan, visit) {
   const safe = visit && typeof visit === 'object' ? visit : {};
   planVisitFields(plan, safe);
   planVisitMethod(plan, safe);
+}
+
+/**
+ * The rows an earlier read filled that the words now say were not used (`fill.notUsed`, from the server).
+ * `fromFill` holds the ids earlier reads put on. A row whose amount the tech set by hand is theirs.
+ */
+export function takenBack(fill, rows, fromFill) {
+  const notUsed = new Set((fill?.notUsed || []).map(String));
+  const byHand = (row) => hasAmount(row) && row.amountFilled !== stampOf(row) && (row.amountPicked || row.amountEntered);
+  return rows.filter((row) => notUsed.has(String(row.productId)) && (row.amountFilled || fromFill.has(String(row.productId))) && !byHand(row)).map((row) => String(row.productId));
 }
 
 /**

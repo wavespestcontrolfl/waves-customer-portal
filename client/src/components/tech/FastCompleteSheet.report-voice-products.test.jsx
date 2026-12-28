@@ -202,6 +202,19 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(request.bodies('/generate-report')[1].productsApplied).not.toContain('Advion');
   });
 
+  test('a product the note now says was not used leaves the report', async () => {
+    const request = makeRequest({ fill: read([GEL_FIVE]) });
+    await openSheet(request);
+    await generate();
+    expect(request.bodies('/generate-report')[0].productsApplied).toContain('Advion');
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Checked the kitchen. Did not use the Advion gel.' } });
+    request.fill = { ...read([]), notUsed: [GEL_FIVE.productId] };
+    await generate('Rewrite');
+    await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
+    expect(request.bodies('/generate-report')[1].productsApplied).not.toContain('Advion');
+  });
+
   test('saying it again another way (an edited note) brings a removed product back', async () => {
     const request = makeRequest({ fill: read([GEL_FIVE]) });
     await openSheet(request);

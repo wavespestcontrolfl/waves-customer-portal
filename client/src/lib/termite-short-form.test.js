@@ -256,6 +256,10 @@ describe('termite inspection note and record', () => {
     ['No drywood termites, live subterranean termites in the garage.', ''],
     ['No live termites except in the garage. Checked everywhere.', ''],
     ['Old damage in the attic. No live termites, except in the garage.', ''],
+    ['Customer said live termites in the garage. No live termites found. Checked everywhere.', 'No activity'],
+    ['Customer said live termites in the garage, but I found no live termites.', 'No activity'],
+    ['Customer said live termites in the garage and old damage in the attic.', ''],
+    ['Customer reported swarmers. Found live termites in the garage.', 'Active infestation'],
     ['No termites found, checked everywhere except the attic.', 'No activity'],
   ])('advice or a second finding in the same sentence: %j', (note, result) => { expect(readInspectionNote(note).result).toBe(result); });
 

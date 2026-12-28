@@ -368,6 +368,18 @@ function exceptionTo(sentence) {
   return looked > denied ? 'look' : 'denial';
 }
 
+// What someone else said they saw is not the tech's finding: it goes, up to where the tech's own words start
+// ("customer said live termites, but I found none").
+export const REPORTED = /\b(?:said|says|mentioned|report(?:s|ed)|thinks|claim(?:s|ed))\b|\b(?:customers?|homeowners?|owners?|tenants?|clients?|neighbou?rs?|they)\s+(?:\w+\s+)?(?:had|has|have|dumped|tipped|emptied|drained|flipped|poured|found|saw|sees?|told|heard|complain\w*|worried)\b/i;
+const OWN_FINDING = /\b(?:i|we|found|saw|seen)\b/i;
+function ownWords(sentence) {
+  if (!REPORTED.test(sentence)) return sentence;
+  const pieces = sentence.split(/,|\bbut\b/i);
+  const own = pieces.findIndex((piece) => OWN_FINDING.test(piece) && !REPORTED.test(piece));
+  return own < 0 ? '' : pieces.slice(own).join(',');
+}
+const ownNote = (note) => sentencesOf(note).map(ownWords).join('. ');
+
 function resultIn(note) {
   // Advice run together with a find ("live termites in the wall, recommend treatment") is cut off, not the find.
   const sentences = sentencesOf(note.replace(VISIT_ITSELF, 'visit')).map((sentence) => sentence.split(ADVICE_START)[0]).filter((sentence) => !ADVICE.test(sentence));
@@ -409,10 +421,11 @@ export function readInspectionNote(note) {
   // The verb is spent on naming the part, so "looked in the garage" is a place, not a search for something.
   const clauses = parts.map((part) => part.replace(INSPECTED, ' '));
   const { found, advice, refused } = reportLines(text);
-  const result = resultIn(text);
+  const own = ownNote(text);
+  const result = resultIn(own);
   const { notChecked, uncheckedRefused } = uncheckedIn(text);
   // "Formosan subterranean" names one type; two types are the tech's to settle.
-  const types = namesStated(sentencesOf(text).flatMap(clausesOf), INSPECTION_TERMITES);
+  const types = namesStated(sentencesOf(own).flatMap(clausesOf), INSPECTION_TERMITES);
   const named = types.filter((name) => name !== 'Eastern subterranean' || !types.includes('Formosan'));
   return {
     areas: namesStated(clauses, INSPECTED_AREAS),

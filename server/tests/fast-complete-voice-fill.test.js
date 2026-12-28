@@ -825,6 +825,15 @@ describe('audit round 4: carrier volume, negation, field context, same-as-last, 
       expect(checksBesidesOmitted(out)).toEqual([{ heard, reason: 'negated_product' }]);
     });
 
+    test.each([
+      ['Did not use Taurus.', ['p-taurus']],
+      ['Did not use Taurus at all, just the Talstar', ['p-taurus']],
+      ['No Taurus in the back yard', []],
+      ['Used Taurus out front. No Taurus this side.', []],
+    ])('"%s" takes back %j', (transcript, ids) => {
+      expect(run([], transcript).notUsed || []).toEqual(ids);
+    });
+
     test('the product used in the next clause is still applied', () => {
       const out = run([row('p-talak', 4, 'fl_oz', 'just the Talstar, four ounces')], 'Did not use Taurus this time, just the Talstar, four ounces');
       expect(out.products[0]).toMatchObject({ productId: 'p-talak', amount: 4 });

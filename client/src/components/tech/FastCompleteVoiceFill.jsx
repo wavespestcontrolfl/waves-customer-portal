@@ -13,7 +13,7 @@ import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import useSpeechDictation from '../../hooks/useSpeechDictation';
 import { captureTelemetryOption } from '../../hooks/serverDictation';
 import useVoiceFill from '../../hooks/useVoiceFill';
-import { answeredByList, lawnRowWatch, planLawnVoiceFill, planVoiceFill, unresolvedChecks } from '../../lib/fast-complete-voice-plan';
+import { answeredByList, lawnRowWatch, planLawnVoiceFill, planVoiceFill, takenBack, unresolvedChecks } from '../../lib/fast-complete-voice-plan';
 import { Button, Textarea } from '../ui';
 import { MicGlyph } from './DictationButton';
 import DictationTalkBar, { talkBarPhase } from './DictationTalkBar';
@@ -36,6 +36,7 @@ export function useVoiceFillSheet({ enabled, request, serviceId, sheet }) {
   const nextId = useRef(0);
   // The visit fields a fill set, so newer words can correct them.
   const filledForm = useRef({});
+  const fromFill = useRef(new Set());
   // The fill lands later than it was asked for: plan it against the sheet as
   // it is when it arrives, so a tap made meanwhile is kept.
   const latest = useRef(sheet);
@@ -43,8 +44,10 @@ export function useVoiceFillSheet({ enabled, request, serviceId, sheet }) {
 
   const apply = useCallback((result) => {
     const { ops, ctx, products, form, setForm, chooseMethod, appendNote } = latest.current;
-    const plan = planVoiceFill({ fill: result, rows: products.rows, form, ctx, ops, filled: filledForm.current });
-    products.applyFill(plan.added, plan.patches);
+    const dropped = takenBack(result, products.rows, fromFill.current);
+    const plan = planVoiceFill({ fill: result, rows: products.rows.filter((row) => !dropped.includes(String(row.productId))), form, ctx, ops, filled: filledForm.current });
+    products.applyFill(plan.added, plan.patches, dropped);
+    for (const row of plan.added) fromFill.current.add(String(row.productId));
     const { method, ...visitPatch } = plan.formPatch;
     if (Object.keys(visitPatch).length) setForm((prev) => ({ ...prev, ...visitPatch }));
     if (method) chooseMethod(method);
@@ -283,7 +286,9 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
     answered.current.delete(PRODUCT_READ_FAILED);
     setChecks((prev) => (prev.some((check) => check.text === PRODUCT_READ_FAILED) ? prev.filter((check) => check.text !== PRODUCT_READ_FAILED) : prev));
     const { products: sheetProducts, ctx: sheetCtx, ops: sheetOps, sprayFromNote: stripSprays, talk: talkRules } = latest.current;
-    const said = talkRules.rules(fill, note, rows);
+    const back = takenBack(fill, rows, addedByFill.current);
+    const said = talkRules.rules(fill, note, rows.filter((row) => !back.includes(String(row.productId))));
+    const dropped = [...back, ...(said.dropped || [])];
     const spoken = (said.products || []).filter(notDeclined(declined.current, note)).map((product) => (stripSprays ? withoutSprayWay(product, sheetOps) : product));
     const plan = planVoiceFill({
       fill: { products: spoken, unclear: said.unclear },
@@ -292,8 +297,8 @@ export function useProductVoiceFill({ enabled, request, serviceId, products, ctx
       ctx: talkRules.planCtx(sheetCtx),
       ops: sheetOps,
     });
-    sheetProducts.applyFill(plan.added, plan.patches, said.dropped);
-    for (const key of said.dropped) addedByFill.current.delete(key);
+    sheetProducts.applyFill(plan.added, plan.patches, dropped);
+    for (const key of dropped) addedByFill.current.delete(key);
     const filled = withFill(said.kept, plan.added, plan.patches);
     rowsRef.current = filled;
     for (const row of filled.filter((item) => (talkRules.on || item.added) && (plan.added.includes(item) || plan.patches[item.productId]?.active))) addedByFill.current.set(String(row.productId), noteKey(note));
@@ -377,7 +382,12 @@ export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx })
   const settle = useCallback((answer, _method, note) => {
     if (answer?.status !== 'read') return;
     const { products: sheetProducts, ctx: sheetCtx } = latest.current;
-    const rows = sheetProducts.rows;
+    const back = takenBack(answer, sheetProducts.rows, setByFill.current);
+    for (const row of sheetProducts.rows.filter((item) => back.includes(String(item.productId)))) {
+      setByFill.current.delete(String(row.productId));
+      sheetProducts.takeBack(row);
+    }
+    const rows = sheetProducts.rows.filter((row) => !back.includes(String(row.productId)));
     const plan = planLawnVoiceFill({
       fill: { ...answer, products: (answer.products || []).filter(notDeclined(declined.current, note)) },
       rows, catalog: sheetCtx.products || sheetCtx.catalog || [], methods: (sheetCtx.methods || []).map((c) => c.value), makeRow: sheetProducts.makeRow,

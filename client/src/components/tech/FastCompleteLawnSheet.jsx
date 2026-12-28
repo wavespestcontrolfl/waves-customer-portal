@@ -1202,7 +1202,7 @@ function useProductRows(ctx, catalog, initialDraft = null) {
     });
   }, []);
   const productEdits = serializeLawnProductEdits(rows, baselineIds.current, touched.current);
-  return { rows, productEdits, updateRow, addProduct, pickProduct, removeRow, putBack, removeRows, applyStock, reconcilePlanned, applyScoutPlan, makeRow, applyVoiceFill };
+  return { rows, productEdits, updateRow, addProduct, pickProduct, removeRow, putBack, removeRows, applyStock, reconcilePlanned, applyScoutPlan, makeRow, applyVoiceFill, takeBack: (row) => removeRow(row.productId) };
 }
 
 // ── what is missing, and the body ───────────────────────────────────────────

@@ -290,6 +290,11 @@ describe('a How the tech tapped themselves', () => {
     expect(texts(result)).toEqual([]);
   });
 
+  test('is never replaced when an earlier fill had set that same way', () => {
+    const result = plan({ form: { ...FORM, method: 'perimeter_spray', methodPicked: true }, filled: { method: 'perimeter_spray' }, visit: { ...NO_VISIT, method: 'spot_treatment', heard: 'spot' } });
+    expect(result.formPatch.method).toBeUndefined();
+  });
+
   test('the untouched default is still filled', () => {
     const result = plan({ visit: { ...NO_VISIT, method: 'perimeter_spray', heard: 'perimeter' } });
     expect(result.formPatch.method).toBe('perimeter_spray');

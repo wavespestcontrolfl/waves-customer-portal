@@ -250,6 +250,18 @@ describe('lawn re-service, voice fill on', () => {
     expect(isOnVisit('Celsius WG')).toBe(false);
   });
 
+  test.each([['with the amount the note gave', '', false], ['but stays with an amount the tech typed', '2', true]])('a product the corrected note says was not used comes back off, %s', async (_name, typed, stays) => {
+    const request = makeRequest();
+    await openSheet(request);
+    typeNote();
+    await fill(request);
+    if (typed) fireEvent.change(within(editorFor('Celsius WG')).getByLabelText('How much?'), { target: { value: typed } });
+    typeNote('Did not use Celsius.');
+    request.fill = { ...read([]), notUsed: ['celsius'] };
+    await fill(request, 2);
+    expect(isOnVisit('Celsius WG')).toBe(stays);
+  });
+
   test('saying it again another way (an edited note) brings a turned-off product back', async () => {
     const request = makeRequest();
     await openSheet(request);

@@ -1627,6 +1627,21 @@ function visitOmissions(visit, ctx, world, unclear) {
   for (const value of missing) pushUnclear(unclear, value, 'visit_said_not_filled');
 }
 
+// The products the words only ever say were not used, so the sheet can take back what an earlier
+// read filled. "No Talstar in the back yard" is about one place, so it takes nothing back.
+const ONE_PLACE = new Set(['in', 'inside', 'outside', 'on', 'along', 'around', 'near', 'by']);
+const saysNotUsed = (mention, world) => isNegatedMention(mention, world)
+  && !world.tokens.slice(mention.end, mention.end + 2).some((word) => ONE_PLACE.has(word))
+  && !world.mentions.some((other) => other.id !== mention.id && other.start < mention.end && other.end > mention.start);
+function notUsedProducts(ctx, world, products) {
+  const filled = new Set(products.map((row) => row.productId));
+  const notUsed = ctx.products.map((product) => product.id).filter((id) => {
+    const mentions = world.mentions.filter((mention) => mention.id === id);
+    return mentions.length > 0 && !filled.has(id) && mentions.every((mention) => saysNotUsed(mention, world));
+  });
+  return notUsed.length ? { notUsed } : {};
+}
+
 /**
  * The model's answer, checked against the sheet's own choices. Never throws and
  * never trusts: anything off-list, unspoken or malformed becomes an `unclear`
@@ -1646,6 +1661,7 @@ function validateFill(raw, ctx, transcript) {
   }
   return {
     products,
+    ...notUsedProducts(ctx, world, products),
     visit,
     ...splitNotes(input.customerNote, input.officeNote, transcript, unclear),
     unclear: unclear.slice(0, CAPS.unclear),
@@ -1658,15 +1674,16 @@ function validateFill(raw, ctx, transcript) {
 const PRODUCT_UNCLEAR_REASONS = new Set(['ambiguous_product', 'unknown_product', 'unclear_amount', 'unclear_unit']);
 function validateProductFill(raw, ctx, transcript) {
   const input = raw && typeof raw === 'object' ? raw : {};
+  const world = transcriptWorld(ctx, transcript);
   const normTranscript = norm(transcript);
   const unclear = [];
-  const products = validateProducts(input.products, ctx, normTranscript, unclear, transcript, transcriptWorld(ctx, transcript));
+  const products = validateProducts(input.products, ctx, normTranscript, unclear, transcript, world);
   for (const item of Array.isArray(input.unclear) ? input.unclear : []) {
     if (item && typeof item === 'object' && PRODUCT_UNCLEAR_REASONS.has(item.reason) && heardInTranscript(item.heard, normTranscript)) {
       pushUnclear(unclear, item.heard, item.reason);
     }
   }
-  return { products, unclear: unclear.slice(0, CAPS.unclear) };
+  return { products, ...notUsedProducts(ctx, world, products), unclear: unclear.slice(0, CAPS.unclear) };
 }
 
 // The customer/office split, enforced here rather than trusted to the model.
