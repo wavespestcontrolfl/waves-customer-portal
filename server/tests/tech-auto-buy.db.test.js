@@ -145,6 +145,10 @@ const SKIP = !process.env.DATABASE_URL;
     await techCart.orderCart({ requestIds: [asked], techId: tech, techName: 'Jo Example', branchId: '9' });
     const listed = () => techCart.portalOrderIds([mine, asked].map((id) => ({ id, status: 'open' })));
     expect(await listed()).toEqual([mine]);
+    await answerQuotes(mockTrx, 6420, { env: GATES });
+    await settleTechBuys();
+    expect((await row(mine)).metadata.cart).toMatchObject({ state: 'approved', bySetting: {} });
+    expect(await listed()).toEqual([mine]); // approved, and the Mac has not taken it yet
   });
 
   test('tapped on Sunday night and bought on Monday, it is in the same week for the limit and for what they spent', async () => {

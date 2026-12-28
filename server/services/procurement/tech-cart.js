@@ -239,8 +239,8 @@ async function orderOfficeCart({ requestIds, shownCents, branchId = null, now = 
 async function portalOrderIds(listed, { now = new Date() } = {}) {
   const ids = listed.filter((request) => request.status === 'open' && !request.cameIn?.enough).map((request) => request.id);
   if (!ids.length) return [];
-  // A technician is buying it alone: the cart shows it, and nobody should buy it by hand meanwhile.
-  const underWay = await requests(db).whereIn('prr.id', ids).modify(onTheirOwn).pluck('prr.id');
+  // A technician is buying it alone, approved by the setting or about to be: nobody should buy it by hand meanwhile.
+  const underWay = await requests(db).whereIn('prr.id', ids).whereRaw("(prr.metadata->'cart'->'auto' IS NOT NULL OR prr.metadata->'cart'->'bySetting' IS NOT NULL)").pluck('prr.id');
   if (!officeCartOrdersLive()) return underWay;
   const lines = (await readCartLines(officeOpen(requests(db)).whereIn('prr.id', ids), { now })).filter(isBuyable);
   const storeIds = [...new Set(lines.map((line) => line.store.id))];
