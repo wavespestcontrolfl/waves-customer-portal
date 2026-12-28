@@ -20,7 +20,7 @@ const ORDINAL = new Map([...ORDINALS.map((w, i) => [w, i + 1]), ['thirtieth', 30
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 // The days people name instead of a date.
-const HOLIDAYS = { 'c eve': 'december 24th', 'c day': 'december 25th', 'n eve': 'december 31st', 'n day': 'january 1st' };
+const HOLIDAYS = { 'c after': 'december 26th', 'c eve': 'december 24th', 'c day': 'december 25th', 'n eve': 'december 31st', 'n day': 'january 1st' };
 const WEEKDAY = `(${WEEKDAYS.join('|')})`;
 const MONTH = `(${MONTHS.join('|')})`;
 // "this one", "the one", "one of": the word is not the number 1.
@@ -62,7 +62,7 @@ function isZero(tokens, i, before) {
 
 /** The words in lower case with every spoken number in digits: "At Three Thirty, Dec. 24th" -> "at 3 30 december 24th". */
 function fold(words) {
-  const tokens = String(words || '').toLowerCase().replace(/[’‘]/g, "'")
+  const tokens = String(words || '').toLowerCase().replace(/[’‘]/g, "'").replace(/\b(?:the )?day after christmas\b(?! [de])/g, HOLIDAYS['c after'])
     .replace(/\b(christmas|new year'?s) (eve|day)\b|\b(?<=(?:on|for|to) )christmas\b(?! [a-z])/g, (m, feast = 'christmas', which = 'day') => HOLIDAYS[`${feast[0]} ${which}`])
     .replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/(?<!\d)\.(?=\d)/g, '0.').replace(/(^|[\s$])-(?=\$?\d)/g, '$1 minus ').replace(/\b([ap])\s?\.?\s?m\b\.?/g, ' $1m').replace(/\bo'? ?clock\b/g, "o'clock")
     .replace(/\b(today|tomorrow)s\b/g, '$1').replace(/\b((?:mon|tues|wednes|thurs|fri|satur|sun)day)s (?=(?:[a-z]+ ){0,2}(?:visit|appointment|stop|service|job)\b)/g, '$1 ')
@@ -182,7 +182,7 @@ const CLOCK_FORMS = [
   /\b(\d{1,2})(\d{2}) ?(am|pm)\b/g,
   /\b(\d{1,2}):(\d{2})\b/g,
   /\b(\d{1,2})(?: (15|30|45))?(?= (?:in the (?:morning|afternoon)|on)\b)/g,
-  new RegExp(`(?<=\\b(?:at|around|about|to|for|from) )(\\d{1,2})(?: (15|30|45))?\\b${NOT_A_CLOCK}`, 'g'),
+  new RegExp(`(?<=\\b(?:at|around|about|to|for|from|instead of|rather than|[ap]m not) )(\\d{1,2})(?: (15|30|45))?\\b${NOT_A_CLOCK}`, 'g'),
 ];
 // "It's ten thirty Friday": an hour and a quarter hour side by side, with nothing counted after them.
 const BARE_HALF_HOUR = new RegExp(`\\b(\\d{1,2}) (15|30|45)\\b${NOT_A_CLOCK}`, 'g');

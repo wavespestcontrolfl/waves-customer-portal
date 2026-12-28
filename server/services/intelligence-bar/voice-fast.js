@@ -78,7 +78,7 @@ function ownsIt({ action, person }, words) {
   if (new RegExp(`\\b${his} (?:pest control|lawn care|mosquito control|pest|lawn|mosquito)$`).test(norm(words))) return true;
   return new RegExp(`\\b${his} (?:${MODIFIER} ){0,4}(?:visit|appointment|stop|service|job|house|home|place|gate|garage|lockbox|code|price|technician)s?\\b|\\b(?:to|at) ${his}$`).test(norm(words));
 }
-const nameSaid = (person, words) => saidIn(person, words) || (saidIn(`${norm(person)}s`, words) && ownsIt({ person: `${person}s` }, words));
+const nameSaid = (person, words) => saidIn(person, words) || saidIn(`${norm(person)}s`, words); // "at tom nguyens"
 
 async function allCustomers() {
   return db('customers').whereNull('deleted_at').orderByRaw('active DESC NULLS LAST').select('id', 'first_name', 'last_name', 'address_line1', 'city', 'active');
@@ -120,7 +120,7 @@ const streetKey = (address) => (/^(?:\d+ )?[a-z0-9]+/.exec(norm(address)) || [''
 function namedAs(everyone, fields, words) {
   const said = norm(fields.person);
   // "Cancel Alex Adams visit" can be Alex Adam's or Alex Adams': both, when both are customers.
-  const spellings = [said, ownsIt(fields, words) && withoutS(said), !saidIn(said, words) && `${said}s`].filter(Boolean).map((name) => namedLike(everyone, name));
+  const spellings = [said, (ownsIt(fields, words) || !namedLike(everyone, said).exact.length) && withoutS(said), !saidIn(said, words) && `${said}s`].filter(Boolean).map((name) => namedLike(everyone, name));
   const exact = [...new Set(spellings.flatMap((found) => found.exact))];
   return { exact, alike: [...new Set(spellings.flatMap((found) => found.alike))].filter((c) => !exact.includes(c)) };
 }
@@ -159,11 +159,11 @@ async function customerOnScreen(fields, words, screen, find) {
   return norm(fields.street).split(' ').every((word) => !word || saysWhere(word, { city: open.city, address: open.address_line1 })) ? asCustomer(open) : bar('street_not_matched');
 }
 
-/** "Sarasota Mary Smith": the city said before the name says which one, like "Mary Smith in Sarasota". */
-function cityFirst(fields, everyone) {
+/** "Sarasota Mary Smith", "Jon Carver Ellenton": the city beside the name says which one, like "Mary Smith in Sarasota". */
+function cityBeside(fields, everyone) {
   const person = norm(fields.person);
-  const city = !fields.street && everyone.map((c) => norm(c.city)).find((place) => place && person.startsWith(`${place} `));
-  return city && !namedLike(everyone, person).exact.length ? { ...fields, person: person.slice(city.length + 1), street: city } : fields;
+  const city = !fields.street && everyone.map((c) => norm(c.city)).find((place) => place && (person.startsWith(`${place} `) || person.endsWith(` ${place}`)));
+  return city && !namedLike(everyone, person).exact.length ? { ...fields, person: ` ${person} `.replace(` ${city} `, ' ').trim(), street: city } : fields;
 }
 
 async function findCustomer(heard, words, screen, find) {
@@ -171,7 +171,7 @@ async function findCustomer(heard, words, screen, find) {
   if (!fields.person || POINTS_AT_SCREEN.test(norm(fields.person))) return customerOnScreen(fields, words, screen, find);
   if (!nameSaid(fields.person, words)) return bar('person_not_in_words');
   const everyone = await find.allCustomers();
-  fields = cityFirst(fields, everyone);
+  fields = cityBeside(fields, everyone);
   const { exact, alike } = namedAs(everyone, fields, words);
   if (!exact.length) return bar('person_not_found');
   const found = everyone.filter((c) => exact.includes(c) || alike.includes(c)); // one order, whichever spelling was heard
@@ -197,7 +197,7 @@ const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 
 // "Her March visit", "the January lawn visit": the month names the visit, it is not the day to move it to.
 // "The March one" too, but not "to the March one" or "the March one thirty", which can be a day or a time.
 const THE_MONTH_ONE = '(?<=(?<!\\b(?:to|on|for|at) )\\b(?:the|her|his|their) (?:january|february|march|april|may|june|july|august|september|october|november|december) )one\\b(?! (?:thirty|fifteen|forty|o|pm|p|am|\\d))';
-const MONTH_VISIT = new RegExp(`\\b(${MONTHS.join('|')}) (?=${THE_MONTH_ONE}|(?:(?!to |for |on )[a-z]+ )?(?:visit|appointment|stop|service)\\b)`, 'i');
+const MONTH_VISIT = new RegExp(`\\b(${MONTHS.join('|')}) (?=${THE_MONTH_ONE}|(?:(?!to |for |on |[a-z]*(?:first|second|third|th) )[a-z]+ )?(?:visit|appointment|stop|service)\\b)`, 'i');
 const monthOfVisit = (words) => { const m = MONTH_VISIT.exec(words); return m ? MONTHS.indexOf(m[1].toLowerCase()) + 1 : null; };
 const MANY_VISITS = /\b(?:visits|appointments|stops|all|every|each|everything|rest of)\b/;
 const ONE_PRICE = new RegExp(`\\b(?:(?:next|first|upcoming) (?:[a-z]+ ){0,2}${VISIT}|just|only|once|single|one time|this time)\\b`);
@@ -281,23 +281,33 @@ function pickVisit(visits, fields, said, screen) {
 // The model's current and new value against the ones code read. Every value said must be used once, every value the
 // model gives must have been said, and of two values the new one comes last, after "to", "for", "on", "at" or "make it".
 const NEW_VALUE_NEXT = /\b(?:to|for|on|at|til|until|make (?:it|that|this)|(?:to|should) be)(?: the| a)? *$/;
+// "2 PM instead of 3", "today, not tomorrow": the old value comes last.
+const OLD_VALUE_NEXT = /\b(?:instead of|rather than|not)(?: the| at)? *$/;
+const oldFirst = (said, folded) => (said.length === 2 && OLD_VALUE_NEXT.test(folded.slice(said[0].end, said[1].index)) ? [said[1], said[0]] : said);
+const newIsSure = ([old, wanted], folded) => old.index > wanted.index || NEW_VALUE_NEXT.test(folded.slice(0, wanted.index)); // turned around by oldFirst()
 function matchValues({ said, current, wanted, folded, format, what }) {
   const question = (values) => ask(`${what}_unclear`, `Which ${what}?`, values.flatMap((m) => m.readings).map(format));
   if ([current, wanted].filter(Boolean).length !== said.length || said.some((m) => !m.readings.length)) return question(said);
   const first = current ? said[0].readings : null;
   const last = wanted ? said[said.length - 1] : null;
   const wrong = (first && !first.includes(current)) || (last && !last.readings.includes(wanted));
-  const newNotLast = first && last && !NEW_VALUE_NEXT.test(folded.slice(0, last.index));
+  const newNotLast = first && last && !newIsSure(said, folded);
   if (wrong || newNotLast) return question(said);
   if (last && last.readings.length > 1) return question([last]);
   return { wanted: wanted || null, current: first };
 }
 
+// "One hour later, so 2 o'clock": the time he says is what counts, and the second look sees the rest.
+const LATER = /(?<!\b(?:no|or|and|weeks?|months?|not) )\b(?:later|sooner|earlier)\b(?! than\b)/g;
+
 function readDayAndTime(fields, words, now) {
   const month = monthOfVisit(words);
-  const folded = Words.fold(month ? words.replace(MONTH_VISIT, '') : words);
+  const heard = Words.fold(month ? words.replace(MONTH_VISIT, '') : words);
+  const folded = heard.replace(LATER, (word) => ' '.repeat(word.length));
   const day = Words.daysIn(folded, now);
   const clock = Words.timesIn(day.rest);
+  const later = folded !== heard;
+  if (later && !(day.days.length + clock.times.length)) return bar('day_or_time_not_read');
   if (day.unsupported || clock.unsupported) return bar('day_or_time_not_read');
   // "New Year's Eve, December 31": one day, said twice in a row.
   const said = day.days.filter((d, i, all) => !(i && d.readings.length === 1 && String(d.readings) === String(all[i - 1].readings) && !folded.slice(all[i - 1].end, d.index).trim()));
@@ -306,11 +316,11 @@ function readDayAndTime(fields, words, now) {
   // "Bump her Tuesday visit to Monday": the model gave only the new day; the first one names the visit.
   const namesTheVisit = fields.action === 'move_visit' && !fields.current_day && fields.day && said.length === 2 && said[0].readings.length
     && new RegExp(`^ (?:(?!to |for |on |until )[a-z]+ ){0,2}${VISIT}\\b`).test(folded.slice(said[0].end));
-  const days = matchValues({ said, current: namesTheVisit ? said[0].readings[0] : comingYear(fields.current_day), wanted: comingYear(fields.day), folded, format: longDay, what: 'day' });
+  const days = matchValues({ said: oldFirst(said, folded), current: namesTheVisit ? said[0].readings[0] : comingYear(fields.current_day), wanted: comingYear(fields.day), folded, format: longDay, what: 'day' });
   if (days.kind) return days;
-  const times = matchValues({ said: clock.times, current: fields.current_time, wanted: fields.time, folded: day.rest, format: clockText, what: 'time' });
+  const times = matchValues({ said: oldFirst(clock.times, day.rest), current: fields.current_time, wanted: fields.time, folded: day.rest, format: clockText, what: 'time' });
   if (times.kind) return times;
-  return { month, day: days.wanted, currentDay: days.current, time: times.wanted && clockText(times.wanted), currentTime: times.current };
+  return { month, day: days.wanted, currentDay: days.current, time: times.wanted && clockText(times.wanted), currentTime: times.current, later };
 }
 
 const PRICE_FOR_A_PERIOD = /\b(?:per|a|each|every) (?:week|quarter)\b|\b(?:weekly|monthly|quarterly|annual|yearly) (?:price|pricing|rate|fee|charge|cost|bill|payment|total|amount|plan)\b/;
@@ -522,6 +532,7 @@ const ON_A_VISIT = new Set(['move_visit', 'assign_technician', 'cancel_visit']);
 const NEEDS_VISITS = new Set([...ON_A_VISIT, 'visit_price']);
 const MOVES = /\b(?:move|push|bump|slide|shift|reschedule|change)\b/i;
 const WITH_A_DAY = new Set([...ON_A_VISIT, 'book_visit']);
+const SECOND_LOOK = new Set([...WITH_A_DAY, 'visit_price']);
 
 /** He said the street or the city, and a visit is at another home of this customer. */
 function atAnotherHome({ customer, visits, exact, words }) {
@@ -596,6 +607,7 @@ const withoutStreet = (fields, words, { city } = {}) => [streetKey(fields.street
   .reduce((left, where) => left.replace(new RegExp(`\\b${where.replace(/ /g, '\\s+')}\\b`, 'i'), ' '), words);
 
 const NOT_IN_YET = /\b(?:once|when|after|as soon as|until|before|if|unless)\b/; // "once the truck pulls in, add 4 gallons"
+const ON_THE_SHELF = /\brestock(?:ed)?\b.*\bby (?:\d|[a-z]+ (?:gallons?|ounces?|quarts?|pounds?|pints?))|\bon the shelf\b/; // "restock Celsius by 10 ounces" came in
 const USED_IT = /\b(?:used|using|sprayed|applied|(?:burned|burnt|went|gone|ran|blew) through|put (?:down|out))\b/;
 function groundStock(heardFields, words, now) {
   const fields = heardFields.unit === 'fl_oz' && !/\bfl/i.test(words) ? { ...heardFields, unit: 'oz' } : heardFields; // he said ounces
@@ -605,6 +617,8 @@ function groundStock(heardFields, words, now) {
   const onlyToday = fields.action !== 'restock_request' && heard.days.every((d) => d.readings.length === 1 && d.readings[0] === today);
   if (heard.unsupported || (heard.days.length && !onlyToday)) return bar('stock_with_a_day');
   if (fields.action !== 'stock_lost' && NOT_IN_YET.test(norm(words))) return bar('stock_not_in_yet');
+  if (fields.action === 'restock_request' && ON_THE_SHELF.test(norm(words))) return bar('stock_came_in');
+  if (/^how (?:much|many)\b/.test(norm(words))) return bar('stock_question');
   if (fields.action === 'stock_lost' && USED_IT.test(norm(words))) return bar('stock_used'); // used on lawns is not damaged or lost
   const read = readStock(fields, words, now);
   return read.kind ? read : call(...STOCK[fields.action](fields, read.quantity));
@@ -658,7 +672,7 @@ function onlyWhen(text, now) {
 }
 
 // "I should have pushed her visit", "I almost canceled it": told, not asked.
-const ONLY_TOLD = /\b(?:(?:(?:should|could|would|must|might|may)(?: ve| have)|shoulda|coulda|woulda) (?:been |already |just )?(?:[a-z]+ed|put|sent|given|taken|told|set|gone)|almost|nearly|i wish|meant to|(?:was|were) (?:gonna|going to|about to|thinking)|(?:she|he|they|somebody|someone) (?:thinks?|thought|says?|said))\b/;
+const ONLY_TOLD = /\b(?:(?:(?:should|could|would|must|might|may)(?: ve| have)|shoulda|coulda|woulda) (?:been |already |just )?(?:[a-z]+ed|put|sent|given|taken|told|set|gone)|almost|nearly|i wish|meant to|(?:was|were) (?:gonna|going to|about to|thinking)|might|may (?:need|want|have|be|not)|hop(?:e|es|ing)|(?:she|he|they|somebody|someone) (?:thinks?|thought|says?|said))\b/;
 // Whether the customer hears of it is a line on the card he can only change there: "no need to contact her" goes to today's path.
 const WHO_IS_TOLD = /\b(?:contact|contacting|contacted|notify|notifying|notified|notifications?|inform|informing|informed|sms|texts?|texting|texted|messages?|messaging|emails?|emailing|let (?:\w+ ){1,2}know|hear from|reach out|avoid)\b/;
 // "He's sick. Cancel his visit.", "Tom can't make it, so ...": a short statement about somebody, set off by a comma or "so". The
@@ -737,7 +751,7 @@ const ASKS = /^(?:(?:uh|um|hey|so|ok|okay|and|waves) )*(?:will|should|shall|must
 const JUST_ASKING = /\b(?:see |check |wondering )?if (?:you|we|i) (?:can|could|would)\b/g;
 function notAnOrder(fields, words) {
   const said = [fields.message, fields.pets, fields.access_note].map(norm).filter(Boolean).reduce((left, own) => left.replace(own, ' '), norm(words)).replace(JUST_ASKING, ' ');
-  return TOLD_NOT_TO.test(said) || (WITH_A_DAY.has(fields.action) && (ONLY_IF.test(said) || ONLY_TOLD.test(said) || ASKS.test(said) || WHO_IS_TOLD.test(said)));
+  return TOLD_NOT_TO.test(said) || (SECOND_LOOK.has(fields.action) && (ONLY_IF.test(said) || ONLY_TOLD.test(said) || ASKS.test(said) || WHO_IS_TOLD.test(said)));
 }
 
 // Why the fields alone already send the command to today's path, or null.
@@ -758,10 +772,10 @@ function withHowOften(fields, words) {
 async function addWhen(fields, ctx) {
   if (WITH_A_DAY.has(fields.action)) ctx.said = readSaid(fields, ctx.words, ctx.now);
   if (ctx.said.kind) return ctx.said;
+  if (ctx.said.later) ctx.doubt ||= 'later_or_earlier';
   return NEEDS_VISITS.has(fields.action) ? addVisits(fields, ctx, ctx.find) : null;
 }
 
-const SECOND_LOOK = new Set([...WITH_A_DAY, 'visit_price']);
 /** The card, with `doubt` when a word of a command about a visit is not one the code knows; a question he answers either way. */
 async function build(fields, ctx) {
   const built = await BUILD[fields.action](fields, ctx);

@@ -304,6 +304,10 @@ describe('general ways of speaking, 2026-12-28', () => {
     ['only an address', 'hey move the 62 River Road appointment to Thursday January 7 at three', move({ street: '62 River Road', day: '2027-01-07', time: '15:00' }), { appointment_id: 'jon-pest', new_date: '2027-01-07', new_time_window: '3 PM' }],
     ['six in the evening', 'Fielding pest visit to six in the evening', move({ person: 'Fielding', service: 'pest', time: '18:00' }), { appointment_id: 'robert-pest', new_date: '2026-12-30', new_time_window: '6 PM' }],
     ['Monday next week', "Tom Nguyen's visit needs to move to Monday next week", move({ person: 'Tom Nguyen', day: '2026-12-28' }), { appointment_id: 'tom-pest', new_date: '2026-12-28' }],
+    ['the sixth of January is a day, not the January visit', "Alice Brandt's January sixth visit needs to be canceled", cancel({ person: 'Alice Brandt', current_day: '2027-01-06' }), { appointment_id: 'alice-lawn' }],
+    ['the city after the name', 'please cancel jon carver ellenton january 5th', cancel({ person: 'jon carver ellenton', current_day: '2027-01-05' }), { appointment_id: 'jon-pest' }],
+    ['today instead of tomorrow', 'put tom nguyen today at 1 instead of tomorrow', move({ person: 'tom nguyen', current_day: '2026-12-22', day: '2026-12-21', time: '13:00' }), { appointment_id: 'tom-pest', new_date: '2026-12-21', new_time_window: '1 PM' }],
+    ['a name with its s and no apostrophe', 'alice brandts property gate code is 1243', { action: 'save_access', person: 'alice brandts', gate_code: '1243' }, { customer_id: 'alice', property_gate_code: '1243' }],
     ['a gallon', 'I dropped a jug and lost a gallon of Taurus SC', lost, { product_name: 'Taurus SC', movement_type: 'damaged_lost', quantity: 1, unit: 'gal' }],
   ])('a card: %s', async (why, words, heard, input) => {
     expect((await check(words, heard)).toolUse?.input).toEqual(input);
@@ -318,6 +322,11 @@ describe('general ways of speaking, 2026-12-28', () => {
     ['Oak Avenue is not Oak Street', 'cancel the visit at 12 Oak Avenue', cancel({ street: '12 Oak Avenue' })],
     ['next week, no day', 'move Jane Doe to next week', move({ person: 'Jane Doe', day: '2026-12-28' })],
     ['a visit too late in the day', 'move Jane Doe to 8 PM', move({ person: 'Jane Doe', time: '20:00' })],
+    ['he only might', 'I might need to move Jane Doe to Thursday at nine', move({ person: 'Jane Doe', day: '2026-12-24', time: '09:00' })],
+    ['the customer hopes for a price', 'Tom Nguyen is hoping for pest at $60 a visit', { action: 'visit_price', person: 'Tom Nguyen', service: 'pest', amount: 60 }],
+    ['later, and no time', "move Jane Doe's visit later", move({ person: 'Jane Doe' })],
+    ['later than a time', 'move Jane Doe no later than 3 PM', move({ person: 'Jane Doe', time: '15:00' })],
+    ['stock that is here already is no order', "restock celsius wg by 10 ounces, it's on the shelf", { action: 'restock_request', product: 'celsius wg', amount: 10, unit: 'oz' }],
     ['almost a gallon', 'lost almost a gallon of Taurus SC', lost],
     ['two amounts', 'lost a gallon and a quart of Taurus SC', lost],
   ])('no card: %s', async (why, words, heard) => {

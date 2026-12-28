@@ -149,8 +149,10 @@ test('the read-back is made from the card', () => {
 test.each([
   ['Jane Doe\'s nine o\'clock tomorrow, make it two PM', 'action'],
   ['Jane Doe\'s nine o\'clock tomorrow should be at two PM', 'action'],
-  ['Jane Doe at two PM tomorrow instead of nine o\'clock', 'ask'],
-])('the new time is the one after "make it" or "should be": %s', async (words, kind) => {
+  ['Jane Doe at two PM tomorrow instead of nine o\'clock', 'action'],
+  ['Jane Doe at nine o\'clock tomorrow instead of two PM', 'ask'],
+  ['Jane Doe at two PM tomorrow, nine o\'clock', 'ask'],
+])('the new time is the one after "make it" or "should be", or before "instead of": %s', async (words, kind) => {
   expect(await check(words, move({ day: '', current_day: '2026-12-22', current_time: '09:00', time: '14:00' }))).toMatchObject({ kind });
 });
 

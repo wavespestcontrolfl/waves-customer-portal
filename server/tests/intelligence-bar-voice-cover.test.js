@@ -26,6 +26,12 @@ describe('a card in doubt', () => {
     const heard = { action: 'cancel_visit', person: 'Alice Brandt', left_over: "Nobody's gonna be home" };
     expect((await check("Nobody's gonna be home at Alice Brandt's, just cancel the appointment", heard, async () => true)).toolUse.input).toEqual({ appointment_id: 'alice-lawn' });
   });
+  test('"one hour later, so 2 o\'clock" is asked about', async () => {
+    const heard = { action: 'move_visit', person: 'Robert Fielding', service: 'pest control', time: '14:00' };
+    const words = "I want Robert Fielding's pest control one hour later, so 2 o'clock";
+    expect((await check(words, heard, async () => true)).toolUse?.input).toEqual({ appointment_id: 'robert-pest', new_date: '2026-12-30', new_time_window: '2 PM' });
+    expect((await check(words, heard)).kind).toBe('full_bar');
+  });
   test('a card with no doubt costs no second call', async () => {
     const covers = jest.fn();
     expect((await check("move Jane Doe's visit to the 30th", { ...HEARD, current_day: '' }, covers)).kind).toBe('action');
