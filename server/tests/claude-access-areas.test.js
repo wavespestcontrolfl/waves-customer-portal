@@ -22,7 +22,7 @@ test('every real look-up is placed by name, once, under real areas', () => {
 });
 
 test('every screen is placed by its exact name, once', () => {
-  const placed = SCREEN_PLACES.flatMap(([, names]) => names.split(/\s+/));
+  const placed = SCREEN_PLACES.flatMap(([, names]) => names.split(/\s+/).map((name) => `/admin/${name}`));
   expect([...placed].sort()).toEqual(catalog.entries.map((row) => row.endpoint).sort());
   expect(SCREEN_PLACES.flatMap(([areas]) => areas.split(' ')).filter((id) => !EVERY.includes(id))).toEqual([]);
 });

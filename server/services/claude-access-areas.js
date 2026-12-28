@@ -78,32 +78,32 @@ const listed = (areas) => areas.split(/\s+/).filter(Boolean);
 // Made for the bar's own screen or for a technician's own day: nothing to answer here.
 const NOT_FOR_CLAUDE = new Set(['offer_choices', 'make_chart', 'find_admin_edits', 'get_my_route', 'get_my_truck_kit', 'get_mix_coach', 'get_stop_details', 'get_lawn_stop_context']);
 
-// The same for the screens read_admin_data opens, by exact endpoint.
+// The same for the screens read_admin_data opens, by exact endpoint (after `/admin/`).
 const SCREEN_PLACES = [
-  ['customers', '/admin/neighborhood-access/customers/:customerId/properties'],
-  ['schedule', '/admin/schedule/blackout-dates /admin/job-forms/templates/by-service/:serviceType /admin/protocols/scripts /admin/protocols/seasonal-index'],
-  ['messages', '/admin/call-recordings/stats /admin/email-templates /admin/sms-templates'],
-  ['money', `/admin/discounts /admin/discounts/stacking /admin/discounts/stats /admin/invoices/stats /admin/kpi-targets /admin/pricing-config/discount-rules
-    /admin/pricing-config/lawn-brackets /admin/pricing/offers /admin/pricing/upsell-rules /admin/revenue/settings`],
-  ['customers schedule', '/admin/customers/:id/latest-scheduled-service'],
-  ['customers messages', '/admin/customers/:id/comms /admin/communications/blocked-numbers'],
-  ['customers money', `/admin/customers/:id/autopay-state /admin/customers/:id/cards /admin/customers/:id/collection-holds /admin/customers/:id/credits
-    /admin/customers/:id/deposit-credit /admin/invoices/:id/attachments /admin/invoices/:id/credit-context /admin/invoices/:id/receipt-address
-    /admin/invoices/:id/recipients /admin/invoices/customers/search /admin/payers /admin/payers/:id /admin/payers/ar-aging`],
-  ['schedule money', '/admin/schedule/annual-prepay-availability'],
-  ['schedule staff', '/admin/dispatch/technicians'],
-  ['schedule equipment', '/admin/protocols/equipment'],
-  ['money equipment', '/admin/dispatch/products/catalog'],
-  ['money marketing', '/admin/ads/campaigns'],
-  ['customers schedule money', `/admin/customers /admin/invoices /admin/invoices/:id /admin/invoices/service-records/:customerId /admin/schedule/list
-    /admin/schedule/next-visit /admin/dispatch/jobs/:id`],
-  ['customers schedule staff', '/admin/dispatch/alerts /admin/dispatch/board /admin/dispatch/techs/:id /admin/timetracking/daily /admin/timetracking/entries'],
-  ['customers messages money', '/admin/customers/:id/estimates-summary'],
-  ['customers messages staff', '/admin/csr/overview'],
-  ['customers money marketing', '/admin/estimates/source-performance /admin/leads/analytics/by-source /admin/referrals/payouts'],
-  ['customers schedule messages money', '/admin/estimates /admin/leads /admin/leads/:id /admin/health/scores/:customerId'],
-  ['customers messages money marketing', '/admin/leads/analytics/overview'],
-  [EVERY.join(' '), '/admin/customers/:id/timeline'],
+  ['customers', 'neighborhood-access/customers/:customerId/properties'],
+  ['schedule', 'schedule/blackout-dates job-forms/templates/by-service/:serviceType protocols/scripts protocols/seasonal-index'],
+  ['messages', 'call-recordings/stats email-templates sms-templates'],
+  ['money', `discounts discounts/stacking discounts/stats invoices/stats kpi-targets pricing-config/discount-rules
+    pricing-config/lawn-brackets pricing/offers pricing/upsell-rules revenue/settings`],
+  ['customers schedule', 'customers/:id/latest-scheduled-service'],
+  ['customers messages', 'customers/:id/comms communications/blocked-numbers'],
+  ['customers money', `customers/:id/autopay-state customers/:id/cards customers/:id/collection-holds customers/:id/credits
+    customers/:id/deposit-credit invoices/:id/attachments invoices/:id/credit-context invoices/:id/receipt-address
+    invoices/:id/recipients invoices/customers/search payers payers/:id payers/ar-aging`],
+  ['schedule money', 'schedule/annual-prepay-availability'],
+  ['schedule staff', 'dispatch/technicians'],
+  ['schedule equipment', 'protocols/equipment'],
+  ['money equipment', 'dispatch/products/catalog'],
+  ['money marketing', 'ads/campaigns'],
+  ['customers schedule money', `customers invoices invoices/:id invoices/service-records/:customerId schedule/list
+    schedule/next-visit dispatch/jobs/:id`],
+  ['customers schedule staff', 'dispatch/alerts dispatch/board dispatch/techs/:id timetracking/daily timetracking/entries'],
+  ['customers messages money', 'customers/:id/estimates-summary'],
+  ['customers messages staff', 'csr/overview'],
+  ['customers money marketing', 'estimates/source-performance leads/analytics/by-source referrals/payouts'],
+  ['customers schedule messages money', 'estimates leads leads/:id health/scores/:customerId'],
+  ['customers messages money marketing', 'leads/analytics/overview'],
+  [EVERY.join(' '), 'customers/:id/timeline'],
 ];
 const byName = (places) => new Map(places.flatMap(([areas, names]) => listed(names).map((name) => [name, listed(areas)])));
 const TOOL_AREAS = byName(PLACES);
@@ -113,7 +113,7 @@ const SCREEN_AREAS = byName(SCREEN_PLACES);
 function areasFor(action, input = null) {
   if (action.id === 'read_admin_data') {
     if (!input) return []; // offered whenever a key works; each screen is checked when it is asked for
-    return SCREEN_AREAS.get(input.endpoint) || EVERY;
+    return SCREEN_AREAS.get(String(input.endpoint).replace(/^\/admin\//, '')) || EVERY;
   }
   return TOOL_AREAS.get(action.id) || EVERY;
 }
