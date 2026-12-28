@@ -4,7 +4,8 @@ const migration = require('../models/migrations/20261228060000_three_wrong_label
 
 const DIMENSION = 'LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer';
 
-(process.env.DATABASE_URL ? describe : describe.skip)('three wrong label rates', () => {
+const SKIP = !process.env.DATABASE_URL;
+(SKIP ? describe.skip : describe)('three wrong label rates', () => {
   const db = require('../models/db');
   let trx;
   beforeEach(async () => { trx = await db.transaction(); jest.spyOn(console, 'log').mockImplementation(() => {}); });
