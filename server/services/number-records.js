@@ -55,8 +55,11 @@ async function treatmentRates(conn, now) {
 }
 
 /** The visits of one paid year: the plan's own service, inside its dates, linked to it or not (the first one often is not). */
-const sameService = (term, visit) => visit.customer_id === term.customer_id && serviceMatchesCoverage(visit, normalizeCoverageServiceType(term.coverage_service_type));
-const visitsOf = (term, visits) => visits.filter((visit) => sameService(term, visit) && visit.day >= term.start && visit.day <= term.end);
+const differ = (one, other) => Boolean(one && other && one !== other);
+// Never a visit that names another paid year, estimate or home, as the renewal module reads one (stampedRowInNonSuccessorScope).
+const ownVisit = (term, visit) => visit.customer_id === term.customer_id && serviceMatchesCoverage(visit, normalizeCoverageServiceType(term.coverage_service_type))
+  && !differ(visit.annual_prepay_term_id, term.id) && !differ(visit.source_estimate_id, term.source_estimate_id) && !differ(visit.property_id, term.property_id);
+const visitsOf = (term, visits) => visits.filter((visit) => ownVisit(term, visit) && visit.day >= term.start && visit.day <= term.end);
 
 function judgeTerm(term, visits) {
   const own = visitsOf(term, visits);
@@ -69,14 +72,15 @@ function judgeTerm(term, visits) {
 async function paidYears(conn, now) {
   const terms = (await coveredTermsAsOf(conn, null).join('customers as c', 'c.id', 't.customer_id').where('t.coverage_visit_count', '>', 0).where('t.prepay_amount', '>', 0)
     .where('t.term_end', '>=', since(now, 365)).modify(whereNotInternalTestCustomer, 't.customer_id')
-    .select('t.customer_id', 't.term_start', 't.term_end', 't.prepay_amount', 't.coverage_visit_count', 't.coverage_service_type', nameOf(conn)))
+    .select('t.id', 't.source_estimate_id', 't.customer_id', 't.term_start', 't.term_end', 't.prepay_amount', 't.coverage_visit_count', 't.coverage_service_type', nameOf(conn)))
     .map((row) => ({ ...row, sold: Number(row.coverage_visit_count), start: dateOnlyString(row.term_start), end: dateOnlyString(row.term_end) }));
   const visits = (await conn('scheduled_services as s').leftJoin('job_costs as jc', 'jc.scheduled_service_id', 's.id').join('customers as c', 'c.id', 's.customer_id')
     .whereIn('s.customer_id', terms.map((term) => term.customer_id)).whereIn('s.status', ['completed', ...LIVE_VISIT])
     .whereRaw('COALESCE(s.is_callback, false) = false AND COALESCE(s.followup_included, false) = false')
-    .select('s.customer_id', 's.status', 's.scheduled_date', 's.service_type', 'jc.revenue', nameOf(conn),
+    .select('s.annual_prepay_term_id', 's.source_estimate_id', 's.property_id', 's.customer_id', 's.status', 's.scheduled_date', 's.service_type', 'jc.revenue', nameOf(conn),
       conn.raw('EXISTS (SELECT 1 FROM invoices i WHERE i.scheduled_service_id = s.id AND i.status <> ALL(?)) AS billed', [DEAD_BILL])))
     .map((row) => ({ ...row, day: dateOnlyString(row.scheduled_date) }));
+  for (const term of terms) term.property_id = visits.find((visit) => visit.annual_prepay_term_id === term.id && visit.property_id)?.property_id;
   return { visits, terms: terms.map((term) => judgeTerm(term, visits)) };
 }
 
@@ -85,12 +89,11 @@ const overbooked = ({ over }) => over >= 100; // a dollar or more, never the cen
 // Paid years, against their visits: how many were sold, what the job costs book for them, and visits after the year ended.
 async function prepaidPlans(conn, now) {
   const { visits, terms: judged } = await paidYears(conn, now);
-  const today = etDateString(now);
-  const short = judged.filter((term) => term.end >= today && term.planned < term.sold);
+  const short = judged.filter((term) => term.planned < term.sold);
   const more = judged.filter((term) => term.done > term.sold);
   const twice = judged.filter(overbooked);
-  const lastEnd = (visit) => judged.filter((term) => sameService(term, visit)).map((term) => term.end).sort().at(-1);
-  const after = visits.filter((visit) => visit.status === 'completed' && !visit.billed && visit.day > (lastEnd(visit) || visit.day));
+  const covered = new Set(judged.flatMap((term) => visitsOf(term, visits)));
+  const after = visits.filter((visit) => visit.status === 'completed' && !visit.billed && !covered.has(visit) && judged.some((term) => term.end < visit.day && ownVisit({ ...term, id: null }, visit)));
   return answer('Prepaid plans', [
     short.length && `${short.length} with fewer visits done and booked than were sold${some(short)}`,
     more.length && `${more.length} with more visits done than were sold${some(more)}`,
