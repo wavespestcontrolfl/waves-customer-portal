@@ -30,7 +30,10 @@ const SHARED_LISTS = new Set([
   'docs/technician-reachable-routes.md',
   'server/config/feature-gates.js',
 ]);
-const PUSH_RX = /(?:^|[\n;&|(])\s*(?:\w+=\S*\s+)*git((?:\s+-[cC]\s+\S+|\s+--\S+)*)\s+push(?=\s|$|[;&|)])/;
+const ARG = '(?:"[^"]*"|\'[^\']*\'|[^\\s;&|()"\'])+';
+const PUSH_RX = new RegExp(`(?:^|[\\n;&|(])\\s*(?:\\w+=(?:${ARG})?\\s+)*git((?:\\s+-[cC]\\s+${ARG}|\\s+--${ARG})*)\\s+push(?=\\s|$|[;&|)])`);
+const C_FLAG_RX = new RegExp(`\\s-C\\s+(${ARG})`);
+const CD_RX = new RegExp(`(?:^|[\\n;&|(])\\s*cd\\s+(${ARG})`, 'g');
 
 function git(cwd, args, timeout = 3000) {
   const run = spawnSync('git', args, {
@@ -59,16 +62,13 @@ function readState(file) {
   }
 }
 
-/** What main changed after `seen` that this branch must know about. */
-function changesSince(cwd, seen, main) {
-  if (!seen || seen === main) return { rules: [], files: [] };
-  const fresh = names(cwd, seen, main);
+/** The version on main of each file that both main and this branch changed, when the branch does not have main's change yet. */
+function sharedFiles(cwd, main) {
   const base = git(cwd, ['merge-base', 'HEAD', main]);
-  const missing = new Set(base ? names(cwd, base, main) : []);
-  const mine = new Set(base ? [...names(cwd, base, 'HEAD'), ...names(cwd, 'HEAD')] : []);
-  const rules = fresh.filter((name) => RULES_RX.test(name));
-  const files = fresh.filter((name) => mine.has(name) && missing.has(name) && !RULES_RX.test(name) && !SHARED_LISTS.has(name));
-  return { rules, files };
+  if (!base) return {};
+  const mine = new Set([...names(cwd, base, 'HEAD'), ...names(cwd, 'HEAD')]);
+  const both = names(cwd, base, main).filter((name) => mine.has(name) && !RULES_RX.test(name) && !SHARED_LISTS.has(name));
+  return Object.fromEntries(both.map((name) => [name, git(cwd, ['rev-parse', '--verify', '--quiet', `${main}:${name}`]) || 'deleted']));
 }
 
 function listed(found) {
@@ -76,29 +76,29 @@ function listed(found) {
   return found.slice(0, SHOWN).join(', ') + more;
 }
 
-function report({ rules, files }, seen, main) {
+function report({ rules, files }) {
   const out = [];
   if (rules.length) out.push(`Rules changed on main. Read them again: ${listed(rules)}`);
   if (files.length) out.push(`Main also changed files this branch changes: ${listed(files)}`);
-  if (out.length) out.push(`See what changed: git diff ${seen.slice(0, 10)} ${main.slice(0, 10)} -- <file>`);
+  if (out.length) out.push('See what changed: git diff HEAD...origin/main -- <file>');
   return out;
 }
 
-function startText(cwd, main, found, seen) {
+function startText(cwd, main, found) {
   const behind = Number(git(cwd, ['rev-list', '--count', `HEAD..${main}`]) || 0);
   const out = ['Read docs/whats-true-now.md whole before you plan, build or ask Adam. Its last table names the current doc for each area.'];
   if (behind) out.push(`This checkout is ${behind} commits behind main (${main.slice(0, 10)}). Start new work from main, not from here.`);
-  return out.concat(report(found, seen, main));
+  return out.concat(report(found));
 }
 
 /** Where the push runs: `git -C dir push`, or the last `cd dir` before it. */
 function pushDir(command, cwd) {
   const match = PUSH_RX.exec(command);
   if (!match) return null;
-  const flag = /-C\s+(\S+)/.exec(match[1]);
-  const moved = [...command.slice(0, match.index + 1).matchAll(/(?:^|[\n;&|(])\s*cd\s+("[^"]+"|'[^']+'|[^\s;&|)]+)/g)].pop();
+  const flag = C_FLAG_RX.exec(match[1]);
+  const moved = [...command.slice(0, match.index + 1).matchAll(CD_RX)].pop();
   const target = (flag || moved || [])[1];
-  const dir = target ? path.resolve(cwd, target.replace(/^["']|["']$/g, '')) : cwd;
+  const dir = target ? path.resolve(cwd, target.replace(/["']/g, '')) : cwd;
   return fs.existsSync(dir) ? dir : cwd;
 }
 
@@ -107,17 +107,22 @@ function check(mode, cwd, now = Date.now()) {
   if (!file) return [];
   const state = readState(file);
   if (mode === 'tick' && now - (state.checkedAt || 0) < TICK_MS) return [];
-  const save = (seen) => fs.writeFileSync(file, JSON.stringify({ seen, checkedAt: now }));
-  save(state.seen); // first, so two tools ending together do not both fetch
+  const save = (next) => fs.writeFileSync(file, JSON.stringify({ ...next, checkedAt: now }));
+  save(state); // first, so two tools ending together do not both fetch
   fetchMain(cwd);
   const main = git(cwd, ['rev-parse', '--verify', '--quiet', MAIN]);
   if (!main) return [];
   // A new session has read this checkout's rules, so it starts from where the checkout left main.
-  const told = mode === 'start' ? null : state.seen;
-  const seen = told || git(cwd, ['merge-base', 'HEAD', main]) || main;
-  const found = changesSince(cwd, seen, main);
-  save(main);
-  return mode === 'start' ? startText(cwd, main, found, seen) : report(found, seen, main);
+  const told = mode === 'start' ? {} : state;
+  const seen = told.seen || git(cwd, ['merge-base', 'HEAD', main]) || main;
+  // Files are compared by their version on main, not by when main moved: the branch may start on one later.
+  const shared = sharedFiles(cwd, main);
+  const found = {
+    rules: names(cwd, seen, main).filter((name) => RULES_RX.test(name)),
+    files: Object.keys(shared).filter((name) => shared[name] !== told.files?.[name]),
+  };
+  save({ seen: main, files: { ...told.files, ...shared } });
+  return mode === 'start' ? startText(cwd, main, found) : report(found);
 }
 
 function hookInput() {

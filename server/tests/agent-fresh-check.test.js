@@ -73,6 +73,16 @@ test('a file change the branch already merged is not reported', () => {
   expect(push().status).toBe(0);
 });
 
+test('a file the branch starts on after main changed it still stops the push', () => {
+  commit(remote, 'server/later.js', 'theirs');
+  expect(push().status).toBe(0);
+  commit(work, 'server/later.js', 'mine');
+  const stopped = push();
+  expect(stopped.status).toBe(2);
+  expect(stopped.stderr).toContain('server/later.js');
+  expect(push().status).toBe(0);
+});
+
 test('the check while working waits 20 minutes between looks', () => {
   const now = Date.now();
   check('start', work, now);
@@ -94,6 +104,11 @@ test('a push is checked in the folder it runs in', () => {
   fs.mkdirSync(other);
   expect(pushDir(`cd ${other} && FOO=1 git push`, work)).toBe(other);
   expect(pushDir('git -C ../other push origin x', work)).toBe(other);
+  const spaced = path.join(root, 'work tree');
+  fs.mkdirSync(spaced);
+  expect(pushDir(`git -C "${spaced}" push`, work)).toBe(spaced);
+  expect(pushDir(`git -C '../work tree' -c user.name="A B" push`, work)).toBe(spaced);
+  expect(pushDir(`cd "${spaced}" && NOTE="a b" git push`, work)).toBe(spaced);
   expect(pushDir('git add a && git push', work)).toBe(work);
   expect(pushDir('git log --grep push', work)).toBeNull();
 });
