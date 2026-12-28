@@ -3391,7 +3391,7 @@
       "module": "DispatchPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/DispatchPageV2.jsx",
-        "line": 941,
+        "line": 1183,
         "handler": "DispatchPageV2"
       },
       "operation": {
@@ -3401,14 +3401,14 @@
       },
       "baselineFingerprint": "YDhrA4l2YYlBBv8do6BNVZqpl9C-HsbUfnvnCWm9S7M",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "mkPV_LUF-2GQvPDS5phOeI2gLgPpHPnGU81OUyPsU2k",
+      "reviewedFingerprint": "RiCiL8oUrcemj5xo2ok7TNuiNceWy2otFn_Y97VkfTQ",
       "tools": [],
       "evidence": [
         "client/src/pages/admin/DispatchPageV2.navigation.test.jsx"
       ],
       "exception": {
-        "review": "The day view reads the selected date from GET /admin/schedule and forwards the offline fallback's abort signal. Visit forms fetch products separately.",
-        "reason": "This changes when the schedule loads. Intelligence Bar access to the same daily schedule remains unverified."
+        "review": "client/src/pages/admin/DispatchPageV2.navigation.test.jsx; client/src/pages/admin/DispatchPageV2.phone-day.test.jsx",
+        "reason": "Read-only: the day's visits. Opening the day may join the same read already on its way; a refresh always asks the server. Changes nothing. Intelligence Bar access to the same daily schedule remains unverified."
       }
     },
     {
