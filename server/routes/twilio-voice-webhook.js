@@ -4588,11 +4588,7 @@ router.post('/call-status', async (req, res) => {
       void conferencePath.closeForCallerEnd(CallSid)
         .catch((err) => logger.warn(`[conference] leg clean-up failed for ${maskSid(CallSid)} (${conferencePath.errorCode(err)})`));
     }
-    // C2-21: if transcription-stopped arrived before /call-status stamped terminal status/ended_at,
-    // retry the same idempotent early-summary claim (with its normal settling delay; claim requires stopped_at).
-    if (!isOutbound && TERMINAL_CALL_STATUSES.has(CallStatus) && require('../config/feature-gates').isEnabled('callEarlySummary')) {
-      require('../services/live-call-early-summary').afterCallStopped(CallSid);
-    }
+    afterCallerHangup(CallSid, CallStatus, isOutbound);
 
     const { LEAD_CALL_REPLY_RING_SOURCE, noteRingEnded } = require('../services/lead-call-reply-ring');
     const leadCallReplyRing = isOutbound && matchedSource === LEAD_CALL_REPLY_RING_SOURCE;
@@ -5207,6 +5203,20 @@ function fireRingScreenPop(callSid, silentVoicemailRoute, screenDecision = null)
   void require('../services/call-screen-pop')
     .notifyInboundCallScreenPop({ callSid, stage: 'ring' })
     .catch((err) => logger.warn(`[call-screen-pop] ring notify skipped: ${err?.code || err?.name || 'error'}`));
+}
+
+// The caller's own call ended (never a staff leg), and /call-status has saved it.
+function afterCallerHangup(callSid, callStatus, isOutbound) {
+  if (isOutbound || !TERMINAL_CALL_STATUSES.has(callStatus)) return;
+  // C2-21: if transcription-stopped arrived before /call-status stamped terminal status/ended_at,
+  // retry the same idempotent early-summary claim (with its normal settling delay; claim requires stopped_at).
+  if (require('../config/feature-gates').isEnabled('callEarlySummary')) {
+    require('../services/live-call-early-summary').afterCallStopped(callSid);
+  }
+  // An open call card says "Call ended" and closes itself later.
+  void require('../services/call-screen-pop')
+    .notifyInboundCallEnded({ callSid })
+    .catch((err) => logger.warn(`[call-screen-pop] end notify skipped: ${err?.code || err?.name || 'error'}`));
 }
 
 // Skip replaying the FL §934.03 greeting clip when Voice+Key already spoke the

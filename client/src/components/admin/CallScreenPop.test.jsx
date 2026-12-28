@@ -340,4 +340,119 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     await signalAgain();
     expect(screen.queryByTestId('call-screen-pop-bar')).toBeNull();
   });
+
+  describe('when the call ends', () => {
+    const MIN = 60 * 1000;
+    const T0 = Date.parse('2035-01-02T15:00:00Z');
+    const CALL = 'call-a';
+    const iso = (ms) => new Date(ms).toISOString();
+    const payload = (over = {}) => ({ call_id: CALL, state: 'live', started_at: iso(T0), ended_at: null, caller_name: 'Tom Miller', ...over });
+    const signal = (over) => act(async () => { socketHandlers['dispatch:call_screen_pop'](payload(over)); });
+    const hangUp = (callId, at) => act(async () => { socketHandlers['dispatch:call_screen_pop_ended']({ call_id: callId, ended_at: iso(at) }); });
+    const pass = (ms) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const bar = () => screen.queryByTestId('call-screen-pop-bar');
+    // What the server answers now: the calls in /active, and each call's own detail.
+    let server;
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(T0);
+      server = { active: [], detail: {} };
+      global.fetch = vi.fn(async (url) => {
+        if (url.endsWith('/active')) return { ok: true, json: async () => ({ ok: true, enabled: true, calls: server.active }) };
+        const id = url.split('/').pop().split('?')[0];
+        return { ok: true, json: async () => ({ ok: true, enabled: true, call: { ...EXISTING_DETAIL, ended_at: null, call_id: id, started_at: iso(T0), ...server.detail[id] } }) };
+      });
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('says "Call ended" after an answered call, stays 15 minutes, then closes itself for good', async () => {
+      renderPop();
+      await signal();
+      await pass(4 * MIN);
+      expect(bar()).toHaveTextContent('Live call 4:00');
+      await hangUp(CALL, T0 + 4 * MIN);
+      expect(bar()).toHaveTextContent('Call ended');
+      expect(bar()).not.toHaveTextContent('Live call');
+      await pass(14 * MIN);
+      expect(bar()).toBeInTheDocument();
+      await pass(MIN + 10 * 1000);
+      expect(bar()).toBeNull();
+      await signal();
+      expect(bar()).toBeNull();
+    });
+
+    it('says "Call ended" after a missed call, and never closes a call that is still live', async () => {
+      renderPop();
+      server.detail[CALL] = { state: 'ringing' };
+      await signal({ state: 'ringing' });
+      expect(bar()).toHaveTextContent('Incoming call');
+      await hangUp(CALL, T0 + 20 * 1000);
+      expect(bar()).toHaveTextContent('Call ended');
+      server.detail['call-b'] = { state: 'live' };
+      await signal({ call_id: 'call-b' });
+      await pass(60 * MIN);
+      expect(bar()).toHaveTextContent('Live call 60:00');
+    });
+
+    it('never opens a card, reopens a dismissed one, or touches a newer call', async () => {
+      renderPop();
+      await hangUp('never-shown', T0);
+      expect(bar()).toBeNull();
+      await signal();
+      fireEvent.click(screen.getByRole('button', { name: 'Dismiss call screen-pop' }));
+      await hangUp(CALL, T0);
+      expect(bar()).toBeNull();
+      await signal({ call_id: 'call-b', caller_name: 'Newer Caller' });
+      await hangUp(CALL, T0);
+      await pass(20 * MIN);
+      expect(bar()).toHaveTextContent('Live call 20:00');
+    });
+
+    it('stays ended when an answer signal or a slower read lands after the hang-up', async () => {
+      renderPop();
+      await signal({ state: 'ringing' });
+      await hangUp(CALL, T0 + MIN);
+      await signal({ state: 'live' });
+      expect(bar()).toHaveTextContent('Call ended');
+      server.active = [payload()];
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toHaveTextContent('Call ended');
+    });
+
+    it('recovers a missed hang-up on reconnect: inside the window it says ended, after it the card closes', async () => {
+      renderPop();
+      await signal();
+      await pass(5 * MIN);
+      const ended = { state: 'ended', ended_at: iso(T0 + 2 * MIN) };
+      server.active = [payload(ended)];
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toHaveTextContent('Call ended');
+
+      await signal({ call_id: 'call-b' });
+      await pass(40 * MIN);
+      expect(bar()).toHaveTextContent('Live call');
+      server.active = [];
+      server.detail['call-b'] = ended;
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toBeNull();
+    });
+
+    it('keeps a long live call open when the reconnect list no longer carries it', async () => {
+      renderPop();
+      await signal();
+      await pass(125 * MIN);
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toHaveTextContent('Live call 125:00');
+    });
+
+    it('gives a banner tapped long after the call its own 15 minutes', async () => {
+      server.detail[CALL] = { state: 'ended', ended_at: iso(T0 - 60 * MIN) };
+      renderPop({ initialUrl: `/admin/schedule?callPop=${CALL}` });
+      await pass(14 * MIN);
+      expect(bar()).toHaveTextContent('Call ended');
+      await pass(MIN + 10 * 1000);
+      expect(bar()).toBeNull();
+    });
+  });
 });

@@ -6,6 +6,8 @@ import { bindStaffSocketTokenExpiry, getAdminAuthToken, subscribeAdminTokenRefre
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const DISMISSED_KEY = 'waves_call_screen_pop_dismissed';
 const SCREEN_POP_EVENT = 'dispatch:call_screen_pop';
+const SCREEN_POP_END_EVENT = 'dispatch:call_screen_pop_ended';
+const CLOSE_AFTER_HANGUP_MS = 15 * 60 * 1000; // the server's POST_HANGUP_GRACE_MS
 
 export function socketOrigin() {
   if (!API_BASE || API_BASE.startsWith('/')) return undefined;
@@ -34,6 +36,57 @@ async function fetchPopJson(path, signal) {
   return res.ok ? res.json() : null;
 }
 
+// Counts while the call is live and stops at the call's real length.
+function useElapsedSec(call) {
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const { started_at: startedAt, ended_at: endedAt, state } = call || {};
+  useEffect(() => {
+    const startMs = Date.parse(startedAt || '');
+    if (!Number.isFinite(startMs)) { setElapsedSec(0); return undefined; }
+    const tick = () => setElapsedSec(Math.max(0, Math.floor(((Date.parse(endedAt || '') || Date.now()) - startMs) / 1000)));
+    tick();
+    if (state === 'ended') return undefined;
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [startedAt, endedAt, state]);
+  return elapsedSec;
+}
+
+// Closes the card 15 minutes after hang-up, or after someone opened it from a phone banner, whichever is later.
+// It checks the clock instead of setting one long timer, which would run late after the computer sleeps.
+function useCloseAfterHangup(call, openedFromLinkRef, close) {
+  const { call_id: callId, ended_at: endedAt, state } = call || {};
+  useEffect(() => {
+    const endedMs = Date.parse(endedAt || '');
+    if (state !== 'ended' || !Number.isFinite(endedMs)) return undefined;
+    const link = openedFromLinkRef.current;
+    const closeAt = Math.max(endedMs, link?.callId === callId ? link.at : 0) + CLOSE_AFTER_HANGUP_MS;
+    const check = () => { if (Date.now() >= closeAt) close(); };
+    check();
+    const id = setInterval(check, 10 * 1000);
+    return () => clearInterval(id);
+  }, [callId, endedAt, state, openedFromLinkRef, close]);
+}
+
+function useCallSocket({ enabled, authEpoch, onCallPop, onCallEnd, onConnect }) {
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const token = getAdminAuthToken();
+    if (!token) return undefined;
+    const origin = socketOrigin();
+    const opts = { auth: { token }, transports: ['websocket', 'polling'], reconnection: true };
+    const socket = origin ? io(origin, opts) : io(opts);
+    const handlers = { [SCREEN_POP_EVENT]: onCallPop, [SCREEN_POP_END_EVENT]: onCallEnd, connect: onConnect };
+    Object.entries(handlers).forEach(([event, handler]) => socket.on(event, handler));
+    const unbind = bindStaffSocketTokenExpiry(socket);
+    return () => {
+      Object.entries(handlers).forEach(([event, handler]) => socket.off(event, handler));
+      unbind();
+      socket.disconnect();
+    };
+  }, [enabled, authEpoch, onCallPop, onCallEnd, onConnect]);
+}
+
 export default function useCallScreenPop(enabled) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -41,7 +94,6 @@ export default function useCallScreenPop(enabled) {
   const [detail, setDetail] = useState(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [open, setOpen] = useState(false);
-  const [elapsedSec, setElapsedSec] = useState(0);
   const [authEpoch, setAuthEpoch] = useState(0);
   const dismissedRef = useRef(readDismissed());
   const detailSeqRef = useRef(0);
@@ -49,6 +101,15 @@ export default function useCallScreenPop(enabled) {
   const activeCallIdRef = useRef(null);
   const detailAbortRef = useRef(null);
   const activeAbortRef = useRef(null);
+  const propertyIdRef = useRef(null);
+  const openedFromLinkRef = useRef(null);
+  const endedCallsRef = useRef(new Map());
+
+  // A ring, answer or read that lands after the hang-up signal must not bring the call back to life.
+  const withHangup = useCallback((call) => {
+    const endedAt = endedCallsRef.current.get(call.call_id);
+    return endedAt ? { ...call, state: 'ended', ended_at: endedAt } : call;
+  }, []);
 
   const loadDetail = useCallback(async (callId, propertyId = null) => {
     if (!enabled || !callId || dismissedRef.current.has(callId)) return;
@@ -63,10 +124,11 @@ export default function useCallScreenPop(enabled) {
       if (controller.signal.aborted || seq !== detailSeqRef.current || dismissedRef.current.has(callId) || !json?.ok || !json.call) return;
       const c = json.call;
       activeCallIdRef.current = c.call_id;
+      propertyIdRef.current = c.selected_property_id;
       setDetail(c);
-      setActiveCall((prev) => ({ ...(prev || {}), call_id: c.call_id, state: c.state, started_at: c.started_at, caller_name: c.caller_name, caller_type: c.caller_type, office_line: c.office_line }));
+      setActiveCall((prev) => withHangup({ ...prev, call_id: c.call_id, state: c.state, started_at: c.started_at, ended_at: c.ended_at, caller_name: c.caller_name, caller_type: c.caller_type, office_line: c.office_line }));
     } catch { /* non-fatal */ } finally { if (seq === detailSeqRef.current) setLoadingDetail(false); }
-  }, [enabled]);
+  }, [enabled, withHangup]);
 
   const hydrateActive = useCallback(() => {
     if (!enabled) return;
@@ -77,17 +139,21 @@ export default function useCallScreenPop(enabled) {
     fetchPopJson('/admin/call-screen-pop/active', controller.signal).then((json) => {
       if (controller.signal.aborted || snapSeq !== selectionSeqRef.current || !json?.enabled || !Array.isArray(json.calls)) return;
       const next = json.calls.find((c) => c?.call_id && !dismissedRef.current.has(c.call_id));
-      if (!next) return;
+      if (!next) {
+        // The list drops a call 15 minutes after hang-up, so a card still open here asks about its own call.
+        if (activeCallIdRef.current) void loadDetail(activeCallIdRef.current, propertyIdRef.current);
+        return;
+      }
       const sameCall = activeCallIdRef.current === next.call_id;
       activeCallIdRef.current = next.call_id;
-      setActiveCall(next);
+      setActiveCall(withHangup(next));
       if (!sameCall) {
         setDetail(null);
         if (next.state === 'live' || next.state === 'ringing') setOpen(true);
         void loadDetail(next.call_id);
       }
     }).catch(() => {});
-  }, [enabled, loadDetail]);
+  }, [enabled, loadDetail, withHangup]);
 
   useEffect(() => () => { detailAbortRef.current?.abort(); activeAbortRef.current?.abort(); }, []);
 
@@ -100,6 +166,7 @@ export default function useCallScreenPop(enabled) {
     if (!popId) return;
     selectionSeqRef.current += 1;
     activeCallIdRef.current = popId;
+    openedFromLinkRef.current = { callId: popId, at: Date.now() };
     dismissedRef.current.delete(popId);
     saveDismissed(dismissedRef.current);
     setDetail((prev) => (prev?.call_id === popId ? prev : null));
@@ -115,38 +182,27 @@ export default function useCallScreenPop(enabled) {
     return () => activeAbortRef.current?.abort();
   }, [hydrateActive, authEpoch]);
 
-  useEffect(() => {
-    if (!enabled) return undefined;
-    const token = getAdminAuthToken();
-    if (!token) return undefined;
-    const origin = socketOrigin();
-    const opts = { auth: { token }, transports: ['websocket', 'polling'], reconnection: true };
-    const socket = origin ? io(origin, opts) : io(opts);
-    const onCallPop = (payload) => {
-      // One call signals twice, at ring and at answer. A dismissed call stays dismissed.
-      if (!payload?.call_id || dismissedRef.current.has(payload.call_id)) return;
-      selectionSeqRef.current += 1;
-      activeCallIdRef.current = payload.call_id;
-      setDetail((prev) => (prev?.call_id === payload.call_id ? prev : null));
-      setActiveCall(payload);
-      setOpen(true);
-      void loadDetail(payload.call_id);
-    };
-    socket.on(SCREEN_POP_EVENT, onCallPop);
-    socket.on('connect', hydrateActive);
-    const unbind = bindStaffSocketTokenExpiry(socket);
-    return () => { socket.off(SCREEN_POP_EVENT, onCallPop); socket.off('connect', hydrateActive); unbind(); socket.disconnect(); };
-  }, [enabled, authEpoch, loadDetail, hydrateActive]);
+  const onCallPop = useCallback((payload) => {
+    // One call signals twice, at ring and at answer. A dismissed call stays dismissed.
+    if (!payload?.call_id || dismissedRef.current.has(payload.call_id)) return;
+    selectionSeqRef.current += 1;
+    activeCallIdRef.current = payload.call_id;
+    setDetail((prev) => (prev?.call_id === payload.call_id ? prev : null));
+    setActiveCall(withHangup(payload));
+    setOpen(true);
+    void loadDetail(payload.call_id);
+  }, [loadDetail, withHangup]);
 
-  useEffect(() => {
-    const startMs = Date.parse(activeCall?.started_at || '');
-    if (!Number.isFinite(startMs)) { setElapsedSec(0); return undefined; }
-    const tick = () => setElapsedSec(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
-    tick();
-    if (activeCall?.state === 'ended') return undefined;
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, [activeCall?.started_at, activeCall?.state]);
+  // Only marks a card that is already up for this call. It never opens or replaces one.
+  const onCallEnd = useCallback((payload) => {
+    if (!payload?.call_id) return;
+    endedCallsRef.current.set(payload.call_id, payload.ended_at);
+    setActiveCall((prev) => (prev ? withHangup(prev) : prev));
+  }, [withHangup]);
+
+  useCallSocket({ enabled, authEpoch, onCallPop, onCallEnd, onConnect: hydrateActive });
+
+  const elapsedSec = useElapsedSec(activeCall);
 
   const dismiss = useCallback(() => {
     selectionSeqRef.current += 1;
@@ -157,6 +213,7 @@ export default function useCallScreenPop(enabled) {
     if (activeCall?.call_id) { dismissedRef.current.add(activeCall.call_id); saveDismissed(dismissedRef.current); }
     setActiveCall(null); setDetail(null); setLoadingDetail(false); setOpen(false);
   }, [activeCall?.call_id]);
+  useCloseAfterHangup(activeCall, openedFromLinkRef, dismiss);
 
   const selectProperty = useCallback((propertyId) => {
     if (activeCall?.call_id) void loadDetail(activeCall.call_id, propertyId);
