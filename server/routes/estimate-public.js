@@ -2980,8 +2980,8 @@ const SERVICE_COPY = {
   pre_slab_termiticide: {
     headline: "Hey {first}, here's your pre-slab termite treatment quote.",
     aiEyebrow: 'Waves AI',
-    aiTitle: 'Waves AI reviewed the slab area before pricing this estimate',
-    aiBody: 'We priced the pre-slab soil treatment from the measured slab area, selected product, and warranty option.',
+    aiTitle: 'Waves AI reviewed the treatment area before pricing this estimate',
+    aiBody: 'We priced the pre-slab soil treatment from the measured treatment area, selected product, and warranty option.',
     askChips: [],
     priceWording: {
       dayLine: "That's about {amount}/day for this quote.",
@@ -4381,7 +4381,7 @@ function preSlabCustomerCopy(items = []) {
   // warranty assurance so they don't print the same sentence twice (the
   // German-roach one-time follows the same note + guarantee shape).
   return {
-    note: 'Includes pre-slab soil treatment for the measured slab area. Certificate/termite-treatment documentation is provided when required.',
+    note: 'Includes pre-slab soil treatment for the measured treatment area. Certificate/termite-treatment documentation is provided when required.',
     warranty: 'Warranty terms depend on the selected warranty option.'
       + (hasExtendedWarranty ? '' : ' No extended warranty selected.'),
   };

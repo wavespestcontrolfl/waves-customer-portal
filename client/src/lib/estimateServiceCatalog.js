@@ -104,7 +104,10 @@ export const ESTIMATE_SERVICES = [
     ask: [NEEDS_DETAILS('Bora-Care needs the attic or wood size', (form) => Number(form.boracareSqft) > 0 || Number(form.boracareSurfaceLinearFt) > 0)] },
   { key: 'svcPreslab', label: 'Slab pre-treat', group: 'Termite', lines: ['pre_slab_termiticide'], details: true,
     say: ['pre slab', 'preslab', 'pre treat', 'pretreat', 'slab treatment', 'new construction termite'],
-    ask: [{ field: 'preslabSqft', label: 'How many sq ft is the slab?', number: true }] },
+    ask: [
+      { field: 'preslabSqft', label: 'How many sq ft is the slab?', number: true, when: (form) => form.preslabJobType !== 'footers' },
+      { field: 'preslabFooterFt', label: 'How many ft of footer?', number: true, when: (form) => form.preslabJobType === 'footers' },
+    ] },
   { key: 'svcFoam', label: 'Termite foam', group: 'Termite', lines: ['foam_drill'], details: true,
     say: ['foam', 'foam treatment', 'drill and foam', 'termite foam'],
     ask: [{ field: 'foamPoints', label: 'How many drill points?', always: true, options: DRILL_POINTS }] },

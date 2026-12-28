@@ -114,6 +114,7 @@ import ScopeQuestionPrompt, { SCOPE_QUESTION } from "../../components/admin/Scop
 
 const SCOPE_STALE_NOTICE = "The business type changed. Run Property Lookup again before pricing.";
 import { computeProvisionalState, provisionalSummary } from "../../utils/estimateProvisional";
+import { footerJob } from "@estimate-termite-scope";
 import { leadServiceAddress } from "../../utils/format-address";
 
 
@@ -1046,7 +1047,7 @@ const PROPERTY_FORM_FIELDS = [
   "trenchingConcreteLF", "trenchingDirtLF", "boracareSqft", "boracareSurfaceLinearFt",
   "trenchingConcretePct", "trenchingEstimateFromFootprint", "trenchingLabelConfirmed",
   "boracareSurfaceHeightFt", "boracareTreatmentType", "boracareAtticHeight", "boracareAtticDifficulty",
-  "preslabSqft", "preslabLabelConfirmed", "plugArea",
+  "preslabSqft", "preslabFooterFt", "preslabFooterDepthFt", "preslabLabelConfirmed", "plugArea",
   "fleaExteriorAreaSqFt", "fleaExteriorAreaSource", "fleaExteriorZones",
   "fireAntAreaSqFt", "tickAreaSqFt",
   // Area add-on tiers follow the property's measurements, so they clear with it,
@@ -2396,6 +2397,55 @@ function TermiteResidentialControls({ form, termiteRentalAvailable, isAdmin }) {
   );
 }
 
+// What is sprayed before the pour: a slab, or footers only (owner 2026-12-28).
+const PRE_SLAB_JOB_OPTIONS = [{ value: "slab", label: "Slab" }, { value: "footers", label: "Footers only" }];
+const FOOTER_DEFAULTS = { preslabJobType: "slab", preslabFooterFt: "", preslabFooterDepthFt: "1", preslabFooterSides: "1" };
+const FOOTER_SIDE_OPTIONS = [{ value: "1", label: "One side" }, { value: "2", label: "Both sides" }];
+
+/** The footers a footers-only job prices, or undefined for a slab. */
+function preslabFootersFromForm(form) {
+  if (form.preslabJobType !== "footers") return undefined;
+  return footerJob({ linearFt: form.preslabFooterFt, depthFt: form.preslabFooterDepthFt, sides: form.preslabFooterSides }) || {};
+}
+
+function preslabSizeWarning(form) {
+  const footers = preslabFootersFromForm(form);
+  if (footers) return footers.gallons ? null : "Footers need their length and depth in feet.";
+  return parsePositiveNumber(form.preslabSqft) ? null : "Pre-Slab Termiticide Treatment needs slab sqft.";
+}
+
+function PreSlabSizeFields({ footers }) {
+  const job = (
+    <Field label="Job" id="estimate-preslabJobType" className="mb-4">
+      <SelectV2 k="preslabJobType" options={PRE_SLAB_JOB_OPTIONS} />
+    </Field>
+  );
+  if (!footers) {
+    return (
+      <>
+        {job}
+        <Field label="Slab Sq Ft" id="estimate-preslabSqft" className="mb-4">
+          <InputV2 k="preslabSqft" type="number" placeholder="Admin-entered" />
+        </Field>
+      </>
+    );
+  }
+  return (
+    <>
+      {job}
+      <Field label="Footer length (ft)" id="estimate-preslabFooterFt" className="mb-4">
+        <InputV2 k="preslabFooterFt" type="number" />
+      </Field>
+      <Field label="Footer depth (ft)" id="estimate-preslabFooterDepthFt" className="mb-4">
+        <InputV2 k="preslabFooterDepthFt" type="number" />
+      </Field>
+      <Field label="Sides sprayed" id="estimate-preslabFooterSides" className="mb-4">
+        <SelectV2 k="preslabFooterSides" options={FOOTER_SIDE_OPTIONS} />
+      </Field>
+    </>
+  );
+}
+
 function PreSlabWarrantyField({ form, estimate, preSlabLargeRulesAvailable }) {
   const preSlabItems = estimate?.oneTime?.items || [];
   const preSlabSpecItems = estimate?.oneTime?.specItems || [];
@@ -2424,8 +2474,8 @@ function PreSlabWarrantyField({ form, estimate, preSlabLargeRulesAvailable }) {
   );
 }
 
-function PreSlabLargeAdvisory({ preslabSqft }) {
-  if (!(parsePositiveNumber(preslabSqft) > 5000)) return null;
+function PreSlabLargeAdvisory({ form }) {
+  if (form.preslabJobType === "footers" || !(parsePositiveNumber(form.preslabSqft) > 5000)) return null;
   return (
     <div className="mb-2 rounded-xs border-hairline border-amber-300 bg-amber-50 px-2.5 py-2 text-14 text-amber-800 leading-snug">
       Large slab (&gt;5,000 sq ft): verify footings, penetrations, pour count, final exterior perimeter, and commercial warranty terms before sending.
@@ -2814,7 +2864,7 @@ function EstimateToolViewV2({
     boracareTreatmentType: "curative",
     boracareAtticHeight: "standard",
     boracareAtticDifficulty: "standard",
-    preslabSqft: "",
+    preslabSqft: "", ...FOOTER_DEFAULTS,
     preslabProductKey: "termidor_sc",
     preslabLabelConfirmed: false,
     preslabWarranty: "BASIC",
@@ -5605,7 +5655,7 @@ function EstimateToolViewV2({
         } : {}),
         ...(form.svcFireAnt ? { fireAntAreaSqFt: parsePositiveNumber(form.fireAntAreaSqFt) || undefined } : {}),
         ...(form.svcTickControl ? { tickAreaSqFt: parsePositiveNumber(form.tickAreaSqFt) || undefined } : {}),
-        preslabSqft,
+        preslabSqft, preslabFooters: preslabFootersFromForm(form),
         preslabProductKey: form.preslabProductKey || "termidor_sc",
         preslabLabelConfirmed: !!form.preslabLabelConfirmed,
         // The bottle the form's label checks were made for: the server counts a bifenthrin check only with it, so a request saved
@@ -6442,9 +6492,7 @@ function EstimateToolViewV2({
     form.svcBoracare && !parsePositiveNumber(form.boracareSqft) && !parsePositiveNumber(form.boracareSurfaceLinearFt)
       ? "Bora-Care needs attic/raw wood sqft or surface linear ft."
       : null,
-    form.svcPreslab && !parsePositiveNumber(form.preslabSqft)
-      ? "Pre-Slab Termiticide Treatment needs slab sqft."
-      : null,
+    form.svcPreslab && preslabSizeWarning(form),
   ].filter(Boolean);
   const palmTreatmentCountForDisplay = parsePositiveInteger(form.palmTreatmentCount)
     ?? (String(form.palmTreatmentCount || "").trim() === "" ? parsePositiveInteger(form.palmCount) : undefined);
@@ -6927,7 +6975,7 @@ function EstimateToolViewV2({
                       boracareTreatmentType: "curative",
                       boracareAtticHeight: "standard",
                       boracareAtticDifficulty: "standard",
-                      preslabSqft: "",
+                      preslabSqft: "", ...FOOTER_DEFAULTS,
                       trenchingPerimeterLF: "",
                       trenchingConcreteLF: "",
                       trenchingDirtLF: "",
@@ -8537,13 +8585,7 @@ function EstimateToolViewV2({
                       </Field>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         {" "}
-                        <Field label="Slab Sq Ft" id="estimate-preslabSqft" className="mb-4">
-                          <InputV2
-                            k="preslabSqft"
-                            type="number"
-                            placeholder="Admin-entered"
-                          />
-                        </Field>{" "}
+                        <PreSlabSizeFields footers={form.preslabJobType === "footers"} />{" "}
                         <PreSlabWarrantyField
                           form={form}
                           estimate={estimate}
@@ -8570,7 +8612,7 @@ function EstimateToolViewV2({
                         k="preslabLabelConfirmed"
                         label="Label rate and finished dilution confirmed"
                       />
-                      <PreSlabLargeAdvisory preslabSqft={form.preslabSqft} />
+                      <PreSlabLargeAdvisory form={form} />
                       <div className="text-14 text-zinc-600 leading-snug mb-1">
                         Certificate of Compliance required. {(PRE_SLAB_PRODUCT_META[form.preslabProductKey] || PRE_SLAB_PRODUCT_META.termidor_sc).warning}
                       </div>

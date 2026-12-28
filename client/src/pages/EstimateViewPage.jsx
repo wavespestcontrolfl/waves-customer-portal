@@ -1171,7 +1171,7 @@ export function oneTimePriceCopy(breakdown = {}, { noGuarantee = false } = {}) {
       if (raw.includes('no extended')) return false;
       return raw.includes('extended 5') || raw.includes('5-year') || raw.includes('5yr');
     });
-    return 'Includes pre-slab soil treatment for the measured slab area. Certificate/termite-treatment documentation is provided when required. Warranty terms depend on the selected warranty option.'
+    return 'Includes pre-slab soil treatment for the measured treatment area. Certificate/termite-treatment documentation is provided when required. Warranty terms depend on the selected warranty option.'
       + (hasExtendedWarranty ? '' : ' No extended warranty selected.');
   }
   // Bora-Care is a borate wood treatment, not a pest visit — mirror the SSR copy

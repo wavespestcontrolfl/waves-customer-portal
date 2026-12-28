@@ -26,10 +26,10 @@ function preSlabLineOf(data, pricingAuthority) {
   const { storedPreSlabTermiticideRows, proposalIsAuthoritative } = require('./estimate-result-container');
   const rows = storedPreSlabTermiticideRows(data, { pricingAuthority });
   const line = rows.find((row) => row.productKey) || rows[0] || {};
-  return proposalIsAuthoritative(data) ? { slabSqFt: line.slabSqFt } : line;
+  return proposalIsAuthoritative(data) ? { slabSqFt: line.slabSqFt, footers: line.footers } : line;
 }
 
-// The slab job as it was sold: its size, the product and the warranty. Null when the estimate has no slab size.
+// The slab job as it was sold: its size, the product and the warranty. Null when the estimate has neither a slab size nor footers.
 function preSlabJobFromEstimate(estimate) {
   const data = parsedEstimateData(estimate?.estimate_data);
   if (!data) return null;
@@ -37,10 +37,12 @@ function preSlabJobFromEstimate(estimate) {
   const { inp, svcCfg } = preSlabInputConfig(data);
   const candidates = [line.slabSqFt, svcCfg.slabSqFt, svcCfg.foundationSqFt, inp.slabSqFt, inp.property?.slabSqFt];
   const val = candidates.map(Number).find((n) => Number.isFinite(n) && n > 0);
-  if (!val) return null;
+  // Footers only: the product and warranty as sold, and no slab size.
+  const footers = line.footers || svcCfg.footers;
+  if (!val && !footers) return null;
   const { SPECIALTY } = require('./pricing-engine/constants');
   return {
-    squareFootage: Math.round(val),
+    squareFootage: footers ? null : Math.round(val),
     productName: SPECIALTY.preSlabTermiticide.products[line.productKey]?.catalogProductName || null,
     warrantyType: PRETREAT_WARRANTY_BY_TIER[String(line.warrantyTier || '').toLowerCase()] || null,
   };

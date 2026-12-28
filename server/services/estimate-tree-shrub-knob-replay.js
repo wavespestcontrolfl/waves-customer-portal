@@ -851,7 +851,7 @@ function preSlabSignature(raw, isRow, property) {
     normalizePreSlabWarranty,
     normalizePreSlabJobContext,
   } = require('./pricing-engine/service-pricing');
-  const sqFt = isRow ? Number(raw.slabSqFt) : resolvePreSlabSqFt(property, raw).value;
+  const sqFt = isRow ? Number(raw.footers ? raw.footers.gallons * 10 : raw.slabSqFt) : resolvePreSlabSqFt(property, raw).value;
   const prod = normalizePreSlabTermiticideProduct(
     isRow ? (raw.productKey || 'termidor_sc') : firstDefinedProp(raw, ['productKey', 'preslabProductKey']),
     isRow ? { legacyPayload: true } : { allowIngredientAliases: true },

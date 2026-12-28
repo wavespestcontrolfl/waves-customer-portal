@@ -121,8 +121,8 @@ export const SERVICE_COPY = {
   pre_slab_termiticide: {
     headline: "Hey {first}, here's your pre-slab termite treatment quote.",
     aiEyebrow: 'Waves AI',
-    aiTitle: 'Waves AI reviewed the slab area before pricing this estimate',
-    aiBody: 'We priced the pre-slab soil treatment from the measured slab area, selected product, and warranty option.',
+    aiTitle: 'Waves AI reviewed the treatment area before pricing this estimate',
+    aiBody: 'We priced the pre-slab soil treatment from the measured treatment area, selected product, and warranty option.',
     askChips: [],
     priceWording: {
       dayLine: "That's about {amount}/day for this quote.",

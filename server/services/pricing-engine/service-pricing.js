@@ -42,6 +42,7 @@ const {
 // at the floor without re-deriving cadence math from constants.
 const { pestProgramFloorPerVisit, pestProgramFloorAnnual } = require('./discount-engine');
 const { deriveModifiers } = require('./modifiers');
+const { footerJob } = require('../../../shared/estimate-termite-scope.cjs');
 const {
   sanitizePricerOptions, sanitizePreSlabOptions, sanitizeTrenchingCall, resolveWireMeshMultipliers,
   allowedPricerKnobs, allowedPricerFlag, allowedPricerValue, allowedBedBugSubcontractCost,
@@ -787,7 +788,24 @@ function resolveBoraCareSurfaceSqFt(input, options = {}) {
   };
 }
 
-function resolvePreSlabSqFt(input, options = {}) {
+// Footers only (owner 2026-12-28): priced as the slab that takes the same gallons, 1 gal per 10 sq ft. Any slab size is ignored.
+function resolveFooterSqFt(options) {
+  const footers = footerJob(options.footers || {});
+  const problems = footers ? [] : ['missing_footer_measurement'];
+  return {
+    value: footers ? footers.gallons * 10 : null,
+    source: 'footer_measurement',
+    sizes: { slabSqFt: null, footers, detail: footers?.text },
+    wasDefaulted: false,
+    wasManualOverride: false,
+    requiresMeasurement: !footers,
+    requiresManualReview: !footers,
+    manualReviewReasons: problems,
+    warnings: problems,
+  };
+}
+
+function resolveSlabSqFt(input, options) {
   if (typeof input !== 'object' && hasValue(input)) {
     const parsed = parsePositiveMeasurement(input);
     if (parsed !== null) {
@@ -826,6 +844,13 @@ function resolvePreSlabSqFt(input, options = {}) {
       ['property_alias', property.newConstructionSlabSqFt],
     ],
   });
+}
+
+// `value` is what prices the job; `sizes` is what the line reports. Footers never report slab square feet: the certificate prints those.
+function resolvePreSlabSqFt(input, options = {}) {
+  if (options.footers) return resolveFooterSqFt(options);
+  const slab = resolveSlabSqFt(input, options);
+  return { ...slab, sizes: { slabSqFt: slab.value } };
 }
 
 function normalizePreSlabVolumeDiscount(value) {
@@ -8759,7 +8784,7 @@ function pricePreSlabTermiticide(input, options = {}) {
     activeIngredient: product.activeIngredient,
     chemistryType: product.chemistryType,
     positioning: product.positioning,
-    slabSqFt: measurement.value,
+    ...measurement.sizes,
     slabSqFtSource: measurement.source,
     slabSqFtWasManualOverride: measurement.wasManualOverride,
     productOzPer10SqFt,
@@ -8837,7 +8862,7 @@ function pricePreSlabTermiticide(input, options = {}) {
       labelManualReviewReasons.length > 0,
     manualReviewReasons,
     measurements: {
-      slabSqFt: measurementObject(measurement.value, measurement.source),
+      slabSqFt: measurementObject(measurement.sizes.slabSqFt, measurement.source),
     },
     inputSourceSummary: {
       slabSqFt: measurement.source,
@@ -8909,7 +8934,7 @@ function pricePreSlabTermiticide(input, options = {}) {
     fullContainerProductCost: roundMoney(fullContainerProductCost),
     laborHrs: roundMoney(laborHrs),
     // Read-only calibrated duration by treated slabSqFt (never mutates laborCost or customer price).
-    estimatedOnSiteMinutes: require('./service-duration')._internals.preSlabOnSiteMinutes({ slabSqFt, laborHrs }),
+    estimatedOnSiteMinutes: require('./service-duration')._internals.preSlabOnSiteMinutes({ ...measurement.sizes, laborHrs }),
     laborCost: roundMoney(laborCost),
     complianceAdminCost: roundMoney(complianceAdminCost),
     driveCost: roundMoney(driveCost),
