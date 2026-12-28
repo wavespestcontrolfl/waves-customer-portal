@@ -1,0 +1,3 @@
+[
+  {"id":"4cd0984090ea0d72ce15d9a8","module":"MarginFindings.jsx","ui":{"file":"client/src/pages/admin/MarginFindings.jsx","line":42,"handler":"MarginFindings"},"operation":{"method":"GET","endpoint":"/admin/job-costs/margins/findings","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"SF631Vk5AHzMM4sPpyIrmezO9QYlztyRf6IdkMdqldE","exception":{"review":"client/src/pages/admin/MarginFindings.test.jsx; server/tests/margin-findings-postgres.test.js; docs/design/decisions/2026-12-28-real-margins-by-service.md","reason":"Reads the week's findings with a dollar amount for Pricing > Margins. Read only and admin only. The bar has no tool for it yet."}}
+]

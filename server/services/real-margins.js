@@ -202,6 +202,7 @@ function priceVisit(visit, context) {
     id: visit.id,
     customerId: visit.customer_id,
     visitId: visit.scheduled_service_id,
+    day: dateOnlyString(visit.service_date),
     month: dateOnlyString(visit.service_date).slice(0, 7),
     key: serviceKeyOf(visit),
     billed: toCents(visit.revenue),

@@ -72,6 +72,13 @@ router.get('/margins', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/job-costs/margins/findings: what lost money lately, each with its visits, customers or bills (Pricing > Margins).
+router.get('/margins/findings', async (_req, res, next) => {
+  try {
+    res.json(await require('../services/margin-findings').getMarginFindings(db));
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/job-costs/margins/customers?year=: what each customer makes this year or next (Pricing > Margins > Customers).
 router.get('/margins/customers', async (req, res, next) => {
   try {

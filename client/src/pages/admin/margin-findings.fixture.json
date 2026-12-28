@@ -1,0 +1,6 @@
+{ "from": "2026-12-21", "to": "2026-12-27", "findings": [
+  { "key": "prepaid", "name": "Prepaid years booked too high", "dollars": 540, "rows": [
+    { "customerId": "c1", "day": "2026-06-02", "name": "Sample Oak", "dollars": 300 }, { "customerId": "c2", "day": "2026-05-25", "name": "Sample Palm", "dollars": 240 } ] },
+  { "key": "returns", "name": "Free return visits", "dollars": 38, "rows": [ { "customerId": "c3", "day": "2026-12-23", "service": "Free return visits", "name": "Sample Pine", "dollars": 38 } ] },
+  { "key": "tax", "name": "Commercial bills with no sales tax", "dollars": 24, "rows": [ { "customerId": "c4", "invoiceId": "i1", "day": "2026-11-04", "service": "Quarterly Pest Control Service", "name": "Sample Elm", "dollars": 24 } ] }
+] }

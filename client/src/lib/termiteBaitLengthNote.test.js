@@ -26,9 +26,10 @@ describe("the length line under the termite bait override box", () => {
     expect(note({ propertyType }, { walls: { kept: { feet: 208 } }, revising: true })).toMatch(/estimated from footprint/);
   });
 
-  it("uses the Perimeter LF box before the footprint, and calls a lookup's own fill an estimate", () => {
+  it("uses a typed Perimeter LF box before the footprint, and follows the footprint past a lookup's own fill", () => {
     expect(note({ trenchingPerimeterLF: "190" })).toBe("Using 190 ft, from the Perimeter LF box");
-    expect(note({ trenchingPerimeterLF: "190", _trenchingPerimeterAuto: true })).toBe("Using about 190 ft, estimated from footprint");
+    expect(note({ trenchingPerimeterLF: "190", _trenchingPerimeterAuto: true })).toBe("Using about 205 ft, estimated from footprint");
+    expect(note({ trenchingPerimeterLF: "205", _trenchingPerimeterAuto: true, termiteFootprintSqFt: "2600" })).toBe("Using about 255 ft, estimated from footprint");
   });
 
   it("shows the server's answer once priced", () => {
