@@ -61,7 +61,7 @@ export function MobileInlineFormReveal({ children }) {
 
 export function SectionCreateButton({ target, icon: Icon = Plus, onClick, children, ...props }) {
   return (
-    <AdminMobileAction target={target} label={children} icon={Icon} onClick={onClick}>
+    <AdminMobileAction target={target} label={children} icon={Icon} onClick={onClick} aria-label={props["aria-label"]}>
       <Button onClick={onClick} {...props}>
         <Icon size={14} strokeWidth={1.75} className="shrink-0" aria-hidden />
         {children}

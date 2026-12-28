@@ -742,7 +742,7 @@ export default function ServiceLibraryPage() {
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   // A list has the one way to add a service, a discount or a rule. An open record has Back.
-  const [addLabel, list] = { catalog: ["Add Service", opened], discounts: ["Add Discount", openedDiscount], "mix-safety": ["Add Rule", openedRule] }[tab] ?? [];
+  const [addLabel, list] = { catalog: ["Service", opened], discounts: ["Discount", openedDiscount], "mix-safety": ["Rule", openedRule] }[tab] ?? [];
   const setTab = (nextTab) => {
     if (saving) return;
     // The tab that shows already, tapped beside its open record, is that record's Back.
@@ -763,7 +763,7 @@ export default function ServiceLibraryPage() {
     setToast(message);
     toastTimer.current = setTimeout(() => setToast(""), 3000);
   };
-  const headerAction = list && !list.openId && { label: addLabel, icon: Plus, onClick: () => list.open(NEW), disabled: saving };
+  const headerAction = list && !list.openId && { label: addLabel, "aria-label": `Add ${addLabel}`, icon: Plus, onClick: () => list.open(NEW), disabled: saving };
 
   return (
     <UiSurface

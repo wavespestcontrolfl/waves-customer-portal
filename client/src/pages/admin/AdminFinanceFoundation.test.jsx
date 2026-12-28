@@ -535,7 +535,7 @@ describe("Finance workflow preservation", () => {
     open(TaxPage);
     await taxSection("Expenses");
     fireEvent.click(
-      await screen.findByRole("button", { name: "+ Add expense", exact: true }),
+      await screen.findByRole("button", { name: "Add expense", exact: true }),
     );
     edit("Description *", "Synthetic expense");
     edit("Amount *", "85.50");
@@ -877,7 +877,7 @@ describe("Finance workflow preservation", () => {
     );
     open(TaxPage);
     await taxSection("Expenses");
-    await screen.findByRole("button", { name: "+ Add expense" });
+    await screen.findByRole("button", { name: "Add expense" });
     expect(
       screen.queryByRole("button", { name: "Import", exact: true }),
     ).not.toBeInTheDocument();

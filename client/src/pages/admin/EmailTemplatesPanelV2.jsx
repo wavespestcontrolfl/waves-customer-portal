@@ -21,6 +21,7 @@ import {
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { EmailTemplateTabs, EmailWritePane, RenderedEmail, SampleDataCard, asArray } from "./EmailTemplateEditor";
 import { EmailTemplateList, EmailTemplatePanes, showEmailTemplateRow } from "./EmailTemplateList";
+import { Plus } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { isEmailView } from "./messageTemplateViews";
@@ -1753,7 +1754,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
     <AdminCommandHeader swipe {...navigation}
       onSectionChange={(key) => leaveEdits(() => navigation.onSectionChange(key))}
       onSecondaryChange={(key) => (isEmailView(key) ? navigation.onSecondaryChange(key) : leaveEdits(() => navigation.onSecondaryChange(key)))}
-      action={{ key: "new-template", label: "New Template", onClick: () => { showTemplates(); setNewTemplateOpen(true); } }} />
+      action={{ key: "new-template", label: "Template", "aria-label": "New Template", icon: Plus, onClick: () => { showTemplates(); setNewTemplateOpen(true); } }} />
   );
 
   if (loading) {

@@ -336,7 +336,7 @@ function PlannedItems({ inputs, onChanged }) {
         )))}
       {editing === "new"
         ? <MobileInlineFormReveal><ItemForm inputs={inputs} initial={EMPTY_ITEM} onSave={create} onCancel={() => setEditing(null)} /></MobileInlineFormReveal>
-        : <div style={{ marginTop: 8 }}><MobileCreateAction type="button" onClick={() => setEditing("new")}>Add a planned item</MobileCreateAction></div>}
+        : <div style={{ marginTop: 8 }}><MobileCreateAction aria-label="Add a planned item" type="button" onClick={() => setEditing("new")}>+ Item</MobileCreateAction></div>}
       {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
       {confirmDialog}
     </Card>

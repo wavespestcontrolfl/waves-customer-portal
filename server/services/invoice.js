@@ -6092,7 +6092,7 @@ async function invoicePreServiceCopy(invoice, serviceDateIsFutureET) {
 // missing variant row never blocks the send. Returns null when every choice has been tried.
 function chooseInvoiceSmsTemplate(invoice, customer, ctx, tried = []) {
   const firstName = customer?.first_name || "";
-  const serviceType = invoice.service_type || invoice.title || "your service";
+  const serviceType = require("./service-phrase").invoiceServiceName(invoice) || invoice.title || "your service";
   const choices = [];
   if (ctx.prepayActive && ctx.invoiceSmsActive) {
     // A display-only prepay flag (no visit count) still gets the prepay framing, via a generic phrase.

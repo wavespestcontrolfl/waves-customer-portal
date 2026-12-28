@@ -1103,14 +1103,14 @@ export function ExpensesTab() {
             {`AI-categorize (${uncategorizedCount} uncategorized)`}
           </Button>
         )}{" "}
-        <MobileCreateAction
+        <MobileCreateAction aria-label="Add expense"
           onClick={() => setShowAdd(!showAdd)}
           type="button"
           variant="primary"
           className="min-w-11"
           disabled={!!pendingAction}
         >
-          + Add expense
+          + Expense
         </MobileCreateAction>{" "}
       </div>{" "}
       {expenseTotal > 0 && (

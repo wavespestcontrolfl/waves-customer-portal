@@ -12,7 +12,6 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Download,
   Upload,
-  UserPlus,
 } from "lucide-react";
 import {
   Dialog,
@@ -993,13 +992,13 @@ export function SubscribersView({ mobileActionTarget }) {
             <SearchInput value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search subscribers" />
           </div>
           <div className="flex items-center gap-2 md:ml-auto">
-            <SectionCreateButton target={mobileActionTarget} icon={UserPlus} className="gap-2"
+            <SectionCreateButton target={mobileActionTarget} aria-label="Add subscriber" className="gap-2"
               onClick={(event) => {
                 event.currentTarget.focus({ preventScroll: true });
                 setAddOpen(true);
               }}
             >
-              Add
+              Subscriber
             </SectionCreateButton>
             <ImportSubscribers target={mobileActionTarget} onDone={(message, error) => (error ? showStatus(message, true) : acted(message))} />
             <Button onClick={exportCsv} className="gap-2">

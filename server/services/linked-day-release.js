@@ -19,6 +19,7 @@
 const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
+const { countedServices } = require('./service-phrase');
 const LinkedDayJobs = require('./linked-day-jobs');
 const Messages = require('./linked-day-messages');
 const Alerts = require('./linked-day-alerts');
@@ -160,7 +161,7 @@ async function putOnOneInvoice(trx, group, billed) {
   const [anchor, ...riders] = billed;
   const invoice = await require('./invoice').create({
     database: trx, customerId: group.customer_id, scheduledServiceId: anchor.id, serviceRecordId: anchor.recordId,
-    serviceDate: group.day, dueDate: invoiceDueBaseDay(group.day), title: 'Same-day services', lineItems: billed.flatMap((member) => member.bill.lineItems),
+    serviceDate: group.day, dueDate: invoiceDueBaseDay(group.day), title: countedServices(billed.length), lineItems: billed.flatMap((member) => member.bill.lineItems),
     trustedStoredDiscountSources: ['scheduled_service'],
   });
   if (invoice.payer_id) throw new Error('Bill-To changed while the invoice was made');

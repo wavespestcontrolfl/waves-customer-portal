@@ -42,7 +42,7 @@ export default function PestPhotoLibrary() {
     if (res?.ok) await load(); else setError(`Could not ${action} the photo. Try again.`);
   };
   return <Card>
-    <CardHeader className="flex items-center justify-between gap-3"><CardTitle>Pest ID photos</CardTitle>{data?.canDecide && <MobileCreateAction onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setAdding(true); }}>+ Add a photo</MobileCreateAction>}</CardHeader>
+    <CardHeader className="flex items-center justify-between gap-3"><CardTitle>Pest ID photos</CardTitle>{data?.canDecide && <MobileCreateAction aria-label="Add a photo" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setAdding(true); }}>+ Photo</MobileCreateAction>}</CardHeader>
     <CardBody className="space-y-4">
       {error && <ActionFeedback error onRetry={load}>{error}</ActionFeedback>}
       {data?.photos.map((photo) => <Row key={photo.id} photo={photo} canDecide={data.canDecide} busy={busy} act={act} />)}
