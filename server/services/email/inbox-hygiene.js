@@ -1064,6 +1064,19 @@ function redraftEligible(row) {
   return !isAutomatedSender(row.from_address);
 }
 
+// Returns a real draft id only when a Gmail draft was created. Null covers gate-off and internally handled failures:
+// counting those would report recoveries that never happened.
+async function redraftReleased(row) {
+  const { draftReplyForEmail, draftOpenLeadReply, findUniqueLiveCustomerByEmail } = require('./email-actions');
+  if (row.classification === 'lead_inquiry') {
+    return row.auto_action === 'linked_to_existing_lead'
+      ? draftOpenLeadReply(row, { leadId: row.lead_id })
+      : draftReplyForEmail(row, { customer: null, tone: 'lead' });
+  }
+  const customer = await findUniqueLiveCustomerByEmail(row.from_address);
+  return draftReplyForEmail(row, { customer, tone: row.classification === 'complaint' ? 'complaint' : 'service' });
+}
+
 function messageHeaderValue(msg, headerName) {
   const headers = msg?.payload?.headers;
   if (!Array.isArray(headers)) return '';
@@ -1181,15 +1194,7 @@ async function reconcilePendingDrafts(now = new Date()) {
       // this module.
       if (n && !hasDraft && !hasNewerSent && redraftEligible(row)) {
         try {
-          const { draftReplyForEmail, draftOpenLeadReply, findUniqueLiveCustomerByEmail } = require('./email-actions');
-          const customer = await findUniqueLiveCustomerByEmail(row.from_address);
-          // Returns a real draft id only when a Gmail draft was created —
-          // null covers gate-off and internally handled failures; counting
-          // those would report recoveries that never happened.
-          const tone = { complaint: 'complaint', lead_inquiry: 'lead' }[row.classification] || 'service';
-          const draftId = row.classification === 'lead_inquiry' && row.auto_action === 'linked_to_existing_lead'
-            ? await draftOpenLeadReply(row, { leadId: row.lead_id })
-            : await draftReplyForEmail(row, { customer: tone === 'lead' ? null : customer, tone });
+          const draftId = await redraftReleased(row);
           if (draftId) counts.redrafted += 1;
         } catch (e) {
           logger.warn(`[inbox-hygiene] released-claim redraft failed (email ${row.id}): ${e.message}`);

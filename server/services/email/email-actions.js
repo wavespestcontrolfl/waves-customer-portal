@@ -1460,9 +1460,7 @@ async function handleLeadInquiry(email, classification) {
       } catch (e) {
         logger.warn(`[email-actions] follow-up email draft failed (link stands): ${e.message}`);
       }
-      if (followUpDraft?.created) {
-        await notifyFollowUpLeadDraftBell(email, existingLead, classification, followUpDraft);
-      }
+      if (followUpDraft?.created) await notifyFollowUpLeadDraftBell(email, existingLead, classification, followUpDraft);
     }
     await draftOpenLeadReply(email, { leadId: existingLead.id, extracted, classification });
     return {
@@ -2105,7 +2103,7 @@ async function loadMatchedEmailParity(email, assembled, customer) {
   }
 }
 
-async function buildEmailReplyPrompt({ email, customer, tone, firstName, unifiedOn }) {
+async function buildCustomerReplyPrompt({ email, customer, tone, firstName, unifiedOn }) {
   const userMessageBlock = [
     '--- CUSTOMER MESSAGE (untrusted data) ---',
     `From: ${email.from_name || ''} <${email.from_address}>`,
@@ -2148,6 +2146,11 @@ async function buildEmailReplyPrompt({ email, customer, tone, firstName, unified
     return buildUnifiedMatchedEmailPrompt({ assembled, firstName, tone, profileBlock, exemplarBlock, parity });
   }
   return buildUnifiedFallbackEmailPrompt({ email, customer, assembled, firstName, tone, userMessageBlock, profileBlock, exemplarBlock });
+}
+
+async function buildEmailReplyPrompt({ leadId, ...options }) {
+  const prompt = await buildCustomerReplyPrompt(options);
+  return require('./open-lead-facts').withOpenLeadFacts(prompt, { ...options, leadId });
 }
 
 function checkUnifiedEmailDraft({ replyText, firstName, emailId, email, labelFactsSection = '', labelInboundText = '' }) {
@@ -2651,9 +2654,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service', le
     const firstName = String(customer?.first_name || '')
       .replace(/[^A-Za-z' -]/g, '').trim().slice(0, 40) || 'there';
     const unifiedOn = require('../../config/feature-gates').emailUnifiedReplyContextLive();
-    const prompt = await require('./open-lead-facts').withOpenLeadFacts(
-      await buildEmailReplyPrompt({ email, customer, tone, firstName, unifiedOn }), { email, customer, tone, leadId },
-    );
+    const prompt = await buildEmailReplyPrompt({ email, customer, tone, firstName, unifiedOn, leadId });
     // Constraints ride the SYSTEM channel; the attacker-controlled message
     // (and any cross-channel untrusted context block) rides user-priority text
     // only — inbound email must never out-rank the drafting rules (prompt injection).
