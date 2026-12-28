@@ -16,6 +16,7 @@ const { TREE_SHRUB } = require('./constants');
 const { isDeadRodentLine } = require('./dead-rodent-lines');
 const { pricedTreeShrubPalmCount } = require('./tree-shrub-palm-priced');
 const { isOfficeOnlyTreeShrubTier } = require('./retired-sale-catalog');
+const { applyDiscount } = require('./discount-engine');
 const { hasIncludedReentryGuarantee, includedReentryGuaranteeFields } = require('../../../shared/estimate-purchased-warranty.cjs');
 const { roofStyleRowFields } = require('../estimate-roof-style-replay');
 const { isMistingSelection, mistingCustomerFacts } = require('../../utils/mosquito-misting-system');
@@ -95,8 +96,8 @@ function officeOnlyTreeShrubRowFields(tsLI) {
   return { tier: tsLI.tier, frequency: 'quarterly', serviceKey: 'tree_shrub_quarterly' };
 }
 
-// An office-only 4x quote (owner 2026-12-22) shows its own program and nothing
-// else; a 6x quote never carries a 4x row, so no customer can pick it.
+// A 4x quote saved before both programs were offered, or one staff quoted alone:
+// it shows its own program and nothing else.
 function officeOnlyTreeShrubRows(tsLI) {
   const label = treeShrubTierLabel(tsLI.tier);
   return [{
@@ -203,7 +204,27 @@ function treeShrubPalmAddFields(v1Result, tsLI, rows) {
   return add > 0 || atMinimum ? { palmAddPerVisit: add } : {};
 }
 
+// A staff quote saves both programs (owner 2026-12-28), the one staff picked first, so a
+// reader that takes the first row still reads the quoted program. Each row is priced the
+// way a quote for that program alone is.
+function fourAndSixTreeShrubRows(v1Result, tsLI) {
+  const programs = tsLI.tier === 'four_x' ? ['four_x', 'standard'] : ['standard', 'four_x'];
+  return programs.map((tier) => {
+    const picked = tier === tsLI.tier;
+    const values = picked
+      ? { pa: tsLI.perApp, v: tsLI.frequency, ann: tsLI.annual, mo: tsLI.monthly }
+      : roundedTreeShrubTierQuote(v1Result, tsLI, tier);
+    return {
+      ...values,
+      annualAfterDiscount: picked ? tsLI.annualAfterDiscount : applyDiscount(values.ann, tsLI.discount),
+      name: treeShrubTierLabel(tier), tier,
+      selected: picked, isSelected: picked, recommended: picked && tier === 'standard', dimmed: !picked,
+    };
+  });
+}
+
 function treeShrubLegacyTierRows(v1Result = {}, tsLI = {}) {
+  if (tsLI.offerFourAndSix === true) return fourAndSixTreeShrubRows(v1Result, tsLI);
   if (isOfficeOnlyTreeShrubTier(tsLI.tier)) return officeOnlyTreeShrubRows(tsLI);
   // priceableTier is the tier tsLI's raw pa/v/ann/mo fields ACTUALLY price —
   // only true when tsLI.tier is still on this (now standard/enhanced-only)

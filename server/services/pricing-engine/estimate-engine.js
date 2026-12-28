@@ -2402,7 +2402,7 @@ function generateEstimate(rawInput, opts) {
       result.annual = Math.round(result.annual);
       result.monthly = Math.round(result.annual / 12 * 100) / 100;
       result.internalPerVisitRevenue = Math.round(result.annual / result.frequency * 100) / 100;
-      result.perApp = result.internalPerVisitRevenue;
+      Object.assign(result, { perApp: result.internalPerVisitRevenue, offerFourAndSix: services.treeShrub.offerFourAndSix });
       lineItems.push(result);
       activeServiceKeys.push('tree_shrub');
     }

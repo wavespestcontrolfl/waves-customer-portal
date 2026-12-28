@@ -157,7 +157,7 @@ function isRetiredTreeShrubTier(tier) {
 }
 
 // A program the office may quote but no public, phone or AI surface offers
-// (four_x, owner 2026-12-22). Neither retired nor sellable: those surfaces read
+// (four_x, owner 2026-12-22; offered beside 6x since 2026-12-28). Neither retired nor sellable: those surfaces read
 // isSellableTreeShrubTier, which stays false for it.
 function isOfficeOnlyTreeShrubTier(tier) {
   return ownTier(normalizedTierKey(tier))?.officeOnly === true;

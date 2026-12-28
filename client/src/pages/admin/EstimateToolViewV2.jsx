@@ -72,7 +72,7 @@ import {
 } from "../../lib/discountCatalog";
 import { humanizeQuoteReason, quoteRequiredReasonNote } from "../../lib/quoteDisplay";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
-import { largePalmHelpText, shownTreeShrubRows, TREE_SHRUB_PROGRAM_LABELS, treeShrubFactsText, treeShrubPalmAddText } from "../../lib/treeShrubResult";
+import { largePalmHelpText, sentWithOneShrubProgram, shownTreeShrubRows, shrubProgramOffer, TREE_SHRUB_PROGRAM_LABELS, treeShrubFactsText, treeShrubPalmAddText } from "../../lib/treeShrubResult";
 import { EMPTY_PROPERTY_MEASUREMENTS, palmPrefillAllowed, pricedPalmFields, withProfilePalmCount, lookupHomeSqFtPrefill, homeSqFtIsUnverifiedPlatMedian, lookupLotIsUnitParcel, scopeUnitParcelProfile, scrubReopenedEstimateForm } from "../../lib/lookupPrefill";
 import { COMMERCIAL_SUITE_SOURCE_LABELS, sizedSuite } from "../../lib/commercialSuiteSize";
 import PropertyLookupResult from "../../components/admin/PropertyLookupResult";
@@ -3583,7 +3583,7 @@ function EstimateToolViewV2({
           editVersion: d.editVersion,
           customerName: d.customerName || "",
           // The address the estimate was saved with, for the roof read's estimate link.
-          address: seeded.address || "",
+          address: seeded.address || "", oneShrubProgram: sentWithOneShrubProgram(d),
           hasInputs: !!d.inputs, sealSpotPrice: d.sealSpotPrice, // the saved quote's own spot price; 0 = the older rates
         });
         setMoveEstimate(d.moveEstimate ? { ...d.moveEstimate, estimateId: d.id } : null);
@@ -3667,7 +3667,7 @@ function EstimateToolViewV2({
   const moveSeedPending = !!moveId && !editEstimateId && !editMode?.id && !(moveSeed.moveId === moveId && moveSeed.status === "ready");
   // Sent with calculate and create only after the move's data seeded the form.
   const moveRequestId = moveMode && moveSeed.status === "ready" ? moveId : "";
-
+  const shrubOffer = shrubProgramOffer({ form, isAdminOperator, commercial: isCommercialEstimateInput(form), moves: [moveId, editMoveEstimate], editMode });
   const previousAddressRef = useRef(form.address); const savedSizes = useSavedSizes({ form, setForm, saved: [editEstimateId, editMode], lookingUp: lookupStatus.type === "loading", lookup: () => doLookup() });
   useEffect(() => {
     if (previousAddressRef.current === form.address) return;
@@ -5751,7 +5751,7 @@ function EstimateToolViewV2({
         // 6x in the Program picker, so it submits 6x too instead of a tier
         // the builder now rejects.
         treeShrubTier: form.svcTs ? sellableTreeShrubTier({ ...form, ...overrides }.tsTier) : undefined,
-        treeShrubAccess: form.svcTs ? form.tsAccess || "easy" : undefined,
+        treeShrubOfferFourAndSix: shrubOffer.both, treeShrubAccess: form.svcTs ? form.tsAccess || "easy" : undefined,
         mosquitoPressure: formIsCommercial ? form.mosquitoPressure || "" : "",
         fleaOfferKey: "flea_elimination_two_visit",
         fleaComplexity: form.fleaComplexity || "light",
@@ -6258,7 +6258,7 @@ function EstimateToolViewV2({
         setConfirmAddress(false);
       }
       // The address this save persisted, so the roof read stays linked to this estimate through non-address edits.
-      setEditMode((current) => ({ ...keptSpotPrice(current, id, form), id, status: d.status || "draft", editVersion: d.editVersion, customerName: form.customerName || "", address: String(form.address || "").trim(), hasInputs: true }));
+      setEditMode((current) => ({ ...keptSpotPrice(current, id, form), oneShrubProgram: !!current?.oneShrubProgram && current.id === id, id, status: d.status || "draft", editVersion: d.editVersion, customerName: form.customerName || "", address: String(form.address || "").trim(), hasInputs: true }));
       if (!isEditRevision && moveRequestId) {
         const savedMove = moveSeed.data?.move || {};
         setMoveEstimate({ estimateId: id, moveId: moveRequestId, moveOutDate: savedMove.moveOutDate || null, moveInDate: savedMove.moveInDate || null });
@@ -7606,15 +7606,11 @@ function EstimateToolViewV2({
                           counts (owner directive 2026-08-04). A reopened
                           estimate that still carries a retired program
                           (light, or 9x since 2026-12-24) displays 6x here
-                          and the payload builder submits 6x to match. The
-                          office-only 4x (four_x, owner 2026-12-22) is a
-                          different, full-product program: listed last, and
-                          only for the office. */}
-                      <Field label="Program" id="estimate-tsTier" className="mb-4">
-                        <SelectV2
-                          k="tsTier"
-                          options={treeShrubProgramOptions({ walkup: isWalkupScope })}
-                        />
+                          and the payload builder submits 6x to match. 4x
+                          (four_x, owner 2026-12-22) is a full-product
+                          program, listed last and only for the office. */}
+                      <Field label="Program" id="estimate-tsTier" className="mb-4" help={shrubOffer.help}>
+                        <SelectV2 k="tsTier" options={treeShrubProgramOptions({ walkup: isWalkupScope })} />
                       </Field>
                       <Field label="Access" id="estimate-tsAccess" className="mb-4">
                         <SelectV2

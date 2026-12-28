@@ -8,6 +8,20 @@ export const TREE_SHRUB_PROGRAM_LABELS = {
   four_x: "4x applications/yr",
 };
 
+// A reopened quote that already went out with one program keeps it: the customer has seen that offer.
+export function sentWithOneShrubProgram(source) {
+  return source?.status !== "draft"
+    && source?.inputs?.svcTs === true
+    && source.engineRequest?.options?.treeShrubOfferFourAndSix !== true;
+}
+
+// Whether the customer gets both programs, 4 and 6 visits, to pick from (owner 2026-12-28), and what
+// the Program field then says. Technicians, walk-up quotes, moves and commercial jobs quote one program.
+export function shrubProgramOffer({ form, isAdminOperator, commercial, moves, editMode }) {
+  const both = form.svcTs && isAdminOperator && !commercial && !moves.some(Boolean) && !editMode?.oneShrubProgram;
+  return both ? { both: true, help: "The customer can pick 4 or 6 visits. This one is picked first." } : {};
+}
+
 function countOf(n, noun) {
   return `${n} ${noun}${n === 1 ? "" : "s"}`;
 }
@@ -60,5 +74,6 @@ export function shownTreeShrubRows(rows, programTier) {
   const soldNine = rows.find((row) => Number(row.v) === 9 && (row.selected || row.isSelected));
   return rows
     .filter((row) => Number(row.v) !== 9 || row === soldNine)
+    .sort((a, b) => Number(a.v) - Number(b.v))
     .map((row) => ({ ...row, chosen: soldNine ? row === soldNine : row.tier === programTier }));
 }

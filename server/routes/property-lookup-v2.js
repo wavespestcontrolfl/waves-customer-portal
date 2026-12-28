@@ -5884,7 +5884,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
       if (n > 0) tsLargePalmCount = n;
     }
     services.treeShrub = {
-      tier: tsTier,
+      tier: tsTier, offerFourAndSix: o.treeShrubOfferFourAndSix,
       access: tsAccess,
       ...(resolvedTreeCount !== undefined ? { treeCount: resolvedTreeCount } : {}),
       ...(tsPalmCount !== undefined ? { palmCount: tsPalmCount } : {}),

@@ -81,8 +81,8 @@ $/sqft rate.
 
 **Meaning.** The 6-visit Standard program is the mandated default and the only
 auto-recommended tier — it matches the `six_x` cadence in the "10/10 SWFL Tree
-& Shrub Protocol" (`server/config/protocols.json`). The office can also quote 4 visits (`four_x`,
-owner 2026-12-22, `officeOnly`). Two programs are retired for new sales: Light
+& Shrub Protocol" (`server/config/protocols.json`). A new staff quote also offers 4 visits (`four_x`,
+owner 2026-12-22, `officeOnly`) beside it, and the customer picks (owner 2026-12-28). Two programs are retired for new sales: Light
 (the old 4x, owner 2026-09-24) and Enhanced (9x, every 6 weeks, owner
 2026-12-24, replacing the 2026-07-23 upsell). `TREE_SHRUB.tiers[...].hidden`
 drops both from every offering surface and `RETIRED_SALE_SERVICE_KEYS`
