@@ -375,8 +375,10 @@ const OWN_FINDING = /\b(?:i|we|found|saw|seen)\b/i;
 function ownWords(sentence) {
   if (!REPORTED.test(sentence)) return sentence;
   const pieces = sentence.split(/,|\bbut\b/i);
-  const own = pieces.findIndex((piece) => OWN_FINDING.test(piece) && !REPORTED.test(piece));
-  return own < 0 ? '' : pieces.slice(own).join(',');
+  const theirs = pieces.findIndex((piece) => REPORTED.test(piece));
+  if (theirs < 0) return '';
+  const own = pieces.findIndex((piece, at) => at > theirs && OWN_FINDING.test(piece) && !REPORTED.test(piece));
+  return [...pieces.slice(0, theirs), ...(own < 0 ? [] : pieces.slice(own))].join(',');
 }
 const ownNote = (note) => sentencesOf(note).map(ownWords).join('. ');
 
@@ -408,16 +410,19 @@ const CHECKED_ALL = /\b(?:checked|inspected|looked|walked|went)\s+(?:everywhere|
 // "Attic excluded because insulation blocked it", never "no areas were excluded".
 const LEFT_OUT = /\b(?:excluded|skipped|blocked|obstructed)\b/i;
 const leftOut = (sentence) => sentence.split(/,|\band\b/i).some((piece) => LEFT_OUT.test(piece) && !DENIED_BEFORE.test(piece.slice(0, piece.search(LEFT_OUT))));
+// An earlier visit's words: "could not inspect the attic last visit" is not today's limit.
+const EARLIER_VISIT = /(?<!\bsince\s+(?:the\s+|my\s+|our\s+)?)\b(?:last|previous|prior)\s+(?:visit|time|inspection|appointment)\b|(?<!\bsince\s+)\byesterday\b/i;
+const onEarlierVisit = (sentence) => EARLIER_VISIT.test(sentence) && !/\b(?:today|this\s+time|still|again)\b/i.test(sentence);
 const saysUnchecked = (part) => UNCHECKED.test(part) || leftOut(part) || exceptionTo(part) === 'look';
 // Only a "not" about the look itself counts: "no live termites found, checked everywhere" checked everywhere.
 function saysCheckedAll(sentence) {
-  const [said] = sentence.split(ADVICE_START);
+  const [said] = ownWords(sentence).split(ADVICE_START);
   if (OTHER_DAY.test(said)) return false;
   return said.replace(new RegExp(NONE_SEEN, 'gi'), ' ').split(/,|\b(?:and|but|then)\b/i).some((piece) => CHECKED_ALL.test(piece) && !DENIED_BEFORE.test(piece));
 }
 
 function uncheckedIn(note) {
-  const parts = sentencesOf(note).map((part) => part.trim()).filter(saysUnchecked);
+  const parts = sentencesOf(note).map((part) => part.trim()).filter((part) => saysUnchecked(part) && !onEarlierVisit(part));
   const refusedBy = (part) => (NOT_FOR_REPORT.exec(part) || REFUSED_WORDS.exec(part))?.[0].toLowerCase();
   const uncheckedRefused = parts.map(refusedBy).find(Boolean) || '';
   if (parts.length) return { notChecked: uncheckedRefused ? '' : parts.map(asSentence).join(' '), uncheckedRefused };
@@ -429,11 +434,11 @@ function uncheckedIn(note) {
 /** What the note plainly says: where the tech looked, what was found, and the lines the report quotes. */
 export function readInspectionNote(note) {
   const text = String(note || '');
-  const parts = placeClauses(text, { did: INSPECTED, areas: INSPECTED_AREAS });
+  const own = ownNote(text);
+  const parts = placeClauses(own, { did: INSPECTED, areas: INSPECTED_AREAS });
   // The verb is spent on naming the part, so "looked in the garage" is a place, not a search for something.
   const clauses = parts.map((part) => part.replace(INSPECTED, ' '));
   const { found, advice, refused } = reportLines(text);
-  const own = ownNote(text);
   const result = resultIn(own);
   const { notChecked, uncheckedRefused } = uncheckedIn(text);
   // "Formosan subterranean" names one type; two types are the tech's to settle.
@@ -442,7 +447,7 @@ export function readInspectionNote(note) {
   return {
     areas: namesStated(clauses, INSPECTED_AREAS),
     // A line about what couldn't be checked has its own place on the report.
-    found: found.filter((line) => !UNCHECKED.test(line)), advice, refused,
+    found: found.filter((line) => !UNCHECKED.test(line) && !onEarlierVisit(line)), advice, refused,
     result,
     termite: named.length === 1 ? named[0] : '',
     notChecked, uncheckedRefused,

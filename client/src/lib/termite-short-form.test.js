@@ -280,8 +280,19 @@ describe('termite inspection note and record', () => {
     ['No live termites found, checked everywhere, recommend a yearly inspection.', 'None'],
     ['No live termites found, not everything was checked.', ''],
     ['Last visit, checked everywhere.', ''],
+    ['No live termites found. Customer said they checked everywhere.', ''],
+    ['Checked everywhere, customer said thanks.', 'None'],
+    ['No live termites found. Could not inspect attic last visit. Checked everywhere today.', 'None'],
+    ['Attic still not accessible, same as last visit.', 'Attic still not accessible, same as last visit.'],
+    ['Could not inspect the attic, will check it next visit. Checked everywhere.', 'Could not inspect the attic, will check it next visit.'],
     ['Checked everywhere. No live termites except in the garage.', 'None'],
   ])('a place left out is never reported as checked: %j', (note, notChecked) => { expect(readInspectionNote(note).notChecked).toBe(notChecked); });
+
+  test('what a customer or an earlier visit covers is not in this visit\'s areas or finds', () => {
+    const heard = readInspectionNote('Customer said they inspected the attic. Live termites in the attic last visit. Inspected the garage, live termites there.');
+    expect(heard.areas).toEqual(['Garage']);
+    expect(heard.found.join(' ')).not.toContain('last visit');
+  });
 
   test('every result and termite type is one the typed form accepts', () => {
     const accepted = (values) => validateTypedFindings({ type: 'termite_inspection', values, expectedType: 'termite_inspection', enforceRequired: true });
