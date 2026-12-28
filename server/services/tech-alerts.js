@@ -87,21 +87,10 @@ const VISIT_SAID = {
 const HAPPENED = { assigned: 'added', unassigned: 'moved off', rescheduled: 'moved', cancelled: 'cancelled' };
 const happenedTo = (kinds) => (new Set(kinds).size === 1 ? HAPPENED[kinds[0]] : 'changed');
 
-// The self-reschedule alert for this visit, written in the last 15 minutes. A failed read tells: twice beats never.
-const SAME_MOVE_MS = 15 * 60000;
-async function customerMoveToldAlready(visitId) {
-  const told = await require('../models/db')('notifications').where({ recipient_type: 'admin' })
-    .where('created_at', '>', new Date(Date.now() - SAME_MOVE_MS))
-    .whereRaw("starts_with(metadata->>'dedupeKey', ?)", [`owner-alert:self-rescheduled:${visitId}:`]).first('id').catch(() => null);
-  return Boolean(told);
-}
-
 /** Visit changes for one technician: `changes` = [{ visitId, customerId, kind, parts, url }], `detail` the lines the banner had. */
-async function tellOfficeOfVisits(technicianId, changes, { key, detail, banner }) {
+function tellOfficeOfVisits(technicianId, changes, { key, detail, banner }) {
   const [{ visitId, customerId, kind, parts, url }] = changes;
   if (changes.length === 1) {
-    // The customer moved it themselves: that alert already says so, with the new day (reschedule-public.js).
-    if (kind === 'rescheduled' && await customerMoveToldAlready(visitId)) return true;
     return tellOffice({
       technicianId, customerId, customer: parts.name || 'A customer', say: VISIT_SAID[kind], detail, link: url, key, banner, subject: { type: 'visit', id: String(visitId) },
       why: (tech) => [`${tech}'s route`, parts.service, parts.when, parts.previousWhen && `was ${parts.previousWhen}`].filter(Boolean).join(', '),
@@ -173,7 +162,7 @@ async function stopToldAlready(trx, { technicianId, visitId }) {
     .join('notifications as n', trx.raw("n.metadata->'subject'->>'id' = other.id::text"))
     .where({ 'here.id': visitId, 'n.recipient_type': 'admin' })
     .whereRaw('other.property_id IS NOT DISTINCT FROM here.property_id')
-    .whereRaw("lower(COALESCE(other.service_address_line1, '')) = lower(COALESCE(here.service_address_line1, ''))")
+    .whereRaw("lower(concat_ws('|', other.service_address_line1, other.service_address_line2, other.service_address_zip)) = lower(concat_ws('|', here.service_address_line1, here.service_address_line2, here.service_address_zip))")
     .whereRaw("starts_with(n.metadata->>'dedupeKey', 'tech-late-stop:')").whereRaw("n.metadata->>'technicianId' = ?", [String(technicianId)])
     .where((q) => q.whereNull('n.done_at').orWhere('n.created_at', '>', new Date(Date.now() - LATE_STOP_LIFE_MS))).first('n.id');
   return Boolean(told);

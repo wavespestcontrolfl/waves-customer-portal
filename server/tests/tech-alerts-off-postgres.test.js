@@ -232,16 +232,6 @@ describeDb('technician alerts off', () => {
     expect(banners(admin)).toEqual([]);
   });
 
-  test('a visit the customer moved is told once, by its own alert', async () => {
-    const id = await visit(tech, 'Alpha');
-    const [own] = await db('notifications').insert({ recipient_type: 'admin', category: 'ops_digest', title: 'Fixture', body: 'Fixture', metadata: JSON.stringify({ dedupeKey: `owner-alert:self-rescheduled:${id}:2026-12-30:9:00` }) }).returning('id');
-    await moved(id, tech);
-    await visits.flushBundledPushes({ now: LATER() });
-    await settle();
-    expect(await told(tech)).toEqual([]);
-    await db('notifications').where({ id: own.id }).del();
-  });
-
   test.each([['old', { session_exp: 1 }], ['ended', { session_jti: 'qa-signed-out' }]])('a phone whose sign-in is %s shows that something changed, never whose visit', async (_name, session) => {
     await db('staff_revoked_tokens').insert({ jti: 'qa-signed-out', technician_id: admin, expires_at: LATER() });
     await db('push_subscriptions').where({ admin_user_id: admin }).update({ subscription_data: JSON.stringify({ ...SIGNED_IN, ...session }) });

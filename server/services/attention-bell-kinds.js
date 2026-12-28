@@ -214,11 +214,11 @@ async function loadOverdueVisits() {
   const { applyStaleVisitEligibility } = require('./stale-visit-sweep');
   const rows = await applyStaleVisitEligibility(db('scheduled_services as ss'), etDateString(), 'ss')
     .join('customers as c', 'c.id', 'ss.customer_id')
-    .select('ss.id', 'ss.customer_id', 'ss.property_id', 'ss.service_address_line1', 'ss.service_type', 'c.first_name', 'c.last_name', db.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as day"));
+    .select('ss.id', 'ss.customer_id', 'ss.property_id', 'ss.service_address_line1', 'ss.service_address_line2', 'ss.service_address_zip', 'ss.service_type', 'c.first_name', 'c.last_name', db.raw("to_char(ss.scheduled_date, 'YYYY-MM-DD') as day"));
   // One stop, one alert (owner 2026-12-27): the services of one customer, day and address share the first one's.
   const stops = new Map();
   for (const row of rows.filter((r) => !isTest(nameOf(r))).sort((a, b) => String(a.id).localeCompare(String(b.id)))) {
-    const stop = [row.customer_id, row.day, row.property_id, String(row.service_address_line1 || '').toLowerCase()].join('|');
+    const stop = [row.customer_id, row.day, row.property_id, row.service_address_line1, row.service_address_line2, row.service_address_zip].join('|').toLowerCase();
     stops.set(stop, [...(stops.get(stop) || []), row]);
   }
   return [...stops.values()].map(([row, ...more]) => item({

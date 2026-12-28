@@ -208,8 +208,9 @@ async function typesOfLine(conn, customerId, line) {
 }
 const ofTypes = (types) => (query) => { if (types) query.whereIn('service_type', types); };
 // Is there one that day to take off? With none, an empty day would prove a cancellation nobody made.
-const holdsOneMeant = async (conn, { day, types, customerId, propertyId }) => Boolean(
-  await liveVisits(conn, customerId, propertyId).where('scheduled_date', day).whereNull('completed_at').modify(ofTypes(types)).first('id'));
+const holdsOneMeant = async (conn, { day, types, message, customerId, propertyId }) => Boolean(
+  await liveVisits(conn, customerId, propertyId).where('scheduled_date', day)
+    .where((q) => q.whereNull('completed_at').orWhere('completed_at', '>', message.created_at)).modify(ofTypes(types)).first('id'));
 
 // Where the visits a move may be about stood when we promised it: [{ id, slot }]. None when one was already moved or taken off
 // since the text (the reader runs a little later): the old time is gone, so the ordinary rules judge that promise. "Move your

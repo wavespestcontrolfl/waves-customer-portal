@@ -977,14 +977,14 @@ Alerts that wait for proof (owner 2026-12-27). A text of ours that only PROMISES
 
 One alert per customer problem, and quiet nights (owner 2026-12-27, "fix alerts" points 3 and 4):
 
-- Schedule banners (`tech_alert_office`, `tech-alerts.js`) rest from 9 PM to 7 AM; the row stays for the 8 AM summary. The one exception
+- Schedule banners (`tech_alert_office`, `tech-alerts.js`) rest from 9 PM to 7 AM; the row waits in the alert list, and no banner
+  follows in the morning. The one exception
   is "leave now" (`bannerAnyHour`): the stop is due within minutes.
 - A stop with several services is one "leave now". Stops at different addresses, or of different customers, stay separate.
 - `live_call_next_step` closes once another alert covers the call: the lead, missed-call or voicemail alert raised after it, the next
   step of the same customer's next call within the hour, or the open follow-up list naming a promise of the call.
 - "Follow up on viewed quote" takes over from "viewed their estimate", and another look rings nothing while it is open. "Send termite draft"
   is not raised while "estimate was not sent" is open for the same estimate.
-- A visit the customer moved themselves is told once, by its own alert.
 
 Held technician estimate (owner 2026-11-09, technician estimate tool step 2b; under `GATE_TECH_ESTIMATES`, no gate of its own):
 `server/services/tech-estimate-office-bell.js` raises one bell when a technician saves a NEW estimate that the office must check

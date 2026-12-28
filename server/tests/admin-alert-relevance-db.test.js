@@ -431,7 +431,12 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       await sweep();
       expect(await get(first.row.id)).toMatchObject({ done_by: 'relevance', resolution: 'Covered by a newer alert for this customer' });
       expect((await get(later.row.id)).done_at).toBeNull();
-      await bell({ category: 'new_lead', created_at: mins(t0, 100), metadata: { triggerKey: 'new_lead', payload: { callLogId: later.call.id } } });
+      // Neither the activity log nor an FYI asks anybody for anything.
+      await bell({ category: 'lead', created_at: mins(t0, 98), metadata: { feed: 'activity', payload: { callLogId: later.call.id } } });
+      await bell({ category: 'new_lead', created_at: mins(t0, 99), metadata: { severity: 'fyi', payload: { callLogId: later.call.id } } });
+      await sweep();
+      expect((await get(later.row.id)).done_at).toBeNull();
+      await bell({ category: 'voicemail_callback', created_at: mins(t0, 100), metadata: { callLogId: later.call.id } });
       await sweep();
       expect((await get(later.row.id)).resolution).toBe('Covered by a newer alert for this customer');
       expect(second.row.id).toBeTruthy();

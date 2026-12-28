@@ -252,10 +252,11 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     const at = (extra = {}) => insert('scheduled_services', { customer_id: customer.id, scheduled_date: day, service_type: 'General Pest Control', status: 'confirmed', ...extra });
     const stop = [await at(), await at(), await at()];
     const elsewhere = await at({ service_address_line1: '2 Other Way' });
+    const unit = await at({ service_address_line1: '2 Other Way', service_address_line2: 'Unit 4' });
     const items = await kindOf('visit-overdue:').load();
-    expect(items).toHaveLength(2);
-    expect(items.map(({ id }) => id)).toContain(elsewhere.id);
-    expect(items.find(({ id }) => id !== elsewhere.id)).toMatchObject({ id: stop.map(({ id }) => id).sort()[0], spec: { why: '3 services at this stop are still open.' } });
+    expect(items).toHaveLength(3);
+    expect(items.map(({ id }) => id)).toEqual(expect.arrayContaining([elsewhere.id, unit.id]));
+    expect(items.find(({ id }) => ![elsewhere.id, unit.id].includes(id))).toMatchObject({ id: stop.map(({ id }) => id).sort()[0], spec: { why: '3 services at this stop are still open.' } });
   });
 
   test('stock: running low clears on a restock, a missing unit once it is set', async () => {
