@@ -8,10 +8,12 @@
  */
 import '../index.css';
 import '../styles/brand-tokens.css';
+import '../styles/admin-waves.css';
+import '../styles/admin-dark.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { AdminPortalShellContext } from '../components/tech/fieldPortal';
-import '../styles/admin-waves.css';
+import { servePictures } from './sample-product-pictures';
 import FastCompleteTermiteTreatmentSheet from '../components/tech/FastCompleteTermiteTreatmentSheet';
 import FastCompleteTermiteInspectionSheet from '../components/tech/FastCompleteTermiteInspectionSheet';
 import FastCompleteRodentTrappingSheet from '../components/tech/FastCompleteRodentTrappingSheet';
@@ -91,6 +93,7 @@ async function request(path, options) {
   if (path.endsWith('/complete')) { await wait(500); return { success: true }; }
   return {};
 }
+servePictures([...CATALOG, ...MOSQUITO_CATALOG]);
 
 const SLOTS = { trapping: ['trapping_signs'], inspection: ['inspection_outside', 'inspection_found'], mosquito: ['mosquito_treated'] };
 const captureRequest = withVisitCapture(request, {
@@ -108,6 +111,7 @@ function Preview() {
       onClose={() => setClosed('Closed without completing.')}
       onCompleted={() => setClosed('Visit completed (preview: nothing was saved).')}
       onFullForm={() => setClosed('The server would open the full form for this visit.')}
+      onViewDetails={() => setClosed('Visit details would open here.')}
     />
     </AdminPortalShellContext.Provider>
   );

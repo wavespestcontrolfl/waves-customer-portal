@@ -20,6 +20,9 @@ vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" a
 
 import FastCompleteSheet from './FastCompleteSheet';
 
+const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer' })).getAllByRole('button')[0]);
+const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
+
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
@@ -156,7 +159,7 @@ describe('the typed record on the sheet', () => {
     await openSheet(request);
     // Never the pest house mix, and no 1 to 5 rating: the form keeps its own
     // activity.
-    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer"])')).toHaveLength(0);
     expect(screen.queryByRole('group', { name: 'Pest activity' })).toBeNull();
     addProduct('Example Roach Gel', '1');
     await generate();
@@ -669,7 +672,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
     expect(fullFormBtn).toBeTruthy();
     fireEvent.click(fullFormBtn);
     expect(onFullForm).toHaveBeenCalledTimes(1);
-    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer"])')).toHaveLength(0);
 
     await generate('Final check, removed all 8 traps, 1 capture. I\'d call it a 1.');
     expect(within(trapCard()).getByLabelText('Traps removed (final check)').value).toBe('8');
@@ -740,15 +743,15 @@ describe('counts and the technician\'s rating (step 4)', () => {
       undoSend: { enabled: true, acceptNew: true, directAllowed: true, oneTapSend: true, holdSeconds: 60 },
     });
     await openSheet(guardedReq, { ...TRAPS, initialCustomerHome: 'not_home_partial_access', driveway });
-    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer"])')).toHaveLength(0);
     expect(screen.queryByTestId('product-sizing-badge')).toBeNull();
     expect(screen.queryByRole('group', { name: 'Tank size' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Protocol product options' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Preview report' })).toBeNull();
     expect(screen.getByRole('note', { name: 'Same-driveway progress' }).textContent).toContain('Service 1 of 2');
-    expect(screen.getByRole('button', { name: 'Not home — partial access' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    expect(screen.getByRole('group', { name: 'Customer' }).textContent).toBe('CustomerNot home, partial access');
+    pickCustomer('Not home — full access');
     expect(onCustomerHomeChange).toHaveBeenCalledWith('not_home_full_access');
     cleanup();
 
@@ -760,7 +763,7 @@ describe('counts and the technician\'s rating (step 4)', () => {
       defaultProducts: adversarialDefaults,
     });
     await openSheet(directReq, { ...TRAPS, driveway });
-    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer"])')).toHaveLength(0);
     await generate(TRAP_NOTE);
     await waitFor(() => expect(sendButton().disabled).toBe(false));
     fireEvent.click(sendButton());

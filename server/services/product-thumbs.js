@@ -94,6 +94,7 @@ const ALSO = {
   'dipel-pro-df': ['dipel pro df biological insecticide'],
   'turflon-ester-ultra': ['corteva turflon ester ultra'],
   sertay: ['atticus sertay'],
+  dynomyco: ['dynomyco mycorrhizae granular'],
   'surf-ac-910': ['surf ac 910 nonionic surfactant'],
   'southern-ag-surfactant-for-herbicides': ['southern ag surfactant for herbicides non ionic'],
   'vulcan-blue-nitrile-gloves': ['vulcan blue nitrile gloves box'],

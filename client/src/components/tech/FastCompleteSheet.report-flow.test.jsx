@@ -32,6 +32,9 @@ import { perimeterFeetOf, reportParts } from './FastCompleteReport';
 import { getFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { keepExtrasOpen } from './openExtrasInTests';
 
+const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer' })).getAllByRole('button')[0]);
+const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
+
 keepExtrasOpen();
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -190,6 +193,7 @@ describe('the visit step', () => {
     for (const gone of ['Ants', 'Outside', 'Inside', 'Spot treatment', 'Perimeter spray', 'Light']) {
       expect(screen.queryByRole('button', { name: gone })).toBeNull();
     }
+    openCustomer();
     expect(screen.getByRole('button', { name: 'Home — spoke with them' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByRole('button', { name: 'Not home — full access' }).getAttribute('aria-pressed')).toBe('false');
     expect(screen.getByRole('button', { name: 'Not home — partial access' }).getAttribute('aria-pressed')).toBe('false');
@@ -322,7 +326,7 @@ describe('generate and read', () => {
   test('the report request carries the note and the taps; the note\'s facts are read beside it', async () => {
     const request = makeRequest();
     await openSheet(request);
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — partial access' }));
+    pickCustomer('Not home — partial access');
     await generate();
     const [payload] = request.bodies('/generate-report');
     // The note is read first, and the report is written from exactly what
@@ -487,7 +491,7 @@ describe('generate and read', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    pickCustomer('Not home — full access');
     fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
     await waitFor(() => expect(request.bodies('/generate-report')).toHaveLength(2));
     expect(request.bodies('/generate-report')[1]).toMatchObject({ customerInteraction: 'Customer not home — full access', fresh: true });
@@ -608,8 +612,8 @@ describe('generate and read', () => {
     expect(screen.getByRole('button', { name: /Text, Dec 16.*Saw ants near the garage door seal/ })).toBeTruthy();
 
     // 4th customer option: Home — didn't speak with them.
-    fireEvent.click(screen.getByRole('button', { name: "Home — didn't speak with them" }));
-    expect(screen.getByRole('button', { name: "Home — didn't speak with them" }).getAttribute('aria-pressed')).toBe('true');
+    pickCustomer("Home — didn't speak with them");
+    expect(screen.getByRole('group', { name: 'Customer' }).textContent).toBe("CustomerHome, didn't speak with them");
 
     // Search-only Tips shows zero quick-pick chips before typing; search pick shows full copy and auto-pairs linked Waves blog post.
     expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
@@ -845,7 +849,7 @@ describe('complete and send', () => {
       complete: [{ success: true, completionSmsStatus: 'sent', invoiceId: 'inv-1', invoiceTotal: 95, invoiceStatus: 'sent' }],
     });
     await openSheet(request);
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — partial access' }));
+    pickCustomer('Not home — partial access');
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
@@ -968,7 +972,7 @@ describe('complete and send', () => {
   test('a re-service sends the report text with no pay link and no review ask', async () => {
     const request = makeRequest({ service: RESERVICE });
     await openSheet(request, { ...SERVICE, serviceType: 'Pest Control Re-Service' });
-    expect(screen.getByRole('heading', { name: 'Complete re-service' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Complete service' })).toBeTruthy();
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
@@ -980,7 +984,7 @@ describe('complete and send', () => {
   test('a callback booked under a regular service key is a re-service: no pay link, no review ask', async () => {
     const request = makeRequest({ service: { ...REGULAR, isCallback: true } });
     await openSheet(request);
-    expect(screen.getByRole('heading', { name: 'Complete re-service' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Complete service' })).toBeTruthy();
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');

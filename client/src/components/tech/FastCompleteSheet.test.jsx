@@ -194,7 +194,7 @@ describe('FastCompleteSheet', () => {
     expect(surfactant.totalAmount).toBe(0.125);
 
     // Done view.
-    expect(await screen.findByText('Re-service complete')).toBeTruthy();
+    expect(await screen.findByText('Service complete')).toBeTruthy();
     // The header names the visit, so no card repeats its address and time.
     expect(screen.queryByText('123 Main St · 2:00 PM')).toBeNull();
     // Nothing left to do: it goes on by itself, once.
@@ -262,7 +262,7 @@ describe('FastCompleteSheet', () => {
     await waitFor(() => expect(completeBodies(request)).toHaveLength(2));
     const [first, second] = completeBodies(request);
     expect(second).toEqual(first);
-    expect(await screen.findByText('Re-service complete')).toBeTruthy();
+    expect(await screen.findByText('Service complete')).toBeTruthy();
   });
 
   test('closing after an unresolved attempt asks for a schedule refresh (it may have saved)', async () => {
@@ -384,7 +384,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
 
     expect(await screen.findByText(/Close and reopen it from the schedule to see where it stands/)).toBeTruthy();
-    expect(screen.queryByText('Re-service complete')).toBeNull();
+    expect(screen.queryByText('Service complete')).toBeNull();
     expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalled();
@@ -594,7 +594,7 @@ describe('FastCompleteSheet', () => {
   test('recap gate on: a text that went out needs no line on the done view (owner 2026-12-23)', async () => {
     const request = makeRequest({ completeResponse: { success: true, customerText: { sent: true, body: 'Your re-service is done.', reason: null } } });
     await completeRe({ ...SERVICE, recapEnabled: true }, request);
-    expect(await screen.findByText('Re-service complete')).toBeTruthy();
+    expect(await screen.findByText('Service complete')).toBeTruthy();
     expect(screen.queryByTestId('fast-complete-text-result')).toBeNull();
   });
 
@@ -626,7 +626,7 @@ describe('FastCompleteSheet', () => {
 
   test('gate off: the done view shows nothing about a customer text', async () => {
     await completeRe({ ...SERVICE });
-    expect(await screen.findByText('Re-service complete')).toBeTruthy();
+    expect(await screen.findByText('Service complete')).toBeTruthy();
     expect(screen.queryByTestId('fast-complete-text-result')).toBeNull();
   });
 
@@ -680,7 +680,7 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Light' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
-    expect(await screen.findByText('Re-service complete')).toBeTruthy();
+    expect(await screen.findByText('Service complete')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
   });
 
