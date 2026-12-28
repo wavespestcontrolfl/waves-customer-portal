@@ -6,6 +6,8 @@ Done: the usual mix on the pest Complete sheet, 1 → 0 ([decision](../design/de
 
 Done December 27: New appointment technician, Alerts, the lead's asked-for time, and tree and shrub products. Owner said to leave as they are: Customer Activity records, Customer contacts, the lead transcript, and the mixing order ([decision](../design/decisions/2026-12-27-four-screens-lose-a-tap.md)).
 
+**Do not work from the lists below.** On December 28 the owner said the rule means clicks to get somewhere, not drop-downs or closed sections ([decision](../design/decisions/2026-12-28-fewer-clicks-means-getting-there.md)). Most rows below are closed sections.
+
 ## Clear to do: small, no owner ruling against it
 
 | Screen | What goes away | Clicks | How often | Where |
