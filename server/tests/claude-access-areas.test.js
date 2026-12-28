@@ -1,5 +1,5 @@
 /** Which area switches each look-up needs (services/claude-access-areas.js), against the real tools and screens. */
-const { AREAS, NOT_FOR_CLAUDE, PLACES, areasFor } = require('../services/claude-access-areas');
+const { AREAS, NOT_FOR_CLAUDE, PLACES, SCREEN_PLACES, areasFor } = require('../services/claude-access-areas');
 const policy = require('../services/intelligence-bar/action-policy.json');
 const catalog = require('../services/intelligence-bar/admin-read-catalog.json');
 
@@ -21,19 +21,20 @@ test('every real look-up is placed by name, once, under real areas', () => {
   expect(PLACES.flatMap(([areas]) => areas.split(' ')).filter((id) => id && !EVERY.includes(id))).toEqual([]);
 });
 
-test('every screen but the whole customer timeline is placed', () => {
-  expect(catalog.entries.map((row) => row.endpoint).filter((endpoint) => areasFor(action('read_admin_data'), { endpoint }).length === EVERY.length))
-    .toEqual(['/admin/customers/:id/timeline']);
+test('every screen is placed by its exact name, once', () => {
+  const placed = SCREEN_PLACES.flatMap(([, names]) => names.split(/\s+/));
+  expect([...placed].sort()).toEqual(catalog.entries.map((row) => row.endpoint).sort());
+  expect(SCREEN_PLACES.flatMap(([areas]) => areas.split(' ')).filter((id) => !EVERY.includes(id))).toEqual([]);
 });
 
 test.each([
   ['get_customer_detail', 'money'], ['query_customers', 'money'], ['get_invoice_detail', 'money'], ['get_day_summary', 'money'], ['get_pnl', 'money'],
-  ['get_stock_movements', 'customers'], ['get_stock_movements', 'schedule'], ['get_stock_movements', 'money'], ['get_payout_details', 'customers'], ['get_restock_queue', 'money'], ['get_expenses', 'staff'],
+  ['get_stock_movements', 'customers'], ['get_stock_movements', 'schedule'], ['get_stock_movements', 'money'], ['get_payout_details', 'customers'], ['get_restock_queue', 'money'], ['get_invoice_detail', 'schedule'], ['get_closeout_status', 'messages'], ['get_expenses', 'staff'],
   ['compare_technicians', 'staff'], ['search_staff_documents', 'staff'], ['get_truck_trips', 'staff'], ['get_conversation_thread', 'messages'], ['get_customer_history', 'messages'],
 ])('%s is closed while %s is off', (id, area) => {
   expect(areasFor(action(id))).toContain(area);
 });
 
-test.each([['/admin/invoices/:id', 'money'], ['/admin/customers/:id/comms', 'messages'], ['/admin/timetracking/entries', 'staff'], ['/admin/payers', 'money']])('the screen %s is closed while %s is off', (endpoint, area) => {
+test.each([['/admin/invoices/service-records/:customerId', 'schedule'], ['/admin/customers/:id/estimates-summary', 'messages'], ['/admin/dispatch/board', 'staff'], ['/admin/invoices/:id', 'money'], ['/admin/customers/:id/comms', 'messages'], ['/admin/timetracking/entries', 'staff'], ['/admin/payers', 'money']])('the screen %s is closed while %s is off', (endpoint, area) => {
   expect(areasFor(action('read_admin_data'), { endpoint })).toContain(area);
 });
