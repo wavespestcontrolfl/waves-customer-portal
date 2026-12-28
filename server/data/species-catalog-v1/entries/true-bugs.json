@@ -1195,23 +1195,15 @@
       "https://ask.ifas.ufl.edu/in554"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). Placed in true-bugs (ground pearls are Hemiptera, like chinch bug and spittlebug): plant-pests-small is all Tree & Shrub Care and a lawn-line entry there breaks the inherited service label of the group in the v1 map. Hosts stated in copy are kept generic; UF/IFAS IN554 lists centipedegrass, St. Augustinegrass, bermudagrass, bahiagrass, carpetgrass and zoysiagrass as hosts."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. Peak months are the owner's; IN554 gives no monthly damage pattern. No dig depth is stated. Placed in true-bugs (ground pearls are Hemiptera, like chinch bug and spittlebug): plant-pests-small is all Tree & Shrub Care and a lawn-line entry there breaks the inherited service label of the group in the v1 map. Hosts stated in copy are kept generic; UF/IFAS IN554 lists centipedegrass, St. Augustinegrass, bermudagrass, bahiagrass, carpetgrass and zoysiagrass as hosts.",
+      "approval_hash": "68cffbc9e5c70eff57b8993ab7ca1adad1fb6f64a2ae862eeeaabc9ad713a70f"
     },
     "role": "lawn_pest",
     "risk": "low",
     "action": "inspection",
     "season_basis": "year_round",
-    "verification": [
-      {
-        "claim": "Peak months [7, 8]",
-        "note": "From the owner brief. IN554 gives only late-spring/early-summer emergence of adult females and overwintering as cysts; no monthly damage calendar."
-      },
-      {
-        "claim": "Dig depth for sampling",
-        "note": "Owner brief said 4-6 in. IN554 says ground pearls can be found up to 12 in. deep within the root zone, so tech_notes say \"root zone\" without a depth."
-      }
-    ],
+    "verification": [],
     "condition": {
       "hosts": [
         "turf"

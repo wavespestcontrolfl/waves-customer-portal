@@ -204,11 +204,31 @@ describe('Local Services Ads 5:10 and 6:10 cron', () => {
     expect(logger.error).not.toHaveBeenCalled();
   });
 
-  test('a failed sync fails the job (job_health failed) and the tick does not throw', async () => {
-    googleLsa.runDailySync.mockRejectedValue(new Error('invalid_grant'));
-    await lsaTick()();
-    expect(mockJobOutcomes['google-lsa-sync']).toBe('failed: invalid_grant');
-    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Google Local Services sync failed: invalid_grant'));
+  describe('a failed run', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    test('tries once more five minutes later, and the job then reads success', async () => {
+      googleLsa.runDailySync.mockRejectedValueOnce(new Error('read: The service is currently unavailable.'));
+      const done = lsaTick()();
+      await jest.advanceTimersByTimeAsync(4 * 60000);
+      expect(googleLsa.runDailySync).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(60000);
+      await done;
+      expect(googleLsa.runDailySync).toHaveBeenCalledTimes(2);
+      expect(mockJobOutcomes['google-lsa-sync']).toBe('success');
+      expect(logger.error).not.toHaveBeenCalled();
+    });
+
+    test('that fails both times fails the job (job_health failed) and the tick does not throw', async () => {
+      googleLsa.runDailySync.mockRejectedValue(new Error('invalid_grant'));
+      const done = lsaTick()();
+      await jest.advanceTimersByTimeAsync(5 * 60000);
+      await done;
+      expect(googleLsa.runDailySync).toHaveBeenCalledTimes(2);
+      expect(mockJobOutcomes['google-lsa-sync']).toBe('failed: invalid_grant');
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Google Local Services sync failed: invalid_grant'));
+    });
   });
 
   test('not configured is a silent no-op: no lock, no job_health row', async () => {

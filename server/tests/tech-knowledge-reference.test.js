@@ -5,6 +5,12 @@ const state = {
   products_catalog: [],
 };
 
+// Every shipped entry is approved, so these tests hold one back as a draft would be.
+const mockHeld = new Set(['laurel-wilt']);
+jest.mock('../services/species-catalog-approval', () => {
+  const actual = jest.requireActual('../services/species-catalog-approval');
+  return { ...actual, isApproved: (entry) => !mockHeld.has(entry?.slug) && actual.isApproved(entry) };
+});
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/knowledge/wiki-qa', () => ({ query: jest.fn(), lookup: jest.fn() }));
 jest.mock('../middleware/admin-auth', () => ({

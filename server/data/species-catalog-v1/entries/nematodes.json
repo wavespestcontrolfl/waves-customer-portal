@@ -235,8 +235,9 @@
       "https://ask.ifas.ufl.edu/publication/IN390"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). season_basis unverified: IN390 gives no Florida monthly calendar, so peak_months are empty. IN390 does not describe sampling steps; it points to the UF/IFAS nematode management guides."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. IN390 gives no monthly pattern, so no peak is listed. season_basis unverified: IN390 gives no Florida monthly calendar, so peak_months are empty. IN390 does not describe sampling steps; it points to the UF/IFAS nematode management guides.",
+      "approval_hash": "4289234c05a375ba39df4cba5585160d0f29cf03baba0736746554b6192b1782"
     },
     "condition": {
       "hosts": [
@@ -282,12 +283,7 @@
       "outcome": "manageable",
       "recovery_note": "Recovery depends on the assay result and is often slow, over months, as damaged roots regrow."
     },
-    "verification": [
-      {
-        "claim": "Peak months and monthly seasonality",
-        "note": "None documented in IN390; entry keeps season_basis unverified with no peak months."
-      }
-    ]
+    "verification": []
   },
   {
     "kind": "organism",
@@ -380,8 +376,9 @@
       "https://ask.ifas.ufl.edu/publication/IN1231"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). season_basis unverified: IN1231 gives no monthly calendar. Host list in traits follows IN1231 (bermudagrass, St. Augustinegrass, zoysia, centipede, seashore paspalum, others; bahiagrass is listed only among forage grasses)."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. IN1231 lists bahiagrass only as a forage host, so the entry does not name it. season_basis unverified: IN1231 gives no monthly calendar. Host list in traits follows IN1231 (bermudagrass, St. Augustinegrass, zoysia, centipede, seashore paspalum, others; bahiagrass is listed only among forage grasses).",
+      "approval_hash": "49a98054bd6127dbbbe84461ac3b8d47a753fb2a74ed8730c8ff270c482d826f"
     },
     "condition": {
       "hosts": [
@@ -429,11 +426,6 @@
       "outcome": "manageable",
       "recovery_note": "Recovery depends on the assay result and is often slow, over months, as damaged roots regrow."
     },
-    "verification": [
-      {
-        "claim": "Bahiagrass as a host",
-        "note": "Owner brief lists bahia; IN1231 lists bahiagrass only among forage grasses, so traits name bermudagrass, zoysia and St. Augustinegrass as the turf hosts."
-      }
-    ]
+    "verification": []
   }
 ]

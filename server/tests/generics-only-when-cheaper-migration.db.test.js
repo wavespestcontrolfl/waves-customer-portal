@@ -2,6 +2,8 @@
 const SKIP = !process.env.DATABASE_URL;
 jest.setTimeout(30000);
 
+const { BRAND_FIRST } = require('../../shared/generic-first.cjs');
+
 (SKIP ? describe.skip : describe)('generics only when cheaper (real PG)', () => {
   const migration = require('../models/migrations/20261228110000_generics_only_when_cheaper');
   const VENDORS = { SiteOne: 1, 'Solutions Pest & Lawn': 3, DoMyOwn: 4, 'DIY Pest Control': 13 };
@@ -82,9 +84,13 @@ jest.setTimeout(30000);
     const FILES = ['server/config/protocols.json', 'server/config/lawn-protocol-v13.json', 'server/config/tree-shrub-field-guide.json'];
     // Offered on a termite job by its structural label (owner 2026-12-02); it has no pair. $77.73 a gallon, Dominion 2L $138.59 (2026-12-28).
     const NO_PAIR = ['Imidacloprid 2F Select T/I'];
+    const NOTE = /"Cheaper generics first[^"]*"/g;
+    // "Navigator SC (or Taurus SC)": the generic is the first name, except for the few whose brand stays first.
+    const genericOf = ([, first, second]) => (BRAND_FIRST.has(second) || NO_PAIR.includes(second) ? second : first);
+    const notePairs = (line) => [...line.matchAll(/(?:: |, |; )([^,;:()]+?)(?: — [^()]+)? \(or ([^()]+?)(?: — |, EPA|\))/g)];
     const offered = () => [
       ...FILES.flatMap((file) => [...read(file).matchAll(/"generic": "([^"]+)"/g)].map(([, name]) => name)),
-      ...FILES.flatMap((file) => [...read(file).matchAll(/"Approved same-active generics[^"]*"/g)].flatMap(([line]) => [...line.matchAll(/\(or (.+?)(?: — |, EPA|, max|\))/g)].map(([, name]) => name))),
+      ...FILES.flatMap((file) => [...read(file).matchAll(NOTE)].flatMap(([line]) => notePairs(line).map(genericOf))),
       ...[...read('client/src/lib/approved-product-generics.js').matchAll(/^ {2}\["[^"]+", "([^"]+)"\]/gm)].map(([, name]) => name),
     ].filter((name) => !/^formerly /.test(name) && !NO_PAIR.includes(name));
 
@@ -97,7 +103,7 @@ jest.setTimeout(30000);
     test('name no generic that is switched off anywhere beside its brand', async () => {
       const off = await db('approved_product_generics').where({ active: false }).pluck('generic_name');
       const text = FILES.map(read).join('\n');
-      expect(off.filter((name) => text.includes(`(or ${name}`))).toEqual([]);
+      expect(off.filter((name) => text.includes(`(or ${name}`) || text.includes(`${name} (or `))).toEqual([]);
     });
   });
 });
