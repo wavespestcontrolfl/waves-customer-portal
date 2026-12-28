@@ -6,7 +6,7 @@
  * sheet asks for, and what that sheet adds to the /complete body. Pest is the first (owner 2026-12-24). Tree & shrub and the
  * lawn re-service (owner "Yes, build the glasses plan in that order" 2026-12-28) are dark behind GATE_IB_COMPLETE_TREE_LAWN;
  * rodent trapping and mosquito visits behind GATE_IB_COMPLETE_TRAP_MOSQUITO; termite treatments behind
- * GATE_IB_COMPLETE_TERMITE. Off, they are refused as any other kind. Each
+ * GATE_IB_COMPLETE_TERMITE; regular lawn visits behind GATE_IB_COMPLETE_LAWN (complete-visit-lawn.js). Off, they are refused as any other kind. Each
  * reads the visit through its own sheet's context, so it takes no visit that sheet would not.
  */
 const db = require('../../models/db');
@@ -28,8 +28,23 @@ const AREAS = ['Inside', 'Outside', 'Garage'];
 // What a kind of visit has nothing of its own for.
 const NOTHING_MORE = {
   mixed: () => [], mixOf: () => undefined, counted: () => false, onProduct: () => ({}),
+  fill: (said) => said,
+  report: (said, _products, missing) => { if (!said) missing.push('what was done, for the customer’s report'); return said; },
   work: () => null, workWords: () => [], workRefusal: () => null,
 };
+
+// ── The product he means ──
+
+const words = (text) => String(text || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+
+// One catalog product for the said name: its exact name, else the only product carrying every said word. Several = ask.
+function matchProduct(name, catalog) {
+  const said = words(name);
+  if (!said.length) return { row: null, options: [] };
+  const exact = catalog.filter((row) => words(row.name).join(' ') === said.join(' '));
+  const hits = exact.length ? exact : catalog.filter((row) => { const has = new Set(words(row.name)); return said.every((word) => has.has(word)); });
+  return hits.length === 1 ? { row: hits[0], options: [] } : { row: null, options: hits.slice(0, 6).map((row) => row.name) };
+}
 
 const PEST = {
   ...NOTHING_MORE,
@@ -332,10 +347,10 @@ const RESERVICE_KEYS = new Set(['pest_re_service', ...LAWN_RESERVICE.keys]);
 /** The line a visit belongs to. Pest for anything not named here: its own checks refuse the rest. */
 async function lineOf(id) {
   const gates = require('../../config/feature-gates');
-  const live = [...(gates.ibCompleteTreeLawnLive() ? [TREE_SHRUB, LAWN_RESERVICE] : []), ...(gates.ibCompleteTrapMosquitoLive() ? [TRAPPING, MOSQUITO] : []), ...(gates.ibCompleteTermiteLive() ? [TERMITE] : [])];
+  const live = [...(gates.ibCompleteTreeLawnLive() ? [TREE_SHRUB, LAWN_RESERVICE] : []), ...(gates.ibCompleteTrapMosquitoLive() ? [TRAPPING, MOSQUITO] : []), ...(gates.ibCompleteTermiteLive() ? [TERMITE] : []), ...(gates.ibCompleteLawnLive() ? [require('./complete-visit-lawn').LAWN] : [])];
   if (!live.length) return PEST;
   const { profile } = await require('../pest-recap').resolveEligibility(id, db, { strict: true });
   return live.find((line) => line.keys.has(profile?.serviceKey)) || PEST;
 }
 
-module.exports = { METHOD_WORDS, PRODUCT_METHOD_WORDS, AREAS, RODENTS, TRAP_ACTIONS, TERMITES, TERMITE_EVIDENCE, TERMITE_AREAS, PEST, TREE_SHRUB, LAWN_RESERVICE, TRAPPING, MOSQUITO, TERMITE, RESERVICE_KEYS, lineOf };
+module.exports = { METHOD_WORDS, PRODUCT_METHOD_WORDS, AREAS, RODENTS, TRAP_ACTIONS, TERMITES, TERMITE_EVIDENCE, TERMITE_AREAS, PEST, TREE_SHRUB, LAWN_RESERVICE, TRAPPING, MOSQUITO, TERMITE, RESERVICE_KEYS, NOTHING_MORE, shortSheetContext, matchProduct, lineOf };

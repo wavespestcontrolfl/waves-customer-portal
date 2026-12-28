@@ -1196,7 +1196,7 @@ function mergeSnapshotBooleanStamp(target, key, value) {
   target.sendSnapshot = { ...(target.sendSnapshot || {}), [key]: value };
 }
 
-// The mosquito and sealing price lists a saved quote was priced under: stamped on the copy its bundle is rebuilt from, and returned for the sent snapshot.
+// The mosquito, sealing and one-time price lists a saved quote was priced under: stamped on the copy its bundle is rebuilt from, and returned for the sent snapshot.
 function carryPriceListRules(estimateData, target) {
   const replay = require('../services/estimate-floor-signal-replay');
   const water = replay.savedLegacyMosquitoWaterFlatSignal(estimateData).legacyMosquitoWaterFlat;
@@ -1205,7 +1205,9 @@ function carryPriceListRules(estimateData, target) {
   mergeSnapshotBooleanStamp(target, 'legacyMosquitoPlanPrices', plan.legacyMosquitoPlanPrices);
   const sealing = replay.pickBooleanRuleStamps(replay.savedLegacySealSpotPriceSignal(estimateData), ['legacySealSpotPrice']);
   mergeSnapshotBooleanStamp(target, 'legacySealSpotPrice', sealing.legacySealSpotPrice);
-  return { legacyMosquitoWaterFlat: water === true, ...plan, ...sealing };
+  const minimums = replay.pickBooleanRuleStamps(replay.savedOneTimeMinimumSignals(estimateData), require('../services/pricing-engine/one-time-minimum').STAMPS);
+  for (const [key, value] of Object.entries(minimums)) mergeSnapshotBooleanStamp(target, key, value);
+  return { legacyMosquitoWaterFlat: water === true, ...plan, ...sealing, ...minimums };
 }
 
 function preservePestGateSnapshotStamps(estimateData, estimateDataForBundle, finalSendSnapshot = null) {
@@ -2296,6 +2298,7 @@ async function sendPreviewHandler(req, res, next) {
     const onsiteOffer = await require('../services/onsite-assessment-treat-today').buildSendPreviewOffer(db, estimate);
     if (onsiteOffer) preview.onsiteAssessmentOffer = onsiteOffer;
     Object.assign(preview, await photoAssessmentPreviewOffer(estimate));
+    preview.needsPhotos = await require('../services/estimate-walkthrough-photos').rodentQuoteNeedsPhotos(estimate);
     const yardFinding = await fieldFindingPub.buildYardFindingSendPreview(db, estimate);
     if (yardFinding) {
       preview.fieldFinding = yardFinding;

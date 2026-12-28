@@ -155,7 +155,8 @@ const prettyJson = (value) => {
 // the code, not these fields. The one-time lawn multiple and its treatment multipliers are the same since the one-price lawn rule
 // (owner 2026-11-26): they price only quotes made before it.
 const FIELD_HELP = {
-  "onetime_pest.floor": "Applies to quotes made before 11-26 and to apartment/condo (bedroom-priced) quotes. New house quotes use a fixed $199 / 1.8x / 10% minimum.",
+  "onetime_pest.floor": "Applies to quotes made before 11-26 and to apartment/condo (bedroom-priced) quotes. New house quotes use a fixed $199 / 1.8x / 10% minimum. A customer already on a plan pays at least $149 instead, on quotes made from 12-28.",
+  "onetime_mosquito.floor": "A customer already on a plan pays at least $149 instead, on quotes made from 12-28.",
   "onetime_pest.multiplier": "Applies to quotes made before 11-26 and to apartment/condo (bedroom-priced) quotes. New house quotes use a fixed $199 / 1.8x / 10% minimum.",
   "onetime_lawn.recurringPerAppMultiplier": "Applies to quotes made before the one-price lawn rule, as do the treatment multipliers below. New quotes use a fixed 1.8x of the St. Augustine price, plus 20% for insect or fungus work.",
 };
