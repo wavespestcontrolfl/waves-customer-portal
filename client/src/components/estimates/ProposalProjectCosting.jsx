@@ -11,7 +11,6 @@ export default function ProposalProjectCosting({ value, onChange, totals, revenu
   return <UiSurface as={Card}>
     <CardHeader><CardTitle>Project cost sheet · private</CardTitle></CardHeader>
     <CardBody className="space-y-4 text-14">
-      <p className="text-zinc-600">Enter costs for every phase, trip, inspection, and warranty obligation. Labor uses total crew hours. These costs stay in the builder and do not change your quoted prices.</p>
       {costing.rows.map((row, index) => <div key={index} className="space-y-2 border-b border-hairline border-zinc-200 pb-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <label>Category<Select aria-label="Cost category" value={row.category} disabled={disabled} onChange={(e) => update(index, { category: e.target.value })}>
@@ -21,7 +20,7 @@ export default function ProposalProjectCosting({ value, onChange, totals, revenu
         </div>
         <label className="block">Cost description<Input value={row.description} maxLength={200} disabled={disabled} onChange={(e) => update(index, { description: e.target.value })} /></label>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <label>Cost quantity<Input type="number" min="0.0001" step="0.0001" value={row.quantity} disabled={disabled} onChange={(e) => update(index, { quantity: e.target.value })} /></label>
+          <label>{row.category === 'labor' && row.unit === 'hour' ? 'Total crew hours' : 'Cost quantity'}<Input type="number" min="0.0001" step="0.0001" value={row.quantity} disabled={disabled} onChange={(e) => update(index, { quantity: e.target.value })} /></label>
           <label>Cost unit<Select aria-label="Cost unit" value={row.unit} disabled={disabled} onChange={(e) => update(index, { unit: e.target.value })}>
             {Object.entries(PROPOSAL_UNITS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </Select></label>
@@ -35,9 +34,8 @@ export default function ProposalProjectCosting({ value, onChange, totals, revenu
       </div>)}
       {!disabled && <Button size="sm" disabled={costing.rows.length >= 100} onClick={() => onChange({ ...costing, rows: [...costing.rows, { category: 'other', phase: '', description: '', quantity: '', unit: 'each', unitCost: '', occurrences: 1 }] })}><Plus size={14} /> Add project cost</Button>}
       <label className="block max-w-xs">Years of recurring revenue to compare<Input type="number" min="1" max="30" step="1" disabled={disabled} value={costing.revenueYears} onChange={(e) => onChange({ ...costing, revenueYears: e.target.value })} /></label>
-      <p className="text-zinc-600">Comparison includes one-time revenue plus this many years of recurring revenue, before sales tax. Enter all matching costs and any longer warranty costs above.</p>
       <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
-        {[['Revenue', summary.revenue == null ? '—' : dollars(summary.revenue)], ['Entered costs', dollars(summary.cost)], ['Estimated gross profit', summary.profit == null ? '—' : dollars(summary.profit)], ['Estimated margin', summary.marginPercent == null ? '—' : `${summary.marginPercent}%`]].map(([label, amount]) => <div key={label}><dt className="text-zinc-600">{label}</dt><dd className="font-medium">{amount}</dd></div>)}
+        {[['Revenue before tax', summary.revenue == null ? '—' : dollars(summary.revenue)], ['Entered costs', dollars(summary.cost)], ['Estimated gross profit', summary.profit == null ? '—' : dollars(summary.profit)], ['Estimated margin', summary.marginPercent == null ? '—' : `${summary.marginPercent}%`]].map(([label, amount]) => <div key={label}><dt className="text-zinc-600">{label}</dt><dd className="font-medium">{amount}</dd></div>)}
       </dl>
       {revenueIssue && <p className="text-zinc-600">Fix the quoted itemization before comparing costs: {revenueIssue}</p>}
       {!summary.costsComplete && !revenueIssue && <p className="text-zinc-600">Complete the cost rows and a 1–30 year revenue period to see estimated profit and margin.</p>}

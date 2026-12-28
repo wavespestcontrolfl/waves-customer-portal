@@ -53,7 +53,7 @@ function cardRow(row, response, plannedGallons) {
   // The technician enters its amount.
   if (row.mixRate === '' || rateWithheld(response, row.productId)) return { ...row, ...NO_RATE, mixRate: '' };
   return {
-    ...row, methodInput: 'spot_treatment', mixRate: String(strength), amountUnit: row.dimension === 'weight' ? 'g' : 'fl_oz',
+    ...row, methodInput: 'spot_treatment', mixRate: String(strength), rateInput: row.rateInput ?? String(strength), amountUnit: row.dimension === 'weight' ? 'g' : 'fl_oz',
     ...(card.sharedTank && { sharedTank: true }),
     ...(plannedGallons && { plannedGallons, totalAmount: String(Math.round(plannedGallons * strength * 100) / 100) }),
   };
@@ -90,7 +90,7 @@ export function protocolRows({ rows, card: response, products, makeRow, home, bl
   if (own) return own;
   const card = cardOf(response);
   if (!card) return rows;
-  if (!card.optional) return rows.map((row) => cardRow(row, response, card.sqFtPerGallon ? floorGallons(card, home?.dosageHints?.homeSqft) : null));
-  return card.strengths.map(([name]) => products.find((product) => name.test(String(product?.name || '')))).filter(Boolean)
-    .map((product) => ({ ...cardRow(makeRow(product), response, null), active: false }));
+  if (!card.optional) return atMixedRate(rows.map((row) => cardRow(row, response, card.sqFtPerGallon ? floorGallons(card, home?.dosageHints?.homeSqft) : null)), visitId);
+  return atMixedRate(card.strengths.map(([name]) => products.find((product) => name.test(String(product?.name || '')))).filter(Boolean)
+    .map((product) => ({ ...cardRow(makeRow(product), response, null), active: false })), visitId);
 }

@@ -1,6 +1,5 @@
 import { Button, Field, Select, Badge, Card, ActionFeedback, Table, THead, TBody, TR, TH, TD, Input, Checkbox, cn, useConfirmDialog } from "../../components/ui";
 import { Fragment, useState, useEffect, useCallback, useMemo, useRef } from "react";
-import useIsMobile from "../../hooks/useIsMobile";
 import { ChevronRight, Truck, Wrench, Droplets, Cog, RotateCw, Syringe, Leaf, ShieldCheck } from "lucide-react";
 import EquipmentPicture from "../../components/EquipmentPicture";
 import { StaffChatPhotos } from "../../components/admin/StaffChat";
@@ -582,7 +581,7 @@ function MaintenanceActions({ eq, schedules, busy, onBusy, onSaved }) {
   };
   return <>
       <div className="flex gap-2 [&>*]:flex-1 md:[&>*]:flex-none">
-        <EquipmentFormButton onClick={() => setOpen(!open)} open={open} disabled={busy}>Record Maintenance</EquipmentFormButton>
+        <EquipmentFormButton onClick={() => setOpen(!open)} open={open} disabled={busy}>Record maintenance</EquipmentFormButton>
       </div>
       {open && <MaintenanceForm equipmentId={eq.id} schedules={schedules} onDone={saved} onPendingChange={onBusy} />}
     </>;
@@ -675,6 +674,19 @@ function ReadRetry({
 // ═══════════════════════════════════════════════════════════════════
 // RECORD MAINTENANCE FORM
 // ═══════════════════════════════════════════════════════════════════
+const MAINTENANCE_TYPES = [
+  ["scheduled", "Scheduled"], ["reactive", "Breakdown"], ["inspection", "Inspection"],
+  ["repair", "Repair"], ["upgrade", "Upgrade"], ["recall", "Recall"],
+];
+const RATING = { type: "number", min: "1", max: "10" };
+const DOLLARS = { type: "number", step: "0.01" };
+const MAINTENANCE_FIELDS = [
+  ["performedBy", "Done by"], ["vendorName", "Vendor"],
+  ["milesAtService", "Miles at service", { type: "number" }], ["hoursAtService", "Hours at service", { type: "number", step: "0.1" }],
+  ["conditionBefore", "Condition before (1 to 10)", RATING], ["conditionAfter", "Condition after (1 to 10)", RATING],
+  ["partsCost", "Parts ($)", DOLLARS], ["laborCost", "Labor ($)", DOLLARS], ["vendorCost", "Vendor bill ($)", DOLLARS],
+  ["downtimeHours", "Hours out of use", { type: "number", step: "0.5" }],
+];
 export function MaintenanceForm({
   equipmentId,
   schedules,
@@ -683,7 +695,6 @@ export function MaintenanceForm({
 }) {
   const actionRef = useRef(false);
   const [actionError, setActionError] = useState("");
-  const isMobile = useIsMobile(768);
   const [form, setForm] = useState({
     scheduleId: "",
     maintenanceType: "scheduled",
@@ -761,167 +772,51 @@ export function MaintenanceForm({
     }
   };
   return <div {...swipeHold(true)} className="mt-4">
-      {actionError && <ActionFeedback error className="mb-4">
-          {actionError}
-        </ActionFeedback>}{" "}
-      <h2 style={{
-      fontSize: 18,
-      fontWeight: 500,
-      color: "var(--text-primary)",
-      marginBottom: 12
-    }}>
-        Record Maintenance
-      </h2>{" "}
-      <div style={{
-      display: "grid",
-      gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr",
-      gap: 10
-    }}>
-        {" "}
-        <div>
-          {" "}
-          <Field label="Schedule (optional)" className="min-w-0">
-            <Select value={form.scheduleId} onChange={e => selectSchedule(e.target.value)} disabled={saving}>
-              {" "}
-              <option value="">-- Select schedule --</option>
-              {schedules.map(s => <option key={s.id} value={s.id}>
-                  {s.task_name}
-                  {s.is_overdue ? " (OVERDUE)" : ""}
-                </option>)}
-            </Select>
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Type" className="min-w-0">
-            <Select value={form.maintenanceType} onChange={e => set("maintenanceType", e.target.value)} disabled={saving}>
-              {["scheduled", "reactive", "inspection", "repair", "upgrade", "recall"].map(t => <option key={t} value={t}>
-                  {t}
-                </option>)}
-            </Select>
-          </Field>{" "}
-        </div>{" "}
-        <div style={{
-        gridColumn: isMobile ? undefined : "1 / -1"
-      }}>
-          {" "}
-          <Field label="Task Name *" className="min-w-0">
-            <Input value={form.taskName} onChange={e => set("taskName", e.target.value)} placeholder="e.g. Oil Change" disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <Field label="Date Done" className="min-w-0">
+      {actionError && <ActionFeedback error className="mb-4">{actionError}</ActionFeedback>}
+      <h2 className="mb-3 text-18 font-medium text-ink-primary">Record maintenance</h2>
+      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+        <Field label="Schedule (optional)" className="min-w-0">
+          <Select value={form.scheduleId} onChange={e => selectSchedule(e.target.value)} disabled={saving}>
+            <option value="">None</option>
+            {schedules.map(s => <option key={s.id} value={s.id}>{s.is_overdue ? `${s.task_name}, overdue` : s.task_name}</option>)}
+          </Select>
+        </Field>
+        <Field label="Type" className="min-w-0">
+          <Select value={form.maintenanceType} onChange={e => set("maintenanceType", e.target.value)} disabled={saving}>
+            {MAINTENANCE_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </Select>
+        </Field>
+        <Field label="Task" required className="min-w-0 md:col-span-2">
+          <Input value={form.taskName} onChange={e => set("taskName", e.target.value)} disabled={saving} />
+        </Field>
+        <Field label="Date done" className="min-w-0">
           <Input type="date" max={etDateString()} value={form.performedAt} onChange={e => set("performedAt", e.target.value)} disabled={saving} />
         </Field>
-        <Field label="Performed By" className="min-w-0">
-          <Input value={form.performedBy} onChange={e => set("performedBy", e.target.value)} disabled={saving} />
-        </Field>
-        <Field label="Vendor" className="min-w-0">
-          <Input value={form.vendorName} onChange={e => set("vendorName", e.target.value)} disabled={saving} />
-        </Field>
-        <div>
-          {" "}
-          <Field label="Miles at Service" className="min-w-0">
-            <Input type="number" value={form.milesAtService} onChange={e => set("milesAtService", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Hours at Service" className="min-w-0">
-            <Input type="number" step="0.1" value={form.hoursAtService} onChange={e => set("hoursAtService", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Condition Before (1-10)" className="min-w-0">
-            <Input type="number" min="1" max="10" value={form.conditionBefore} onChange={e => set("conditionBefore", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Condition After (1-10)" className="min-w-0">
-            <Input type="number" min="1" max="10" value={form.conditionAfter} onChange={e => set("conditionAfter", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Parts Cost" className="min-w-0">
-            <Input type="number" step="0.01" value={form.partsCost} onChange={e => set("partsCost", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Labor Cost" className="min-w-0">
-            <Input type="number" step="0.01" value={form.laborCost} onChange={e => set("laborCost", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Vendor Cost" className="min-w-0">
-            <Input type="number" step="0.01" value={form.vendorCost} onChange={e => set("vendorCost", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Downtime Hours" className="min-w-0">
-            <Input type="number" step="0.5" value={form.downtimeHours} onChange={e => set("downtimeHours", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div style={{
-        display: "flex",
-        gap: 16,
-        alignItems: "center",
-        gridColumn: isMobile ? undefined : "1 / -1"
-      }}>
-          {" "}
-          <label style={{
-          fontSize: 14,
-          color: "var(--text-tertiary)",
-          display: "flex",
-          alignItems: "center",
-          gap: 4
-        }} className="ui-choice-label">
-            {" "}
+        {MAINTENANCE_FIELDS.map(([key, label, number]) => <Field key={key} label={label} className="min-w-0">
+          <Input {...number} value={form[key]} onChange={e => set(key, e.target.value)} disabled={saving} />
+        </Field>)}
+        <div className="flex flex-wrap items-center gap-4 md:col-span-2">
+          <label className="ui-choice-label flex items-center gap-1 text-14 text-ink-primary">
             <Checkbox type="checkbox" checked={form.followUpNeeded} onChange={e => set("followUpNeeded", e.target.checked)} disabled={saving} />
             Follow-up needed
-          </label>{" "}
-          <label style={{
-          fontSize: 14,
-          color: "var(--text-tertiary)",
-          display: "flex",
-          alignItems: "center",
-          gap: 4
-        }} className="ui-choice-label">
-            {" "}
+          </label>
+          <label className="ui-choice-label flex items-center gap-1 text-14 text-ink-primary">
             <Checkbox type="checkbox" checked={form.warrantyClaim} onChange={e => set("warrantyClaim", e.target.checked)} disabled={saving} />
             Warranty claim
-          </label>{" "}
+          </label>
         </div>
         {form.followUpNeeded && <>
-            {" "}
-            <div>
-              {" "}
-              <Field label="Follow-up Date" className="min-w-0" error={form.followUpDate ? undefined : "Needed for the reminder"}>
-                <Input type="date" value={form.followUpDate} onChange={e => set("followUpDate", e.target.value)} disabled={saving} />
-              </Field>{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <Field label="Follow-up Notes" className="min-w-0">
-                <Input value={form.followUpNotes} onChange={e => set("followUpNotes", e.target.value)} disabled={saving} />
-              </Field>{" "}
-            </div>{" "}
-          </>}
-      </div>{" "}
-      <div style={{
-      marginTop: 12,
-      display: "flex",
-      gap: 8
-    }}>
-        {" "}
-        <Button onClick={submit} disabled={saving || !form.taskName.trim() || (form.followUpNeeded && !form.followUpDate)} type="button" variant="primary" loading={saving} className="min-w-11">
-          Save
-        </Button>{" "}
-      </div>{" "}
+          <Field label="Follow-up date" className="min-w-0" error={form.followUpDate ? undefined : "Needed for the reminder"}>
+            <Input type="date" value={form.followUpDate} onChange={e => set("followUpDate", e.target.value)} disabled={saving} />
+          </Field>
+          <Field label="Follow-up notes" className="min-w-0">
+            <Input value={form.followUpNotes} onChange={e => set("followUpNotes", e.target.value)} disabled={saving} />
+          </Field>
+        </>}
+      </div>
+      <Button onClick={submit} disabled={saving || !form.taskName.trim() || (form.followUpNeeded && !form.followUpDate)} type="button" variant="primary" loading={saving} className="mt-3 w-full md:w-auto">
+        Save
+      </Button>
     </div>;
 }
 
@@ -1316,7 +1211,7 @@ function AnalyticsTab({
                     <TD style={{
                 color: s.is_overdue ? "var(--waves-ring-alert)" : "var(--text-primary)"
               }}>
-                      {s.is_overdue && <Badge tone="neutral">OVERDUE</Badge>}
+                      {s.is_overdue && "Overdue "}
                       {s.next_due_at ? formatETDateOnly(s.next_due_at) : "--"}
                     </TD>
                     <TD>

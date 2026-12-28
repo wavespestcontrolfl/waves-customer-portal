@@ -19,8 +19,10 @@
 // figure, so the calculator reports them as not applicable instead of
 // guessing.
 
+import pretreatRates from '../../../shared/termite-pretreat-rates.json';
+
 const HORIZONTAL_GAL_PER_SQFT = 1 / 10;
-const VERTICAL_GAL_PER_LF_PER_FT_DEPTH = 4 / 10;
+const VERTICAL_GAL_PER_LF_PER_FT_DEPTH = pretreatRates.verticalGalPerFtPerFtDepth;
 
 // The finished solution for a run of soil, or null until its feet and treatment depth are both known. The depth runs from
 // grade to the top of the footing: a 6 in trench is how the soil is opened, never the depth (owner 2026-12-23).
@@ -34,63 +36,14 @@ export const NEEDS_DEPTH_NOTE = 'Pick the foundation type and enter the treatmen
 // "Trelona ATBS Bait Station", "Trelona ATBS RFID" — the prefix match picks
 // those up); 'trelona atbb' is kept as a free-text alias so either spelling
 // resolves to the same not-applicable entry.
-const TRELONA_BAIT_RATE = {
-  label: 'Trelona ATBS',
-  kind: 'bait',
-  note: 'Trelona ATBS is a bait system — finished-solution concentration and gallons do not apply.',
-};
-
-export const PRETREAT_PRODUCT_RATES = {
-  'termidor sc': {
-    label: 'Termidor SC',
-    kind: 'soil_liquid',
-    concentrationPct: '0.060',
-    concentrateOzPerGal: 0.8,
-  },
-  'taurus sc': {
-    label: 'Taurus SC',
-    kind: 'soil_liquid',
-    concentrationPct: '0.060',
-    concentrateOzPerGal: 0.8,
-  },
-  // The same fipronil 9.1% as Taurus (EPA 93182-23, label PDF page 9): 0.06% at 0.8 fl oz per gallon, the same volumes.
-  'navigator sc': {
-    label: 'Navigator SC',
-    kind: 'soil_liquid',
-    concentrationPct: '0.060',
-    concentrateOzPerGal: 0.8,
-  },
-  'talstar p': {
-    label: 'Talstar P',
-    kind: 'soil_liquid',
-    concentrationPct: '0.060',
-    concentrateOzPerGal: 1.0,
-  },
-  // The house bifenthrin since owner 2026-11-18 (EPA 10404-120). Label pages 29-32: a 0.06% dilution for subterranean
-  // termites, 1 gal per 10 sq ft horizontal and 4 gal per 10 linear ft per foot of depth.
-  'lesco crosscheck plus': {
-    label: 'LESCO Crosscheck Plus',
-    kind: 'soil_liquid',
-    concentrationPct: '0.060',
-    concentrateOzPerGal: 1.0,
-    // Label page 31, Volume Adjustment Chart: the 0.12% dilution goes on at half the labeled volume (0.5 gal per 10 sq ft
-    // horizontal, 2 gal per 10 linear ft vertical), the same active ingredient as the 0.06% volume. The pricing engine
-    // halves its 0.12% trench the same way (server/services/pricing-engine/constants.js labelHalfVolumeOzPerFinishedGallon).
-    volumeAdjustment: { concentrationPct: 0.12, label: '0.12%', volumeFactor: 0.5, concentrateOzPerGal: 2.0 },
-  },
-  'premise 2': {
-    label: 'Premise 2',
-    kind: 'soil_liquid',
-    concentrationPct: '0.050',
-  },
-  'trelona atbs': TRELONA_BAIT_RATE,
-  'trelona atbb': TRELONA_BAIT_RATE,
-  'bora-care': {
-    label: 'Bora-Care',
-    kind: 'wood_treatment',
-    note: 'Bora-Care is a direct wood treatment (1:1 dilution) — soil concentration and gallons do not apply.',
-  },
-};
+// The rates are in shared/termite-pretreat-rates.json, which the server reads too (services/termite-visit-record.js). Taurus,
+// Navigator and Termidor SC are the same fipronil 9.1%: 0.06% at 0.8 fl oz per gallon (Navigator EPA 93182-23, label PDF page 9).
+// LESCO Crosscheck Plus is the house bifenthrin since owner 2026-11-18 (EPA 10404-120). Label pages 29-32: a 0.06% dilution for
+// subterranean termites, 1 gal per 10 sq ft horizontal and 4 gal per 10 linear ft per foot of depth. Label page 31, Volume
+// Adjustment Chart: the 0.12% dilution goes on at half the labeled volume (0.5 gal per 10 sq ft horizontal, 2 gal per 10 linear
+// ft vertical), the same active ingredient as the 0.06% volume. The pricing engine halves its 0.12% trench the same way
+// (server/services/pricing-engine/constants.js labelHalfVolumeOzPerFinishedGallon).
+export const PRETREAT_PRODUCT_RATES = pretreatRates.products;
 
 export function lookupPretreatProduct(productName) {
   const key = String(productName || '').trim().toLowerCase().replace(/\s+/g, ' ');

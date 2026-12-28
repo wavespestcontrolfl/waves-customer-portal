@@ -25,7 +25,8 @@ const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
 const { UUID_RE } = require('./task-context');
 const { dateOnlyString } = require('../../utils/date-only');
 const { etDateString } = require('../../utils/datetime-et');
-const { METHOD_WORDS, PRODUCT_METHOD_WORDS, AREAS, RODENTS, TRAP_ACTIONS, PEST, RESERVICE_KEYS, lineOf } = require('./complete-visit-lines');
+const { METHOD_WORDS, PRODUCT_METHOD_WORDS, AREAS, RODENTS, TRAP_ACTIONS, TERMITES, TERMITE_EVIDENCE, TERMITE_AREAS, PEST, RESERVICE_KEYS, lineOf } = require('./complete-visit-lines');
+const { WORK: TERMITE_WORK, SOIL_MIXES } = require('../termite-visit-record');
 
 // Loaded on use: both reach a route file, which this module's own load must not.
 const pestRecap = () => require('../pest-recap');
@@ -37,7 +38,7 @@ const TSP_PER_FL_OZ = 6;
 const COMPLETE_VISIT_TOOLS = [
   {
     name: 'complete_visit',
-    description: `Complete ONE of today's regular pest control visits or pest re-services, or, where switched on, a regular tree & shrub visit, a lawn re-service, a rodent trapping visit or a mosquito visit, as its Complete sheet does. The first call returns a PREVIEW and changes nothing; the operator approves on the confirmation card.
+    description: `Complete ONE of today's regular pest control visits or pest re-services, or, where switched on, a regular tree & shrub visit, a lawn re-service, a rodent trapping visit, a mosquito visit or a termite treatment, as its Complete sheet does. The first call returns a PREVIEW and changes nothing; the operator approves on the confirmation card.
 NEVER GUESS OR FILL IN: pass only products, amounts, units, methods and areas the operator said. Leave out what they did not say; the tool answers with what is missing, then ask them. Never take an amount from an earlier visit or a label.
 report is what the customer reads: write it only from what the operator said was done, in plain sentences, with no promises and no word like "safe" or "guaranteed". The card shows it word for word.
 Effects: records the visit and its products, takes them out of stock, makes the invoice or saved-card charge the card names, sends the customer their report, and asks for a review when one is due. The text and the review ask can't be turned off here: for that, or to add photos, the operator uses the visit's own sheet.
@@ -76,6 +77,20 @@ Use for: "complete Dana's visit, 4 ounces of Suspend SC, perimeter spray outside
             rodent: { type: 'string', enum: RODENTS },
             actions: { type: 'array', items: { type: 'string', enum: TRAP_ACTIONS } },
             from_truck: { type: 'integer', description: 'On a later visit: new traps taken off the truck, below zero for traps put back' },
+          },
+        },
+        termite: {
+          type: 'object',
+          description: 'Termite treatments, only what was said. In products, a concentrate is the gallons of finished mix (unit gal), left out when they gave only feet and depth: the tool works it out.',
+          properties: {
+            work: { type: 'string', enum: TERMITE_WORK.map((work) => work.value), description: 'Only when they said how it was done' },
+            feet: { type: 'number', description: 'Feet treated along the foundation' },
+            depth_ft: { type: 'number', description: 'Treatment depth in feet, never the size of the trench' },
+            strength: { type: 'string', enum: SOIL_MIXES.map((mix) => mix.strength), description: 'Only when they said a stronger soil mix' },
+            notice_posted: { type: 'boolean', description: 'Only when they said the notice is posted, or is not' },
+            kind: { type: 'string', enum: TERMITES },
+            evidence: { type: 'array', items: { type: 'string', enum: TERMITE_EVIDENCE }, description: 'Seen today' },
+            areas: { type: 'array', items: { type: 'string', enum: TERMITE_AREAS }, description: 'Treated today' },
           },
         },
         areas: { type: 'array', items: { type: 'string', enum: AREAS }, description: 'Pest visits: where they treated, as said' },
@@ -179,8 +194,9 @@ function matchProduct(name, catalog) {
 }
 
 // How it went down, and the square feet where that needs them.
-function readApplication(said, row, { line, ctx }, missing) {
-  if (line.methodOf) return { method: line.methodOf(row) };
+function readApplication(said, row, kind, missing) {
+  const { line, ctx } = kind;
+  if (line.methodOf) return { method: line.methodOf(row, kind) };
   const method = line.methods.includes(said.method) ? said.method : null;
   if (!method) missing.push(`how ${row.name} was applied (${line.methods.map((key) => METHOD_WORDS[key]).join(', ')})`);
   if (!line.needsSqft(row, method)) return method && { method };
@@ -196,6 +212,8 @@ function readProduct(said, kind, missing) {
     missing.push(options.length ? `which "${said.name}": ${options.join(', ')}` : `which product "${said?.name || ''}" is: no product in Inventory has that name`);
     return null;
   }
+  const mixed = kind.line.mixOf(row, said, kind, missing);
+  if (mixed !== undefined) return mixed;
   const measure = kind.line.counted(row) ? 'count' : voice().productMeasure(row);
   const units = voice().UNITS_BY_MEASURE[measure];
   const unit = voice().sheetUnit(said.unit, measure);
@@ -204,7 +222,7 @@ function readProduct(said, kind, missing) {
   if (!hasAmount) missing.push(`how much ${row.name}`);
   if (!unit) missing.push(`the unit for ${row.name} (${units.map(unitWords).join(', ')})`);
   const applied = readApplication(said, row, kind, missing);
-  return hasAmount && unit && applied ? { row, amount, unit, ...applied, tank: said.tank } : null;
+  return hasAmount && unit && applied ? { row, amount, unit, ...applied, mix: said.mix } : null;
 }
 
 // Where, and what for. Only the pest sheet records what a product was for.
@@ -215,40 +233,39 @@ function readPlace(input, line, missing) {
 }
 
 // Everything the operator still has to say, asked in one go.
-function readWork(input, kind) {
+function readWork(input, { line, ctx }) {
   const missing = [];
-  const { line } = kind;
-  // `tank` goes to the completion as it is, so it only ever comes from the visit's own mix, never from the call.
-  const named = (Array.isArray(input.products) ? input.products : []).map((entry) => ({ ...entry, tank: undefined }));
-  const said = [...line.mixed(input, { ctx: kind.ctx, named }, missing), ...named];
+  // `mix` goes to the completion as it is, so it only ever comes from the visit's own mix, never from the call.
+  const named = (Array.isArray(input.products) ? input.products : []).map((entry) => ({ ...entry, mix: undefined }));
+  const said = [...line.mixed(input, { ctx, named }, missing), ...named];
   if (line.noProducts && said.length) return ownSheet('A product on that visit has to be added there.', 'own_questions');
   if (!line.noProducts && !said.length) missing.push('which products were used, and how much of each');
+  const counts = line.work(input, ctx, missing);
+  const kind = { line, ctx, counts, alone: said.length === 1 };
   const products = said.map((entry) => readProduct(entry, kind, missing)).filter(Boolean);
   const { areas, pests } = readPlace(input, line, missing);
-  const counts = line.work(input, kind.ctx, missing);
   const report = String(input.report || '').trim();
   if (!report) missing.push('what was done, for the customer’s report');
   if (missing.length) return refusal(`Ask the operator: ${missing.join('; ')}.`, 'missing_details', { missing });
   if (new Set(products.map((p) => p.row.id)).size !== products.length) return refusal('The same product is listed twice. Ask for one total amount.', 'duplicate_product');
-  const own = products.map(({ row }) => line.refuses(row)).find(Boolean) || line.workRefusal(kind.ctx, counts);
+  const own = products.map(({ row }) => line.refuses(row)).find(Boolean) || line.workRefusal(ctx, counts);
   if (own) return ownSheet(own, 'own_questions');
   const banned = report.length > REPORT_MAX ? ['too long'] : customerCopyViolations([report, ...pests].join('. '));
   if (banned.length) return refusal(`The report can’t go to a customer as written (${banned.join(', ')}). Reword it.`, 'report_wording');
   return { products, areas, pests, report, counts, counted: line.workWords(counts) };
 }
 
-function productLine(product, { areas, pests }, { line, ctx }) {
+function productLine(product, { areas, pests, counts }, { line, ctx }) {
   const spoon = product.unit === 'tsp';
-  const targets = line.targets || pests;
   return {
     productId: product.row.id,
     applicationMethod: product.method,
-    ...(targets.length ? { targets } : {}),
+    ...(pests.length ? { targets: pests } : {}),
     totalAmount: spoon ? Math.round((product.amount / TSP_PER_FL_OZ) * 1000) / 1000 : product.amount,
     amountUnit: spoon ? 'fl_oz' : product.unit,
-    applicationArea: line.areaOf ? line.areaOf(product.row, ctx) : areas.join(', '),
+    applicationArea: areas.join(', '),
     ...(product.sqft ? { areaValue: product.sqft, areaUnit: 'sqft' } : {}),
-    ...product.tank,
+    ...line.onProduct(product, { ctx, counts }),
   };
 }
 
@@ -347,7 +364,7 @@ function planOf({ line, ctx, row, work, answers, bill }) {
     products: work.products.map((product, i) => ({
       name: product.row.name,
       amount: `${product.amount} ${unitWords(product.unit)}`,
-      method: `${METHOD_WORDS[product.method] || PRODUCT_METHOD_WORDS[product.method]}${product.tank ? ` in ${product.tank.sprayedGallons} gallons of mix` : ''}${product.sqft ? ` over ${product.sqft.toLocaleString('en-US')} square feet` : ''}`,
+      method: `${METHOD_WORDS[product.method] || PRODUCT_METHOD_WORDS[product.method]}${product.mix ? ` in ${product.mix.gallons} gallons of ${product.mix.strength ? `${product.mix.strength} ` : ''}mix` : ''}${product.sqft ? ` over ${product.sqft.toLocaleString('en-US')} square feet` : ''}`,
       over_limit: exceedsVisitLimit({ amount: body.products[i].totalAmount, amountUnit: body.products[i].amountUnit, product: product.row }),
     })),
     areas: work.areas,

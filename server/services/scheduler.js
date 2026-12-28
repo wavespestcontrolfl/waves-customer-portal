@@ -11213,7 +11213,7 @@ function initScheduledJobs() {
 }
 
 // DAILY 5:30 AM ET (6:00 AM ET catch-up) — Morning Ops & Money Audit email
-// to contact@wavespestcontrol.com ($0 spend, idempotent per ET day; owner 2026-12-19).
+// to contact@wavespestcontrol.com (no paid calls except the AI read behind GATE_DASHBOARD_READER, idempotent per ET day; owner 2026-12-19).
 // Piggybacks on existing 5:30 AM event-expiry and 6:00 AM estimate-sweep crons (0 new cron slots).
 function runMorningOpsAuditTick() {
   return runExclusive('morning-ops-audit-email', async () => {
