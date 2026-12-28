@@ -23,7 +23,7 @@ describe('which row a visit belongs to', () => {
   it.each([
     ['Quarterly Pest Control Service', 'pest'], ['Pest & Rodent Control Service', 'pest'], ['Cockroach Treatment Service', 'cockroach'],
     ['Quarterly Rodent Bait Station Service', 'rodent'], ['Termite Bait Station Service', 'termite'], ['WDO Inspection Service', 'termite'],
-    ['Pre-Slab Termidor', 'termite'], ['Bi-Monthly Tree & Shrub Care Service', 'tree_shrub'], ['Every 6 Weeks Lawn Care Service', 'lawn'],
+    ['Pre-Slab Termidor', 'termite'], ['Bi-Monthly Tree & Shrub Care Service', 'tree_shrub'], ['Every 6 Weeks Lawn Care Service', 'lawn'], ['Commercial Turf Treatment Program', 'lawn'],
     ['Bee / Wasp Nest Removal Service', 'stinging'], ['WaveGuard Mosquito Treatment', 'mosquito'], ['Wildlife Removal', 'other'],
   ])('%s is %s', (service_type, key) => expect(serviceKeyOf({ service_type, revenue: '50.00' })).toBe(key));
 
@@ -143,6 +143,29 @@ postgres('real margins (live Postgres)', () => {
     await trx('job_costs').update({ drive_cost: 8 });
     margins = await read();
     expect([serviceOf(margins, 'lawn').driveMinutes, serviceOf(margins, 'mosquito').driveMinutes]).toEqual([30, 0]);
+  });
+
+  it('lists a product that was applied but never costed, as a use at $0', async () => {
+    const [costed, missed, takenBack] = [randomUUID(), randomUUID(), randomUUID()];
+    for (const id of [costed, missed, takenBack]) await trx('products_catalog').insert({ id, name: `Sample ${id}` });
+    const [record] = await trx('service_records').insert({ customer_id: customerId, technician_id: technicianId, service_date: '2026-12-03', service_type: 'Lawn Care Service', status: 'completed' }).returning('id');
+    const applied = (product_id, more) => trx('property_application_history').insert({ customer_id: customerId, service_record_id: record.id, product_id, application_date: '2026-12-03', quantity_applied: 2, quantity_unit: 'lb', ...more });
+    await applied(costed);
+    await applied(missed);
+    await applied(takenBack, { retracted_at: '2026-12-04T12:00:00Z' });
+    await visit('2026-12-03', 'Lawn Care Service', { service_record_id: record.id, products_cost: 4, total_cost: 4, products_used: JSON.stringify([{ product_id: costed, qty: 2, unit: 'lb', line: 4 }]) });
+    expect(serviceOf(await read(), 'lawn').productLines.map(({ id, cost, amounts, uses, unpriced }) => [id, cost, amounts[0].amount, uses, unpriced]))
+      .toEqual([[costed, 4, 2, 1, 0], [missed, 0, 2, 1, 1]]);
+  });
+
+  it('does not guess the time of a cost row typed in by hand, and knows a callback flagged on the record alone', async () => {
+    await trx('job_costs').insert({ customer_id: customerId, service_date: '2026-12-02', service_type: 'Lawn Care Service', labor_cost: 11, total_cost: 11, revenue: 50, products_used: '[]' });
+    const [record] = await trx('service_records').insert({ customer_id: customerId, technician_id: technicianId, service_date: '2026-12-03', service_type: 'Lawn Care Service', status: 'completed', is_callback: true }).returning('id');
+    await visit('2026-12-03', 'Lawn Care Service', { service_record_id: record.id, labor_cost: 40, total_cost: 40 });
+    const margins = await read();
+    expect(serviceOf(margins, 'lawn')).toMatchObject({ visits: 1, onJobMinutes: 0, noTime: 1 });
+    expect(serviceOf(margins, 'returns')).toMatchObject({ visits: 1, onJobMinutes: 60 });
+    expect(margins.reconciled).toBe(true);
   });
 
   it('leaves out a visit or a record that is not finished', async () => {

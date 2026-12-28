@@ -32,7 +32,7 @@ const SERVICES = [
   ['flea', 'Flea and tick', /\b(?:flea|tick)\b/i],
   ['bed_bug', 'Bed bug', /bed ?bug/i],
   ['tree_shrub', 'Tree and shrub', /shrub|\bpalm\b/i],
-  ['lawn', 'Lawn', /lawn/i],
+  ['lawn', 'Lawn', /lawn|turf/i],
   ['pest', 'Pest', /pest/i],
   ['other', 'Other', /./],
 ];
@@ -64,7 +64,8 @@ const ledger = (db, from, to) => db('job_costs as jc')
 
 const visitRows = (db, from, to) => ledger(db, from, to)
   .select('jc.scheduled_service_id', 'jc.technician_id', 'jc.service_date', 'jc.service_type', 'jc.revenue', 'jc.labor_cost', 'jc.drive_cost',
-    'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.is_callback', 'ss.followup_included');
+    'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'jc.service_record_id',
+    db.raw('(COALESCE(ss.is_callback, false) OR COALESCE(sr.is_callback, false)) AS is_callback'));
 
 /** The loaded labor rate a visit of a given day was costed at, read once per rate change. */
 async function loadedRates(db) {
@@ -88,6 +89,17 @@ async function drivesByVisit(db, rows) {
   }));
 }
 
+/** Products applied on a visit that its costing could not price, by service record. They cost $0 in the ledger and are not in its list. */
+async function uncostedByRecord(db, rows) {
+  const costed = new Map(rows.filter((row) => row.service_record_id).map((row) => [row.service_record_id, new Set((row.products_used || []).map((used) => used.product_id))]));
+  const applied = await db('property_application_history').whereIn('service_record_id', [...costed.keys()]).whereNull('retracted_at').whereNotNull('product_id')
+    .select('service_record_id', 'product_id', 'quantity_applied', 'quantity_unit');
+  const left = applied.filter((use) => !costed.get(use.service_record_id).has(use.product_id));
+  const byRecord = new Map(left.map((use) => [use.service_record_id, []]));
+  for (const use of left) byRecord.get(use.service_record_id).push({ product_id: use.product_id, qty: use.quantity_applied, unit: use.quantity_unit, line: 0 });
+  return byRecord;
+}
+
 /** Today's cost card of every technician in the visits, or the owner's card for one who has none. */
 async function cardsByTechnician(db, technicianIds, today) {
   const { resolveOwnerTechnician } = require('./ops-buyer-metrics');
@@ -100,10 +112,15 @@ async function cardsByTechnician(db, technicianIds, today) {
 
 const DEFAULT_DRIVE = { minutes: jobCosting.DEFAULT_DRIVE_MINUTES_PER_STOP, miles: jobCosting.DEFAULT_DRIVE_MILES_PER_STOP };
 
+/** Minutes on the job. A cost row typed in by hand has no visit, and its labor was not worked out at the loaded rate, so its time is not known. */
+function onJobMinutes(visit, rateOn) {
+  if (visit.charged_on_job_minutes != null) return num(visit.charged_on_job_minutes);
+  return visit.scheduled_service_id ? (num(visit.labor_cost) / rateOn(dateOnlyString(visit.service_date))) * 60 : 0;
+}
+
 /** One visit's minutes, and its time in cents on both bases. */
-function priceVisit(visit, { rateOn, drives, cards, buyerRate }) {
-  const charged = visit.charged_on_job_minutes;
-  const onJob = charged != null ? num(charged) : (num(visit.labor_cost) / rateOn(dateOnlyString(visit.service_date))) * 60;
+function priceVisit(visit, { rateOn, drives, uncosted, cards, buyerRate }) {
+  const onJob = onJobMinutes(visit, rateOn);
   const drove = droveTo(visit);
   const leg = drives.get(visit.scheduled_service_id);
   const drive = drove ? leg || DEFAULT_DRIVE : NO_DRIVE;
@@ -120,7 +137,7 @@ function priceVisit(visit, { rateOn, drives, cards, buyerRate }) {
     drive: drive.minutes,
     drove,
     tracked: drove && Boolean(leg),
-    listed: Array.isArray(visit.products_used) ? visit.products_used : [],
+    listed: [...(visit.products_used || []), ...(uncosted.get(visit.service_record_id) || [])],
     noProducts: products === 0 && !NO_PRODUCTS_EXPECTED.test(visit.service_type),
     noTime: onJob === 0,
     yours: card && {
@@ -237,6 +254,7 @@ async function readMargins(db, months, now) {
     buyerRate,
     rateOn: await loadedRates(db),
     drives: await drivesByVisit(db, rows),
+    uncosted: await uncostedByRecord(db, rows),
     cards: await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to),
   };
   const visits = rows.map((row) => priceVisit(row, context));
