@@ -483,4 +483,4 @@ async function changeTechLine({ requestId, techId, count, sizeKey, expectedQuant
 
 const anyCartOrdersLive = () => officeCartOrdersLive() || techCartOrdersLive();
 
-module.exports = { anyCartOrdersLive, SOURCE_TECH_CART, techCartOrdersLive, officeCartOrdersLive, orderCart, orderOfficeCart, buyQuote, portalOrderIds, readOfficeOrders, waitingCartOrders, ORDER_CHANNEL, LISTENER_JOB, decideCart, readTechCart, readOfficeApprovals, changeTechLine, tellOffice };
+module.exports = { anyCartOrdersLive, SOURCE_TECH_CART, techCartOrdersLive, officeCartOrdersLive, orderCart, orderOfficeCart, buyQuote, portalOrderIds, readOfficeOrders, waitingCartOrders, ORDER_CHANNEL, LISTENER_JOB, decideCart, readTechCart, readOfficeApprovals, changeTechLine, tellOffice, macTrouble };

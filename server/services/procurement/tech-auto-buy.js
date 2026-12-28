@@ -57,6 +57,7 @@ async function buyOrWhy({ rows, quote }, now) {
   if (!quote) return 'approval_expired';
   if (quote.state === 'stopped') return quote.why;
   if (cartOf(rows[0]).auto.test !== require('./cart-order-dispatch').isTestRun(process.env)) return 'switch_changed'; // tapped in a test, or for real
+  if (await require('./tech-cart').macTrouble(now) === 'offline') return 'mac_offline'; // nobody would place it
   try {
     await require('./tech-cart').buyQuote({ quoteId: quote.id, totalCents: quote.totalCents, payCard: quote.payCard, bySetting: true, now });
     return null;

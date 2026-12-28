@@ -218,12 +218,23 @@ const SKIP = !process.env.DATABASE_URL;
     expect((await alerts('tech-bought:')).flatMap(({ metadata }) => metadata.restockRequestIds).sort()).toEqual([first, second].sort());
   });
 
+  test('the Mac stopped after it read the total: the office decides', async () => {
+    const id = await put('A-1');
+    await tap(id);
+    await answerQuotes(mockTrx, 6420, { env: GATES });
+    await mockTrx('job_health').where({ job_name: 'siteone-mac-listener' }).update({ updated_at: new Date(Date.now() - HOUR) });
+    await settleTechBuys();
+    await expectWithOffice(id, 'mac_offline', /the Mac is not running\.$/);
+  });
+
   test('two hours after the tap nothing is bought any more, however late the store answered', async () => {
     const id = await put('A-1');
     await tap(id);
     const { at } = (await row(id)).metadata.cart;
     await answerQuotes(mockTrx, 6420, { env: GATES });
-    await settleTechBuys({ now: new Date(new Date(at).getTime() + 1.9 * HOUR) });
+    const late = new Date(new Date(at).getTime() + 1.9 * HOUR);
+    await mockTrx('job_health').where({ job_name: 'siteone-mac-listener' }).update({ updated_at: late });
+    await settleTechBuys({ now: late });
     expect((await row(id)).metadata.cart).toMatchObject({ state: 'approved', at });
     const place = store(6420);
     expect(await dispatchCartOrders({ conn: mockTrx, env: GATES, notify: async () => ({ id: randomUUID() }), onlyAdapters: ['siteone'], clock: () => new Date(new Date(at).getTime() + 2.1 * HOUR), registry: { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place } } })).toMatchObject([{ status: 'returned', reason: 'approval_expired' }]);
