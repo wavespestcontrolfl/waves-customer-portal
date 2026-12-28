@@ -24,6 +24,7 @@ function mockChain(table) {
     where: jest.fn((w) => { state.where = w; return c; }),
     whereIn: jest.fn(() => c),
     orderBy: jest.fn(() => c),
+    forUpdate: jest.fn(() => c),
     count: jest.fn(() => { state.count = true; return c; }),
     select: jest.fn(async () => (tables[table] || []).filter((r) => !state.where || Object.entries(state.where).every(([k, v]) => r[k] === v))),
     first: jest.fn(async () => {
@@ -44,7 +45,11 @@ function mockChain(table) {
   return c;
 }
 
-jest.mock('../models/db', () => jest.fn((table) => mockChain(table)));
+jest.mock('../models/db', () => {
+  const db = jest.fn((table) => mockChain(table));
+  db.transaction = jest.fn(async (work) => work(db));
+  return db;
+});
 jest.mock('../config', () => ({
   ...jest.requireActual('../config'),
   s3: { bucket: 'photo-route-test', region: 'us-east-1' },
