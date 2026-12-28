@@ -34,15 +34,19 @@ function joinSplits(ctx, plan) {
 
 /**
  * The planner stops with a `homeKey`: one customer's stops at one home share it. The home is the app's own
- * same-place rule (current-conflict.js samePlace: property, else the full address with its unit), so two units of one
- * building, or a home whose address is not known, are never read as one.
+ * same-place rule (current-conflict.js samePlace: property, else the address with its unit). That rule reads a partial
+ * address as a match, so one such row can match two different homes: stops share a key only when every one of them
+ * matches exactly the same stops. An unclear home gets no key and is never joined.
  */
 function withHomeKeys(stops, groups) {
   const leads = groups.map((g) => g[0].row);
-  const firstAtHome = (row) => leads.find((other) => String(other.customer_id) === String(row.customer_id) && samePlace(other, row));
+  const matches = leads.map((row) => leads.filter((other) => (
+    row.customer_id != null && String(other.customer_id) === String(row.customer_id) && samePlace(other, row)
+  )).map((other) => String(other.id)).join('|'));
+  const matchesOf = new Map(leads.map((row, i) => [String(row.id), matches[i]]));
   return stops.map((stop, i) => {
-    const first = leads[i].customer_id == null ? null : firstAtHome(leads[i]);
-    return first ? { ...stop, homeKey: String(first.id) } : stop;
+    const agreed = matches[i] && matches[i].split('|').every((id) => matchesOf.get(id) === matches[i]);
+    return agreed ? { ...stop, homeKey: matches[i] } : stop;
   });
 }
 

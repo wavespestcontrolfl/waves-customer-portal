@@ -17,7 +17,7 @@ jest.mock('../services/rebooker', () => { throw new Error('the rebooker must not
 const logger = require('../services/logger');
 const { getCustomerSchedulingPreferences } = require('../services/auto-dispatch/preferences');
 const { planDay, evaluateVerdict } = require('../services/day-replan/planner');
-const { countSplitStays } = require('../services/day-replan/same-home');
+const { countSplitStays, withHomeKeys } = require('../services/day-replan/same-home');
 const { runDayReplanIfEnabled } = require('../services/day-replan');
 const { dayReplanJoinSameHomeLive } = require('../config/feature-gates');
 const { makeDb, row, makeApplyDeps, HQ } = require('./helpers/day-replan-db');
@@ -136,6 +136,21 @@ describe('the night run', () => {
     const night = await runNight(splitDay({ pest, lawn }));
     expect(night.hours).toEqual(STAYED);
     expect(night.plan.reason).not.toBe('same_home_joined');
+  });
+
+  test('a visit with a partial address never ties two different homes together', () => {
+    const at = (id, extra) => ({ id, customer_id: 'cust-home', service_address_line1: '1 Home Ln', ...extra });
+    const partial = at('partial', {});
+    const parrish = at('parrish', { property_id: 'prop-1', service_address_city: 'Parrish', service_address_zip: '34219' });
+    const venice = at('venice', { property_id: 'prop-2', service_address_city: 'Venice', service_address_zip: '34285' });
+    const keys = (rows) => withHomeKeys(rows.map((r) => ({ id: r.id })), rows.map((r) => [{ row: r }])).map((s) => s.homeKey);
+    for (const rows of [[partial, parrish, venice], [parrish, venice, partial], [venice, partial, parrish]]) {
+      const [a, b, c] = keys(rows);
+      expect([a, b, c]).toEqual([undefined, undefined, undefined]);
+    }
+    const [a, b] = keys([parrish, { ...parrish, id: 'parrish-2' }]);
+    expect(a).toBeDefined();
+    expect(b).toBe(a);
   });
 
   test('a day the drive rule takes keeps the drive plan', async () => {
