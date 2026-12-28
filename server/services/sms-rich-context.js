@@ -45,6 +45,8 @@ const SENT_EMAIL_STATUSES = ['sent', 'delivered', 'opened', 'clicked', 'bounced'
 const DELIVERED_OUTBOUND_STATUSES = ['sent', 'delivered', 'read'];
 const OPEN_EST_STATUSES = new Set(['sent', 'viewed']);
 const MULTI_PROP_SC_NOTE = 'SERVICE CONTACT NOTE: This phone belongs to a service contact on a multi-property account whose property cannot be confirmed. Do not share addresses, schedule, visit history, billing, or holder emails.';
+// Said about a phone no active customer account carries. Never says "never been a customer": a former account, or one under another phone, is still possible.
+const leadIdentityFact = (emailOnFile) => `WHO IS TEXTING: a new lead, not a current Waves customer (we checked: no active customer account has this phone number). We already have their phone number, it is the one they are texting from. Email on file: ${emailOnFile ? 'yes' : 'no'}.`;
 const SINGLE_PROP_SC_NOTE = 'SERVICE CONTACT NOTE: This phone belongs to a service contact (tenant/site contact), not the account holder. Do not share billing, invoices, account-holder emails, or pricing.';
 
 function exactPhoneSql(col, n, isIntl) {
@@ -500,7 +502,7 @@ async function loadLeadScope(dbi, phoneSpec, activeLineNumber, cutoff, clock) {
   }));
   return {
     sms, leads, emails, estimates: shapedEstimates, paymentSentences: [], labelFactsText: '',
-    topBlock, city: (leads[0] && leads[0].city) || '', nextVisit: null, balanceNote: '', owed: null, crossChannelHoldTexts,
+    topBlock: [leadIdentityFact(contactEmails.length > 0), topBlock].filter(Boolean).join('\n\n'), city: (leads[0] && leads[0].city) || '', nextVisit: null, balanceNote: '', owed: null, crossChannelHoldTexts,
     primaryLeadId: primaryLead ? primaryLead.id : null, hasAnyActiveLeadEstimate: Boolean(hasAnyActiveLeadEstimate),
     hasRecentCompletedVisit: false, canOfferReservice: false, phoneMatchesCustomerPhone: false, multiPropertyServiceContact: false,
     hasCalls: safeCalls.length > 0, hasAppointments: false, hasEmails: (emails.inbox.length + emails.transactional.length) > 0,
@@ -620,6 +622,7 @@ function buildOwnerContextNotes({ status, phoneRole, estimates, nextVisit, balan
   const openEst = estimates.find((e) => e.priceAllowed);
   const notes = [];
   if (lineLabel) notes.push(`Line: ${lineLabel}`);
+  if (status === 'lead') notes.push('Not a current customer (no active account has this number).');
   if (phoneRole === 'service_contact') notes.push('Service contact phone (not account holder) — billing and holder emails withheld.');
   if (draftEst) notes.push(`Draft quote ${estId(draftEst)} on file (not sent — review before quoting prices).`);
   if (openEst) notes.push(`Open quote ${estId(openEst)} (${openEst.status}) on file.`);
