@@ -233,7 +233,8 @@ module.exports = {
     ...each(['Lawn, first time'], [null, null, 2], HOME_LAWN),
     ...each(['Lawn, monthly after that'], [null, null, 1], { ...HOME_LAWN, note: 'Or with each feeding.' }),
   ],
-  'Anuew EZ Plant Growth Regulator': each(['St. Augustine and zoysia lawn'], [0.4, 0.8, 1.2], { ...HOME_LAWN, way: 'lawn', start: 'Low', note: 'Wait at least 7 days before spraying it again. No watering for 4 hours after. At most 56.1 fl oz per 1,000 sq ft a year.' }),
+  // The label allows other warm-season grasses; Waves uses it on Bermuda only (config/grass-notes.js, and the catalog's excluded_turf_species).
+  'Anuew EZ Plant Growth Regulator': each(['Bermuda lawn only'], [0.4, 0.8, 1.2], { ...HOME_LAWN, way: 'lawn', start: 'Low', note: 'Wait at least 7 days before spraying it again. No watering for 4 hours after. At most 56.1 fl oz per 1,000 sq ft a year.' }),
   'Hydretain Liquid': [
     ...each(['Lawn, first time or every 3 months'], [null, null, 9], { ...HOME_LAWN, carrierGalPer1000: 1, note: 'Water it in, 1/4 to 1/2 inch.' }),
     ...each(['Lawn, monthly after that'], [null, null, 3], { ...HOME_LAWN, carrierGalPer1000: 1, note: 'Water it in, 1/4 to 1/2 inch.' }),
@@ -261,13 +262,13 @@ module.exports = {
   // EPA 2724-496
   'Extinguish Plus': [
     ...each(['Fire ants, one mound'], [2, null, 5], { ...SPOT_BAIT, unit: 'level tablespoons' }),
-    ...each(['Fire ants, whole yard'], [null, null, 0.0344], { ...YARD_BAIT, rateText: '3 oz per 5,000 sq ft' }),
-    ...each(['Big-headed and Argentine ants, whole yard'], [0.023, 0.0344, 0.0459], { ...YARD_BAIT, note: `2, 3 or 4 oz per 5,000 sq ft. ${YARD_BAIT.note}` }),
+    ...each(['Fire ants, whole yard'], [null, null, 0.0344], { ...YARD_BAIT, rateText: '1.5 lb an acre' }),
+    ...each(['Big-headed and Argentine ants, whole yard'], [0.023, 0.0344, 0.0459], { ...YARD_BAIT, note: `1 to 2 lb an acre. ${YARD_BAIT.note}` }),
   ],
   // EPA 101563-45
   'Maxforce Complete Granular Insect Bait': [
     ...each(['Around the home, a 1 to 2 ft band'], [null, null, 0.5], { ...MAXFORCE, unit: 'oz', rateText: '1 tablespoon per 25 ft', note: 'No rain for 24 hours. On a patio, porch or drive, in the cracks only.' }),
-    ...each(['Whole yard'], [null, null, 0.0344], { ...YARD_BAIT, rateText: '1 oz per 1,800 sq ft' }),
+    ...each(['Whole yard'], [null, null, 0.0344], { ...YARD_BAIT, rateText: '1.5 lb an acre' }),
     ...each(['Ants, one mound'], [null, null, 1], { ...MAXFORCE, serviceLines: ['lawn', 'pest'], unit: 'oz', rateText: '2 tablespoons a mound' }),
     ...each(['Bait station'], [1, 2, 3], { ...MAXFORCE, unit: 'oz', start: 'Low', note: 'A station every 20 to 30 ft.' }),
     ...each(['Cracks inside'], [null, null, 0.5], { ...MAXFORCE, unit: 'oz', rateText: 'up to 1 tablespoon a crack', note: 'Only where children and pets cannot reach.' }),
