@@ -605,6 +605,9 @@ const MODEL_CATALOG = {
   // WORKHORSE / FAST / VOICE pickers, whose call sites were not migrated —
   // same containment as Opus 5.5 above.
   'claude-sonnet-5-5': { label: 'Claude Sonnet 5.5', provider: 'anthropic', caps: ['text', 'vision'], status: 'current', requires: 'deep', voice: { thinking: 'between_tools' } },
+  // Sonnet 5.6 takes the same requests as Opus 5.6 (thinking always on, no
+  // `between_tools`), so it is held to the deep selectors and has no `voice`.
+  'claude-sonnet-5-6': { label: 'Claude Sonnet 5.6', provider: 'anthropic', caps: ['text', 'vision'], status: 'current', requires: 'deep' },
   // Fable's thinking blocks + refusal semantics are handled only by
   // services/llm/deep.js, so only DEEP / EXTREME selectors may take it.
   'claude-fable-5-1': { label: 'Claude Fable 5.1', provider: 'anthropic', caps: ['text', 'vision'], status: 'current', requires: 'deep' },
