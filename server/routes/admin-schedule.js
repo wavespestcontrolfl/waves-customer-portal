@@ -7215,11 +7215,11 @@ router.get('/held-visits', requireAdmin, async (req, res) => {
 });
 
 // GET /api/admin/schedule/unassigned — every upcoming visit nobody has yet, who may take each and the suggested one
-// (owner 2026-12-26). Reads only; PUT /:id/assign gives it to someone.
+// (owner 2026-12-26). `?today=true` is today's only, for the Board. Reads only; PUT /:id/assign gives it to someone.
 router.get('/unassigned', requireAdmin, async (req, res, next) => {
   try {
     res.set('Cache-Control', 'private, no-store');
-    return res.json({ visits: await require('../services/unassigned-visits').listUnassignedVisits() });
+    return res.json({ visits: await require('../services/unassigned-visits').listUnassignedVisits({ todayOnly: req.query.today === 'true' }) });
   } catch (err) { return next(err); }
 });
 
