@@ -16,7 +16,7 @@ const MAKERS = [
   ["corteva.ico", /^corteva\b/],
   ["costco.svg", /^kirkland signature\b/], // Costco's own brand
   ["drexel.png", /^drexel\b/],
-  ["echo.png", /^echo\b/],
+  ["echo.png", /^echo\b(?!.*\breplacement\b)/], // straps that only fit an Echo are not Echo's
   ["ecolawn.jpg", /^eco ?lawn\b/],
   ["envu.png", /^(bayer \/ )?envu\b/],
   ["espoma.jpg", /^espoma\b/],
@@ -45,7 +45,6 @@ const MAKERS = [
   ["siteone.jpg", /^lesco\b/], // SiteOne's own brand
   ["southern-ag.png", /^southern ag(ricultural)?\b/],
   ["sumitomo.png", /^sumitomo\b/],
-  ["swan.png", /^swan\b/],
   ["syngenta.png", /^syngenta\b/],
   ["tcp-global.png", /^tcp global\b/],
   ["udor.jpg", /^udor\b/],
