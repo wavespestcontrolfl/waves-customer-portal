@@ -16,8 +16,6 @@ const engine = require('./waveguard-plan-engine');
 const { LAWN_V13_ANY_GRASS_TRACK: TRACK, LAWN_V13_VERSION, isAsNeededRow, isBahiaGrass, lawnProtocols } = require('./lawn-program');
 const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
 const { calculateInventoryCost } = require('./inventory-cost');
-const { etParts } = require('../utils/datetime-et');
-const { dateOnlyString } = require('../utils/date-only');
 const featureGates = require('../config/feature-gates');
 
 const PLANNED_DRIVE_MINUTES = 10; // owner's planning standard, 2026-12-25
@@ -68,12 +66,13 @@ async function pricedLawnProgram(db) {
   return { visits, steps, asNeeded };
 }
 
+// `month` is the step the visit was assigned, which stays with it when the visit moves to another month.
 const recordedOn = (db, recordIds) => db('lawn_protocol_service_completions as c').join('scheduled_services as ss', 'ss.id', 'c.scheduled_service_id')
-  .join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id')
+  .join('lawn_protocol_windows as step', 'step.id', 'c.lawn_protocol_window_id').join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id')
   .whereIn('c.service_record_id', recordIds).where({ 'c.protocol_version': LAWN_V13_VERSION, 'turf.active': true }).where('turf.lawn_sqft', '>', 0).whereNotNull('ss.recurring_pattern')
   .select(db.raw(`ARRAY(SELECT a.product_id::text FROM lawn_protocol_product_actuals a WHERE a.lawn_protocol_service_completion_id = c.id
     AND a.status IN ('applied', 'substituted_applied') AND a.role IS NOT NULL AND a.role !~ '_spot$|^insect_curative$|^insecticide_optional_addon$' AND a.product_id IS NOT NULL) AS on_the_day`),
-  'c.service_record_id', 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
+  'c.service_record_id', 'step.month', 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
 
 /** The plan of each lawn visit that has one, by service record: whole cents for its lawn, and which products it covers. */
 async function lawnPlans(db, recordIds) {
@@ -82,9 +81,7 @@ async function lawnPlans(db, recordIds) {
   if (!program) return plans;
   const rows = (await recordedOn(db, recordIds)).filter((row) => ![row.track_key, row.grass_type].some(isBahiaGrass)); // it has no program
   for (const row of rows) {
-    const day = `${dateOnlyString(row.scheduled_date)}T17:00:00Z`;
-    const month = engine.roundRouting(row, TRACK)?.month ?? etParts(new Date(day)).month;
-    const { visit: step } = await engine.visitForPlan(db, program.visits[month - 1], row, null, { trackKey: TRACK });
+    const { visit: step } = await engine.visitForPlan(db, program.visits[row.month - 1], row, null, { trackKey: TRACK });
     const { per1000, ids, missing } = program.steps.get(stepKey(step));
     plans.set(row.service_record_id, { sqft: row.lawn_sqft, cents: Math.round((per1000 * row.lawn_sqft) / 10), ids: new Set([...ids, ...row.on_the_day]), missing, asNeeded: program.asNeeded });
   }

@@ -68,14 +68,15 @@ postgres('planned costs (live Postgres)', () => {
   const missingIn = async () => [...(await pricedLawnProgram(trx)).steps.values()].flatMap((step) => step.missing);
 
   /** A finished lawn visit; `used` is [product, dollars, the status and role its record gave it]. */
-  const visit = async (date, { sqft = 5000, pattern = 'monthly', grass = 'st_augustine', version = LAWN_V13_VERSION, used = [] } = {}) => {
+  const visit = async (date, { sqft = 5000, pattern = 'monthly', grass = 'st_augustine', version = LAWN_V13_VERSION, step = Number(date.slice(5, 7)), used = [] } = {}) => {
     const [customer_id, scheduled_service_id] = [randomUUID(), randomUUID()];
     await trx('customers').insert({ id: customer_id, first_name: 'Sample', last_name: 'Customer', phone: '+19415550142' });
     await trx('customer_turf_profiles').insert({ customer_id, track_key: grass, lawn_sqft: sqft });
     const base = { customer_id, service_type: 'Monthly Lawn Care Service', status: 'completed' };
     await trx('scheduled_services').insert({ ...base, id: scheduled_service_id, scheduled_date: date, recurring_pattern: pattern });
     const [record] = await trx('service_records').insert({ ...base, scheduled_service_id, service_date: date }).returning('id');
-    const [done] = await trx('lawn_protocol_service_completions').insert({ service_record_id: record.id, scheduled_service_id, customer_id, protocol_version: version }).returning('id');
+    const window = await trx('lawn_protocol_windows as w').join('lawn_protocols as p', 'p.id', 'w.lawn_protocol_id').where({ 'p.version': LAWN_V13_VERSION, 'p.grass_track': 'st_augustine', 'w.month': step }).first('w.id');
+    const [done] = await trx('lawn_protocol_service_completions').insert({ service_record_id: record.id, scheduled_service_id, customer_id, protocol_version: version, lawn_protocol_window_id: window.id }).returning('id');
     for (const [{ id, name }, , status, role] of used) await trx('lawn_protocol_product_actuals').insert({ lawn_protocol_service_completion_id: done.id, product_id: id, product_name: name, status, role });
     const cost = used.reduce((total, [, dollars]) => total + dollars, 0);
     await trx('job_costs').insert({
@@ -117,9 +118,15 @@ postgres('planned costs (live Postgres)', () => {
   it('gives a nine-round visit its round\'s step, not its month\'s', async () => {
     const steps = [...(await pricedLawnProgram(trx)).steps.values()];
     const april = steps.filter((step) => step.month === 'Apr').at(-1); // round 2 runs April's nine-visit bag
-    await visit('2026-02-10', { pattern: 'lawn_rounds_9', sqft: 10000 });
+    await visit('2026-02-10', { pattern: 'lawn_rounds_9', sqft: 10000, step: 4 });
     const value = await getRealMargins(trx, { months: 12, now: NOW });
     expect(value.services.find(({ key }) => key === 'lawn').plan.products.planned).toBeCloseTo(april.per1000 * 10, 2);
+  });
+
+  it('keeps the step a visit was assigned when it moved to another month', async () => {
+    const october = [...(await pricedLawnProgram(trx)).steps.values()].find((step) => step.month === 'Oct');
+    await visit('2026-11-02', { step: 10, sqft: 10000 });
+    expect((await lawn()).plan.products.planned).toBeCloseTo(october.per1000 * 10, 2);
   });
 
   it('has no plan for bahia, a one-time visit, a lawn with no size, or a visit from before the program', async () => {
