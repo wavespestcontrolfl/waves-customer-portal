@@ -123,7 +123,7 @@ describePg('visit call notes', () => {
       expect(body.lines[0]).toMatchObject({ text: 'Go in by the side gate.', withheld: true });
       expect(raw).not.toMatch(/4471|129|\$/);
       expect(raw).not.toContain(PERSON.slice(-7));
-      expect(raw).not.toContain('Terry');
+      expect(body.onSiteContact).toEqual({ name: 'Terry Sample', role: 'tenant', roleLabel: 'Tenant' });
       expect(body.offers).toEqual([]);
       asOffice();
       const office = await api(id);
@@ -196,12 +196,12 @@ describePg('visit call notes', () => {
       const five = { property: { access_notes: 'Key is under the pot', household_children_or_elderly: 'Baby naps at noon', no_spray_areas: 'Herb bed by the lanai',
         chemical_sensitivity_note: 'Asthma', pets_on_property: { present: true, species_notes: 'Brown dog' } } };
       const older = await call(five, { created_at: ago(2) });
-      const newer = await call(five);
+      const wrong = [await call(five), await call(five, { created_at: ago(1.5) })];
       const id = await visit({ created_at: ago(5) });
       const keys = ['access', 'pets', 'people', 'no_spray', 'sensitivity'];
-      for (const key of keys) await api(id, { callId: newer, key, action: 'wrong' });
+      for (const callId of wrong) for (const key of keys) await api(id, { callId, key, action: 'wrong' });
       const office = (await api(id)).body.lines;
-      expect(office).toHaveLength(8);
+      expect(office).toHaveLength(11);
       expect(office.slice(0, 5).map((l) => [l.callId, l.key])).toEqual(keys.map((key) => [older, key]));
       asTech();
       expect((await api(id)).body.lines.map((l) => l.key)).toEqual(keys);
@@ -241,7 +241,7 @@ describePg('visit call notes', () => {
   });
 
   describe('the person to call', () => {
-    test('is never put on a visit without an office tap', async () => {
+    test('reading the stop saves nobody, and a technician cannot answer an offer', async () => {
       const callId = await call(person({ on_site: true }));
       const id = await visit({ source_call_log_id: callId });
       await api(id);
@@ -252,6 +252,138 @@ describePg('visit call notes', () => {
       asTech();
       expect((await api(id, { callId, key, action: 'put_on' })).status).toBe(403);
       expect(await savedContact(id)).toBeUndefined();
+    });
+
+    describe('shown by name when the call clearly belongs to this visit', () => {
+      const LINE = require('../config/twilio-numbers').fieldTech[0].number;
+      const before = process.env.GATE_TECH_LINES;
+      const holdLine = async () => {
+        process.env.GATE_TECH_LINES = 'true';
+        await db('technicians').where({ twilio_number: LINE }).update({ twilio_number: null });
+        await db('technicians').where({ id: techId }).update({ twilio_number: LINE, field_dispatchable: true });
+      };
+      afterEach(() => { if (before === undefined) delete process.env.GATE_TECH_LINES; else process.env.GATE_TECH_LINES = before; });
+      const seen = async (id, as = asTech) => { as(); return (await api(id)).body.onSiteContact; };
+
+      test('no number given: the technician and the office both see the name and role', async () => {
+        const id = await visit({ source_call_log_id: await call(person({ phone_e164: null })) });
+        expect(await seen(id)).toEqual({ name: 'Terry Sample', role: 'tenant', roleLabel: 'Tenant' });
+        expect(await seen(id, asOffice)).toMatchObject({ name: 'Terry Sample', roleLabel: 'Tenant' });
+        expect(await savedContact(id)).toBeUndefined();
+      });
+
+      test('the number goes only to the technician of this stop, and only one who holds a Waves line', async () => {
+        const id = await visit({ source_call_log_id: await call(person()) });
+        expect(await seen(id)).toEqual({ name: 'Terry Sample', role: 'tenant', roleLabel: 'Tenant' });
+        await holdLine();
+        expect(await seen(id)).toMatchObject({ name: 'Terry Sample', phone: PERSON, smsOptedOut: false });
+        asTech(otherTechId);
+        expect((await api(id)).status).toBe(404);
+        await db('scheduled_services').where({ id }).update({ status: 'completed' });
+        expect(await seen(id) ?? null).toBeNull();
+      });
+
+      test('a contact the office saved carries its number to that technician too', async () => {
+        await holdLine();
+        const id = await visit();
+        const parsed = onsite.parseOrThrowOnSiteContact({ name: 'Staff Pick', phone: phone(55), role: 'other' });
+        await db.transaction((trx) => onsite.saveOnSiteContactInTx(trx, { scheduledServiceId: id, parsed, updatedBy: techId }));
+        expect(await seen(id)).toMatchObject({ name: 'Staff Pick', phone: phone(55) });
+      });
+
+      test('a tenant who called on their own phone is the person, with that phone', async () => {
+        await holdLine();
+        const tenant = { first_name: 'Terry', last_name: 'Sample', relationship_to_property: 'tenant' };
+        const id = await visit({ source_call_log_id: await call({ caller: tenant }, { from_phone: PERSON }) });
+        expect(await seen(id)).toMatchObject({ name: 'Terry Sample', roleLabel: 'Tenant', phone: PERSON });
+        // Not their own phone, and no other was given: nobody to show.
+        const borrowed = await visit({ source_call_log_id: await call({ caller: { ...tenant, caller_id_disclaimed: true } }, { from_phone: PERSON }) });
+        expect(await seen(borrowed)).toBeNull();
+        // The customer is the tenant: they are already on the stop.
+        const own = await visit({ source_call_log_id: await call({ caller: { ...tenant, first_name: 'Dana' } }) });
+        expect(await seen(own)).toBeNull();
+      });
+
+      test.each([
+        ['a buyer', { role: 'home_buyer', on_site: true }], ['someone only mentioned', { role: 'landlord', on_site: false }],
+        ['the person who pays', { is_billing_party: true }], ['the customer by name', { first_name: 'Dana', last_name: 'Example', phone_e164: null }],
+        ['a gift', { notes: 'A surprise for them' }],
+      ])('never %s', async (_name, fields) => {
+        const id = await visit({ source_call_log_id: await call(person(fields)) });
+        expect(await seen(id)).toBeNull();
+      });
+
+      test('two visits fit: nobody shows until the office picks the visit, even with no number', async () => {
+        const [a, b] = [await visit({ created_at: ago(5) }), await visit({ created_at: ago(5), scheduled_date: day(8) })];
+        const callId = await call(person({ phone_e164: null }));
+        expect(await seen(a)).toBeNull();
+        asOffice();
+        const offer = (await api(a)).body.offers.find((o) => o.person);
+        expect(offer).toMatchObject({ label: 'At the house', person: { name: 'Terry Sample', phone: null } });
+        await api(a, { callId, key: offer.key, action: 'put_on' });
+        expect(await seen(a)).toMatchObject({ name: 'Terry Sample' });
+        expect(await seen(b)).toBeNull();
+      });
+
+      test('Not needed takes them off the stop', async () => {
+        const callId = await call(person());
+        const id = await visit({ source_call_log_id: callId });
+        const [offer] = (asOffice(), (await api(id)).body.offers);
+        expect(offer.techSees).toBe(true);
+        await api(id, { callId, key: offer.key, action: 'dismiss' });
+        expect(await seen(id)).toBeNull();
+      });
+
+      test("a technician's call saves them first, texts nobody, and never reaches another technician's stop", async () => {
+        const { visitTarget } = require('../services/tech-line-texts');
+        const id = await visit({ source_call_log_id: await call(person()) });
+        expect(await visitTarget({ technicianId: otherTechId, techRole: 'technician' }, id, 'onsite')).toMatchObject({ status: 403 });
+        expect(await savedContact(id)).toBeUndefined();
+        expect(await visitTarget({ technicianId: techId, techRole: 'technician' }, id, 'onsite')).toMatchObject({ to: PERSON, name: 'Terry Sample' });
+        expect(await savedContact(id)).toMatchObject({ phone_e164: PERSON, role: 'tenant' });
+        expect(mockSend).not.toHaveBeenCalled();
+        expect(await db('visit_text_recipients').where({ scheduled_service_id: id })).toEqual([]);
+        // Taken off by the office afterwards: the call does not bring them back.
+        await db('visit_onsite_contacts').where({ scheduled_service_id: id }).del();
+        expect(await seen(id)).toBeNull();
+        expect(await visitTarget({ technicianId: techId, techRole: 'technician' }, id, 'onsite')).toMatchObject({ code: 'ONSITE_CONTACT_NOT_FOUND' });
+      });
+
+      test('a same-job replacement carries the person', async () => {
+        const from = await visit({ source_call_log_id: await call(person({ phone_e164: null })) });
+        const to = await visit({ scheduled_date: day(4) });
+        await db.transaction((trx) => notes.copyForReplacement(trx, { fromVisitId: from, toVisitId: to }));
+        expect(await seen(to)).toMatchObject({ name: 'Terry Sample' });
+      });
+    });
+
+    test('what they saw, how to reach them and days to avoid: the newest call only, and never offered one by one', async () => {
+      const said = (where, more = {}) => ({ caller: { first_name: 'Dana', relationship_to_property: 'owner', preferred_contact_method: 'sms' },
+        service_request: { pests_observed: [{ pest_type: 'roaches_german', location_on_property: where, first_observed: 'two weeks ago', prior_treatment_attempts: 'store spray, paid $129', ...more }] },
+        scheduling: { blackout_dates: [day(-3), day(6)] } });
+      const id = await visit({ created_at: ago(9) });
+      await call(said('garage'), { created_at: ago(3) });
+      await call(said('kitchen cabinets'));
+      asTech();
+      const { lines } = (await api(id)).body;
+      const of = (key) => lines.filter((l) => l.key === key).map((l) => l.text);
+      expect(of('pest')).toEqual(['German roaches: kitchen cabinets. First seen: two weeks ago.']);
+      expect(of('contact_by')).toEqual(['Prefers a text']);
+      expect(of('away')).toHaveLength(1);
+      expect(of('away')[0]).not.toContain(',');
+      await visit({ created_at: ago(9), scheduled_date: day(8) });
+      asOffice();
+      expect((await api(id)).body.offers.map((o) => o.key)).toEqual(['access', 'access']);
+    });
+
+    test('directions to the door and parking stay, and a code hides only its own fact', async () => {
+      const { noteLines } = notes._test;
+      const access = (text) => noteLines({ property: { access_notes: text } }).map((l) => l.text);
+      expect(access('Unit B: In back, take left walkway | Access: Tenant John')).toEqual(['Unit B: In back, take left walkway. Access: Tenant John']);
+      expect(access('Parking: Use driveway')).toEqual(['Parking: Use driveway']);
+      const id = await visit({ source_call_log_id: await call({ property: { access_notes: 'Gate: Code 4471 | Parking: Use driveway' } }) });
+      asTech();
+      expect((await api(id)).body.lines[0]).toMatchObject({ text: 'Parking: Use driveway', withheld: true });
     });
 
     test('one tap saves the contact, sends no text and leaves no automatic texts on', async () => {

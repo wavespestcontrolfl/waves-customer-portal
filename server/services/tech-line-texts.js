@@ -63,7 +63,11 @@ async function visitOnSiteContact(actor, scheduledServiceId) {
   const svc = await db('scheduled_services').where({ id: scheduledServiceId }).first('id', 'customer_id', 'technician_id', 'status', 'scheduled_date');
   if (!svc) return { status: 404, error: 'Visit not found' };
   if (!technicianVisitRowInScope(actor, svc)) return { status: 403, error: 'Not assigned to this visit' };
-  const resolved = await resolveVisitContact(db, { scheduledServiceId, target: 'onsite' });
+  let resolved = await resolveVisitContact(db, { scheduledServiceId, target: 'onsite' });
+  // Nobody saved yet, but the stop shows a person a call named: reaching them saves them first.
+  if (resolved.code === 'ONSITE_CONTACT_NOT_FOUND' && await require('./visit-call-notes').savePersonFromCall(actor, scheduledServiceId)) {
+    resolved = await resolveVisitContact(db, { scheduledServiceId, target: 'onsite' });
+  }
   if (resolved.error) return { status: resolved.status || 409, error: resolved.error, code: resolved.code };
   return {
     target: 'onsite',

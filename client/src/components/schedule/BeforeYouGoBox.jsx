@@ -1,6 +1,6 @@
 // "Before you go" on one stop: what a caller told us about getting in (owner 2026-12-22, "build").
-// GET/POST /admin/schedule/:id/visit-notes. The server decides what each role may read: a technician gets no phone number, price,
-// code or suggestion, so nothing is hidden here. Empty renders nothing. Colors resolve inside .tech-field, else the office tokens.
+// GET/POST /admin/schedule/:id/visit-notes. The server decides what each role may read: a technician gets no price, code or
+// suggestion, and a contact's number only when they hold a Waves line, so nothing is hidden here. Empty renders nothing. Colors resolve inside .tech-field, else the office tokens.
 import { X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
@@ -137,6 +137,7 @@ function Offer({ offer, busy, tap }) {
       {offer.address && <p style={S.text}>House on the call: {offer.address}</p>}
       {offer.otherCustomer && <p style={S.text}>This number is also another customer's number.</p>}
       <p style={S.muted}>{offer.usedOn ? `Used on the ${dayLabel(offer.usedOn)} visit` : source(offer)}</p>
+      {offer.techSees && <p style={S.muted}>The tech sees this person.</p>}
       <div style={S.buttons}>
         <Tap wide variant="primary" disabled={busy} onClick={() => tap(offer, 'put_on')} label={`Add to visit: ${person?.name || offer.label}`}>Add to visit</Tap>
         {offer.callId && <Tap wide disabled={busy} onClick={() => tap(offer, 'dismiss')} label={`Not needed: ${person?.name || offer.label}`}>Not needed</Tap>}
@@ -162,6 +163,8 @@ function BoxCard({ box, office, nameShown, className, error, ...taps }) {
   // Done and Wrong stay out of the way until someone asks for them (owner 2026-12-22: "dont want ot overload the tech").
   const [editing, setEditing] = useState(false);
   const offers = office ? box.offers || [] : [];
+  // The person this stop already shows its technician, still to be saved, comes before what no technician sees.
+  const [seen, hidden] = [offers.filter((offer) => offer.techSees), offers.filter((offer) => !offer.techSees)];
   const lines = box.lines || [];
   const contact = contactAdds(box.contact, nameShown) ? box.contact : null;
   if (!lines.length && !offers.length && !contact) return null;
@@ -174,8 +177,9 @@ function BoxCard({ box, office, nameShown, className, error, ...taps }) {
       {contact && <ContactSource contact={contact} office={office} nameShown={nameShown} showSource={showSource} {...taps} />}
       {lines.map((line) => <NoteLine key={`${line.callId}:${line.key}`} line={line} showSource={showSource} editing={editing} {...taps} />)}
       <Foot said={sources.length === 1 ? `From a call: ${sources[0]}` : ''} canEdit={lines.length > 0} editing={editing} onToggle={() => setEditing((on) => !on)} />
-      {offers.length > 0 && <h4 style={S.sub}>Not on this visit yet. Techs can't see these.</h4>}
-      {offers.map((offer) => <Offer key={`${offer.callId || 'last'}:${offer.key}`} offer={offer} {...taps} />)}
+      {seen.map((offer) => <Offer key={`${offer.callId}:${offer.key}`} offer={offer} {...taps} />)}
+      {hidden.length > 0 && <h4 style={S.sub}>Not on this visit yet. Techs can't see these.</h4>}
+      {hidden.map((offer) => <Offer key={`${offer.callId || 'last'}:${offer.key}`} offer={offer} {...taps} />)}
       {error && <p role="alert" style={S.text}>{error}</p>}
     </section>
   );
