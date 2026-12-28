@@ -32,7 +32,7 @@ async function fetchPopJson(path, signal) {
   const res = await fetch(`${API_BASE}${path}`, {
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     signal,
-  });
+  }).catch(() => ({}));
   if (res.status === 404) return { gone: true };
   return res.ok ? res.json() : {};
 }
@@ -136,7 +136,7 @@ export default function useCallScreenPop(enabled) {
   }, [withHangup]);
 
   const loadDetail = useCallback(async (callId, propertyId = null) => {
-    if (!enabled || !callId || dismissedRef.current.has(callId)) return;
+    if (!callId || dismissedRef.current.has(callId)) return;
     detailAbortRef.current?.abort();
     const controller = new AbortController();
     detailAbortRef.current = controller;
@@ -147,15 +147,16 @@ export default function useCallScreenPop(enabled) {
       const qs = propertyId ? `?propertyId=${encodeURIComponent(propertyId)}` : '';
       const json = await fetchPopJson(`/admin/call-screen-pop/${encodeURIComponent(callId)}${qs}`, controller.signal);
       if (controller.signal.aborted || seq !== detailSeqRef.current || dismissedRef.current.has(callId)) return;
-      // The server no longer serves this call (a quarantined recording), so its card goes too.
-      if (json.gone) { dismissedRef.current.add(callId); show(null); }
-      if (!json.call) return;
+      // The server no longer serves this call (a quarantined recording), so its card goes too. Any other failure keeps
+      // the card that is up.
+      if (json.gone) dismissedRef.current.add(callId);
+      if (!json.call) { show(dismissedRef.current.has(shownRef.current?.call_id) ? null : shownRef.current); return; }
       const c = json.call;
       propertyIdRef.current = c.selected_property_id;
       setDetail(c);
       show({ ...shownRef.current, call_id: c.call_id, state: c.state, started_at: c.started_at, ended_at: c.ended_at, caller_name: c.caller_name, caller_type: c.caller_type, office_line: c.office_line });
     } catch { /* non-fatal */ } finally { if (seq === detailSeqRef.current) setLoadingDetail(false); }
-  }, [enabled, show]);
+  }, [show]);
 
   const hydrateActive = useCallback(() => {
     if (!enabled) return;
@@ -187,7 +188,6 @@ export default function useCallScreenPop(enabled) {
     const popId = params.get('callPop');
     if (!popId) return;
     selectionSeqRef.current += 1;
-    if (shownRef.current?.call_id !== popId) show(null);
     activeCallIdRef.current = popId;
     openedFromLinkRef.current = { callId: popId, at: Date.now() };
     dismissedRef.current.delete(popId);
@@ -232,10 +232,15 @@ export default function useCallScreenPop(enabled) {
     if (shownRef.current) { dismissedRef.current.add(shownRef.current.call_id); saveDismissed(dismissedRef.current); }
     show(null); setLoadingDetail(false); setOpen(false);
   }, [show]);
-  // Closing stops any reconnect read still out, so ask again: it may hold a newer call.
   const expire = useCallback((callId) => {
-    if (shownRef.current?.call_id === callId) { dismiss(); hydrateActive(); }
-  }, [dismiss, hydrateActive]);
+    if (shownRef.current?.call_id !== callId) return;
+    const loadingId = activeCallIdRef.current;
+    // A tapped banner's call is still loading: only the old card goes.
+    if (loadingId !== callId) { show(null); activeCallIdRef.current = loadingId; return; }
+    // Closing stops any reconnect read still out, so ask again: it may hold a newer call.
+    dismiss();
+    hydrateActive();
+  }, [dismiss, hydrateActive, show]);
   useCloseAfterHangup(activeCall, openedFromLinkRef, expire);
 
   const selectProperty = useCallback((propertyId) => loadDetail(activeCall?.call_id, propertyId), [activeCall?.call_id, loadDetail]);

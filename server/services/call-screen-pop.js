@@ -23,7 +23,7 @@ const { etDateString, addETDays } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { excludeHeld } = require('./visit-hold');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
-const { TERMINAL_CALL_STATUSES, callEndedAt } = require('../utils/call-timeline');
+const { TERMINAL_CALL_STATUSES, callStartedAt, callEndedAt } = require('../utils/call-timeline');
 const { QUARANTINE_WHERE_SQL } = require('./live-call-transcription');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { isCollectibleOwnInvoice, invoiceAmountDue } = require('./invoice-helpers');
@@ -420,7 +420,7 @@ async function buildScreenPopForCall(callRow, { propertyId = null, now = new Dat
   return {
     call_id: callRow.id,
     state: callStateOf(callRow, now.getTime()),
-    started_at: callRow.created_at || null,
+    started_at: callStartedAt(callRow),
     ended_at: hangupAt(callRow),
     caller_phone: callRow.from_phone || null,
     office_line: cleanText(meta.location || meta.dialed_label, 60),
@@ -437,7 +437,7 @@ async function buildScreenPopForCall(callRow, { propertyId = null, now = new Dat
 function buildScreenPopEvent(callRow, id, stage) {
   return {
     call_id: callRow.id, stage, state: stage === 'answered' ? 'live' : 'ringing',
-    started_at: callRow.created_at || new Date().toISOString(), ended_at: hangupAt(callRow), caller_phone: callRow.from_phone || null,
+    started_at: callStartedAt(callRow) || new Date(), ended_at: hangupAt(callRow), caller_phone: callRow.from_phone || null,
     caller_type: id.caller_type, caller_name: id.customer?.display_name || id.lead?.display_name || callRow.from_phone || 'New Caller',
     customer_id: id.customer?.id || null, lead_id: id.lead?.id || null, address: id.customer?.address || id.lead?.address || null,
   };

@@ -568,6 +568,24 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
       expect(bar()).toHaveTextContent('Live call');
     });
 
+    it.each([
+      ['the server answers with an error', async () => ({ ok: false, status: 500, json: async () => ({}) })],
+      ['the connection drops', async () => { throw new TypeError('Failed to fetch'); }],
+    ])('a tapped banner that cannot load leaves the current card working: %s', async (_label, failing) => {
+      const answer = global.fetch;
+      render(<MemoryRouter><CallScreenPop /><Link to="/admin/schedule?callPop=call-b">banner</Link></MemoryRouter>);
+      await signal({ state: 'ended', ended_at: iso(T0) });
+      global.fetch = vi.fn((url) => (url.endsWith('/active') ? answer(url) : failing()));
+      fireEvent.click(screen.getByText('banner'));
+      await pass(0);
+      expect(bar()).toHaveTextContent('Call ended');
+      global.fetch = answer;
+      server.detail['call-c'] = { caller_name: 'Newer Caller' };
+      await hangUp('call-c', T0 + MIN);
+      await signal({ call_id: 'call-c', state: 'ringing', started_at: iso(T0 + MIN) });
+      expect(bar()).toHaveTextContent('Newer Caller');
+    });
+
     it('starts the 15 minutes again when the banner is tapped while the ended card is still up', async () => {
       server.detail[CALL] = { state: 'ended', ended_at: iso(T0) };
       const link = `/admin/schedule?callPop=${CALL}`;

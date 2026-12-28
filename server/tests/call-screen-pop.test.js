@@ -210,6 +210,9 @@ describe('call end signal', () => {
     const activeAt = async (now) => (await listActiveScreenPopCalls({ now: new Date(now), db: jest.fn((table) => makeChain(table === 'call_log' ? [accepted] : [])) })).calls;
     expect(await activeAt('2035-01-02T15:18:00Z')).toMatchObject([{ call_id: CALL_ID, state: 'ended', ended_at: '2035-01-02T15:04:00.000Z' }]);
     expect(await activeAt('2035-01-02T15:20:00Z')).toEqual([]);
+    // A row first written when the call ended started earlier than it was written.
+    const late = { ...accepted, created_at: '2035-01-02T15:04:00Z', duration_seconds: 240, metadata: { ...accepted.metadata, source: 'status_callback', inserted_on_status: 'completed' } };
+    expect((await buildScreenPopForCall(late, { now: new Date('2035-01-02T15:05:00Z'), db: jest.fn(() => makeChain([])) })).started_at).toEqual(new Date('2035-01-02T15:00:00Z'));
     accepted.status = 'in-progress'; // a late write put the finished call back in flight
     expect(await activeAt('2035-01-02T15:20:00Z')).toEqual([]);
   });
