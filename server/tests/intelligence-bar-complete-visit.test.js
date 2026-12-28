@@ -535,3 +535,87 @@ describe('rodent trapping and mosquito visits', () => {
     expect(await preview(say({ tank_gallons: 3 }))).toMatchObject({ code: 'wrong_visit_type' });
   });
 });
+
+describe('termite treatments', () => {
+  const Short = require('../services/termite-treatment-fast-context');
+  let termite;
+  const say = (over) => ({ areas: undefined, pests: undefined, products: [{ name: 'Termidor SC' }], report: 'Treated around the home.', ...over });
+  const missing = async (over) => (await preview(say(over))).missing;
+  const bodyOf = async (over) => (await preview(say(over)))._version.body;
+  const RUN = { feet: 120, depth_ft: 1, notice_posted: true };
+
+  beforeEach(() => {
+    process.env.GATE_IB_COMPLETE_TERMITE = 'true';
+    jest.spyOn(require('../services/away-watch'), 'visitInAwayWatchWindow').mockResolvedValue(false);
+    row.service_type = 'Termite Trenching Service';
+    profile = { ...profile, category: 'termite', serviceKey: 'termite_trenching' };
+    termite = { ok: true, eligible: true, reason: null, bookedWork: 'trench', tracedFeet: null, quotedFeet: 118, homeFeet: 200, quotedDepthFt: 1,
+      service: { ...ctx.service, serviceKey: 'termite_trenching', serviceType: row.service_type, isRecurring: false },
+      products: [
+        { id: 't1', name: 'Termidor SC', formulation: 'SC', epa_reg_number: '7969-210', active_ingredient: 'Fipronil 9.1%' },
+        { id: 't2', name: 'Termidor Foam', formulation: 'foam', epa_reg_number: '499-563', active_ingredient: 'Fipronil 0.005%' },
+        { id: 't3', name: 'Mystery Termiticide', formulation: 'SC', epa_reg_number: '1-2' }],
+    };
+    jest.spyOn(Short, 'buildTermiteTreatmentFastContext').mockImplementation(async () => termite);
+  });
+  afterEach(() => { delete process.env.GATE_IB_COMPLETE_TERMITE; });
+
+  test('a trench job asks for the feet, the depth and the notice, and names what is on file', async () => {
+    expect(await missing()).toEqual(['how many feet were treated (118 on file)', 'how many feet deep (1 quoted)', 'whether the treatment notice is posted']);
+    expect(await missing({ termite: { ...RUN, notice_posted: false } })).toEqual(['to post the notice first, then say it is posted']);
+    expect(await missing({ products: undefined, termite: RUN })).toEqual(['which products were used, and how much of each']);
+  });
+
+  test('the gallons come from the feet and depth, and the glasses read them back', async () => {
+    const card = await preview(say({ termite: RUN }));
+    expect(card.products).toMatchObject([{ name: 'Termidor SC', amount: '38.4 fl oz', method: 'soil drench in 48 gallons of 0.06% mix', over_limit: false }]);
+    expect(card._version.body.products).toEqual([expect.objectContaining({ productId: 't1', applicationMethod: 'soil_drench', totalAmount: 38.4, amountUnit: 'fl_oz', rate: 0.8, rateUnit: 'fl_oz/gal', areaValue: 120, areaUnit: 'linear_ft' })]);
+    expect(plainCard({ toolName: 'complete_visit', params: INPUT, preview: card, contract: contract(card) }).aloud)
+      .toMatch(/38\.4 fluid ounces of Termidor SC, soil drench in 48 gallons of 0\.06% mix\. Trenching, 120 feet, 1 foot deep\. Notice posted\./);
+  });
+
+  test('gallons he says win, a stronger mix is his to say, and ounces of concentrate are never taken for gallons', async () => {
+    const said = (amount, unit, more) => ({ products: [{ name: 'Termidor SC', amount, unit }], termite: { ...RUN, ...more } });
+    expect((await bodyOf(said(40, 'gal'))).products[0].totalAmount).toBe(32);
+    expect((await bodyOf(said(40, 'gal', { strength: '0.125%' }))).products[0]).toMatchObject({ rate: 1.6, totalAmount: 64 });
+    expect((await bodyOf({ tank_gallons: 40, termite: RUN })).products[0].totalAmount).toBe(32);
+    expect(await missing(said(32, 'oz'))).toEqual(['how many gallons of Termidor SC mix']);
+  });
+
+  test('with two products the gallons are asked for, never split', async () => {
+    const both = [{ name: 'Termidor SC' }, { name: 'Termidor Foam', amount: 20, unit: 'oz' }];
+    expect(await missing({ products: both, termite: RUN })).toEqual(['how many gallons of Termidor SC mix']);
+    both[0] = { name: 'Termidor SC', amount: 48, unit: 'gal' };
+    expect((await bodyOf({ products: both, termite: RUN })).products.map((p) => p.applicationMethod)).toEqual(['soil_drench', 'foam']);
+  });
+
+  test('foam and drilled work ask no feet; a mix there needs its gallons', async () => {
+    termite.bookedWork = 'foam';
+    const foam = [{ name: 'Termidor Foam', amount: 20, unit: 'oz' }];
+    expect(await missing({ products: foam })).toEqual(['whether the treatment notice is posted']);
+    const { structuredFindings, products } = await bodyOf({ products: foam, termite: { notice_posted: false, areas: ['Wall void'], kind: 'Drywood termites' } });
+    expect(structuredFindings.values).toMatchObject({ treatment_method: 'Foam / void injection', posted_notice: 'No', target_termite: 'Drywood termites', areas_treated: 'Wall void' });
+    expect(structuredFindings.values).not.toHaveProperty('linear_feet_or_stations');
+    expect(products[0]).toMatchObject({ applicationArea: 'Wall void', targets: ['Drywood termites'] });
+    expect(await missing({ termite: { work: 'drill', notice_posted: true } })).toEqual(['how many gallons of Termidor SC mix']);
+  });
+
+  test('a product with no strength on file goes to the phone, and off, the visit is refused', async () => {
+    expect(await preview(say({ products: [{ name: 'Mystery Termiticide', amount: 2, unit: 'oz' }], termite: RUN }))).toMatchObject({ code: 'own_questions' });
+    delete process.env.GATE_IB_COMPLETE_TERMITE;
+    ctx.eligible = false;
+    expect(await preview(say({ termite: RUN }))).toMatchObject({ code: 'wrong_visit_type' });
+  });
+
+  test('every value it can record is one the typed form accepts', async () => {
+    const { validateTypedFindings } = require('../services/service-report/activity-indicators');
+    const { termite: fields } = require('../services/intelligence-bar/complete-visit-tools').COMPLETE_VISIT_TOOLS[0].input_schema.properties;
+    const of = (key) => fields.properties[key].items.enum;
+    for (const work of fields.properties.work.enum) {
+      for (const kind of fields.properties.kind.enum) {
+        const { structuredFindings } = await bodyOf({ products: [{ name: 'Termidor SC', amount: 10, unit: 'gal' }], termite: { ...RUN, work, kind, evidence: of('evidence'), areas: of('areas') } });
+        expect(validateTypedFindings({ ...structuredFindings, enforceRequired: true })).toMatchObject({ ok: true, missing: [] });
+      }
+    }
+  });
+});

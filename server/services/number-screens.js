@@ -214,4 +214,4 @@ const SCREENS = [
 const SCREEN_CHECKS = SCREENS.map(([key, name, read, money]) => [key, `${name} on every screen`,
   async (_conn, now) => judge(name, { months: finished(now), ...await read(now) }, money)]);
 
-module.exports = { SCREEN_CHECKS, judge };
+module.exports = { SCREEN_CHECKS, judge, screen };

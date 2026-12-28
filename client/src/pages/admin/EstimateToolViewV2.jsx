@@ -2079,9 +2079,6 @@ function WaveGuardSetupWaiverControl({ checked, reason, applicable, onToggle, on
         />
         <span>
           <span className="font-medium">Waive $99 WaveGuard setup fee</span>
-          <span className="block text-14 text-ink-secondary">
-            Admin only — removes the $99 setup fee from this estimate and the first invoice.
-          </span>
         </span>
       </label>
       {checked && !applicable && (
@@ -7913,12 +7910,6 @@ function EstimateToolViewV2({
                       />
                     </>
                   )}</OfficeOnly>
-                  <div className="text-14 text-ink-secondary mt-2">
-                    Adds a one-time Cockroach Treatment line to recurring pest. This is not a recurring per-visit multiplier.
-                    {form.roachModifier && form.roachModifier !== "NONE"
-                      ? " Leave the override blank to use the engine's footprint-bracket price."
-                      : ""}
-                  </div>
                 </div>
               )}
               <CheckboxV2 k="svcTs" label="Tree & Shrub" />{" "}
@@ -8698,19 +8689,11 @@ function EstimateToolViewV2({
                     />
                     Add exterior flea treatment
                   </label>
-                  <div className="mb-3 text-14 text-ink-secondary leading-snug">
-                    Exterior treatment focuses on likely flea zones such as shaded pet areas, fence lines, under decks, foundation edges, and landscape beds.
-                  </div>
                   {form.svcFleaExterior && (
                     <>
                       <div className="flex items-center justify-between gap-3 mb-2">
-                        <div>
-                          <div className="text-14 font-medium text-zinc-900">
-                            Treatable Lawn Area
-                          </div>
-                          <div className="mt-0.5 text-14 text-ink-secondary leading-snug">
-                            Price exterior flea treatment based on treatable turf and yard area, not the full property lot.
-                          </div>
+                        <div className="text-14 font-medium text-zinc-900">
+                          Treatable lawn area
                         </div>
                         <Badge variant="neutral" className="text-14 u-nums">
                           Max {fleaExteriorMaxSqFt.toLocaleString()} sf
@@ -9020,7 +9003,7 @@ function EstimateToolViewV2({
               {form.svcRodentTrap && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
                   <div className="text-14 text-zinc-600 mb-3">
-                    Standard plan — $350 flat, covers the setup visit + 1 trap check. Visit 3+ is booked as Rodent Trap Check - Additional (catalog price).
+                    $350: setup and 1 trap check. More checks cost extra.
                   </div>
                   <CheckboxV2 k="rodentTrappingEmergency" label="Emergency surcharge" />
                 </div>
@@ -9233,22 +9216,15 @@ function EstimateToolViewV2({
                     </span>{" "}
                   </label>{" "}
                   {silverBundleCandidate && (
-                    <div className="mb-3 p-3 rounded-xs border-hairline border-zinc-300 bg-white">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="text-14 text-ink-secondary">
-                          Recalculates server pricing with WaveGuard Silver (10% off) and unlocks Good / Better / Best options before you send.
-                        </div>
-                        <Button
-                          type="button"
-                          variant="primary"
-                          disabled={generating}
-                          onClick={handleAddSilverBundleOption}
-                          className="shrink-0"
-                        >
-                          {silverBundleCandidate.buttonLabel}
-                        </Button>
-                      </div>
-                    </div>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      disabled={generating}
+                      onClick={handleAddSilverBundleOption}
+                      className="mb-3 w-full sm:w-auto"
+                    >
+                      {silverBundleCandidate.buttonLabel}
+                    </Button>
                   )}
                   {estimate?.offerTiersAvailable === true && (
                     <label className="ui-choice-label flex items-start gap-2 cursor-pointer text-14 text-zinc-900 select-none mb-2">
@@ -9616,9 +9592,6 @@ function EstimateToolViewV2({
                     <details className="border-hairline border-zinc-300 rounded-sm bg-white mb-2">
                       <summary className="cursor-pointer px-4 py-3 text-14 font-medium text-zinc-900 list-none border-b-hairline border-zinc-200">
                         Estimator engine details
-                        <span className="block text-14 font-normal text-ink-secondary mt-1">
-                          Property summary, pricing modifiers, production diagnostics, and raw program tiers.
-                        </span>
                       </summary>
                       <div className="p-4">
                     {/* Summary Card */}

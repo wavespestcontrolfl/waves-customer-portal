@@ -148,6 +148,7 @@ const SELECTORS = [
   { key: 'GEMINI_STATION_PLACEMENT', env: 'MODEL_GEMINI_STATION_PLACEMENT', description: 'Bait station placement from a county aerial photo, batch API (owner 2026-12-24; dark behind GATE_STATION_AI_PLACEMENT)', accepts: { providers: ['gemini'], cap: 'vision' }, lock: { kind: 'provider', label: 'Provider-specific', detail: 'batch photo reading' } },
   { key: 'GEMINI_LAWN_CARDS', env: 'MODEL_GEMINI_LAWN_CARDS', description: 'Lawn assessment cards: reads the photos (dark: GATE_LAWN_ASSESSMENT_CARDS)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'LAWN_CARDS_EXPERT', env: 'MODEL_LAWN_CARDS_EXPERT', description: 'Lawn assessment cards: says what is wrong with the lawn and words it (dark: GATE_LAWN_ASSESSMENT_CARDS)', accepts: { providers: ['anthropic'], cap: 'vision', deep: true } },
+  { key: 'DASHBOARD_READER', env: 'MODEL_DASHBOARD_READER', description: 'Dashboard chart headlines and the morning number check (owner 2026-12-28: Opus 5.6; dark: GATE_DASHBOARD_READER)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'GEMINI_WALKTHROUGH_PHOTOS', env: 'MODEL_GEMINI_WALKTHROUGH_PHOTOS', description: 'Estimate walkthrough photo AI caption drafts (allowlisted Gemini vision only; dark behind GATE_ESTIMATE_PHOTO_WALKTHROUGH_AI)', accepts: { providers: ['gemini'], cap: 'vision', catalogOnly: true, allowedIds: MODELS.WALKTHROUGH_PHOTO_AI_ALLOWED_MODELS } },
   { key: 'GEMINI_PHOTO_ID_PLANT', env: 'MODEL_GEMINI_PHOTO_ID_PLANT', description: 'App lawn + tree/shrub/palm Photo ID (Gemini-only, owner 2026-10-02)', accepts: { providers: ['gemini'], cap: 'vision' } },
   { key: 'GEMINI_VISION_FALLBACK', env: 'GEMINI_VISION_FALLBACK_MODEL', description: 'Gemini photo retry model', accepts: { providers: ['gemini'], cap: 'vision' } },
@@ -187,6 +188,7 @@ const ROUTE_SELECTOR = {
   lawnCardsLook: 'GEMINI_LAWN_CARDS',
   lawnCardsExpert: 'LAWN_CARDS_EXPERT',
   lawnCardsWriter: 'LAWN_CARDS_EXPERT',
+  dashboardReader: 'DASHBOARD_READER',
 };
 const POLICY_SELECTOR = {
   report: { primary: 'OPENAI_REPORT_WRITER', fallback: 'FLAGSHIP' },
@@ -262,7 +264,7 @@ const R = (route) => ({ kind: 'route', key: route });
 const P = (policy, leg) => ({ kind: 'policy', key: policy, leg });
 const E = (env, ref, opts = {}) => ({ kind: 'env', env, ref, live: !!opts.live, parse: opts.parse || null, catalogOnly: !!opts.catalogOnly, allowed: opts.allowed || null });
 // D(env | [env, ...aliases], literal): the call site reads the first set var
-// in order (property records: OPENAI_PROPERTY_MODEL || OPENAI_MODEL || 'gpt-5-mini').
+// in order (property records: OPENAI_PROPERTY_MODEL || OPENAI_MODEL || 'gpt-6.1-terra').
 // The composer writes the FIRST (specific) name; aliases only report.
 //   opts.parse(value)  when the env value is not a bare model id (the image
 //                      chain "gpt-image-2,gemini-image-best"): returns the
@@ -404,6 +406,7 @@ const LANES = [
   L('job_screen', 'Job application screening', 'job-application-screen.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback'), { inbound: true }),
   L('fast_complete_voice_fill', 'Fast Complete voice fill', 'fast-complete-voice-fill.js', 'fastText', T('FAST'), null, { inbound: true, note: 'GATE_FAST_COMPLETE_VOICE_FILL; technician speech mapped onto sheet choices, validated in code' }),
   L('siteone_deal_end_date', 'SiteOne deals bell · offer end date', 'procurement/siteone-deal-end-date.js', 'fastText', T('DEAL_END_DATE'), null, { inbound: true, note: 'GATE_SITEONE_DEAL_AI_END_DATE; the quoted words must be in the email, checked in code' }),
+  L('dashboard_reader', 'Dashboard headlines and morning number check', 'dashboard-reader.js, dashboard-facts.js', 'deep', R('dashboardReader'), null, { note: 'GATE_DASHBOARD_READER, dark; once a day, at most $0.50; no answer = the fixed-rule headlines and no notes in the email' }),
   L('footprint_claim', 'Service-footprint claim classifier', 'content/footprint-claim-classifier.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback')),
   L('business_name_confirm', 'Competitor business-name confirmation', 'content/business-name-confirmer.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback')),
   L('photo_subject_confirm', 'Blog brief single-subject photo confirmation', 'content/photo-subject-confirmer.js', 'fastText', P('fastStructured', 'primary'), P('fastStructured', 'fallback')),
@@ -484,7 +487,7 @@ const LANES = [
   // Satellite confidence stays 'single_model'; V2 retains one source's
   // measurement provenance rather than claiming multi-provider agreement.
   L('satellite', 'Satellite / aerial property analysis', 'roof-entry-read.js, config/models.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), P('estimateVision', 'fallback'), { inbound: true, geminiFoldsSystem: true, note: 'Gemini → Sol fallback, stopping at the first schema-valid result' }),
-  L('property_trio', 'Property lookup trio (stories, roof)', 'property-lookup/ai-property-lookup.js', 'multimodal', T('WORKHORSE'), E('GEMINI_PROPERTY_MODEL', T('GEMINI_VISION_BEST')), { fanout: true, inbound: true, geminiFoldsSystem: true, also: [D(['OPENAI_PROPERTY_MODEL', 'OPENAI_MODEL'], 'gpt-5-mini', { accepts: { providers: ['openai'], cap: 'vision' } })], note: 'consensus of the three legs' }),
+  L('property_trio', 'Property lookup trio (stories, roof)', 'property-lookup/ai-property-lookup.js', 'multimodal', T('WORKHORSE'), E('GEMINI_PROPERTY_MODEL', T('GEMINI_VISION_BEST')), { fanout: true, inbound: true, geminiFoldsSystem: true, also: [D(['OPENAI_PROPERTY_MODEL', 'OPENAI_MODEL'], 'gpt-6.1-terra', { accepts: { providers: ['openai'], cap: 'vision' } })], note: 'consensus of the three legs' }),
   L('property_v2_vision', 'Property lookup v2 · vision legs', 'routes/property-lookup-v2.js, config/models.js', 'multimodal', E('GEMINI_VISION_MODEL', T('GEMINI_VISION_BEST')), P('estimateVision', 'fallback'), { inbound: true, geminiFoldsSystem: true, note: 'Gemini → Sol fallback, stopping at the first schema-valid result' }),
   L('turf_ocr', 'Turf-height gauge OCR', 'turf-height-ocr.js', 'multimodal', E('GEMINI_TURF_OCR_MODEL', T('GEMINI_VISION_BEST')), null, { fanout: true, inbound: true, geminiFoldsSystem: true, also: [T('VISION')], note: 'Claude + Gemini in parallel; consensus of both readings' }),
   L('photo_scoring', 'Completion photo scoring', 'routes/admin-dispatch.js, config/models.js', 'multimodal', P('photoCaptions', 'primary'), P('photoCaptions', 'fallback'), { inbound: true, geminiFoldsSystem: true, note: 'All non-lawn service report photos (owner 2026-12-16): Gemini 4 Neon (30s cap -> 3.8 Flash retry) -> GPT-6.2 Sol backup; own selector MODEL_GEMINI_REPORT_PHOTOS' }),
@@ -503,8 +506,8 @@ const LANES = [
   L('image_screen', 'Generated image screen', 'content/hero-alt-vision.js', 'multimodal', P('imageScreen', 'primary'), P('imageScreen', 'fallback'), { note: 'blog image text/logo/uniform/van check; Sol first, Claude VISION backs it up' }),
   L('wdo_project_brief', 'WDO project brief + treatment-photo read', 'routes/admin-projects.js', 'multimodal', P('visionAnalysis', 'primary'), P('visionAnalysis', 'fallback'), { note: 'text-only briefs ride contentDraft' }),
   L('invoice_pdf', 'Vendor invoice PDF processing', 'email/invoice-processor.js', 'multimodal', T('ROUTINE'), null, { inbound: true }),
-  L('contact_dictation', 'Contact dictation decoder', 'contact-dictation.js', 'multimodal', D('GEMINI_CONTACT_DECODER_MODEL', 'gemini-2.5-pro', { live: true, accepts: { providers: ['gemini'], cap: 'text' } }), null, { inbound: true, geminiFoldsSystem: true }),
-  L('address_recovery', 'Address street recovery', 'address-validation/recovery.js', 'multimodal', D('GEMINI_RECOVERY_MODEL', 'gemini-2.5-pro', { live: true, accepts: { providers: ['gemini'], cap: 'text' } }), null, { inbound: true, geminiFoldsSystem: true }),
+  L('contact_dictation', 'Contact dictation decoder', 'contact-dictation.js', 'multimodal', D('GEMINI_CONTACT_DECODER_MODEL', 'gemini-3.8-flash', { live: true, accepts: { providers: ['gemini'], cap: 'text' } }), null, { inbound: true, geminiFoldsSystem: true }),
+  L('address_recovery', 'Address street recovery', 'address-validation/recovery.js', 'multimodal', D('GEMINI_RECOVERY_MODEL', 'gemini-3.8-flash', { live: true, accepts: { providers: ['gemini'], cap: 'text' } }), null, { inbound: true, geminiFoldsSystem: true }),
 
   // ── Customer voice ──
   L('sms_draft', 'SMS auto-reply draft (routine)', 'sms-shadow-drafter.js', 'voice', R('smsDraftDefault'), P('highStakes', 'fallback'), { inbound: true }),
@@ -628,11 +631,11 @@ const LANES = [
 
   // ── Specialized / locked ──
   L('call_extraction', 'Call extraction V2', 'call-recording-processor.js', 'locked',
-    S('CALL_EXTRACTION_PROVIDER', { openai: D('CALL_EXTRACTION_MODEL', 'gpt-5.6-sol'), anthropic: T('CALL_EXTRACTION_ANTHROPIC'), gemini: D('GEMINI_EXTRACTION_MODEL', 'gemini-2.5-pro') }),
+    S('CALL_EXTRACTION_PROVIDER', { openai: D('CALL_EXTRACTION_MODEL', 'gpt-5.6-sol'), anthropic: T('CALL_EXTRACTION_ANTHROPIC'), gemini: D('GEMINI_EXTRACTION_MODEL', 'gemini-3.8-flash') }),
     null, { inbound: true, geminiFoldsSystem: () => require('../config/feature-gates').callExtractionSystemPromptLive() !== true, lock: LOCK.benchmark('25-call bake-off 2026-07-18 · run a new bake-off to move it'), note: 'CALL_EXTRACTION_PROVIDER=openai|anthropic|gemini picks the primary; kill = gemini' }),
-  L('call_extraction_v1', 'Call extraction V1 (runs first; V2 above is the gated shadow)', 'call-recording-processor.js', 'locked', D('GEMINI_EXTRACTION_V1_MODEL', 'gemini-3.5-flash', { accepts: { providers: ['gemini'], cap: 'text' } }), T('CALL_EXTRACTION_ANTHROPIC'), { inbound: true, geminiFoldsSystem: true, lock: LOCK.benchmark('authoritative extractor until V2 is promoted'), note: 'A Gemini provider failure retries the same prompt on Claude (this fallback), then OpenAI (CALL_EXTRACTION_MODEL)' }),
-  L('transcription', 'Call transcription (primary + long-call verifier)', 'call-recording-processor.js', 'locked', D('OPENAI_TRANSCRIPTION_MODEL', 'gpt-transcribe'), D('GEMINI_TRANSCRIPTION_MODEL', 'gemini-3.5-flash'), { inbound: true, geminiFoldsSystem: true, lock: LOCK.provider('audio pipeline with its own validation') }),
-  L('transcript_label', 'Transcript speaker relabeling', 'call-recording-processor.js', 'locked', D(['OPENAI_TRANSCRIPT_LABEL_MODEL', 'OPENAI_MODEL'], 'gpt-5-mini'), null, { lock: LOCK.provider('audio pipeline') }),
+  L('call_extraction_v1', 'Call extraction V1 (runs first; V2 above is the gated shadow)', 'call-recording-processor.js', 'locked', D('GEMINI_EXTRACTION_V1_MODEL', 'gemini-3.6-flash', { accepts: { providers: ['gemini'], cap: 'text' } }), T('CALL_EXTRACTION_ANTHROPIC'), { inbound: true, geminiFoldsSystem: true, lock: LOCK.benchmark('authoritative extractor until V2 is promoted'), note: 'A Gemini provider failure retries the same prompt on Claude (this fallback), then OpenAI (CALL_EXTRACTION_MODEL)' }),
+  L('transcription', 'Call transcription (primary + long-call verifier)', 'call-recording-processor.js', 'locked', D('OPENAI_TRANSCRIPTION_MODEL', 'gpt-transcribe'), D('GEMINI_TRANSCRIPTION_MODEL', 'gemini-3.6-flash'), { inbound: true, geminiFoldsSystem: true, lock: LOCK.provider('audio pipeline with its own validation') }),
+  L('transcript_label', 'Transcript speaker relabeling', 'call-recording-processor.js', 'locked', D(['OPENAI_TRANSCRIPT_LABEL_MODEL', 'OPENAI_MODEL'], 'gpt-6.1-terra'), null, { lock: LOCK.provider('audio pipeline') }),
   L('contact_pass', 'Second contact-pass STT (spelled emails, addresses)', 'call-contact-pass.js', 'locked', D('OPENAI_CONTACT_PASS_MODEL', 'gemini-transcribe-1', { live: true }), LIT('gpt-transcribe'), { inbound: true, lock: LOCK.benchmark('30-call replay 2026-12-22: Google corrected 4 details the first listen got wrong, gpt-4o-transcribe 3, gpt-transcribe 0'), note: 'OPENAI_CONTACT_PASS_MODEL=gpt-transcribe moves it off Google without a deploy' }),
   L('call_sound_check', 'Call sound check (listens to the recording)', 'call-sound-check.js', 'locked', R('callSoundCheck'), null, { inbound: true, geminiFoldsSystem: true, lock: LOCK.provider('audio input'), note: 'GATE_CALL_SOUND_CHECK; notes only, saved on the call; no second provider hears audio' }),
   L('station_placement', 'Bait stations planned from a county photo', 'station-placement.js', 'locked', T('GEMINI_STATION_PLACEMENT'), null, { lock: LOCK.provider('batch photo reading'), note: 'GATE_STATION_AI_PLACEMENT; batch API at half price, $1 a month cap; no answer = blank map and an office alert' }),
@@ -846,6 +849,7 @@ const LANE_AREA = {
   job_screen: 'office',
   fast_complete_voice_fill: 'office',
   siteone_deal_end_date: 'office',
+  dashboard_reader: 'office',
 };
 // One line a person reads to know what the lane does.
 const LANE_DESCRIBE = {
@@ -1024,6 +1028,7 @@ const LANE_DESCRIBE = {
   job_screen: 'Screens job applications',
   fast_complete_voice_fill: 'Maps what a tech said onto the Fast Complete sheet',
   siteone_deal_end_date: 'Reads each SiteOne deal email\'s end date for the Monday deals bell (dark: GATE_SITEONE_DEAL_AI_END_DATE)',
+  dashboard_reader: 'Writes the Dashboard\'s chart headlines each morning and says which numbers look wrong (dark: GATE_DASHBOARD_READER)',
 };
 // Continuity = what catches a regression after a model switch.
 //   judged    an LLM judge / replay eval scores output against human truth

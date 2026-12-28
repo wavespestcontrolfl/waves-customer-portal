@@ -1,0 +1,61 @@
+{
+  "verticalGalPerFtPerFtDepth": 0.4,
+  "products": {
+    "termidor sc": {
+      "label": "Termidor SC",
+      "kind": "soil_liquid",
+      "concentrationPct": "0.060",
+      "concentrateOzPerGal": 0.8
+    },
+    "taurus sc": {
+      "label": "Taurus SC",
+      "kind": "soil_liquid",
+      "concentrationPct": "0.060",
+      "concentrateOzPerGal": 0.8
+    },
+    "navigator sc": {
+      "label": "Navigator SC",
+      "kind": "soil_liquid",
+      "concentrationPct": "0.060",
+      "concentrateOzPerGal": 0.8
+    },
+    "talstar p": {
+      "label": "Talstar P",
+      "kind": "soil_liquid",
+      "concentrationPct": "0.060",
+      "concentrateOzPerGal": 1
+    },
+    "lesco crosscheck plus": {
+      "label": "LESCO Crosscheck Plus",
+      "kind": "soil_liquid",
+      "concentrationPct": "0.060",
+      "concentrateOzPerGal": 1,
+      "volumeAdjustment": {
+        "concentrationPct": 0.12,
+        "label": "0.12%",
+        "volumeFactor": 0.5,
+        "concentrateOzPerGal": 2
+      }
+    },
+    "premise 2": {
+      "label": "Premise 2",
+      "kind": "soil_liquid",
+      "concentrationPct": "0.050"
+    },
+    "trelona atbs": {
+      "label": "Trelona ATBS",
+      "kind": "bait",
+      "note": "Trelona ATBS is a bait system — finished-solution concentration and gallons do not apply."
+    },
+    "trelona atbb": {
+      "label": "Trelona ATBS",
+      "kind": "bait",
+      "note": "Trelona ATBS is a bait system — finished-solution concentration and gallons do not apply."
+    },
+    "bora-care": {
+      "label": "Bora-Care",
+      "kind": "wood_treatment",
+      "note": "Bora-Care is a direct wood treatment (1:1 dilution) — soil concentration and gallons do not apply."
+    }
+  }
+}

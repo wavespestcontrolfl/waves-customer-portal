@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import FieldAiScoreboardTab from './FieldAiScoreboardTab';
 
@@ -67,6 +67,33 @@ describe('FieldAiScoreboardTab', () => {
       method: 'POST',
       body: JSON.stringify({ grassType: 'zoysia', confirmedAsOf: '2026-12-01T12:00:00.000Z' }),
     }));
+  });
+
+  it('reads again on return to the page, and an older read never brings back a confirmed lawn', async () => {
+    const lawn = { customerId: 'cust-1', customerName: 'Alex Sample', address: '100 Example Ln', currentGrass: null, latestPhotoUrl: null };
+    const other = { ...lawn, customerId: 'cust-2', customerName: 'Blake Sample' };
+    const lists = { totalActiveLawns: 2, unconfirmedCount: 2, lawns: [lawn, other] };
+    let hold = null;
+    let reads = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (url.endsWith('/unconfirmed-grass-lawns')) {
+        reads += 1;
+        if (reads === 2) await new Promise((resolve) => { hold = resolve; });
+        return { ok: true, json: async () => lists };
+      }
+      if (url.endsWith('/scoreboard')) return { ok: true, json: async () => ({ asOfDate: '2027-01-15', closeUp: {} }) };
+      return { ok: true, json: async () => ({ ok: true }) };
+    });
+    render(<FieldAiScoreboardTab token="tok-admin" />);
+    await screen.findByText('Alex Sample');
+    expect(screen.queryByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
+    fireEvent.focus(window);
+    await waitFor(() => expect(reads).toBe(2));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Zoysia' })[0]);
+    await waitFor(() => expect(screen.queryByText('Alex Sample')).not.toBeInTheDocument());
+    await act(async () => hold());
+    expect(screen.queryByText('Alex Sample')).not.toBeInTheDocument();
+    expect(screen.getByText('Blake Sample')).toBeInTheDocument();
   });
 
   it('loads signed flag photo card when flagPhoto query param is present', async () => {
