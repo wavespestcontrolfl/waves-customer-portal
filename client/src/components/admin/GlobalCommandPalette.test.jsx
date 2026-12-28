@@ -91,7 +91,7 @@ it.each([false, true])('retains a task receipt after confirmation when its statu
   await mount();
   submit('Update this customer');
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm', exact: true }));
-  await screen.findByText('Status unavailable: Unavailable');
+  await screen.findByText('Couldn\'t check the latest status.');
   expect(screen.getByText('✓ Done', { exact: true })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Confirm', exact: true })).not.toBeInTheDocument();
   down = false;
@@ -1005,6 +1005,20 @@ describe('answer choice buttons', () => {
     expect(buttons()).not.toBeInTheDocument();
   });
 
+  it('an expired card whose status check fails says so once, with one Refresh', async () => {
+    fetchMock.mockImplementation(async url => {
+      if (url.endsWith('/query')) return ok({ taskId: 'task-a', taskState: 'awaiting_approval', response: 'Prepared.', pendingActions: [{ ...card, expiresInMs: 0 }] });
+      if (url.includes('/tasks/task-a?')) return { ok: false, status: 503, json: async () => ({ error: 'Unavailable' }) };
+      return ok({ actions: [], tasks: [], threads: [], thread: null });
+    });
+    await mount();
+    submit('Save a note');
+    await screen.findByText('This card expired.');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    expect(await screen.findAllByText("Couldn't check the latest status.")).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Refresh' })).toHaveLength(1);
+  });
+
   it('a failed task refresh does not bring the buttons back under its error', async () => {
     fetchMock.mockImplementation(async url => {
       if (url.endsWith('/query')) return question({ taskId: 'task-a', taskState: 'running', pendingActions: [], receipts: [] });
@@ -1015,7 +1029,7 @@ describe('answer choice buttons', () => {
     submit('Set the price');
     await screen.findByRole('group', { name: 'Answer choices' });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
-    await screen.findByText('Status unavailable: Unavailable');
+    await screen.findByText('Couldn\'t check the latest status.');
     expect(buttons()).not.toBeInTheDocument();
   });
 

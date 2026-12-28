@@ -51209,12 +51209,6 @@
           "guards": []
         },
         {
-          "line": 1282,
-          "method": "GET",
-          "path": "/qr/:locationId",
-          "guards": []
-        },
-        {
           "line": 1317,
           "method": "GET",
           "path": "/competitors",

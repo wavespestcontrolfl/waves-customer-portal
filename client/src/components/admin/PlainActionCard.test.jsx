@@ -58,6 +58,14 @@ it('a refusal with no reason says the reason is not known', async () => {
   expect(await screen.findByText('The bar was not told why.')).toBeVisible();
 });
 
+it('an expired card says so and what it was for, with nothing left to confirm or open', () => {
+  render(<PendingActionsCard actions={[{ ...action, receipt: { outcome: 'expired', result: null } }]} />);
+  expect(screen.getByText('This card expired.')).toBeVisible();
+  expect(screen.getByText("Move Sam Rivera's pest visit")).toBeVisible();
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(document.querySelector('details')).toBeNull();
+});
+
 it('an unknown outcome offers only a check', async () => {
   await tap({ success: false, outcome: 'outcome_unknown', result: null });
   expect(await screen.findByText("I don't know if that saved.")).toBeVisible();
