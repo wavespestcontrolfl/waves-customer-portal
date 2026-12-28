@@ -61,7 +61,7 @@ let mockPg;
 jest.setTimeout(120000);
 
 postgres('complete_visit on real Postgres', () => {
-  const GATES = ['GATE_IB_PLATFORM', 'GATE_IB_COMPLETE_VISIT', 'GATE_RESERVICE_ASKS'];
+  const GATES = ['GATE_IB_PLATFORM', 'GATE_IB_COMPLETE_VISIT', 'GATE_IB_COMPLETE_TREE_LAWN', 'GATE_RESERVICE_ASKS'];
   const saved = {}; const made = [];
   const product = { id: randomUUID(), name: `Fixture Barrier ${randomUUID().slice(0, 8)}` };
   let tool; let techId;
@@ -158,6 +158,26 @@ postgres('complete_visit on real Postgres', () => {
     expect(await printed(record.id)).toBe('Treated the outside of the home for ants.');
     const frozen = (typeof record.service_data === 'string' ? JSON.parse(record.service_data) : record.service_data).reserviceAsks;
     expect(frozen.answers).toEqual({ [asked.customer_reported[0].item_id]: { answer: 'treated', productIds: [product.id] } });
+  });
+
+  test.each([
+    ['tree_shrub_6week', { method: 'foliar_spray' }, {}, 'foliar_spray', null],
+    ['lawn_re_service', { method: 'broadcast_spray', sqft: 5000 }, { is_recurring: false, is_callback: true }, 'broadcast_spray', 5000],
+  ])('%s: completes with its own findings, prints the approved report and texts once', async (key, applied, visit, method, sqft) => {
+    const f = await seed(key, { visit });
+    const extra = { areas: undefined, products: [{ name: product.name, amount: 4, unit: 'oz', ...applied }], report: 'Treated the plants and grass at the front.' };
+    const card = await run(f, null, extra);
+    expect(card).toMatchObject({ preview: true });
+    expect(await statusOf(f)).toBe('confirmed');
+    expect(await run(f, card, extra)).toMatchObject({ success: true });
+    expect(await statusOf(f)).toBe('completed');
+    const record = await mockPg('service_records').where({ customer_id: f.customerId }).first();
+    const line = await mockPg('service_products').where({ service_record_id: record.id }).first();
+    expect(line).toMatchObject({ product_name: product.name, amount_unit: 'fl_oz', application_method: method });
+    expect([Number(line.total_amount), line.area_value == null ? null : Number(line.area_value)]).toEqual([4, sqft]);
+    expect(await printed(record.id)).toBe('Treated the plants and grass at the front.');
+    expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+    expect(await mockPg('invoices').where({ customer_id: f.customerId })).toHaveLength(card.bill.invoice ? 1 : 0);
   });
 
   test.each(['pest_rodent_quarterly', 'pest_termite_bait_quarterly', 'pest_initial_german_knockdown', 'german_roach'])('%s is sent to its own sheet', async (key) => {

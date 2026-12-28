@@ -147,7 +147,11 @@ test('the areas and methods offered are the pest sheet’s own', () => {
   const Voice = require('../services/fast-complete-voice-fill');
   const { areas, products } = COMPLETE_VISIT_TOOLS[0].input_schema.properties;
   expect(areas.items.enum).toEqual([...Voice.PEST_SHEET_AREAS]);
-  expect([...products.items.properties.method.enum].sort()).toEqual([...Voice.PEST_SHEET_PRODUCT_METHODS].sort());
+  const Lines = require('../services/intelligence-bar/complete-visit-lines');
+  expect([...Lines.PEST.methods].sort()).toEqual([...Voice.PEST_SHEET_PRODUCT_METHODS].sort());
+  const lawn = require('../services/lawn-reservice-fast-context').lawnMethodChoices().map((choice) => choice.value);
+  expect(lawn).toEqual(expect.arrayContaining(Lines.LAWN_RESERVICE.methods));
+  expect(new Set(products.items.properties.method.enum)).toEqual(new Set([Lines.PEST, Lines.TREE_SHRUB, Lines.LAWN_RESERVICE].flatMap((line) => line.methods)));
 });
 
 test('asks for everything that was not said, and never fills any of it in', async () => {
@@ -331,5 +335,84 @@ describe('the card read out in the glasses', () => {
     expect((await confirm(await preview())).aloud).toBe('The visit is finished, but no invoice was made. Look at your phone.');
     bill = { found: true, prediction: 'confident', will_invoice: false, collection: null, reason: 'Covered', notes: [] };
     expect(await confirm(await preview())).not.toHaveProperty('aloud');
+  });
+});
+
+describe('tree & shrub visits and lawn re-services', () => {
+  const Tree = require('../services/tree-shrub-fast-context');
+  const Lawn = require('../services/lawn-reservice-fast-context');
+  let short; let away;
+  const spray = (over) => ({ areas: undefined, pests: ['scale'], products: [{ name: 'Talstar', amount: 6, unit: 'fl_oz', method: 'foliar_spray', ...over }], report: 'Sprayed the shrubs for scale.' });
+
+  beforeEach(() => {
+    process.env.GATE_IB_COMPLETE_TREE_LAWN = 'true';
+    away = jest.spyOn(require('../services/away-watch'), 'visitInAwayWatchWindow').mockResolvedValue(false);
+    row.service_type = 'Every 6 Weeks Tree & Shrub Care Service';
+    profile = { ...profile, category: 'tree_shrub', serviceKey: 'tree_shrub_6week' };
+    short = { ok: true, eligible: true, reason: null, bedSqft: 900, lawnSqft: 5200, lawnSqftEstimated: true,
+      service: { ...ctx.service, serviceKey: 'tree_shrub_6week', serviceType: row.service_type },
+      products: [
+        { id: 't1', name: 'Talstar', formulation: 'SC', irac_group: '3A', tsFlags: { needsIracFrac: true } },
+        { id: 't2', name: 'LESCO 13-0-13', formulation: 'granular', tsFlags: {} },
+        { id: 't3', name: 'Palm Shot', formulation: 'SC', tsFlags: { injection: true } },
+        { id: 't4', name: 'NutriRoot', formulation: 'SC', tsFlags: { nutriRoot: true } },
+        { id: 't5', name: 'Horticultural Oil', formulation: 'SC', tsFlags: { needsIracFrac: true } },
+      ] };
+    jest.spyOn(Tree, 'buildTreeShrubFastContext').mockImplementation(async () => short);
+    jest.spyOn(Lawn, 'buildLawnReserviceFastContext').mockImplementation(async () => short);
+  });
+  afterEach(() => { delete process.env.GATE_IB_COMPLETE_TREE_LAWN; });
+  const lawnVisit = () => {
+    row.service_type = 'Lawn Care Re-Service';
+    profile = { ...profile, category: 'lawn_care', serviceKey: 'lawn_re_service' };
+    short.service = { ...short.service, serviceKey: 'lawn_re_service', serviceType: row.service_type, isRecurring: false };
+  };
+
+  test('a tree & shrub visit completes as its own sheet does, without asking for areas', async () => {
+    const card = await preview(spray());
+    expect(card).toMatchObject({ preview: true, products: [{ name: 'Talstar', amount: '6 fl oz', method: 'foliar spray' }], areas: [], pests: [], pay_link: true });
+    expect(cardText(card)).not.toMatch(/Treated:/);
+    await confirm(card, OFFICE, spray());
+    expect(complete.mock.calls[0][0].body).toMatchObject({
+      structuredFindings: { type: 'tree_shrub', values: { irac_frac_logged: 'Yes' } }, customerRecap: 'Sprayed the shrubs for scale.',
+      products: [{ productId: 't1', applicationMethod: 'foliar_spray', totalAmount: 6, amountUnit: 'fl_oz' }], requestReview: true, reviewTiming: 'auto',
+    });
+  });
+
+  test('a rotation the app could not check is left unanswered, never claimed', async () => {
+    const values = async (over) => (await preview(spray(over)))._version.body.structuredFindings.values;
+    expect(await values({ name: 'Horticultural Oil' })).toEqual({});
+    short.warningsUnavailable = true;
+    expect(await values()).toEqual({});
+  });
+
+  test('a lawn re-service asks for the square feet where the method needs them, and names the size on file', async () => {
+    lawnVisit();
+    expect((await preview(spray({ method: 'broadcast_spray' }))).missing).toEqual(['how many square feet got Talstar (the estimated lawn size is 5,200)']);
+    expect(await preview(spray({ method: 'spot_treatment' }))).toMatchObject({ preview: true });
+    const card = await preview(spray({ method: 'broadcast_spray', sqft: 5200 }));
+    expect(card.products[0].method).toBe('broadcast spray over 5,200 square feet');
+    expect(card._version.body).toMatchObject({ structuredFindings: { type: 'one_time_lawn_treatment', values: {} }, wrapUpReviewAsk: true, products: [{ areaValue: 5200, areaUnit: 'sqft' }] });
+    expect(plainCard({ toolName: 'complete_visit', params: INPUT, preview: card, contract: contract(card) }).aloud)
+      .toMatch(/^Finish Lawn Care Re-Service for Pat Tester\. 6 fluid ounces of Talstar, broadcast spray over 5,200 square feet\. The report says/);
+  });
+
+  test('13-0-13 asks for its bed square feet; a perimeter spray is not a way on this sheet', async () => {
+    expect((await preview(spray({ name: 'LESCO 13-0-13', unit: 'lb', method: 'granular_broadcast' }))).missing).toEqual(['how many square feet got LESCO 13-0-13 (the saved bed size is 900)']);
+    expect((await preview(spray({ method: 'perimeter_spray' }))).missing).toEqual([expect.stringMatching(/^how Talstar was applied \(foliar spray, soil drench, granular broadcast\)/)]);
+  });
+
+  test.each([
+    ['an injection', () => ({ name: 'Palm Shot' }), 'own_questions'],
+    ['NutriRoot', () => ({ name: 'NutriRoot' }), 'own_questions'],
+    ['a visit that needs Away Watch photos', () => { away.mockResolvedValue(true); }, 'wrong_visit_type'],
+    ['a visit its sheet would not take', () => { short = { ok: true, eligible: false, reason: 'has_companions', service: short.service }; }, 'wrong_visit_type'],
+    ['products that could not be read', () => { short = { ok: true, eligible: false, reason: 'catalog_unavailable', service: short.service }; }, 'unreadable'],
+    ['a visit with a record', () => { tables.service_records = { id: 'r1' }; }, 'has_record'],
+    ['a one-time visit', () => { short.service.isRecurring = false; }, 'wrong_visit_type'],
+    ['the switch off', () => { delete process.env.GATE_IB_COMPLETE_TREE_LAWN; ctx.eligible = false; }, 'wrong_visit_type'],
+  ])('%s goes to its own sheet', async (_label, change, code) => {
+    expect(await preview(spray(change()))).toMatchObject({ code });
+    expect(complete).not.toHaveBeenCalled();
   });
 });
