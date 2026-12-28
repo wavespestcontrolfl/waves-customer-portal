@@ -18,7 +18,7 @@ function earlier(id, more = {}) {
 }
 const full = (line) => ({ ...line, recipient: "rep@example.test", matches: [], html: `<p>${line.subject}</p>` });
 const page = (ids, more) => ({ drafts: ids.map((id) => earlier(id)), more });
-const lines = () => screen.getAllByRole("button", { name: /^Sent/ }).map((line) => /Email \d+/.exec(line.textContent)[0]);
+const lines = () => screen.getAllByRole("button", { name: /^Email/ }).map((line) => /Email \d+/.exec(line.textContent)[0]);
 const paths = () => adminFetch.mock.calls.map(([path]) => path);
 const TOP = "/admin/price-match/drafts?status=history&limit=5";
 
@@ -269,8 +269,8 @@ it("opens a line in a pop-up to read: no button there sends or dismisses, and th
   fireEvent.click(await screen.findByRole("button", { name: /Email 20/ }));
   const popup = await screen.findByRole("dialog", { name: "Earlier email" });
   expect(await within(popup).findByRole("heading", { name: "Email 20" })).toBeInTheDocument();
-  expect(within(popup).getByText("To rep@example.test · 2 items · sent Sep 25, 6:02 AM by Dana")).toBeInTheDocument();
-  expect(within(popup).getByText("Sent · msg-20")).toBeInTheDocument();
+  expect(within(popup).getByText("To rep@example.test · sent Sep 25, 6:02 AM by Dana")).toBeInTheDocument();
+  expect(within(popup).getByText("SendGrid ID msg-20")).toBeInTheDocument();
   expect(within(popup).getByTitle("Price-match email preview")).toHaveAttribute("sandbox", "");
   expect(within(popup).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(["Close"]);
   expect(paths()).toEqual([TOP, "/admin/price-match/drafts/20"]);
@@ -286,13 +286,14 @@ it("names each state in plain words: who dismissed a draft and when, and that on
   adminFetch.mockImplementation((path) => Promise.resolve(path === TOP ? { drafts: [dismissed, outdated], more: false } : { draft: drafts[path.split("/").pop()] }));
   render(<PriceMatchHistory again={0} />);
   const line = await screen.findByRole("button", { name: /Email 20/ });
-  expect(line).toHaveTextContent("Dismissed Sep 26, 11:00 AM");
+  expect(line).toHaveTextContent(/^Email 20Dismissed Sep 26, 11:00 AM$/); // its subject, then where it stands, once
+  expect(screen.getByRole("button", { name: /Email 19/ })).toHaveTextContent(/^Email 19Out of date, created Sep 24, 8:00 AM$/);
 
   fireEvent.click(line);
   const popup = await screen.findByRole("dialog");
   expect(await within(popup).findByText(/dismissed Sep 26, 11:00 AM by Dana/)).toBeInTheDocument();
   expect(within(popup).queryByText(/created Sep 24.* by Dana/)).toBeNull();
-  expect(within(popup).getByText("Dismissed, not sent.")).toBeInTheDocument();
+  expect(within(popup).getByText("Not sent.")).toBeInTheDocument(); // the line above it says it was dismissed
   fireEvent.click(within(popup).getByRole("button", { name: "Close" }));
 
   // A scan takes a waiting draft off with or without a new one in its place, so it is never called replaced.
@@ -309,7 +310,7 @@ it("never calls a draft unsent when a send was tried before it was dismissed", a
   render(<PriceMatchHistory again={0} />);
   fireEvent.click(await screen.findByRole("button", { name: /Email 20/ }));
   expect(await screen.findByText("Dismissed after a send was tried. It may have reached rep@example.test.")).toBeInTheDocument();
-  expect(screen.queryByText(/not sent/)).toBeNull();
+  expect(screen.queryByText(/not sent/i)).toBeNull();
 });
 
 it("prints the year on an email from another year", async () => {

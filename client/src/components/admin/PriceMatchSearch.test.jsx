@@ -105,6 +105,6 @@ it("says beside the button when adding a result to the list did not go through",
   await ask("zorvex");
   const [line] = lines();
   expect(within(line).getByRole("alert")).toHaveTextContent("Could not save that. Try again.");
-  fireEvent.click(within(line).getByRole("button", { name: "Add to my list for Mark" }));
+  fireEvent.click(within(line).getByRole("button", { name: "Add to list" }));
   expect(list.decide).toHaveBeenCalledWith({ key: "p1", size: "null|78", itemNumber: "ZX-1", name: "Zorvex SC, 78 oz", seenPrice: 99, wantedPrice: 86, wantedFrom: "Other Store", status: "open" }, "search o1");
 });

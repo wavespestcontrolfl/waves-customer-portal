@@ -1,25 +1,12 @@
+// admin-ui-standard: v1
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Send,
-  XCircle,
-  RotateCcw,
-  AlertTriangle,
-  X,
-} from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import PriceMatchDraft, { DraftRow } from "../../components/admin/PriceMatchDraft";
 import PriceMatchHistory from "../../components/admin/PriceMatchHistory";
 import PriceMatchWeek from "../../components/admin/PriceMatchWeek";
-import {
-  UiSurface,
-  Button,
-  Card,
-  CardHeader,
-  CardBody,
-  ActionFeedback,
-} from "../../components/ui";
+import { ActionFeedback, Button, Card, CardBody, CardHeader, CloseButton, UiSurface } from "../../components/ui";
 import { adminFetch } from "../../utils/admin-fetch";
 
 // The server frees a stuck send only when its claim is older than this. A claim with no time is never freed.
@@ -35,72 +22,32 @@ const QUESTIONS = {
 
 // What can be done with a waiting draft. `busy` names the action in flight; `run` takes the next one.
 function DraftActions({ draft, busy, run }) {
-  // The backend protects a fresh claim: reset/dismiss only act once claimed_at is
-  // older than the stale window (server STALE_CLAIM_MS). Gate the recovery controls
-  // on the same window so a fresh 'sending' row shows a wait state instead of a
-  // button that just 409s. (Recomputed as the draft list updates.)
+  // The server lets go of a stuck send only once its claim is ten minutes old (its own STALE_CLAIM_MS). Until then
+  // the screen says how long to wait, not a button that would only be refused.
   const age = claimAge(draft);
-  const staleElapsed = age > STALE_CLAIM_MS;
-  const staleInMin = Math.max(1, Math.ceil((STALE_CLAIM_MS - age) / 60000)) || 10;
+  const stale = age > STALE_CLAIM_MS;
+  const minutes = Math.max(1, Math.ceil((STALE_CLAIM_MS - age) / 60000)) || 10;
+  const wait = `in about ${minutes} minute${minutes === 1 ? "" : "s"}.`;
   const button = (action) => ({ loading: busy === action, disabled: Boolean(busy), onClick: () => run(draft, action) });
+  if (draft.status === "pending") {
+    return ( // two choices share the width of a phone
+      <>
+        <Button className="max-md:flex-1" {...button("send")}>Send</Button>
+        <Button variant="ghost" className="max-md:flex-1" {...button("dismiss")}>Dismiss</Button>
+      </>
+    );
+  }
+  if (draft.status !== "sending") return null;
+  const tried = Boolean(draft.send_attempted_at);
   return (
     <>
-      {draft.status === "pending" && (
-        <>
-          <Button {...button("send")}>
-            <Send size={16} aria-hidden="true" />
-            Send to rep…
-          </Button>
-          <Button variant="ghost" {...button("dismiss")}>
-            <XCircle size={16} aria-hidden="true" />
-            Dismiss
-          </Button>
-        </>
-      )}
-      {draft.status === "sending" && !draft.send_attempted_at && (
-        <>
-          <span className="flex items-start gap-2 text-ui-body font-medium text-alert-fg">
-            <AlertTriangle
-              size={18}
-              aria-hidden="true"
-              className="shrink-0"
-            />{" "}
-            Claimed but the send wasn't attempted
-            {staleElapsed
-              ? " — if it's stuck, reset to re-review."
-              : ` — a send may be in progress. Reset becomes available in ~${staleInMin}m.`}
-          </span>
-          {staleElapsed && (
-            <Button variant="ghost" {...button("reset")}>
-              <RotateCcw size={16} aria-hidden="true" />
-              Reset
-            </Button>
-          )}
-        </>
-      )}
-      {draft.status === "sending" && draft.send_attempted_at && (
-        <>
-          <span className="flex items-start gap-2 text-ui-body font-medium text-alert-fg">
-            <AlertTriangle
-              size={18}
-              aria-hidden="true"
-              className="shrink-0"
-            />{" "}
-            A send was attempted — it may already have reached{" "}
-            {draft.recipient}. Verify in SendGrid before acting; if
-            it went out, dismiss it (never resend).
-            {staleElapsed
-              ? ""
-              : ` Dismiss becomes available in ~${staleInMin}m.`}
-          </span>
-          {staleElapsed && (
-            <Button variant="ghost" {...button("dismiss")}>
-              <XCircle size={16} aria-hidden="true" />
-              Dismiss
-            </Button>
-          )}
-        </>
-      )}
+      <p className="w-full text-ui-body font-medium text-alert-fg">
+        {tried
+          ? `A send was attempted. It may already have reached ${draft.recipient}. Verify in SendGrid before acting; if it went out, dismiss it (never resend).${stale ? "" : ` Dismiss becomes available ${wait}`}`
+          : `Marked as sending, but the send wasn't attempted. ${stale ? "If it's stuck, reset to re-review." : `A send may be in progress. Reset becomes available ${wait}`}`}
+      </p>
+      {stale && tried && <Button variant="ghost" {...button("dismiss")}>Dismiss</Button>}
+      {stale && !tried && <Button {...button("reset")}>Reset</Button>}
     </>
   );
 }
@@ -191,9 +138,10 @@ export default function PriceMatchPage() {
     loadDrafts();
   }, [loadDrafts]);
   // The draft to act on opens by itself once the screen has its first list. Never later: a draft
-  // that opened after a send would put its own Send button where the last one was.
+  // that opened after a send would put its own Send button where the last one was. Before the screen is
+  // drawn, so its line in the list is never shown for a moment and then taken away.
   const opened = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (opened.current || loading || readError) return;
     opened.current = true;
     if (drafts[0] && !selectedIdRef.current) selectDraft(drafts[0].id);
@@ -230,13 +178,13 @@ export default function PriceMatchPage() {
         if (action === "send") {
           setNotice(
             res && res.reconcile
-              ? "Email sent, but its status couldn't be recorded automatically — verify in SendGrid before any resend."
+              ? "Email sent, but its status couldn't be recorded automatically. Verify in SendGrid before any resend."
               : `Price-match request sent to ${res?.draft?.recipient || "the rep"}.`,
           );
         } else if (action === "dismiss") {
           setNotice("Draft dismissed.");
         } else if (action === "reset") {
-          setNotice("Draft reset to pending for re-review.");
+          setNotice("Draft reset for re-review.");
         }
       } catch (err) {
         // ACTIONABLE send failures (config/recipient) — the email did NOT go out and
@@ -254,7 +202,7 @@ export default function PriceMatchPage() {
         } else if (err.status === 409) {
           // Benign state race (already sent/sending, claim lost, or not stale enough
           // to reset/dismiss) — resynced above; just note it.
-          setNotice("That draft already changed state — showing the latest.");
+          setNotice("That draft already changed state. Showing the latest.");
         } else {
           // Ambiguous failure (e.g. a transport error left the backend holding the
           // draft in 'sending'); surface it (resynced above so the pane reflects it).
@@ -299,7 +247,7 @@ export default function PriceMatchPage() {
         const names = (res && res.products) || [];
         const vendorList = (res && res.vendors) || [];
         const preview = names.length
-          ? ` — ${names.slice(0, 8).join(", ")}${names.length > 8 ? "…" : ""}`
+          ? ` (${names.slice(0, 8).join(", ")}${names.length > 8 ? "…" : ""})`
           : "";
         const across = vendorList.length
           ? ` across ${vendorList.join(", ")}`
@@ -308,9 +256,7 @@ export default function PriceMatchPage() {
           `Selection preview: ${(res && res.evaluated) || 0} product${res && res.evaluated === 1 ? "" : "s"} would be scanned${across}${preview}.`,
         );
       } else {
-        setNotice(
-          "Scan started — new drafts will appear here automatically.",
-        );
+        setNotice("Scan started. New drafts will appear here automatically.");
       }
     } catch (err) {
       setActionError(err.message || "Could not start the scan");
@@ -321,96 +267,58 @@ export default function PriceMatchPage() {
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
-      <PriceMatchWeek />
-      <ActionSlider
-        label="Scan actions"
-        className="mb-4"
-        actions={[
-          { key: "run", label: scanning ? "Starting…" : "Run scan", disabled: scanning, onClick: () => triggerScan("run") },
-          { key: "preview", label: "Preview scan", quiet: true, disabled: scanning, onClick: () => triggerScan("select") },
-        ]}
-      />
-      <p className="mb-5 max-w-[720px] text-ui-body text-ink-secondary">
-        Lower prices at other stores, each with a proof link, ready to send to Mark. The list is emailed to you every
-        Monday. Mark gets nothing unless you forward it or send it here.
-      </p>
-      {readError && (
-        <ActionFeedback error onRetry={busy || scanning ? undefined : loadDrafts} className="mb-4">
-          {readError}
-        </ActionFeedback>
-      )}
-      {actionError && (
-        <ActionFeedback error className="mb-4">{actionError}</ActionFeedback>
-      )}
-      {notice && (
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <ActionFeedback>{notice}</ActionFeedback>
-          <Button
-            variant="ghost"
-            aria-label="Dismiss notice"
-            onClick={() => setNotice(null)}
-          >
-            <X size={18} aria-hidden="true" />
-          </Button>
-        </div>
-      )}
-      <div className="grid min-w-0 grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
-        <Card className="min-w-0 overflow-hidden">
-          <CardHeader>
-            <h2 className="text-ui-body font-medium">Drafts</h2>
-          </CardHeader>
-          {loading ? (
-            <CardBody>
-              <p role="status" className="text-ui-body text-ink-secondary">
-                Loading…
-              </p>
+      <PriceMatchWeek>
+        {/* Side by side on a wide screen, once a draft is open. */}
+        <div className="mb-4 grid min-w-0 grid-cols-1 items-start gap-4 xl:has-[>:nth-child(2)]:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
+          <Card className="min-w-0 overflow-hidden">
+            <CardHeader>
+              <h2 className="text-ui-body font-medium">Email for Mark</h2>
+            </CardHeader>
+            <CardBody className="grid gap-3">
+              <ActionSlider
+                label="Scan actions"
+                actions={[
+                  { key: "run", label: scanning ? "Starting…" : "Run scan", disabled: scanning, onClick: () => triggerScan("run") },
+                  { key: "preview", label: "Preview scan", disabled: scanning, onClick: () => triggerScan("select") },
+                ]}
+              />
+              {readError && (
+                <ActionFeedback error onRetry={busy || scanning ? undefined : loadDrafts}>{readError}</ActionFeedback>
+              )}
+              {actionError && <ActionFeedback error>{actionError}</ActionFeedback>}
+              {notice && (
+                <div className="flex items-start justify-between gap-3">
+                  <ActionFeedback>{notice}</ActionFeedback>
+                  <CloseButton label="Dismiss notice" onClick={() => setNotice(null)} />
+                </div>
+              )}
+              {loading && <p role="status" className="text-ui-body text-ink-secondary">Loading…</p>}
             </CardBody>
-          ) : drafts.length === 0 ? (
-            !readError && (
-              <CardBody>
-                <p className="text-ui-body text-ink-secondary">
-                  No drafts waiting.
-                </p>
-              </CardBody>
-            )
-          ) : (
-            drafts.map((d) => (
+            {/* A line is there to open another draft. The only one waiting, once open, is all in the box after this one. */}
+            {!loading && drafts.filter((d) => drafts.length > 1 || d.id !== selectedId).map((d) => (
               <DraftRow key={d.id} draft={d} pressed={selectedId === d.id} onClick={() => selectDraft(d.id)} />
-            ))
+            ))}
+          </Card>
+          {selectedId && (
+            <Card className="min-w-0 overflow-hidden" aria-label="Draft review">
+              <CardBody>
+                {detailLoading ? (
+                  <p role="status" className="text-ui-body text-ink-secondary">Loading…</p>
+                ) : detail ? (
+                  <PriceMatchDraft draft={detail}>
+                    <DraftActions draft={detail} busy={busy} run={run} />
+                  </PriceMatchDraft>
+                ) : (
+                  <ActionFeedback error onRetry={() => refreshDetail(selectedId, { foreground: true })}>
+                    Couldn't load this draft.
+                  </ActionFeedback>
+                )}
+              </CardBody>
+            </Card>
           )}
-        </Card>
-        <Card className="min-w-0 overflow-hidden" aria-label="Draft review">
-          <CardHeader>
-            <h2 className="text-ui-body font-medium">Review</h2>
-          </CardHeader>
-          {!selectedId ? (
-            <CardBody>
-              <p className="text-ui-body text-ink-secondary">
-                Select a draft to review what will be sent.
-              </p>
-            </CardBody>
-          ) : detailLoading ? (
-            <CardBody>
-              <p role="status" className="text-ui-body text-ink-secondary">
-                Loading…
-              </p>
-            </CardBody>
-          ) : !detail ? (
-            <CardBody>
-              <ActionFeedback error onRetry={() => refreshDetail(selectedId, { foreground: true })}>
-                Couldn't load this draft.
-              </ActionFeedback>
-            </CardBody>
-          ) : (
-            <CardBody>
-              <PriceMatchDraft draft={detail}>
-                <DraftActions draft={detail} busy={busy} run={run} />
-              </PriceMatchDraft>
-            </CardBody>
-          )}
-        </Card>
-      </div>
-      <PriceMatchHistory again={again} />
+        </div>
+        <PriceMatchHistory again={again} />
+      </PriceMatchWeek>
       {dialog}
     </UiSurface>
   );

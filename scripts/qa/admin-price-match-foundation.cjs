@@ -47,7 +47,7 @@ async function main() {
   const server = await previewServer(root);
   const browser = await launchBrowser();
   try {
-    for (const width of [390, 820, 1440]) {
+    for (const width of [390, 700, 820, 1024, 1440]) {
       const writes = [];
       let failList = false,
         failSend = false,
@@ -176,7 +176,7 @@ async function main() {
       const question = page.getByRole("dialog");
       const poll = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await page
-        .getByRole("button", { name: "Send to rep…", exact: true })
+        .getByRole("button", { name: "Send", exact: true })
         .waitFor();
       await waitForFonts(page);
       const geometry = await page.getByLabel("Draft review").evaluate((el) => {
@@ -195,7 +195,8 @@ async function main() {
       );
       assert.equal(
         await page
-          .getByRole("link", { name: "View listing" })
+          .getByLabel("Draft review")
+          .getByRole("link", { name: "See it" })
           .getAttribute("href"),
         "https://example.invalid/proof",
       );
@@ -204,7 +205,7 @@ async function main() {
         fullPage: true,
       });
       await page
-        .getByRole("button", { name: "Send to rep…", exact: true })
+        .getByRole("button", { name: "Send", exact: true })
         .click();
       await question
         .getByText("Email this price-match request to rep@example.invalid?")
@@ -215,7 +216,7 @@ async function main() {
       assert.equal(writes.length, 0);
       failSend = true;
       await page
-        .getByRole("button", { name: "Send to rep…", exact: true })
+        .getByRole("button", { name: "Send", exact: true })
         .click();
       await question.getByRole("button", { name: "Send", exact: true }).click();
       await page
@@ -224,7 +225,7 @@ async function main() {
         .waitFor();
       failSend = false;
       await page
-        .getByRole("button", { name: "Send to rep…", exact: true })
+        .getByRole("button", { name: "Send", exact: true })
         .click();
       await question.getByRole("button", { name: "Send", exact: true }).click();
       await page
@@ -241,7 +242,7 @@ async function main() {
       assert.ok(writes.every((w) => w.body === null));
       await page.getByRole("button", { name: "Dismiss notice" }).click();
       // The sent email is an earlier one now: it opens to read, with nothing to press but the X.
-      assert.equal(await page.getByText("No drafts waiting.").count(), 1);
+      assert.equal(await page.getByLabel("Draft review").count(), 0); // nothing waits: no empty box, no sentence
       await page.getByRole("heading", { name: "Earlier emails" }).waitFor();
       await page
         .getByRole("button", { name: /QA price match request/ })
@@ -275,7 +276,7 @@ async function main() {
       };
       await poll();
       // It waits again: the first line with its name is the waiting one, above the earlier emails.
-      await page.getByText("Sending", { exact: true }).waitFor();
+      await page.getByText(/^Sending, created/).waitFor();
       await page
         .getByRole("button", { name: /QA price match request/ })
         .first()
@@ -300,7 +301,7 @@ async function main() {
       await page.getByRole("button", { name: "Reset", exact: true }).click();
       await page
         .getByRole("status")
-        .filter({ hasText: "Draft reset to pending" })
+        .filter({ hasText: "Draft reset for re-review." })
         .waitFor();
       await page.getByRole("button", { name: "Dismiss", exact: true }).click();
       await question.getByText(/stay off new drafts for 90 days/).waitFor();
@@ -327,16 +328,15 @@ async function main() {
         .getByRole("alert")
         .filter({ hasText: "Synthetic list failure" })
         .waitFor();
-      // A read that failed is never shown as an empty list.
-      assert.equal(await page.getByText("No drafts waiting.").count(), 0);
       failList = false;
       empty = true;
       await page.getByRole("button", { name: "Retry", exact: true }).click();
-      await page.getByText("No drafts waiting.").waitFor();
+      await page.getByRole("alert").filter({ hasText: "Synthetic list failure" }).waitFor({ state: "detached" });
+      // Everything that takes a tap is a full tap tall: buttons, links and the lines that open a closed list.
       const small = await page
         .locator("main .ui-surface .ui-surface")
         .evaluate((root) =>
-          [...root.querySelectorAll("button")]
+          [...root.querySelectorAll("button, a, summary")]
             .filter(
               (e) =>
                 e.getClientRects().length &&
@@ -345,6 +345,7 @@ async function main() {
             .map((e) => e.textContent),
         );
       assert.deepEqual(small, []);
+      assert.equal(await page.locator("main .ui-surface .ui-surface").evaluate((root) => root.scrollWidth > root.clientWidth), false);
       await page.screenshot({
         path: path.join(output, `empty-${width}.png`),
         fullPage: true,

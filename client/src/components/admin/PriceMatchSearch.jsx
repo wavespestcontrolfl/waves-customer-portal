@@ -5,10 +5,13 @@ import { useRef, useState } from "react";
 import { adminFetch } from "../../utils/admin-fetch";
 import { safeExternalHref } from "../../pages/admin/inventoryCompactHelpers";
 import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, SearchInput } from "../ui";
+import { BrandName } from "./BrandLogo";
 
 const money = (value) => `$${Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const day = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 const Quiet = ({ children }) => <p className="text-ui-body text-ink-secondary u-nums">{children}</p>;
+// The portal's link look, a full tap tall and wide.
+const LINK = "u-focus-ring inline-flex min-h-11 min-w-11 items-center text-ui-body text-ink-primary underline underline-offset-2";
 
 function delivery({ price, shipping, deliveryKnown }) {
   if (!deliveryKnown) return "delivery cost not known";
@@ -44,7 +47,7 @@ function AskMark({ ask: { offerId, ...ask }, list }) {
   const at = `search ${offerId}`;
   return (
     <>
-      <Button variant="primary" className="mt-2" disabled={list.busy} onClick={() => list.decide({ ...ask, status: "open" }, at)}>Add to my list for Mark</Button>
+      <Button variant="primary" className="mt-2" disabled={list.busy} onClick={() => list.decide({ ...ask, status: "open" }, at)}>Add to list</Button>
       {list.failed?.at === at && <p role="alert" className="mt-2 text-ui-body text-alert-fg">{list.failed.message}</p>}
     </>
   );
@@ -63,10 +66,10 @@ function Offer({ offer, best, ask, list }) {
       </div>
       <p className="text-ui-body font-medium u-nums">{money(offer.delivered)}{offer.deliveryKnown ? " delivered" : " before delivery"}{offer.pack ? ` for ${offer.pack}` : ""}{each}</p>
       {compared && <p className="text-ui-body text-ink-primary u-nums">{compared}</p>}
-      <Quiet>{offer.store}{offer.branch ? `, ${offer.branch}` : ""} · {delivery(offer)} · checked {day(offer.checkedOn)}{offer.found ? " by the weekly check" : ""}</Quiet>
+      <Quiet><BrandName name={offer.store} />{offer.branch ? `, ${offer.branch}` : ""} · {delivery(offer)} · checked {day(offer.checkedOn)}{offer.found ? " by the weekly check" : ""}</Quiet>
       {offer.generic && offer.approvedOn && <Quiet>Generic, same ingredient as {offer.brand}. You approved it {day(offer.approvedOn)}.</Quiet>}
       {note && <Quiet>{note}</Quiet>}
-      {href && <a className="inline-flex min-h-11 items-center text-ui-body text-zinc-900 underline underline-offset-2" href={href} target="_blank" rel="noopener noreferrer">Open at {offer.store}</a>}
+      {href && <a className={LINK} href={href} target="_blank" rel="noopener noreferrer">See it</a>}
       {ask && list && <div><AskMark ask={ask} list={list} /></div>}
     </li>
   );
@@ -115,7 +118,7 @@ function Matches({ matches, result, onPick }) {
         <ul className="m-0 list-none p-0">
           {matches.map((match) => (
             <li key={match.id} className="border-b border-hairline border-zinc-200 last:border-b-0">
-              <Button variant="ghost" className="w-full justify-start text-left" onClick={() => onPick(match)}>{match.name}</Button>
+              <Button variant="ghost" className="w-full !justify-start text-left" onClick={() => onPick(match)}>{match.name}</Button>
             </li>
           ))}
         </ul>
@@ -157,7 +160,6 @@ export default function PriceMatchSearch({ list }) {
 
   return (
     <section className="mb-6 grid min-w-0 gap-4" aria-label="Find a better price">
-      <h2 className="text-ui-body font-medium">Find a better price</h2>
       <form className="flex items-center gap-2" role="search" onSubmit={submit}>
         <SearchInput className="flex-1" aria-label="Find a better price" value={typed} maxLength={100} onChange={(event) => setTyped(event.target.value)} />
         <Button type="submit" variant="primary" disabled={busy || typed.trim().length < 2}>{busy ? "Looking…" : "Find"}</Button>

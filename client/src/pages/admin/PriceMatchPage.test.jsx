@@ -25,8 +25,9 @@ vi.mock("../../hooks/useVisiblePageRefresh", () => ({
   },
 }));
 
-// The week above the drafts and the earlier emails below read their own routes and have their own tests.
-vi.mock("../../components/admin/PriceMatchWeek", () => ({ default: () => null }));
+// The week around the drafts and the earlier emails under them read their own routes and have their own tests.
+// The week shows the email part it is given.
+vi.mock("../../components/admin/PriceMatchWeek", () => ({ default: ({ children }) => children }));
 vi.mock("../../components/admin/PriceMatchHistory", () => ({
   default: ({ again }) => <div data-testid="earlier" data-again={again} />,
 }));
@@ -79,15 +80,13 @@ it("clears the selected draft and detail when a poll removes it", async () => {
 
   render(<PriceMatchPage />);
   expect(
-    await screen.findByRole("button", { name: "Send to rep…" }),
+    await screen.findByRole("button", { name: "Send" }),
   ).toBeInTheDocument();
 
   await act(async () => refresh.callback());
 
-  expect(
-    screen.getByText("Select a draft to review what will be sent."),
-  ).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Send to rep…" })).toBeNull();
+  expect(screen.queryByLabelText("Draft review")).toBeNull(); // nothing open: no empty box in its place
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   expect(screen.queryByText("Draft A")).toBeNull();
 });
 
@@ -124,6 +123,10 @@ it("reconciles a completed poll against the operator's latest selection", async 
 
   fireEvent.click(screen.getByText("Draft B"));
   expect(await screen.findByRole("heading", { name: "Draft B" })).toBeInTheDocument();
+  // Two wait: each has a line, its subject and day, and the open one is marked.
+  expect(screen.getByRole("button", { name: /Draft B/ })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: /Draft A/ })).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("button", { name: /Draft A/ })).toHaveTextContent(/^Draft ACreated Sep 24, 8:00 AM$/);
 
   await act(async () => {
     resolvePoll(list([second]));
@@ -131,11 +134,8 @@ it("reconciles a completed poll against the operator's latest selection", async 
   });
 
   expect(screen.getByRole("heading", { name: "Draft B" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: /Draft B/ })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  expect(screen.getByRole("button", { name: "Send to rep…" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Draft B/ })).toBeNull(); // the only one left, and open: no list of one
+  expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
 });
 
 it("clears a recovered poll error without hiding an action failure", async () => {
@@ -153,7 +153,7 @@ it("clears a recovered poll error without hiding an action failure", async () =>
   });
 
   render(<PriceMatchPage />);
-  expect(await screen.findByText("No drafts waiting.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
 
   fireEvent.click(screen.getByRole("button", { name: "Preview scan" }));
   expect(await screen.findByText("Synthetic scan failure")).toBeInTheDocument();
@@ -178,13 +178,14 @@ it("refreshes a selected draft that remains in the list and removes obsolete act
     path.includes("?status=") ? list([current]) : { draft: current },
   ));
   render(<PriceMatchPage />);
-  expect(await screen.findByRole("button", { name: "Send to rep…" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Send" })).toBeInTheDocument();
   current = sending;
   await act(async () => refresh.callback());
   expect(screen.getByRole("heading", { name: "Draft A" })).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Send to rep…" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
-  expect(screen.getAllByText("Sending")).toHaveLength(2);
+  expect(within(screen.getByLabelText("Draft review")).getByText(/· sending, created Sep 24, 8:00 AM$/)).toBeInTheDocument();
+  expect(screen.getByText(/A send may be in progress/)).toBeInTheDocument();
 });
 
 it("does not let an older detail poll overwrite a newer one", async () => {
@@ -199,15 +200,15 @@ it("does not let an older detail poll overwrite a newer one", async () => {
     return Promise.resolve({ draft: detailReads === 1 ? pending : sent });
   });
   render(<PriceMatchPage />);
-  await screen.findByRole("button", { name: "Send to rep…" });
+  await screen.findByRole("button", { name: "Send" });
   let older;
   act(() => { older = refresh.callback(); });
   await waitFor(() => expect(detailReads).toBe(2));
   await act(async () => refresh.callback());
-  expect(screen.queryByRole("button", { name: "Send to rep…" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   await act(async () => { resolveOld({ draft: pending }); await older; });
-  expect(screen.queryByRole("button", { name: "Send to rep…" })).toBeNull();
-  expect(within(screen.getByLabelText("Draft review")).getAllByText("Sent")).toHaveLength(2);
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  expect(within(screen.getByLabelText("Draft review")).getByText(/· sent$/)).toBeInTheDocument();
 });
 
 it("ignores a detail poll after the operator selects another draft", async () => {
@@ -242,11 +243,11 @@ it("keeps an in-flight poll from changing the draft while the send question is o
     return new Promise(resolve => { resolvePoll = resolve; });
   });
   render(<PriceMatchPage />);
-  await screen.findByRole("button", { name: "Send to rep…" });
+  await screen.findByRole("button", { name: "Send" });
   let poll;
   act(() => { poll = refresh.callback(); });
   await waitFor(() => expect(reads).toBe(2));
-  fireEvent.click(screen.getByRole("button", { name: "Send to rep…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
   expect(refresh.options.enabled).toBe(false); // no new poll starts under the question
   await act(async () => {
     resolvePoll({ draft: { ...pending, subject: "Changed after confirmation" } });
@@ -305,7 +306,7 @@ it("never exposes the prior draft when a poll supersedes and fails a selection r
   await act(async () => refresh.callback());
   expect(screen.getByText("Couldn't load this draft.")).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Draft A" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Send to rep…" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
   await act(async () => { finishSelection({ draft: second }); });
   expect(screen.getByRole("button", { name: /Draft B/ })).toHaveAttribute("aria-pressed", "true");
@@ -331,20 +332,41 @@ it("opens the newest waiting draft when the screen opens, and no other one by it
   // The next one waits for a tap: its Send button must not appear where the last one was.
   expect(screen.getByRole("button", { name: /Draft B/ })).toHaveAttribute("aria-pressed", "false");
   expect(screen.queryByRole("heading", { name: "Draft B" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Send to rep…" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
 });
 
-it("says a failed read once, and never calls it an empty list", async () => {
+it("says a failed read once, and takes it away when the list loads", async () => {
   let fail = true;
   adminFetch.mockImplementation(() => (fail ? Promise.reject(new Error("Synthetic read failure")) : Promise.resolve(list([]))));
   render(<PriceMatchPage />);
   expect(await screen.findByText("Synthetic read failure")).toBeInTheDocument();
-  expect(screen.queryByText("No drafts waiting.")).toBeNull();
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
 
   fail = false;
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(await screen.findByText("No drafts waiting.")).toBeInTheDocument();
-  expect(screen.queryByText("Synthetic read failure")).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
+it("shows an empty waiting list as its title and its scan buttons, with no sentence and no empty review box", async () => {
+  adminFetch.mockImplementation(() => Promise.resolve(list([])));
+  const { container } = render(<PriceMatchPage />);
+  await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+  expect(screen.getByRole("heading", { name: "Email for Mark" })).toBeInTheDocument();
+  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Run scan", "Preview scan"]);
+  expect(container.querySelectorAll("p")).toHaveLength(0);
+  expect(screen.queryByLabelText("Draft review")).toBeNull();
+});
+
+it("says each fact of the only waiting draft once: it is open, with no list of one over it", async () => {
+  const waiting = draft("draft-a", "Draft A");
+  adminFetch.mockImplementation((path) => Promise.resolve(path.includes("?status=") ? list([waiting]) : { draft: waiting }));
+  render(<PriceMatchPage />);
+  await screen.findByRole("button", { name: "Send" });
+  expect(screen.getAllByText("Draft A")).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: /Draft A/ })).toBeNull();
+  expect(within(screen.getByLabelText("Draft review")).getByText("To rep@example.test · created Sep 24, 8:00 AM")).toBeInTheDocument();
+  for (const word of ["Waiting", "1 item", "Review"]) expect(screen.queryByText(word)).toBeNull();
+  expect(document.querySelector("svg:not([aria-hidden])")).toBeNull(); // no picture stands in for a word
 });
 
 it("says the email went to the address saved on the draft, not the one configured now", async () => {
@@ -356,7 +378,7 @@ it("says the email went to the address saved on the draft, not the one configure
     return Promise.resolve({ draft: waiting });
   });
   render(<PriceMatchPage />);
-  fireEvent.click(await screen.findByRole("button", { name: "Send to rep…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Send" }));
   expect(within(question()).getByText("Email this price-match request to saved@example.test?")).toBeInTheDocument();
   answer("Send");
   expect(await screen.findByText("Price-match request sent to saved@example.test.")).toBeInTheDocument();
@@ -382,12 +404,12 @@ it("offers to free a stuck send only when its claim is older than ten minutes, a
   let current = stuck(9);
   adminFetch.mockImplementation((path) => Promise.resolve(path.includes("?status=") ? list([current]) : { draft: current }));
   render(<PriceMatchPage />);
-  expect(await screen.findByText(/Reset becomes available in ~1m/)).toBeInTheDocument();
+  expect(await screen.findByText(/Reset becomes available in about 1 minute\./)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
 
   current = stuck(null); // no claim time: the server refuses, so the screen does not offer it
   await act(async () => { await refresh.callback(); });
-  expect(screen.getByText(/a send may be in progress/)).toBeInTheDocument();
+  expect(screen.getByText(/A send may be in progress\. Reset becomes available in about 10 minutes\./)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Reset" })).toBeNull();
 
   current = stuck(11);
@@ -399,7 +421,7 @@ it("sends nothing until the question is answered yes: Cancel, Escape and a tap o
   const waiting = draft("draft-a", "Draft A");
   adminFetch.mockImplementation((path) => Promise.resolve(path.includes("?status=") ? list([waiting]) : { draft: waiting }));
   render(<PriceMatchPage />);
-  const send = await screen.findByRole("button", { name: "Send to rep…" });
+  const send = await screen.findByRole("button", { name: "Send" });
   const leave = [
     () => answer("Cancel"),
     () => fireEvent.keyDown(document, { key: "Escape" }),
@@ -424,7 +446,7 @@ it("sends once for one yes: a second tap on Send while it is asked or sent does 
     return Promise.resolve(path.includes("?status=") ? list([waiting]) : { draft: waiting });
   });
   render(<PriceMatchPage />);
-  const send = await screen.findByRole("button", { name: "Send to rep…" });
+  const send = await screen.findByRole("button", { name: "Send" });
   await act(async () => { fireEvent.click(send); fireEvent.click(send); }); // both taps land before the screen redraws
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
   expect(send).toBeDisabled(); // the one question still holds the draft
@@ -448,12 +470,12 @@ it("starts nothing when the draft was read again under the question: the yes was
   const waiting = draft("draft-a", "Draft A");
   adminFetch.mockImplementation((path) => Promise.resolve(path.includes("?status=") ? list([waiting]) : { draft: { ...waiting } }));
   render(<PriceMatchPage />);
-  fireEvent.click(await screen.findByRole("button", { name: "Send to rep…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Send" }));
   await act(async () => { await refresh.callback(); }); // a read that slipped in under the open question
   await act(async () => answer("Send"));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(posts()).toHaveLength(0);
-  expect(screen.getByRole("button", { name: "Send to rep…" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
 });
 
 it("asks before a dismiss and says what it costs; a reset is not asked", async () => {
@@ -473,7 +495,7 @@ it("asks before a dismiss and says what it costs; a reset is not asked", async (
   fireEvent.click(screen.getByRole("button", { name: /Draft S/ }));
   fireEvent.click(await screen.findByRole("button", { name: "Reset" }));
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(await screen.findByText("Draft reset to pending for re-review.")).toBeInTheDocument();
+  expect(await screen.findByText("Draft reset for re-review.")).toBeInTheDocument();
   expect(posts()).toEqual([["/admin/price-match/drafts/draft-s/reset", { method: "POST" }]]);
 });
 
@@ -518,7 +540,7 @@ it("tells the earlier emails to read again with every read of the waiting list a
 it("reads only the waiting drafts: the filter buttons are gone", async () => {
   adminFetch.mockImplementation(() => Promise.resolve(list([])));
   render(<PriceMatchPage />);
-  expect(await screen.findByText("No drafts waiting.")).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
   expect(adminFetch.mock.calls.map(([path]) => path)).toEqual(["/admin/price-match/drafts?status=active"]);
   for (const name of ["Active", "Sent", "Dismissed", "All"]) expect(screen.queryByRole("button", { name })).toBeNull();
 });

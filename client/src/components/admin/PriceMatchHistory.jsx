@@ -75,7 +75,7 @@ export default function PriceMatchHistory({ again }) {
 
   if (!rows.length && !failed) return null;
   return (
-    <Card className="mt-4 min-w-0 overflow-hidden">
+    <Card className="mb-4 min-w-0 overflow-hidden">
       <CardHeader><h2 className="text-ui-body font-medium">Earlier emails</h2></CardHeader>
       {rows.map((draft) => <DraftRow key={draft.id} draft={draft} onClick={() => view(draft.id)} />)}
       {failed && (
@@ -85,13 +85,12 @@ export default function PriceMatchHistory({ again }) {
       )}
       {more && !failed && (
         <div className="p-3">
-          <Button className="w-full" disabled={Boolean(asked)} onClick={() => setAsked("page")}>Load</Button>
+          <Button className="max-md:w-full" disabled={Boolean(asked)} onClick={() => setAsked("page")}>Load</Button>
         </div>
       )}
       <Dialog open={Boolean(open)} onClose={close} size="lg">
         <DialogHeader onClose={close}><DialogTitle>Earlier email</DialogTitle></DialogHeader>
-        {/* The pop-up is drawn outside the Inventory screen, so it asks for that screen's plain tags itself. */}
-        <DialogBody className="ui-tags-plain">
+        <DialogBody>
           {open?.draft && <PriceMatchDraft draft={open.draft} />}
           {open?.failed && <ActionFeedback error onRetry={() => view(open.id)}>Couldn't load this email.</ActionFeedback>}
           {open && !open.draft && !open.failed && <p role="status" className="text-ui-body text-ink-secondary">Loading…</p>}
