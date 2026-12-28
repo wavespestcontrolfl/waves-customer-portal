@@ -110,14 +110,14 @@ async function coveredCalls(conn, calls) {
 
 /**
  * Text alerts that only repeat a follow-up alert: every open item we read out of the customer's text has rung its own
- * (sms_operational_followup), and they sent no other text we have not answered (an "Ok" or a thank-you asks nothing). Once rung it counts even
+ * (sms_operational_followup), and they sent no other text we have not answered (an "Ok" to a text that asked nothing needs none). Once rung it counts even
  * after someone marks it done, so the text's alert never comes back for a request already handled.
  * @param {Array<{id: string, sid: string, customerId: string}>} items one text each
  * @returns {Promise<Set<string>>} the item ids
  */
 async function textsWithOwnAlert(conn, items) {
   if (!items.length) return new Set();
-  const { closesThread } = require('./sms-closed-thread');
+  const { leavesNothingToAnswer } = require('./sms-closed-thread');
   const { operatorReplySql, smsDeliveredSql } = require('./staff-contact');
   const { withoutProactiveDraft } = require('./call-commitments');
   const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
@@ -125,9 +125,11 @@ async function textsWithOwnAlert(conn, items) {
   const answerBetween = excludeUnresolvedSendReservations(conn('sms_log as os').where('os.direction', 'outbound'), 'os')
     .whereRaw(operatorReplySql('os')).whereRaw(smsDeliveredSql('os')).modify(withoutProactiveDraft)
     .whereRaw('os.customer_id = s.customer_id AND os.created_at > e.created_at AND os.created_at < s.created_at').select(conn.raw('1'));
-  const { rows } = await conn.raw(`SELECT s.twilio_sid AS sid, s.customer_id, ARRAY(
-      SELECT CASE WHEN jsonb_array_length(CASE WHEN jsonb_typeof(e.metadata::jsonb->'media') = 'array' THEN e.metadata::jsonb->'media' ELSE '[]'::jsonb END) > 0
-        THEN '' ELSE COALESCE(e.message_body, '') END
+  const { rows } = await conn.raw(`SELECT s.twilio_sid AS sid, s.customer_id, (
+      SELECT COALESCE(jsonb_agg(jsonb_build_object('message_body', e.message_body, 'metadata', COALESCE(e.metadata::jsonb, '{}'::jsonb), 'prior_outbound_body', (
+        SELECT p.message_body FROM sms_log p WHERE p.customer_id = s.customer_id AND p.direction = 'outbound'
+          AND p.status IN ('queued', 'sent', 'delivered') AND COALESCE(p.message_type, '') <> 'internal_alert'
+          AND p.created_at < e.created_at AND p.created_at > e.created_at - interval '24 hours' ORDER BY p.created_at DESC LIMIT 1))), '[]'::jsonb)
       FROM sms_log e WHERE e.customer_id = s.customer_id AND e.direction = 'inbound' AND e.id <> s.id
         AND e.created_at > s.created_at - ? * interval '1 millisecond' AND NOT EXISTS (?)) AS others FROM sms_log s
     WHERE s.twilio_sid = ANY(?::text[]) AND s.direction = 'inbound'
@@ -137,7 +139,7 @@ async function textsWithOwnAlert(conn, items) {
           AND n.metadata->>'feed' IS DISTINCT FROM 'activity'
           AND (n.metadata->>'commitment_id' = cc.id::text OR COALESCE(n.metadata->'commitment_ids', '[]'::jsonb) @> to_jsonb(cc.id::text))))`,
   [THREAD_MS, answerBetween, items.map((item) => item.sid)]);
-  const own = new Set((rows || []).filter((row) => row.others.every((body) => closesThread(body, { awaitingAnswer: false }))).map((row) => `${row.sid}|${row.customer_id}`));
+  const own = new Set((rows || []).filter((row) => row.others.every(leavesNothingToAnswer)).map((row) => `${row.sid}|${row.customer_id}`));
   return new Set(items.filter((item) => own.has(`${item.sid}|${item.customerId}`)).map((item) => String(item.id)));
 }
 
