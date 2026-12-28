@@ -50,7 +50,7 @@ function chain(table) {
   const q = { calls: [], filter: null };
   const rec = (name) => (...args) => { q.calls.push([name, ...args]); return q; };
   Object.assign(q, {
-    join: rec('join'), joinRaw: rec('joinRaw'), leftJoin: rec('leftJoin'), whereNull: rec('whereNull'), whereNotIn: rec('whereNotIn'), whereIn: rec('whereIn'), whereRaw: rec('whereRaw'),
+    join: rec('join'), joinRaw: rec('joinRaw'), leftJoin: rec('leftJoin'), whereNull: rec('whereNull'), whereNotIn: rec('whereNotIn'), whereIn: rec('whereIn'), whereRaw: rec('whereRaw'), orderBy: rec('orderBy'),
     where: (...args) => {
       if (typeof args[0] === 'function') {
         // A grouped condition: record what the callback asks for.

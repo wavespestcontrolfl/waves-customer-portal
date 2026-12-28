@@ -296,6 +296,8 @@ postgres('Undo last manual payment against migrated PostgreSQL', () => {
       await expect(queue.enqueueReceiptDelivery({ invoiceId: invoice.id, source: 'synthetic' })).resolves.toMatchObject({ enqueued: true });
       expect(await autoReceiptEmailKey(invoice.id)).toMatch(new RegExp(`^receipt_email_auto:${invoice.id}:after-undo:`));
       expect(await receiptEventKey(invoice.id)).toMatch(new RegExp(`^invoice:${invoice.id}:receipt:after-undo:`));
+      // A failed look-up never answers the first receipt's key: that would send this receipt twice.
+      await expect(receiptEventKey(invoice.id, () => { throw new Error('database unavailable'); })).rejects.toThrow('database unavailable');
       expect(emailSpy).not.toHaveBeenCalled();
       expect(textSpy).not.toHaveBeenCalled();
     } finally {
