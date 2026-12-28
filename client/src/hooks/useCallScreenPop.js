@@ -127,10 +127,10 @@ export default function useCallScreenPop(enabled) {
   const withHangup = useHangupMemory();
 
   // The only way a card changes. The ref moves at once, so two signals in one tick see each other; activeCallIdRef
-  // runs ahead of it only while a tapped banner's call is still loading.
-  const show = useCallback((call) => {
+  // runs ahead of it only while a tapped banner's call is still loading, and keepLoading leaves that one selected.
+  const show = useCallback((call, { keepLoading = false } = {}) => {
     shownRef.current = call && withHangup(call);
-    activeCallIdRef.current = call?.call_id || null;
+    if (!keepLoading) activeCallIdRef.current = call?.call_id || null;
     setActiveCall(shownRef.current);
     setDetail((prev) => (prev?.call_id === call?.call_id ? prev : null));
   }, [withHangup]);
@@ -192,6 +192,7 @@ export default function useCallScreenPop(enabled) {
     openedFromLinkRef.current = { callId: popId, at: Date.now() };
     dismissedRef.current.delete(popId);
     saveDismissed(dismissedRef.current);
+    setDetail((prev) => (prev?.call_id === popId ? prev : null)); // no booking for the old caller while this one loads
     setOpen(true);
     void loadDetail(popId);
     params.delete('callPop');
@@ -217,7 +218,7 @@ export default function useCallScreenPop(enabled) {
   // Only marks a card that is already up for this call. It never opens or replaces one.
   const onCallEnd = useCallback((payload) => {
     withHangup(payload);
-    if (shownRef.current) show(shownRef.current);
+    if (shownRef.current) show(shownRef.current, { keepLoading: true });
   }, [show, withHangup]);
 
   useCallSocket({ enabled, authEpoch, onCallPop, onCallEnd, onConnect: hydrateActive });
@@ -234,9 +235,8 @@ export default function useCallScreenPop(enabled) {
   }, [show]);
   const expire = useCallback((callId) => {
     if (shownRef.current?.call_id !== callId) return;
-    const loadingId = activeCallIdRef.current;
     // A tapped banner's call is still loading: only the old card goes.
-    if (loadingId !== callId) { show(null); activeCallIdRef.current = loadingId; return; }
+    if (activeCallIdRef.current !== callId) { show(null, { keepLoading: true }); return; }
     // Closing stops any reconnect read still out, so ask again: it may hold a newer call.
     dismiss();
     hydrateActive();

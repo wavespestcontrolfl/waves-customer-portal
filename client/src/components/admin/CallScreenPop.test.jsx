@@ -561,7 +561,10 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
       await signal({ state: 'ended', ended_at: iso(T0) });
       await pass(14 * MIN);
       global.fetch = vi.fn((url) => new Promise((resolve) => { landDetail = () => resolve(answer(url)); }));
+      expect(screen.getByRole('button', { name: 'Book' })).toBeEnabled();
       fireEvent.click(screen.getByText('banner'));
+      expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled();
+      await hangUp('call-z', T0); // someone else's hang-up changes nothing here
       await pass(2 * MIN);
       expect(bar()).toBeNull();
       await act(async () => { landDetail(); });
