@@ -2518,6 +2518,40 @@ describe('weed spots and the spot area', () => {
       expect(sentProduct(P_CERT)).toMatchObject({ totalAmount: 1, amountUnit: 'fl_oz' });
     });
 
+    const cert = () => within(screen.getByRole('group', { name: 'Cert Herbicide' })).getByText(/fl oz/).textContent;
+    const joined = async () => {
+      await open(twoSprays());
+      tapCard('Blind Herbicide');
+      pressGallons('4');
+      tapCard('Cert Herbicide');
+      expect(cert()).toContain('1 fl oz');
+    };
+
+    test.each([
+      ['is taken off', () => tapCard('Blind Herbicide')],
+      ['gets its own amount', () => fireEvent.change(amountIn(editorFor('Blind Herbicide')), { target: { value: '3' } })],
+      ['goes to spots', () => pickMethod(editorFor('Blind Herbicide'), 'Spot treatment')],
+    ])('the gallons stay with the tank when the product they were picked on %s', async (_what, change) => {
+      await joined();
+      change();
+      expect(cert()).toContain('1 fl oz');
+    });
+
+    test('a product moved to its own spot tank is worked out from its gallons there: 4 gallons at 1 fl oz a gallon', async () => {
+      await joined();
+      pickMethod(editorFor('Blind Herbicide'), 'Spot treatment');
+      await analyzeAndComplete();
+      expect(sentProduct(P_BLIND)).toMatchObject({ applicationMethod: 'spot_treatment', sprayedGallons: 4, totalAmount: 4, amountUnit: 'fl_oz' });
+      expect(sentProduct(P_CERT)).toMatchObject({ totalAmount: 1 });
+    });
+
+    test('new gallons after a product left the tank are for the ones still in it', async () => {
+      await joined();
+      tapCard('Blind Herbicide');
+      pressGallons('2');
+      expect(cert()).toContain('0.5 fl oz');
+    });
+
     test('an amount typed after the gallons stands when a product joins the tank', async () => {
       await open(twoSprays());
       tapCard('Blind Herbicide');

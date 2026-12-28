@@ -35,13 +35,18 @@ async function buyingAllowedBy(conn, techId, since = null) {
 }
 
 /** Why a technician's own order may not be bought without the office now, or null. `rows`: its requests, one technician's. */
+// What an invoice already brought in is not bought with nobody looking.
+async function cameInStop(conn, ids) {
+  const here = await conn('product_restock_requests').whereIn('id', ids).whereRaw("metadata->'cameIn'->>'enough' = 'true'").first('id');
+  return here ? 'came_in' : null;
+}
+
 async function aloneStop(conn, rows, since) {
   if (!(await buyingAllowedBy(conn, rows[0].created_by, since))) return 'buying_off';
   // Nobody looks again, so a product taken off the technicians' list since the tap, or already here, is the office's to decide.
   const hidden = await conn('products_catalog').whereIn('id', rows.map((row) => row.product_id)).whereRaw('(tech_selectable IS NOT TRUE OR active IS FALSE)').first('id');
   if (hidden) return 'not_for_techs';
-  const here = await conn('product_restock_requests').whereIn('id', rows.map((row) => row.id)).whereRaw("metadata->'cameIn'->>'enough' = 'true'").first('id');
-  return here ? 'came_in' : null;
+  return cameInStop(conn, rows.map((row) => row.id));
 }
 
 /** The taps still to be decided here: the store answered, or will not any more (`quote` null). `{ rows, quote }` each. */
@@ -129,4 +134,4 @@ async function settleTechBuys({ now = new Date() } = {}) {
   throw new Error(`technician orders not settled: ${failed.join('; ')}`);
 }
 
-module.exports = { buyingAllowedBy, aloneStop, onTheirOwn, answeredTaps, settleTechBuys };
+module.exports = { buyingAllowedBy, aloneStop, cameInStop, onTheirOwn, answeredTaps, settleTechBuys };

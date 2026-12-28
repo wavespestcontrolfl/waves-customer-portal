@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { PRODUCT_TABS, inSharedWater, productsForTab, stockState, surfactantOf, tabOf, takesSurfactant } from './lawn-product-tabs';
+import { PRODUCT_TABS, inSharedWater, keepTankGallons, productsForTab, stockState, surfactantOf, tabOf, takesSurfactant } from './lawn-product-tabs';
 
 const product = (id, category, extra = {}) => ({ id, name: id, category, service_lines: ['lawn'], ...extra });
 const stocked = (id, category, onHand, extra = {}) => product(id, category, { inventory_on_hand: onHand, ...extra });
@@ -30,6 +30,13 @@ describe('the order in a tab', () => {
   });
 });
 
+test('a soil wetting agent and a dye have their own cards; the surfactant the boxes add has none', () => {
+  const catalog = [stocked('Dispatch Sprayable Wetting Agent', 'adjuvant', '9'), stocked('LESCO-Wet Plus Nonionic Wetting Agent', 'adjuvant', '9'), stocked('LESCO Tracker Green Spray Indicator Dye', 'adjuvant', '9'), stocked('LESCO 90/10 Nonionic Surfactant', 'adjuvant', '9')];
+  const names = (tab, monthIds = []) => productsForTab(tab, { catalog, monthIds, onIds: [] }).map(({ id }) => id);
+  expect(names('Fertilizer')).toEqual(['Dispatch Sprayable Wetting Agent', 'LESCO-Wet Plus Nonionic Wetting Agent']);
+  expect(names('Herbicide', ['LESCO 90/10 Nonionic Surfactant'])).toEqual(['LESCO Tracker Green Spray Indicator Dye']);
+});
+
 describe('the surfactant box', () => {
   test('is on the products whose label takes one', () => {
     const boxed = ['Celsius WG', 'Certainty Turf Herbicide', 'Blindside Herbicide', 'Dismiss NXT', 'Artavia 2 SC (Azoxy)'].filter((name) => takesSurfactant({ name }));
@@ -53,4 +60,12 @@ test('products of one tank take the most water any of them calls for; spots, the
   const row = (category, method, water) => ({ product: { category }, method, plannedCarrierGalPer1000: water });
   const rows = [row('herbicide', 'spot_treatment', 1), row('herbicide', 'spot_treatment', 2), row('herbicide', 'broadcast_spray', 1), row('fungicide', 'spot_treatment', 3), row('insecticide', 'spot_treatment'), row('fertilizer', 'granular_broadcast')];
   expect(inSharedWater(rows).map((item) => item.plannedCarrierGalPer1000)).toEqual([2, 2, 1, 3, 2, undefined]);
+});
+
+test('a product that moves to a tank with gallons picked takes those, and a surfactant for the whole lawn holds none', () => {
+  const row = (productId, method, sprayedGallons = '', extra = {}) => ({ productId, product: { category: 'herbicide', name: productId }, method, sprayedGallons, gallonsOther: false, ...extra });
+  const before = [row('A', 'broadcast_spray', 4, { totalAmount: 4, amountPicked: true, amountEntered: true }), row('B', 'spot_treatment', 2), row('Tank Surfactant', 'broadcast_spray')];
+  const after = keepTankGallons(before, [{ ...before[0], method: 'spot_treatment' }, before[1], before[2]]);
+  expect(after[0]).toMatchObject({ sprayedGallons: '', totalAmount: '', amountEntered: false });
+  expect(after.slice(1)).toEqual(before.slice(1));
 });

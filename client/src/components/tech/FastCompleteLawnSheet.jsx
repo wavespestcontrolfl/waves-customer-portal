@@ -146,7 +146,7 @@ import { newSodOf, sodLineOf, sodRowNote, sodWords, splitHeldPlanned } from '../
 import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import { surfactantSpotPlan, tankWarningsForRow } from '../../lib/lawn-tank-warnings';
 import { MAX_GALLONS, convertAmount, gallonsDose, gallonsOf, isGallonSpot, withLawnGallons } from '../../lib/lawn-weed-gallons';
-import { inSharedWater, surfactantOf, takesSurfactant, tankKeyOf, withSurfactantMethod } from '../../lib/lawn-product-tabs';
+import { inSharedWater, keepTankGallons, surfactantOf, takesSurfactant, tankKeyOf, withSurfactantMethod } from '../../lib/lawn-product-tabs';
 import LawnProductTabs, { VisitProducts } from './LawnProductTabs';
 import { areaRateOf, tankRateOf } from '../../lib/spray-gallons';
 import { MOST_LAWN_GALLONS, atLawnSize, dialText, inUsageUnit, lawnRateText, lawnSizeWarnings, lawnTank, rateWorkedOut, spotAmountText, visitLawnSqft } from '../../lib/lawn-sheet-rows';
@@ -1077,22 +1077,22 @@ function withVoiceAmountFlags(row, patch) {
 }
 
 function useProductRows(ctx, catalog, initialDraft = null) {
-  const initialProductEdits = initialDraft?.productEdits || null;
   const spotRules = !!ctx.spotRules;
   const visitId = ctx.visit?.id;
   // The products the technician added, removed or changed himself this session (a later re-read of the holds leaves his choice alone).
   const touched = useRef(new Set());
   const baselineIds = useRef([]);
-  const [rows, setRows] = useState(() => {
+  const [rows, saveRows] = useState(() => {
     const base = plannedRows(ctx, catalog);
     baselineIds.current = base.map((r) => r.productId);
-    return applyLawnProductDraft(base, initialProductEdits, {
+    return applyLawnProductDraft(base, initialDraft?.productEdits, {
       catalog,
       // A program row needs its plan item again: the program rate and the water it goes down in work out the amount.
       buildAddedRow: (product, saved) => productRow(product, { added: true, planned: ((saved.fromProtocol || saved.weedGroup) && programItemOf(ctx, product)) || null, guided: saved.guided, spotRules, visitId }),
       touchedSet: touched.current,
     });
   });
+  const setRows = useCallback((change) => saveRows((prev) => keepTankGallons(prev, change(prev))), []);
   const updateRow = useCallback((productId, patch) => {
     touched.current.add(String(productId).toLowerCase());
     setRows((prev) => prev.map((row) => {
@@ -1116,18 +1116,18 @@ function useProductRows(ctx, catalog, initialDraft = null) {
         ...('totalAmount' in patch ? { amountFilled: '', amountEntered: patch.totalAmount !== '' && patch.totalAmount != null } : {}),
       };
     }));
-  }, [spotRules]);
+  }, [setRows, spotRules]);
   const addProduct = useCallback((product, { planned = null, guided } = {}) => {
     touched.current.add(String(product.id).toLowerCase());
     setRows((prev) => (prev.some((row) => row.productId === product.id)
       // Picked before the photo card's check was answered: the answer is that card's.
       ? prev.map((row) => (guided && row.productId === product.id ? { ...row, guided } : row))
       : [...prev, productRow(product, { added: true, planned, guided, spotRules, visitId })]));
-  }, [spotRules, visitId]);
+  }, [setRows, spotRules, visitId]);
   const removeRow = useCallback((productId) => {
     touched.current.add(String(productId).toLowerCase());
     setRows((prev) => prev.filter((row) => row.productId !== productId));
-  }, []);
+  }, [setRows]);
   // The rows after the holds were read again (the rooted tick). `start` is what a FRESH sheet would start
   // with now: the refreshed plan's lines the refreshed holds do not keep off. A row the technician has not touched follows it:
   // it leaves when the refreshed plan or holds no longer start with it, it takes the refreshed plan's quantity, and a released
@@ -1143,10 +1143,10 @@ function useProductRows(ctx, catalog, initialDraft = null) {
       const back = start.filter((item) => !here.has(lower(item.productId)) && !touched.current.has(lower(item.productId)));
       return [...kept, ...rowsForPlanned(back, ctx, catalog)];
     });
-  }, [ctx, catalog]);
+  }, [setRows, ctx, catalog]);
   // A product taken off, back as it was.
-  const putBack = useCallback((row) => setRows((prev) => (prev.some((other) => sameId(other.productId, row.productId)) ? prev : [...prev, row])), []);
-  const removeRows = useCallback((ids) => setRows((prev) => prev.filter((row) => !ids.includes(row.productId))), []);
+  const putBack = useCallback((row) => setRows((prev) => (prev.some((other) => sameId(other.productId, row.productId)) ? prev : [...prev, row])), [setRows]);
+  const removeRows = useCallback((ids) => setRows((prev) => prev.filter((row) => !ids.includes(row.productId))), [setRows]);
   // May Tetrino is recalculated by the server after the technician records the
   // scouting evidence. Replace only that server-owned row; preserve every
   // other product edit on the sheet.
@@ -1157,11 +1157,11 @@ function useProductRows(ctx, catalog, initialDraft = null) {
       const without = prev.filter((row) => String(row.productId).toLowerCase() !== tetrinoId);
       return planned ? [...without, ...rowsForPlanned([planned], ctx, catalog)] : without;
     });
-  }, [ctx, catalog]);
+  }, [setRows, ctx, catalog]);
   // A fresh stock read changes each row's stock on hand, nothing the tech set.
   const applyStock = useCallback((fresh) => {
     setRows((prev) => prev.map((row) => ({ ...row, product: withFreshStock(row.product, fresh) })));
-  }, []);
+  }, [setRows]);
   // Searched for or said aloud: a product with a line this month starts as if that line were tapped (gallons, not grams).
   const lineFor = useCallback((product) => ({ planned: (spotRules && programItemOf(ctx, product)) || null }), [ctx, spotRules]);
   const pickProduct = useCallback((product) => addProduct(product, lineFor(product)), [addProduct, lineFor]);
@@ -1173,7 +1173,7 @@ function useProductRows(ctx, catalog, initialDraft = null) {
       const existing = new Set(patched.map((row) => String(row.productId)));
       return [...patched, ...added.filter((row) => !existing.has(String(row.productId))).map((row) => withVoiceAmountFlags(row, null))];
     });
-  }, []);
+  }, [setRows]);
   const productEdits = serializeLawnProductEdits(rows, baselineIds.current, touched.current);
   return { rows, productEdits, updateRow, addProduct, pickProduct, removeRow, putBack, removeRows, applyStock, reconcilePlanned, applyScoutPlan, makeRow, applyVoiceFill, takeBack: (row) => removeRow(row.productId) };
 }

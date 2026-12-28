@@ -65,6 +65,7 @@ async function readQuickOrders({ productIds, person, now = new Date() }) {
 // Refuses what the portal cannot send. Our price list must name the item the way the order needs it, or the store would never be asked.
 async function checkItem({ line, buys }) {
   if (!buys) throw refuse('Not a product the portal orders', 'store_by_hand');
+  if (line.requestId && await require('./tech-auto-buy').cameInStop(db, [line.requestId])) throw refuse('Already here', 'came_in');
   const pricing = await require('./auto-reorder').vendorPricingFor(db, line.productId, line.store.id);
   if (!pricing?.vendor_sku) throw refuse('No SKU', 'no_sku');
   // The Mac's adapter orders whole packages (adapters/siteone-cdp.js).

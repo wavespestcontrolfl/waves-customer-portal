@@ -153,6 +153,25 @@ const SKIP = !process.env.DATABASE_URL;
     expect((await row(off)).metadata.cart).toBeUndefined();
   });
 
+  test('an invoice that already brought it in stops it before the tap, before the price is approved, and at the store', async () => {
+    const cameIn = async (id) => mockTrx('product_restock_requests').where({ product_id: id }).update({ metadata: mockTrx.raw('metadata || ?::jsonb', [JSON.stringify({ cameIn: { quantity: 10, unit: 'fl_oz', on: '2026-12-28', enough: true } })]) });
+    const [before, waiting, approved] = [await put(), await put(), await put()];
+    await tap(before, office, { buy: false });
+    await cameIn(before);
+    expect(await tap(before)).toEqual({ state: 'cart', why: expect.stringMatching(/invoice already brought it in/) });
+    expect((await row(before)).metadata?.quote).toBeUndefined();
+    await tap(waiting);
+    await cameIn(waiting);
+    await settled(6420);
+    await backInCart(waiting, 'came_in');
+    await tap(approved);
+    await settled(6420);
+    await cameIn(approved);
+    const place = store(6420);
+    expect(await run(place)).toMatchObject([{ reason: 'came_in' }]);
+    expect(place).not.toHaveBeenCalled();
+  });
+
   test('the office Buy never takes a quick order, and a quick order stopped once waits for a person', async () => {
     const id = await put();
     await tap(id);

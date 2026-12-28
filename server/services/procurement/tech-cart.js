@@ -24,7 +24,7 @@ const { readCartLines, siteLink, officeOpen } = require('./order-cart');
 const { siteoneBranches, branchName, usualBranch } = require('./siteone-branches');
 const { newOrder, shareOut, isTestRun, limitRefusal } = require('./cart-order-dispatch');
 const { whyWords, closeStoppedAlerts } = require('./cart-stop');
-const { buyingAllowedBy, aloneStop, onTheirOwn } = require('./tech-auto-buy');
+const { buyingAllowedBy, aloneStop, cameInStop, onTheirOwn } = require('./tech-auto-buy');
 const { askedQuote, liveQuote, quoteView } = require('./cart-quote');
 const { MAX_LINES } = require('./adapters/siteone-cdp-args');
 
@@ -290,6 +290,7 @@ async function buyQuote({ quoteId, totalCents, payCard = null, adminId, bySettin
     const theirs = rows.some((row) => row.source === SOURCE_TECH_CART);
     if (!(theirs ? techCartOrdersLive() : officeCartOrdersLive())) throw refuse('Ordering is switched off.', 'switched_off');
     const given = await approver(trx, rows, { adminId, bySetting });
+    if (quick && await cameInStop(trx, rows.map((row) => row.id))) throw refuse('An invoice already brought this in.', 'came_in');
     const over = await limitRefusal(trx, { cents: totalCents, now });
     if (over) throw refuse(`${whyWords(over.reason)}. Buy it at the store.`, over.reason);
     await lockProducts(trx, lines);
@@ -297,7 +298,7 @@ async function buyQuote({ quoteId, totalCents, payCard = null, adminId, bySettin
     const shares = new Map(shareOut(totalCents, lines.map((line) => line.costCents)).map((cents, i) => [lines[i].requestId, cents]));
     // A line approved for a technician stays theirs.
     const ofTech = (line) => theirs || restockMeta(shown.rowOf.get(line.requestId).metadata).cart?.state === 'approved';
-    await save(trx, shown, (line) => ({ ...approvedCart(given.by, shares.get(line.requestId)), ...given, item: restockMeta(shown.rowOf.get(line.requestId).metadata).quote.item, payCard: quote.payCard || null, ...(ofTech(line) ? {} : { office: true }) }), SOURCE_CART_ORDER, quote.branchStoreId);
+    await save(trx, shown, (line) => ({ ...approvedCart(given.by, shares.get(line.requestId)), ...given, ...(quick ? { quick: true } : {}), item: restockMeta(shown.rowOf.get(line.requestId).metadata).quote.item, payCard: quote.payCard || null, ...(ofTech(line) ? {} : { office: true }) }), SOURCE_CART_ORDER, quote.branchStoreId);
     const ids = lines.map((line) => line.requestId);
     await closeDecidedAlerts(trx, ids, 'Approved');
     await tellMac(trx);
