@@ -300,11 +300,34 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
       expect(await since()).toEqual([{ kind: 'canceled', at: later(3).toISOString() }]);
     });
 
-    test('a cancel request in the app shows while it is open; an email shows by its sender', async () => {
+    test('a caller linked to no customer: a later cancel from the same number shows as one', async () => {
+      await call(null, asksForToday);
+      const cancelCall = await call(null, {});
+      await mockTrx('call_log').where({ id: cancelCall }).update({ created_at: later(3) });
+      expect(await since()).toEqual([{ kind: 'called', at: later(3).toISOString() }]);
+      await mockTrx('triage_items').insert({ call_log_id: cancelCall, reason_code: 'cancellation_request', category: 'cancellation', severity: 'high', status: 'open', payload: '{}' });
+      expect(await since()).toEqual([{ kind: 'canceled', at: later(3).toISOString() }]);
+      await mockTrx('call_log').where({ id: cancelCall }).update({ from_phone: '+12025550199' });
+      expect(await since()).toEqual([null]);
+    });
+
+    test('callers who hide their number are never read as one another', async () => {
+      const held = await call(null, asksForToday);
+      const other = await call(null, {});
+      await mockTrx('call_log').whereIn('id', [held, other]).update({ from_phone: 'anonymous' });
+      await mockTrx('call_log').where({ id: other }).update({ created_at: later(3) });
+      await mockTrx('triage_items').insert({ call_log_id: other, reason_code: 'cancellation_request', category: 'cancellation', severity: 'high', status: 'open', payload: '{}' });
+      expect(await since()).toEqual([null]);
+    });
+
+    test('a cancel request in the app shows while it is open; an email shows once the mailbox links it', async () => {
       const id = await customer();
       await mockTrx('customers').where({ id }).update({ email: 'fixture.caller@example.com' });
       await call(id, asksForToday);
-      await mockTrx('emails').insert({ gmail_id: randomUUID(), gmail_thread_id: randomUUID(), from_address: 'Fixture.Caller@example.com', received_at: later(4) });
+      // One of our own addresses on a customer's record: the mailbox leaves its mail unlinked, and so do we.
+      await mockTrx('emails').insert({ gmail_id: randomUUID(), gmail_thread_id: randomUUID(), from_address: 'fixture.caller@example.com', received_at: later(1) });
+      expect(await since()).toEqual([null]);
+      await mockTrx('emails').insert({ gmail_id: randomUUID(), gmail_thread_id: randomUUID(), customer_id: id, from_address: 'fixture.caller@example.com', received_at: later(4) });
       expect(await since()).toEqual([{ kind: 'emailed', at: later(4).toISOString() }]);
       const [request] = await mockTrx('service_requests').insert({ customer_id: id, category: 'cancellation', subject: 'Fixture', description: 'Fixture', status: 'new', created_at: later(2) }).returning('id');
       expect(await since()).toEqual([{ kind: 'asked_to_cancel', at: later(2).toISOString() }]);
