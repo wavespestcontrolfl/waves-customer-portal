@@ -262,6 +262,40 @@ async function assertNoPendingPromoCode(invoice, conn = db) {
 }
 
 /**
+ * A saved-card charge skips the pay page, so the payment-setup step that
+ * redeems a waiting code may never have run. Redeem it here, in its own
+ * committed transaction BEFORE the charge claims the invoice: a declined or
+ * uncertain charge can then never roll the credit back, exactly as when the
+ * customer's own setup redeemed it. An open pay-page payment is retired
+ * first (the credit is never drawn beside one); money already in flight
+ * refuses the charge. Returns true when the code covered the whole bill, so
+ * there is nothing left to charge. A code that could not be redeemed is
+ * refused by assertNoPendingPromoCode under the charge's own lock.
+ */
+async function redeemPromoBeforeSavedCardCharge(invoice, { assertBeforeMoneyMoves = null } = {}) {
+  if (!(await strictPendingPromoCredit(invoice))) return false;
+  const refusal = await require('./invoice-manual-payment')
+    .retireOpenPaymentIntentBeforeSettlement(invoice, { action: 'charging the saved card' });
+  if (refusal) throw Object.assign(new Error(refusal.error), { statusCode: refusal.status });
+  return db.transaction(async (trx) => {
+    // Lock order of the payment setup: discount, customer, invoice.
+    await prelockPendingPromoDiscount(trx, invoice);
+    await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
+    const locked = await trx('invoices').where({ id: invoice.id, customer_id: invoice.customer_id }).forUpdate().first();
+    if (!locked) return false;
+    await require('./stripe').assertNoInvoiceChargeReconciliationPending(invoice.id, trx);
+    if (locked.stripe_payment_intent_id && locked.stripe_payment_intent_id === invoice.stripe_payment_intent_id) {
+      await trx('invoices').where({ id: invoice.id }).update({ stripe_payment_intent_id: null });
+      locked.stripe_payment_intent_id = null;
+    }
+    if (assertBeforeMoneyMoves) await assertBeforeMoneyMoves(trx);
+    await require('./estimate-deposits').assertInvoiceDepositSettlementReady(trx, locked);
+    if (!(await redeemAndApplyPromoCode(trx, locked) > 0)) return false;
+    return (await trx('invoices').where({ id: invoice.id }).first('status')).status === 'prepaid';
+  });
+}
+
+/**
  * Record `rawCode` on an invoice. The caller owns the gate and the token, and
  * passes its transaction holding the invoice row lock as `conn`.
  * Returns { ok: true, applied } or { ok: false, reason }:
@@ -452,6 +486,7 @@ module.exports = {
   strictPendingPromoCredit,
   invoiceIdsWithPendingPromo,
   assertNoPendingPromoCode,
+  redeemPromoBeforeSavedCardCharge,
   promoCodeViewForInvoice,
   enterPromoCodeOnInvoice,
   prelockPendingPromoDiscount,

@@ -163,6 +163,14 @@ async function runCreditCoveragePostSettlement(invoiceId, { label = 'credit cove
   }
 }
 
+// A saved-card charge whose invoice credit covered in full: no card was charged. Runs the same post-payment side
+// effects a real payment would (stop dunning, complete plans, sync any annual-prepay term, visit closeout).
+async function settledByCredit(invoiceId, invoiceNumber) {
+  logger.info(`[stripe] Card-on-file: account credit fully covered invoice ${invoiceNumber} — no card charge`);
+  await runCreditCoveragePostSettlement(invoiceId, { label: 'credit coverage' });
+  return { covered_by_credit: true, status: 'prepaid', paymentId: null, paymentIntentId: null };
+}
+
 // requireAutopayForCustomerId's deleted-account check on the LOCKED customer
 // row (see its call site).
 function assertLockedCustomerNotDeleted(lockedCustomer) {
@@ -2529,7 +2537,9 @@ const StripeService = {
       funding = stripeMethod.card?.funding || funding;
     }
 
-    let projectedCreditApplied = Number(invoice.credit_applied) || 0;
+    // A waiting promo code comes off before the charge, so it comes off the quote.
+    let projectedCreditApplied = (Number(invoice.credit_applied) || 0)
+      + await require('./invoice-promo-code').strictPendingPromoCredit(invoice);
     // Same eligibility as the charge path's apply (gate AND the customer's
     // opt-in, owner ruling 2026-08-28) — an opted-out customer's quote must
     // be the gross total, or the confirmed quote and the charge disagree
@@ -2665,6 +2675,10 @@ const StripeService = {
       throw Object.assign(new Error('This card was not saved for visit charges. Take the payment another way.'), { code: 'CARD_CONSENT_REQUIRED' });
     }
 
+    // A promo code the customer entered on the pay page and no payment setup redeemed yet comes off this bill first.
+    if (await require('./invoice-promo-code').redeemPromoBeforeSavedCardCharge(invoice, { assertBeforeMoneyMoves })) {
+      return settledByCredit(invoiceId, invoice.invoice_number);
+    }
     const stripeCustomerId = await this.ensureStripeCustomer(invoice.customer_id);
     // Commit a durable, unique claim BEFORE Stripe sees a charge request. The
     // partial unique index is what closes the cross-request/process race; an
@@ -3128,6 +3142,8 @@ const StripeService = {
             });
           }
         }
+        // A code still waiting here (entered since, or not redeemable right now) refuses the full amount.
+        await require('./invoice-promo-code').assertNoPendingPromoCode(lockedInvoice, trx);
         chargeOriginalCreditApplied = Number(lockedInvoice.credit_applied) || 0;
         chargeCreditAppliedTotal = chargeOriginalCreditApplied;
         let stalePaymentIntentToCancel = null;
@@ -3689,13 +3705,8 @@ const StripeService = {
     });
 
     if (coveredByCredit) {
-      // Account credit fully covered the invoice inside the committed transaction
-      // above (now prepaid) — no card was charged. Run the same post-payment side
-      // effects a real payment would (stop dunning, complete plans, sync any
-      // annual-prepay term, and run visit closeout / report-after-pay hold).
-      logger.info(`[stripe] Card-on-file: account credit fully covered invoice ${invoice.invoice_number} — no card charge`);
-      await runCreditCoveragePostSettlement(invoiceId, { label: 'credit coverage' });
-      return { covered_by_credit: true, status: 'prepaid', paymentId: null, paymentIntentId: null };
+      // Account credit fully covered the invoice inside the committed transaction above (now prepaid).
+      return settledByCredit(invoiceId, invoice.invoice_number);
     }
 
     logger.info(`[stripe] Card-on-file charge succeeded: $${total} for invoice ${invoice.invoice_number}, PI ${paymentIntent.id}`);

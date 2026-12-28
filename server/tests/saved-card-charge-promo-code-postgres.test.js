@@ -1,0 +1,176 @@
+/**
+ * A promo code waiting on an invoice (GATE_PAY_PROMO_CODE) against real
+ * PostgreSQL: a saved-card charge takes the amount after the code, never the
+ * full bill. The code is saved on the pay page and redeemed by the page's
+ * payment setup; when that setup never ran, the card was charged in full.
+ * Skips without DATABASE_URL (the CI `server` job runs it migrated).
+ */
+const mockIntents = { create: jest.fn(), retrieve: jest.fn(), cancel: jest.fn() };
+jest.mock('stripe', () => jest.fn(() => ({ paymentIntents: mockIntents, paymentMethods: { retrieve: jest.fn() } })));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/receipt-delivery-queue', () => ({
+  enqueueReceiptDelivery: jest.fn(async () => ({ enqueued: true })), scheduleReceiptDeliveryDrain: jest.fn(),
+}));
+
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
+const { randomUUID } = require('node:crypto');
+
+postgres('saved-card charge on an invoice with a promo code waiting', () => {
+  let db; let StripeService; let promo; let gates;
+  let customerId; let cardId; let discount; const previousKey = process.env.STRIPE_SECRET_KEY;
+
+  beforeAll(() => {
+    const url = new URL(process.env.DATABASE_URL);
+    if (!['localhost', '127.0.0.1'].includes(url.hostname)) throw new Error('Use a disposable local/CI database');
+    process.env.STRIPE_SECRET_KEY = 'sk_test_synthetic';
+    db = require('../models/db');
+    gates = require('../config/feature-gates').gates;
+    StripeService = require('../services/stripe');
+    promo = require('../services/invoice-promo-code');
+  });
+  afterAll(async () => {
+    if (previousKey === undefined) delete process.env.STRIPE_SECRET_KEY; else process.env.STRIPE_SECRET_KEY = previousKey;
+    await db.destroy();
+  });
+
+  beforeEach(async () => {
+    jest.replaceProperty(gates, 'payPromoCode', true);
+    mockIntents.create.mockReset().mockImplementation(async (params) => ({
+      id: `pi_${randomUUID()}`, status: 'succeeded', latest_charge: `ch_${randomUUID()}`, amount: params.amount, created: 1798400000,
+    }));
+    mockIntents.retrieve.mockReset();
+    mockIntents.cancel.mockReset().mockResolvedValue({ status: 'canceled' });
+    customerId = randomUUID();
+    await db('customers').insert({
+      id: customerId, first_name: 'Synthetic', last_name: 'Fixture', email: `${customerId}@example.invalid`,
+      phone: '+19415550144', address_line1: '100 Test Lane', city: 'Test City', zip: '00000', active: true,
+      pipeline_stage: 'active_customer', stripe_customer_id: `cus_${customerId}`,
+    });
+    cardId = randomUUID();
+    await db('payment_methods').insert({
+      id: cardId, customer_id: customerId, processor: 'stripe', stripe_payment_method_id: `pm_${cardId}`,
+      method_type: 'card', card_funding: 'debit', last_four: '4242', exp_month: '12', exp_year: '2099',
+    });
+    [discount] = await db('discounts').insert({
+      discount_key: `promo_${randomUUID()}`, name: 'Fixture promo', discount_type: 'fixed_amount', amount: 25,
+      promo_code: `FIX${randomUUID().slice(0, 8).toUpperCase()}`, is_active: true,
+    }).returning('*');
+  });
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    const invoiceIds = await db('invoices').where({ customer_id: customerId }).pluck('id');
+    await db('invoice_promo_codes').where({ customer_id: customerId }).del();
+    await db('stripe_invoice_charge_attempts').whereIn('invoice_id', invoiceIds).del();
+    await db('payments').where({ customer_id: customerId }).del();
+    await db('customer_credit_ledger').where({ customer_id: customerId }).del();
+    await db('activity_log').where({ customer_id: customerId }).del();
+    await db('invoices').whereIn('id', invoiceIds).del();
+    await db('payment_methods').where({ customer_id: customerId }).del();
+    await db('customers').where({ id: customerId }).del();
+    await db('discounts').where({ id: discount.id }).del();
+  });
+
+  async function invoice(fields = {}) {
+    const [row] = await db('invoices').insert({
+      customer_id: customerId, invoice_number: `T-${randomUUID().slice(0, 12)}`, token: randomUUID().replaceAll('-', ''),
+      status: 'sent', subtotal: 100, total: 100, line_items: JSON.stringify([]), ...fields,
+    }).returning('*');
+    return row;
+  }
+  const enter = async (inv) => {
+    expect((await promo.enterPromoCodeOnInvoice({ invoice: inv, rawCode: discount.promo_code })).ok).toBe(true);
+  };
+  const charge = (inv, opts = {}) => StripeService.chargeInvoiceWithSavedCard(inv.id, cardId, opts);
+  const fresh = (inv) => db('invoices').where({ id: inv.id }).first();
+  const code = (inv) => db('invoice_promo_codes').where({ invoice_id: inv.id }).first();
+  const chargedCents = () => mockIntents.create.mock.calls.map(([params]) => params.amount);
+  const balance = async () => Number((await db('customers').where({ id: customerId }).first('account_credits')).account_credits);
+
+  test('the card is charged the bill minus the code, and the code is used once', async () => {
+    const inv = await invoice();
+    await enter(inv);
+
+    await expect(charge(inv)).resolves.toMatchObject({ status: 'paid', amount: 75 });
+
+    expect(chargedCents()).toEqual([7500]);
+    expect(await fresh(inv)).toMatchObject({ status: 'paid', total: '100.00', credit_applied: '25.00' });
+    expect((await code(inv)).status).toBe('redeemed');
+    expect((await db('discounts').where({ id: discount.id }).first()).promo_code_current_uses).toBe(1);
+    expect(await balance()).toBe(0);
+  });
+
+  test('the quote staff approve is the amount charged', async () => {
+    const inv = await invoice();
+    await enter(inv);
+    const quote = await StripeService.quoteInvoiceSavedCardCharge(inv.id, cardId);
+    expect(quote).toMatchObject({ total: 75, projectedCreditApplied: 25 });
+    await expect(charge(inv, { expectedTotal: quote.total })).resolves.toMatchObject({ amount: 75 });
+  });
+
+  test('a code worth the whole bill settles it with no card charge and leaves the rest as credit', async () => {
+    const inv = await invoice({ subtotal: 20, total: 20 });
+    await enter(inv);
+    await expect(charge(inv)).resolves.toMatchObject({ covered_by_credit: true, status: 'prepaid' });
+    expect(mockIntents.create).not.toHaveBeenCalled();
+    expect(await fresh(inv)).toMatchObject({ status: 'prepaid', credit_applied: '20.00' });
+    expect(await balance()).toBe(5);
+  });
+
+  test('a declined card keeps the code applied, and the retry charges the same lower amount', async () => {
+    const inv = await invoice();
+    await enter(inv);
+    mockIntents.create.mockRejectedValueOnce(Object.assign(new Error('Your card was declined.'), { type: 'StripeCardError', code: 'card_declined' }));
+    await expect(charge(inv)).rejects.toThrow('declined');
+    expect(await fresh(inv)).toMatchObject({ status: 'sent', credit_applied: '25.00' });
+    await expect(charge(inv)).resolves.toMatchObject({ amount: 75 });
+    expect(chargedCents()).toEqual([7500, 7500]);
+    expect(await db('customer_credit_ledger').where({ customer_id: customerId, source: 'promo_code' })).toHaveLength(1);
+  });
+
+  test('an abandoned pay-page payment is retired, then the lower amount is charged', async () => {
+    const inv = await invoice({ stripe_payment_intent_id: 'pi_abandoned' });
+    await enter(inv);
+    mockIntents.retrieve.mockResolvedValue({ id: 'pi_abandoned', status: 'requires_payment_method', metadata: {} });
+    await expect(charge(inv)).resolves.toMatchObject({ amount: 75 });
+    expect(mockIntents.cancel).toHaveBeenCalledWith('pi_abandoned', expect.anything());
+  });
+
+  test('a pay-page payment already in flight refuses the charge and spends nothing', async () => {
+    const inv = await invoice({ stripe_payment_intent_id: 'pi_live' });
+    await enter(inv);
+    mockIntents.retrieve.mockResolvedValue({ id: 'pi_live', status: 'processing', metadata: {} });
+    await expect(charge(inv)).rejects.toThrow('already in flight');
+    expect(mockIntents.create).not.toHaveBeenCalled();
+    expect((await code(inv)).status).toBe('entered');
+  });
+
+  test('a code entered after the redeem step refuses the full charge', async () => {
+    const inv = await invoice();
+    jest.spyOn(StripeService, 'ensureStripeCustomer').mockImplementationOnce(async () => {
+      await enter(inv);
+      return `cus_${customerId}`;
+    });
+    await expect(charge(inv)).rejects.toMatchObject({ code: 'PENDING_PROMO_REQUIRES_SETUP' });
+    expect(mockIntents.create).not.toHaveBeenCalled();
+    // The next attempt charges the lower amount: nothing stays blocked.
+    await expect(charge(inv)).resolves.toMatchObject({ amount: 75 });
+  });
+
+  test('a code switched off since is voided and the bill is charged as it stands', async () => {
+    const inv = await invoice();
+    await enter(inv);
+    await db('discounts').where({ id: discount.id }).update({ is_active: false });
+    await expect(charge(inv)).resolves.toMatchObject({ amount: 100 });
+    expect(await code(inv)).toMatchObject({ status: 'void', void_reason: 'code_inactive' });
+  });
+
+  test('gate off, or no code: the full bill is charged', async () => {
+    await expect(charge(await invoice())).resolves.toMatchObject({ amount: 100 });
+    const inv = await invoice();
+    await enter(inv);
+    jest.replaceProperty(gates, 'payPromoCode', false);
+    await expect(charge(inv)).resolves.toMatchObject({ amount: 100 });
+    expect((await code(inv)).status).toBe('entered');
+  });
+});

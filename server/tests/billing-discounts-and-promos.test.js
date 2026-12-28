@@ -263,7 +263,7 @@ describe('Billing Audit PR 3 — discounts, promo codes & multi-home invariants'
     test('pay-v2 /quote and stripe.js /update-amount & /finalize wire assertNoPendingPromoCode and 409 staleBalance (B-05)', () => {
       const stripeSrc = fs.readFileSync(path.join(__dirname, '../services/stripe.js'), 'utf8');
       const matches = stripeSrc.match(/assertNoPendingPromoCode\(/g) || [];
-      expect(matches).toHaveLength(8); // updateInvoicePaymentIntentMethod (pre + combined + single + replace single), quoteInvoiceSurcharge (+ sibling helper), finalizeInvoicePayment (pre + locked)
+      expect(matches).toHaveLength(9); // updateInvoicePaymentIntentMethod (pre + combined + single + replace single), quoteInvoiceSurcharge (+ sibling helper), finalizeInvoicePayment (pre + locked), chargeInvoiceWithSavedCard (locked)
       const payV2Src = fs.readFileSync(path.join(__dirname, '../routes/pay-v2.js'), 'utf8');
       expect(payV2Src).toContain('respondPayPhaseError');
       expect(payV2Src).toContain('err.statusCode === 409 && err.staleBalance');
