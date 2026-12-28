@@ -367,26 +367,6 @@
       }
     },
     {
-      "id": "014bb22a7cbdfcaf168c457f",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/techRewards/ProtocolAudit.jsx",
-        "line": 20,
-        "handler": "call"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/tech-protocol-audits:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "8_nVNUD6xcDpfrgnW3oqeNYxKZS40G9sb06CTicqCKg",
-      "exception": {
-        "review": "Tech Rewards Plan D5-3 owner protocol audit (owner ruling 2026-11-20), traced in-session UI -> server/routes/admin-tech-protocol-audit.js (admin only) -> services/tech-protocol-audit.js -> tech_protocol_audits; server/tests/admin-tech-protocol-audit-route.test.js covers 401/403 and error mapping, tech-protocol-audit-postgres.test.js covers eligibility, the stable sample, the one-row upsert and that visits and records stay untouched, ProtocolAudit.test.jsx covers the tab.",
-        "reason": "Admin-only screen: GET the month board and PUT one match/mismatch mark on a sampled visit. It writes only tech_protocol_audits, changes no visit or record and sends nothing. Intelligence Bar action support remains unverified, with no tool parity claim."
-      }
-    },
-    {
       "id": "015456f89f175b27d1ab0a7f",
       "module": "RemovePaymentMethodDialog.jsx",
       "ui": {

@@ -49,9 +49,9 @@ maybeDescribe('live arrivals (live Postgres)', () => {
     expect(arrivals[idle.id]).toBeUndefined();
     expect(arrivals[one.id].map((stop) => stop.job_id)).toEqual([first.id, second.id]);
     // The position is older than the stop they finished at A since, so the first of these two is where they stand.
-    expect(arrivals[one.id][0]).toEqual({ job_id: first.id, arrival_min: 9 * 60 + 30, late: false, ...CALM });
+    expect(arrivals[one.id][0]).toEqual({ job_id: first.id, arrival_min: 9 * 60 + 30, late: false, leave_by: null, left: false, ...CALM });
     expect(arrivals[one.id][1].arrival_min).toBe(11 * 60);
-    expect(arrivals[two.id]).toEqual([{ job_id: other.id, arrival_min: 13 * 60, late: false, ...CALM }]);
+    expect(arrivals[two.id]).toEqual([{ job_id: other.id, arrival_min: 13 * 60, late: false, leave_by: null, left: false, ...CALM }]);
   });
 
   it('counts from where the truck is', async () => {
@@ -60,7 +60,7 @@ maybeDescribe('live arrivals (live Postgres)', () => {
     await trx('tech_status').insert({ tech_id: tech.id, status: 'en_route', ...TRUCK, location_updated_at: new Date() });
     const stop = await visit(tech, customer, '08:00', B, { status: 'en_route' });
     const arrivals = await loadLiveArrivals({ conn: trx, now: NOW });
-    expect(arrivals[tech.id]).toEqual([{ job_id: stop.id, arrival_min: 9 * 60 + 30 + driveMin(TRUCK, B), late: false, ...CALM }]);
+    expect(arrivals[tech.id]).toEqual([{ job_id: stop.id, arrival_min: 9 * 60 + 30 + driveMin(TRUCK, B), late: false, leave_by: null, left: false, ...CALM }]);
   });
 
   it('gives each stop the weather in its own area at the hour they get there, without the paid backup', async () => {
@@ -78,5 +78,22 @@ maybeDescribe('live arrivals (live Postgres)', () => {
     const weather = arrivals[tech.id].map(({ job_id, rain, storms, wind, heat }) => [job_id, { rain, storms, wind, heat }]);
     expect(weather).toEqual([[late.id, { ...CALM, rain: 20 }], [north.id, { rain: 70, storms: true, wind: 34, heat: 113 }], [unread.id, CALM]]);
     expect(forecast.getHourlyRainOutlook).not.toHaveBeenCalled();
+  });
+
+  it('knows the visits a truck left open, and not one that waits to be asked about, was answered or was arrived at again', async () => {
+    const tech = await add('technicians', { name: 'Sample Left' });
+    const customer = await add('customers', { first_name: 'Sample', last_name: 'Open', phone: '+15555550103', address_line1: '4 Sample St', city: 'Bradenton', state: 'FL', zip: '34203' });
+    const arrived = { status: 'on_site', arrived_at: new Date('2031-01-15T13:00:00Z') };
+    const visits = [];
+    for (const start of ['08:00', '09:00', '10:00', '11:00']) visits.push(await visit(tech, customer, start, A, arrived));
+    const card = (row, payload, more) => add('tech_notifications', {
+      technician_id: tech.id, type: 'truck_left_stop', message: 'Finish Sample O.?', payload: JSON.stringify({ visit_id: row.id, arrival: '20310115130000000000', ...payload }), ...more,
+    });
+    await card(visits[0], {});
+    await card(visits[1], { waiting: true });
+    await card(visits[2], {}, { dismissed_at: new Date() });
+    await card(visits[3], { arrival: '20310115120000000000' });
+    const arrivals = await loadLiveArrivals({ conn: trx, now: NOW });
+    expect(arrivals[tech.id].filter((stop) => stop.left).map((stop) => stop.job_id)).toEqual([visits[0].id]);
   });
 });

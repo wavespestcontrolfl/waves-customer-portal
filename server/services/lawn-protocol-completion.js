@@ -420,8 +420,18 @@ function nullDefaults(row) {
   return Object.fromEntries(Object.entries(row).map(([column, value]) => [column, value || null]));
 }
 
-function appliedActualMetadata(serviceProduct, substitution) {
+// The rate the visit's own plan gave a product, which a cut or a cap for the day can move off the protocol's rate.
+function planRateOf(plan, productId) {
+  // A spot treatment has no mix; its rate is under `spot`.
+  const rated = (plan?.mixCalculator?.items || []).filter((item) => String(item?.product?.id || '') === String(productId || ''))
+    .map(({ selected, mix, spot }) => ({ selected, ...(mix || spot) })).filter(({ ratePer1000 }) => Number(ratePer1000) > 0);
+  const planned = rated.find(({ selected }) => selected) || rated[0];
+  return planned ? { rate: planned.ratePer1000, unit: planned.rateUnit } : null;
+}
+
+function appliedActualMetadata(serviceProduct, substitution, planRate) {
   return {
+    planRate,
     applicationMethod: serviceProduct.application_method || null,
     substitution: substitution || null,
     recordedRate: serviceProduct.application_rate || null,
@@ -436,7 +446,7 @@ function appliedActualMetadata(serviceProduct, substitution) {
   };
 }
 
-function buildAppliedActual({ completionId, serviceProduct, substitution, protocolProduct, attributed }) {
+function buildAppliedActual({ completionId, serviceProduct, substitution, protocolProduct, attributed, plan }) {
   const actual = rebaseRatePer1000(serviceProduct);
   const protocol = protocolProduct || {};
   // off_protocol means the visit HAD a protocol and this product was not on
@@ -458,7 +468,7 @@ function buildAppliedActual({ completionId, serviceProduct, substitution, protoc
     actual_rate_unit: actual.unit,
     actual_amount: serviceProduct.total_amount,
     actual_amount_unit: serviceProduct.amount_unit,
-    metadata: JSON.stringify(appliedActualMetadata(serviceProduct, substitution)),
+    metadata: JSON.stringify(appliedActualMetadata(serviceProduct, substitution, attributed ? planRateOf(plan, serviceProduct.product_id) : null)),
   });
 }
 
@@ -654,7 +664,7 @@ async function recordLawnProtocolCompletion(trx, {
     const substitution = bySubstituteProductId.get(String(serviceProduct.product_id)) || null;
     const protocolProduct = resolveProtocolProduct(matchRows, substitution, serviceProduct);
     await trx('lawn_protocol_product_actuals').insert(buildAppliedActual({
-      completionId: completion.id, serviceProduct, substitution, protocolProduct, attributed: attribution.attributed,
+      completionId: completion.id, serviceProduct, substitution, protocolProduct, attributed: attribution.attributed, plan,
     }));
   }
 

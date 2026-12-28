@@ -26,7 +26,8 @@ export default function ProductName({ product, amount = null }) {
   return (
     <span style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10 }}>
       <ProductPhotoById productId={product.id} size={40} />
-      <span>
+      {/* A long name wraps beside its picture, not under it. */}
+      <span style={stock ? undefined : { flex: "1 1 160px", minWidth: 0 }}>
         <span style={{ display: "block", fontWeight: 500 }}>{open ? <button type="button" className="u-focus-ring" style={LINK} onClick={() => open(product)}>{name}</button> : name}</span>
         {amount && <span data-amount style={{ display: "block", fontWeight: 600 }}>{amount}</span>}
       </span>

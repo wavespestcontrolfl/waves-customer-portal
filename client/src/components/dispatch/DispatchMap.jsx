@@ -20,6 +20,7 @@ import { GoogleMap, MarkerF, OverlayViewF, PolygonF, PolylineF, useJsApiLoader }
 import { arrivalWords, timeOf } from '../../pages/admin/board/routes';
 import { customerOf } from '../../pages/admin/board/whereabouts';
 import { cn } from '../ui';
+import { nameGoesOver } from './nameRoom';
 import RainRadar from './RainRadar';
 import TechPhoto from './TechPhoto';
 
@@ -75,11 +76,11 @@ function StopLabel({ stop, left, onOpen }) {
   );
 }
 
-function TechMarker({ route: { tech, name, color }, onOpen }) {
-  // The photo is 40 px high: its middle stands on where they are, and the name hangs under it.
+function TechMarker({ route: { tech, name, color }, over, onOpen }) {
+  // The photo is 40 px high: its middle stands on where they are, and the name hangs under it, or stands over it.
   return (
-    <OverlayViewF position={pinOf(tech)} mapPaneName="floatPane" zIndex={4} getPixelPositionOffset={(width) => ({ x: -width / 2, y: -20 })}>
-      <button type="button" onClick={onOpen} aria-label={tech.name} className="flex min-w-11 flex-col items-center gap-0.5 border-0 bg-transparent p-0 u-focus-ring">
+    <OverlayViewF position={pinOf(tech)} mapPaneName="floatPane" zIndex={4} getPixelPositionOffset={(width, height) => ({ x: -width / 2, y: over ? 20 - height : -20 })}>
+      <button type="button" onClick={onOpen} aria-label={tech.name} className={cn('flex min-w-11 items-center gap-0.5 border-0 bg-transparent p-0 u-focus-ring', over ? 'flex-col-reverse' : 'flex-col')}>
         <TechPhoto tech={tech} color={color} />
         <span className="whitespace-nowrap rounded-md px-2 text-14 font-semibold" style={{ backgroundColor: color, color: NAME_INK[color] || 'white' }}>{name}</span>
       </button>
@@ -88,7 +89,7 @@ function TechMarker({ route: { tech, name, color }, onOpen }) {
 }
 
 function RouteLine({ route: { tech, color, stops }, road }) {
-  const path = road || [tech.out_today ? null : pinOf(tech), ...stops.map(({ job }) => pinOf(job))].filter(Boolean);
+  const path = road || [tech.out_today ? null : pinOf(tech), ...stops.filter(({ left }) => !left).map(({ job }) => pinOf(job))].filter(Boolean);
   if (path.length < 2) return null;
   return (
     <>
@@ -140,6 +141,7 @@ const middleOf = (points) => {
 export default function DispatchMap({ routes, roads = {}, storms = [], done, loose = [], shown, gestureHandling = 'auto', onOpenTech, onOpenJob, drag }) {
   const { isLoaded, loadError } = useJsApiLoader({ id: 'google-map-script', googleMapsApiKey: MAPS_KEY });
   const [map, setMap] = useState(null);
+  const [zoom, setZoom] = useState(11);
   const stops = routes.flatMap((route) => route.stops.map((stop) => ({ ...stop, route })));
   const people = routes.filter(({ tech }) => pinOf(tech));
   const points = [...people.map(({ tech }) => tech), ...stops.map(({ job }) => job), ...loose].map(pinOf).filter(Boolean);
@@ -150,10 +152,11 @@ export default function DispatchMap({ routes, roads = {}, storms = [], done, loo
   if (!isLoaded) return <div className="absolute inset-0 flex items-center justify-center text-14 text-ink-secondary">Loading</div>;
 
   const middle = middleOf(points);
-  const worded = stops.filter((stop) => pinOf(stop.job) && !stop.at && (shown !== 'all' || stop.late || stop.job === stop.route.next.job));
+  const worded = stops.filter((stop) => pinOf(stop.job) && !stop.at && (shown !== 'all' || stop.late || stop.job === stop.route.next?.job));
+  const words = worded.map(({ job }) => ({ at: pinOf(job), text: `${timeOf(job)} ${customerOf(job)}`, left: job.lng > middle }));
   return (
     <div className="absolute inset-0" data-own-swipe>
-      <GoogleMap mapContainerStyle={FILLS} center={DEFAULT_CENTER} zoom={11} onLoad={setMap}
+      <GoogleMap mapContainerStyle={FILLS} center={DEFAULT_CENTER} zoom={11} onLoad={setMap} onIdle={() => setZoom(map?.getZoom() ?? zoom)}
         options={{ gestureHandling, streetViewControl: false, mapTypeControl: false, fullscreenControl: false, isFractionalZoomEnabled: true }}>
         {storms.map((area, place) => <PolygonF key={place} path={area} options={STORM} />)}
         {routes.map((route) => <RouteLine key={route.tech.id} route={route} road={roads[route.tech.id]} />)}
@@ -163,7 +166,7 @@ export default function DispatchMap({ routes, roads = {}, storms = [], done, loo
           <JobMarker key={job.id} job={job} icon={dot(late ? LATE : route.color)} zIndex={3} onOpen={() => onOpenJob(job.id)} drag={drag} />
         ))}
         {worded.map((stop) => <StopLabel key={stop.job.id} stop={stop} left={stop.job.lng > middle} onOpen={() => onOpenJob(stop.job.id)} />)}
-        {people.map((route) => <TechMarker key={route.tech.id} route={route} onOpen={() => onOpenTech(route.tech.id)} />)}
+        {people.map((route) => <TechMarker key={route.tech.id} route={route} over={nameGoesOver({ at: pinOf(route.tech), name: route.name }, words, zoom)} onOpen={() => onOpenTech(route.tech.id)} />)}
       </GoogleMap>
       {map && <RainRadar map={map} />}
     </div>
