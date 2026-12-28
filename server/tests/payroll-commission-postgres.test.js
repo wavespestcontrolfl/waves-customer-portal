@@ -809,7 +809,14 @@ postgres('payroll commission ledger', () => {
         await visit(cust, est, done('2026-08-20'));
         await syncTo('2026-08-23');
         expect(await cents()).toEqual([]);
+        // Nor is it history while the customer's request to move it is open.
         await set(moved, { scheduled_date: '2026-08-18' });
+        const [request] = await trx('service_requests').insert({
+          customer_id: cust, category: 'schedule_change', subject: 'Reschedule', description: `Appointment ${moved}: sample`, status: 'new',
+        }).returning('id');
+        await syncTo('2026-08-23');
+        expect(await cents()).toEqual([]);
+        await trx('service_requests').where({ id: request.id }).update({ status: 'resolved' });
         await syncTo('2026-08-23');
         expect(await cents()).toEqual([1000]);
       });

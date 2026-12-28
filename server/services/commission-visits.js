@@ -39,6 +39,9 @@ const PLAN_VISIT = `ss.is_callback IS NOT TRUE AND ss.followup_included IS NOT T
 // The quote a plan visit belongs to: its own, its series', or that of the yearly term it was booked for.
 const PLAN_ESTIMATE = 'COALESCE(ss.source_estimate_id, parent.source_estimate_id, term.source_estimate_id)';
 
+const PLAN_JOINS = `LEFT JOIN scheduled_services parent ON parent.id = ss.recurring_parent_id
+        LEFT JOIN annual_prepay_terms term ON term.id = COALESCE(ss.annual_prepay_term_id, parent.annual_prepay_term_id)`;
+
 const VISIT_INVOICE = `(i.scheduled_service_id = ss.id
   OR i.id IN (SELECT k.invoice_id FROM visit_completion_packet_items k WHERE k.scheduled_service_id = ss.id)
   OR i.id IN (SELECT ldj.invoice_id FROM linked_day_jobs ldj WHERE ldj.scheduled_service_id = ss.id)
@@ -69,8 +72,7 @@ async function readVisitDays(conn, estimateIds) {
                  THEN (ss.prepaid_at AT TIME ZONE '${STAFF_TIME_ZONE}')::date END) AS paid_on
         FROM scheduled_services ss
         JOIN customers c ON c.id = ss.customer_id
-        LEFT JOIN scheduled_services parent ON parent.id = ss.recurring_parent_id
-        LEFT JOIN annual_prepay_terms term ON term.id = COALESCE(ss.annual_prepay_term_id, parent.annual_prepay_term_id)
+        ${PLAN_JOINS}
        WHERE ${PERFORMED} AND ${PLAN_VISIT}
          AND ${PLAN_ESTIMATE} = ANY(?::uuid[])
     ), ranked AS (SELECT done.*, DENSE_RANK() OVER (PARTITION BY estimate_id ORDER BY done_on) AS n FROM done)
@@ -126,10 +128,9 @@ async function readDues(conn, row, visit) {
   if (await billed({ openInvoiceCovers: true }).whereRaw(`invoices.status NOT IN ${CLOSED_INVOICE}`).first('id')) return { owes: true };
   const payment = await applyCollectedDuesPaymentFilter(conn('payments').where({ customer_id: row.customer_id }), month, { statuses: ['paid'] })
     .orderBy('payment_date').first(conn.raw(day('payment_date', 'paid_on')));
-  if (payment) return { paidOn: payment.paid_on };
   const invoice = await billed({ openInvoiceCovers: false, settledOnly: true })
     .first(conn.raw(day(`COALESCE(paid_at, prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}'`, 'paid_on')));
-  return { paidOn: invoice?.paid_on };
+  return { paidOn: latest([payment?.paid_on, invoice?.paid_on]) };
 }
 
 async function addDuesPayments(conn, rows, visits) {
@@ -151,6 +152,26 @@ async function readPlanVisits(conn, rows) {
 }
 
 // A yearly prepaid plan pays no visit on its own, so a visit with no open bill counts from the day it was done.
+// Whether a visit still booked, one of the first `count` days to come, has an open bill.
+async function owesOnBookedVisits(conn, estimateId, count) {
+  const { rows } = await conn.raw(`
+    SELECT * FROM (
+      SELECT ss.id, ss.customer_id, ss.source_estimate_id, ss.scheduled_date, DENSE_RANK() OVER (ORDER BY ss.scheduled_date) AS n,
+             EXISTS (SELECT 1 FROM invoices i WHERE i.status NOT IN ${CLOSED_INVOICE} AND ${VISIT_INVOICE}) AS owes
+        FROM scheduled_services ss
+        ${PLAN_JOINS}
+       WHERE ss.status NOT IN ('completed', 'cancelled', 'skipped', 'no_show', 'rescheduled') AND ${PLAN_VISIT} AND ${PLAN_ESTIMATE} = ?
+    ) booked WHERE n <= ?`, [estimateId, count]);
+  for (const visit of rows) await addCombinedInvoice(conn, visit);
+  return rows.some((visit) => visit.owes);
+}
+
+/** Whether either of the first two visits has an open bill. With fewer than two done, the next ones booked count. */
+async function owesOnFirstTwo(conn, estimateId, visits) {
+  if (visits.some((visit) => visit.owes)) return true;
+  return visits.length < 2 && owesOnBookedVisits(conn, estimateId, 2 - visits.length);
+}
+
 const isSettled = (row, visit) => Boolean(visit && !visit.owes && (visit.paid || row.is_annual_prepay));
 
 /** The day both of the first two visits were done and paid, or null: the day the first half is earned. */
@@ -162,6 +183,9 @@ function bothSettledOn(row, visits) {
 // `f` is a later visit of the same job as `visit`. A callback is not.
 const FOLLOWUP_OF = (visit) => `(f.followup_source_service_id = ${visit}.id OR (f.parent_service_id = ${visit}.id AND f.followup_included))
   AND f.is_callback IS NOT TRUE`;
+
+const MOVE_REQUESTED = `EXISTS (SELECT 1 FROM service_requests q WHERE q.customer_id = ss.customer_id AND q.category = 'schedule_change'
+  AND q.status NOT IN ('resolved', 'closed', 'cancelled') AND q.description LIKE 'Appointment ' || ss.id || ':%')`;
 
 /** The ids of the visits that follow these in the same job, however many in a row. */
 async function readFollowUps(conn, visitIds) {
@@ -199,8 +223,9 @@ async function readJobDoneDays(conn, estimateIds) {
         FROM job JOIN scheduled_services ss ON ss.id = job.id
        WHERE ss.is_callback IS NOT TRUE
        GROUP BY job.estimate_id
-      HAVING BOOL_AND(ss.status IN ('cancelled', 'skipped', 'no_show', 'rescheduled') OR (ss.status = 'completed' AND ${OUTCOME} <> 'incomplete'))
-         -- A visit moved by booking a new one stays behind as 'rescheduled' on its old day. Later than the last visit done, it is still to come.
+      HAVING BOOL_AND(ss.status IN ('cancelled', 'skipped', 'no_show') OR (ss.status = 'rescheduled' AND NOT ${MOVE_REQUESTED}) OR (ss.status = 'completed' AND ${OUTCOME} <> 'incomplete'))
+         -- A visit moved by booking a new one stays behind as 'rescheduled' on its old day. Later than the last visit done, or
+         -- while the customer's request to move it is open (routes/schedule.js), it is still to come.
          AND COALESCE(MAX(ss.scheduled_date) FILTER (WHERE ss.status = 'rescheduled') <= MAX(ss.scheduled_date) FILTER (WHERE ${PERFORMED}), TRUE)
     )
     SELECT sold.estimate_id, ${day('COALESCE(counted.done_on, p.visit_1_completed_on, done.done_on)', 'done_on')},
@@ -225,4 +250,4 @@ async function owesSecondTreatment(conn, visitIds) {
   return false;
 }
 
-module.exports = { SOLD_RECURRING_SQL, readPlanVisits, isSettled, bothSettledOn, readFollowUps, readJobDoneDays };
+module.exports = { SOLD_RECURRING_SQL, readPlanVisits, isSettled, bothSettledOn, owesOnFirstTwo, readFollowUps, readJobDoneDays };

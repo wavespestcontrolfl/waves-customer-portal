@@ -145,6 +145,15 @@ describe('SalesCheck', () => {
     expect(posts()[0][1]).not.toHaveProperty('flatValueCents');
   });
 
+  it('asks no lawn part on a sale from before 2027, which pays one rate', async () => {
+    items = [{ ...SALE, mode: null, oneRate: true }];
+    render(<SalesCheck />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check Pat Sample' }));
+    type('Service', 'pest'); type('Plan', 'recurring');
+    expect(screen.getByLabelText('First-year value ($)')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Lawn, tree and shrub part of that ($)')).not.toBeInTheDocument();
+  });
+
   it('locks the form while the review loads, so what is saved is what was shown', async () => {
     render(<SalesCheck />);
     await fillCheck();

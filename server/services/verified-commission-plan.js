@@ -9,7 +9,7 @@ const { etDateString, validCalendarDate } = require('../utils/datetime-et');
 
 const { addStaffWorkDays } = require('../utils/staff-time-work-date');
 const { assertFirstSaleOfScan, readScanLeadId } = require('./walkup-scan-credit');
-const { readPlanVisits } = require('./commission-visits');
+const { readPlanVisits, owesOnFirstTwo } = require('./commission-visits');
 
 const categories = new Set(['pest', 'mosquito', 'termite', 'rodent', 'lawn', 'tree_shrub', 'commercial', 'one_time']);
 const NON_LADDER_CATEGORIES = new Set(['commercial', 'one_time']);
@@ -178,7 +178,7 @@ async function assertFirstTwoVisitsPaid(trx, { input, existing, identity, patch 
   const customer = await trx('customers').where({ id: identity.customer_id }).first('billing_mode', 'monthly_rate', 'waveguard_tier', 'payer_id');
   const row = { ...customer, ...identity, is_annual_prepay: existing ? existing.is_annual_prepay : input.isAnnualPrepay };
   const visits = Object.values((await readPlanVisits(trx, [row])).get(identity.estimate_id) || {});
-  if (visits.some((visit) => visit.owes)) throw new Error('A first or second visit bill is still open');
+  if (await owesOnFirstTwo(trx, identity.estimate_id, visits)) throw new Error('A first or second visit bill is still open');
   if (visits.some((visit) => visit.settled_on > paidOn)) throw new Error('The first two visits were not both paid by then');
 }
 

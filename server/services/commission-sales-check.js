@@ -121,7 +121,7 @@ function toItem(row, visits, today) {
     customerName: [row.first_name, row.last_name].filter(Boolean).join(' ') || 'Customer',
     customerActive: row.customer_active !== false, soldOn: row.sold_on, source: row.sold_by_source,
     mode: row.accepted_service_mode, estimateAnnualCents: annual > 0 ? annual : null,
-    inLedger: row.in_ledger, serviceCategory: row.service_category, rateBps: row.locked_rate_bps,
+    inLedger: row.in_ledger, oneRate: row.sold_on < OFFER_V11_EFFECTIVE_ON, serviceCategory: row.service_category, rateBps: row.locked_rate_bps,
     tooLate: !row.event_id && row.newer_checked && row.accepted_service_mode === 'recurring', cancelledOn: row.cancelled_on, ...stepAfterCancel(row, visits, today),
   };
 }

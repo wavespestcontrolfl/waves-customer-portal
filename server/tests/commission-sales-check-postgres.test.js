@@ -113,6 +113,8 @@ postgres('sales check', () => {
       accepted_on: '2026-12-23', window_end: '2027-12-22', rate_bps: 1000,
     });
     expect([(await itemFor('2027-01-20', unknown)).inLedger, (await itemFor('2027-01-20', scanned)).inLedger]).toEqual([true, false]);
+    // The form asks no lawn part of a sale from before 2027.
+    expect([(await itemFor('2027-01-20', unknown)).oneRate, (await itemFor('2027-01-20', recurring)).oneRate]).toEqual([true, false]);
     // A plan payroll already pays by its invoices is checked without a plan value, at the rate it has.
     const { firstYearValueCents: _value, flatValueCents: _flat, ...inLedger } = CHECK;
     expect(await checkSale(unknown, inLedger, { actorId: ADMIN })).toMatchObject({ rateBps: 1000 });
@@ -302,9 +304,8 @@ postgres('sales check', () => {
     // Dues paid for the month do not hide the open bill.
     await trx('payments').insert({ customer_id: customerId, amount: '50.00', payment_date: '2027-01-16', description: 'WaveGuard Monthly', status: 'paid' });
     await expect(step(id, { secondPaidOn: '2027-01-20' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
-    await trx('payments').where({ customer_id: customerId }).del();
     await trx('invoices').where({ id: invoiceId }).update({ status: 'paid', paid_at: '2027-01-19T16:00:00Z' });
-    // Both bills cleared: the later one is the day.
+    // All cleared: the last one is the day, not the dues payment before it.
     expect(await itemFor('2027-01-25', id)).toMatchObject({ due: true, suggestedOn: '2027-01-19' });
     await step(id, { secondPaidOn: '2027-01-19' });
   });
@@ -444,6 +445,23 @@ postgres('sales check', () => {
       });
     }
     expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-18' });
+  });
+
+  it('refuses the first half while the second visit is still booked with an open bill', async () => {
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id);
+    const first = await visit(id, '2027-01-11', paidAhead('2027-01-11'));
+    await step(id, { firstCompletedOn: '2027-01-11' });
+    const [second, third] = [await visit(id, '2027-01-14', { status: 'confirmed', completed_at: null }),
+      await visit(id, '2027-04-14', { status: 'pending', completed_at: null })];
+    const [invoiceId] = (await trx('invoices').insert({
+      customer_id: first.customerId, scheduled_service_id: second.id, invoice_number: 'SAMPLE-SC-11', token: randomUUID(), status: 'sent',
+      subtotal: '80.00', total: '80.00', line_items: '[]',
+    }).returning('id')).map(idOf);
+    await expect(step(id, { secondPaidOn: '2027-01-14' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
+    // A bill for a visit after the first two does not matter.
+    await trx('invoices').where({ id: invoiceId }).update({ scheduled_service_id: third.id });
+    await step(id, { secondPaidOn: '2027-01-14' });
   });
 
   it('counts a first-day visit as billed by the combined first-application invoice on the visit beside it', async () => {

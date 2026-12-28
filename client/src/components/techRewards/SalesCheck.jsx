@@ -67,7 +67,8 @@ const cents = text => {
 
 // A sale payroll already pays by its invoices takes no plan value: it stays on that path.
 const hasValue = (form, item) => form.plan !== 'one_time' && !item.inLedger;
-const hasFlatPart = (form, item) => hasValue(form, item) && LADDER_SERVICES.includes(form.service);
+// Before 2027 a sale pays one rate on all of it.
+const hasFlatPart = (form, item) => hasValue(form, item) && !item.oneRate && LADDER_SERVICES.includes(form.service);
 
 function checkBody(form, item) {
   const isRecurring = form.plan !== 'one_time';
