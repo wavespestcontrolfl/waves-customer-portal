@@ -52,14 +52,21 @@ describe('Complete Service Waves Admin V2 scoping and guardrails', () => {
     expect(standaloneSurface.classList.contains('admin-shell-v2')).toBe(false);
   });
 
-  test('Discard & close uses danger styling and never primary gold CTA styling', () => {
+  test('the sheets show titles and buttons in sentence case', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/styles/tech-workflow.css'), 'utf8');
+    // The one exception capitalizes the first letter of a value, not the whole of it.
+    const capitals = css.split('\n').filter((line) => /uppercase/.test(line) && !line.includes('::first-letter'));
+    expect(capitals).toEqual([]);
+  });
+
+  test('the confirm step names the action in yellow, and Keep editing is plain (rule 2)', () => {
     renderFrame(
       { confirmingDiscard: true, onKeepEditing: () => {}, onDiscardAndClose: () => {} },
       { adminShell: 'admin-shell-v2' },
     );
     const discardBtn = screen.getByRole('button', { name: 'Discard & close' });
-    expect(discardBtn.className).toContain('tech-visit-danger');
-    expect(discardBtn.className).not.toContain('ui-btn-primary');
+    expect(discardBtn.className).toContain('ui-btn-primary');
+    expect(screen.getByRole('button', { name: 'Keep editing' }).className).toContain('ui-btn-ghost');
   });
 
   test('TechPhotoMarksModal inherits admin-shell-v2 and Rodent inspection darkSurface mode', () => {

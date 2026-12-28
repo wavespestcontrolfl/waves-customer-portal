@@ -66,7 +66,7 @@ export function PestCheckSection({ state, locked, onRemoveBlocked }) {
         <>
           <p className="tech-visit-muted tech-visit-status--warn" role="alert">{evaluation.blockMessage}</p>
           {evaluation.blockedRows.length > 0 && evaluation.blockedLabel && (
-            <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={() => onRemoveBlocked(evaluation.blockedRows)}>
+            <Button type="button" variant="primary" className="tech-visit-action tech-visit-primary tech-visit-wide" disabled={locked} onClick={() => onRemoveBlocked(evaluation.blockedRows)}>
               Remove {evaluation.blockedLabel} from this visit
             </Button>
           )}

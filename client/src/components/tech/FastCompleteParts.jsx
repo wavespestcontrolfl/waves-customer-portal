@@ -198,8 +198,8 @@ export function FastCompleteFrame({
             <p className="tech-visit-section-title" style={{ marginBottom: 4 }}>Discard unsaved changes?</p>
             <p className="tech-visit-muted" style={{ marginBottom: 8 }}>Your entered notes, photos, or product amounts will be lost if you close now.</p>
             <div className="tech-visit-tile-grid tech-visit-tile-grid--2">
-              <Button type="button" variant="secondary" className="tech-visit-action" onClick={onKeepEditing}>Keep editing</Button>
-              <Button type="button" variant="danger" className="tech-visit-action tech-visit-danger" onClick={onDiscardAndClose}>Discard &amp; close</Button>
+              <Button type="button" variant="ghost" className="tech-visit-action" onClick={onKeepEditing}>Keep editing</Button>
+              <Button type="button" variant="primary" className="tech-visit-action tech-visit-primary" onClick={onDiscardAndClose}>Discard &amp; close</Button>
             </div>
           </div>
         )}
@@ -946,7 +946,7 @@ export function RecoveryOnlyView({ submission }) {
       <ActionFeedback className="tech-visit-feedback">{submission.rejectedCopy ? REJECTED_COPY_NOTICE : RECOVERY_ONLY_NOTICE}</ActionFeedback>
       {submission.rejectedCopy && (
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={submission.submitting} onClick={submission.discard}>
+          <Button type="button" variant="ghost" className="tech-visit-action tech-visit-wide" disabled={submission.submitting} onClick={submission.discard}>
             Discard saved retry
           </Button>
         </div>
@@ -1008,7 +1008,7 @@ export function RecoveredCompletion({ submission }) {
         missingReason={submission.stageLoading ? 'Checking visit status…' : canRetry ? '' : 'Close and reopen this visit to make a new completion.'}
       >
         {canDiscard && (
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={submission.discard}>
+          <Button type="button" variant="ghost" className="tech-visit-action tech-visit-wide" onClick={submission.discard}>
             Discard saved retry
           </Button>
         )}

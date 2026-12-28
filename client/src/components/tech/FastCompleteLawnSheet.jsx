@@ -1607,7 +1607,7 @@ function RefusalBlock({ submission, keptNotice }) {
       {submission.rejectedCopy && <ActionFeedback className="tech-visit-feedback">{keptNotice}</ActionFeedback>}
       {submission.rejectedCopy && (
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={submission.submitting} onClick={submission.discard}>
+          <Button type="button" variant="ghost" className="tech-visit-action tech-visit-wide" disabled={submission.submitting} onClick={submission.discard}>
             Discard saved retry
           </Button>
         </div>
@@ -2483,7 +2483,7 @@ function TreatmentGuide({ newSod = null, guide, checks, onCheck, rows, catalog, 
                 </Button>
               )}
               {card.dismissLabel && !onSheet && (
-                <Button type="button" variant="secondary" className="tech-visit-action tech-protocol-addon-add" disabled={locked} onClick={() => onCheck(card.kind, 'none')}>
+                <Button type="button" variant="ghost" className="tech-visit-action tech-protocol-addon-add" disabled={locked} onClick={() => onCheck(card.kind, 'none')}>
                   {card.dismissLabel}
                 </Button>
               )}

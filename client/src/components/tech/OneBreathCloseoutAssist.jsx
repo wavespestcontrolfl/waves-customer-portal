@@ -231,7 +231,7 @@ function EstimateStageCard({ pending, locked, onDismiss, onConfirm }) {
         <strong>Stage Send an estimate: {pending.label}</strong>
       </div>
       <div className="flex items-center gap-2">
-        <Button type="button" size="sm" variant="secondary" disabled={locked} onClick={onDismiss}>Dismiss</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={onDismiss}>Dismiss</Button>
         <Button type="button" size="sm" variant="primary" disabled={locked} onClick={onConfirm}>✓ Open</Button>
       </div>
     </div>

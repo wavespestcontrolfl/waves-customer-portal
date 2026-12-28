@@ -1079,7 +1079,7 @@ function ProductEditor({ row, form = null, setField = null, locked, quickAmounts
       )}
       {row.added && (
         <div className="tech-product-editor-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>
+          <Button type="button" variant="ghost" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>
         </div>
       )}
     </div>

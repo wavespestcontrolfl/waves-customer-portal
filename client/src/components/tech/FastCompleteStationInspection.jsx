@@ -61,7 +61,7 @@ export function InspectedStations({ checks, locked }) {
       </div>
       {checks.checkedCount < pinned.length && (
         <div className="tech-station-actions">
-          <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={checks.checkAll}>{`All ${pinNoun(program)}s checked`}</Button>
+          <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={checks.checkAll}>{`All ${pinNoun(program)}s checked`}</Button>
         </div>
       )}
     </>

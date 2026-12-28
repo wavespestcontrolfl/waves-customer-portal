@@ -2266,7 +2266,7 @@ describe('time on-site', () => {
 
 // ── Time on-site: the page's card look (style only; the clock is branch 2's) ─
 describe('time on-site card look', () => {
-  test('is a card with the small uppercase label over the big digits, scoped to the lawn sheet', async () => {
+  test('is a card with the small label over the big digits, scoped to the lawn sheet', async () => {
     await openSheet({ props: { service: { ...SERVICE, onSiteAt: '2026-10-05T13:00:00.000Z' } } });
     const card = screen.getByLabelText('Time on-site');
     expect(card.classList.contains('tech-visit-on-site')).toBe(true);
@@ -2287,7 +2287,7 @@ describe('time on-site card look', () => {
     expect(digits).toContain('font-weight: 500');
     expect(digits).toContain('line-height: 1.15');
     expect(digits).toContain('tabular-nums');
-    expect(rule('.tech-lawn-sheet .tech-visit-section-title')).toMatch(/letter-spacing: 0\.3px; text-transform: uppercase/);
+    expect(rule('.tech-lawn-sheet .tech-visit-section-title')).not.toMatch(/text-transform|letter-spacing/);
     const wavesCss = readFileSync(resolve(process.cwd(), 'src/styles/admin-waves.css'), 'utf8');
     expect(wavesCss).toContain('.admin-shell-v2 .tech-lawn-sheet');
     expect(wavesCss).toContain('--tech-lawn-card-radius: 14px;');

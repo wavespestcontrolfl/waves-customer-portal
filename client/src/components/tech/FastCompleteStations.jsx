@@ -239,7 +239,7 @@ function FlagPicker({ checks, unflagged, locked }) {
   if (!unflagged.length) return null;
   return (
     <>
-      <Button aria-label="Flag a station" type="button" variant="ghost" className="tech-visit-action mr-2" aria-expanded={picking} disabled={locked} onClick={() => setPicking(!picking)}>
+      <Button aria-label="Flag a station" type="button" variant="primary" className="tech-visit-action mr-2" aria-expanded={picking} disabled={locked} onClick={() => setPicking(!picking)}>
         Flag
       </Button>
       {picking && (
@@ -272,7 +272,7 @@ function ReadActions({ checks, view, locked }) {
         </Button>
       )}
       {view.undoButton && (
-        <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={checks.readFromNote}>Read the stations from my note instead</Button>
+        <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={checks.readFromNote}>Read the stations from my note instead</Button>
       )}
     </>
   );
@@ -286,7 +286,7 @@ export function StationMapPart({ checks, locked }) {
   return (
     <>
       {map.error && <ActionFeedback error className="tech-visit-feedback">{map.error}</ActionFeedback>}
-      <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={map.start}>
+      <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={map.start}>
         Map
       </Button>
     </>
@@ -297,7 +297,7 @@ export function StationMapPart({ checks, locked }) {
 const titleOf = ({ service }) => service.stationsTitle || 'Bait stations';
 
 export const LoadAgain = ({ checks, locked }) => (checks.state === 'failed'
-  ? <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={checks.reloadRegistry}>Retry</Button>
+  ? <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={checks.reloadRegistry}>Retry</Button>
   : null);
 
 // The stations before the report: how many are on the map, what stops the sheet, and

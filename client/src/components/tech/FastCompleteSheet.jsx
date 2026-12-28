@@ -1809,7 +1809,7 @@ function ProductsLine({ active, locked, onOpen, taurusNote = null, sizing = null
     <section className="tech-visit-choice-section">
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Products</h3>
-        <Button type="button" variant="ghost" className="tech-visit-action" aria-expanded={false} disabled={locked} onClick={onOpen}>Edit</Button>
+        <Button type="button" variant="primary" className="tech-visit-action" aria-expanded={false} disabled={locked} onClick={onOpen}>Edit</Button>
       </div>
       <ProductSizingBadge badge={sizing?.badge} />
       <p className="tech-visit-muted">{listed.length ? listed.join(' · ') : 'None selected'}</p>
@@ -2703,7 +2703,7 @@ function TraceFooterButtons({ locked, onRetryTrace, onRemoveTrace, removingTrace
         <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={onRetryTrace}>Check the trace again</Button>
       )}
       {onRemoveTrace && (
-        <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={removingTrace} disabled={locked} onClick={onRemoveTrace}>Remove the trace</Button>
+        <Button type="button" variant="ghost" className="tech-visit-action tech-visit-wide" loading={removingTrace} disabled={locked} onClick={onRemoveTrace}>Remove the trace</Button>
       )}
     </>
   );
@@ -3036,7 +3036,7 @@ function ProductsSection({
       <ProductsHead search={search}>
         {classic && (
           <>
-            <Button type="button" variant="ghost" className="tech-visit-action" aria-pressed={editAmounts} onClick={onToggleEdit}>{editAmounts ? 'Done' : 'Edit'}</Button>
+            <Button type="button" variant="primary" className="tech-visit-action" aria-pressed={editAmounts} onClick={onToggleEdit}>{editAmounts ? 'Done' : 'Edit'}</Button>
             {onCollapse && <Button type="button" variant="ghost" className="tech-visit-action" onClick={onCollapse}>Hide</Button>}
           </>
         )}
@@ -3126,7 +3126,7 @@ function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts
       <AmountEntry id={amountId} inputRef={amountRef} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />
       <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={onChange} />
       <div className="tech-product-editor-actions">
-        <Button type="button" variant="secondary" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>
+        <Button type="button" variant="ghost" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>
         {onDone && <Button type="button" variant="primary" className="tech-visit-action tech-visit-primary" disabled={locked} onClick={onDone}>Done</Button>}
       </div>
     </div>
@@ -3184,7 +3184,7 @@ function PestsSection({ form, setField, locked }) {
       <ChoiceSection
         title="Pests targeted"
         columns={3}
-        action={!showMore && <Button type="button" variant="ghost" className="tech-visit-action" onClick={() => setShowMore(true)}>More</Button>}
+        action={!showMore && <Button type="button" variant="primary" className="tech-visit-action" onClick={() => setShowMore(true)}>More</Button>}
       >
         {(showMore ? [...PEST_CHIPS, ...PEST_CHIPS_MORE] : PEST_CHIPS).map((label) => (
           <Chip disabled={locked} key={label} label={label} pressed={form.pests.has(label)} onClick={() => toggle(label)} />

@@ -373,7 +373,7 @@ function BoraCareLine({ state, row, planned, locked, onMix, onTile }) {
           </SlideRow>
           {/* The gallons follow the attic's size. A tap on the amount opens the box to correct them (owner 2026-12-28). */}
           {asksGallons && <MixGallonsBox state={state} locked={locked} onMix={onMix} />}
-          {!asksGallons && slide && <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={() => onMix({ gallonsOther: true })}>Change amount</Button>}
+          {!asksGallons && slide && <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={() => onMix({ gallonsOther: true })}>Change amount</Button>}
           {on && Number(state.concentrateGal) > 0 && <p className="tech-weed-result">{`${fmtGal(state.concentrateGal)} gal Bora-Care + ${fmtGal(state.concentrateGal * mix.waterParts)} gal water`}</p>}
         </div>
       )}

@@ -174,7 +174,7 @@ function UndoBarActions({ failed, locked, canOpenNext, driveway, staged, onCance
           {`Next: ${driveway.nextLabel} →`}
         </Button>
       )}
-      <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} onClick={onCancel}>
+      <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={onCancel}>
         {failed ? 'Back' : 'Undo'}
       </Button>
       {!failed && (

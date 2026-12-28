@@ -736,9 +736,6 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
   --tech-warn-text: #713f12;
   --tech-error-text: #b91c1c;
   --tech-error-bg: #fef2f2;
-  --tech-danger-bg: #dc2626;
-  --tech-danger-border: #b91c1c;
-  --tech-danger-fg: #ffffff;
   --tech-wrapup-control-radius: 10px;
   --tech-wrapup-btn-radius: 10px;
   --tech-wrapup-btn-bg: var(--surface-primary);
@@ -792,7 +789,6 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
     --tech-warn-text: #fcd34d;
     --tech-error-text: #f87171;
     --tech-error-bg: rgba(239, 68, 68, 0.16);
-    --tech-danger-border: #ef4444;
     --tech-wrapup-chip-border: var(--border-strong);
     --tech-wrapup-preview-bg: #14171a;
     --tech-lawn-selected-fg: #111315;
@@ -872,9 +868,6 @@ html.admin-app:has(.admin-shell-v2) .waves-fig-swipe > div:only-child { flex-bas
     --tech-warn-text: #fcd34d;
     --tech-error-text: #f87171;
     --tech-error-bg: rgba(239, 68, 68, 0.16);
-    --tech-danger-bg: #dc2626;
-    --tech-danger-border: #ef4444;
-    --tech-danger-fg: #ffffff;
     --tech-wrapup-control-radius: 10px;
     --tech-wrapup-btn-radius: 10px;
     --tech-wrapup-btn-bg: #181b1f;
