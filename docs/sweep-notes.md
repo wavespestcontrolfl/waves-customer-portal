@@ -100,13 +100,11 @@ has no "Triage done" comment.
 
 ## Already-catalogued open findings (reference, don't re-report as new)
 
-- Sweep #7765 B4, owner decision pending: newsletter proof replies ("APPROVED",
-  "HOLD") are matched on the From header and the subject token only. Proposed
-  fix: also require `hasAlignedAuth(..., { strict: true })`, as the estimate
-  follow-up reply pause does. Effect: an approver reply without aligned
-  DKIM/SPF from Gmail's own Authentication-Results line is ignored. The
-  company domain publishes DMARC `p=reject`, so a spoofed From on it is
-  already refused upstream. (triaged 2026-11-08)
+- Sweep #7765 B4 residual (owner 2026-12-28: "Yes, check the sender on
+  newsletter approvals"): an APPROVED reply now needs a verified sender
+  (`isVerifiedSender`, `newsletter-proof.js`). A HOLD on an issue the auto-send
+  switch queued is still matched on the From header and the subject token: a
+  faked one can only stop that week's issue, never send one.
 - Sweep #7765 B5 residual, parked (P3): the B5 fix (#7778) keeps an opted-out
   row opted out until the emailed link is clicked. A second SendGrid
   unsubscribe event for a delivery that already has `unsubscribed_at` is
