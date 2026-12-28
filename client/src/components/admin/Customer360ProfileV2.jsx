@@ -2003,9 +2003,7 @@ function ServiceRowV2({ service: s, initiallyExpanded = false }) {
               Products: {s.products_used}
             </div>
           )}
-          {s.areas_treated && (
-            <div className="text-ink-secondary">Areas: {s.areas_treated}</div>
-          )}
+          {s.areas_treated && <div className="text-ink-secondary">Areas: {s.areas_treated}</div>}
           {s.technician_name && (
             <div className="text-ink-secondary">Tech: {s.technician_name}</div>
           )}
