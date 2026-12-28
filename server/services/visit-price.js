@@ -9,6 +9,7 @@ const { priceSanitation } = require('./pricing-engine/service-pricing');
 const { sealSpotRates } = require('./pricing-engine/seal-spot-price');
 const exclusionV2 = require('./pricing-engine/exclusion-pricing-v2');
 const gates = require('../config/feature-gates');
+const { completionInvoiceAmount } = require('./billing-lane');
 const { acceptedVisitQuote, money } = require('./completion-pricing');
 const { rawEngineInputs } = require('./estimate-floor-signal-replay');
 
@@ -60,6 +61,15 @@ function exclusionGroup() {
   return { title: 'Exclusion', rows };
 }
 
+// Mesh or covers sold on their own have their own prices, not the exclusion job's.
+const MESH_NAMES = { wood_soft: 'Soft surface', concrete_masonry: 'Hard surface', roofline_soffit_eave: 'Roofline, soffit or eave', tile_steep_fragile_roofline: 'Tile or steep roof' };
+const meshGroup = () => ({ title: 'Wire mesh', rows: Object.entries(MESH_NAMES).map(([key, name]) => {
+  const { ratePerLinearFoot, minimum } = RODENT.wireMesh.substrates[key];
+  return row(`${name}, ${usd(minimum)} minimum`, `${usd(ratePerLinearFoot)} a ft`);
+}) });
+const COVER_NAMES = { small_bird_box: 'Small', standard_bird_box: 'Standard', additional_standard_same_visit: 'Each extra standard, same visit', large_bird_box: 'Large', oversized_complex_custom: 'Oversized' };
+const coverGroup = () => ({ title: 'Roof covers', rows: Object.entries(COVER_NAMES).map(([key, name]) => row(name, usd(RODENT.birdBoxes[key]))) });
+
 function extraRows(tiers) {
   const terms = tiers.map((tier) => RODENT.sanitation[tier]);
   return [
@@ -93,7 +103,7 @@ const GROUPS = {
   rodent_inspection: inspectionGroups, rodent_general_one_time: inspectionGroups,
   rodent_trapping: () => [trappingGroup()], rodent_trapping_followup: () => [trappingGroup()], rodent_trap_check_additional: () => [trappingGroup()],
   rodent_exclusion: () => [trappingGroup(), exclusionGroup()], rodent_exclusion_only: () => [exclusionGroup()],
-  rodent_wire_mesh: () => [exclusionGroup()], rodent_bird_box: () => [exclusionGroup()],
+  rodent_wire_mesh: () => [meshGroup()], rodent_bird_box: () => [coverGroup()],
   ...Object.fromEntries(Object.keys(TIER_OF).map((key) => [key, extraSanitation(key)])),
   rodent_trapping_exclusion: everyGroup, rodent_trapping_sanitation: everyGroup, rodent_trapping_exclusion_sanitation: everyGroup,
 };
@@ -153,16 +163,29 @@ const NO_QUOTE = { lines: [], amount: null, unit: 'one_time' };
 
 const amountText = (amount, unit) => (amount === 0 ? 'No charge' : `${usd(amount)}${UNITS[unit]}`);
 
+// What completing the visit bills for it, by the billing rule (billing-lane.js), or null when it has no price of its own. Monthly
+// dues are the plan's price, not a visit's: a visit that would bill them has none.
+async function bookedAmount(visit, conn) {
+  const customer = await conn('customers').where({ id: visit.customer_id }).first('billing_mode', 'per_application_fee', 'monthly_rate');
+  const billed = (monthlyRate) => completionInvoiceAmount({ estimatedPrice: visit.estimated_price, isCallback: visit.is_callback,
+    perApplicationBilling: customer.billing_mode === 'per_application', perApplicationFee: customer.per_application_fee,
+    monthlyRate, billingMode: customer.billing_mode, primaryLinePrice: visit.primary_line_price, serviceType: visit.service_type });
+  const own = billed(null);
+  if (own > 0) return money(own);
+  const free = visit.is_callback || visit.estimated_price != null;
+  return free && billed(customer.monthly_rate) === 0 ? 0 : null;
+}
+
 /**
- * { name, amount, rows, groups } for one booked visit, or null when there is no price to show. `amount` is the visit's own booked
- * price; a visit booked with none shows the price its accepted quote gave it. A callback bills nothing (billing-lane.js).
+ * { name, amount, rows, groups } for one booked visit, or null when there is no price to show. `amount` is what the visit
+ * itself bills; a visit with no price of its own shows the price its accepted quote gave it.
  */
 async function visitPrice(visit, conn = db) {
   const service = await conn('services').where({ id: visit.service_id || null }).first('service_key');
   const serviceKey = service ? service.service_key : visit.service_key_snapshot;
   const list = await priceListFor(serviceKey, conn);
   const quote = await acceptedVisitQuote(visit, serviceKey, conn) || NO_QUOTE;
-  const booked = visit.is_callback ? 0 : money(visit.estimated_price);
+  const booked = await bookedAmount(visit, conn);
   const { amount, unit } = booked === null ? quote : { amount: booked, unit: 'one_time' };
   if (amount === null) return list.length ? { name: visit.service_type, amount: null, rows: [], groups: list } : null;
   return { name: visit.service_type, amount: amountText(amount, unit), rows: madeUpOf(quote, amount),

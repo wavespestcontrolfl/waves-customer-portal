@@ -15,7 +15,7 @@ const { randomUUID } = require('crypto');
 const knex = require('knex');
 const { generateEstimate, syncConstantsFromDB } = require('../services/pricing-engine');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
-const { applyRodentBundle, priceRodentExclusionV2, priceSanitation } = require('../services/pricing-engine/service-pricing');
+const { applyRodentBundle, priceRodentBirdBoxes, priceRodentExclusionV2, priceRodentWireMesh, priceSanitation } = require('../services/pricing-engine/service-pricing');
 const { RODENT } = require('../services/pricing-engine/constants');
 const { visitPrice, priceListFor } = require('../services/visit-price');
 const { withPriceList, keepRevision } = require('../services/visit-sop');
@@ -42,10 +42,10 @@ describeDb('the price of a visit (PostgreSQL)', () => {
   afterEach(async () => { GATES.forEach((gate) => delete process.env[gate]); const trx = mockPg; mockPg = database; await trx.rollback(); });
   afterAll(() => database?.destroy());
 
-  async function visit(serviceKey, { services, status = 'accepted', ...fields } = {}) {
+  async function visit(serviceKey, { services, status = 'accepted', billing = {}, ...fields } = {}) {
     const customerId = randomUUID();
     await mockPg('customers').insert({ id: customerId, first_name: 'Fixture', last_name: 'Customer', phone: '+15005550006',
-      address_line1: ADDRESS.line1, city: ADDRESS.city, zip: ADDRESS.zip });
+      address_line1: ADDRESS.line1, city: ADDRESS.city, zip: ADDRESS.zip, ...billing });
     let estimateId = null;
     if (services) {
       const engineInputs = { homeSqFt: 2000, stories: 1, lotSqFt: 8000, services };
@@ -104,7 +104,26 @@ describeDb('the price of a visit (PostgreSQL)', () => {
   test('a service with no price and no price list has no Price section, and a free visit says No charge', async () => {
     expect(await visitPrice(await visit('lawn_inspection'))).toBeNull();
     expect((await visitPrice(await visit('lawn_inspection', { estimated_price: 0 }))).amount).toBe('No charge');
-    expect((await visitPrice(await visit('rodent_trapping', { estimated_price: 350, is_callback: true }))).amount).toBe('No charge');
+  });
+
+  test.each([
+    ['a callback with a price bills it', { is_callback: true, estimated_price: 95 }, '$95'],
+    ['a callback with no price is free', { is_callback: true }, 'No charge'],
+    ['a $0 visit on per-application billing bills the fee', { estimated_price: 0, billing: { billing_mode: 'per_application', per_application_fee: 117 } }, '$117'],
+    ['monthly dues are never shown as a visit price', { billing: { monthly_rate: 55 } }, null],
+  ])('%s', async (_, fields, amount) => {
+    expect((await visitPrice(await visit('rodent_trapping', fields))).amount).toBe(amount);
+  });
+
+  test('mesh and roof covers sold on their own list their own prices', async () => {
+    const [mesh] = await priceListFor('rodent_wire_mesh');
+    const ft = (meshSubstrate, meshLinearFeet) => priceRodentWireMesh({ meshSubstrate, meshLinearFeet }).price;
+    expect(mesh.rows.map((row) => [row.label, row.price].flatMap((text) => (text.match(/\$[\d,.]+/g) || []).map(dollars)))).toEqual(
+      ['wood_soft', 'concrete_masonry', 'roofline_soffit_eave', 'tile_steep_fragile_roofline'].map((key) => [ft(key, 0), ft(key, 101) - ft(key, 100)]));
+    const [covers] = await priceListFor('rodent_bird_box');
+    const box = (birdBoxType, birdBoxQuantity = 1) => priceRodentBirdBoxes({ birdBoxType, birdBoxQuantity }).price;
+    expect(covers.rows.map((row) => dollars(row.price))).toEqual([box('small_bird_box'), box('standard_bird_box'),
+      box('standard_bird_box', 2) - box('standard_bird_box'), box('large_bird_box'), box('oversized_complex_custom')]);
   });
 
   test('a rodent inspection lists every rodent price once', async () => {
