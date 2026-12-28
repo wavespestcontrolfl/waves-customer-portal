@@ -40,6 +40,7 @@ const {
   normalizeProtocolKey,
 } = require('../protocol-reader');
 const { isSellableTreeShrubTier } = require('../pricing-engine/retired-sale-catalog');
+const { normalizeRoachType } = require('../pricing-engine/service-pricing');
 const { withNewTermiteBaitOffer, soldQuarterlyBait } = require('../pricing-engine/new-termite-bait-offer');
 const { agentEstimatePreviewFingerprint, agentEngineResultDigest } = require('../agent-estimate-preview');
 const { clearEstimatePricingCache } = require('../estimate-pricing-cache');
@@ -1450,6 +1451,13 @@ function duplicateCurrentServices(services = {}, activeServices = [], quoteAddre
 // services make a recurring customer). Never merge this into the
 // echoed/stored engineInputs — a persisted copy would be rejected by the
 // guard on the next revision round-trip.
+// A home is sold one cockroach treatment for any roach (owner 2026-12-27). Asked for by German type, the stand-alone line would
+// price as the one-visit fee of a pest plan.
+function withOneCockroachTreatment(services) {
+  if (normalizeRoachType(services?.pestInitialRoach?.roachType).roachType !== 'german') return services;
+  return { ...services, pestInitialRoach: { roachType: 'regular' } };
+}
+
 // compute_estimate builds engine_input from a fixed field list that never carries livingAreaSqFt, so a draft that carries one
 // holds an area nothing verified. Both entry points drop it through this one function (pricing and the persisted inputs),
 // so the two cannot price the same measurements differently. Home termite bait with no plan named gets today's plan in
@@ -1457,7 +1465,7 @@ function duplicateCurrentServices(services = {}, activeServices = [], quoteAddre
 function normalizeAgentEngineInputs(engineInputs, { termitePlan = null, quotedRules } = {}) {
   if (!engineInputs || typeof engineInputs !== 'object' || Array.isArray(engineInputs)) return engineInputs;
   const { livingAreaSqFt: _unverified, ...rest } = engineInputs;
-  return { ...rest, ...quotedRules, services: withNewTermiteBaitOffer(rest.services, { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
+  return { ...rest, ...quotedRules, services: withNewTermiteBaitOffer(withOneCockroachTreatment(rest.services), { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
 }
 
 // A draft keeps the mosquito and sealing prices it was quoted on. One sold on the quarterly program stays on it through every revision; a new quote sells the yearly plan.

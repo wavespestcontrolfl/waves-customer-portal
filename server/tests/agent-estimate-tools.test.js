@@ -2199,6 +2199,16 @@ describe('Agent Estimate recurring-customer flag control', () => {
     expect(result.error).toMatch(/Quote pestInitialRoach \(Cockroach Treatment/);
     expect(mockGenerateEstimate).not.toHaveBeenCalled();
   });
+
+  // By German type the engine prices the stand-alone line as a pest plan's one-visit fee, not the $350 treatment.
+  test.each([['german', 'regular'], ['kitchen', 'regular'], ['regular', 'regular']])('a cockroach treatment asked for as %s is priced as the one treatment', async (roachType, priced) => {
+    await executeEstimateTool('compute_estimate', { homeSqFt: 2000, services: { pestInitialRoach: { roachType } } });
+    expect(mockGenerateEstimate.mock.calls.at(-1)[0].services.pestInitialRoach).toEqual({ roachType: priced });
+  });
+  test("a pest plan's German first-visit fee stays German", async () => {
+    await executeEstimateTool('compute_estimate', { homeSqFt: 2000, services: { pest: { frequency: 'quarterly', roachType: 'german' } } });
+    expect(mockGenerateEstimate.mock.calls.at(-1)[0].services.pest.roachType).toBe('german');
+  });
 });
 
 describe('Agent Estimate open-lead enforcement', () => {

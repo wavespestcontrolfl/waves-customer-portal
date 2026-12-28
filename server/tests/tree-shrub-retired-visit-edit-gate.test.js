@@ -377,7 +377,8 @@ describe('retiredSaleKeysVouchedByAcceptedEstimate', () => {
 
   test('a German roach cleanout quote, sent or accepted, still books as sold; the Cockroach Treatment vouches for nothing', () => {
     const quote = (row) => ({ result: { oneTime: { items: [], specItems: [row] } } });
-    for (const row of [{ service: 'german_roach', name: 'German Roach Cleanout Service — 2 Visit Program', price: 350 }, { service: 'german_roach', name: 'Commercial German Roach Cleanout', price: 650, isCommercial: true }]) {
+    for (const row of [{ service: 'german_roach', name: 'German Roach Cleanout Service — 2 Visit Program', price: 350 }, { service: 'german_roach', name: 'Commercial German Roach Cleanout', price: 650, isCommercial: true },
+      { name: 'German Roach Cleanout Service — 3 Visit Program', price: 450 }]) { // saved before rows carried a key
       for (const status of ['sent', 'accepted']) expect([...retiredSaleKeysVouchedByAcceptedEstimate({ status, estimate_data: quote(row) })]).toEqual(['german_roach']);
     }
     expect(retiredSaleKeysVouchedByAcceptedEstimate({ status: 'accepted', estimate_data: quote({ service: 'pest_initial_roach', name: 'Cockroach Treatment Service', price: 350 }) }).size).toBe(0);

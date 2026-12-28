@@ -15338,8 +15338,8 @@ function retiredSaleKeysVouchedByAcceptedEstimate(linkedEstimate) {
   const { retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
   const activeRetired = retiredSaleServiceKeys();
   const vouched = new Set();
-  const { recurringSvcList: rows, oneTimeList } = acceptanceServiceLists(data);
-  if (oneTimeList.some((row) => row.service === 'german_roach')) vouched.add('german_roach');
+  const rows = acceptanceServiceLists(data).recurringSvcList;
+  if (require('../services/estimate-german-roach-replay').soldGermanCleanout(data)) vouched.add('german_roach');
   for (const svc of linkedEstimate.status === 'accepted' ? rows : rows.filter((row) => recurringServiceKey(row) === 'tree_shrub' && soldOfficeFourVisits(data))) {
     const prefix = VOUCHED_ESTIMATE_FAMILY_PREFIX[recurringServiceKey(svc)];
     if (!prefix) continue;
