@@ -149,6 +149,20 @@ postgres('real margins (live Postgres)', () => {
     expect(await share('rodent')).toBe(40);
   });
 
+  it('counts a time the office corrected as measured, on a service with standard minutes too', async () => {
+    const hour = { labor_cost: 40, total_cost: 40, revenue: 100 };
+    await visit('2026-12-10', 'Pest Control Service', hour);
+    expect(serviceOf(await read(), 'pest').buyer.measuredPct).toBe(0);
+    await visit('2026-12-11', 'Pest Control Service', hour, { scheduled: { time_on_site_adjusted_minutes: 60 } });
+    expect(serviceOf(await read(), 'pest').buyer.measuredPct).toBe(50);
+    const noted = await visit('2026-12-12', 'Pest Control Service', hour);
+    const [record] = await trx('service_records').insert({ customer_id: customerId, technician_id: technicianId, scheduled_service_id: noted, service_date: '2026-12-12', service_type: 'Pest Control Service', status: 'completed', structured_notes: JSON.stringify({ timeOnSiteAdjusted: true }) }).returning('id');
+    await trx('job_costs').where({ scheduled_service_id: noted }).update({ service_record_id: record.id });
+    expect(serviceOf(await read(), 'pest').buyer.measuredPct).toBe(33); // marked, with no corrected time saved: job costing kept the standard
+    await trx('scheduled_services').where({ id: noted }).update({ service_time_minutes: 60 });
+    expect(serviceOf(await read(), 'pest').buyer.measuredPct).toBe(67);
+  });
+
   it('counts the default miles of a GPS drive with no mileage as an estimate', async () => {
     await visit('2026-12-10', 'Lawn Care Service', { labor_cost: 40, drive_cost: 8, total_cost: 48, revenue: 100 }, { leg: { drive_minutes: 30, drive_miles: null } });
     const { yours, buyer } = serviceOf(await read(), 'lawn');

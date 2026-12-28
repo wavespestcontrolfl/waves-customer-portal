@@ -79,7 +79,7 @@ const ledger = (db, from, to) => finished(db).whereBetween('jc.service_date', [f
 
 const visitRows = (db, from, to) => ledger(db, from, to)
   .select('jc.id', 'jc.scheduled_service_id', 'jc.technician_id', 'jc.service_date', 'jc.service_type', 'jc.revenue', 'jc.labor_cost', 'jc.drive_cost',
-    'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'ss.estimated_duration_minutes', 'ss.service_key_snapshot', 'ss.service_category_snapshot', 'jc.service_record_id', 'sr.structured_notes',
+    'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'ss.estimated_duration_minutes', 'ss.time_on_site_adjusted_minutes', 'ss.service_time_minutes', 'ss.service_key_snapshot', 'ss.service_category_snapshot', 'jc.service_record_id', 'sr.structured_notes',
     db.raw('(COALESCE(ss.is_callback, false) OR COALESCE(sr.is_callback, false)) AS is_callback'), db.raw(`${UNTREATED} AS untreated`));
 
 /** Finished visits that are on no service here: no cost row, or one this screen cannot count. A visit closed by hand skips the step that writes it. */
@@ -151,6 +151,13 @@ function cardCents(card, onJob, drive, timed) {
   return { labor, drive: pay - labor + vehicle - van, van, measured };
 }
 
+/** Whether a visit's minutes on the job were recorded: corrected by the office, which outranks every standard, or timed by the clock. */
+function hasRecordedTime(visit, onJob) {
+  if (num(visit.time_on_site_adjusted_minutes) > 0 || (visit.structured_notes?.timeOnSiteAdjusted === true && num(visit.service_time_minutes) > 0)) return true;
+  // Minutes equal to the booked length are the booked length: job costing falls back to it when nothing timed the job.
+  return jobCosting.standardLaborMinutesFor(visit) == null && Math.round(onJob) !== num(visit.estimated_duration_minutes);
+}
+
 /** One visit's minutes, and its time in cents on both bases. */
 function timeOf(visit, { rateOn, drives, cards, buyerRate }) {
   // A cost row typed in by hand has no visit and no minutes to price again, so both columns keep the costs typed.
@@ -164,8 +171,7 @@ function timeOf(visit, { rateOn, drives, cards, buyerRate }) {
   const drove = droveTo(visit) && leg !== NO_DRIVE; // a trip shared with another visit is that visit's
   const drive = drove ? leg || DEFAULT_DRIVE : NO_DRIVE;
   const card = cards.get(visit.technician_id);
-  // Minutes equal to the booked length are the booked length: job costing falls back to it when nothing timed the job.
-  const timed = jobCosting.standardLaborMinutesFor(visit) == null && Math.round(onJob) !== num(visit.estimated_duration_minutes);
+  const timed = hasRecordedTime(visit, onJob);
   const [labor, driving] = [onJob, drive.minutes].map((minutes) => Math.round((minutes / 60) * buyerRate * 100));
   return {
     onJob,
