@@ -2521,13 +2521,6 @@ function ServiceStatusCard({ data, mode, resultOverride = null }) {
               <div className="sr-cell-note">Subject to change</div>
             </div>
           )}
-          {data.sealGuarantee && (
-            <div className="sr-cell">
-              <div className="sr-cell-label">Your 12-month guarantee</div>
-              <div className="sr-cell-value">{`Covered until ${data.sealGuarantee.until}`}</div>
-              <div className="sr-cell-note">{data.sealGuarantee.note}</div>
-            </div>
-          )}
           {(() => {
             // Termite warranty cell (owner 2026-08-27): the renewal date plus
             // a deep link to the portal's My Plan bond card. The payload field
