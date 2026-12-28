@@ -90,7 +90,10 @@ test('Snapshot respects property, recent applications, rolling limits and unknow
   expect(due([application('Quali-Pro Mefenoxam 2 AQ', '2028-06-01')])).toBeNull();
   expect(due([application('Snapshot 2.5TG', '2028-04-01', { property_id: null })])).toMatch(/unconfirmed property/);
   expect(due([application('Snapshot 2.5TG', '2028-04-01', { rate_unit: 'oz' })])).toMatch(/prior Snapshot rates/);
-  expect(due(['2027-10-01', '2028-01-01', '2028-04-01'].map(date => application('Snapshot 2.5TG', date, { application_rate: 3.45 })))).toMatch(/annual limit/);
+  // Three rounds at the program rate, or at the 3.45 lb used before it, leave room for the fourth; three at the label's highest do not.
+  const year = rate => due(['2027-10-01', '2028-01-01', '2028-04-01'].map(date => application('Snapshot 2.5TG', date, { application_rate: rate })));
+  expect([year(3.4), year(3.45)]).toEqual([null, null]);
+  expect(year(4.6)).toMatch(/12-month limit/);
   expect(due([application('Snapshot 2.5TG', '2028-07-01')])).toMatch(/already recorded/);
   for (const date of [null, '', 'invalid', new Date(NaN)]) {
     expect(due([application('Snapshot 2.5TG', date)])).toMatch(/unconfirmed property or date/);
@@ -226,8 +229,9 @@ test('Fast Complete Snapshot rows (total, no rate) count toward the annual limit
   const fast = (date, overrides = {}) => application('Snapshot 2.5TG', date, { application_rate: null, rate_unit: null, total_amount: 25.5, amount_unit: 'lb', ...overrides });
   // One earlier-quarter row with no area reserves the label max (4.6) and leaves room.
   expect(due([fast('2028-04-01')])).toBeNull();
-  // Two reserved rows plus the next max-rate pass exceed the rolling limit.
-  expect(due([fast('2027-10-01'), fast('2028-01-01')])).toMatch(/annual limit/);
+  // Two reserved rows leave room for one more round at the program rate; three do not.
+  expect(due([fast('2027-10-01'), fast('2028-01-01')])).toBeNull();
+  expect(due([fast('2027-10-01'), fast('2028-01-01'), fast('2028-04-01')])).toMatch(/12-month limit/);
   // With the bed area recorded, the rate is derived: 25.5 lb over 11,000 sq ft = 2.32.
   expect(due([fast('2027-10-01', { area_value: 11000, area_unit: 'sqft' }), fast('2028-01-01', { area_value: 11000, area_unit: 'sqft' })])).toBeNull();
   // Neither a rate nor an amount: still unreviewable.

@@ -8,7 +8,7 @@ import TreeShrubCard, { TreeShrubYear } from "./TreeShrubCard";
 afterEach(cleanup);
 
 const palmSizes = [{ key: "small", label: "Small", hint: "8 to 10 ft wide", lb: 0.5 }, { key: "medium", label: "Medium", hint: "11 to 15 ft wide", lb: 1 }, { key: "large", label: "Large", hint: "16 ft or wider", lb: 2 }];
-const snapshot = { key: "snapshot", kind: "beds", name: "Snapshot 2.5TG", use: "Weed barrier", cups: "1 cup per 100 sq ft", lb: 6.9, scoops: 6.5, skip: null };
+const snapshot = { key: "snapshot", kind: "beds", name: "Snapshot 2.5TG", use: "Weed barrier", cups: "1 cup per 100 sq ft", lb: 6.8, scoops: 6.5, skip: null };
 const palm = { key: "f8012", kind: "palms", name: "LESCO 8-0-12", use: "Palm food", lb: 5, scoops: 5, skip: null };
 const find = (see, fields) => ({ see, key: see, name: "TriStar 8.5 SL", gloves: "nitrile14", stop: ["Bees on the plant"], most: [["Mix per 1,000 sq ft", "3.5 gal"]], how: [], rates: [{ perGallon: { amount: 0.085, amountMax: 0.165, unit: "fl oz" } }], ...fields });
 const CARD = {
@@ -23,7 +23,7 @@ const part = (name) => within(screen.getByRole("region", { name }));
 
 it("walks the home's own amounts from Bring to the next visit", () => {
   show();
-  expect(part("Spread").getByText("6.9 lb")).toBeInTheDocument();
+  expect(part("Spread").getByText("6.8 lb")).toBeInTheDocument();
   expect(part("Safety").getByText("For TriStar 8.5 SL")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Check" }));
   expect(part("This home").getByText("2,000 sq ft")).toBeInTheDocument();
@@ -37,11 +37,11 @@ it("walks the home's own amounts from Bring to the next visit", () => {
   expect(part("Next visit").getByText("March 4")).toBeInTheDocument();
 });
 
-it("opens how to run each sprayer", () => {
+it("opens how to run each sprayer and the hand spreader", () => {
   const steps = (line) => [{ title: "Start", lines: [line], ordered: true }];
-  show({ steps: { bg: steps("Tighten the cap."), flowzone: steps("Put in a charged battery.") } });
-  for (const [name, line] of [["B&G", "Tighten the cap."], ["FlowZone #2 or #3", "Put in a charged battery."]]) {
-    fireEvent.click(part("Spray").getByText(name));
+  show({ steps: { bg: steps("Tighten the cap."), flowzone: steps("Put in a charged battery."), handSpreader: steps("Weigh the product.") } });
+  for (const [box, name, line] of [["Spray", "B&G", "Tighten the cap."], ["Spray", "FlowZone #2 or #3", "Put in a charged battery."], ["Spread", "Hand spreader", "Weigh the product."]]) {
+    fireEvent.click(part(box).getByText(name));
     const page = screen.getByRole("dialog", { name });
     expect(page).toHaveTextContent(line);
     fireEvent.click(within(page).getByRole("button", { name: "Close" }));
@@ -86,7 +86,7 @@ it("says why a product is skipped, and never brings it or counts it as used", ()
   expect(screen.queryByRole("region", { name: "Spread" })).toBeNull();
   step("Spread");
   expect(part("Skip today").getByText(/less than 60 days/)).toBeInTheDocument();
-  expect(screen.queryByText("6.9 lb")).toBeNull();
+  expect(screen.queryByText("6.8 lb")).toBeNull();
   step("Finish");
   expect(screen.queryByRole("region", { name: "Used today" })).toBeNull();
   expect(screen.queryByText(/inch of water/)).toBeNull();

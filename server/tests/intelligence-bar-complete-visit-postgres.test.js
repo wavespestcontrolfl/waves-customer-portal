@@ -241,7 +241,7 @@ postgres('complete_visit on real Postgres', () => {
     afterAll(() => { bucket.bucket = was; Lawn.buildLawnFastContext.mockRestore(); });
     const reads = (over) => dispatchWithFallback.mockResolvedValueOnce({ ok: true, provider: 'gemini', model: 'fixture', usage: {}, failures: [],
       json: answer({ photo_quality: [{ photo: 1, quality: 'adequate', issue: '' }], findings: [finding({ photo_refs: [1] })], ...over }) });
-    const take = (f, originalName = 'glasses.jpg') => front.uploadVisitPhoto({ scheduledServiceId: f.id, actor: { techRole: 'technician', technicianId: techId }, openVisitOnly: true, buffer: jpeg, originalName, mimeType: 'image/jpeg' });
+    const take = (f, originalName = 'glasses.jpg', buffer = jpeg) => front.uploadVisitPhoto({ scheduledServiceId: f.id, actor: { techRole: 'technician', technicianId: techId }, openVisitOnly: true, buffer, originalName, mimeType: 'image/jpeg' });
     const assessments = (f) => mockPg('lawn_assessments').where({ service_id: f.id });
     const until = async (check) => { for (let i = 0; i < 100; i += 1) { if (await check()) return; await new Promise((r) => { setTimeout(r, 50); }); } throw new Error('never happened'); };
     const waiting = (f) => mockPg('scheduled_service_photo_staging').where({ scheduled_service_id: f.id });
@@ -252,8 +252,11 @@ postgres('complete_visit on real Postgres', () => {
       reads();
       await take(f);
       await until(async () => (await assessments(f)).length === 1 && (await waiting(f)).length === 0);
-      await take(f);
+      await take(f); // the same photo again: known, not kept twice
+      expect(await waiting(f)).toHaveLength(0);
+      await take(f, 'glasses.jpg', await require('sharp')(jpeg).negate().jpeg().toBuffer());
       await new Promise((r) => { setTimeout(r, 300); });
+      expect(await waiting(f)).toHaveLength(1);
       expect(dispatchWithFallback).toHaveBeenCalledTimes(1);
       const card = await run(f, null, said);
       expect(card).toMatchObject({ preview: true, products: [{ name: product.name, as_planned: true }], counted: [expect.stringMatching(/^The front yard photo shows /)] });
@@ -267,6 +270,16 @@ postgres('complete_visit on real Postgres', () => {
       expect(await mockPg('service_products').where({ service_record_id: record.id })).toEqual([expect.objectContaining({ product_name: product.name, application_method: 'broadcast_spray', amount_unit: 'fl_oz' })]);
       expect((await mockPg('invoices').where({ customer_id: f.customerId })).map((invoice) => Number(invoice.total))).toEqual([card.bill.invoice]);
       expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+    });
+
+    test('an assessment confirmed on the sheet, with no run behind it, completes and claims nothing about the photo', async () => {
+      const f = await seed('lawn_care_monthly');
+      const { property_id } = await mockPg('scheduled_services').where({ id: f.id }).first('property_id');
+      await mockPg('lawn_assessments').insert({ customer_id: f.customerId, service_id: f.id, property_id, service_date: etDateString(), confirmed_by_tech: true, confirmed_at: new Date() });
+      const card = await run(f, null, said);
+      expect(card).toMatchObject({ counted: ['The lawn photos were confirmed on the lawn sheet'] });
+      expect(await run(f, card, said)).toMatchObject({ success: true });
+      expect(await statusOf(f)).toBe('completed');
     });
 
     test('no other photo, no other visit and nothing while switched off is read', async () => {

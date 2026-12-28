@@ -87,10 +87,10 @@ describe('20261127120000 bed bug and flea service products', () => {
   beforeEach(() => { mockRecordAuditEvent.mockClear(); log = jest.spyOn(console, 'log').mockImplementation(() => {}); });
   afterEach(() => { log.mockRestore(); });
 
-  test('each list it writes is its card\'s own starting products, and the cost amounts are the flea card\'s rates', () => {
+  test('the flea list it writes is its card\'s own starting products, the bed bug list the one 20261228100000 cuts to Crossfire, and the cost amounts are the flea card\'s rates', () => {
     const bedBug = protocols.bed_bug.visits.find((visit) => visit.visit === 2);
     const flea = protocols.flea.visits.find((visit) => visit.visit === 1);
-    expect(BED_BUG.after).toEqual(bedBug.completionDefaultProducts);
+    expect(BED_BUG.after).toEqual([...bedBug.completionDefaultProducts, 'Atticus Antapex WSG']);
     expect(FLEA.after).toEqual(flea.completionDefaultProducts);
     const rateOf = (name) => Object.values(flea.lineMeta).find((meta) => meta.catalogProductHints?.length === 1 && meta.catalogProductHints[0] === name);
     // Antapex 10 g per gallon and Tekko Pro 0.66 fl oz per gallon in one tank at 1 gallon per 1,000 sq ft.

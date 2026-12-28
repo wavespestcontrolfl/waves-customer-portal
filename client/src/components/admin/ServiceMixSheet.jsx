@@ -26,8 +26,7 @@ function sortProducts(card) {
   };
 }
 
-// Two products go in one tank only where the program says so ("Same tank as the Antapex"). Any other product is its own mix: bed bug
-// Crossfire goes on the mattress, where Antapex never may. `mixedWith` names it outright: the surfactant goes with Crosscheck only.
+// Two products go in one tank only where the program says so ("Same tank as the Antapex"). Any other product is its own mix. `mixedWith` names it outright: the surfactant goes with Crosscheck only.
 const partnerOf = ({ rates: [{ where, rules, mixedWith }] }) => mixedWith?.toLowerCase() || [where, ...rules].join(" ").match(/same tank as (?:the )?(\w+)/i)?.[1].toLowerCase();
 function mixesOf(rows) {
   const holds = (row, name) => [row.product.name, row.rates[0].product].some((one) => one?.toLowerCase().includes(name));

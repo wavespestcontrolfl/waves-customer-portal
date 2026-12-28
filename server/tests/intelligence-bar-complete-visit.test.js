@@ -626,12 +626,13 @@ describe('regular lawn visits (owner "Yes" 2026-12-28 to the short readback)', (
   const Areas = require('../services/property-service-areas');
   const FERT = '00000000-0000-4000-8000-0000000000a1'; const WEED = '00000000-0000-4000-8000-0000000000a2'; const HELD = '00000000-0000-4000-8000-0000000000a3';
   const planned = (over) => ({ productId: FERT, name: 'Lawn Food 24-0-11', amount: 20, amountUnit: 'lb', applicationMethod: 'granular_broadcast', ratePer1000: 4, rateUnit: 'lb', treatedSqft: 5000, ...over });
+  const LAWN_GATES = ['GATE_IB_COMPLETE_LAWN', 'GATE_LAWN_FAST_COMPLETE', 'GATE_LAWN_VISIT_ASSESSMENT'];
   const said = (over = {}) => ({ products: undefined, areas: undefined, report: undefined, lawn: { as_planned: true }, ...over });
   let lawn; let photo; let confirmPhoto;
   const aloudOf = (card, params) => plainCard({ toolName: 'complete_visit', params, preview: card, contract: contract(card) }).aloud;
 
   beforeEach(() => {
-    process.env.GATE_IB_COMPLETE_LAWN = 'true';
+    for (const gate of LAWN_GATES) process.env[gate] = 'true';
     row.service_type = 'Monthly Lawn Care Service';
     profile = { ...profile, category: 'lawn_care', serviceKey: 'lawn_care_monthly' };
     photo = { id: 'as1', seen: ['weed pressure'] };
@@ -648,10 +649,10 @@ describe('regular lawn visits (owner "Yes" 2026-12-28 to the short readback)', (
     jest.spyOn(Front, 'photoOf').mockImplementation(async () => photo);
     confirmPhoto = jest.spyOn(Front, 'confirmPhoto').mockResolvedValue();
   });
-  afterEach(() => { delete process.env.GATE_IB_COMPLETE_LAWN; });
+  afterEach(() => { for (const gate of LAWN_GATES) delete process.env[gate]; });
 
-  test('switched off, the visit goes to its own sheet', async () => {
-    delete process.env.GATE_IB_COMPLETE_LAWN;
+  test.each(LAWN_GATES)('with %s off, the visit goes to its own sheet', async (gate) => {
+    process.env[gate] = 'false';
     expect(await preview(said())).toMatchObject({ code: 'wrong_visit_type' });
   });
 

@@ -60,7 +60,7 @@ function EquipmentCategoryIcon({
   const Icon = CAT_ICONS[category] || Wrench;
   return <Icon size={size} role="img" aria-label={category || "equipment"} className="inline-block shrink-0 align-middle" />;
 }
-const FLEET_SEARCH_FIELDS = ["name", "make", "model", "asset_tag", "serial_number", "category", "status"];
+const FLEET_SEARCH_FIELDS = ["name", "make", "model", "asset_tag", "serial_number", "license_plate", "category", "status"];
 // A stored value as words: "in_service" reads "In service".
 const plainWords = value => String(value).replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
 
@@ -552,7 +552,7 @@ function EquipmentDetail({ detail, readOnly, actions, mileage }) {
       {!readOnly && actions(schedules)}
       <ReadRetry what="mileage" error={mileage.error} onRetry={mileage.reload} className="mt-4" />
       <Facts items={[
-        ["Tag", equipment.asset_tag], ["Model", model(equipment)], ["Serial", equipment.serial_number], ["VIN", equipment.vin],
+        ["Tag", equipment.asset_tag], ["Model", model(equipment)], ["Serial", equipment.serial_number], ["VIN", equipment.vin], ["Plate", equipment.license_plate],
         ["Bought", formatETDateOnly(equipment.purchase_date)], !readOnly && ["Price", money(equipment.purchase_price)],
         ["Warranty until", formatETDateOnly(equipment.warranty_expiration)], ["Engine", equipment.engine_type], ["Kept", equipment.location && plainWords(equipment.location)],
         !readOnly && ["Depreciation", equipment.depreciation_method && plainWords(equipment.depreciation_method)],

@@ -229,7 +229,7 @@ const EMPTY_EQUIP = {
 };
 // The row as the edit form holds it (blanks for nulls, the loaded truck,
 // status and version for the stale-form checks).
-const BLANK_FOR_NULL = ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value", "asset_tag", "location", "assigned_vehicle_id", "assigned_to", "kit_key"];
+const BLANK_FOR_NULL = ["purchase_price", "current_hours", "current_miles", "next_service_hours", "book_value", "asset_tag", "license_plate", "location", "assigned_vehicle_id", "assigned_to", "kit_key"];
 const editableRow = e => ({
   ...e,
   ...Object.fromEntries(BLANK_FOR_NULL.map(key => [key, e[key] ?? ""])),
@@ -449,6 +449,7 @@ function EquipmentForm({
           {choice("location", "Kept", locationOptions)}
           {field("purchase_date", "Purchase Date", "date")}
           {field("purchase_price", "Purchase Price ($)", "number")}
+          {e.category === "vehicle" && field("license_plate", "Plate")}
           {e.category === "vehicle" && field("current_miles", "Miles", "number")}
           {field("current_hours", "Current Hours", "number")}
           {field("book_value", "Book Value ($)", "number")}

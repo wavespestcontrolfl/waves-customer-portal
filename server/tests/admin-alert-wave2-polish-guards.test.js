@@ -353,7 +353,7 @@ describe('Wave 2 admin alert guards', () => {
             limit: jest.fn(() => q),
             select: jest.fn(() => q),
             first: jest.fn(async () => {
-              if (table === 'notifications' && state.whereRawSql.some((w) => (w.bindings || []).includes(`estimate_hot_view:${estId}`))) {
+              if (table === 'notifications' && state.whereRawSql.some((w) => (w.bindings || []).flat().includes(`estimate_hot_view:${estId}`))) {
                 return { id: 'hot-view-1' };
               }
               return null;
@@ -408,7 +408,9 @@ describe('Wave 2 admin alert guards', () => {
       expect(notifyFn.mock.calls[0][2].trx).toBe(trxConn);
       expect(supersededCalls).toHaveLength(1);
       expect(supersededCalls[0].patch.done_by).toBe('supersede');
-      expect(supersededCalls[0].whereRawSql.some((w) => (w.bindings || []).includes(`estimate_hot_view:${estId}`))).toBe(true);
+      // "X viewed their estimate" is the same thing to do (owner 2026-12-27).
+      expect(supersededCalls[0].whereRawSql.some((w) => (w.bindings || []).flat().includes(`estimate-viewed:${estId}`))).toBe(true);
+      expect(supersededCalls[0].whereRawSql.some((w) => (w.bindings || []).flat().includes(`estimate_hot_view:${estId}`))).toBe(true);
     });
 
     test('maybeRaiseHotViewAlert suppresses under shared advisory lock when quote rescue alert is already open', async () => {

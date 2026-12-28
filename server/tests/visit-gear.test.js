@@ -54,7 +54,8 @@ describe('visit gear', () => {
 
   test('a sprayer the mix names is added only when none brought fits it', () => {
     const spray = (sprayers) => ({ products: [use({ name: 'Sample' }, { sprayers })] });
-    expect(keys('Bed Bug Treatment', spray(['bg_1_gal', 'flowzone_4_gal']))).toEqual(['vacuum', 'flashlight', 'bg_sprayer']);
+    expect(keys('Bed Bug Treatment', spray(['bg_1_gal', 'flowzone_4_gal']))).toEqual(['vacuum', 'flashlight', 'bulb_duster', 'gloves', 'respirator', 'safety_glasses', 'bg_sprayer']);
+    expect(keys('Flea Control Service', spray(['bg_1_gal']))).toEqual(['antapex_cup', 'flashlight', 'gloves', 'respirator', 'safety_glasses', 'bg_sprayer']);
     expect(keys('Quarterly Pest Control', { ...spray(['bg_1_gal', 'flowzone_4_gal']), required: [tool('backpack_sprayer')] })).toEqual(['backpack_sprayer', 'flowzone_battery']);
   });
 
@@ -169,6 +170,7 @@ describe('visit gear', () => {
     for (const page of Object.values(EQUIPMENT_STEPS)) for (const { title, rows, lines } of page) expect([title, (rows || lines).length > 0]).toEqual([title, true]);
     const settings = (key) => Object.fromEntries(EQUIPMENT_STEPS[key].find(({ title }) => title === 'Settings').rows);
     expect(settings('lawn_rig')).toEqual({ Tip: 'Yellow, 2 gal/min' });
-    expect(EQUIPMENT_STEPS.mist_blower).toBeUndefined();
+    expect(settings('mist_blower')).toEqual({ Fuel: 'TruFuel 50:1, add no oil' });
+    expect(JSON.stringify(EQUIPMENT_STEPS.hand_spreader)).not.toMatch(/dial/i); // no setting is tested
   });
 });

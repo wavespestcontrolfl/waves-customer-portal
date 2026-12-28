@@ -79,6 +79,11 @@ const COVERED = {
   complete_visit: /^Completes |\. Comes out of stock$/,
   remember_customer_decision: /^(Remembers for|Forgets for|About: |Replaces: |Holds through|Only saves)/,
   add_house_note: /^(Adds to the house note|Technicians read it)/,
+  message_office: /^(Sends the office|About the stop|Only the office)/,
+  add_customer: /^(Adds |Phone |Email |Address |Note: |The office is told)/,
+  book_visit: /^(Books |At |Starts |Repeats |Price per visit|Visit note|The customer gets|Check: )/,
+  change_my_cart: /^(Puts |Changes |Takes |Nothing is ordered yet)/,
+  order_my_cart: /^(Orders |Asks for |Product: |Pick up at |It is ordered without|The office is asked)/,
 };
 const RECORD_KEEPING = /\baudit (entry|row)\b|activity history|^Clears stale tracker|^Closes any open running-late/;
 const LIVE = ['en_route', 'on_site'];
@@ -299,6 +304,40 @@ WORDS.add_house_note = ({ preview }) => preview.preview === true && {
   title: `Add to the house note of ${preview.customer_name}?`, quote: preview.adds,
   lines: ['Technicians read it at the top of every visit to this customer, at every address. What is in the note stays.'],
   button: 'Add to note', done: 'It is in the house note.', not_done: 'Not saved.', says: [],
+};
+WORDS.message_office = ({ preview }) => preview.preview === true && {
+  title: 'Send this to the office?', quote: preview.message, rows: [{ label: 'About', value: preview.about }],
+  button: 'Send', done: 'The office has it.', not_done: 'Not sent.', says: [],
+};
+WORDS.add_customer = ({ preview }) => {
+  if (preview.preview !== true) return false;
+  const { nameOf, addressOf } = require('./tech-action-tools');
+  const { customer } = preview;
+  return {
+    title: `Add ${nameOf(customer)}?`,
+    rows: [{ label: 'Phone', value: customer.phone }, { label: 'Email', value: customer.email }, { label: 'Address', value: addressOf(customer) }, { label: 'Note', value: customer.notes }],
+    button: 'Add', done: `${nameOf(customer)} is added.`, not_done: 'Nobody was added.', says: [],
+  };
+};
+WORDS.book_visit = ({ preview: card }) => {
+  if (card.preview !== true) return false;
+  const { booking } = require('./tech-book-action');
+  return {
+    title: `Book ${first(card.name)}'s ${visitName(card.service)}?`,
+    rows: [{ label: 'When', value: slot(card.date, card.start) }, { label: 'Where', value: card.address }, { label: 'Repeats', value: card.repeat }, { label: 'Price', value: booking.priceOf(card) }, { label: 'Note', value: card.visit_note }],
+    lines: [`${booking.messageOf(card)}.`], warnings: card.warnings,
+    button: 'Book', done: `Booked for ${slot(card.date, card.start)}.`, not_done: 'Nothing was booked.', says: ['contact', 'price', 'overlap', 'undo'],
+  };
+};
+WORDS.change_my_cart = ({ preview: card }) => card.preview === true && {
+  title: `${require('./tech-cart-action').cartActions.changeWords(card)}?`, lines: ['Nothing is ordered yet.'],
+  button: card.count ? 'Save' : 'Remove', done: 'Your cart is changed.', not_done: 'Your cart did not change.', says: [],
+};
+WORDS.order_my_cart = ({ preview: card }) => card.preview === true && {
+  title: card.buys ? `Order from ${card.store}?` : `Ask the office to buy from ${card.store}?`,
+  rows: [...card.products.map((product, i) => ({ label: `Product ${i + 1}`, value: product })), { label: 'Pick up at', value: card.branch }],
+  lines: [`${require('./tech-cart-action').cartActions.whoBuys(card)}.`],
+  button: card.buys ? 'Order' : 'Ask', done: card.buys ? 'It is on its way to the store.' : 'The office has it.', not_done: 'Nothing was sent.', says: card.buys ? ['undo'] : [],
 };
 WORDS.remember_customer_decision = ({ preview }) => preview.preview === true && {
   title: preview.prior_words ? `Forget this decision for ${preview.customer_name}?` : `Remember this for ${preview.customer_name}?`, quote: preview.prior_words || preview.words,

@@ -21,7 +21,8 @@ const span = (values) => {
 const row = (label, price) => ({ label, price });
 
 const TIERS = ['light', 'standard', 'heavy'];
-const TIER_OF = { rodent_sanitation_light: 'light', rodent_sanitation_standard: 'standard', rodent_sanitation_heavy: 'heavy' };
+// Visits booked while each size was its own service.
+const TIER_OF = { rodent_sanitation_light: 'light', rodent_sanitation_heavy: 'heavy' };
 const tierLabel = (tier) => (tier === 'heavy' ? 'Full attic or heavy nesting' : `Up to ${RODENT.sanitation[tier].includedSqFt.toLocaleString('en-US')} sq ft`);
 
 function trappingGroup() {
@@ -98,13 +99,14 @@ const everyGroup = () => [trappingGroup(), exclusionGroup(), sanitationGroup(), 
 // The visit's own line already says this one.
 const INSPECTION = 'Inspection';
 const inspectionGroups = () => [{ title: INSPECTION, rows: [row('Rodent inspection', usd(RODENT.inspection.fee))] }, ...everyGroup()];
-const extraSanitation = (key) => () => [{ title: 'If there is more', rows: extraRows([TIER_OF[key]]) }];
+const extraSanitation = (tier) => [{ title: 'If there is more', rows: extraRows([tier]) }];
 const GROUPS = {
   rodent_inspection: inspectionGroups, rodent_general_one_time: inspectionGroups,
   rodent_trapping: () => [trappingGroup()], rodent_trapping_followup: () => [trappingGroup()], rodent_trap_check_additional: () => [trappingGroup()],
   rodent_exclusion: () => [trappingGroup(), exclusionGroup()], rodent_exclusion_only: () => [exclusionGroup()],
   rodent_wire_mesh: () => [meshGroup()], rodent_bird_box: () => [coverGroup()],
-  ...Object.fromEntries(Object.keys(TIER_OF).map((key) => [key, extraSanitation(key)])),
+  rodent_sanitation_standard: () => [sanitationGroup()],
+  ...Object.fromEntries(Object.keys(TIER_OF).map((key) => [key, () => extraSanitation(TIER_OF[key])])),
   rodent_trapping_exclusion: everyGroup, rodent_trapping_sanitation: everyGroup, rodent_trapping_exclusion_sanitation: everyGroup,
 };
 
@@ -124,6 +126,12 @@ function sanitationSizes(estimate) {
   const form = data.engineRequest?.options;
   return form?.sanitationTier ? { tier: form.sanitationTier, affectedSqFt: Number(form.sanitationArea) || 0,
     insulationRemovalCuFt: Number(form.sanitationDebris) || 0, accessType: form.sanitationAccess || 'normal' } : null;
+}
+
+// A quoted cleanup shows what more of its own size costs; one with no quote shows every size.
+function groupsFor(list, serviceKey, { estimate }) {
+  const tier = serviceKey === 'rodent_sanitation_standard' && estimate && sanitationSizes(estimate)?.tier;
+  return list.length && TIERS.includes(tier) ? extraSanitation(tier) : list;
 }
 
 // What makes a sanitation price up. Only when today's rule still gives the exact price that was quoted.
@@ -184,8 +192,8 @@ async function bookedAmount(visit, conn) {
 async function visitPrice(visit, conn = db) {
   const service = await conn('services').where({ id: visit.service_id || null }).first('service_key');
   const serviceKey = service ? service.service_key : visit.service_key_snapshot;
-  const list = await priceListFor(serviceKey, conn);
   const quote = await acceptedVisitQuote(visit, serviceKey, conn) || NO_QUOTE;
+  const list = groupsFor(await priceListFor(serviceKey, conn), serviceKey, quote);
   const booked = await bookedAmount(visit, conn);
   const { amount, unit } = booked === null ? quote : { amount: booked, unit: 'one_time' };
   if (amount === null) return list.length ? { name: visit.service_type, amount: null, rows: [], groups: list } : null;

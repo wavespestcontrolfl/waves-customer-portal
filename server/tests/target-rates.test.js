@@ -53,6 +53,7 @@ test('the 25 answers give the amounts on the owner\'s sheet, starting on medium'
   expect(inTank(usesOf('Talstar P')['Fire ants, lawn'])).toEqual([1.2, 1.6, 2]);
   expect(inTank(usesOf('Halo 75WDG Select')['Nutsedge, whole lawn'])).toEqual([0.87, 1.3, 1.73]);
   expect(inTank(usesOf('Halo 75WDG Select')['Nutsedge spots'])).toEqual([1.8]);
+  expect(usesOf('Empero Herbicide')).toEqual(usesOf('Halo 75WDG Select'));
   expect(inTank(usesOf('Dismiss NXT')['Yellow nutsedge'])).toEqual([0.46, 0.57, 0.68]);
   expect(inTank(usesOf('SpeedZone Southern')['Broadleaf weeds'])).toEqual([1.4, 2.2, 3]);
   expect(inTank(usesOf('LESCO Stonewall 4L Herbicide').Goosegrass)).toEqual([0.97, 1.1, 1.46]);

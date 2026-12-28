@@ -216,7 +216,7 @@ describe('approved generic names on protocol cards (brand names unchanged)', () 
     expect(roachV1.mixRates.find((r) => r.product === 'Advion Evolution Cockroach Gel Bait').generic).toBe('Atticus Savitri Cockroach Gel Bait');
 
     const beeV1 = protocols.bee_wasp.visits.find((v) => v.visit === 1);
-    expect(beeV1.mixRates.find((r) => r.product === 'Delta Dust').generic).toBe('D-Fense Dust');
+    expect(beeV1.mixRates.find((r) => r.product === 'Delta Dust').generic).toBeUndefined();
 
     expect(protocols.rodent.notes.join(' ')).toMatch(/JT Eaton Bait Block 2G/);
     expect(protocols.termite.notes.join(' ')).toMatch(/Imidacloprid 2F Select T\/I/);
@@ -228,7 +228,7 @@ describe('approved generic names on protocol cards (brand names unchanged)', () 
     expect(tsGuide.products.acelepryn.generic).toBe('Atticus Asenra SC');
     expect(tsGuide.products.distance.generic).toBe('Atticus Defiance 0.86 EC');
     expect(tsGuide.products.merit.generic).toBe('LESCO Bandit 2F');
-    expect(tsGuide.products.reliant.generic).toBe('Verdesian Fungi-Phite');
+    expect(tsGuide.products.reliant.generic).toBeUndefined(); // Fungi-Phite has no Florida registration
 
     const guide = treeShrubFieldGuide({
       month: 'May',
@@ -240,7 +240,7 @@ describe('approved generic names on protocol cards (brand names unchanged)', () 
         palm: false,
       },
     });
-    expect(guide.mixRates.find((r) => r.product === 'Reliant Systemic Fungicide').generic).toBe('Verdesian Fungi-Phite');
+    expect(guide.mixRates.find((r) => r.product === 'Reliant Systemic Fungicide').generic).toBeUndefined();
     expect(guide.mixRates.find((r) => r.product === 'Acelepryn Insecticide').generic).toBe('Atticus Asenra SC');
   });
 
@@ -249,7 +249,7 @@ describe('approved generic names on protocol cards (brand names unchanged)', () 
       expect(lawnV13[track].notes.join(' ')).toMatch(/Atticus Sertay/);
       // Vendra II's label has no St. Augustine use (owner 2026-12-24): beds only.
       expect(lawnV13[track].notes.join(' ')).toMatch(/Fusilade II \(no generic: Vendra II is for landscape beds only\)/);
-      expect(lawnV13[track].notes.join(' ')).toMatch(/Myclobutanil 20EW T&O/);
+      expect(lawnV13[track].notes.join(' ')).not.toMatch(/Myclobutanil 20EW T&O/); // Gravex costs less
       expect(lawnV13[track].notes.join(' ')).toMatch(/Quali-Pro Prodiamine 4L/);
       for (const visit of lawnV13[track].visits) {
         for (const field of ['primary', 'secondary']) {

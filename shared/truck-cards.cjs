@@ -1,4 +1,6 @@
 'use strict';
+const { genericFirst } = require('./generic-first.cjs');
+
 // The truck cards' words, for the screen (client/src/pages/admin/TruckCardsSection.jsx) and the PDF (server/services/pdf/truck-cards-pdf.js).
 // A sheet is { key, title, subtitle, blocks }. A block is { months }, { columns, rows } or { heading, tone, items }. A cell of a row, and an item,
 // is a list of lines: { lead, text, strong, note, tone, badge }, where `lead` is a bold start and `badge` the tone of a stock word.
@@ -17,6 +19,11 @@ const joined = (parts) => parts.filter(Boolean).join(' · ');
 const strong = (text) => ({ text, strong: true });
 const note = (text, tone = 'muted') => text && { text, note: true, tone };
 const epa = (row) => note(row.epa && `EPA ${row.epa}`);
+// The row's EPA number is the brand's, so it says so once the generic stands first.
+function productLines(row) {
+  const { name, tag, swapped } = genericFirst(row.product, row.generic);
+  return [strong(name), note(tag.replace(/^ \((.*)\)$/, '$1')), swapped ? note(row.epa && `${row.product} EPA ${row.epa}`) : epa(row)];
+}
 const cell = (...lines) => lines.filter((line) => line && (line.text || line.lead));
 const stock = ({ status, label }) => ({ text: label, badge: { low: 'warn', out: 'alert' }[status] || 'neutral' });
 
@@ -59,7 +66,7 @@ function programSheet({ programMixes: { pest = [], mosquito = [], termite = [] }
     columns: PROGRAM_COLUMNS,
     rows: [...pest, ...mosquito, ...termite].map((r, i) => ({ key: `${r.program}-${r.product}-${i}`, cells: [
       cell({ text: r.program }),
-      cell(strong(r.product), note(r.generic && `or ${r.generic}`), epa(r)),
+      cell(...productLines(r)),
       cell(strong(r.perGal)),
       cell({ text: r.gal4 }),
       cell({ text: r.gal100 }),

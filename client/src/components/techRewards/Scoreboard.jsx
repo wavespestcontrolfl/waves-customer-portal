@@ -17,6 +17,7 @@ import { CARD } from '../../pages/admin/scoreboard/words';
 import { SendPerk } from './ScoreboardGame';
 import SalesCheck from './SalesCheck';
 import LadderStart from './LadderStart';
+import TruckCare from './TruckCare';
 
 // Tech Scorecard v2 (PR 8 of 8, owner rulings 2026-11-27 / 2026-11-28 Waterfall flat-cap lock).
 // The owner's Scoreboard preview (admin only, not gated, with the "Waiting on you" panel). The technician's own is the
@@ -260,6 +261,7 @@ export function ScoreboardPreview() {
       {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
       {technicianId && !board && !error && <p role="status" className="m-0">Loading…</p>}
       {board?.game && <SendPerk key={`perks:${technicianId}`} technician={board.technician} perks={board.game.perks} onSent={() => { setNotice('Perk sent.'); setReloadTick(t => t + 1); }} />}
+      {board && <TruckCare key={`truck:${technicianId}:${board.month}`} board={board} onSaved={() => setReloadTick(t => t + 1)} />}
       {board && <ScoreboardView key={`${board.technician.id}:${board.month}`} scoreboard={board} onMonthChange={setSelectedMonth} />}
     </section>
   </UiSurface>;

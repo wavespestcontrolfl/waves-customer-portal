@@ -1010,8 +1010,8 @@ describe('one-tap product helpers', () => {
     fireEvent.click(tile('Snapshot 2.5 TG'));
     const snapGroup = screen.getByRole('group', { name: 'Snapshot 2.5 TG' });
     expect(within(snapGroup).getByLabelText('How much?').value).toBe('');
-    fireEvent.click(within(snapGroup).getByRole('button', { name: 'Use 6.9 lb · 1 cup/100 sq ft · 2,000 sq ft bed' }));
-    expect(within(snapGroup).getByLabelText('How much?').value).toBe('6.9');
+    fireEvent.click(within(snapGroup).getByRole('button', { name: 'Use 6.8 lb · 1 cup/100 sq ft · 2,000 sq ft bed' }));
+    expect(within(snapGroup).getByLabelText('How much?').value).toBe('6.8');
 
     fireEvent.click(tile('LESCO 13-0-13 60% PolyPlus Landscape'));
     const ornGroup = screen.getByRole('group', { name: 'LESCO 13-0-13 60% PolyPlus Landscape' });

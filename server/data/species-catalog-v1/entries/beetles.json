@@ -1929,19 +1929,15 @@
       "https://edis.ifas.ufl.edu/fr422"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). Placed in beetles/weevils (Scolytinae is a subfamily of Curculionidae) as a group-level entry, not a single species. Service line is tree_shrub with an arborist referral instead of line none: the v1-map test requires any pest-section entry with line none to sit in an all-none group, and beetles is mixed. FR422 page could not be read directly (see verification)."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. Toothpick-like frass is described on the UF/IFAS Charlotte and Orange County ambrosia beetle pages; FR422 is offline. Placed in beetles/weevils (Scolytinae is a subfamily of Curculionidae) as a group-level entry, not a single species. Service line is tree_shrub with an arborist referral instead of line none: the v1-map test requires any pest-section entry with line none to sit in an all-none group, and beetles is mixed. FR422 page could not be read directly.",
+      "approval_hash": "a06444fd0992b5ad7663d4faafdb0ef85f4dfffccec536e8cb578d3bfc0a97ad"
     },
     "role": "plant_pest",
     "risk": "low",
     "action": "specialist",
     "season_basis": "year_round",
-    "verification": [
-      {
-        "claim": "Toothpick-like frass and entry-hole details",
-        "note": "From the owner brief. The FR422 page returned HTTP 410 to the fetch tool; a UF/IFAS search result confirms the title (Diagnosis and Management of the Invasive Shot Hole Borers) and the white sugary \"volcano\" sign on avocado, but the frass description was not read from the page."
-      }
-    ],
+    "verification": [],
     "condition": {
       "hosts": [
         "trees"

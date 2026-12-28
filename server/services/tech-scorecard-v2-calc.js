@@ -35,6 +35,16 @@ const MONTHLY_DEFAULT_WEIGHTS = Object.freeze({
   reviews: 0,
 });
 
+// Owner 2026-12-28: truck care is 15% for a technician who signed the letter that says so (tech-truck-care.js).
+const MONTHLY_TRUCK_CARE_WEIGHTS = Object.freeze({
+  callbacks: 28,
+  arrival: 23,
+  productUse: 23,
+  truck: 15,
+  closeout: 11,
+  reviews: 0,
+});
+
 const MONTHLY_DEFAULT_CUT_LINES = Object.freeze({ gold: 90, silver: 80 });
 
 const MONTHLY_BONUS_CENTS = Object.freeze({
@@ -505,6 +515,7 @@ module.exports = {
   TechScorecardV2Error,
   MONTHLY_PART_KEYS,
   MONTHLY_DEFAULT_WEIGHTS,
+  MONTHLY_TRUCK_CARE_WEIGHTS,
   MONTHLY_DEFAULT_CUT_LINES,
   MONTHLY_BONUS_CENTS,
   GOLD_STREAK_PRIOR_REQUIRED,

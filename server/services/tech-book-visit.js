@@ -162,7 +162,12 @@ function reportBooking(req, chosen, plan) {
   for (const step of steps) step.catch((err) => logger.error(`[tech-book-visit] report failed for ${stop.id || stop.customer_id}: ${err.message}`));
 }
 
-/** POST /admin/schedule/:id/next-visit { serviceId, date, start, note, price, repeat, ownPrice }. `price` is the one shown. */
+// `propertyId`, when sent, is the home the technician was shown (null: the customer's own address, no saved home).
+function assertSameHome({ propertyId }, home) {
+  if (propertyId !== undefined && propertyId !== (home?.id ?? null)) refuse(409, 'The home for this visit changed. Check it and book again.');
+}
+
+/** POST /admin/schedule/:id/next-visit { serviceId, date, start, note, price, repeat, ownPrice, propertyId }. `price` is the one shown. */
 async function bookNextVisit(req, res, next, { priceOf, create }) {
   const { serviceId, date, start, note, price: shown } = req.body || {};
   const { day } = whenOf({ date, start });
@@ -171,6 +176,7 @@ async function bookNextVisit(req, res, next, { priceOf, create }) {
   const { stop, service, home, price, listed, covered } = chosen;
   if (covered) delete plan.own;
   if (cents(shown) !== cents(price)) refuse(409, 'The price changed. Check it and book again.');
+  assertSameHome(req.body, home);
   // Both checks run inside the create transaction (assertNoDuplicateAttempt).
   req.assertNotBooked = async (trx) => {
     await assertStillTheirs(trx, req, stop);

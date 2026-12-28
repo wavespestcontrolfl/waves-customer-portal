@@ -85,7 +85,7 @@ describe('matchCatalogPrices (full-catalog affirmative-only lookup)', () => {
   test('surfaces fixed prices cleanly, labels variable $0 placeholder rows as variable (never Free), and keeps explicitly free Waves Assessment free', () => {
     const withPlaceholder = [
       ...CATALOG,
-      { id: 'svc-9', service_key: 'rodent_exclusion', name: 'Rodent Exclusion Service', short_name: 'Rodent Exclusion', base_price: 0, pricing_type: 'variable', billing_type: 'one_time', default_duration_minutes: 60 },
+      { id: 'svc-9', service_key: 'rodent_exclusion_only', name: 'Rodent Exclusion Service', short_name: 'Rodent Exclusion', base_price: 0, pricing_type: 'variable', billing_type: 'one_time', default_duration_minutes: 60 },
     ];
     const wdo = matchCatalogPrices('Need a WDO inspection for real estate closing', withPlaceholder);
     expect(wdo).toEqual([
@@ -606,7 +606,7 @@ describe('buildLiveCallCopilot (Caller Brief, Route Slots, Zero Paid Lookups, Fu
     // Rodent sealing/exclusion routes to `exclusion` (not `rodent` trapping), while explicit trapping routes to `rodent`
     const rodentCatalog = [
       { id: 'r1', service_key: 'rodent_trapping', name: 'Rodent Trapping Service', category: 'rodent', base_price: 300, pricing_type: 'fixed', billing_type: 'one_time', default_duration_minutes: 60 },
-      { id: 'r2', service_key: 'rodent_exclusion', name: 'Rodent Exclusion Service', category: 'rodent', base_price: null, pricing_type: 'variable', billing_type: 'one_time', default_duration_minutes: 60 },
+      { id: 'r2', service_key: 'rodent_exclusion_only', name: 'Rodent Exclusion Service', category: 'rodent', base_price: null, pricing_type: 'variable', billing_type: 'one_time', default_duration_minutes: 60 },
       { id: 'm1', service_key: 'mosquito_control', name: 'Mosquito Control Service', category: 'mosquito', base_price: 89, pricing_type: 'variable', billing_type: 'recurring', default_duration_minutes: 60 },
       { id: 'p1', service_key: 'one_time_pest', name: 'One-Time Pest Control Service', category: 'pest_control', base_price: 200, pricing_type: 'fixed', billing_type: 'one_time', default_duration_minutes: 60 },
     ];
@@ -623,7 +623,7 @@ describe('buildLiveCallCopilot (Caller Brief, Route Slots, Zero Paid Lookups, Fu
     expect(buildBookingAvailability).toHaveBeenNthCalledWith(5, expect.objectContaining({
       serviceKey: 'rodent',
       serviceLines: ['exclusion'],
-      serviceIdentity: { catalogServiceKey: 'rodent_exclusion', serviceType: 'Rodent Exclusion Service' },
+      serviceIdentity: { catalogServiceKey: 'rodent_exclusion_only', serviceType: 'Rodent Exclusion Service' },
     }));
 
     // Frequency modifier ("a one-time mosquito treatment") must NOT add general pest as a second service

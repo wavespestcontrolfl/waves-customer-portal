@@ -2,6 +2,13 @@
 
 let mockKbRows = [];
 let mockKbDown = false;
+// Every shipped entry is approved, so these tests hold one back as a draft would be.
+const mockHeld = new Set();
+jest.mock('../services/species-catalog-approval', () => {
+  const actual = jest.requireActual('../services/species-catalog-approval');
+  return { ...actual, isApproved: (entry) => !mockHeld.has(entry?.slug) && actual.isApproved(entry) };
+});
+
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/knowledge-bridge', () => ({
   unifiedSearch: jest.fn(async () => {
@@ -47,11 +54,15 @@ describe('search_knowledge_base and the approved Pest ID entries', () => {
   });
 
   test('a draft is never returned under any of its names', () => {
-    const drafts = catalog.listEntries().filter((e) => !catalog.isApproved(e));
-    expect(drafts.length).toBeGreaterThan(0);
-    for (const e of drafts) {
-      const returned = [e.common_name, e.scientific_name, ...e.aliases].flatMap(titles);
-      expect(returned.filter((title) => title.startsWith(`${e.common_name} (${e.scientific_name})`))).toEqual([]);
+    const e = catalog.getEntry('laurel-wilt');
+    const named = () => [e.common_name, e.scientific_name, ...e.aliases].flatMap(titles)
+      .filter((title) => title.startsWith(`${e.common_name} (${e.scientific_name})`));
+    expect(named()).not.toEqual([]);
+    mockHeld.add(e.slug);
+    try {
+      expect(named()).toEqual([]);
+    } finally {
+      mockHeld.clear();
     }
   });
 

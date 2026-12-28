@@ -1560,19 +1560,15 @@
       "https://ask.ifas.ufl.edu/publication/IN599"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). IN599 says breeding is continuous through the year with no monthly calendar, so peak_months [3, 4, 5, 9, 10] come from the owner brief."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. Peak months are the owner's; IN599 says it breeds all year and gives no peak. IN599 says breeding is continuous through the year with no monthly calendar, so peak_months [3, 4, 5, 9, 10] come from the owner brief.",
+      "approval_hash": "d9b95adf2243e39b7d2b6d21de323ad20e0b91d60c6248c41f5fa5f812fce5f9"
     },
     "role": "plant_pest",
     "risk": "low",
     "action": "monitor",
     "season_basis": "year_round",
-    "verification": [
-      {
-        "claim": "Peak months [3, 4, 5, 9, 10]",
-        "note": "From the owner brief; IN599 documents year-round breeding (about 30 days per generation) but no monthly peak."
-      }
-    ],
+    "verification": [],
     "condition": {
       "hosts": [
         "shrubs"
@@ -1711,8 +1707,9 @@
       "https://ask.ifas.ufl.edu/in306"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). peak_months left empty: no Florida monthly peak is documented in IN306."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. peak_months left empty: no Florida monthly peak is documented in IN306.",
+      "approval_hash": "9bd41d6a6e1817cbc24018624a92f27bcab2d0f07005ac05de87b4ade6d73597"
     },
     "role": "plant_pest",
     "risk": "low",
@@ -1819,19 +1816,15 @@
       "https://edis.ifas.ufl.edu/publication/in663"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). Owner brief placed the aphids on leaf undersides; IN663 describes them feeding on the upper leaf surface, so the entry follows the source."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. Peak months are the owner's; IN663 says numbers often escape natural enemies in late July and early August. Owner brief placed the aphids on leaf undersides; IN663 describes them feeding on the upper leaf surface, so the entry follows the source.",
+      "approval_hash": "adaa3eedb4f78c7546c8521b7efd3e2c39dc67a62479d6ebddfd64d7b868e0c8"
     },
     "role": "plant_pest",
     "risk": "low",
     "action": "monitor",
     "season_basis": "observed",
-    "verification": [
-      {
-        "claim": "Peak months [5, 6, 7]",
-        "note": "From the owner brief. IN663 says populations escape natural enemies near the end of July and early August in Florida, so the peak may include August."
-      }
-    ]
+    "verification": []
   },
   {
     "slug": "citrus-rust-mite",
@@ -1932,8 +1925,9 @@
       "https://ask.ifas.ufl.edu/cg002"
     ],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-09-30 yard-rotation species set). Source is the commercial citrus production guide; months match its May-July rise and possible late-October increase."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-28, words and pictures. Source is the commercial citrus production guide; months match its May-July rise and possible late-October increase.",
+      "approval_hash": "1e48dded8599f2e7635d3ad9ad193ecdcf67b8bd874514f899ee5e2999354d94"
     },
     "role": "plant_pest",
     "risk": "low",
