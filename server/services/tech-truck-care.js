@@ -54,10 +54,12 @@ function checkAskedOn(day, checkDays) {
 function taskState(task, { today, excused, worked, checkDays, photoDays, asksChecks, asksPhotos }) {
   const within = (day) => day >= task.from && day <= task.to;
   const check = task.kind === 'check';
+  const shifts = worked.filter(within);
+  // Off the whole time: what somebody else did to the truck is no credit either.
+  if (!shifts.length) return task.to >= today ? 'open' : 'not_asked';
   if ((check ? checkDays : photoDays).some(within)) return 'done';
   if (excused.has(task.key)) return 'excused';
-  const shifts = worked.filter(within);
-  const asked = check ? asksChecks && shifts.some((day) => checkAskedOn(day, checkDays)) : asksPhotos && shifts.length > 0;
+  const asked = check ? asksChecks && shifts.some((day) => checkAskedOn(day, checkDays)) : asksPhotos;
   if (task.to >= today) return 'open';
   return asked ? 'missed' : 'not_asked';
 }

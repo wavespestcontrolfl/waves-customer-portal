@@ -31,7 +31,7 @@ postgres('truck care in the monthly score', () => {
   const sign = (signedOn, now = noonET(signedOn)) => care.saveTerms(tech.id, { letter: 'Offer letter v13', signedOn }, { now }, trx);
   const work = (...days) => trx('time_entry_daily_summary').insert(days.map((day) => ({ technician_id: tech.id, work_date: day, total_shift_minutes: 480 })));
   const check = (day, over = {}) => trx('equipment_checks').insert({ vehicle_id: truck.id, technician_id: tech.id, checked_at: noonET(day), results: '[]', ...over });
-  const photos = (day) => trx('truck_photo_sets').insert({ vehicle_id: truck.id, technician_id: tech.id, photos: '{}', client_key: randomUUID(), taken_at: noonET(day) });
+  const photos = (day, over = {}) => trx('truck_photo_sets').insert({ vehicle_id: truck.id, technician_id: tech.id, photos: '{}', client_key: randomUUID(), taken_at: noonET(day), ...over });
   const february = (now = MARCH_2) => care.readTruckCare(tech.id, FEB, { now }, trx);
   const states = ({ tasks }) => Object.fromEntries(tasks.map(({ key, state }) => [key, state]));
   const everyWeek = () => work('2027-02-02', '2027-02-09', '2027-02-16', '2027-02-23');
@@ -77,6 +77,16 @@ postgres('truck care in the monthly score', () => {
     const [other] = await trx('technicians').insert({ id: randomUUID(), name: 'Other Technician', role: 'technician', employment_status: 'active' }).returning('*');
     await sign('2027-01-20'); await work('2027-02-02'); await check('2027-02-01', { technician_id: other.id });
     expect(states(await february())['check:2027-02-07']).toBe('done');
+  });
+
+  test("another technician's checks and photos in the weeks they were off give them no credit", async () => {
+    const [other] = await trx('technicians').insert({ id: randomUUID(), name: 'Other Technician', role: 'technician', employment_status: 'active' }).returning('*');
+    await sign('2027-01-20'); await work('2027-02-02');
+    for (const day of ['2027-02-09', '2027-02-16', '2027-02-23']) await check(day, { technician_id: other.id });
+    await photos('2027-02-17', { technician_id: other.id });
+    const result = await february();
+    expect(result).toMatchObject({ done: 0, due: 2, score: 0 });
+    expect(states(result)).toMatchObject({ 'check:2027-02-14': 'not_asked', 'photos:2027-02-2': 'not_asked' });
   });
 
   test('no truck, no tasks', async () => {
