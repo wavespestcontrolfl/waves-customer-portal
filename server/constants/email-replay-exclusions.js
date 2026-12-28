@@ -49,6 +49,10 @@ const ESTIMATE_MULTIHOUR_HOLD_CATEGORY = 'estimate_accepted_multihour_hold';
 // Email review requests are turned off (owner 2026-12-21): never replay a
 // stored queued or bounced review_request copy via retry or bounce recovery.
 const REVIEW_REQUEST_CATEGORY = 'review_request';
+// Document emails (document-email-ledger.js). Their rows hold no body, because the request email carries a live
+// signing link: staff send the document again from the contract, which makes a new link.
+const DOCUMENT_REQUEST_CATEGORY = 'document_request';
+const DOCUMENT_SIGNED_COPY_CATEGORY = 'document_signed_copy';
 
 // Every category whose stored copy is never re-sent, with the reason a stopped
 // provider retry records.
@@ -62,6 +66,8 @@ const NO_STORED_COPY_REPLAY = new Map([
   [IRRIGATION_WEEKLY_CONTACT_CATEGORY, 'Not re-sent from stored copy (contact opt-in and slot authorization are checked by the irrigation sweep).'],
   [ESTIMATE_MULTIHOUR_HOLD_CATEGORY, 'Not re-sent from stored copy (the multi-hour job may already be scheduled or confirmation preferences changed).'],
   [REVIEW_REQUEST_CATEGORY, 'Not re-sent from stored copy (email review requests are turned off).'],
+  [DOCUMENT_REQUEST_CATEGORY, 'Not re-sent from stored copy (send the document again from the contract).'],
+  [DOCUMENT_SIGNED_COPY_CATEGORY, 'Not re-sent from stored copy (its signed PDF is not stored with it).'],
 ]);
 
 // The stop reason for a message's categories (an array), or null when its stored copy may be re-sent.
