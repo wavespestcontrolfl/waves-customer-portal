@@ -381,6 +381,20 @@ describePg('visit call notes', () => {
       expect((await api(id)).body.offers.map((o) => o.key)).toEqual(['access', 'access']);
     });
 
+    test('a promise shows only while it is open, only on the visit its call is about, and never an office follow-up', async () => {
+      const callId = await call();
+      const id = await visit({ source_call_log_id: callId });
+      const promise = (party, kind, description, fields = {}) => db('call_commitments').insert({ call_log_id: callId, commitment_key: `${party}:${kind}:${description}`.slice(0, 160), party, kind, description, source: 'human', ...fields });
+      await promise('waves', 'technician_follow_up', 'Treat the attic too. Said it would be $129.');
+      await promise('waves', 'other', 'Bring a ladder', { status: 'fulfilled' });
+      await promise('waves', 'send_appointment_confirmation', 'Agent will text a confirmation');
+      await promise('customer', 'other', 'Leave the garage open');
+      asTech();
+      const said = async (visitId) => (await api(visitId)).body.lines.filter((l) => l.key.endsWith('_said')).map((l) => [l.key, l.text]);
+      expect(await said(id)).toEqual([['we_said', 'Treat the attic too.'], ['they_said', 'Leave the garage open.']]);
+      expect(await said(await visit({ created_at: ago(5), scheduled_date: day(3) }))).toEqual([]);
+    });
+
     test('directions to the door and parking stay, and a code hides only its own fact', async () => {
       const { noteLines } = notes._test;
       const access = (text) => noteLines({ property: { access_notes: text } }).map((l) => l.text);
