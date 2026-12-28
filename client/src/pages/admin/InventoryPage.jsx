@@ -2060,7 +2060,7 @@ export function RestockRequestsTab({
       ) : (
         <div role="group" aria-label="Request status" className="inv-tabs-row u-scroll-strip mb-1">
           {views.map(([key, label]) => (
-            <CountTab key={key} label={label} active={status === key} onClick={() => setStatus(key)} />
+            <CountTab key={key} label={label} active={status === key} onClick={() => (key === status || confirmLeaveIfGuarded()) && setStatus(key)} />
           ))}
         </div>
       )}

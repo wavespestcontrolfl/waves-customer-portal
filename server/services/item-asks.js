@@ -206,11 +206,17 @@ async function countOpenAsks({ technicianId } = {}) {
 }
 
 // The office's changes to a line that is still open: its words, price, store link, and whether it is a yes or still Deciding.
+// A field that was not sent stays as it is now.
 async function updateAsk({ id, body = {} }) {
   if (!UUID_RE.test(String(id))) throw refuse(404, 'That ask was not found.');
-  const changes = { ...readWords(body), ...readOffice(body) };
-  if (!(await db('item_asks').where({ id, status: 'open' }).update(changes))) throw refuse(409, 'This item was already answered. Reload the list.');
-  return { id };
+  return db.transaction(async (trx) => {
+    const row = await trx('item_asks').where({ id, status: 'open' }).forUpdate().first();
+    if (!row) throw refuse(409, 'This item was already answered. Reload the list.');
+    const now = { name: row.name, quantity: row.quantity, reason: row.reason, price: row.price_cents === null ? '' : row.price_cents / 100, storeUrl: row.store_url, deciding: row.deciding };
+    const next = { ...now, ...body };
+    await trx('item_asks').where({ id }).update({ ...readWords(next), ...readOffice(next) });
+    return { id };
+  });
 }
 
 // The office's answer. The first one stands: a second tap with the same answer is fine, another answer is refused.

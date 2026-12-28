@@ -123,13 +123,20 @@ describeDb('asks for something not listed', () => {
     const before = [await badge('matt'), await badge('office')];
     expect((await edit('matt', id, { price: '9' })).status).toBe(403);
     expect((await edit('office', id, { quantity: 3, price: '$1,347.36', storeUrl: 'https://store.test/x', deciding: true })).status).toBe(200);
-    expect(await mine('office', id)).toMatchObject({ quantity: 3, reason: null, priceCents: 134736, storeUrl: 'https://store.test/x', deciding: true });
+    expect(await mine('office', id)).toMatchObject({ quantity: 3, reason: 'Old one leaks', priceCents: 134736, storeUrl: 'https://store.test/x', deciding: true });
     expect([await badge('matt'), await badge('office')]).toEqual([before[0], before[1] - 1]);
     const seen = await call('matt', 'GET', '/inventory/restock-requests?status=all&includeUsual=1');
     expect(seen.body.itemAsks.map((row) => row.id)).toContain(id);
     expect(JSON.stringify(seen.body.itemAsks)).not.toMatch(/price|store|deciding|1347/i);
     const own = await ask('office', { price: '45.99', storeUrl: '', deciding: 'true' });
     expect(await mine('office', own.body.id)).toMatchObject({ priceCents: 4599, storeUrl: null, deciding: true });
+  });
+
+  test('moving a line changes nothing else, whatever another tab saved', async () => {
+    const { body: { id } } = await ask('office', { deciding: 'true' });
+    await edit('office', id, { quantity: 4, price: '347.36', storeUrl: 'https://store.test/x', reason: 'For the second truck', deciding: true });
+    expect((await call('office', 'PUT', `/inventory/item-asks/${id}`, { deciding: false })).status).toBe(200);
+    expect(await mine('office', id)).toMatchObject({ name: `Fixture wand ${tag}`, quantity: 4, reason: 'For the second truck', priceCents: 34736, storeUrl: 'https://store.test/x', deciding: false });
   });
 
   test.each([

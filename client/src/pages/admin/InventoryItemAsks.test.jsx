@@ -141,7 +141,7 @@ describe('the office', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Deciding' }));
     expect(screen.queryByText('Synthetic wand')).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: 'Move Synthetic rig to To buy' }));
-    await waitFor(() => expect(puts()).toEqual([[expect.stringContaining('/item-asks/second'), { name: 'Synthetic rig', quantity: 2, reason: 'Wasp nests', price: '', storeUrl: '', deciding: false }]]));
+    await waitFor(() => expect(puts()).toEqual([[expect.stringContaining('/item-asks/second'), { deciding: false }]]));
   });
 
   it('opens the store and saves an edit', async () => {
@@ -153,7 +153,7 @@ describe('the office', () => {
     fireEvent.change(screen.getByLabelText('Price each ($)'), { target: { value: '400' } });
     fireEvent.click(screen.getByLabelText('Deciding'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(puts()[0][1]).toEqual({ name: 'Synthetic foam', quantity: 2, reason: 'Wasp nests', price: '400', storeUrl: 'https://store.test/b-g', deciding: true }));
+    await waitFor(() => expect(puts()[0][1]).toEqual({ price: '400', deciding: true }));
   });
 
   it('opens the Equipment form when a tool is bought, and comes back to the tab it was on', async () => {
@@ -186,7 +186,8 @@ describe('the office', () => {
     mount('admin', '/admin/equipment?tab=buy');
     await type();
     fireEvent.click(screen.getByRole('button', { name: 'Assets' }));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Deciding' }));
+    expect(confirm).toHaveBeenCalledTimes(2);
     expect(screen.getByLabelText('What is it?')).toBeInTheDocument();
     expect(where.search).toBe('?tab=buy');
   });

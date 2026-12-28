@@ -8,6 +8,7 @@ import { swipeHold } from "../../components/admin/PageSwipe";
 import { StaffChatPhotos } from "../../components/admin/StaffChat";
 import { ActionFeedback, Button, Field, Input, buttonStyles } from "../../components/ui";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
+import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { formatETDate } from "../../lib/timezone";
 import { CountStepper, OfficeFields } from "./InventoryOrderSection";
 import { adminFetch, safeExternalHref } from "./inventoryCompactHelpers";
@@ -49,7 +50,8 @@ export function useAskToAdd({ canAuthor, setShowAddForm, onSelectTab }) {
 }
 
 const wordsOf = (ask) => ({ name: ask.name, quantity: ask.quantity, reason: ask.reason || "", price: ask.priceCents == null ? "" : (ask.priceCents / 100).toFixed(2), storeUrl: ask.storeUrl || "", deciding: ask.deciding === true });
-const saveAsk = (ask, changes) => adminFetch(`/admin/inventory/item-asks/${ask.id}`, { method: "PUT", body: JSON.stringify({ ...wordsOf(ask), ...changes }) });
+// Only what changed: a list loaded before someone else's edit never puts the old words back.
+const saveAsk = (ask, changes) => adminFetch(`/admin/inventory/item-asks/${ask.id}`, { method: "PUT", body: JSON.stringify(changes) });
 
 // Edit, in the line's own place.
 function EditAsk({ ask, onDone }) {
@@ -63,7 +65,7 @@ function EditAsk({ ask, onDone }) {
     event.preventDefault();
     setSaving(true);
     try {
-      await saveAsk(ask, { ...form, quantity: Number(form.quantity) });
+      await saveAsk(ask, Object.fromEntries(Object.entries(form).filter(([key, value]) => value !== opened.current[key])));
       onDone(true);
     } catch (err) {
       setError(err.message);
@@ -150,7 +152,7 @@ function ItemAskRow({ ask, canAuthor, named, busy, onAnswer, onAdd, onDecline, o
         <button type="button" className="inv-row-toggle u-focus-ring" aria-expanded={open} onClick={() => setOpen((was) => !was)}>{words}</button>
       ) : words}
       {canAuthor && ask.status === "open" ? (
-        <OfficeAnswer ask={ask} busy={busy} onAnswer={onAnswer} onMove={onMove} />
+        <OfficeAnswer ask={ask} busy={busy || editing} onAnswer={onAnswer} onMove={onMove} />
       ) : (
         <span className="text-ink-secondary">{STATE[ask.status]}{ask.closedAt ? ` ${day(ask.closedAt)}` : ""}</span>
       )}
@@ -187,7 +189,7 @@ export function ItemAskList({ asks, askId, canAuthor, askFirst, onChanged, showT
       onChanged();
     }
   };
-  const toAdd = (ask) => navigate(addLink(ask, pathname === "/admin/equipment"));
+  const toAdd = (ask) => { if (confirmLeaveIfGuarded()) navigate(addLink(ask, pathname === "/admin/equipment")); };
   const answer = async (ask, action) => {
     const saved = await change(ask, () => adminFetch(`/admin/inventory/item-asks/${ask.id}/action`, { method: "POST", body: JSON.stringify({ action }) }),
       action === "bought" ? "Marked as bought." : "Taken off the list.");
