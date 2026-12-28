@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readEstimateSpeech, searchServices } from './estimateSpeech';
-import { ESTIMATE_SERVICES, offeredServices, openQuestion, serviceByKey } from './estimateServiceCatalog';
+import { ESTIMATE_SERVICES, offeredServices, openQuestion, serviceAt, serviceByKey } from './estimateServiceCatalog';
 
 const discounts = [{ discount_key: 'senior', name: 'Senior Discount' }, { discount_key: 'military', name: 'Military Discount' }];
 const read = (text, extra) => readEstimateSpeech(text, { discounts, ...extra });
@@ -139,8 +139,9 @@ describe('what must be answered before a price', () => {
     expect(openQuestion(palms, { palmCount: '4' }, new Set())).toBeNull();
     expect(openQuestion(palms, { palmCount: '' }, new Set()).field).toBe('palmTreatmentCount');
   });
-  it('asks which roach, and nothing more for German roaches', () => {
-    const roach = serviceByKey('svcRoach');
+  it('asks a business which roach, and a home nothing: any roach is the one treatment', () => {
+    expect(openQuestion(serviceByKey('svcRoach'), { roachType: 'REGULAR' }, new Set())).toBeFalsy();
+    const roach = serviceAt(serviceByKey('svcRoach'), true);
     expect(openQuestion(roach, { roachType: 'GERMAN' }, new Set()).field).toBe('roachType');
     expect(openQuestion(roach, { roachType: 'GERMAN' }, new Set(['svcRoach.roachType']))).toBeNull();
   });

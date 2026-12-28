@@ -20,12 +20,9 @@ const CLOSE_NAME = 0.7;
 const MAX_CLOSE_NAMES = 3;
 
 const BACKPACK_GAL = 4;
-const NO_WATER = 'Our water for this one depends on the job. Give the rate, no tank amount, and send them to the visit\'s mix sheet.';
 
-// Water per 1,000 sq ft: a backpack's own where the label asks for more (Strobe Pro). The calculator starts a program product
-// that has no water on file at 2 gal for the person to change; nobody can change it here, so it is left out.
+// Water per 1,000 sq ft: a backpack's own where the label asks for more (Strobe Pro).
 function waterOf(use, gallons) {
-  if (use.site === 'lawn_program' && use.carrierGalPer1000 === 2) return null;
   return (gallons > 0 && gallons <= BACKPACK_GAL && use.spotGalPer1000) || use.carrierGalPer1000 || null;
 }
 
@@ -54,7 +51,6 @@ function useCard(product, use, asked) {
   return {
     use: use.siteLabel,
     water: water ? `${water} gal per 1,000 sq ft` : undefined,
-    water_note: use.carrierGalPer1000 && !water ? NO_WATER : undefined,
     warning: use.warn,
     sprayer: use.sprayer ? `Mix it only in the ${use.sprayer} gal sprayer.` : undefined,
     rates: steps.map(({ label, rate, note, gal }) => ({

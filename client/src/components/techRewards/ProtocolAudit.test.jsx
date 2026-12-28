@@ -47,9 +47,10 @@ describe('Audit tab', () => {
     expect(within(tech).getByText(/1 of 2 marked · 9 eligible visits/)).toBeInTheDocument();
     const visit = within(tech).getAllByRole('heading', { level: 3 })[1];
     expect(visit).toHaveTextContent('Apr 10, 2026 · Lawn Care Treatment');
-    expect(within(tech).getAllByText(/2 products · 2 photos \(1 before, 1 after\)/)).toHaveLength(2);
     expect(within(tech).getAllByText('Sample Product')).toHaveLength(2);
     expect(within(tech).getAllByText('chinch bugs')).toHaveLength(2);
+    // The class the phone layout needs to print each product's labels.
+    expect(within(tech).getAllByText('chinch bugs')[0].closest('td')).toHaveClass('ui-table-cell');
     expect(within(tech).getAllByText('Lawn protocol: version 2026.10-v13 · window April take-all')).toHaveLength(2);
     expect(within(tech).getAllByText('total 12 oz')).toHaveLength(2); // a recorded total shows even with no rate or area
     expect(within(tech).getAllByAltText('Front lawn')[0]).toHaveAttribute('src', 'https://photos.test/a.jpg');

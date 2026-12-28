@@ -20381,35 +20381,6 @@
       "status": "unmapped"
     },
     {
-      "id": "7afad9018025d0d294150851",
-      "module": "MailProspectsPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/MailProspectsPage.jsx",
-        "line": 40,
-        "handler": "readMail"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/prospects/mail",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "VCJEgb8oxaP-MEctZ5eyjXCc9ygowknPp7nx4h-bepU",
-      "tools": [],
-      "evidence": [
-        "server/tests/mail-list.db.test.js",
-        "server/tests/admin-prospects-routes.test.js",
-        "client/src/pages/admin/MailProspectsPage.test.jsx"
-      ],
-      "permission": "Existing adminAuthenticate + requireAdmin at router level (server/routes/admin-prospects.js)",
-      "approval": "None: read-only fetch when the Mail tab opens, the view changes or Try again is pressed.",
-      "inputsAndEffects": "The view (homes, not eligible or no match yet). Returns the new-home buyers from the county deed list with their counts, reasons and the time of the last check; changes nothing.",
-      "exception": {
-        "review": "Mail list (read only): the service, route, database and page tests cover the three views, the counts, the 300-row cut, the empty and no-run states and the error states.",
-        "reason": "Staff-only read of the county's public deed list, matched to parcels and new-home permits, so the owner can see who the postcard mailer would reach. It sends nothing to anyone, calls no AI, writes nothing, returns no sale price, seller, parcel number or permit number, and introduces no Intelligence Bar tool or claimed parity; this surface remains unsupported/unverified in the capability denominator."
-      }
-    },
-    {
       "id": "7b063ba271c9bf2d69ce7730",
       "module": "PushSettingsV2.jsx",
       "ui": {

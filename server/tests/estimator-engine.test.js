@@ -1029,7 +1029,7 @@ describe('review fixes', () => {
     expect(validateIntent(badTrack).valid).toBe(false);
   });
 
-  test('a germanRoach intent prices the two-visit cleanout, not generic one-time pest', () => {
+  test('a germanRoach intent prices the two-visit Cockroach Treatment, not generic one-time pest', () => {
     const { generateEstimate } = require('../services/pricing-engine');
     const { SPECIALTY } = require('../services/pricing-engine/constants');
     const intent = {
@@ -1048,9 +1048,9 @@ describe('review fixes', () => {
       context: {},
     });
     const result = generateEstimate(input);
-    const line = (result.lineItems || []).find((l) => l.service === 'german_roach');
+    const line = (result.lineItems || []).find((l) => l.service === 'pest_initial_roach');
     expect(line).toBeTruthy();
-    expect(line.visits).toBe(SPECIALTY.germanRoach.visits);
+    expect(line.treatments).toBe(SPECIALTY.germanRoach.visits);
     expect(line.price).toBe(SPECIALTY.germanRoach.price);
     // No generic one-time pest line rides along uninvited.
     expect((result.lineItems || []).some((l) => l.service === 'one_time_pest')).toBe(false);

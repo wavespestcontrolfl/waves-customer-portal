@@ -312,7 +312,7 @@ async function loadPublicServicesMenu(conn = db) {
 // snapshot has shipped without them for a release.
 const FORMERLY_PUBLIC_KEYS = new Set([
   'pest_general_semiannual', 'palm_injection_semiannual', 'palm_injection', 'lawn_care_quarterly',
-  'german_roach_initial', 'tick_control', 'mud_dauber_removal',
+  'german_roach_initial', 'german_roach', 'tick_control', 'mud_dauber_removal',
   'termite_bond_10yr', 'termite_bond_5yr', 'termite_bond_1yr', 'termite_monitoring', 'foam_recurring',
   'foam_drill', 'termite_pretreatment', 'termite_spot_treatment',
   'rodent_exclusion_only', 'rodent_trapping_exclusion', 'rodent_trapping_sanitation',

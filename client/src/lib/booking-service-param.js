@@ -18,7 +18,7 @@ export const SERVICE_PARAM_ALIASES = Object.freeze({
   'termite-inspection': 'termite',
   'rodent-control': 'rodent',
   'bora-care': 'bora_care',
-  'cockroach-treatment': 'cockroach_control', 'german-roach-cleanout': 'german_roach', 'flea-and-tick': 'flea_tick',
+  'cockroach-treatment': 'cockroach_control', 'german-roach-cleanout': 'cockroach_control', 'flea-and-tick': 'flea_tick',
   'wdo': 'wdo_inspection', 'dead-rodent-removal': 'rodent_dead_animal_removal', 'fire-ant-yard': 'area_addon_fire_ant_yard',
   'web-sweep': 'area_addon_web_sweep', 'mud-dauber': 'mud_dauber_removal',
 });

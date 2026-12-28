@@ -58,7 +58,11 @@ const halosulfuron = (kyllinga) => [
 const HOME_LAWN = { ...LAWN, unit: 'fl oz', carrierGalPer1000: 2 };
 const STONEWALL = { ...HOME_LAWN, way: 'lawn', note: 'Before the weeds come up only. At most 1.1 fl oz per 1,000 sq ft a year.' };
 const stonewall = [...inFlowZone(['Crabgrass', 'Annual bluegrass (Poa annua)'], [0.74, 1.1, 1.46], STONEWALL), ...inFlowZone(['Goosegrass'], [0.97, 1.1, 1.46], STONEWALL)];
-const DISMISS = { ...HOME_LAWN, warn: 'Not on coarse sand with little organic matter.' };
+const DISMISS = { ...HOME_LAWN, warn: 'Not on coarse sand with under 1% organic matter.' };
+// Celsius (EPA 101563-141) goes on weed spots: the label's gallon per 1,000 sq ft alone, 2 gal in the Certainty mix (owner 2026-12-28).
+const CELSIUS = { ...LAWN, unit: 'oz', way: 'spots', highNote: 'After high, only one low Celsius spray is left this year.' };
+// Velista (EPA 100-1534) in grams: 0.5 to 0.7 oz for large patch and fairy ring, 0.3 to 0.5 oz for the rest (owner 2026-12-28).
+const VELISTA = { ...LAWN, unit: 'g', carrierGalPer1000: 2, start: 'Low', note: 'At most 62 g per 1,000 sq ft a year.' };
 const MEDALLION = { ...HOME_LAWN, note: 'At most 6 fl oz per 1,000 sq ft a year.' };
 const SOUTHERN = { ...HOME_LAWN, note: 'At most 2 whole-lawn sprays a year.' };
 
@@ -105,6 +109,17 @@ module.exports = {
     ...inFlowZone(['Dollarweed, spurge and Florida pusley'], [0.47, 0.57, 0.68], DISMISS),
     ...each(['Purple nutsedge, first spray'], [null, null, 0.23], { ...DISMISS, note: 'Spray it again in 35 days, once it is growing back.' }), // 10, then 5 fl oz an acre
     ...each(['Purple nutsedge, second spray'], [null, null, 0.115], { ...DISMISS, note: '35 days after the first, once it is growing back.' }),
+  ],
+  'Dismiss 64 oz': each(['Kyllinga and sedge spots'], [0.18, 0.2275, 0.275], { ...DISMISS, way: 'spots', start: 'Low' }),
+  'Celsius WG': [
+    ...each(['Weed spots, Celsius alone'], [0.057, 0.085, 0.113], { ...CELSIUS, carrierGalPer1000: 1 }),
+    ...each(['Weed spots, mixed with Certainty'], [0.057, 0.085, 0.113], { ...CELSIUS, carrierGalPer1000: 2 }),
+  ],
+  // EPA 100-1489, lawns: 2 to 4 fl oz an acre is the caterpillar rate only.
+  'Acelepryn Insecticide': each(['Caterpillars (armyworms, cutworms, sod webworms)'], [0.046, 0.069, 0.092], { ...HOME_LAWN, start: 'Low', note: 'For caterpillars only. Grubs and chinch bugs take more: check the label.' }),
+  Velista: [
+    ...each(['Large patch', 'Fairy ring'], [14.2, 17, 19.8], VELISTA),
+    ...each(['Brown patch', 'Dollar spot', 'Leaf spot', 'Anthracnose'], [8.5, 11.3, 14.2], VELISTA),
   ],
   'Medallion SC': [
     ...inFlowZone(['Brown patch, every 7 days'], [1.5, 1.75, 2], MEDALLION),

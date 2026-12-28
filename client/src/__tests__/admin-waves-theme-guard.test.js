@@ -31,7 +31,6 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/BidKitPage.jsx',
   'pages/admin/BuilderProspectsPage.jsx',
   'pages/admin/RestaurantProspectsPage.jsx',
-  'pages/admin/MailProspectsPage.jsx',
   'pages/admin/EmailTemplateList.jsx',
   'pages/admin/EmailTemplateEditor.jsx',
   'pages/admin/SmsTemplateEditor.jsx',

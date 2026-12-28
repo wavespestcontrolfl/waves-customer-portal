@@ -4,7 +4,7 @@
  * DON'T let the version float; minor bumps of map libs have a history of quietly breaking marker rendering).
  *
  * It draws the routes it is given: each technician's photo where they are, a line through the stops they still have, and a dot per
- * stop. Lines are straight, in the order of the stops: a line along the roads would be a paid request. A finished stop is a small
+ * stop. A line follows the roads where they are known (`roads`), and is straight where they are not. A finished stop is a small
  * check, a late one is red, one nobody has is gray. With every technician on the map only the next stop and late ones carry their
  * words; with one, each stop does.
  *
@@ -86,8 +86,8 @@ function TechMarker({ route: { tech, name, color }, onOpen }) {
   );
 }
 
-function RouteLine({ route: { tech, color, stops } }) {
-  const path = [tech.out_today ? null : pinOf(tech), ...stops.map(({ job }) => pinOf(job))].filter(Boolean);
+function RouteLine({ route: { tech, color, stops }, road }) {
+  const path = road || [tech.out_today ? null : pinOf(tech), ...stops.map(({ job }) => pinOf(job))].filter(Boolean);
   if (path.length < 2) return null;
   return (
     <>
@@ -114,19 +114,20 @@ function JobMarker({ job, icon, zIndex, onOpen, drag }) {
   return <MarkerF position={position} icon={icon} title={customerOf(job)} zIndex={zIndex} onClick={onOpen} {...moves} />;
 }
 
-/** Shows everything once there is something to show, and again when someone else is picked. A new position never moves the map from under a finger. */
-function useFit(map, points, shown) {
+/** Shows everything once there is something to show, again when someone else is picked, and once more when their roads come, which may go around. A new position never moves the map from under a finger. */
+function useFit(map, points, shown, roads) {
   const fitted = useRef({});
   useEffect(() => {
-    if (!map || !points.length || (fitted.current.map === map && fitted.current.shown === shown)) return;
-    fitted.current = { map, shown };
+    const had = fitted.current;
+    if (!map || !points.length || (had.map === map && had.shown === shown && (had.roads || !roads))) return;
+    fitted.current = { map, shown, roads };
     const bounds = new window.google.maps.LatLngBounds();
     for (const { lat, lng } of points) {
       bounds.extend({ lat: lat - AROUND, lng: lng - AROUND });
       bounds.extend({ lat: lat + AROUND, lng: lng + AROUND });
     }
     map.fitBounds(bounds, EDGES);
-  }, [map, points, shown]);
+  }, [map, points, shown, roads]);
 }
 
 const middleOf = (points) => {
@@ -135,13 +136,14 @@ const middleOf = (points) => {
 };
 
 /** `routes` are the ones to show, `shown` says whose they are ("all", or a technician), `loose` the visits nobody has. */
-export default function DispatchMap({ routes, done, loose = [], shown, gestureHandling = 'auto', onOpenTech, onOpenJob, drag }) {
+export default function DispatchMap({ routes, roads = {}, done, loose = [], shown, gestureHandling = 'auto', onOpenTech, onOpenJob, drag }) {
   const { isLoaded, loadError } = useJsApiLoader({ id: 'google-map-script', googleMapsApiKey: MAPS_KEY });
   const [map, setMap] = useState(null);
   const stops = routes.flatMap((route) => route.stops.map((stop) => ({ ...stop, route })));
   const people = routes.filter(({ tech }) => pinOf(tech));
   const points = [...people.map(({ tech }) => tech), ...stops.map(({ job }) => job), ...loose].map(pinOf).filter(Boolean);
-  useFit(map, points, shown);
+  const driven = routes.flatMap((route) => roads[route.tech.id] || []);
+  useFit(map, [...points, ...driven], shown, driven.length > 0);
 
   if (loadError) return <div role="alert" className="absolute inset-0 flex items-center justify-center p-4 text-center text-14 text-alert-fg">The map did not load.</div>;
   if (!isLoaded) return <div className="absolute inset-0 flex items-center justify-center text-14 text-ink-secondary">Loading</div>;
@@ -152,7 +154,7 @@ export default function DispatchMap({ routes, done, loose = [], shown, gestureHa
     <div className="absolute inset-0" data-own-swipe>
       <GoogleMap mapContainerStyle={FILLS} center={DEFAULT_CENTER} zoom={11} onLoad={setMap}
         options={{ gestureHandling, streetViewControl: false, mapTypeControl: false, fullscreenControl: false, isFractionalZoomEnabled: true }}>
-        {routes.map((route) => <RouteLine key={route.tech.id} route={route} />)}
+        {routes.map((route) => <RouteLine key={route.tech.id} route={route} road={roads[route.tech.id]} />)}
         {done.map((job) => <JobMarker key={job.id} job={job} icon={check()} zIndex={1} onOpen={() => onOpenJob(job.id)} />)}
         {loose.map((job) => <JobMarker key={job.id} job={job} icon={dot(NOBODY)} zIndex={2} onOpen={() => onOpenJob(job.id)} drag={drag} />)}
         {stops.map(({ job, late, route }) => (

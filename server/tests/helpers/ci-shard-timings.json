@@ -359,7 +359,6 @@
       "tests/login-attested-phone-keys-trigger-postgres.test.js": 0.2,
       "tests/mail-home-page.db.test.js": 0.2,
       "tests/mail-home-price-store-postgres.test.js": 0.7,
-      "tests/mail-list.db.test.js": 0.2,
       "tests/mail-mailed-record-postgres.test.js": 0.7,
       "tests/mail-prospect-store-postgres.test.js": 2.9,
       "tests/manatee-permit-detail-postgres.test.js": 0.4,

@@ -1,0 +1,6 @@
+# December 28, 2026 — The lines on Board follow the roads
+
+**Decision:** A technician's line on Board's map goes by the roads, from the truck through the stops they still have. Where a road is not known, that part is straight, and nothing is said about it. The map is fitted once more when the roads first come, as they may go around. This replaces the straight lines in [December 27](2026-12-27-board-opens-on-the-map-by-technician.md).
+**Context:** The owner: "Shouldn't the lines follow the roads that we're traveling on?" He was told the price ($5 per 1,000 requests after 10,000 free a month), what we would use (about 1,600 a month) and the limit ($10 a month), and said yes.
+**Reasoning:** A straight line crosses water and fields and looks closer than it is. Google is asked only when a stop is new or changes its place, or when a truck is more than 200 meters off its road, and at most every 5 minutes for one place; the road from a finished stop to the next is already known. The limit is counted before each request, and past it lines are straight. It is Google's suggested road, so a technician may take another; the times on Board are still our own estimates.
+**Revisit if:** the limit is reached before a month ends.

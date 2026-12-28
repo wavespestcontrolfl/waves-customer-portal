@@ -61,7 +61,7 @@ const V13_SUMMARY = {
     { productId: 'are', applicationMode: 'spot', ratePer1000: null, rateUnit: 'label_rate', gates: { trigger: 'chinch_20_to_25_per_sqft' } },
     { productId: 'cel', applicationMode: 'spot', ratePer1000: 0.085, rateUnit: 'oz', gates: { annualCounter: 'celsius_oz_per_1000' } },
     { productId: 'nis', applicationMode: 'spot', ratePer1000: null, rateUnit: 'label_rate', gates: { concentration: '0.25% v/v', tankMixWith: 'Celsius WG' } },
-    { productId: 'tet', productName: TETRINO, ratePer1000: 0.367, rateUnit: 'fl oz', gates: { sunnyTurfOnly: true, minDistanceFromWaterFt: 25, applyAlone: true } },
+    { productId: 'tet', productName: TETRINO, ratePer1000: 0.367, rateUnit: 'fl oz', carrierGalPer1000: 2, gates: { sunnyTurfOnly: true, minDistanceFromWaterFt: 25, applyAlone: true } },
   ],
 };
 
@@ -319,7 +319,7 @@ test.each([
 
 test('May Tetrino with current evidence is sunny-turf-only: 10,000 sq ft with no turf profile is the half, 1.835 fl oz, not 3.67', async () => {
   const body = await lawnMix({ month: '5', ...TETRINO_SELECTION });
-  expect(itemFor(body, TETRINO).jobMix).toMatchObject({ ratePer1000: 0.367, rateSource: 'protocol_rate', amount: 1.835 });
+  expect(itemFor(body, TETRINO).jobMix).toMatchObject({ ratePer1000: 0.367, rateSource: 'protocol_rate', amount: 1.835, carrierGallons: 10 });
   // A row without the flag is whole-lawn: January Nutra-TECH is still the full 60.
   expect(itemFor(await lawnMix({ month: '1' }), NUTRA).jobMix.amount).toBe(60);
 });
@@ -725,14 +725,14 @@ describe('the tank sheet fill amounts on the v13 program', () => {
     });
   });
 
-  test('May: Tetrino per 100 gal and per 110 gal; Arena on its line\'s 4 gal; Celsius on the FlowZone test; the surfactant as 0.25% of the fill', async () => {
+  test('May: Tetrino on its row\'s 2 gal, per 100 gal and per 110 gal; Arena on its line\'s 4 gal; Celsius on the FlowZone test; the surfactant as 0.25% of the fill', async () => {
     const body = await lawnMix({ month: '5' });
     // amount = rate per 1,000 sq ft x (tank gallons / carrier gal per 1,000 sq ft)
     expect(itemFor(body, TETRINO).tankAmounts).toMatchObject({
       application: 'spray', bigTank: true, ratePer1000: 0.367, rateSource: 'protocol_rate', applyAlone: true, mixWith: null,
-      per100Gal: { gallons: 100, amount: 36.7, amountUnit: 'fl oz', carrierGalPer1000: 1, carrierSource: 'calibration' },
-      fullTank: { gallons: 110, amount: 40.37 },
-      backpack4Gal: { gallons: 4, amount: 1.104, carrierGalPer1000: 1.33 },
+      per100Gal: { gallons: 100, amount: 18.35, amountUnit: 'fl oz', carrierGalPer1000: 2, carrierSource: 'row' },
+      fullTank: { gallons: 110, amount: 20.185 },
+      backpack4Gal: { gallons: 4, amount: 0.734, carrierGalPer1000: 2 },
     });
     // A spot row (the plan gives it no job quantity) still has its fill amounts on the sheet, and its plan state rides along.
     const arena = itemFor(body, 'Arena 50 WDG');
@@ -758,7 +758,7 @@ describe('the tank sheet fill amounts on the v13 program', () => {
     }));
   });
 
-  test('no sprayer picked and the big tanks differ (owner 2026-11-27: 2.0 and 4.0): a named amount per tank and each tank\'s line', async () => {
+  test('no sprayer picked and the big tanks differ (owner 2026-11-27: 2.0 and 4.0): a named amount per tank, Tetrino on its row\'s 2 gal in both, and each tank\'s line', async () => {
     const tanks = [
       { id: 'cal-1', equipment_system_id: 'tank1', system_name: '110-Gallon Spray Tank #1', system_type: 'tank', carrier_gal_per_1000: 2, tank_capacity_gal: 110, calibration_status: 'field_verified', expires_at: null, verification_notes: 'Tank counts.' },
       { id: 'cal-2', equipment_system_id: 'tank2', system_name: 'Udor tank #2', system_type: 'tank', carrier_gal_per_1000: 4, tank_capacity_gal: 110, calibration_status: 'owner_estimate', expires_at: null },
@@ -767,7 +767,8 @@ describe('the tank sheet fill amounts on the v13 program', () => {
     db.mockImplementation((table) => (table === 'equipment_calibrations as ec' ? readQuery(tanks) : base(table)));
     const body = await lawnMix({ month: '5' });
     const { tankOptions } = itemFor(body, TETRINO).tankAmounts;
-    expect(tankOptions.map((option) => [option.sprayerName, option.fullTank.amount])).toEqual([['110-Gallon Spray Tank #1', 20.185], ['Udor tank #2', 10.092]]);
+    expect(tankOptions.map((option) => [option.sprayerName, option.fullTank.amount])).toEqual([['110-Gallon Spray Tank #1', 20.185], ['Udor tank #2', 20.185]]);
+    expect(itemFor(body, TETRINO).tankAmounts.volumeChecks).toContainEqual(expect.objectContaining({ sprayerName: 'Udor tank #2', labelGalPer1000: 2, sprayerGalPer1000: 4 }));
     expect(body.warnings).toEqual(expect.arrayContaining([
       expect.objectContaining({ code: 'sprayer_number', message: '110-Gallon Spray Tank #1: 2 gal per 1,000 sq ft, from tank counts.' }),
       expect.objectContaining({ code: 'other_tank_sprayer_number', message: 'Udor tank #2: 4 gal per 1,000 sq ft, owner estimate.' }),

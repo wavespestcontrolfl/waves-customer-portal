@@ -26,9 +26,31 @@ describe('a new cockroach treatment for a home', () => {
   test.each([900, 2000, 3200, 9000])('%i sq ft is $350 for two visits, with nothing to review', (homeSqFt) => {
     expect(lineOf(generateEstimate(inputs(homeSqFt)))).toMatchObject({ price: 350, bracketPrice: 350, treatments: 2, requiresManualReview: false, manualReviewReasons: [], warnings: [] });
   });
-  test('costs the same as the German cleanout', () => {
-    const german = generateEstimate({ ...inputs(), services: { germanRoach: {} } }).lineItems.find((line) => line.service === 'german_roach');
-    expect(lineOf(generateEstimate(inputs())).price).toBe(german.price);
+  test('is the one thing a home is sold for German roaches too', () => {
+    const german = generateEstimate({ ...inputs(), services: { germanRoach: {} } });
+    const { source: _a, ...sold } = lineOf(german);
+    const { source: _b, ...native } = lineOf(generateEstimate(inputs()));
+    expect(sold).toEqual(native);
+    expect(german.lineItems.some((line) => line.service === 'german_roach')).toBe(false);
+    expect(sold).toMatchObject({ label: 'Cockroach Treatment Service', price: 350, treatments: 2, catalogServiceKey: 'cockroach_control' });
+    // Gel bait is optional, so the quote does not promise it.
+    expect(sold.detail).toMatch(/German roaches/);
+    expect(sold.detail).not.toMatch(/bait|monitor/i);
+  });
+  test('asked for under both names, it is on the quote once', () => {
+    const both = generateEstimate({ ...inputs(), services: { germanRoach: {}, pestInitialRoach: { roachType: 'regular' } } });
+    expect(both.lineItems.filter((line) => line.service === 'pest_initial_roach')).toHaveLength(1);
+  });
+  test('beside a pest plan that already has a roach fee, the office is asked to look', () => {
+    for (const roachType of ['german', 'regular']) {
+      const both = generateEstimate({ ...inputs(), services: { pest: { frequency: 'quarterly', roachType }, germanRoach: {} } });
+      expect(both.lineItems.find((line) => line.standalone).requiresManualReview).toBe(true);
+    }
+  });
+  test('a saved cleanout beside a native-roach plan gains no new check', () => {
+    const replayed = generateEstimate({ ...inputs(), germanRoachReplay: { price: 350, visits: 2 }, services: { pest: { frequency: 'quarterly', roachType: 'regular' }, germanRoach: {} } });
+    expect(replayed.lineItems.find((line) => line.service === 'german_roach')).toMatchObject({ price: 350 });
+    expect(replayed.pricingMetadata.manualReviewReasons || []).not.toContain('german_roach_initial_and_cleanout_both_selected');
   });
   test('an unmeasured home gets the price', () => {
     expect(lineOf(generateEstimate({ ...inputs(), buildingSizeMeasured: false }))).toMatchObject({ price: 350, requiresManualReview: false });

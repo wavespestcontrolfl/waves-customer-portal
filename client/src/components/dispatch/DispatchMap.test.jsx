@@ -136,3 +136,17 @@ it('keeps a sideways finger on the map for the map, not the page swipe', () => {
   swipe(screen.getByText('Rows'));
   expect(openSection).toHaveBeenCalledWith('schedule');
 });
+
+it('the line follows the road where it is known, and the map is fitted to it once more when it comes', () => {
+  const road = [{ lat: 27.5, lng: -82.5 }, { lat: 27.9, lng: -82.5 }, { lat: 27.4, lng: -82.4 }];
+  const props = { routes: [route('111', 'Ann', [stop('a', 'Stop A.')])] };
+  const { rerender } = render(map(props));
+  expect(google.lines.at(-1)[1]).toHaveLength(2);
+  rerender(map({ ...props, roads: { 111: road } }));
+  expect(google.lines.at(-1)[1]).toEqual(road);
+  expect(google.map.fitBounds).toHaveBeenCalledTimes(2);
+  // Lost and back, or shorter: the map stays where the finger left it.
+  rerender(map(props));
+  rerender(map({ ...props, roads: { 111: road.slice(1) } }));
+  expect(google.map.fitBounds).toHaveBeenCalledTimes(2);
+});
