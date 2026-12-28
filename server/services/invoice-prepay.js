@@ -44,8 +44,8 @@ async function annualPrepayCoverageCols(conn = db) {
     coverageColsCache = [
       'coverage_service_type', 'coverage_visit_count', 'coverage_cadence',
       'first_visit_date', 'first_visit_window_start',
-      // What fixes a window at creation (annual-prepay-renewals windowFixedAtCreation).
-      'installation_anchored_at', 'renewed_from_term_id',
+      // What decides whether a late payment moves the window (annual-prepay-renewals windowIfPaidOn).
+      'installation_anchored_at', 'renewed_from_term_id', 'annual_plan_version',
     ].filter((c) => cols[c]);
   }
   return coverageColsCache;
@@ -152,6 +152,8 @@ function buildPrepayCoverageSummary(prepay) {
   return { serviceLabel, countPhrase, coverageSummary, coverageCount: count };
 }
 
+const numberOrNull = (value) => (value != null ? Number(value) : null);
+
 // The stored end, moved by as many days as `anchorOptions` move the first visit.
 function uncappedEnd(term, anchorOptions) {
   const { coverageSeriesAnchor, addDaysYmd, daysUntil } = require('./annual-prepay-renewals')._private;
@@ -164,12 +166,12 @@ function uncappedEnd(term, anchorOptions) {
 // visit's share of the prepay total. Computed from the term — not a
 // scheduled_services join — so it's correct even before the invoice is paid and
 // coverage rows are seeded. Empty array when coverage isn't configured.
-function buildCoverageVisits(term, prepayAmount, { today = null, roundAnchor, paidEnd } = {}) {
+function buildCoverageVisits(term, prepayAmount, { today = null, roundAnchor, paidWindow } = {}) {
   // A term that has not been paid yet has not seeded any visits, so its
   // displayed schedule is still a forecast; an active/decided term's visits
   // are already on the calendar.
   const paymentPending = String(term?.status || '').toLowerCase() === 'payment_pending';
-  const visitCount = term?.coverage_visit_count != null ? Number(term.coverage_visit_count) : null;
+  const visitCount = numberOrNull(term?.coverage_visit_count);
   if (!term?.term_start || !Number.isInteger(visitCount) || visitCount <= 0) return [];
   try {
     const { coverageScheduleDates, inferCoverageCadence, splitCoverageAmount } = require('./annual-prepay-renewals')._private;
@@ -183,8 +185,8 @@ function buildCoverageVisits(term, prepayAmount, { today = null, roundAnchor, pa
     // term is paid the visits exist as scheduled_services rows fixed at their
     // seeded dates — re-flooring a settled invoice or its PDF would make the
     // document drift away from the schedule a day at a time, so the floor is
-    // dropped there. `paidEnd` is the exact end payment will store
-    // (endIfPaidToday); without it the slide is worked out uncapped.
+    // dropped there. `paidWindow` is what payment will really use
+    // (windowIfPaidToday); without it the slide is worked out uncapped.
     const anchorOptions = {
       firstVisitDate: term.first_visit_date || null,
       notBefore: paymentPending ? (today || etDateString()) : null,
@@ -192,7 +194,8 @@ function buildCoverageVisits(term, prepayAmount, { today = null, roundAnchor, pa
       // the payment-time seeder places the dates from.
       roundAnchor,
     };
-    const scheduleEnd = paidEnd || uncappedEnd(term, anchorOptions);
+    if (paidWindow) anchorOptions.notBefore = paidWindow.notBefore;
+    const scheduleEnd = paidWindow?.end || uncappedEnd(term, anchorOptions);
     const dates = coverageScheduleDates(term.term_start, visitCount, cadence, scheduleEnd, anchorOptions) || [];
     // Split by the sold visitCount so each displayed share equals the
     // prepaid_amount actually stamped on the covered scheduled_services
@@ -337,13 +340,14 @@ function coverageStillActive(term) {
     || !['cancelled', 'canceled', 'refunded'].includes(status);
 }
 
-// The end date paying an unpaid plan today would store: the same calculation
-// payment runs. Null for a plan already paid, and when it cannot be read.
-async function endIfPaidToday(term, conn) {
+// The window paying an unpaid plan today would give ({ end, notBefore }), by the
+// same calculation payment runs. Null when payment would not move it, for a plan
+// already paid, and when it cannot be read.
+async function windowIfPaidToday(term, conn) {
   if (String(term.status || '').toLowerCase() !== 'payment_pending') return null;
-  const { projectedActivationEnd } = require('./annual-prepay-renewals')._private;
+  const { windowIfPaidOn } = require('./annual-prepay-renewals')._private;
   const { etDateString } = require('../utils/datetime-et');
-  return optionalRead(conn, (database) => projectedActivationEnd(term, database, etDateString(), { activationWindow: true }), null);
+  return optionalRead(conn, (database) => windowIfPaidOn(term, database, etDateString()), null);
 }
 
 // Loads + normalizes the annual-prepay term for an invoice, or null when the
@@ -366,26 +370,26 @@ async function loadInvoiceAnnualPrepay(invoice, conn = db, { customerDocument = 
       ...coverageCols,
     ), null);
   if (!term) return null;
-  const prepayAmount = term.prepay_amount != null ? Number(term.prepay_amount) : null;
+  const prepayAmount = numberOrNull(term.prepay_amount);
   const coverageActive = coverageStillActive(term);
-  const paidEnd = await endIfPaidToday(term, conn);
-  const termEnd = (customerDocument && paidEnd) || term.term_end;
+  const paidWindow = await windowIfPaidToday(term, conn);
+  const termEnd = (customerDocument && paidWindow?.end) || term.term_end;
   return {
     id: term.id,
     status: term.status,
     renewalDecision: term.renewal_decision || null,
     coverageActive,
     planLabel: term.plan_label || null,
-    monthlyRate: term.monthly_rate != null ? Number(term.monthly_rate) : null,
+    monthlyRate: numberOrNull(term.monthly_rate),
     prepayAmount,
     termStart: term.term_start,
     termEnd,
     coverageMonths: coverageMonths(term.term_start, termEnd),
     coverageServiceType: term.coverage_service_type || null,
-    coverageVisitCount: term.coverage_visit_count != null ? Number(term.coverage_visit_count) : null,
+    coverageVisitCount: numberOrNull(term.coverage_visit_count),
     coverageCadence: term.coverage_cadence || null,
     coverageVisits: coverageActive
-      ? buildCoverageVisits(term, prepayAmount, { ...(await roundAnchorOptionsForDisplay(term, invoice, conn)), paidEnd })
+      ? buildCoverageVisits(term, prepayAmount, { ...(await roundAnchorOptionsForDisplay(term, invoice, conn)), paidWindow })
       : [],
     setupFeeWaived: annualPrepaySetupFeeWaived(invoice),
   };

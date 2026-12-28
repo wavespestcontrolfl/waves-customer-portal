@@ -933,8 +933,10 @@ Annual plan coverage dates (owner 2026-12-28, #3131): on `/api/pay/:token` and
 `/invoice.pdf` (and the emailed invoice PDF), `invoice.annualPrepay.termEnd`,
 `coverageMonths` and `coverageVisits` of a plan that is still
 `payment_pending` are the ones paying today would store
-(`projectedActivationEnd`, the calculation payment runs: a late payment moves
-the end by the days it is late, but never into the customer's next plan year).
+(`windowIfPaidOn`, the calculation payment runs: a late payment moves the end by
+the days it is late, but never into the customer's next plan year). A plan
+payment does not move keeps its stored end: no visit coverage set up, a visit
+already linked, dates fixed at creation, or a termite plan awaiting its installation.
 Before, only the visit list moved. While a late plan stays unpaid, the end
 moves a day each day; once paid it is the stored date and stays put.
 `termStart` is always the stored date. Same keys, no new route and no write;

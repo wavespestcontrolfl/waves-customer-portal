@@ -104,6 +104,28 @@ jest.setTimeout(60000);
     expect((await p.shown()).end).toBe(storedEnd);
   });
 
+  test.each([
+    ['no visit coverage set up', { coverage_service_type: null, coverage_visit_count: null, coverage_cadence: null }],
+    ['a termite plan still waiting for its installation', { annual_plan_version: 'v1' }],
+  ])('%s: payment does not move the end, so it is not shown as moved', async (_name, fields) => {
+    const p = await plan(fields);
+    expect(await p.shown()).toMatchObject({ end: storedEnd, months: 12 });
+    await p.pay();
+    expect((await p.shown()).end).toBe(storedEnd);
+  });
+
+  test('unpaid again after a reversed payment, visits already linked: nothing shown as moved', async () => {
+    const p = await plan();
+    await trx('scheduled_services').insert({
+      id: randomUUID(), customer_id: customerId, scheduled_date: addDays(start, 5), service_type: SERVICE, status: 'completed', annual_prepay_term_id: p.termId,
+    });
+    const before = await p.shown();
+    expect(before).toMatchObject({ end: storedEnd, months: 12 });
+    expect(before.visits[0]).toBe(start);
+    await p.pay();
+    expect((await p.shown()).end).toBe(storedEnd);
+  });
+
   test('paid late with every visit already booked: the list starts at the first booked visit', async () => {
     const p = await plan();
     const booked = [20, 111, 202, 293].map((day) => addDays(start, day));

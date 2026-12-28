@@ -1051,8 +1051,7 @@ async function coverageCandidateRows(term, conn, termStart, termEnd) {
 }
 
 // The end date a not-yet-activated term would get if it were paid on `paidOn`
-// (YYYY-MM-DD). See coverageRowsForTerm below for `activationWindow`; the pay
-// page and the invoice PDF show that one.
+// (YYYY-MM-DD). See coverageRowsForTerm below for `activationWindow`.
 async function projectedActivationEnd(term, conn, paidOn, { activationWindow } = {}) {
   const termStart = dateOnly(term?.term_start);
   const termEnd = dateOnly(term?.term_end);
@@ -1062,6 +1061,21 @@ async function projectedActivationEnd(term, conn, paidOn, { activationWindow } =
   const lag = daysUntil(mintAnchor, coverageSeriesAnchor(termStart, { firstVisitDate, notBefore: paidOn }) || termStart);
   if (!(lag > 0)) return termEnd;
   return activationWindow ? (await firstActivationTermEnd(term, conn, termEnd, lag, { strict: true })).end : addDaysYmd(termEnd, lag);
+}
+
+// What paying an unpaid term on `paidOn` gives, by ensureCoverageRowsForTerm's
+// own conditions: its coverage end, and the earliest date a visit can have
+// (null once a visit is linked: the plan started before, so nothing moves).
+// Null when the stored window stands: the plan is not late, or payment places
+// no visits (no coverage set up, or a termite plan awaiting its installation).
+async function windowIfPaidOn(term, conn, paidOn) {
+  const configured = normalizeCoverageServiceType(term.coverage_service_type) && normalizeCoverageVisitCount(term.coverage_visit_count);
+  if (!configured || coverageAwaitsInstallation(term)) return null;
+  const firstVisit = coverageSeriesAnchor(dateOnly(term.term_start), { firstVisitDate: term.first_visit_date || null });
+  if (!firstVisit || paidOn <= firstVisit) return null;
+  const linked = await conn('scheduled_services').where({ annual_prepay_term_id: term.id }).first('id');
+  if (linked) return { end: dateOnly(term.term_end), notBefore: null };
+  return { end: await projectedActivationEnd(term, conn, paidOn, { activationWindow: true }), notBefore: paidOn };
 }
 
 async function coverageRowsForTerm(term, conn = db, {
@@ -12402,7 +12416,7 @@ module.exports = {
   // suspendActiveTermsForDisputedInvoice stamps (ADMIN-BUG-R17-FINDING-1).
   annualPrepayColumns,
   _private: {
-    projectedActivationEnd,
+    windowIfPaidOn,
     runGenericNoticeLadder,
     NOTICE_CATCHUP_DAYS,
     daysLeftToNoticeAnchor,
