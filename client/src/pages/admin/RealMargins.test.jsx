@@ -123,6 +123,17 @@ it("does not show an hour's profit as $0 when no time is known", async () => {
   expect(screen.getByText("No time")).toBeInTheDocument();
 });
 
+it("says how many finished visits it leaves out, and nothing when there are none", async () => {
+  adminFetch.mockImplementation(() => answer({ ...fixture, leftOut: 2 }));
+  const { unmount } = show();
+  expect(await screen.findByText("2 finished visits without costs are not counted here.")).toBeInTheDocument();
+  unmount();
+  adminFetch.mockImplementation(() => answer({ ...fixture, leftOut: 0 }));
+  show();
+  await screen.findByRole("button", { name: /^Lawn/ });
+  expect(screen.queryByText(/not counted here/)).toBeNull();
+});
+
 it("shows the five costliest products, then the rest on Load", async () => {
   const lines = Array.from({ length: 7 }, (_, i) => ({ ...fixture.services[1].productLines[0], id: `p${i}`, name: `Sample feed ${i}` }));
   adminFetch.mockImplementation(() => answer({ ...fixture, services: fixture.services.map((service) => ({ ...service, productLines: lines })) }));

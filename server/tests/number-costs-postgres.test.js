@@ -136,6 +136,9 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     await visit('2003-12-18', 'WDO Inspection Service', { products_cost: 0 }); // uses none
     await visit('2003-12-01', 'Lawn Care Service', { products_cost: 0 }); // older than a week
     await visit('2003-12-20', 'Lawn Care Service', null); // today: its costs can still come
+    const declined = await visit('2003-12-18', 'Lawn Care Service', { products_cost: 0 }); // nothing was applied
+    const [record] = await trx('service_records').insert({ scheduled_service_id: declined.scheduled_service_id, customer_id, technician_id, service_date: '2003-12-18', service_type: 'Lawn Care Service', status: 'completed', structured_notes: JSON.stringify({ visitOutcome: 'customer_declined' }) }).returning('id');
+    await trx('job_costs').where({ id: declined.id }).update({ service_record_id: record.id });
     // Costs typed in against the visit's record, not the visit.
     const typed = await visit('2003-12-17', 'Pest Control Service', null);
     const service_record_id = randomUUID();

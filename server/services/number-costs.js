@@ -7,8 +7,7 @@
  */
 const { addETDays, etDateString, etMonthStart } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
-const { whereNotInternalTestCustomer } = require('./internal-test-customers');
-const { getRealMargins, finished, NO_PRODUCTS_EXPECTED } = require('./real-margins');
+const { getRealMargins, finished, visitsLeftOut, NO_PRODUCTS_EXPECTED, UNTREATED } = require('./real-margins');
 const { movedMonths } = require('./margin-days');
 const { monthRange, getBookCosts } = require('./book-costs');
 const { OFFICE_CATEGORIES } = require('./monthly-financial-snapshot');
@@ -84,12 +83,9 @@ async function margins(conn, now) {
 // The visits staff finished against the costs written for them, the products logged on them, and the prices those products have.
 async function visitsCosted(conn, now) {
   const [value, yesterday] = [await getRealMargins(conn, { now }), etDateString(addETDays(now, -1))];
-  const onMargins = finished(conn).whereBetween('jc.service_date', [value.from, value.to]).whereRaw('COALESCE(jc.scheduled_service_id, sr.scheduled_service_id) IS NOT NULL')
-    .select(conn.raw('COALESCE(jc.scheduled_service_id, sr.scheduled_service_id)'));
-  const missing = await conn('scheduled_services as ss').where('ss.status', 'completed').whereBetween('ss.scheduled_date', [value.from, yesterday])
-    .whereNotIn('ss.id', onMargins).modify(whereNotInternalTestCustomer, 'ss.customer_id').orderBy('ss.scheduled_date', 'desc').select('ss.scheduled_date as date', 'ss.service_type');
+  const missing = await visitsLeftOut(conn, value.from, yesterday).orderBy('ss.scheduled_date', 'desc').select('ss.scheduled_date as date', 'ss.service_type');
   const bare = await finished(conn).whereBetween('jc.service_date', [etDateString(addETDays(now, -PRODUCT_CHECK_DAYS)), yesterday])
-    .whereRaw('COALESCE(jc.products_cost, 0) = 0 AND COALESCE(jc.service_type, \'\') !~* ?', [NO_PRODUCTS_EXPECTED.source]).orderBy('jc.service_date', 'desc').select('jc.service_date as date', 'jc.service_type');
+    .whereRaw(`NOT ${UNTREATED}`).whereRaw('COALESCE(jc.products_cost, 0) = 0 AND COALESCE(jc.service_type, \'\') !~* ?', [NO_PRODUCTS_EXPECTED.source]).orderBy('jc.service_date', 'desc').select('jc.service_date as date', 'jc.service_type');
   const products = [...value.services, ...value.free].flatMap((service) => service.productLines);
   const named = (fits) => [...new Set(products.filter(fits).map((product) => product.name))];
   const [stale, unpriced] = [named((product) => product.stale), named((product) => product.unpriced > 0 || product.price == null)];

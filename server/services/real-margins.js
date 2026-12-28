@@ -14,10 +14,11 @@
  * Office bills are a line of their own (monthly-financial-snapshot.js), never inside a service.
  */
 const { createHash } = require('node:crypto');
-const { etMonthStart, etDateString } = require('../utils/datetime-et');
+const { addETDays, etMonthStart, etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
+const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
 const { loadVisitRates } = require('./tech-cost-rates');
@@ -41,6 +42,8 @@ const SERVICES = [
   ['other', 'Other', /./],
 ];
 const NO_PRODUCTS_EXPECTED = /inspection|assessment|appointment|estimate/i;
+// In SQL: a visit whose outcome was no treatment. Its products are $0 because nothing was applied.
+const UNTREATED = `COALESCE(sr.structured_notes->>'visitOutcome', '') IN (${NON_PERFORMED_VISIT_OUTCOMES.map((outcome) => `'${outcome}'`).join(', ')})`;
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const NO_DRIVE = { minutes: 0, miles: 0 };
@@ -73,7 +76,14 @@ const ledger = (db, from, to) => finished(db).whereBetween('jc.service_date', [f
 const visitRows = (db, from, to) => ledger(db, from, to)
   .select('jc.id', 'jc.scheduled_service_id', 'jc.technician_id', 'jc.service_date', 'jc.service_type', 'jc.revenue', 'jc.labor_cost', 'jc.drive_cost',
     'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'ss.service_key_snapshot', 'ss.service_category_snapshot', 'jc.service_record_id', 'sr.structured_notes',
-    db.raw('(COALESCE(ss.is_callback, false) OR COALESCE(sr.is_callback, false)) AS is_callback'));
+    db.raw('(COALESCE(ss.is_callback, false) OR COALESCE(sr.is_callback, false)) AS is_callback'), db.raw(`${UNTREATED} AS untreated`));
+
+/** Finished visits that are on no service here: no cost row, or one this screen cannot count. A visit closed by hand skips the step that writes it. */
+function visitsLeftOut(db, from, to) {
+  const visitOf = 'COALESCE(jc.scheduled_service_id, sr.scheduled_service_id)';
+  return db('scheduled_services as ss').where('ss.status', 'completed').whereBetween('ss.scheduled_date', [from, to])
+    .whereNotIn('ss.id', finished(db).where('jc.service_date', '>=', from).whereRaw(`${visitOf} IS NOT NULL`).select(db.raw(visitOf))).modify(whereNotInternalTestCustomer, 'ss.customer_id');
+}
 
 /** The loaded labor rate a visit of a given day was costed at, read once per rate change. */
 async function loadedRates(db) {
@@ -176,7 +186,7 @@ function priceVisit(visit, context) {
     products,
     other: toCents(visit.total_cost) - toCents(visit.labor_cost) - toCents(visit.drive_cost) - products,
     listed: inCents([...visit.products_used, ...(context.uncosted.get(visit.service_record_id) || [])]),
-    noProducts: products === 0 && !NO_PRODUCTS_EXPECTED.test(visit.service_type),
+    noProducts: products === 0 && !visit.untreated && !NO_PRODUCTS_EXPECTED.test(visit.service_type),
     noTime: time.onJob === 0,
   };
 }
@@ -325,6 +335,7 @@ async function readMargins(db, months, now) {
     free,
     total,
     office: await officeLine(db, visits, from),
+    leftOut: Number((await visitsLeftOut(db, from, etDateString(addETDays(now, -1))).count('* as n').first()).n), // today's costs can still come
     reconciled: await addsUp(db, { from, to, total, shown: [...services, ...free] }),
   };
 }
@@ -334,4 +345,4 @@ function getRealMargins(db, { months = PERIODS[0], now = new Date() } = {}) {
   return db.transaction((trx) => readMargins(trx, months, now), { isolationLevel: 'repeatable read', readOnly: true });
 }
 
-module.exports = { PERIODS, NO_PRODUCTS_EXPECTED, finished, getRealMargins, serviceKeyOf };
+module.exports = { PERIODS, NO_PRODUCTS_EXPECTED, UNTREATED, finished, getRealMargins, serviceKeyOf, visitsLeftOut };
