@@ -10,6 +10,7 @@
  * People are matched by the call's customer, and texts and calls (a cancel included) also by the call's own number. Read-only.
  */
 const logger = require('./logger');
+const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
 const CLOSED_REQUESTS = ['resolved', 'closed', 'cancelled', 'canceled'];
@@ -26,7 +27,7 @@ async function loadEvents(conn, { customerIds, phones, from }) {
     .where((q) => q.whereIn('customer_id', customerIds).orWhereIn('from_phone', phones))
     .select('customer_id', 'from_phone as phone', 'created_at as at');
   const [texts, calls, mail, requests] = await Promise.all([
-    theirs(conn('sms_log')),
+    theirs(excludeUnresolvedSendReservations(conn('sms_log'))),
     theirs(whereNotSandboxCall(conn('call_log'))),
     // The mailbox's own link: it never credits a customer with one of our addresses (email-sync.js upsertEmail).
     conn('emails').whereIn('customer_id', customerIds).where('received_at', '>', from).select('customer_id', 'received_at as at'),
