@@ -1,5 +1,6 @@
 // 20261228181500 against PostgreSQL, one rolled-back transaction per test (skips without DATABASE_URL; CI runs it).
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 const migration = require('../models/migrations/20261228181500_flea_prep_no_mattress_spray');
 
 const OLD = 'Strip beds and pet beds so we can treat mattress edges and bed frames if needed.';
