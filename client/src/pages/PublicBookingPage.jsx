@@ -1285,8 +1285,8 @@ export default function PublicBookingPage() {
           <OneServiceBooking
             service={service} address={address} booked={step === 4} secureCardUrl={secureCardUrl} error={error} refusal={refusal}
             booking={{ days: availability, rankedSlots, selectedSlot, loading, windowDays: browseDays, firstDay: browseMin, windowFrom: pickedDate,
-              windowLoading: browseLoading, windowError: browseError, onPick: (slot) => selectSlot(slot.date, slot),
-              onWindow: onPickDate, onTaken: () => { setSelectedSlot(null); loadAvailability(); } }}
+              windowLoading: browseLoading, windowError: browseError, movedNotice: slotMovedNotice, onPick: (slot) => selectSlot(slot.date, slot),
+              onWindow: onPickDate, onTaken: loadAvailability }}
             onSaveAddress={({ coords: found, ...next }) => { updateAddress(next); setCoords(found); }}
             onBook={handleConfirm}
           />

@@ -103,6 +103,7 @@ function stubFetch({ config, confirmMode, browseDay, defaultPayload } = {}) {
     if (parsed.pathname.endsWith('/booking/confirm')) {
       // A 2xx whose body doesn't parse (captive portal, truncation).
       if (confirmMode === 'non-json') return { ok: true, status: 200, json: async () => { throw new Error('unparseable'); } };
+      if (confirmMode?.then) return confirmMode;
       if (confirmMode === 'taken') return jsonResponse({ error: 'That time was just taken.' }, 409);
       return jsonResponse({ confirmationCode: 'WPC-1234' });
     }
@@ -782,6 +783,45 @@ describe('PublicBookingPage one screen for a signed-in customer', () => {
     expect(await screen.findByText('That time was just taken.')).toBeInTheDocument();
     expect(sent('/booking/availability')).toHaveLength(before + 1);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Book' })).toBeDisabled());
+  });
+
+  it('a time taken in later days looks those same days up again', async () => {
+    const far = futureDay(16);
+    open('pest_control', { confirmMode: 'taken', browseDay: { date: far, fullDate: 'Far', slots: [slot('11:00')] } });
+    await screen.findByRole('heading', { name: 'Best times' });
+    fireEvent.click(screen.getByRole('button', { name: 'Later days' }));
+    await waitFor(() => fireEvent.click(screen.getAllByRole('button').find((button) => button.textContent === String(Number(far.slice(8))) && !button.disabled)));
+    fireEvent.click(times().at(-1));
+    fireEvent.click(screen.getByRole('button', { name: /^Book .*11 AM–1 PM$/ }));
+    expect(await screen.findByText('That time was just taken.')).toBeInTheDocument();
+    await waitFor(() => expect(sent('date_from')).toHaveLength(2));
+    expect(sent('date_from')[1][0]).toBe(sent('date_from')[0][0]);
+  });
+
+  it('nothing can change while the booking is being sent', async () => {
+    let finish;
+    open('pest_control', { confirmMode: new Promise((resolve) => { finish = resolve; }) });
+    await screen.findByRole('heading', { name: 'Best times' });
+    fireEvent.click(times()[0]);
+    fireEvent.click(screen.getByRole('button', { name: /^Book / }));
+    for (const button of [times()[0], ...['Change', 'Later days', 'Booking…'].map((name) => screen.getByRole('button', { name }))]) expect(button).toBeDisabled();
+    finish(jsonResponse({ confirmationCode: 'WPC-1234' }));
+    expect(await screen.findByRole('heading', { name: /re booked/ })).toBeInTheDocument();
+  });
+
+  it("a saved link's filled time says another was picked", async () => {
+    open(`pest_control&slot=${encodeURIComponent(`${day}|10:00`)}`);
+    expect(await screen.findByText('Your earlier time just filled, so we picked the next open slot.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Book .*1–3 PM$/ })).toBeEnabled();
+  });
+
+  it("a saved link's later day can be booked when the first two weeks have no times", async () => {
+    const far = futureDay(40);
+    open(`pest_control&slot=${encodeURIComponent(`${far}|13:00`)}`, {
+      defaultPayload: { capture_token: 'capture-1', days: [], slots: [] }, browseDay: { date: far, fullDate: 'Far', slots: [slot('13:00')] },
+    });
+    expect(await screen.findByRole('button', { name: /^Book .*1–3 PM$/ })).toBeEnabled();
+    expect(screen.queryByText('Book with the office')).not.toBeInTheDocument();
   });
 });
 

@@ -213,8 +213,10 @@ export default function OneServiceBooking({ service, address, booked, booking, s
   const [taken, setTaken] = useState('');
   const { selectedSlot } = booking;
   if (booked) return <Booked service={service} address={address} slot={selectedSlot} secureCardUrl={secureCardUrl} />;
-  const message = error || taken || refusal?.message;
+  const message = [error, taken, refusal?.message, booking.movedNotice].find(Boolean);
   const editor = editing || !address.line1;
+  // A recovered link can open a later day while the first two weeks have none.
+  const hasTimes = [booking.days, booking.windowDays].some((days) => days?.length);
   const book = async () => {
     setBusy(true);
     setTaken('');
@@ -222,6 +224,8 @@ export default function OneServiceBooking({ service, address, booked, booking, s
     const failure = await onBook();
     if (failure?.status === 409) {
       setTaken(failure.message);
+      const from = booking.windowFrom;
+      booking.onWindow(from, from && addDays(from, WINDOW_DAYS - 1));
       booking.onTaken();
     }
     setBusy(false);
@@ -233,20 +237,21 @@ export default function OneServiceBooking({ service, address, booked, booking, s
         <AddressEditor address={address} onCancel={() => setEditing(false)}
           onSave={(next) => { setEditing(false); onSaveAddress(next); }} />
       ) : (
-        <>
+        // Nothing can change while the booking is being sent, so the next screen shows what was booked.
+        <fieldset disabled={busy} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}>
           <div style={{ ...lineStyle, display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 10 }}>
             <span className="ph-mask">{addressLine(address)}</span>
             <button type="button" onClick={() => setEditing(true)} style={{ ...plainButton, fontWeight: 600, textDecoration: 'underline' }}>Change</button>
           </div>
           {message && <p role="alert" style={{ ...cardStyle, fontSize: 16, color: COLORS.red, marginBottom: 0 }}>{message}</p>}
           <Times key={addressLine(address)} booking={booking} />
-          {message && !booking.days.length && <CallOrText title="Book with the office" />}
-          {booking.days.length > 0 && (
-            <Button variant="primary" disabled={!selectedSlot || busy || booking.windowLoading} onClick={book} style={bookStyle}>
+          {message && !hasTimes && <CallOrText title="Book with the office" />}
+          {hasTimes && (
+            <Button variant="primary" disabled={!selectedSlot || booking.windowLoading} onClick={book} style={bookStyle}>
               {busy ? 'Booking…' : selectedSlot ? `Book ${short(firstVisitDayAndWindow(selectedSlot.date, selectedSlot.start_time))}` : 'Book'}
             </Button>
           )}
-        </>
+        </fieldset>
       )}
     </div>
   );
