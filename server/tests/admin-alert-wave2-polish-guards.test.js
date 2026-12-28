@@ -333,7 +333,7 @@ describe('Wave 2 admin alert guards', () => {
         jest.fn((table) => {
           const state = { table, whereRawSql: [] };
           const q = {
-            leftJoin: jest.fn(() => q),
+            leftJoin: jest.fn(() => q), join: jest.fn(() => q), groupBy: jest.fn(() => q),
             where: jest.fn(() => q),
             orWhere: jest.fn(() => q),
             whereIn: jest.fn(() => q),
@@ -468,7 +468,7 @@ describe('Wave 2 admin alert guards', () => {
         jest.fn((table) => {
           const state = { table, whereRawSql: [] };
           const q = {
-            leftJoin: jest.fn(() => q),
+            leftJoin: jest.fn(() => q), join: jest.fn(() => q), groupBy: jest.fn(() => q),
             where: jest.fn(() => q),
             orWhere: jest.fn(() => q),
             whereIn: jest.fn(() => q),
@@ -549,7 +549,7 @@ describe('Wave 2 admin alert guards', () => {
       const makeConn = () => Object.assign(
         jest.fn((table) => {
           const q = {
-            leftJoin: jest.fn(() => q), where: jest.fn(() => q), orWhere: jest.fn(() => q),
+            leftJoin: jest.fn(() => q), join: jest.fn(() => q), where: jest.fn(() => q), orWhere: jest.fn(() => q),
             whereIn: jest.fn(() => q), whereNotIn: jest.fn(() => q), whereNull: jest.fn(() => q),
             whereNotNull: jest.fn(() => q), whereNotExists: jest.fn(() => q), whereExists: jest.fn(() => q),
             whereRaw: jest.fn(() => q), orWhereRaw: jest.fn(() => q), modify: jest.fn((fn) => { fn(q); return q; }),

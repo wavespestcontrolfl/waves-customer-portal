@@ -8039,7 +8039,6 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
       )}
       {contacts.map((contact) => {
         const open = openSlot === contact.slot;
-        const isTenant = String(contact.contactRole || "").toLowerCase() === "tenant";
         const [way, look, face] = open ? ["Close", "ghost", <X key="x" size={20} aria-hidden />] : ["Edit", "primary", "Edit"];
         return (
           <div key={contact.slot} className="px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md mb-2">
@@ -8050,7 +8049,7 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                 </div>
                 <div className="text-14 text-ink-secondary [overflow-wrap:anywhere]">{[phoneLabel(contact.phone), contact.email].filter(Boolean).join(" · ")}</div>
                 <div className="text-14 text-ink-secondary">{summaryFor(contact)}</div>
-                {contact.reportsWithheld && !isTenant && (
+                {contact.reportsWithheld && !contact.tenantPerson && (
                   <div className="text-14 text-ink-secondary">Service reports are withheld from this contact (real estate agent, seller, or managed-account rule).</div>
                 )}
                 {!contact.phone && (
@@ -8061,11 +8060,11 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                 <Button variant={look} onClick={() => { setSaveErr(""); setOpenSlot(open ? null : contact.slot); }} aria-label={`${way} notification choices for ${contact.name || `contact ${contact.slot}`}`}>{face}</Button>
               )}
             </div>
-            {isTenant && (contact.phone || contact.email) && (
+            {contact.tenantPerson && (
               <div className="flex items-center justify-between gap-2 py-1">
                 <span className="text-14 text-ink-secondary min-w-0">Customer said yes to service reports</span>
-                <Switch aria-label={`Customer said yes to service reports for ${contact.name || `contact ${contact.slot}`}`} checked={!contact.reportsWithheld} disabled={!isAdmin || saving}
-                  onChange={(next) => save(contact.slot, { tenantReports: { ok: !!next, expectedPerson: contact.phone || contact.email } })} />
+                <Switch aria-label={`Customer said yes to service reports for contact ${contact.slot}`} checked={!contact.reportsWithheld} disabled={!isAdmin || saving}
+                  onChange={(next) => save(contact.slot, { tenantReports: { ok: !!next, expectedPerson: contact.tenantPerson } })} />
               </div>
             )}
             {open && (

@@ -1795,12 +1795,10 @@ async function recentUnpaidPaymentFailureFriction(customerId, cutoff) {
   }
 }
 
-// `complaints` (review-ask-holds.js complaintState, GATE_REVIEW_ASK_EVERYONE_SINCE): an open complaint is a wait
-// (complaintOpen), however old; a resolved one, and the words written before it was resolved, no longer count.
-async function checkRecentFriction(customer, { now = new Date(), complaints = null } = {}) {
-  if (complaints?.open) return { source: complaints.open.source, signal: "complaint", at: complaints.open.at ? new Date(complaints.open.at).toISOString() : null, complaintOpen: true };
-  const resolvedAt = complaints?.resolvedAt || null;
-  const recordKinds = complaints ? [] : ["complaint"];
+// `complaintRecords` / `resolvedAt`: false and the last resolution once complaintState has judged the complaints
+// (holdIfRecentFriction); by default a complaint record in the window is friction like the rest.
+async function checkRecentFriction(customer, { now = new Date(), complaintRecords = true, resolvedAt = null } = {}) {
+  const recordKinds = complaintRecords ? ["complaint"] : [];
   const ContextAggregator = require("./context-aggregator");
   const cutoff = new Date(now.getTime() - FRICTION_WINDOW_HOURS * 3600000);
   const own = String(customer.phone || "").replace(/\D/g, "").slice(-10);
@@ -2241,9 +2239,11 @@ async function holdIfRecentFriction(args) {
   if (args?.channel === "email" || !args?.customer?.id) return false;
   let friction = null;
   try {
-    const complaints = featureGates.reviewAskEveryoneApplies?.(args.cadenceStartedAt)
-      ? await require("./review-ask-holds").complaintState(args.customer.id) : null;
-    friction = await checkRecentFriction(args.customer, { complaints });
+    // GATE_REVIEW_ASK_EVERYONE_SINCE: an open complaint is a wait, however old; a resolved one, and the words
+    // written before it was resolved, no longer count.
+    const complaints = featureGates.reviewAskEveryoneApplies?.(args.cadence?.seq.started_at)
+      ? await require("./review-ask-holds").complaintState(args.customer.id) : {};
+    friction = complaints.open || await checkRecentFriction(args.customer, complaints);
   } catch (err) {
     logger.warn(`[review-drafter] comms friction precheck failed (customerId=${args.customer.id}): ${err.message}`);
     return false;

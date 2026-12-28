@@ -47,7 +47,7 @@ async function waitForOpenComplaint(seq, step, held) {
   return { ran: false, deferred: true, reason: "complaint_open", retryAt };
 }
 
-async function precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, cadenceStartedAt, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate }) {
+async function precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, cadence, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate }) {
   if (actualChannel !== "sms" || noLinkSend || sequenceId == null || !customer?.id) return false;
   const Drafter = require("./review-ask-drafter");
   if (typeof Drafter.holdIfRecentFriction !== "function") return false;
@@ -55,7 +55,7 @@ async function precheckCommsFriction({ actualChannel, noLinkSend, customer, sequ
     customer,
     sequenceId,
     sequenceStep,
-    cadenceStartedAt,
+    cadence,
     serviceRecordId: voiceVisit?.serviceRecordId || null,
     scheduledServiceId,
     serviceType: voiceVisit?.serviceType || serviceType,
@@ -5315,7 +5315,7 @@ const ReviewService = {
     // before ANY automated cadence SMS ask (fixed Day-0, day0Controlled,
     // follow-up, or retry) so a cancel text never gets a review
     // link (owner 2026-12-04). Manual sends (sequenceId == null) stay exempt.
-    const frictionChecked = await precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, cadenceStartedAt: eveningCutoff?.seq?.started_at, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate });
+    const frictionChecked = await precheckCommsFriction({ actualChannel, noLinkSend, customer, sequenceId, sequenceStep, cadence: eveningCutoff, voiceVisit, scheduledServiceId, serviceType, voiceTechName, techName, serviceDate });
 
     persistedBody = await require("./post-visit-followup").resolveCustomReviewBodyForSend({ channel: actualChannel, persistedBody, noLinkSend, sequenceStep, askContext, customer, contact, emailContact, voiceVisit, voiceTechName, techName });
 
@@ -7583,8 +7583,7 @@ const ReviewService = {
     } catch (err) {
       // The drafted touch repeats an earlier one or hit recent customer friction:
       // held, never reworded. Nothing was sent; the cadence moves to its next step.
-      if (err?.heldTouch?.complaintOpen) return waitForOpenComplaint(seq, step, err.heldTouch);
-      if (err?.heldTouch) return skipStep(heldTouchSkipReason(err.heldTouch), err.heldTouch);
+      if (err?.heldTouch) return err.heldTouch.complaintOpen ? waitForOpenComplaint(seq, step, err.heldTouch) : skipStep(heldTouchSkipReason(err.heldTouch), err.heldTouch);
       // The claim above cleared next_run_at; if the touch throws BEFORE handling
       // its own outcome (e.g. the review_requests insert or short-link fails),
       // restore a retry time so the cron picks the sequence up again instead of

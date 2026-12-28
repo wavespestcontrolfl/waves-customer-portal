@@ -106,10 +106,12 @@ async function askHold(seq, { now = new Date(), shiftRetry = null } = {}) {
 
 const OPEN_ESCALATIONS = ['pending', 'claimed'];
 const CLOSED_REQUESTS = ['resolved', 'closed', 'cancelled'];
+const openComplaint = (source, at) => ({ source, signal: 'complaint', at, complaintOpen: true });
 
 /**
  * The customer's recorded complaints (owner 2026-12-28: a complaint makes the
- * ask wait until it is resolved): { open: { source, at } | null, resolvedAt }.
+ * ask wait until it is resolved): { open, resolvedAt, complaintRecords: false },
+ * `open` in the friction check's own shape, or null.
  * A complaint is a chat hand-off with the reason 'complaint' or a request in
  * the complaint category; the office resolves both in the portal. A failed
  * read counts as open, so the ask waits and is checked again.
@@ -126,10 +128,10 @@ async function complaintState(customerId) {
     ];
     const open = records.find((r) => r.open);
     const closed = records.filter((r) => !r.open).map((r) => new Date(r.closedAt).getTime());
-    return { open: open ? { source: open.source, at: open.at } : null, resolvedAt: closed.length ? new Date(Math.max(...closed)) : null };
+    return { open: open ? openComplaint(open.source, open.at) : null, resolvedAt: closed.length ? new Date(Math.max(...closed)) : null, complaintRecords: false };
   } catch (err) {
     logger.warn(`[review-holds] complaint read failed (customerId=${customerId}): ${err.message}`);
-    return { open: { source: 'lookup_unavailable', at: null }, resolvedAt: null };
+    return { open: openComplaint('lookup_unavailable', null) };
   }
 }
 

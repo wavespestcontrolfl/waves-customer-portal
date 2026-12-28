@@ -53,7 +53,7 @@ function choices(samOverrides = {}) {
     live: true,
     contacts: [
       { slot: 1, name: 'Sam Spouse', phone: '+19415550202', email: 'sam@example.com', contactRole: null, preferences: prefs(), accountOff, hasOwnChoices: false, emailAvailable: true, reportsWithheld: false, consentAttestedAt: null, smsOptin: 'pending', ...samOverrides },
-      { slot: 2, name: 'Terry Tenant', phone: '+19415550303', email: '', contactRole: 'tenant', preferences: prefs(), accountOff, hasOwnChoices: true, emailAvailable: false, reportsWithheld: true, consentAttestedAt: '2026-10-20T00:00:00Z', smsOptin: 'confirmed' },
+      { slot: 2, name: 'Terry Tenant', phone: '+19415550303', email: '', contactRole: 'tenant', tenantPerson: '9415550303', preferences: prefs(), accountOff, hasOwnChoices: true, emailAvailable: false, reportsWithheld: true, consentAttestedAt: '2026-10-20T00:00:00Z', smsOptin: 'confirmed' },
     ],
   };
 }
@@ -175,13 +175,13 @@ describe('Customer 360 → contacts\' own notification choices', () => {
   it('the office records the customer\'s yes for a tenant beside their name; nobody else gets the switch', async () => {
     const fetchMock = stubFetch();
     const panel = await openPanel();
-    const yes = within(panel).getByRole('switch', { name: 'Customer said yes to service reports for Terry Tenant' });
+    const yes = within(panel).getByRole('switch', { name: 'Customer said yes to service reports for contact 2' });
     expect(yes).not.toBeChecked();
-    expect(within(panel).queryByRole('switch', { name: 'Customer said yes to service reports for Sam Spouse' })).not.toBeInTheDocument();
+    expect(within(panel).queryByRole('switch', { name: 'Customer said yes to service reports for contact 1' })).not.toBeInTheDocument();
     fireEvent.click(yes);
     await waitFor(() => {
       const call = fetchMock.mock.calls.find(([url, opts]) => String(url).endsWith('/contacts/2/tenant-reports') && opts?.method === 'PUT');
-      expect(JSON.parse(call[1].body)).toEqual({ ok: true, expectedPerson: '+19415550303' });
+      expect(JSON.parse(call[1].body)).toEqual({ ok: true, expectedPerson: '9415550303' });
     });
   });
 });

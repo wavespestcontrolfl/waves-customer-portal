@@ -5244,7 +5244,7 @@ function contactEmailOnFile(slots, phoneKey) {
 
 async function contactNotificationChoices(customerId) {
   const ContactPrefs = require('../services/contact-notification-prefs');
-  const { getServiceContactSlots, withAccountPrimaryContact, serviceReportWithheldFromSlot, phoneKeyOf } = require('../services/customer-contact');
+  const { getServiceContactSlots, withAccountPrimaryContact, serviceReportWithheldFromSlot, slotPersonKey, phoneKeyOf } = require('../services/customer-contact');
   const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first();
   if (!customer) return null;
   const [accountRow, rows, optins] = await Promise.all([
@@ -5275,6 +5275,8 @@ async function contactNotificationChoices(customerId) {
         hasOwnChoices: !!own,
         emailAvailable,
         reportsWithheld: serviceReportWithheldFromSlot(forReports, slot),
+        // A tenant's switch for the customer's yes: who it is about, null for anyone else.
+        tenantPerson: String(slot.contactRole).toLowerCase() === 'tenant' ? slotPersonKey(slot) : null,
         consentAttestedAt: own?.consent_attested_at || null,
         smsOptin: key ? optinByKey.get(key) || 'none' : 'none',
       };
@@ -5375,7 +5377,7 @@ router.put('/:id/contacts/:slot/tenant-reports', requireAdmin, async (req, res, 
       const slot = getServiceContactSlots(customer)[Number(req.params.slot) - 1];
       if (slot?.contactRole?.toLowerCase() !== 'tenant') return { status: 409, error: 'That contact is not listed as a tenant. Reload the customer and try again.' };
       const person = slotPersonKey(slot);
-      if (!person || person !== slotPersonKey({ phone: slot.phone && value.expectedPerson, email: value.expectedPerson })) {
+      if (person !== value.expectedPerson) {
         return { status: 409, error: 'That contact changed while saving. Reload the customer and try again.' };
       }
       const prefs = withTenantReportOk(customer, slot, { ok: value.ok, by: req.technicianId });

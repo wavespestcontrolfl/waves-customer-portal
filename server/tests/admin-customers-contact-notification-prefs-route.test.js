@@ -213,20 +213,20 @@ describe('PUT /:id/contacts/:slot/tenant-reports', () => {
   const putOk = (slot, body) => run('put', '/:id/contacts/:slot/tenant-reports', { slot, body });
 
   test('records the customer\'s yes for that tenant, says who, and takes it back', async () => {
-    const yes = await putOk(2, { ok: true, expectedPerson: '+19415550303' });
+    const yes = await putOk(2, { ok: true, expectedPerson: '9415550303' });
     expect(yes.status).toBe(200);
     expect(yes.body.contacts[1]).toMatchObject({ name: 'Terry Tenant', reportsWithheld: false });
     expect(mockState.locked).toContain('customers');
     expect(JSON.parse(mockState.customer.service_preferences).tenant_report_oks).toEqual([{ person_key: '9415550303', by: 'admin-1', at: expect.any(String) }]);
     expect(recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ action: 'customer.tenant_reports.update', metadata: { slot: 2, ok: true } }));
-    expect((await putOk(2, { ok: false, expectedPerson: '+19415550303' })).body.contacts[1].reportsWithheld).toBe(true);
+    expect((await putOk(2, { ok: false, expectedPerson: '9415550303' })).body.contacts[1].reportsWithheld).toBe(true);
   });
 
   test.each([
-    ['a contact who is not a tenant', 1, { ok: true, expectedPerson: '+19415550202' }, 409],
-    ['another person now in the slot', 2, { ok: true, expectedPerson: '+19415550999' }, 409],
-    ['an empty slot', 3, { ok: true, expectedPerson: '+19415550303' }, 409],
-    ['no answer', 2, { expectedPerson: '+19415550303' }, 400],
+    ['a contact who is not a tenant', 1, { ok: true, expectedPerson: '9415550202' }, 409],
+    ['another person now in the slot', 2, { ok: true, expectedPerson: '9415550999' }, 409],
+    ['an empty slot', 3, { ok: true, expectedPerson: '9415550303' }, 409],
+    ['no answer', 2, { expectedPerson: '9415550303' }, 400],
   ])('refuses %s and writes nothing', async (_name, slot, body, status) => {
     expect((await putOk(slot, body)).status).toBe(status);
     expect(mockState.customer.service_preferences).toBeUndefined();
