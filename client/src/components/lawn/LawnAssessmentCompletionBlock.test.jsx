@@ -66,6 +66,15 @@ describe('LawnAssessmentCompletionBlock', () => {
     expect(screen.getByRole('button', { name: 'Confirm photos' }).className).toContain('bg-zinc-900');
   });
 
+  it('takes the 48px field size on the lawn sheet and keeps the 44px size on the Schedule form', async () => {
+    mount({ compact: true });
+    await screen.findByTestId('lawn-shot-list');
+    expect(screen.getByLabelText('Lawn length in inches').className).toContain('ui-control-touch');
+    cleanup();
+    mount();
+    expect((await screen.findByRole('button', { name: 'Add turf photos' })).className).toContain('ui-control-comfortable');
+  });
+
   it('uses the 3 quick photo slots and 3-photo cap on both full and compact modes, and only the full form has its own add and confirm buttons', async () => {
     mount();
     await screen.findByTestId('lawn-shot-list');

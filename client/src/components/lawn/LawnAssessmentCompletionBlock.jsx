@@ -101,6 +101,9 @@ export async function readLawnAssessmentPhoto(file) {
   });
 }
 
+// The lawn sheet (compact) is a field screen with 48px targets; the Schedule form keeps 44px.
+const SURFACE_DENSITY = { true: "touch", false: "comfortable" };
+
 // Quietly archive full-res phone originals in the background after /assess
 // succeeds. Sequential with one silent retry on network/5xx error; never
 // blocks closeout or surfaces an error banner on weak cell signal.
@@ -545,7 +548,7 @@ function LawnAssessmentCompletionBlock({
   );
 
   return (
-    <UiSurface density="comfortable" className="flex flex-col gap-3 text-zinc-900">
+    <UiSurface density={SURFACE_DENSITY[Boolean(compact)]} className="flex flex-col gap-3 text-zinc-900">
       {loading && (
         <div className="text-14 text-zinc-500">Checking existing assessment...</div>
       )}
