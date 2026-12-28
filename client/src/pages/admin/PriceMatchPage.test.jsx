@@ -544,3 +544,17 @@ it("reads only the waiting drafts: the filter buttons are gone", async () => {
   expect(adminFetch.mock.calls.map(([path]) => path)).toEqual(["/admin/price-match/drafts?status=active"]);
   for (const name of ["Active", "Sent", "Dismissed", "All"]) expect(screen.queryByRole("button", { name })).toBeNull();
 });
+
+it("never says a draft failed to load before its first read starts", async () => {
+  const seen = [];
+  const note = (records) => records.forEach((r) => r.addedNodes.forEach((n) => { if (n.textContent.includes("Couldn't load this draft.")) seen.push(n.textContent); }));
+  // What was added is read, not the page: the message is replaced before a later look.
+  const watch = new MutationObserver(note);
+  watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+  adminFetch.mockImplementation((path) => Promise.resolve(path.includes("?status=") ? list([draft("draft-a", "Draft A")]) : { draft: draft("draft-a", "Draft A") }));
+  render(<PriceMatchPage />);
+  expect(await screen.findByRole("heading", { name: "Draft A" })).toBeInTheDocument();
+  note(watch.takeRecords());
+  watch.disconnect();
+  expect(seen).toEqual([]);
+});
