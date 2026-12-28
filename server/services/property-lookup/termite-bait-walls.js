@@ -89,9 +89,14 @@ async function measureSarasota(home) {
   return measureSarasotaDrawing(await readPicture(Buffer.from(await image.arrayBuffer())), rows);
 }
 
+// Sarasota draws no pool cages, so a home with one keeps the formula: its walls alone would send every such quote to the office.
 const COUNTIES = {
-  Manatee: { measure: measureManatee, isLive: () => require('../../config/feature-gates').termiteCountyWallsLive() },
-  Sarasota: { measure: measureSarasota, isLive: () => require('../../config/feature-gates').termiteSarasotaWallsLive() },
+  Manatee: { measure: measureManatee, canQuote: () => require('../../config/feature-gates').termiteCountyWallsLive() },
+  Sarasota: {
+    measure: measureSarasota,
+    canQuote: (result) => require('../../config/feature-gates').termiteSarasotaWallsLive()
+      && !cageSeenInPhoto(result) && result.propertyRecord._parcel.openPoolPermit !== true,
+  },
 };
 
 // The nearest roof can be a neighbor's: it counts only when most of the ground it covers, read every meter, is on this
@@ -184,7 +189,7 @@ async function withTermiteBaitWalls(address, result, options = {}, deadline = nu
   if (options.termiteBaitWalls !== true) return result;
   try {
     const home = eligibleHome(address, result || {});
-    if (!home || !COUNTIES[home.county].isLive()) return result;
+    if (!home || !COUNTIES[home.county].canQuote(result)) return result;
     const walls = await readOrMeasure(address, result, home, options, deadline);
     if (!walls?.ok) {
       if (walls) logger.info(`[termite-bait-walls] formula kept: ${walls.reason}`);

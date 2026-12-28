@@ -341,6 +341,15 @@ describe('a Sarasota home (owner 2026-12-28)', () => {
     expect(save).toHaveBeenLastCalledWith(TYPED, expect.objectContaining({ parcelId: LOT_ID, wallsFt: 180, photoFt: 190 }), expect.anything());
   });
 
+  test.each([
+    ['the photo saw a pool cage', () => ({ ...sarasota(), enriched: { ...sarasota().enriched, pool: 'YES' } })],
+    ['a pool permit is open', () => sarasota({ _parcel: { ...sarasota().propertyRecord._parcel, openPoolPermit: true } })],
+  ])('keeps the formula, with no request, when %s: the county draws no cages', async (_name, build) => {
+    const result = build();
+    expect(await ask(result)).toBe(result);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   test('keeps the formula, with no request, when its gate is false', async () => {
     process.env.GATE_TERMITE_SARASOTA_WALLS = 'false';
     process.env.GATE_TERMITE_COUNTY_WALLS = 'true';
