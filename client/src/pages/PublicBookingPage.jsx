@@ -7,10 +7,10 @@ import { COLORS, FONTS } from '../theme-brand';
 import { fireGlassConfetti, useGlassSurface } from '../glass/glass-engine';
 import { usePageTitle } from '../hooks/useNoIndexMeta';
 import WavesAIScheduleSearch from '../components/booking/WavesAIScheduleSearch';
-import SchedulePicker from '../components/booking/SchedulePicker';
+import SchedulePicker, { addDays } from '../components/booking/SchedulePicker';
 import CantFindTimeBlock from '../components/booking/CantFindTimeBlock';
 import CustomerVisits from '../components/booking/CustomerVisits';
-import OneServiceBooking, { CallOrText } from '../components/booking/OneServiceBooking';
+import OneServiceBooking, { CallOrText, WINDOW_DAYS } from '../components/booking/OneServiceBooking';
 import { track, FUNNEL_EVENTS } from '../lib/analytics/events';
 import { useAuth } from '../hooks/useAuth';
 import { api } from '../utils/api';
@@ -239,14 +239,14 @@ function pickSlotFromDay(days, wantDate, wantTime) {
   return { day, slot: later, exact: false };
 }
 
-function buildRecoveryDateParams({ address, service, estimateIdParam, coords, wantDate }) {
+function buildRecoveryDateParams({ address, service, estimateIdParam, coords, wantDate, dayCount }) {
   const params = new URLSearchParams({
     ...bookingOfferAddress(address),
     service_type: service.id,
     duration_minutes: String(service.duration),
     expand: 'open',
     date_from: wantDate,
-    date_to: wantDate,
+    date_to: addDays(wantDate, dayCount - 1),
   });
   if (estimateIdParam) params.set('estimate_id', estimateIdParam);
   if (coords?.lat && coords?.lng) {
@@ -723,7 +723,9 @@ export default function PublicBookingPage() {
     const seq = addressLookupSeqRef.current;
     (async () => {
       try {
-        const params = buildRecoveryDateParams({ address, service, estimateIdParam, coords, wantDate });
+        const params = buildRecoveryDateParams({
+          address, service, estimateIdParam, coords, wantDate, dayCount: view === 'one' ? WINDOW_DAYS : 1, // the days its calendar shows
+        });
         const res = await fetchBookingOffer(`${API_BASE}/booking/availability?${params}`);
         const data = await res.json().catch(() => ({}));
         if (cancelled || seq !== addressLookupSeqRef.current || appliedSlotParamRef.current) return;
@@ -743,7 +745,7 @@ export default function PublicBookingPage() {
       if (!cancelled && seq === addressLookupSeqRef.current && !appliedSlotParamRef.current) fallbackInWindow();
     })();
     return () => { cancelled = true; };
-  }, [availability, availabilityLoaded, searchParams, service, address, coords, estimateIdParam, fetchBookingOffer]);
+  }, [availability, availabilityLoaded, searchParams, service, address, coords, estimateIdParam, fetchBookingOffer, view]);
 
   // Detect existing customer by phone on step 3
   const checkExistingCustomer = useCallback(async (phone) => {

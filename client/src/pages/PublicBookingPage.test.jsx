@@ -822,6 +822,8 @@ describe('PublicBookingPage one screen for a signed-in customer', () => {
     });
     expect(await screen.findByRole('button', { name: /^Book .*1–3 PM$/ })).toBeEnabled();
     expect(screen.queryByText('Book with the office')).not.toBeInTheDocument();
+    const query = new URL(String(sent('date_from')[0][0]), 'https://portal.test').searchParams;
+    expect([query.get('date_from'), query.get('date_to')]).toEqual([far, futureDay(53)]);
   });
 });
 

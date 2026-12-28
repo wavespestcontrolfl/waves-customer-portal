@@ -26,7 +26,7 @@ const Heading = ({ level = 2, size, children }) => (
   <div role="heading" aria-level={level} style={size ? { ...headingStyle, fontSize: size } : headingStyle}>{children}</div>
 );
 
-const WINDOW_DAYS = 14;
+export const WINDOW_DAYS = 14;
 const HORIZON_DAYS = 90;
 // '9:00-11:00 AM' reads '9–11 AM' here, as drawn.
 const short = (label) => label.replace(/:00/g, '').replace('-', '–');
