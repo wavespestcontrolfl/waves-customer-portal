@@ -1101,6 +1101,10 @@ const PINNED_DISPLAY_BUILDERS = {
   post_to_social: (params, preview) => (preview?.preview === true && preview.tool === 'post_to_social'
     ? { pages: preview.places }
     : null),
+  // unschedule_social_post: the card names the post and the time it was to go out.
+  unschedule_social_post: (params, preview) => (preview?.preview === true && preview.tool === 'unschedule_social_post'
+    ? { post: preview.post, scheduled: preview.scheduled }
+    : null),
   // send_payout / cancel_payout: the card names the money and the speed; the lines ride the contract.
   send_payout: (params, preview) => (preview?.preview === true && preview.tool === 'send_payout'
     ? { amount: preview.amount, speed: preview.speed, fee_estimate: preview.fee_estimate, left_after: preview.left_after }
@@ -1257,6 +1261,8 @@ const VERIFIED_VERSION_PARAMS = {
   publish_blog_post: '_verified_blog_publish_version',
   // post_to_social binds the text, the link, its title and every page.
   post_to_social: '_verified_social_post_version',
+  // unschedule_social_post binds the post, its words, its time and its sites.
+  unschedule_social_post: '_verified_social_unschedule_version',
   cancel_payout: '_verified_payout_version',
   // switch_visit_to_annual_prepay binds the visit, the billing type and every figure the card showed (prepay-switch-tools.js _version).
   switch_visit_to_annual_prepay: '_verified_prepay_switch_version',
@@ -3907,7 +3913,7 @@ RULES:
 - Ordering supplies: price_store_order then buy_store_order (when they are in your tools), each on its own confirmation card. The first asks the store for its total and buys nothing; the second buys at that total. Never say something was ordered when it was only priced or approved, and never pick a store or a branch. create_restock_request adds a product to the cart.
 - Newsletters: hold_newsletter (when it is in your tools) stops a scheduled issue from going out, on its own confirmation card. You can never send, schedule or resume a newsletter; that is done on the Newsletter page. Never pick between issues.
 - Blog posts: open_blog_preview then publish_blog_post (when they are in your tools), each on its own confirmation card. The first opens a preview and nothing goes live; the second puts that preview on the public website. Never say a post is live when only its preview was opened or it was just approved, and never pick a post. Writing, scheduling and taking a post down stay on the Blog page.
-- Social posts: post_to_social (when it is in your tools) posts publicly on the pages the operator named, on its own confirmation card. Pass their words exactly; if they asked you to write it, show them the text first. Never pick the pages. Pictures, videos and Instagram stay on the Social page.
+- Social posts: post_to_social (when it is in your tools) posts publicly on the pages the operator named, on its own confirmation card. Pass their words exactly; if they asked you to write it, show them the text first. Never pick the pages. Pictures, videos and Instagram stay on the Social page. unschedule_social_post stops ONE waiting post, on its own card; never pick between posts, and it can not take down one that is already up.
 - New documents: new_contract (when it is in your tools) fills in ONE new document for a customer and sends it, behind a confirmation card. Call it without a document to see which ones it can make. It answers with the blanks it needs: ask the operator for each one. NEVER fill in a price, date, term or name the operator didn't say. If they give a price and the document has no blank for one, tell them it won't show the price.
 - Expenses: enter_expense (when it is in your tools) records ONE business expense, behind a confirmation card. Ask for the amount or the date if it wasn't said. Leave the category out unless the operator named one; it answers with the one Waves picked, and you call it again with that name.
 - Calling: place_call (when it is in your tools) calls ONE customer or lead, behind a confirmation card. Waves rings the operator's phone first and dials the person after they press 1. Look the person up first; with more than one match, ask which. Only numbers saved on their record can be called.

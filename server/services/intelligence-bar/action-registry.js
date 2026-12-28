@@ -92,6 +92,7 @@ const MODULES = [
   ['newsletter-hold-tools', 'NEWSLETTER_HOLD_TOOLS', 'executeNewsletterHoldTool'],
   ['blog-publish-tools', 'BLOG_PUBLISH_TOOLS', 'executeBlogPublishTool'],
   ['social-post-tools', 'SOCIAL_POST_TOOLS', 'executeSocialPostTool'],
+  ['social-unschedule-tools', 'SOCIAL_UNSCHEDULE_TOOLS', 'executeSocialUnscheduleTool'],
   ['en-route-tools', 'EN_ROUTE_TOOLS', 'executeEnRouteTool'],
   ['shelf-count-tools', 'SHELF_COUNT_TOOLS', 'executeShelfCountTool'],
   ['split-visit-tools', 'SPLIT_VISIT_TOOLS', 'executeSplitVisitTool'],
@@ -211,6 +212,8 @@ const GATED_ACTIONS = {
   open_blog_preview: () => ibBlogPublishLive(),
   publish_blog_post: () => ibBlogPublishLive(),
   post_to_social: () => ibSocialPostLive(),
+  // No gate of its own: it sends nothing. Platform path only.
+  unschedule_social_post: () => gateEnvValue('GATE_IB_PLATFORM'),
   // Listed but never runnable from the bar; hidden while the carded pair above does the same job.
   request_instant_payout: () => !ibPayoutsLive(),
   request_standard_payout: () => !ibPayoutsLive(),

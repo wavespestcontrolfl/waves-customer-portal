@@ -74,6 +74,8 @@ const IRREVERSIBLE_TOOL_NAMES = new Set([
   'buy_store_order',
   'publish_blog_post',
   'post_to_social',
+  // The post leaves the Social page and nothing there puts it back.
+  'unschedule_social_post',
   // A charged late-cancel fee, a voided invoice, and a reversed inspection
   // credit are all real money movement no portal path undoes (Codex
   // round-1 P2) — the status flip alone is editable, but this tool's money
@@ -214,6 +216,8 @@ CURATED_PREVIEW_TOOL_NAMES.add('open_blog_preview');
 CURATED_PREVIEW_TOOL_NAMES.add('publish_blog_post');
 // post_to_social: its card lines come from its own preview (social-post-tools.js cardLines). No customer is contacted.
 CURATED_PREVIEW_TOOL_NAMES.add('post_to_social');
+// unschedule_social_post: its card lines come from its own preview (social-unschedule-tools.js cardLines). No customer is contacted.
+CURATED_PREVIEW_TOOL_NAMES.add('unschedule_social_post');
 // switch_visit_to_annual_prepay: its card lines come from its own preview (prepay-switch-tools.js cardLines). It sends nothing.
 CURATED_PREVIEW_TOOL_NAMES.add('switch_visit_to_annual_prepay');
 // schedule_sms: its card lines come from its own preview (schedule-sms-tools.js cardLines): the exact text, who and when.
@@ -362,6 +366,7 @@ const ACTION_LABELS = {
   open_blog_preview: 'Open a blog preview',
   publish_blog_post: 'Publish a blog post',
   post_to_social: 'Post to our social pages',
+  unschedule_social_post: 'Unschedule a social post',
   switch_visit_to_annual_prepay: 'Switch a customer to annual prepay (unpaid prepay invoice; sends nothing)',
   schedule_sms: 'Schedule a text to a customer',
   mark_en_route: 'Mark a visit En route (messages the customer)',
@@ -472,6 +477,8 @@ const OWN_CARD_LINES = {
   publish_blog_post: (p) => require('./blog-publish-tools').cardLines(p),
   // Every page, the exact words and the link.
   post_to_social: (p) => require('./social-post-tools').cardLines(p),
+  // The post, its time and sites.
+  unschedule_social_post: (p) => require('./social-unschedule-tools').cardLines(p),
   // Who is told, the visit, the technician, and the other visits that move with it.
   mark_en_route: (p) => require('./en-route-tools').cardLines(p),
   // Every product, the count before and after, the words it came from, and every count not saved yet.
