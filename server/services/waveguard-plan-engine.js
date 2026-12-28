@@ -1,5 +1,6 @@
 const db = require('../models/db');
 const { savepointRead } = require('../utils/savepoint-read');
+const { onceFor } = require('../utils/read-once');
 const { lawnProtocols, LAWN_V13_VERSION, lawnV13AnyGrassTrack, lawnV13NoBahiaProgram, visitForCadence, unknownCadenceWarning, roundStepForPlan, visitForRound, visitWithSpotLines } = require('./lawn-program');
 const { lawnProhibitedProductBlock, treatedPropertyType } = require('./lawn-prohibited-products');
 const featureGates = require('../config/feature-gates');
@@ -2560,6 +2561,9 @@ async function planLawnArea(knex, { service, profile, options, completionContext
   return { lawnSqft: unproven ? 0 : propertyLawnSqft, propertyLawnSqft };
 }
 
+// Visits that ask for the same protocol window share its read.
+const protocolWindowOnce = (options, knex, asked) => onceFor(options)(`window:${JSON.stringify(asked)}`, () => getProtocolWindowContext(knex, asked));
+
 async function buildPlanForService(serviceId, options = {}) {
   const knex = options.db || db;
   const now = options.now || new Date();
@@ -2567,7 +2571,7 @@ async function buildPlanForService(serviceId, options = {}) {
   const lawnV13On = featureGates.lawnV13Live?.() === true;
   const billingModeColumnExists = typeof options.billingModeColumnExists === 'boolean'
     ? options.billingModeColumnExists
-    : await customerBillingModeColumnExists(knex);
+    : await onceFor(options)('billing-mode', () => customerBillingModeColumnExists(knex));
 
   const service = await knex('scheduled_services as ss')
     .leftJoin('customers as c', 'ss.customer_id', 'c.id')
@@ -2600,7 +2604,7 @@ async function buildPlanForService(serviceId, options = {}) {
     .where({ customer_id: service.customer_id, active: true })
     .first();
   const profileCompleteness = summarizeTurfProfileCompleteness(profile);
-  const products = await getProducts(knex, { strict });
+  const products = await onceFor(options)(`products:${strict}`, () => getProducts(knex, { strict }));
   const substitutions = await getAppointmentSubstitutions(knex, service.id, products, { strict });
   const latestAssessment = completionContext ? completionContext.latestAssessment : await getLatestAssessment(knex, service.customer_id, { strict });
   const stressFlags = latestAssessment?.stress_flags || {};
@@ -2630,7 +2634,7 @@ async function buildPlanForService(serviceId, options = {}) {
   // unpinned (which would resolve the staged v13 version for it).
   // GATE_LAWN_V13: a bahia lawn has no program, so no protocol window (a pinned assignment included)
   // is read for it; the plan blocks on lawn_v13_bahia_no_program instead.
-  const structuredProtocolContext = !calendarProtocol.v13NoProgram && (calendarProtocol.trackKey || !completionDefaultsEnabled) ? await getProtocolWindowContext(knex, {
+  const structuredProtocolContext = !calendarProtocol.v13NoProgram && (calendarProtocol.trackKey || !completionDefaultsEnabled) ? await protocolWindowOnce(options, knex, {
     serviceDate,
     grassTrack: calendarProtocol.trackKey || TRACK_BY_GRASS[profile?.grass_type] || 'st_augustine',
     region: 'swfl',
