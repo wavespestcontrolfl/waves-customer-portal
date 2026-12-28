@@ -218,7 +218,8 @@ async function pricesFor(dbi, models, fetchImpl) {
   const res = await fetchImpl(FEED_URL, { signal: AbortSignal.timeout(20000), headers: { accept: 'application/json' } });
   if (!res.ok) throw new Error(`the public price list answered ${res.status}`);
   const rows = parseFeed(await res.json(), new Date());
-  return (await loadPrices(() => ({ select: async () => rows }))).map;
+  const listed = (await loadPrices(() => ({ select: async () => rows }))).map;
+  return new Map([...listed, ...map]);
 }
 
 async function loadItems(dbi, limit) {

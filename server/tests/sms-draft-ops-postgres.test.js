@@ -58,13 +58,15 @@ postgres('text draft scripts, on real tables', () => {
       });
       return id;
     }
-    const reply = (phone, minutes, body, metadata = {}) => text({ direction: 'outbound', from_phone: '+19415550000', to_phone: phone, message_body: body, created_at: at(minutes), metadata: JSON.stringify(metadata) });
+    const reply = (phone, minutes, body, metadata = {}, line = '+19415550000') => text({ direction: 'outbound', from_phone: line, to_phone: phone, message_body: body, created_at: at(minutes), metadata: JSON.stringify(metadata) });
 
     test('each draft is counted once by what happened to it, and paired with the staff text that answered it', async () => {
       const edited = await draftFor('+19415550101', 0, { status: 'corrected', suggested_message: 'What is the best number to reach you? Are you already a Waves customer?' });
       await reply('+19415550101', 5, 'Unlinked staff text');
       await reply('+19415550101', 9, 'Hi Marigold, does Tuesday work?', { agent_decision_id: edited });
       const own = await draftFor('(941) 555-0102', 0, { status: 'ignored', suggested_message: 'Can you send a photo?' });
+      await reply('+19415550102', 10, 'Sent from another Waves number.', {}, '+19415559999');
+      await text({ direction: 'inbound', from_phone: '+19415550102', to_phone: '+19415559999', message_body: 'Other thread', created_at: at(20) });
       await reply('+19415550102', 30, 'We can come look tomorrow at 9.');
       const late = await draftFor('+19415550103', 0, { status: 'expired', suggested_message: 'Thanks for reaching out.' });
       await text({ direction: 'inbound', from_phone: '+19415550103', to_phone: '+19415550000', message_body: 'Hello?', created_at: at(20) });
@@ -165,7 +167,8 @@ postgres('text draft scripts, on real tables', () => {
       const refused = fakeCall();
       await expect(start([first, MODELS.OPENAI_BALANCED], refused)).rejects.toThrow(/no price on file/);
       expect(refused).not.toHaveBeenCalled();
-      expect(await start([first, second, MODELS.OPENAI_BALANCED], fakeCall())).toMatchObject({ texts: 1, stopped: false });
+      // the public list has only the missing model: the stored prices still count
+      expect(await start([second], fakeCall())).toMatchObject({ texts: 1, stopped: false });
     });
 
     test('leaves out a text the drafter would hand to a person', async () => {

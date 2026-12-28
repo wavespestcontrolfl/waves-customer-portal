@@ -59,14 +59,15 @@ function parseArgs(argv) {
   return { days, json: argv.includes('--json'), out: out ? assertOutsideRepo(out) : null };
 }
 
-// The staff reply to a draft: the send linked to it, else the first staff text to that phone within 48
-// hours and before the lead's next text.
+// The staff reply to a draft: the send linked to it, else the first staff text in the same thread (the
+// lead's phone and the Waves number they texted) within 48 hours and before the lead's next text.
+const threadOf = (m) => (m.direction === 'outbound' ? [m.to_phone, m.from_phone] : [m.from_phone, m.to_phone]).map(last10).join('|');
 function staffReplyFor(draft, messages) {
   const linked = messages.find((m) => m.direction === 'outbound' && m.decision_id === draft.id);
   if (linked) return linked;
-  const phone = last10(draft.from_phone);
+  const thread = threadOf(draft);
   const start = ms(draft.inbound_at);
-  const later = messages.filter((m) => ms(m.created_at) > start && last10(m.direction === 'inbound' ? m.from_phone : m.to_phone) === phone);
+  const later = messages.filter((m) => ms(m.created_at) > start && threadOf(m) === thread);
   const first = later[0];
   return first && first.direction === 'outbound' && ms(first.created_at) - start <= REPLY_WINDOW_MS ? first : null;
 }
@@ -133,7 +134,7 @@ async function loadReviews(dbi, since) {
     .where('ad.created_at', '>=', since)
     .orderBy('ad.created_at', 'desc')
     .select('ad.id', 'ad.status', 'ad.suggested_message', 'ad.safety_flags', 'ad.model', 'ad.prompt_version', 'ad.created_at',
-      's.from_phone', 's.message_body as inbound_text', 's.created_at as inbound_at', 'l.first_name', 'l.last_name');
+      's.direction', 's.from_phone', 's.to_phone', 's.message_body as inbound_text', 's.created_at as inbound_at', 'l.first_name', 'l.last_name');
   if (!drafts.length) return [];
   const phones = [...new Set(drafts.map((d) => last10(d.from_phone)))];
   const from = new Date(Math.min(...drafts.map((d) => ms(d.inbound_at))));
