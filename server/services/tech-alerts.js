@@ -27,7 +27,8 @@ const technician = (id, conn = require('../models/db')) => conn('technicians').w
 
 /**
  * One admin notification for what a technician would have been told. `say(who, tech)` is the headline after "Schedule — ",
- * `why(tech)` the line under it. `banner: false` for what never rang a phone, `expiresAt` when a banner is too old to show.
+ * `why(tech)` the line under it. `banner: false` for what never rang a phone, `expiresAt` when a banner is too old
+ * to show, `bannerMeta` for one that rings at any hour.
  * `textSid`: about this text, so it is filed with the texts and reading the conversation marks it read (inbound-sms-read.js).
  * `trx`: saved with the caller's own row. True when it is on record; never throws. Most of these happen once, so a write that
  * fails is tried twice more (the caller's transaction is not: it is over).
@@ -40,7 +41,7 @@ async function tellOffice(notice) {
   return false;
 }
 
-async function writeNotice({ technicianId, customer = '', customerId, say, why, detail, link = SCHEDULE_URL, key, subject, banner = true, anyHour = false, expiresAt, trx, textSid }) {
+async function writeNotice({ technicianId, customer = '', customerId, say, why, detail, link = SCHEDULE_URL, key, subject, banner = true, bannerMeta, expiresAt, trx, textSid }) {
   try {
     const { cutAtWord, MAX_WHY_CHARS, raiseAdminAlert } = require('./admin-alert-compose');
     const tech = firstName(await technician(technicianId, trx || undefined));
@@ -53,7 +54,7 @@ async function writeNotice({ technicianId, customer = '', customerId, say, why, 
     const opts = {
       bell: true, fyiRow: true, dedupeKey: key, detail, ...(trx && { trx }), ...(banner && { bannerKind: OFFICE_KIND }),
       metadata: {
-        technicianId, choiceKey: OFFICE_KIND, ...(customerId && { customerId }), ...(expiresAt && { bannerExpiresAt: expiresAt }), ...(anyHour && { bannerAnyHour: true }),
+        technicianId, choiceKey: OFFICE_KIND, ...(customerId && { customerId }), ...(expiresAt && { bannerExpiresAt: expiresAt }), ...bannerMeta,
         ...(textSid && { payload: { twilioSid: textSid } }),
       },
     };
@@ -186,7 +187,7 @@ function lateStopNotice({ technicianId, visitId, cardId, revivedAt, customer, pu
     // The same card comes back when the visit returns to this route: that is a new late stop.
     key: [lateStopKey(cardId), revivedAt && new Date(revivedAt).getTime()].filter(Boolean).join(':'),
     // Minutes matter, also before 7 AM.
-    anyHour: true, expiresAt: new Date(Date.now() + LATE_STOP_LIFE_MS).toISOString(),
+    bannerMeta: { bannerAnyHour: true }, expiresAt: new Date(Date.now() + LATE_STOP_LIFE_MS).toISOString(),
   };
 }
 
