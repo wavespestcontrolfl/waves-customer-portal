@@ -78,6 +78,7 @@ import { COMMERCIAL_SUITE_SOURCE_LABELS, sizedSuite } from "../../lib/commercial
 import PropertyLookupResult from "../../components/admin/PropertyLookupResult";
 import AreaAddOnsGroup, { PerApplicationPrice } from "../../components/admin/AreaAddOnsGroup";
 import { isFootprintFreeSelection } from "../../lib/estimate-footprint";
+import { termiteBaitLengthNote } from "../../lib/termiteBaitLengthNote";
 import { isKnownSize, isSavedFill, keptFields, lawnSizeSource } from "../../lib/savedPropertyFacts";
 import useSavedSizes from "../../components/estimates/useSavedSizes";
 import { LawnSize } from "../../components/estimates/QuickEstimateParts";
@@ -2310,6 +2311,16 @@ function resolveOperatorTermiteTerms(form = {}, isAdmin = false) {
   if (!applies) return undefined;
   const otherPrice = Number(form.termiteOtherYearlyPrice);
   return { waiveSetup: true, otherYearlyPrice: otherPrice > 0 ? otherPrice : null };
+}
+
+function TermitePerimeterField({ form, profile, estimate, revising }) {
+  const residentialHome = !isCommercialEstimateInput(form) && !isUnitScopedForm(form);
+  return (
+    <Field label="Perimeter LF Override" id="estimate-termitePerimeterLF" className="mb-4" help={residentialHome
+      && termiteBaitLengthNote({ form, walls: profile?.termiteBaitWalls, priced: estimate?.results?.tmBait, revising })}>
+      <InputV2 k="termitePerimeterLF" type="number" placeholder="Optional" />
+    </Field>
+  );
 }
 
 const TERMITE_LENGTH_SOURCE_LABELS = {
@@ -8358,13 +8369,7 @@ function EstimateToolViewV2({
                             placeholder="Admin-entered"
                           />
                         </Field>
-                        <Field label="Perimeter LF Override" id="estimate-termitePerimeterLF" className="mb-4">
-                          <InputV2
-                            k="termitePerimeterLF"
-                            type="number"
-                            placeholder="Optional"
-                          />
-                        </Field>
+                        <TermitePerimeterField form={form} profile={enrichedProfile} estimate={estimate} revising={!!editMode} />
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <Field label="Layout" id="estimate-termiteBaitComplexity" className="mb-4">

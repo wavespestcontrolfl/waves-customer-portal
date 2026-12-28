@@ -116,3 +116,16 @@ describe("Station setup on a yearly termite quote", () => {
     expect(control(container, SETUP)).toBeNull();
   });
 });
+
+describe("The length line under Perimeter LF Override", () => {
+  it("shows the estimated length and goes away once staff type one", async () => {
+    const container = await openTermite();
+    const override = control(container, "estimate-termitePerimeterLF");
+    fireEvent.change(control(container, "estimate-termiteFootprintSqFt"), { target: { value: "1677" } });
+    fireEvent.change(control(container, "estimate-termiteBaitComplexity"), { target: { value: "standard" } });
+    expect(screen.getByText("Using about 205 ft, estimated from footprint")).toBeInTheDocument();
+    expect(override).toHaveValue(null);
+    fireEvent.change(override, { target: { value: "220" } });
+    expect(screen.queryByText(/estimated from footprint/)).toBeNull();
+  });
+});

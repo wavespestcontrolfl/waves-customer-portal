@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { termiteBaitLengthNote } from "./termiteBaitLengthNote";
+
+const form = { homeSqFt: "1677", termiteFootprintSqFt: "1677", landscapeComplexity: "SIMPLE" };
+const walls = { wallsFt: 214, aroundCageFt: null, livingSqFt: 1677 };
+const note = (over = {}, rest = {}) => termiteBaitLengthNote({ form: { ...form, ...over }, ...rest });
+
+describe("the length line under the termite bait override box", () => {
+  it("shows the pricer's footprint formula, and follows the layout", () => {
+    expect(note()).toBe("Using about 205 ft, estimated from footprint");
+    expect(note({ termiteBaitComplexity: "complex" })).toBe("Using about 221 ft, estimated from footprint");
+  });
+
+  it("shows the county wall length when the lookup measured the home, around a joined cage", () => {
+    expect(note({}, { walls })).toBe("Using 214 ft, from county wall drawing");
+    expect(note({}, { walls: { ...walls, aroundCageFt: 260 } })).toBe("Using 260 ft, from county wall drawing");
+  });
+
+  it("ignores county walls for a home of another size", () => {
+    expect(note({ homeSqFt: "2400" }, { walls })).toMatch(/estimated from footprint/);
+  });
+
+  it("uses the Perimeter LF box before the footprint, and calls a lookup's own fill an estimate", () => {
+    expect(note({ trenchingPerimeterLF: "190" })).toBe("Using 190 ft, from the Perimeter LF box");
+    expect(note({ trenchingPerimeterLF: "190", _trenchingPerimeterAuto: true })).toBe("Using about 190 ft, estimated from footprint");
+  });
+
+  it("shows the server's answer once priced", () => {
+    const priced = { measurements: { perimeterLF: { value: 231, source: "county_walls" } } };
+    expect(note({}, { priced, revising: true })).toBe("Using 231 ft, from county wall drawing");
+  });
+
+  it("does not promise a new measurement on a saved quote, but shows the one it kept", () => {
+    expect(note({}, { walls, revising: true })).toBeNull();
+    expect(note({}, { walls: { kept: { feet: 208 } }, revising: true })).toBe("Using 208 ft, from county wall drawing");
+  });
+
+  it("says nothing beside a typed length, or with no size to go on", () => {
+    expect(note({ termitePerimeterLF: "220" })).toBeNull();
+    expect(note({ termiteFootprintSqFt: "" })).toBeFalsy();
+  });
+});
