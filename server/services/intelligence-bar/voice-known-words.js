@@ -17,8 +17,8 @@ const ANY_COMMAND = `a an the this that it its s i m d ll re we us me my you ya 
   customer client one visit visits appointment appointments appt stop stops service services job next upcoming coming scheduled make do are thing morning afternoon evening noon p o clock called mind favor`;
 const TO_CHANGE = {
   move_visit: set(`${ANY_COMMAND} move moved moving push pushed pushing bump bumped slide shift shifted scoot switch change reschedule rescheduled rebook bring kick bounce roll flip drag put set stick pull knock take keep
-    over back down out from until till instead same time slot day date rather works better another new later earlier onto forward was asking done come happen first`),
-  book_visit: set(`${ANY_COMMAND} book booked schedule add put set pencil throw stick down over new calendar books another`),
+    over back down out from until till instead same time slot day date rather works better another new later earlier onto forward was asking done come happen first sorry`),
+  book_visit: set(`${ANY_COMMAND} book booked schedule add put set pencil throw stick down over new calendar books another give sorry`),
   assign_technician: set(`${ANY_COMMAND} assign assigned reassign give hand put stick send throw switch swap take taking handle run running off sure over out tech technician`),
   visit_price: set(`${ANY_COMMAND} price prices pricing rate charge billed cost set raise lower bump drop bring change update reprice take lock start starting forward future onward from only all each every per apiece flat even new down out too guy guys
     dollar dollars buck bucks cent cents zero two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand oh half`),

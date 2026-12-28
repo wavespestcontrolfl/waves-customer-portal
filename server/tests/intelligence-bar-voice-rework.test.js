@@ -253,3 +253,38 @@ describe('words that limit what he asks are never lost', () => {
     expect(await check('book Tom Nguyen for lawn care Thursday at 2:15 PM', { action: 'book_visit', person: 'Tom Nguyen', service: 'lawn care', day: '2026-12-24', time: '14:15' })).toMatchObject({ kind: 'ask', reason: 'off_the_hour' });
   });
 });
+
+// Owner 2026-12-28: "Cancel a visit, yes." and "Yes, 7 a.m. to 6 p.m., that's fine."
+describe('a plain reason first, and shorter ways to say it', () => {
+  const cancel = (over) => ({ action: 'cancel_visit', ...over });
+  const move = (over) => ({ action: 'move_visit', person: 'Tom Nguyen', day: '2026-12-24', ...over });
+  test.each([
+    ["He's sick. Cancel his visit.", cancel({ open_record: true, left_over: "He's sick." }), 'tom-pest', 'tom-pest'],
+    ["she's got family in town so go ahead and cancel Jane Doe's visit", cancel({ person: 'Jane Doe', left_over: "she's got family in town so go ahead" }), '', 'jane-pest'],
+    ['yeah cancel it', cancel({ open_record: true }), 'karen-mosquito', 'karen-mosquito'],
+    ['traffic is a mess move Tom Nguyen to Thursday', move({ left_over: 'traffic is a mess' }), '', 'tom-pest'],
+    ["move the march one for Jane Doe to March 24th", move({ person: 'Jane Doe', day: '2027-03-24' }), '', 'jane-pest-2'],
+    ['move Jon Carver from Ellenton to January 7th', move({ person: 'Jon Carver', day: '2027-01-07' }), '', 'jon-pest'],
+  ])('%s', async (words, fields, screen, visit) => {
+    expect((await check(words, fields, { screen })).toolUse.input.appointment_id).toBe(visit);
+  });
+  test.each([
+    ["she's quitting, cancel Jane Doe's visit", cancel({ person: 'Jane Doe', left_over: "she's quitting" })],
+    ["she won't pay the fee, cancel Jane Doe's visit", cancel({ person: 'Jane Doe', left_over: "she won't pay the fee" })],
+    ["we should text her first, cancel Jane Doe's visit", cancel({ person: 'Jane Doe' })],
+    ["I'm not sure, cancel Jane Doe's visit", cancel({ person: 'Jane Doe', left_over: "I'm not sure" })],
+    ['it might rain so move Tom Nguyen to Thursday if it does', move()],
+    ["he's sick, cancel Tom Nguyen's visit and waive the fee", cancel({ person: 'Tom Nguyen', left_over: 'and waive the fee' })],
+    ["he's sick, cancel Tom Nguyen's visit without telling him", cancel({ person: 'Tom Nguyen' })],
+    ['Karen canceled, move Tom Nguyen to Thursday', move({ left_over: 'Karen canceled' })],
+  ])('no card: %s', async (words, fields) => {
+    expect((await check(words, fields)).kind).toBe('full_bar');
+  });
+  test('"cancel it" with no visit open is no card', async () => {
+    expect((await check('cancel it', cancel({ open_record: true }), { screen: 'karen' })).kind).not.toBe('action');
+  });
+  test('a move to 7 AM or 6 PM gets its card', async () => {
+    expect((await check('move Tom Nguyen to Thursday at 7 AM', move({ time: '07:00' }))).toolUse.input.new_time_window).toBe('7 AM');
+    expect((await check('move Tom Nguyen to Thursday at 6 PM', move({ time: '18:00' }))).toolUse.input.new_time_window).toBe('6 PM');
+  });
+});

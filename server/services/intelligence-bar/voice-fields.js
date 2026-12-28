@@ -64,6 +64,8 @@ Rules:
 - When the speaker changes their mind ("Tuesday, no, Wednesday"), use the last value.
 - visit_price is one price for all of a customer's coming visits ("from now on", "future visits", "starting this visit") or for the open one. That is not a repeating plan.
 - book_visit needs words that book something new (book, schedule, set up, add, new, get on the schedule). "Can we do his pest service Wednesday" about a visit is move_visit.
+- Words without a verb can still be the command: "January 12th for Alice's lawn service please" and "Friday at 3 is when Tom wants it" are move_visit, "Luis for this one" is assign_technician, "get her a callback Thursday at 8" is book_visit.
+- "Order", "request" or "we are almost out, get" a product is restock_request, never stock_add. unit is only for stock: empty with a price.
 - access_note never repeats a code or says which gate a code is for.
 - "Put" one person "on" a day, with nobody else named, moves that customer's visit: the person is not a technician.
 - A person with a day or time and no service to book ("Friday at 2 works for", "needs to go to", "make it") is move_visit, not book_visit.

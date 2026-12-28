@@ -71,6 +71,8 @@ const MODIFIER = '(?:next|first|upcoming|lawn|pest|control|care|mosquito|termite
 function ownsIt({ action, person }, words) {
   const his = norm(person);
   if (['text_customer', 'house_note'].includes(action)) return new RegExp(`\\b${his} (?:house|home|place)\\b`).test(norm(words));
+  // "Put Kevin on robert fieldings pest control": his service, with no "visit" after it.
+  if (new RegExp(`\\b${his} (?:pest control|lawn care|mosquito control|pest|lawn|mosquito)$`).test(norm(words))) return true;
   return new RegExp(`\\b${his} (?:${MODIFIER} ){0,4}(?:visit|appointment|stop|service|job|house|home|place|gate|garage|lockbox|code|price|technician)s?\\b|\\b(?:to|at) ${his}$`).test(norm(words));
 }
 const nameSaid = (person, words) => saidIn(person, words) || (saidIn(`${norm(person)}s`, words) && ownsIt({ person: `${person}s` }, words));
@@ -123,7 +125,7 @@ function namedAs(everyone, fields, words) {
 /** "Mary Smith at 88 Lake Drive": the house number and the street's first word, both said. "Mary Smith in Bradenton": the city. */
 function livingAt(found, { street, full }, words, person) {
   const said = ` ${norm(words)} `;
-  if (!street) return found.filter((c) => norm(c.city) && ['in', person, 'the'].some((before) => said.includes(` ${before} ${norm(c.city)} ${before === 'the' ? 'one ' : ''}`) || said.includes(` ${norm(c.city)} ${person} `)));
+  if (!street) return found.filter((c) => norm(c.city) && ['in', 'from', person, 'the'].some((before) => said.includes(` ${before} ${norm(c.city)} ${before === 'the' ? 'one ' : ''}`) || said.includes(` ${norm(c.city)} ${person} `)));
   const after = new RegExp(` ${street}((?: [a-z]+){1,2}?) `).exec(said)?.[1].trim().split(' ') || [];
   const next = new RegExp(` ${street} ([a-z]+) ([a-z]+) `).exec(said)?.slice(1) || after;
   const name = streetType(next[0]) ? next.slice(0, 1) : streetType(next[1]) ? next : []; // "Palm Drive" is not Palm Avenue, and "Oak Grove Drive" is not Oak Street
@@ -180,7 +182,9 @@ const VISIT = '(?:visit|appointment|stop|service|one)';
 const OTHER_VISIT = new RegExp(`\\b(?:(?:last|final|second|third|fourth|fifth|2nd|3rd|4th|other|following|previous) (?:[a-z]+ ){0,2}${VISIT}|${VISIT} (?:after|before|in (?:march|may))|both|except|skip)\\b`);
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 // "Her March visit", "the January lawn visit": the month names the visit, it is not the day to move it to.
-const MONTH_VISIT = new RegExp(`\\b(${MONTHS.join('|')}) (?=(?:(?!to |for |on )[a-z]+ )?(?:visit|appointment|stop|service)\\b)`, 'i');
+// "The March one" too, but not "to the March one" or "the March one thirty", which can be a day or a time.
+const THE_MONTH_ONE = '(?<=(?<!\\b(?:to|on|for|at) )\\b(?:the|her|his|their) (?:january|february|march|april|may|june|july|august|september|october|november|december) )one\\b(?! (?:thirty|fifteen|forty|o|pm|p|am|\\d))';
+const MONTH_VISIT = new RegExp(`\\b(${MONTHS.join('|')}) (?=${THE_MONTH_ONE}|(?:(?!to |for |on )[a-z]+ )?(?:visit|appointment|stop|service)\\b)`, 'i');
 const monthOfVisit = (words) => { const m = MONTH_VISIT.exec(words); return m ? MONTHS.indexOf(m[1].toLowerCase()) + 1 : null; };
 const MANY_VISITS = /\b(?:visits|appointments|stops|all|every|each|everything|rest of)\b/;
 const ONE_PRICE = new RegExp(`\\b(?:(?:next|first|upcoming) (?:[a-z]+ ){0,2}${VISIT}|just|only|once|single|one time|this time)\\b`);
@@ -407,7 +411,7 @@ const SOMEBODY_OFF = new RegExp(`\\b${TAKES} (?:(?:me|us)\\b|(?:him|her|them) (?
 const DONE_ALREADY = /\b(?:i|we|you|he|she|they|somebody|someone|already)(?: (?:ve|d|s|have|has|had|just|already|got))* (?:cancell?ed|removed|dropped|scratched|pulled|took|taken|called (?:\w+ ){0,4}off)\b/;
 function cancelsOneVisit(words, { said, pointed, screen }) {
   const plain = norm(words).replace(/\b(?:on|from) my screen\b/, '').trim();
-  const theOpenOne = Boolean(screen?.visitId) && /\bthis(?: (?:please|now|here|for me))*$/.test(plain); // "go ahead and cancel this"
+  const theOpenOne = Boolean(screen?.visitId) && /\b(?:this|cancel (?:it|him|her|them))(?: (?:please|now|here|for me))*$/.test(plain); // "go ahead and cancel this"
   if (!CANCELS.test(plain) || MAY_CANCEL.test(plain) || SOMEBODY_OFF.test(plain) || DONE_ALREADY.test(plain) || A_QUESTION.test(plain)) return false;
   return (/\bcancel/.test(plain) || !OFF_A_ROUTE.test(plain)) && Boolean(ONE_VISIT.test(plain) || pointed || theOpenOne || said.currentDay || said.currentTime);
 }
@@ -543,6 +547,8 @@ const GENERIC_SERVICE = new RegExp(`\\b(?:${MONTHS.join('|')}|visits?|appointmen
 function cleaned(answer) {
   const fields = Object.fromEntries(Object.entries(answer || {}).map(([k, v]) => [k, typeof v === 'string' ? (/[a-z0-9]/i.test(v) ? v.replace(/^["'`\s]+|["'`\s]+$/g, '') : '') : v]));
   if (POINTS_AT_SCREEN.test(norm(fields.person))) Object.assign(fields, { person: '', open_record: true }); // "her" names nobody
+  // A price has no unit: the model writes "other" there. "A month" and "each quarter" are read from the words.
+  if (fields.action === 'visit_price') fields.unit = '';
   return { ...fields, service: String(fields.service || '').replace(GENERIC_SERVICE, ' ').replace(/^\s*(?:an?|the|her|his|their)\b/i, ' ').replace(/\s+/g, ' ').trim() };
 }
 
@@ -607,19 +613,47 @@ const ONWARD = /\b(?:(?:going|moving) forward|from (?:now|here) on(?: out)?|(?:o
 // "No SMS, cancel ...", "for a single visit, set ...": they limit what is asked.
 const LIMITS_IT = /\b(?:no|without|never|sms|texts?|texting|messages?|messaging|notify|notifying|notifications?|alerts?|quietly|silently|single|only|just|one|once|visits?|appointments?|stops?|price|pricing|rate|discount|percent|per|months?|monthly|years?|yearly|annual|first|last|next|this|that|until|till|except)\b/;
 
+// "Traffic is a mess, move her to Friday": a reason, then the order. "Tom canceled, move ..." tells of another change.
+const ORDER_NEXT = /^ (?:(?:please|go ahead and|let s|lets|can you|could you) )?(?:move|push|bump|slide|shift|reschedule|switch|put|book|schedule|assign|give|send)\b/;
+const SAYS_A_CHANGE = /\b(?:cancel|mov|book|schedul|resched|assign|chang|charg|pay|paid|owe|bill|refund|call|text|ask|want|need|said|told)/;
+
 /** "Office called in, so cancel Alice Brandt's visit": a reason, then "so", before anybody is named. "Per month, set ..." is no reason. */
 function isSmallTalk(fields, words) {
   const [said, left, person] = [words, fields.left_over, fields.person].map(norm);
   const [at, name] = [said.indexOf(left), person ? said.indexOf(person) : -1];
-  const reason = /\bso$/.test(left) || /^ so\b/.test(said.slice(at + left.length));
+  const after = said.slice(at + left.length);
+  const reason = /\bso$/.test(left) || /^ so\b/.test(after) || (WITH_A_DAY.has(fields.action) && ORDER_NEXT.test(after) && !SAYS_A_CHANGE.test(left));
   return Boolean(left) && reason && at === said.indexOf(left.split(' ')[0]) && at >= 0 && at < 20 && (name < 0 || at + left.length <= name) && !ANOTHER_REQUEST.test(left.replace(/\bso$/, '')) && !LIMITS_IT.test(left);
 }
 
+// "On January 5th at 9": code reads every day and time from the words itself, so nothing is lost.
+function onlyWhen(text, now) {
+  if (!norm(text)) return false;
+  const day = Words.daysIn(Words.fold(text), now);
+  const clock = Words.timesIn(day.rest);
+  if (day.unsupported || clock.unsupported || !(day.days.length || clock.times.length)) return false;
+  const rest = clock.times.reduceRight((left, { index, end }) => `${left.slice(0, index)} ${left.slice(end)}`, day.rest);
+  return norm(rest).split(' ').every((word) => !word || ['on', 'at', 'for'].includes(word));
+}
+
+// "He's sick. Cancel his visit.": a short statement about somebody, then the order. The reason changes nothing and is not read
+// any further; every word after it is still checked. One that tells of a change, a limit, money or the end of her plan stays.
+const REASON_FIRST = /^\s*(?:(?:uh|um|hey|so|ok|okay|yeah)[,.]?\s+)*((?:he|she|they|it|i|we|(?:his|her|their) [a-z]+)(?:['’]?(?:s|re|ve|m|d))? [a-z' ’]{3,45}?)(?:[,.;]| so)\s+(?=(?:so |please |go ahead and |let'?s |can you |could you )*(?:move|push|bump|slide|shift|reschedule|book|schedule|assign|give|send|put|cancel)\b)/i;
+const ENDS_IT = /\b(?:quit|done|leav|left|sell|sold|sale|switch|compan|end|stop|clos|price|fee|money|cost|route|schedule|calendar|sure|maybe|think|guess)/;
+function withoutReason(fields, words) {
+  const [lead, reason] = (WITH_A_DAY.has(fields.action) && REASON_FIRST.exec(words)) || [];
+  const said = norm(reason);
+  const plain = said && ![ANOTHER_REQUEST, LIMITS_IT, SAYS_A_CHANGE, ENDS_IT, WHO_IS_TOLD, ONLY_TOLD].some((other) => other.test(said));
+  const names = norm(fields.person).split(' ').some((word) => word && said.split(' ').includes(word));
+  return plain && !names ? { fields: { ...fields, left_over: '' }, words: words.slice(lead.length) } : { fields, words };
+}
+
 /** Words the fields do not hold and the card would lose, or ''. "In Venice" stays, for onlyWhere() to compare with the customer. */
-function leftOver(fields, words) {
+function leftOver(fields, words, now) {
   // "The garage code changed, it's now 2580": only the code again.
   if (fields.action === 'save_access' && onlyTheCode(fields.left_over, fields)) return '';
   if (!STOCK[fields.action] && isSmallTalk(fields, words)) return '';
+  if (WITH_A_DAY.has(fields.action) && onlyWhen(fields.left_over, now)) return '';
   const left = norm(norm(fields.left_over).replace(FILLER, '').replace(fields.action === 'visit_price' ? ONWARD : /^over (?=in )| (?:visit|appointment|stop)$/g, ''));
   return STOCK[fields.action] && !ANOTHER_REQUEST.test(left) ? '' : left;
 }
@@ -689,11 +723,12 @@ async function build(fields, ctx) {
 }
 
 /** The model's fields checked against the words: { kind: 'action', toolUse } | { kind: 'ask', question, choices } | { kind: 'full_bar', reason }. */
-async function ground(heard, { words, screen, now, find: lookups = LOOKUPS, technicianId }) {
+async function ground(heard, { words: spoken, screen, now, find: lookups = LOOKUPS, technicianId }) {
   let everyone;
   const find = { ...lookups, allCustomers: () => { everyone ||= lookups.allCustomers(); return everyone; } }; // read once
-  const fields = withHowOften(cleaned(heard), words);
-  const left = leftOver(fields, words);
+  const { fields: said, words } = withoutReason(cleaned(heard), spoken);
+  const fields = withHowOften(said, words);
+  const left = leftOver(fields, words, now);
   const unread = notFollowed(fields, left);
   if (unread) return bar(unread);
   if (notAnOrder(fields, words)) return bar('not_an_order');
@@ -702,7 +737,7 @@ async function ground(heard, { words, screen, now, find: lookups = LOOKUPS, tech
   if (!person.customer) return person;
   if (!onlyWhere(left, person.customer)) return bar('words_left_over');
   if (anotherPlace(fields, words, person.customer, await find.allCustomers())) return bar('street_not_matched');
-  const ctx = { ...person, exact: words, words: withoutStreet(fields, words, person.customer), screen, now, find, technicianId, said: {} };
+  const ctx = { ...person, exact: spoken, words: withoutStreet(fields, words, person.customer), screen, now, find, technicianId, said: {} };
   return await addWhen(fields, ctx) || build(fields, { ...ctx, smallTalk: left ? '' : fields.left_over });
 }
 
