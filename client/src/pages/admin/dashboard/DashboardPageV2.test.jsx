@@ -186,7 +186,7 @@ const FIXTURES = {
     recurring: { share: 61.2, matureShareOfRecurring: 70, monthsCounted: 12, basis: "Recurring basis." },
     planRevenueKept: { pct: 94.1, customers: 40, basis: "Kept basis." },
     grossMargin: { bookPct: 48.3, bookMonthsCounted: 12, perJobAtStandardPct: 55.1, basis: "Margin basis." },
-    ownerProfit: { marginPct: 14.2, sde: 31000, ebitda: 31000, fieldPay: 12000, officePay: 0, ownerPaidProfit: 19000, sdeMonthsCounted: 12, monthsCounted: 12, ownerPay: { officeMonths: 12, fieldMonths: 12, months: 12 }, basis: "Profit basis." },
+    ownerProfit: { marginPct: 14.2, sde: 31000, ebitda: 31000, fieldPay: 12000, officePay: 0, ownerPaidProfit: 19000, sdeMonthsCounted: 12, monthsCounted: 12, ownerPay: { officeMonths: 12, fieldMonths: 12, months: 12, missingMonths: 0 }, basis: "Profit basis." },
     officeCost: { perStop: 11.5, pctOfRevenue: 8.1, monthsCounted: 12, basis: "Office basis." },
     ownerFieldHoursPerWeek: { value: 21.5, available: true },
     prepaidOwed: { value: 15500, month: "2026-05-01" },

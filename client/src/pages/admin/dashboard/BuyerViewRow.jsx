@@ -9,7 +9,7 @@ import { isBuyerViewPayload } from "./buyer-view-shape";
 
 // Buyer view (/admin/dashboard/buyer-view): what a buyer of the business asks about that the scorecard above does not already
 // show, over the newest 12 stored months. A chart with nothing behind it is left out, never a zero.
-function AfterPay({ profit }) {
+function AfterPay({ profit, left }) {
   const { ebitda, fieldPay, officePay, ownerPaidProfit } = profit;
   const most = Math.max(1, Math.abs(ebitda), fieldPay, officePay, Math.abs(ownerPaidProfit));
   const bar = (label, amount, shown, color) => (
@@ -21,7 +21,7 @@ function AfterPay({ profit }) {
       {bar("EBITDA", ebitda, ebitda, CHART_BAR)}
       {fieldPay > 0 && bar("Your field work", fieldPay, -fieldPay, CHART_BAR_SOFT)}
       {officePay > 0 && bar("Your office work", officePay, -officePay, CHART_BAR_SOFT)}
-      {fieldPay + officePay > 0 && bar("Left after your pay", ownerPaidProfit, ownerPaidProfit, CHART_SUCCESS)}
+      {left && bar(left, ownerPaidProfit, ownerPaidProfit, CHART_SUCCESS)}
     </ul>
   );
 }
@@ -44,9 +44,10 @@ const revenuePoints = (series) => series.map(({ month, revenue }) => ({
 const failed = (name, onRetry) => <ChartCard key={name} title={name}><DashboardFeed value={null} pending={false} label={name.toLowerCase()} onRetry={onRetry} /></ChartCard>;
 
 function charts({ revenue, series, planRevenueKept: kept, topCustomers: top, ownerProfit }, onRetry) {
+  const pay = ownerProfit.monthsCounted > 0 ? afterPayHead(ownerProfit) : null;
   const months = (series || []).filter((month) => month.revenue != null);
   return [
-    ownerProfit.monthsCounted > 0 && <ChartCard key="pay" {...afterPayHead(ownerProfit)} animate><AfterPay profit={ownerProfit} /></ChartCard>,
+    pay && <ChartCard key="pay" title={pay.title} sub={pay.sub} animate><AfterPay profit={ownerProfit} left={pay.left} /></ChartCard>,
     months.length > 1 && <ChartCard key="revenue" {...revenueYearHead(revenue, months)} animate><SmoothLine label="Revenue" points={revenuePoints(months)} /></ChartCard>,
     kept.error ? failed("Plan work kept", onRetry) : kept.pct != null && <ChartCard key="kept" {...keptHead(kept)} animate><Share pct={kept.pct} label="Kept" rest="Lost" /></ChartCard>,
     top?.error ? failed("Biggest customers", onRetry) : top?.pct != null && <ChartCard key="top" {...topHead(top, revenue.monthsCounted)} animate><Share pct={top.pct} label="Top 10" rest="Everyone else" /></ChartCard>,

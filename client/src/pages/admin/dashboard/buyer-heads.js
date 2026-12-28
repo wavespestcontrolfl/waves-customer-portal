@@ -8,11 +8,24 @@ import { dollars } from "../bookCostHeads";
 const headed = (name, months, say) => (say ? { title: say, sub: `${name}, ${months}` } : { title: name, sub: months });
 export const lastMonths = (counted) => (counted < 12 ? `${counted} of the last 12 months` : "last 12 months");
 
-export function afterPayHead({ ebitda, fieldPay, officePay, ownerPaidProfit, marginPct, monthsCounted }) {
+// Which of the owner's two pays the months counted, and how many months lack it: profit reads high there, so both are said.
+function countedPay({ fieldPay, officePay, monthsCounted, ownerPay }) {
+  if (fieldPay > 0 && officePay > 0) return { pay: "your pay", without: ownerPay.missingMonths };
+  if (fieldPay > 0) return { pay: "your field pay", without: monthsCounted - ownerPay.fieldMonths };
+  return { pay: officePay > 0 ? "your office pay" : null, without: monthsCounted - ownerPay.officeMonths };
+}
+
+export function afterPayHead(profit) {
+  const { ebitda, ownerPaidProfit, marginPct, monthsCounted } = profit;
   const months = lastMonths(monthsCounted);
-  if (!(fieldPay + officePay > 0)) return headed("EBITDA", months, `EBITDA is ${dollars(ebitda)}, before any pay for you`);
-  if (ownerPaidProfit < 0) return headed("EBITDA after your pay", months, `Your pay is ${dollars(-ownerPaidProfit)} more than the business makes`);
-  return headed("EBITDA after your pay", months, `${dollars(ownerPaidProfit)} is left after your pay${marginPct == null ? "" : `, ${Math.round(marginPct)}% of revenue`}`);
+  const { pay, without } = countedPay(profit);
+  if (!pay) return { ...headed("EBITDA", months, `EBITDA is ${dollars(ebitda)}, before any pay for you`), left: null };
+  const counted = without > 0 ? `${months} · pay missing in ${without}` : months;
+  const share = marginPct == null ? "" : `, ${Math.round(marginPct)}% of revenue`;
+  const say = ownerPaidProfit < 0
+    ? `${pay.replace("your", "Your")} is ${dollars(-ownerPaidProfit)} more than the business makes`
+    : `${dollars(ownerPaidProfit)} is left after ${pay}${share}`;
+  return { ...headed(`EBITDA after ${pay}`, counted, say), left: `Left after ${pay}` };
 }
 
 export function revenueYearHead({ growthPct, monthsCounted }, series) {

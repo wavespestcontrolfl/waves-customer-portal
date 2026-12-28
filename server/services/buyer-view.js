@@ -282,7 +282,10 @@ async function ownerHoursPerWeek(db, now) {
 /** Each metric runs alone: a failure is { error } for that one tile, never a failed response. */
 const TOP_CUSTOMERS = 10;
 
-/** How much of the money received over the stored months came from the ten biggest customers. Payments less their refunds, test accounts left out. */
+/**
+ * How much of the money received over the stored months came from the ten biggest customers. Each payment counts less what was given back on
+ * it, whenever that was: this compares customers with each other and does not add up to the books' revenue. Test accounts left out.
+ */
 async function topCustomers(db, window) {
   if (!window.length) return { pct: null, customers: 0 };
   const from = monthWindow(window[0].month).startDate;

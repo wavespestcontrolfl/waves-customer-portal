@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import BuyerViewRow from "./BuyerViewRow";
 
-const PROFIT = { marginPct: 14.2, ebitda: 31000, fieldPay: 12000, officePay: 2000, ownerPaidProfit: 17000, sde: 31000, sdeMonthsCounted: 12, monthsCounted: 12 };
+const PROFIT = { marginPct: 14.2, ebitda: 31000, fieldPay: 12000, officePay: 2000, ownerPaidProfit: 17000, sde: 31000, sdeMonthsCounted: 12, monthsCounted: 12, ownerPay: { officeMonths: 12, fieldMonths: 12, months: 12, missingMonths: 0 } };
 const DATA = {
   months: { count: 12, from: "2025-06-01", to: "2026-05-01" },
   revenue: { value: 120000, growthPct: 12.5, monthsCounted: 12 },
@@ -36,6 +36,16 @@ describe("BuyerViewRow", () => {
     show({ ownerProfit: { ...PROFIT, fieldPay: 0, officePay: 0, ownerPaidProfit: 31000 } });
     expect(screen.getByText("EBITDA is $31,000, before any pay for you")).toBeInTheDocument();
     expect(screen.queryByText("Left after your pay")).not.toBeInTheDocument();
+  });
+
+  test("pay counted only for field work, or only in some months, is not called all of it", () => {
+    const { unmount } = show({ ownerProfit: { ...PROFIT, officePay: 0, ownerPaidProfit: 19000, ownerPay: { officeMonths: 0, fieldMonths: 12, months: 12, missingMonths: 12 } } });
+    expect(screen.getByText("$19,000 is left after your field pay, 14% of revenue")).toBeInTheDocument();
+    expect(screen.getByText("Left after your field pay")).toBeInTheDocument();
+    expect(screen.queryByText(/pay missing/)).not.toBeInTheDocument();
+    unmount();
+    show({ ownerProfit: { ...PROFIT, ownerPay: { officeMonths: 9, fieldMonths: 12, months: 12, missingMonths: 3 } } });
+    expect(screen.getByText("EBITDA after your pay, last 12 months · pay missing in 3")).toBeInTheDocument();
   });
 
   test("a loss after pay is said plainly", () => {
