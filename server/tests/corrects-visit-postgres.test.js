@@ -149,6 +149,27 @@ postgres('the visit a re-service puts right (real Postgres)', () => {
     expect([await linkOf(main), await linkOf(second)]).toEqual([[atHome, 'automatic'], [atRental, 'automatic']]);
   });
 
+  test('the customer moved: a visit at the old address is not the one put right at the new one', async () => {
+    const c = await customer();
+    const primary = await home(c, '7 New St', { is_primary: true });            // the property was changed in place
+    await visit(c, '2069-03-20', { property_id: primary, service_address_line1: '7 Old St', service_address_zip: '00000' });
+    const id = await reservice(c, '2069-04-01', { property_id: primary, status: 'completed' });
+
+    await sync(id);
+
+    expect(await linkOf(id)).toEqual([null, null]);
+    expect([...await callbacks('2069-04-01', '2069-04-30')]).toEqual([[owner, 1]]);
+  });
+
+  test('one street in two cities, with no ZIP saved, is two homes', async () => {
+    const c = await customer();
+    await home(c, '3 Gulf Rd', { is_primary: true });
+    await visit(c, '2070-03-20', { service_address_line1: '3 Gulf Rd', service_address_city: 'Other City' });
+    const id = await reservice(c, '2070-04-01', { service_address_line1: '3 Gulf Rd', service_address_city: 'Test City' });
+    await sync(id);
+    expect(await linkOf(id)).toEqual([null, null]);
+  });
+
   test('two units of one building are two homes', async () => {
     const c = await customer();
     const [one, two] = [await home(c, '5 Bay Dr', { address_line2: 'Unit 1', is_primary: true }), await home(c, '5 Bay Dr', { address_line2: 'Unit 2', address_key: '5 bay dr unit 2' })];

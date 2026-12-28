@@ -55,3 +55,12 @@ it('a technician, or a visit that is not a re-service, has no box and asks for n
   expect(container).toBeEmptyDOMElement();
   expect(fetch).not.toHaveBeenCalled();
 });
+
+it('reads the visits again when the open visit changes address', async () => {
+  serve(reply({ box: { ...open, visits: [nov] } }), reply({ box: { ...open, visits: [oct] } }));
+  const { rerender } = render(<ReserviceFor visit={{ ...RE_SERVICE, address: '1 Palm Ave' }} office />);
+  expect(await screen.findByText(/Nov 3/)).toBeInTheDocument();
+  rerender(<ReserviceFor visit={{ ...RE_SERVICE, address: '2 Shell St' }} office />);
+  expect(await screen.findByText(/Oct 1/)).toBeInTheDocument();
+  expect(screen.queryByText(/Nov 3/)).toBeNull();
+});

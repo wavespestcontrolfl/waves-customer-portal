@@ -48,21 +48,25 @@ const VISIT_IS_CALLBACK_SQL = (alias) => `(${alias}.is_callback IS TRUE OR (${al
          SELECT 1 FROM service_records vcb WHERE vcb.scheduled_service_id = ${alias}.scheduled_service_id AND vcb.is_callback IS TRUE)))`;
 
 // SQL for an address as one comparable text: the words of its street and unit, spelled as customer-property-address-keys.js
-// spells them ("Dr" = "Drive", "Apt 2" = "#2" = "2"), then the ZIP.
+// spells them ("Dr" = "Drive", "Apt 2" = "#2" = "2"), then the ZIP, or the city without one.
 const WORDS_SQL = Object.entries({ ...STREET_SUFFIX_CANON, ...DIRECTIONAL_CANON, ...Object.fromEntries([...UNIT_DESIGNATOR_WORDS].map((word) => [word, ''])) })
   .map(([word, spelled]) => `('${word}', '${spelled}')`).join(', ');
-const ADDRESS_SQL = (line, zip) => `(SELECT string_agg(COALESCE(known.spelled, part.word), ' ' ORDER BY part.at) || '|' || COALESCE(left(btrim(${zip}), 5), '')
+const ADDRESS_SQL = (line, zip, city) => `(SELECT string_agg(COALESCE(known.spelled, part.word), ' ' ORDER BY part.at) || '|' || COALESCE(NULLIF(left(btrim(${zip}), 5), ''), lower(btrim(${city})), '')
              FROM regexp_split_to_table(lower(concat_ws(' ', ${line}1, ${line}2)), '[^a-z0-9]+') WITH ORDINALITY part(word, at)
              LEFT JOIN (VALUES ${WORDS_SQL}) known(word, spelled) ON known.word = part.word
             WHERE COALESCE(known.spelled, part.word) <> '')`;
-// SQL for the home a visit was at, as text: its property; else the address saved on it (a customer merge keeps one), as the
-// customer's property there, or the address itself when they have none; else the customer's primary home
+// SQL for the home a visit was at, as text. The address saved on it comes first, because a customer's move changes their
+// property in place and leaves finished visits at the old address: it is the customer's property there, or the address itself
+// when they have none. With no saved address it is the visit's property, else the customer's primary home
 // (reservice-fold.js's rule). `visit` names the scheduled_services row, which may be missing.
-const HOME_SQL = (customer, visit) => `COALESCE(${visit}.property_id::text,
-         CASE WHEN btrim(${visit}.service_address_line1) <> '' THEN COALESCE((SELECT home.id::text FROM customer_properties home
-           WHERE home.customer_id = ${customer} AND ${ADDRESS_SQL('home.address_line', 'home.zip')} = ${ADDRESS_SQL(`${visit}.service_address_line`, `${visit}.service_address_zip`)}
-           ORDER BY home.active DESC, home.id LIMIT 1), ${ADDRESS_SQL(`${visit}.service_address_line`, `${visit}.service_address_zip`)}) END,
+const HOME_SQL = (customer, visit) => {
+  const saved = ADDRESS_SQL(`${visit}.service_address_line`, `${visit}.service_address_zip`, `${visit}.service_address_city`);
+  return `COALESCE(CASE WHEN btrim(${visit}.service_address_line1) <> '' THEN COALESCE((SELECT home.id::text FROM customer_properties home
+           WHERE home.customer_id = ${customer} AND ${ADDRESS_SQL('home.address_line', 'home.zip', 'home.city')} = ${saved}
+           ORDER BY home.active DESC, home.id LIMIT 1), ${saved}) END,
+         ${visit}.property_id::text,
          (SELECT home.id::text FROM customer_properties home WHERE home.customer_id = ${customer} AND home.is_primary AND home.active LIMIT 1))`;
+};
 // SQL table: the work a callback can correct, one row per visit: the newest completed, performed record of a regular, completed
 // visit (a legacy record with no visit stands for itself), with the home it was at.
 const SOURCES_SQL = `(SELECT sr.id, sr.scheduled_service_id, sr.customer_id, sr.technician_id, sr.service_type, sr.service_date, sr.created_at,

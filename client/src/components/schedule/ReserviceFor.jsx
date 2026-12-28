@@ -71,5 +71,7 @@ function Box({ visitId }) {
 }
 
 export default function ReserviceFor({ visit, office }) {
-  return office && visit.isCallback ? <Box key={visit.id} visitId={visit.id} /> : null;
+  // An edit to the open visit (another address, day or service) can change which visits fit: a fresh box reads them again.
+  const key = [visit.id, visit.address, visit.scheduledDate, visit.serviceType].join('|');
+  return office && visit.isCallback ? <Box key={key} visitId={visit.id} /> : null;
 }
