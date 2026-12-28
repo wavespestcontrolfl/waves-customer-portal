@@ -5332,7 +5332,7 @@ postgres('SMS commitments on PostgreSQL', () => {
 
     test('move it to a day: only a move to that day keeps it', async () => {
       const [y, m, d] = etDateString(addETDays(new Date(), 5)).split('-').map(Number);
-      [{ id: visitId }] = await visit();
+      [{ id: visitId }] = await visit({ created_at: new Date(message.created_at.getTime() - 86400000) });
       const row = await promise(`move your visit to ${m}/${d}/${y}`);
       expect(row.sms_context.calendar.day).toBe(etDateString(addETDays(new Date(), 5)));
       const move = async (days) => {
@@ -5340,7 +5340,6 @@ postgres('SMS commitments on PostgreSQL', () => {
         await mockPg('reschedule_log').insert({ scheduled_service_id: visitId, customer_id: message.customer_id, original_date: tomorrow, new_date: to, initiated_by: 'admin', created_at: new Date(message.created_at.getTime() + days * 1000) });
         await mockPg('scheduled_services').where({ id: visitId }).update({ scheduled_date: to });
       };
-      await mockPg('scheduled_services').where({ id: visitId }).update({ created_at: new Date(message.created_at.getTime() - 86400000) });
       await move(3);
       await tick();
       expect(await state()).toBe('open');
@@ -5403,6 +5402,26 @@ postgres('SMS commitments on PostgreSQL', () => {
       await promise(`move your visit to ${m}/${d}/${y}`);
       await tick();
       expect(await state()).toBe('open');
+    });
+
+    test('moved before the text was read: where it stood is not known, so nothing is stamped', async () => {
+      const [y, m, d] = etDateString(addETDays(new Date(), 5)).split('-').map(Number);
+      await visit({ created_at: new Date(message.created_at.getTime() - 86400000), scheduled_date: etDateString(addETDays(new Date(), 3)) });
+      const [y2, m2, d2] = tomorrow.split('-').map(Number);
+      expect((await promise(`move your ${m2}/${d2}/${y2} visit to ${m}/${d}/${y}`)).sms_context.calendar).toBeUndefined();
+    });
+
+    test('a no-show is not the visit we promised; a long job is not a late arrival', async () => {
+      [{ id: visitId }] = await visit({ window_start: '09:00', window_end: '13:00', status: 'no_show' });
+      await promise('be there tomorrow at 9 a.m.');
+      await tick();
+      expect(await state()).toBe('open');
+      await mockPg('scheduled_services').where({ id: visitId }).update({ status: 'confirmed', window_start: '06:30' });
+      await tick();
+      expect(await state()).toBe('open'); // arrival 6:30 to 8:30, whatever the job's end
+      await mockPg('scheduled_services').where({ id: visitId }).update({ window_start: '08:00' });
+      await tick();
+      expect(await state()).toBe('fulfilled');
     });
 
     test('put on hold is off the schedule (owner 2026-12-28)', async () => {

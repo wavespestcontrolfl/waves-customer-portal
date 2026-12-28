@@ -2049,7 +2049,7 @@ const CLASSES = [
 const NONE = Object.freeze({ reason: null });
 // A call-back ask is answered by any contact (owner 2026-12-26); every other contact close waits while our text only
 // promised a visit, a move, a cancellation or a quote that is not done (owner 2026-12-27, admin-alert-open-promises.js).
-const CALLBACK_ASKS = new Set(['voicemail_callback', 'hold_voicemail', 'promise_chaser', 'estimate_call_request']);
+const CALLBACK_ASKS = new Set(['voicemail_callback', 'relay_hot_lead', 'hold_voicemail', 'promise_chaser', 'estimate_call_request']);
 function judge(cls, s, retiredAt = null) {
   const base = cls.rule ? cls.rule(s) : null;
   if (base) return { reason: base };

@@ -46,9 +46,10 @@ function isSelfDone(body) {
     && !COURTESY_TAIL_REJECT_CHARS_RE.test(raw) && !COURTESY_TAIL_BLOCK_RE.test(raw) && !hasSchedulingIntent(raw) && !hasRescheduleOrAwayIntent(raw);
 }
 
-// What a customer can do without us: a link, a form, the portal. Never a refund, a cancellation or work at the home.
+// What a customer can do without us: a link, a form, the portal. Never a refund, a cancellation, a change we make for them or work
+// at the home.
 const SELF_SERVICE_RE = /\b(?:link|log ?in|sign ?in|password|portal|app|page|form|website)\b/i;
-const NOT_SELF_SERVICE_RE = /\b(?:refund|cancel|charge|bill|credit|correct|fix|wrong)/i;
+const NOT_SELF_SERVICE_RE = /\b(?:refund|cancel|charge|chang|updat|remov|delet|add|bill|credit|correct|fix|wrong)/i;
 const SELF_DONE_WINDOW_MS = 2 * 3600000;
 const isSelfService = (words) => SELF_SERVICE_RE.test(words) && !NOT_SELF_SERVICE_RE.test(words) && !hasSchedulingIntent(words);
 

@@ -15,6 +15,7 @@
 // A text that names two days, or no day at all for a visit, is left to the reader's ordinary rules.
 
 const { parseQuotedETDay, etDateString, addETDays, etParts } = require('../utils/datetime-et');
+const { ARRIVAL_WINDOW_MINUTES } = require('../utils/sms-time-format');
 const { OFF_BOOKS, whereMadeSince, atProperty } = require('./schedule-visit-proof');
 
 const REMOVE = /\b(?:pull|take|get|remove|drop|scratch|keep)(?:ing)?\b[^.!?]{0,40}\b(?:off|from)\b[^.!?]{0,20}\b(?:schedule|calendar|route|books)\b|\bcancel(?:l?ing)?\b[^.!?]{0,30}\b(?:visit|appointment|today|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
@@ -104,7 +105,7 @@ const goesTo = (words) => (/\bto\b(.*)$/i.exec(words || '') || /\b(?:for|until)\
 
 // "Move your Tuesday visit to Friday at 10": the day after "to" is the promise; the one before it is the visit's old day.
 function movePromise(item, sentAt) {
-  const due = item.due_text || '';
+  const due = item.due_text || goesTo(item.quote);
   const to = goesTo(item.description);
   const target = namesADay(to) ? to : due;
   // "To next week": any move would look like it, so the ordinary rules judge it.
@@ -127,10 +128,12 @@ function visitPromise(day, said, sentAt, previous, quote) {
   return { type: 'visit', day: when, ...hoursIn(said, quote) };
 }
 
+// "Between 9 and 11", "9-11 AM": a range is no one clock.
+const RANGE = /\bbetween\b|\d\s*(?:[ap]\.?m\.?)?\s*(?:[-\u2013]|\bto\b)\s*\d{1,2}(?::\d\d)?\s*(?:[ap]\.?m\b|noon\b|[.,!]|$)/i;
 // "9 AM or 3 PM", or a clock the reader could not settle: which one we meant is not known.
 const EITHER = /\d\s*(?:[ap]\.?m\.?)?,?\s+or\s+(?:at\s+)?\d/i;
 const EITHER_DAY = new RegExp(`${DAY_WORD.source}\\s+or\\s+(?:on\\s+)?${DAY_WORD.source}`, 'i');
-const unsureWhen = (item, said) => EITHER.test(said) || EITHER_DAY.test(said) || Boolean(item.timing_unverified && !clockIn(said));
+const unsureWhen = (item, said) => EITHER.test(said) || RANGE.test(said) || EITHER_DAY.test(said) || Boolean(item.timing_unverified && !clockIn(said));
 
 // The reader's kinds that mean a visit; sending a link, a report or a confirmation is done by sending it.
 const VISIT_KINDS = ['schedule_visit', 'technician_follow_up', 'other'];
@@ -161,7 +164,11 @@ async function intakePromise(conn, { item, message, previous, customerId, proper
   if (!promise) return null;
   const service = serviceIn(item.description);
   if (promise.type === 'visit') return { ...promise, ...service };
-  if (promise.type === 'move') return { ...promise, ...service, ...await heldNow(conn, { ...service, words: item.description, message, customerId, propertyId }) };
+  if (promise.type === 'move') {
+    // Without the visit as it stood, any booking would look like the move.
+    const held = await heldNow(conn, { ...service, words: item.description, message, customerId, propertyId });
+    return held.length ? { ...promise, ...service, held } : null;
+  }
   const day = promise.day || await nextVisitDay(conn, { ...service, message, customerId, propertyId });
   return day && await holdsOneMeant(conn, { day, ...service, customerId, propertyId }) ? { ...promise, day, ...service } : null;
 }
@@ -195,8 +202,8 @@ const ofService = (service) => (query) => { if (service) query.whereRaw("COALESC
 const holdsOneMeant = async (conn, { day, service, customerId, propertyId }) => Boolean(
   await liveVisits(conn, customerId, propertyId).where('scheduled_date', day).modify(ofService(service)).first('id'));
 
-// Where the visits a move may be about stood when we promised it: [{ id, slot }]. {} when one was already moved or taken off
-// since the text (the reader runs a little later): the old time is gone, so nothing can be compared with it. "Move your
+// Where the visits a move may be about stood when we promised it: [{ id, slot }]. None when one was already moved or taken off
+// since the text (the reader runs a little later): the old time is gone, so the ordinary rules judge that promise. "Move your
 // Tuesday visit to Friday" is about Tuesday's.
 const SLOT = "scheduled_date::text || ' ' || COALESCE(window_start::text, '')";
 async function heldNow(conn, { service, words, message, customerId, propertyId }) {
@@ -207,11 +214,10 @@ async function heldNow(conn, { service, words, message, customerId, propertyId }
   const from = onlyDayIn(words.split(/\b(?:to|for|until)\b/i)[0], message.created_at);
   const left = !from && (await older().where(cameOffSince(message.created_at)).where('scheduled_date', '>=', today).first('id')
     || await whereMadeSince(older(), conn, message.created_at).first('id'));
-  if (left) return {};
-  const held = await liveVisits(conn, customerId, propertyId).modify(ofService(service)).whereNull('completed_at')
+  if (left) return [];
+  return liveVisits(conn, customerId, propertyId).modify(ofService(service)).whereNull('completed_at')
     .where('scheduled_date', '>=', today).where('created_at', '<=', message.created_at)
     .modify((query) => { if (from) query.where('scheduled_date', from); }).select('id', conn.raw(`${SLOT} as slot`));
-  return held.length ? { held } : {};
 }
 
 // Those off the books, or at another time, now.
@@ -231,11 +237,12 @@ function promiseDueAt(message) {
   return (require('./bell-banners').isNightQuiet(due) ? sent : due).toISOString();
 }
 
-// The visit holds the clock promised: its window does, or the technician arrived then ("at": within the hour). One with no
+// The visit holds the clock promised: the arrival window we give customers does (two hours from its start, however long the
+// job runs), or the technician arrived then ("at": within the hour). One with no
 // time set does not.
 const ARRIVED = "(arrived_at AT TIME ZONE 'America/New_York')::time";
 const HOLDS_CLOCK = {
-  at: `(window_start <= ?::time AND COALESCE(window_end, window_start) >= ?::time) OR ABS(EXTRACT(EPOCH FROM (${ARRIVED} - ?::time))) <= 3600`,
+  at: `(window_start <= ?::time AND window_start + INTERVAL '${ARRIVAL_WINDOW_MINUTES} minutes' >= ?::time) OR ABS(EXTRACT(EPOCH FROM (${ARRIVED} - ?::time))) <= 3600`,
   by: `window_start <= ?::time OR ${ARRIVED} <= ?::time`,
   after: `window_start >= ?::time OR ${ARRIVED} >= ?::time`,
 };
@@ -253,12 +260,11 @@ async function calendarShows(conn, commitment, customerId) {
   if (calendar.day) visits.where('scheduled_date', calendar.day);
   // One that ran anyway is a cancellation missed, never one made; so is one put in its place.
   if (calendar.type === 'remove') return !await visits.first('id');
+  visits.whereRaw("status IS DISTINCT FROM 'no_show'"); // nobody was seen: they still wait for the visit
   if (calendar.type === 'move') {
-    if (calendar.held) {
-      // The new visit is the old one moved, or the same service booked anew: never another visit that landed there.
-      const gone = await leftTheirSlot(conn, calendar.held);
-      visits.where((q) => q.whereIn('id', gone.map((visit) => visit.id)).orWhereIn('service_type', gone.map((visit) => visit.service_type)));
-    }
+    // The new visit is the old one moved, or the same service booked anew: never another visit that landed there.
+    const gone = await leftTheirSlot(conn, calendar.held);
+    visits.where((q) => q.whereIn('id', gone.map((visit) => visit.id)).orWhereIn('service_type', gone.map((visit) => visit.service_type)));
     whereMadeSince(visits, conn, since);
   }
   if (calendar.clock) atClock(visits, calendar);

@@ -1631,6 +1631,12 @@ describe('customer-contact classes', () => {
       expect((await verdictFor(row, { textAt: at(10) })).reason).toBeTruthy();
     });
 
+    test('an urgent caller reached is reached, whatever else we still owe them', () => {
+      const cls = { key: 'relay_hot_lead', contactRule: () => 'Called back' };
+      expect(judge(cls, { openPromise: { quoteAt: at(10) } }).reason).toBe('Called back');
+      expect(judge({ ...cls, key: 'inbound_sms' }, { openPromise: { quoteAt: at(10) } }).reason).toBeNull();
+    });
+
     test('a later promise never reopens an earlier close, and an unread text holds only an open alert', () => {
       expect(waitsOnPromise({ quoteAt: at(10) })).toBe(true);
       expect(waitsOnPromise({ calendarAt: at(10) }, at(20))).toBe(true);

@@ -26,6 +26,7 @@ describe('which text promises only the calendar can keep', () => {
     ['be there tomorrow at 3p', {}, { type: 'visit', day: '2026-12-28', clock: '15:00' }],
     ['move your visit', { due_text: 'Friday', due_date: '2027-01-01', quote: 'We will move your visit to Friday after 3 PM' }, { type: 'move', day: '2027-01-01', clock: '15:00', side: 'after' }],
     ['move your visit', { due_text: 'Friday', due_date: '2027-01-01', quote: 'We will move your 9 AM visit to Friday' }, { type: 'move', day: '2027-01-01' }],
+    ['move your visit', { quote: 'We will move your visit to Friday' }, { type: 'move', day: '2027-01-01' }],
     ['move your visit to noon', {}, { type: 'move', clock: '12:00' }],
     ['move your visit to 14:30', {}, { type: 'move', clock: '14:30' }],
     ['move your visit to 11:75 pm', {}, { type: 'move' }], // no such time
@@ -71,6 +72,8 @@ describe('which text promises only the calendar can keep', () => {
     ['a broad time', 'come out next week'],
     ['a move to a broad time', 'move your visit to next week'],
     ['one of two clocks', 'be there tomorrow at 9 AM or 3 PM'],
+    ['a range of clocks', 'be there tomorrow between 9 and 11 AM'],
+    ['a range with a dash', 'be there tomorrow 9-11 AM'],
     ['one of two clocks, with a comma', 'be there tomorrow at 9 AM, or at 3 PM'],
     ['a link, not a move', 'send you the link to reschedule your visit'],
     ['the schedule with no day', 'get you back on the schedule'],
