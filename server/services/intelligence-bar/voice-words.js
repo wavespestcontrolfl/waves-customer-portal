@@ -19,6 +19,8 @@ const VALUE = new Map([...ONES.map((w, i) => [w, i]), ...TENS.map((w, i) => [w, 
 const ORDINAL = new Map([...ORDINALS.map((w, i) => [w, i + 1]), ['thirtieth', 30]]);
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+// The days people name instead of a date.
+const HOLIDAYS = { 'c after': 'december 26th', 'c eve': 'december 24th', 'c day': 'december 25th', 'n eve': 'december 31st', 'n day': 'january 1st' };
 const WEEKDAY = `(${WEEKDAYS.join('|')})`;
 const MONTH = `(${MONTHS.join('|')})`;
 // "this one", "the one", "one of": the word is not the number 1.
@@ -60,8 +62,10 @@ function isZero(tokens, i, before) {
 
 /** The words in lower case with every spoken number in digits: "At Three Thirty, Dec. 24th" -> "at 3 30 december 24th". */
 function fold(words) {
-  const tokens = String(words || '').toLowerCase().replace(/[’‘]/g, "'")
+  const tokens = String(words || '').toLowerCase().replace(/[’‘]/g, "'").replace(/\b(?:the )?day after christmas\b(?! [de])/g, HOLIDAYS['c after'])
+    .replace(/\b(christmas|new year'?s) (eve|day)\b|\b(?<=(?:on|for|to) )christmas\b(?! [a-z])/g, (m, feast = 'christmas', which = 'day') => HOLIDAYS[`${feast[0]} ${which}`])
     .replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/(?<!\d)\.(?=\d)/g, '0.').replace(/(^|[\s$])-(?=\$?\d)/g, '$1 minus ').replace(/\b([ap])\s?\.?\s?m\b\.?/g, ' $1m').replace(/\bo'? ?clock\b/g, "o'clock")
+    .replace(/\b(today|tomorrow)s\b/g, '$1').replace(/\b((?:mon|tues|wednes|thurs|fri|satur|sun)day)s (?=(?:[a-z]+ ){0,2}(?:visit|appointment|stop|service|job)\b)/g, '$1 ')
     .replace(/([a-z])-(?=[a-z])/g, '$1 ').replace(/[^a-z0-9$.:/#*%' ]/g, ' ').replace(/\.(?!\d)/g, ' ')
     .replace(/\b(jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)(?= +(?:the +)?(?:\d|[a-z]+(?:th|st|nd|rd|ty)\b))/g, (m) => MONTHS.find((name) => name.startsWith(m.slice(0, 3))))
     .split(/\s+/).filter(Boolean);
@@ -78,7 +82,8 @@ function fold(words) {
   // "Two point oh five", "point five".
   return out.join(' ').replace(/(?:\b(\d+) |(?<!\b(?:this|that) ))\bpoint (\d{2,}|(?:\d|oh)(?: (?:\d|oh))*)\b/g, (m, whole = '0', part) => `${whole}.${part.replace(/oh/g, '0').replace(/ /g, '')}`)
     .replace(/\b(\d+) and a half\b/g, '$1.5')
-    .replace(/\bhalf an? (?=[a-z])/g, '0.5 ').replace(/\bthis (?=(?:morning|afternoon)\b)/g, 'today ');
+    .replace(/\bhalf an? (?=[a-z])/g, '0.5 ').replace(/\bthis (?=(?:morning|afternoon)\b)/g, 'today ')
+    .replace(/\b([4-9])((?::| )\d\d)?(?: o'clock)? in the evening\b/g, '$1$2 pm');
 }
 
 // A year in digits or as it is said: "2028", "twenty twenty eight".
@@ -116,6 +121,12 @@ function dayOfMonth(now, day) {
   return null;
 }
 
+// "Monday next week", "next week on Friday": the week after this one, Monday to Saturday. A Sunday can belong to either week.
+function nextWeek(now, name) {
+  const today = etParts(now).dayOfWeek;
+  return today === 0 || name === 'sunday' ? [] : [etDateString(addETDays(now, WEEKDAYS.indexOf(name) - today + 7))];
+}
+
 const weekdayOf = (date) => WEEKDAYS[new Date(`${date}T12:00:00Z`).getUTCDay()];
 // "Thursday the 24th": the weekday must be right, else the phrase names no day.
 const checked = (date, weekday) => (date && (!weekday || weekdayOf(date) === weekday) ? [date] : []);
@@ -128,6 +139,8 @@ const DAY_FORMS = [
   [new RegExp(`\\b(?:${WEEKDAY} )?(\\d{1,2})/(\\d{1,2})(?:/(20\\d\\d))?\\b`, 'g'), (m, now) => checked(monthDay(now, Number(m[2]), Number(m[3]), m[4]), m[1])],
   [new RegExp(`\\b(?:(?:this|next) )?${WEEKDAY} the (\\d{1,2})(?:st|nd|rd|th)\\b`, 'g'), (m, now) => checked(dayOfMonth(now, Number(m[2])), m[1])],
   [/\bthe (\d{1,2})(?:st|nd|rd|th)\b(?! (?:street|avenue|ave|st|place|terrace|court|drive|floor))/g, (m, now) => checked(dayOfMonth(now, Number(m[1])))],
+  [new RegExp(`\\b${WEEKDAY} (?:of )?next week\\b`, 'g'), (m, now) => nextWeek(now, m[1])],
+  [new RegExp(`\\bnext week (?:on )?${WEEKDAY}\\b(?! the\\b)`, 'g'), (m, now) => nextWeek(now, m[1])],
   [/\bday after tomorrow\b/g, (m, now) => [etDateString(addETDays(now, 2))]],
   [/\btomorrow\b/g, (m, now) => [etDateString(addETDays(now, 1))]],
   [/\btoday\b/g, (m, now) => [etDateString(addETDays(now, 0))]],
@@ -158,7 +171,9 @@ function daysIn(folded, now = new Date()) {
   }
   days.sort((a, b) => a.index - b.index);
   const changed = days.some((d) => BEFORE_A_DAY.test(folded.slice(0, d.index)) || AFTER_A_DAY.test(folded.slice(d.end)));
-  return { days, unsupported: changed || DAY_NOT_READ.test(folded), rest };
+  // "Monday next week" was read whole; every other "next week" was not.
+  const left = days.filter((d) => /\bnext week\b/.test(folded.slice(d.index, d.end))).reduce((text, d) => text.slice(0, d.index) + ' '.repeat(d.end - d.index) + text.slice(d.end), folded);
+  return { days, unsupported: changed || DAY_NOT_READ.test(left), rest };
 }
 
 const NOT_A_CLOCK = '(?! ?(?:\\d|[./:%]\\d|st\\b|nd\\b|rd\\b|th\\b|%|dollars?|bucks?|cents?|gallons?|gal\\b|ounces?|oz\\b|pounds?|lbs?|quarts?|bags?|bottles?|visits?|stops?|dogs?|cats?|days?|weeks?|months?|hours?|minutes?|times?|of\\b))';
@@ -167,7 +182,7 @@ const CLOCK_FORMS = [
   /\b(\d{1,2})(\d{2}) ?(am|pm)\b/g,
   /\b(\d{1,2}):(\d{2})\b/g,
   /\b(\d{1,2})(?: (15|30|45))?(?= (?:in the (?:morning|afternoon)|on)\b)/g,
-  new RegExp(`(?<=\\b(?:at|around|about|to|for|from) )(\\d{1,2})(?: (15|30|45))?\\b${NOT_A_CLOCK}`, 'g'),
+  new RegExp(`(?<=\\b(?:at|around|about|to|for|from|instead of|rather than|[ap]m not) )(\\d{1,2})(?: (15|30|45))?\\b${NOT_A_CLOCK}`, 'g'),
 ];
 // "It's ten thirty Friday": an hour and a quarter hour side by side, with nothing counted after them.
 const BARE_HALF_HOUR = new RegExp(`\\b(\\d{1,2}) (15|30|45)\\b${NOT_A_CLOCK}`, 'g');
@@ -238,8 +253,8 @@ function numbersIn(rest) {
 
 /** True when folded words hold a word that changes a number and is not read here: "2 thousand", "3 quarters", "10 percent". */
 const numberNotRead = (folded) => /\b(?:thousands?|millions?|grand|dozens?|couple|few|several|half|halves|quarters?|thirds?|fourths?|eighths?|percent|cents?|minus|negative|point \d)\b|%/.test(folded);
-// A change by an amount ("up by ten", "ten bucks off") is not the new price.
-const PRICE_BY = /\b(?:by \$?\d+|more|less|off|extra|additional|discount|increase of|decrease of)\b/;
+// A change by an amount ("up by ten", "ten bucks off", "go up fifteen dollars") is not the new price; "up to 85" is.
+const PRICE_BY = /\b(?:by \$?\d+|more|less|off|extra|additional|discount|increase of|decrease of|(?:up|down|raise|increase|bump|lower|drop|reduce|cut|knock)\b(?!.*\b(?:to|at) \$?\d))/;
 
 /** Runs of digits as a code is said: "4 5 1 2" and "45 12" are "4512". */
 const digitRuns = (folded) => [...folded.matchAll(/(?<![\w.])\d+(?: \d+)*(?![\w.])/g)].map((m) => m[0].replace(/ /g, ''));

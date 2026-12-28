@@ -343,11 +343,11 @@ export default function CustomerInfoCard({ request, serviceId, customerId, secti
     <Frame bare={bare} style={style}>
       {view === 'loading' && <p style={mutedStyle}>Loading…</p>}
       {view === 'error' && (
-        <p style={{ ...mutedStyle, color: C.amber }}>
+        <p style={{ ...mutedStyle, color: C.red }}>
           Couldn&apos;t load this. <button type="button" onClick={load} style={{ ...primaryBtn, marginLeft: 8 }}>Load again</button>
         </p>
       )}
-      {view === 'moved' && <p role="alert" style={{ ...mutedStyle, color: C.amber }}>This visit now belongs to another customer. Reload the page and open it again.</p>}
+      {view === 'moved' && <p role="alert" style={{ ...mutedStyle, color: C.red }}>This visit now belongs to another customer. Reload the page and open it again.</p>}
       {view === 'ready' && (
         <>
           {info.reason && <p style={mutedStyle}>{info.reason}</p>}

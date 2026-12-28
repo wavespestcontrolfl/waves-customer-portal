@@ -82,12 +82,13 @@ function officeCostPerStop(officeCost, paidStops) {
   return round2(num(officeCost) / stops);
 }
 
-/** Ledger expenses in the office categories for [startDate, endDate], without the owner's home share of shared bills; the pay-run category stays out when its gate is on. */
-async function officeLedgerCost(db, startDate, endDate) {
+/** Ledger expenses in the office categories for [startDate, endDate], without the owner's home share of shared bills; the pay-run category stays out when its gate is on. `visitIds`: only the bills tied to those visits. */
+async function officeLedgerCost(db, startDate, endDate, { visitIds } = {}) {
   const query = db('expenses')
     .leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id')
     .whereBetween('expenses.expense_date', [startDate, endDate])
     .whereIn('expense_categories.name', OFFICE_CATEGORIES);
+  if (visitIds) query.whereIn('expenses.scheduled_service_id', visitIds);
   const row = await (payRunWagesOn() ? leaveOutPayRunCategory(query) : query)
     .select(db.raw(
       "COALESCE(SUM(CASE WHEN expense_categories.name = ? THEN LEAST(expenses.amount, GREATEST(0, COALESCE(expenses.tax_deductible_amount, expenses.amount))) ELSE expenses.amount END)::text, '0') as total",

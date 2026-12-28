@@ -151,9 +151,9 @@ it("requires a typed name, posts it, and refreshes the row as countersigned", as
   fireEvent.click(within(rowFor("Annual agreement")).getByRole("button", { name: /countersign/i }));
 
   const dialog = await screen.findByRole("dialog");
-  const notYet = within(dialog).getByRole("button", { name: "Not yet" });
-  expect(notYet).not.toHaveClass("ui-btn-primary");
-  expect(notYet).not.toHaveClass("ui-btn-secondary");
+  const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+  expect(cancel).not.toHaveClass("ui-btn-primary");
+  expect(cancel).not.toHaveClass("ui-btn-secondary");
   const confirm = within(dialog).getByRole("button", { name: /^countersign$/i });
   expect(confirm).toHaveClass("ui-btn-primary");
   expect(confirm).toBeDisabled();

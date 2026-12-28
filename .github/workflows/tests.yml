@@ -334,8 +334,10 @@ jobs:
                   { cwd: 'server', env: { ...process.env, AEO_TEST_DATABASE_URL: `${base}${name}`, COMPLETION_READ_TEST_DATABASE_URL: `${base}${name}` } });
                 // Managed-QA suites: the local-dev interlock, with this database as the worktree's own.
                 run(['../node_modules/jest/bin/jest.js', '--ci', '--runInBand', '--no-coverage',
-                  'tests/callback-bridge-postgres.test.js', 'tests/staff-onboarding-postgres.test.js'],
-                  { cwd: 'server', env: { ...process.env, DATABASE_URL: `${base}${name}`, WAVES_LOCAL_DEV: '1', WAVES_WORKTREE_ID: name.slice('waves_qa_'.length), CALLBACK_BRIDGE_POSTGRES: '1', WAVES_STAFF_DOCUMENT_TEST_DB: '1' } });
+                  'tests/callback-bridge-postgres.test.js', 'tests/staff-onboarding-postgres.test.js',
+                  'tests/callback-alerts-postgres.test.js', 'tests/callback-ledger-postgres.test.js',
+                  'tests/staff-documents-postgres.test.js'],
+                  { cwd: 'server', env: { ...process.env, DATABASE_URL: `${base}${name}`, WAVES_LOCAL_DEV: '1', WAVES_WORKTREE_ID: name.slice('waves_qa_'.length), CALLBACK_BRIDGE_POSTGRES: '1', CALLBACK_ALERTS_POSTGRES: '1', CALLBACK_LEDGER_POSTGRES: '1', WAVES_STAFF_DOCUMENT_TEST_DB: '1' } });
               } finally { await client.query(`DROP DATABASE "${name}" WITH (FORCE)`); }
               // The SMS unread suites build their own tables, so they need an EMPTY
               // waves_qa_ database, reached through 127.0.0.1.
@@ -344,7 +346,7 @@ jobs:
               try {
                 run(['../node_modules/jest/bin/jest.js', '--ci', '--runInBand', '--no-coverage',
                   'tests/inbound-sms-unread-postgres.test.js', 'tests/sms-pending-conversations-postgres.test.js',
-                  'tests/sms-spam-block-postgres.test.js'],
+                  'tests/sms-spam-block-postgres.test.js', 'tests/admin-communications-log-fallback-postgres.test.js'],
                   { cwd: 'server', env: { ...process.env, UNREAD_TEST_DATABASE_URL: `postgresql://waves:waves@127.0.0.1:5432/${empty}` } });
               } finally { await client.query(`DROP DATABASE "${empty}" WITH (FORCE)`); }
             } finally {
@@ -615,7 +617,6 @@ jobs:
           APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5433/waves_test
         run: |
           grep -l 'process.env.REPAIR_TEST_DATABASE_URL' tests/*.test.js \
-            | grep -v termite-annual-renewal-decline-coverage-postgres \
             | tee /dev/stderr \
             | xargs npx jest --ci --silent --runInBand
           npx jest --ci --silent --runInBand \

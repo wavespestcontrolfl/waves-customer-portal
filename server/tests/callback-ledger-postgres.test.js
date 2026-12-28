@@ -36,6 +36,7 @@ run('callback ledger on PostgreSQL', () => {
     db.mockImplementation((...args) => trx(...args));
     db.raw = trx.raw.bind(trx);
     db.transaction = trx.transaction.bind(trx);
+    await trx('technicians').insert({ name: 'Synthetic Callback Staff', employment_status: 'active' });
   });
   afterEach(async () => { jest.restoreAllMocks(); await trx.rollback(); });
   afterAll(async () => {

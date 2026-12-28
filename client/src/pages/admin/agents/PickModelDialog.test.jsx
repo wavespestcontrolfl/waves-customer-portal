@@ -56,14 +56,15 @@ describe("PickModelDialog", () => {
     const catalogOnlyTarget = { ...target, accepts: { ...target.accepts, catalogOnly: true, allowedIds: ["m1", "m2"] } };
     const onPick = vi.fn();
     render(<PickModelDialog target={catalogOnlyTarget} catalog={CATALOG} onClose={() => {}} onPick={onPick} />);
-    expect(await screen.findByText(/live provider search is off here/)).toBeInTheDocument();
-    expect(screen.getByText("Claude Opus 5")).toBeInTheDocument();
+    expect(await screen.findByText("Claude Opus 5")).toBeInTheDocument();
+    // The reason is not printed above a list that has models in it. It comes with the no-match line.
+    expect(screen.queryByText(/This lane runs only/)).toBeNull();
     expect(screen.queryByText("GPT-5.6 Terra")).toBeNull();
     fireEvent.change(screen.getByLabelText(/^(Search|Filter) /), { target: { value: "opus" } });
     expect(screen.getByText("Claude Opus 5")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/^(Search|Filter) /), { target: { value: "nothing matches this" } });
     expect(screen.queryByText("Claude Opus 5")).toBeNull();
-    expect(screen.getByText(/No model matches/)).toBeInTheDocument();
+    expect(screen.getByText(/No model matches .*This lane runs only the models this server already knows\./)).toBeInTheDocument();
     // Never hit the live search endpoint, in browse mode or once typed.
     expect(adminFetch).not.toHaveBeenCalled();
   });

@@ -644,7 +644,7 @@ export default function TechTreatmentZoneModal({
         className={`tech-treatment-zone ${fieldPortalClass}`}
         role={inline ? 'region' : 'dialog'}
         aria-modal={inline ? undefined : 'true'}
-        aria-label="Treatment Zone"
+        aria-label="Treatment zone"
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         style={inline ? {
@@ -665,7 +665,7 @@ export default function TechTreatmentZoneModal({
             margin: 0, fontSize: 18, fontWeight: strong, color: T.text,
             fontFamily: LIGHT.font,
           }}>
-            Treatment Zone
+            Treatment zone
           </h2>
           <button
             onClick={guardedClose}

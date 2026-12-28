@@ -343,6 +343,15 @@ describe('uncheckedReason — a list that still holds a slot the check did not p
     expect(await reasonOf([slot(SOON, '09:00')])).toBe('error gates unreadable');
     expect(uncheckedReason(undefined)).toBe('no_report');
   });
+
+  test('from: a route that cannot be scored counts only on or after the first date the caller counts', async () => {
+    arrivalRoute.evaluateArrivalPlacement.mockReturnValue(fail('route_unverified'));
+    const { report } = await run([slot(TODAY, '15:00'), slot(TODAY, '16:00', null), slot(SOON, '09:00')]);
+    expect(uncheckedReason(report)).toBe('kept_unverified=3');
+    expect(uncheckedReason(report, { from: addDays(TODAY, 1) })).toBe('kept_unverified=1');
+    expect(uncheckedReason(report, { from: SOON })).toBe('kept_unverified=1');
+    expect(uncheckedReason(report, { from: FAR })).toBeNull();
+  });
 });
 
 describe('customerRouteCheckMode (feature-gates)', () => {

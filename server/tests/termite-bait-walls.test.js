@@ -78,7 +78,7 @@ test.each([
   ['the quote is for one unit', () => withTermiteBaitWalls('1 Test St Apt 2, Bradenton, FL 34205', home(), { termiteBaitWalls: true })],
   ['several addresses share the parcel', () => run(home({}, { multiSitusMasterParcel: true }))],
   ['the property is commercial', () => run(home({}, { isCommercial: true }))],
-  ['the county is another one', () => run(home({ _parcel: { ...PARCEL, county: 'Sarasota' } }))],
+  ['the county is another one', () => run(home({ _parcel: { ...PARCEL, county: 'Charlotte' } }))],
   ['the county counts two homes on the lot', () => run(home({ _parcel: { ...PARCEL, residentialUnits: 2 } }))],
   ['the county does not say how many homes', () => run(home({ _parcel: { ...PARCEL, residentialUnits: null } }))],
   ['the lot has two buildings', () => run(home({ _parcel: { ...PARCEL, buildingCount: 2 } }))],
@@ -309,5 +309,65 @@ describe('a pest visit reads the same drawing (owner 2026-12-24)', () => {
   test('a drawing kept by a visit moves no termite quote while its gate is off', async () => {
     const result = home({ _countyWalls: { ...KEPT, parcelId: 'P1' } });
     expect(await run(result)).toBe(result);
+  });
+});
+
+describe('a Sarasota home (owner 2026-12-28)', () => {
+  const LOT_ID = '9999990001';
+  const TYPED = '1 Test St, Sarasota, FL 34237';
+  const sarasota = (record = {}) => home({ _parcel: { ...PARCEL, county: 'Sarasota', paoParcelId: LOT_ID, situsZip: '34237' }, ...record }, { pool: 'NO' });
+  const page = `<img data-src="/sketches/9999/99/0001/_BLD/${LOT_ID}_001-1.GIF" /><table>
+    <tr class="gridrow"><td>1</td><td>Main Living Area Res/Condo</td><td>1,800</td></tr></table>`;
+  let picture;
+  beforeAll(async () => {
+    const line = '<svg width="400" height="300"><rect x="50.5" y="50.5" width="300" height="150" fill="none" stroke="black"/></svg>';
+    picture = await require('sharp')(Buffer.from(line)).flatten({ background: '#fff' }).gif().toBuffer(); // 60 x 30 ft
+  });
+  beforeEach(() => {
+    delete process.env.GATE_TERMITE_COUNTY_WALLS; // its own gate, on unless told otherwise
+    global.fetch = jest.fn(async (url) => (String(url).includes('/sketches/')
+      ? { ok: true, arrayBuffer: async () => picture } : { ok: true, text: async () => page }));
+  });
+  afterEach(() => { delete process.env.GATE_TERMITE_SARASOTA_WALLS; });
+  const ask = (result = sarasota()) => withTermiteBaitWalls(TYPED, result, { termiteBaitWalls: true });
+
+  test('is measured from the county picture, checked against the county roof outline, and kept', async () => {
+    expect((await ask()).enriched.termiteBaitWalls).toEqual({ ...STAMP, cageSeen: false });
+    expect(global.fetch.mock.calls.map(([url]) => String(url))).toEqual([
+      `https://www.sarasotapropertyappraiser.gov/propertysearch/Building/Show?strap=${LOT_ID}&num=1`,
+      `https://www.sarasotapropertyappraiser.gov/sketches/9999/99/0001/_BLD/${LOT_ID}_001-1.GIF`,
+    ]);
+    expect(fetchStarterFootprint).toHaveBeenCalledWith(27.4, -82.5, 'Sarasota', expect.anything());
+    expect(save).toHaveBeenLastCalledWith(TYPED, expect.objectContaining({ parcelId: LOT_ID, wallsFt: 180, photoFt: 190 }), expect.anything());
+  });
+
+  test.each([
+    ['the photo saw a pool cage', () => ({ ...sarasota(), enriched: { ...sarasota().enriched, pool: 'YES' } })],
+    ['a pool permit is open', () => sarasota({ _parcel: { ...sarasota().propertyRecord._parcel, openPoolPermit: true } })],
+  ])('keeps the formula, with no request, when %s: the county draws no cages', async (_name, build) => {
+    const result = build();
+    expect(await ask(result)).toBe(result);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test('keeps the formula, with no request, when its gate is false', async () => {
+    process.env.GATE_TERMITE_SARASOTA_WALLS = 'false';
+    process.env.GATE_TERMITE_COUNTY_WALLS = 'true';
+    const result = sarasota();
+    expect(await ask(result)).toBe(result);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test('does not switch Manatee on', async () => {
+    const result = home();
+    expect(await run(result)).toBe(result);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test('keeps the formula when the county is down', async () => {
+    global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 503 });
+    const result = sarasota();
+    expect(await ask(result)).toBe(result);
+    expect(save).not.toHaveBeenCalled();
   });
 });

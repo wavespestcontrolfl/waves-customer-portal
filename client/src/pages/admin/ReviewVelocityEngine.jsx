@@ -1,18 +1,20 @@
 // admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { Phone, MessageSquare, X } from "lucide-react";
+import { Phone, MessageSquare } from "lucide-react";
 import {
   ActionFeedback,
   Badge,
   Button,
   Checkbox,
   Card,
+  CloseButton,
   Dialog,
   DialogBody,
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Field,
   SearchInput,
   Select,
   Sheet,
@@ -1164,8 +1166,8 @@ function ConfirmSendSmsDialog({ customer, busy, onCancel, onConfirm }) {
         <Button variant="ghost" onClick={onCancel} disabled={busy}>
           Cancel
         </Button>
-        <Button variant="primary" onClick={onConfirm} disabled={busy}>
-          {busy ? "Sending…" : "Send Text"}
+        <Button variant="primary" onClick={onConfirm} loading={busy}>
+          Send text
         </Button>
       </DialogFooter>
     </Dialog>
@@ -1644,14 +1646,7 @@ function CustomerDrawer({
             {c.phoneF || "No phone"} · {c.gbpName} office
           </div>{" "}
         </div>{" "}
-        <Button
-          onClick={onClose}
-          disabled={sending || seqStarting}
-          variant="ghost"
-          aria-label="Close outreach details"
-        >
-          <X size={18} />
-        </Button>{" "}
+        <CloseButton label="Close outreach details" onClick={onClose} disabled={sending || seqStarting} />{" "}
       </SheetHeader>{" "}
       <SheetBody>
         {/* What to know before asking: the last rating and the asks so far. */}
@@ -1678,26 +1673,27 @@ function CustomerDrawer({
           {" "}
           <Card className="p-[12px]">
             {" "}
-            <Select
-              aria-label="Template"
-              value={selectedTpl}
-              onChange={(e) => applyTpl(e.target.value)}
-              className="w-full mb-[8px]"
-            >
-              {" "}
-              <option value="">Select a template...</option>
-              {filteredTpls.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </Select>{" "}
-            <Textarea
-              value={msg}
-              onChange={(e) => setMsg(e.target.value)}
-              placeholder="Compose review request..."
-              className="w-full resize-none min-h-[80px] box-border"
-            />{" "}
+            <Field label="Template" className="mb-[8px]">
+              <Select
+                value={selectedTpl}
+                onChange={(e) => applyTpl(e.target.value)}
+                className="w-full"
+              >
+                <option value="">None</option>
+                {filteredTpls.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Message">
+              <Textarea
+                value={msg}
+                onChange={(e) => setMsg(e.target.value)}
+                className="w-full resize-none min-h-[80px] box-border"
+              />
+            </Field>
             {c.sentiment === "issue" && c.sendable && !selectedIsNoLink && (
               <div className="text-ui-body text-alert-fg mt-[6px]">Their last rating was low.</div>
             )}
@@ -1711,9 +1707,10 @@ function CustomerDrawer({
               <Button
                 variant="primary"
                 onClick={sendSms}
-                disabled={sending || !canSendSelected}
+                loading={sending}
+                disabled={!canSendSelected}
               >
-                {sending ? "Sending…" : "Send"}
+                Send
               </Button>{" "}
               <Button
                 variant="primary"
@@ -1752,9 +1749,10 @@ function CustomerDrawer({
               ) : sequencesEnabled ? (
                 <Button
                   onClick={startSequence}
-                  disabled={seqStarting || !c.cadenceable}
+                  loading={seqStarting}
+                  disabled={!c.cadenceable}
                 >
-                  {seqStarting ? "Starting…" : "Cadence"}
+                  Cadence
                 </Button>
               ) : null}{" "}
             </div>{" "}
@@ -1867,20 +1865,19 @@ function BatchModal({
             Sending… {progress.done}/{progress.total}
           </div>
         )}
-        <DialogFooter>
-          {" "}
-          <Button variant="ghost" onClick={onClose} disabled={sending}>
-            Cancel
-          </Button>{" "}
-          <Button
-            variant="primary"
-            onClick={confirm}
-            disabled={sending || eligibleTargets.length === 0}
-          >
-            {sending ? "Sending…" : `Send to ${eligibleTargets.length}`}
-          </Button>{" "}
-        </DialogFooter>
       </DialogBody>
+      <DialogFooter>
+        <Button variant="ghost" onClick={onClose} disabled={sending}>
+          Cancel
+        </Button>
+        <Button
+          variant="primary"
+          onClick={confirm}
+          disabled={sending || eligibleTargets.length === 0}
+        >
+          {sending ? "Sending…" : `Send to ${eligibleTargets.length}`}
+        </Button>
+      </DialogFooter>
     </Dialog>
   );
 }

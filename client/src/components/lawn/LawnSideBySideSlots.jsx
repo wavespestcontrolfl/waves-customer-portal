@@ -97,9 +97,9 @@ function SideBySidePair({ shot, prior, today, addDisabled, disabled, confirming,
               disabled={disabled || confirming}
               onClick={() => onRemoveToday(today.index)}
               aria-label={`Remove ${shot.label} photo`}
-              className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full border-0 bg-zinc-900 p-0 text-14 leading-none text-white disabled:opacity-50"
+              className="absolute right-0 top-0 flex h-12 w-12 items-start justify-end border-0 bg-transparent p-1 disabled:opacity-50"
             >
-              x
+              <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-900 text-14 leading-none text-white">×</span>
             </button>
           </>
         ) : (

@@ -63,6 +63,18 @@ export const selectorUnpinnedModel = (s, selectorByKey) => s.unpinnedModel || (s
 // the composer writes new values to.
 const deleteEnvOf = (c) => c.deleteEnv || c.env;
 
+// Two lanes can be set through ONE variable (the legacy OPENAI_MODEL behind both
+// OPENAI_PROPERTY_MODEL and OPENAI_TRANSCRIPT_LABEL_MODEL), so deleting it for
+// one lane unpins the other. The draft with those lanes' unpins added; a lane
+// drafted onto its own value keeps that.
+const envLinksOf = (leg) => leg.chain || (leg.pinEnv ? [{ env: leg.pinEnv, setEnv: leg.setEnv }] : []);
+export function withSharedDeletes(data, draft) {
+  const links = (data?.lanes || []).flatMap(legsOf).flatMap(envLinksOf).filter((l) => l.setEnv);
+  const deleted = new Set(links.filter((l) => draft[l.env] === UNPIN).map((l) => l.setEnv));
+  const added = links.filter((l) => deleted.has(l.setEnv) && !draft[l.env]).map((l) => [l.env, UNPIN]);
+  return added.length ? { ...draft, ...Object.fromEntries(added) } : draft;
+}
+
 // Walk a server env chain (resolveEnvChain in model-switchboard.js: `chain`
 // highest precedence first, `chainBase` = the selector / model at the bottom)
 // with the draft applied — the ONE place the composer decides where an
@@ -238,6 +250,35 @@ function pinChange(data, draft, selectorDraft, l, leg) {
   };
 }
 
+// Unpins that delete the SAME variable are one change: one line to act on,
+// naming every lane it moves and any locked lane among them.
+function mergeSharedDeletes(data, changes) {
+  const out = new Map();
+  for (const c of changes) {
+    const key = c.unpin ? deleteEnvOf(c) : c.env;
+    const prior = out.get(key);
+    if (!prior || !c.unpin) {
+      out.set(prior ? `${key} ${c.env}` : key, c);
+      continue;
+    }
+    const union = (field) => [...new Set([...(prior[field] || []), ...(c[field] || [])])];
+    const laneNames = union("laneNames");
+    const lanes = data.lanes.filter((l) => laneNames.includes(l.name));
+    out.set(key, {
+      ...prior,
+      sources: union("sources"),
+      destinations: union("destinations"),
+      label: key,
+      lanes: lanes.length,
+      laneNames,
+      lockedLanes: lanes.filter((l) => l.lock).map((l) => l.name),
+      uncheckedLanes: lanes.filter((l) => l.continuity === "unchecked").length,
+      restart: prior.restart || c.restart,
+    });
+  }
+  return [...out.values()];
+}
+
 // One change per env var, computed from the COMPLETE draft: selectors (with
 // derived aliases and locked holds), then pins aggregated by env.
 export function computeChanges({ data, draft, selectorDraft }) {
@@ -254,7 +295,7 @@ export function computeChanges({ data, draft, selectorDraft }) {
       if (change) byEnv.set(env, change);
     }
   }
-  return [...byEnv.values()];
+  return mergeSharedDeletes(data, [...byEnv.values()]);
 }
 
 export const destinationLabel = (change, catalog) => (change.destinations || [change.to]).map((id) => modelLabel(catalog, id)).join(" / ");

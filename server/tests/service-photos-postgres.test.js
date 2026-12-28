@@ -94,7 +94,7 @@ jest.mock('../services/logger', () => ({ warn: jest.fn(), info: jest.fn(), error
     } finally { await db.destroy(); }
   }, 30000);
   const input = { serviceRecordId: recordId, buffer: Buffer.from('synthetic photo bytes'), mimeType: 'image/png', originalName: 'qa.png', photoType: 'after' };
-  async function reconcileUploadReceipt(uploadResult) {
+  async function reconcileUploadReceipt(uploadResult, body = {}) {
     const express = require('express');
     const jwt = require('jsonwebtoken');
     const config = require('../config');
@@ -112,6 +112,7 @@ jest.mock('../services/logger', () => ({ warn: jest.fn(), info: jest.fn(), error
         body: JSON.stringify({
           expectedVisit: uploadResult.visit,
           expectedServiceRecordId: uploadResult.serviceRecordId,
+          ...body,
         }),
       });
     } finally {
@@ -211,6 +212,36 @@ jest.mock('../services/logger', () => ({ warn: jest.fn(), info: jest.fn(), error
     expect(reconciled.status).toBe(200);
     expect(await reconciled.json()).toMatchObject({ ok: true, serviceRecordId: recordId });
     expect(await db('service_photos').where({ service_record_id: recordId })).toHaveLength(1);
+  }, 30000);
+
+  test('a report edit that commits while photo recovery is running is kept', async () => {
+    const pending = { typedReportSnapshot: { photoSummary: null, photoSummaryPendingRecovery: 'Parked summary.' }, officeNote: 'before' };
+    await db('service_records').where({ id: recordId }).update({ service_data: JSON.stringify(pending), structured_notes: null });
+    const visit = require('../services/service-photos').servicePhotoVisitSnapshot(
+      await db('scheduled_services').where({ id: completedVisitId }).first(),
+    );
+    const edit = await db.transaction();
+    let response;
+    try {
+      await edit('service_records').where({ id: recordId }).update({ service_data: JSON.stringify({ ...pending, officeNote: 'edited' }) });
+      const request = reconcileUploadReceipt({ visit, serviceRecordId: recordId });
+      let waiting = 0;
+      for (let i = 0; i < 100 && !waiting; i += 1) {
+        await new Promise((resolve) => { setTimeout(resolve, 50); });
+        const { rows } = await db.raw(`SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%service_records%'`);
+        waiting = rows[0].n;
+      }
+      expect(waiting).toBe(1);
+      await edit.commit();
+      response = await request;
+    } finally {
+      if (!edit.isCompleted()) await edit.rollback();
+    }
+    expect(response.status).toBe(200);
+    const saved = (await db('service_records').where({ id: recordId }).first('service_data')).service_data;
+    expect(typeof saved === 'string' ? JSON.parse(saved) : saved)
+      .toEqual({ typedReportSnapshot: { photoSummary: 'Parked summary.' }, officeNote: 'edited' });
   }, 30000);
 
   test('abandoning missing device copies preserves committed bytes and suppresses their incomplete summary', async () => {

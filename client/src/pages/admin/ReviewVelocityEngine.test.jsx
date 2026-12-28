@@ -208,7 +208,7 @@ describe("Review outreach interactions", () => {
       target: { value: "resolution_check" },
     });
     fireEvent.change(
-      within(sheet).getByPlaceholderText("Compose review request..."),
+      within(sheet).getByRole("textbox", { name: "Message" }),
       {
         target: { value: "Hi Taylor, checking that everything is resolved." },
       },
@@ -340,7 +340,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     expect(dialog).toHaveTextContent("Taylor Example");
 
     // Confirming fires one POST; double-clicking confirm is blocked.
-    const sendSmsBtn = within(dialog).getByRole("button", { name: "Send Text" });
+    const sendSmsBtn = within(dialog).getByRole("button", { name: "Send text" });
     fireEvent.click(sendSmsBtn);
     fireEvent.click(sendSmsBtn);
     await waitFor(() => expect(sendPosts).toHaveLength(1));

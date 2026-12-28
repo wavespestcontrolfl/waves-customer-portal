@@ -525,7 +525,7 @@ async function measureOne(conn, env, { day, techId, rows, occupancy }) {
  * The asks carry their own label (PROBE_SURFACE): the customer route check logs them apart from customer searches.
  * Openings only. The asks take no fallback list (`verifiedOnly`): where /book would serve a list it could not check (an
  * unreadable closed-day list, service-line map or territory; a failed occupancy read; a customer route check that
- * failed, ran out of time or could not score a route), the ask throws and the zone has no answer. The crew's ask keeps
+ * failed, ran out of time or could not score a route after today), the ask throws and the zone has no answer. The crew's ask keeps
  * no floor: the customer route check keeps a whole week when none of its slots survive, but over the crew's slots that
  * is not /book's floor. So when the crew has no slot on those dates, the zone also asks /book's own pool (no crew; a
  * slot today, from the office's finder, does not stand in): if /book's check
@@ -595,6 +595,7 @@ async function zoneAnswer(zone, { now, today, todayAsk, dates, crew }) {
       errors.push(...answer.errors);
     } catch (err) {
       record(today, null);
+      logger.warn(`[route-check] ${zone.zone_name}: today's ask failed (${err.message})`);
       errors.push(String(err.message));
     }
   }
@@ -629,7 +630,10 @@ async function zoneAnswer(zone, { now, today, todayAsk, dates, crew }) {
       // read — keep byDate null (so decideSlotRule never treats it as 0-slot floor) without marking the run errored.
       for (const day of dates) byDate[day] = null;
       if (String(err.message) === FLOOR_KEPT_ERROR) floorKept = true;
-      else errors.push(String(err.message));
+      else {
+        logger.warn(`[route-check] ${zone.zone_name}: next days' ask failed (${err.message})`);
+        errors.push(String(err.message));
+      }
     }
   }
   return {

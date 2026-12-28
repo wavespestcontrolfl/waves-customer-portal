@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React from 'react';
 import { Button } from '../ui';
 import OptionalOutlineReuseBanner from './OptionalOutlineReuseBanner';
@@ -18,7 +19,7 @@ export function TreatmentZoneMapSection({ eligible, traced, hasCurrent, hasPrior
         onEdit={onOpen}
       />
       <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={disabled} onClick={onOpen}>
-        {savedHere ? 'Edit (optional)' : 'Outline (optional)'}
+        {savedHere ? 'Edit' : 'Outline'}
       </Button>
     </section>
   );

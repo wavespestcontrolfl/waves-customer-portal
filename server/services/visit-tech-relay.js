@@ -196,4 +196,4 @@ async function relayCustomerTextToVisitTech({ from, body, mediaCount = 0, messag
   return sent;
 }
 
-module.exports = { relayCustomerTextToVisitTech, visitTechniciansFor, customerForPhone, errorTag, liveStops };
+module.exports = { relayCustomerTextToVisitTech, visitTechniciansFor, customerForPhone, errorTag, liveStops, isUnderway };

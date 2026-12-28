@@ -245,7 +245,7 @@ const googleHint = (tech) =>
     ? "In use. A change or a clear signs this person out."
     : tech?.google_email
       ? "Not used yet. The first Google sign-in links it."
-      : "Optional. A company Google account for Sign in with Google.";
+      : undefined;
 
 // The "Waves Tech" voice line PIN (hands-free field voice). Set or reset only:
 // the server keeps a salted hash, so a PIN is never read back, shown again or
@@ -297,16 +297,16 @@ function ContactFields({ form, set, gates, editingId, editingTech }) {
       )}
       <Field label="Employment" className={HALF}>
         <Select value={form.employmentStatus} onChange={set("employmentStatus")}>
-          <option value="active">Active — on staff</option>
-          <option value="prospective">Prospective — not started</option>
-          {editingId && <option value="inactive">Inactive — offboarded</option>}
+          <option value="active">Active</option>
+          <option value="prospective">Prospective</option>
+          {editingId && <option value="inactive">Inactive</option>}
         </Select>
       </Field>
       {/* The Waves line this person answers on. One line each: the server refuses a line another person holds.
           Texts to it reach the person and the office; calls ring the person's cell first. */}
       <Field label="Tech line" className={HALF}>
         <Select value={form.twilioNumber} onChange={set("twilioNumber")}>
-          <option value="">None — office lines only</option>
+          <option value="">None</option>
           {TECH_LINE_NUMBERS.map((n) => <option key={n.number} value={n.number}>{n.formatted} · {n.label}</option>)}
         </Select>
       </Field>

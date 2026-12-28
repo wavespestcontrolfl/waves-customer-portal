@@ -1,18 +1,21 @@
 'use strict';
 
 /**
- * County wall lengths for a new termite bait quote (GATE_TERMITE_COUNTY_WALLS, owner ruling 2026-12-23), left on the
- * profile (`enriched.termiteBaitWalls`) for the callers that declare them in lookup-callers.js.
+ * County wall lengths for a new termite bait quote (owner ruling 2026-12-23), left on the profile (`enriched.termiteBaitWalls`)
+ * for the callers that declare them in lookup-callers.js. Manatee behind GATE_TERMITE_COUNTY_WALLS; Sarasota behind
+ * GATE_TERMITE_SARASOTA_WALLS (owner 2026-12-28).
  *
- * Free sources only: one county request and one FEMA roof outline per home, both kept on the cached lookup row by
- * parcel. Manatee today. A measurement that outlasts its caller's deadline still finishes, for the home's next lookup.
+ * Free sources only: the county's drawing and one roof outline per home, both kept on the cached lookup row by
+ * parcel. A measurement that outlasts its caller's deadline still finishes, for the home's next lookup.
  * Any failure leaves the profile without a stamp, so the quote keeps the formula.
  */
 
 const logger = require('../logger');
 const { measureCountyDrawing } = require('./county-wall-sketch');
+const { measureSarasotaDrawing, readBuildingPage, readPicture } = require('./sarasota-wall-sketch');
 
 const SKETCH_URL = 'https://www.manateepao.gov/wp-content/themes/frontier-child/models/pao-model-sketches.php';
+const SARASOTA_URL = 'https://www.sarasotapropertyappraiser.gov';
 const REQUEST_TIMEOUT_MS = 4000;
 const PHOTO_CROP_METERS = 60;
 const EARTH_RADIUS_M = 6378137;
@@ -54,13 +57,13 @@ function isTypedLot(address, { situsAddress, situsZip }) {
 function eligibleHome(address, { propertyRecord: record, enriched, satellite, aiAnalysis }) {
   const parcel = record?._parcel;
   if (showsSharedWall(aiAnalysis)) return null;
-  if (parcel?.county !== 'Manatee' || !parcel.paoParcelId || !isTypedLot(address, parcel) || !isTrustedDetachedHome(enriched)) return null;
+  if (!COUNTIES[parcel?.county] || !parcel.paoParcelId || !isTypedLot(address, parcel) || !isTrustedDetachedHome(enriched)) return null;
   if (parcel.residentialUnits !== 1 || parcel.buildingCount > 1 || record.unitCount > 1) return null;
   const livingSqFt = positive(parcel.livingAreaSqft);
-  return livingSqFt && { parcelId: String(parcel.paoParcelId), livingSqFt, polygon: parcel.polygon, point: satellite || {} };
+  return livingSqFt && { county: parcel.county, parcelId: String(parcel.paoParcelId), livingSqFt, polygon: parcel.polygon, point: satellite || {} };
 }
 
-async function fetchCountyDrawing(parcelId) {
+async function measureManatee({ parcelId }) {
   const res = await fetch(`${SKETCH_URL}?parid=${encodeURIComponent(parcelId)}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`county drawing ${res.status}`);
   const body = await res.json();
@@ -69,8 +72,32 @@ async function fetchCountyDrawing(parcelId) {
   const names = (cols || []).map((col) => String(col?.title || col?.data || col)); // for rows that answer as arrays
   const read = rows.map((row) => (Array.isArray(row) ? Object.fromEntries(names.map((name, i) => [name, row[i]])) : row));
   if (read.some((row) => String(row?.PARID ?? '') !== parcelId)) throw new Error('county drawing is for another parcel');
-  return read;
+  return measureCountyDrawing(read);
 }
+
+async function fetchSarasota(path) {
+  const res = await fetch(`${SARASOTA_URL}${path}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`county drawing ${res.status}`);
+  return res;
+}
+
+async function measureSarasota(home) {
+  const page = await fetchSarasota(`/propertysearch/Building/Show?strap=${encodeURIComponent(home.parcelId)}&num=1`);
+  const { rows, picture, reason } = readBuildingPage(await page.text(), home);
+  if (reason) return { ok: false, reason };
+  const image = await fetchSarasota(picture);
+  return measureSarasotaDrawing(await readPicture(Buffer.from(await image.arrayBuffer())), rows);
+}
+
+// Sarasota draws no pool cages, so a home with one keeps the formula: its walls alone would send every such quote to the office.
+const COUNTIES = {
+  Manatee: { measure: measureManatee, canQuote: () => require('../../config/feature-gates').termiteCountyWallsLive() },
+  Sarasota: {
+    measure: measureSarasota,
+    canQuote: (result) => require('../../config/feature-gates').termiteSarasotaWallsLive()
+      && !cageSeenInPhoto(result) && result.propertyRecord._parcel.openPoolPermit !== true,
+  },
+};
 
 // The nearest roof can be a neighbor's: it counts only when most of the ground it covers, read every meter, is on this
 // parcel. No more than most: the roof map and the parcel map can sit a few meters apart.
@@ -87,13 +114,13 @@ function roofIsOnParcel(ring, { xmin, ymin, xmax, ymax }, polygon) {
   return inside.length > spots.length / 2;
 }
 
-async function fetchRoofOutlineFt({ point: { lat, lng }, polygon }) {
+async function fetchRoofOutlineFt({ county, point: { lat, lng }, polygon }) {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || !polygon?.length) return null;
   const { cropBounds, buildMetricFrame } = require('../roof-imagery-geometry');
   const [xmin, ymin, xmax, ymax] = cropBounds(lat, lng, PHOTO_CROP_METERS);
   const extent = { xmin, ymin, xmax, ymax };
   const outline = await shareRequest(`roof|${lat}|${lng}`, () => require('../exclusion-starter-footprint')
-    .fetchStarterFootprint(lat, lng, 'Manatee', buildMetricFrame(extent, 512, 512, lat)));
+    .fetchStarterFootprint(lat, lng, county, buildMetricFrame(extent, 512, 512, lat)));
   return outline && roofIsOnParcel(outline.points, extent, polygon) ? positive(outline.perimeterFt) : null;
 }
 
@@ -113,8 +140,8 @@ async function measureAndKeep(address, home, known, { mayKeep, rowVersion }, soF
   const photo = fetchRoofOutlineFt(home).catch(() => null);
   let walls = known;
   if (!walls) {
-    const rows = await shareRequest(`drawing|${parcelId}`, () => fetchCountyDrawing(parcelId));
-    walls = { parcelId, ...measureCountyDrawing(rows), photoFt: null };
+    const measured = await shareRequest(`drawing|${parcelId}`, () => COUNTIES[home.county].measure(home));
+    walls = { parcelId, ...measured, photoFt: null };
     soFar.walls = walls; // before the write: a slow save never costs the caller its drawing
     if (walls.reason !== 'no_drawing') await keep(walls, null);
   }
@@ -159,10 +186,10 @@ function cageSeenInPhoto({ aiAnalysis, enriched }) {
 
 /** The lookup result with the stamp on its profile, or the result untouched. Never throws. `deadline`: epoch ms, or null for no limit. */
 async function withTermiteBaitWalls(address, result, options = {}, deadline = null) {
-  if (options.termiteBaitWalls !== true || !require('../../config/feature-gates').termiteCountyWallsLive()) return result;
+  if (options.termiteBaitWalls !== true) return result;
   try {
     const home = eligibleHome(address, result || {});
-    if (!home) return result;
+    if (!home || !COUNTIES[home.county].canQuote(result)) return result;
     const walls = await readOrMeasure(address, result, home, options, deadline);
     if (!walls?.ok) {
       if (walls) logger.info(`[termite-bait-walls] formula kept: ${walls.reason}`);
@@ -188,7 +215,7 @@ async function withTermiteBaitWalls(address, result, options = {}, deadline = nu
 const askedForVisits = new Set();
 
 /**
- * The county drawing for a pest visit's outside sprays (owner 2026-12-24), or null. Reads the home's cached lookup row and starts no
+ * The county drawing for a pest visit's outside sprays (owner 2026-12-24, Manatee only), or null. Reads the home's cached lookup row and starts no
  * lookup. A home with no kept drawing has it asked for once, in the background: the card never waits, and the next one has it.
  * No gate: the feet go on a technician's form, and a termite quote reads a kept drawing only through withTermiteBaitWalls above.
  */
@@ -199,7 +226,7 @@ function countyWallsForVisit(address, row) {
     const home = record && eligibleHome(address, {
       propertyRecord: record, enriched: row.enriched_snapshot, aiAnalysis: row.ai_analysis, satellite: { lat: coordinate(row.lat), lng: coordinate(row.lng) },
     });
-    if (!home) return null;
+    if (home?.county !== 'Manatee') return null;
     const kept = record._countyWalls;
     if (kept?.parcelId === home.parcelId) return kept.ok ? kept : null;
     if (!askedForVisits.has(home.parcelId)) {

@@ -251,7 +251,8 @@ it("keeps a restored page through initial loading, then clamps it after the load
   fireEvent.click(screen.getByRole("button", { name: "Add" }));
   await waitFor(() => expect(listLoads).toBe(2));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Next page" })).toBeNull());
-  expect(screen.getAllByText("Project 001").length).toBeGreaterThan(0);
+  // The added bid opens its detail, which says Loading… until its reply lands.
+  expect((await screen.findAllByText("Project 001")).length).toBeGreaterThan(0);
 });
 
 it("keeps the project action column and lets the other columns be hidden", async () => {

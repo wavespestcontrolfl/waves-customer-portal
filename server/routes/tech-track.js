@@ -1168,37 +1168,43 @@ async function resolvePhotoReconciliationHandoffs(serviceId, serviceRecordId, ac
 // narrative once every closeout photo has landed. Returns { photoSummary }
 // on success (a no-op shape when nothing was pending) or { error: { status,
 // body } } for the fail-closed 409 when photos are still missing.
-async function reconcilePhotoSummary(record, { abandonMissingPhotos = false } = {}) {
+async function reconcilePhotoSummary(recordId, { abandonMissingPhotos = false } = {}) {
   const {
     hasPendingPhotoSummary, restorePhotoSummaryAfterRecovery, abandonPhotoSummaryRecovery,
     completionPhotosFullyRecovered,
   } = require('../services/service-report/photo-summary-recovery');
-  const serviceData = parseJsonColumn(record.service_data);
-  if (!hasPendingPhotoSummary(serviceData)) {
-    return { photoSummary: { pending: false, restored: false } };
-  }
-  if (abandonMissingPhotos) {
-    abandonPhotoSummaryRecovery(serviceData);
-    await db('service_records').where({ id: record.id }).update({ service_data: JSON.stringify(serviceData) });
-    return { photoSummary: { pending: true, restored: false, abandoned: true } };
-  }
-  // The uploader dedupes on (service_record_id, image_sha256) across
-  // every photo_type, so a recovered image whose bytes already exist on
-  // the record as e.g. a 'progress' row never gains an 'after' row —
-  // verify hashes over the whole record, not only 'after' rows.
-  const recordRows = await db('service_photos')
-    .where({ service_record_id: record.id })
-    .select('image_sha256', 'photo_type');
-  const recovered = completionPhotosFullyRecovered(parseJsonColumn(record.structured_notes), {
-    afterPhotoCount: recordRows.filter((row) => row.photo_type === 'after').length,
-    presentImageHashes: recordRows.map((row) => row.image_sha256),
+  // Read and rewritten under the record's row lock (the one the upload path
+  // takes): a report edit that commits in between is kept, not overwritten.
+  return db.transaction(async (trx) => {
+    const record = await trx('service_records').where({ id: recordId }).forUpdate()
+      .first('service_data', 'structured_notes');
+    const serviceData = parseJsonColumn(record?.service_data);
+    if (!hasPendingPhotoSummary(serviceData)) {
+      return { photoSummary: { pending: false, restored: false } };
+    }
+    if (abandonMissingPhotos) {
+      abandonPhotoSummaryRecovery(serviceData);
+      await trx('service_records').where({ id: recordId }).update({ service_data: JSON.stringify(serviceData) });
+      return { photoSummary: { pending: true, restored: false, abandoned: true } };
+    }
+    // The uploader dedupes on (service_record_id, image_sha256) across
+    // every photo_type, so a recovered image whose bytes already exist on
+    // the record as e.g. a 'progress' row never gains an 'after' row —
+    // verify hashes over the whole record, not only 'after' rows.
+    const recordRows = await trx('service_photos')
+      .where({ service_record_id: recordId })
+      .select('image_sha256', 'photo_type');
+    const recovered = completionPhotosFullyRecovered(parseJsonColumn(record.structured_notes), {
+      afterPhotoCount: recordRows.filter((row) => row.photo_type === 'after').length,
+      presentImageHashes: recordRows.map((row) => row.image_sha256),
+    });
+    if (!recovered) {
+      return { error: { status: 409, body: { error: 'Closeout photos are still missing', code: 'photos_still_missing' } } };
+    }
+    restorePhotoSummaryAfterRecovery(serviceData);
+    await trx('service_records').where({ id: recordId }).update({ service_data: JSON.stringify(serviceData) });
+    return { photoSummary: { pending: true, restored: true } };
   });
-  if (!recovered) {
-    return { error: { status: 409, body: { error: 'Closeout photos are still missing', code: 'photos_still_missing' } } };
-  }
-  restorePhotoSummaryAfterRecovery(serviceData);
-  await db('service_records').where({ id: record.id }).update({ service_data: JSON.stringify(serviceData) });
-  return { photoSummary: { pending: true, restored: true } };
 }
 
 // Steps 2 & 3 of the reconcile contract above: invalidate the cached PDF and,
@@ -1354,14 +1360,14 @@ router.post('/:id/photos/reconcile', async (req, res, next) => {
     record = await loadPhotoRecoveryRecord(
       svc.id, expectedServiceRecordId,
       ['id', 'scheduled_service_id', 'customer_id', 'technician_id',
-        'service_line', 'service_data', 'structured_notes'],
+        'service_line', 'structured_notes'],
     );
     const recordFailure = await photoRecoveryRecordFailure({
       record, expectedServiceRecordId, expectedVisit: req.body?.expectedVisit, svc,
     });
     if (recordFailure) return res.status(recordFailure.status).json(recordFailure.body);
 
-    const summary = await reconcilePhotoSummary(record, {
+    const summary = await reconcilePhotoSummary(record.id, {
       abandonMissingPhotos: req.body?.abandonMissingPhotos === true,
     });
     if (summary.error) return res.status(summary.error.status).json(summary.error.body);
