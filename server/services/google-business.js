@@ -621,6 +621,17 @@ class GoogleBusinessService {
     return readJsonOrThrow(res, 'GBP createPost');
   }
 
+  // Google's posts take photos only, so a video goes with the profile's photos and videos. Google allows 30 seconds.
+  async addVideo(locationResourceName, videoUrl, locationId) {
+    const headers = await this._getHeaders(locationId);
+    const res = await fetch(`https://mybusiness.googleapis.com/v4/${locationResourceName}/media`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ mediaFormat: 'VIDEO', locationAssociation: { category: 'ADDITIONAL' }, sourceUrl: videoUrl }),
+    });
+    return readJsonOrThrow(res, 'GBP addVideo');
+  }
+
   /**
    * List recent local posts for a location (newest first). Read-only.
    * Each post carries a public `searchUrl` (the post as it appears on the

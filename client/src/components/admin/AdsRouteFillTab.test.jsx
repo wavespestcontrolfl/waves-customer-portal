@@ -208,6 +208,17 @@ describe("AdsRouteFillTab", () => {
     expect(screen.getByText("Warning ($525 · 0 wins)")).toBeInTheDocument();
   });
 
+  it("never says Unavailable: a campaign outside the last check and a spend that could not be read say so", async () => {
+    const payload = healthyPayload();
+    payload.portfolio = { ...payload.portfolio, status: "unavailable", monthSpend: null, error: null };
+    payload.campaigns[0].cpaGuard = { status: "unavailable", spend: null, ceilingDollars: 400 };
+    routes["GET /admin/ads/route-fill"] = () => json(payload);
+    render(<AdsRouteFillTab />);
+    expect(await screen.findByText("Not in the last check")).toBeInTheDocument();
+    expect(screen.getByText("Could not be read")).toBeInTheDocument();
+    expect(screen.queryByText("Unavailable")).not.toBeInTheDocument();
+  });
+
   it("shows a real error with Try again when the status read fails", async () => {
     let fail = true;
     routes["GET /admin/ads/route-fill"] = () => (fail ? json({ error: "db offline" }, 503) : json(healthyPayload()));
