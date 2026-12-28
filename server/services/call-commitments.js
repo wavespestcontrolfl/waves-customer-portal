@@ -2004,13 +2004,7 @@ async function completedVisit(conn, { after, until, customerId, promisedFrom, pr
 // the timing the call quoted at the end of the description ("... (Tuesday)"). Any other day proves nothing.
 const ARRIVED_BASIS = "technician_arrived_on_the_promised_day";
 async function arrivedOnPromisedDay(conn, commitment, call, { customerId, after }) {
-  // "Schedule the follow-up by Tuesday" is a deadline for booking it, not the day of the visit.
-  if (commitment.kind === "schedule_visit" && commitment.due_type === "deadline") return null;
-  // "The technician will call you Tuesday" is no visit.
-  if (/\b(?:call|phone|text|email)\b/i.test(String(commitment.description || ""))) return null;
-  const { etDateString, parseQuotedETDay } = require("../utils/datetime-et");
-  const quoted = /\(([^()]{3,40})\)\s*$/.exec(String(commitment.description || ""))?.[1];
-  const day = commitment.due_at && commitment.due_basis !== 'default_kind' ? etDateString(new Date(commitment.due_at)) : parseQuotedETDay(quoted, new Date(call.created_at));
+  const day = promisedVisitDay(commitment, call);
   if (!day) return null;
   // With several homes the visit must be at the one the call named; one it did not name settles nothing.
   const proof = require("./schedule-visit-proof");
@@ -2019,16 +2013,35 @@ async function arrivedOnPromisedDay(conn, commitment, call, { customerId, after 
   // "After 3 PM": a morning arrival is not it. Nor for a follow-up agreed for 3 PM, where up to an hour early still is.
   const early = commitment.due_type === "floor" ? 0 : 3600000;
   const stated = commitment.due_basis === "default_kind" ? after : associationFrom(commitment, after);
-  const from = new Date(Math.max(after.getTime(), stated.getTime() - early));
-  const arrivals = await conn("scheduled_services").where({ customer_id: customerId })
-    .modify(proof.atProperty(home)).where("arrived_at", ">", from).whereNotIn("status", SLOT_OFF_BOOKS_STATUSES)
+  const arrivals = await conn("scheduled_services").where({ customer_id: customerId }).modify(proof.atProperty(home))
+    .where("arrived_at", ">", new Date(Math.max(after.getTime(), stated.getTime() - early))).whereNotIn("status", SLOT_OFF_BOOKS_STATUSES)
     .whereRaw("(arrived_at AT TIME ZONE 'America/New_York')::date = ?::date", [day])
     .orderBy("arrived_at", "asc").select("id", "arrived_at", "service_type");
-  // A lawn visit never keeps a promise about pests; a promise or a visit that names no line fits any.
+  const visit = await visitOfPromisedLine(conn, commitment, arrivals.filter((row) => row.arrived_at), { customerId, day });
+  return visit ? { kind: "visit_completed", record_type: "scheduled_service", record_id: visit.id, matched_at: visit.arrived_at, strength: "association", basis: ARRIVED_BASIS } : null;
+}
+
+// The day a promise puts the visit on, or null.
+function promisedVisitDay(commitment, call) {
+  const words = String(commitment.description || "");
+  // "Schedule the follow-up by Tuesday" is a deadline for booking it, and "the technician will call you Tuesday" is no visit.
+  if (commitment.kind === "schedule_visit" && commitment.due_type === "deadline") return null;
+  if (/\b(?:call|phone|text|email)\b/i.test(words)) return null;
+  const { etDateString, parseQuotedETDay } = require("../utils/datetime-et");
+  if (commitment.due_at && commitment.due_basis !== "default_kind") return etDateString(new Date(commitment.due_at));
+  return parseQuotedETDay(/\(([^()]{3,40})\)\s*$/.exec(words)?.[1], new Date(call.created_at));
+}
+
+// The first of `visits` in the promise's service line: a lawn visit never keeps a promise about pests. A promise that names
+// no line is judged only for a customer we serve in one: with two, which one was meant is not known.
+async function visitOfPromisedLine(conn, commitment, visits, { customerId, day }) {
+  if (!visits.length) return null;
   const { serviceLinesConflict } = require("./call-estimate-service-match");
   const promised = linesOfServiceName(commitment.description);
-  const visit = arrivals.find((row) => row.arrived_at && !serviceLinesConflict(promised, linesOfServiceName(row.service_type)));
-  return visit ? { kind: "visit_completed", record_type: "scheduled_service", record_id: visit.id, matched_at: visit.arrived_at, strength: "association", basis: ARRIVED_BASIS } : null;
+  if (promised.length) return visits.find((row) => !serviceLinesConflict(promised, linesOfServiceName(row.service_type))) || null;
+  const near = await conn("scheduled_services").where({ customer_id: customerId }).whereNotIn("status", SLOT_OFF_BOOKS_STATUSES)
+    .whereRaw("scheduled_date BETWEEN ?::date - 90 AND ?::date + 90", [day, day]).select("service_type");
+  return new Set(near.flatMap((row) => linesOfServiceName(row.service_type))).size > 1 ? null : visits[0];
 }
 
 // The live customer records carrying each number, kept only where they are

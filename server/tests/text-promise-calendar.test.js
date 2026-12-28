@@ -9,6 +9,7 @@ const read = (description, extra, previous) => calendarPromise(item(description,
 describe('which text promises only the calendar can keep', () => {
   test.each([
     ['pull you off the schedule for tomorrow', { due_date: '2026-12-28' }, { type: 'remove', day: '2026-12-28' }],
+    ['cancel your Friday appointment', { due_text: 'today', due_date: '2026-12-27' }, { type: 'remove', day: '2027-01-01' }],
     ['take you off the calendar', {}, { type: 'remove', day: null }],
     ['cancel your visit tomorrow', {}, { type: 'remove', day: '2026-12-28' }],
     ['move your visit to next week', {}, { type: 'move' }],

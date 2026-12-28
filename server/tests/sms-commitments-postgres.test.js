@@ -5408,6 +5408,10 @@ postgres('SMS commitments on PostgreSQL', () => {
       if (gate === undefined) delete process.env.GATE_VISIT_HOLD; else process.env.GATE_VISIT_HOLD = gate;
     });
 
+    test('nothing booked that day: an empty day proves no cancellation', async () => {
+      expect((await promise('pull you off the schedule for tomorrow', { due_date: tomorrow })).sms_context.calendar).toBeUndefined();
+    });
+
     test('taken off and booked again the same day is not off', async () => {
       [{ id: visitId }] = await visit({ created_at: new Date(message.created_at.getTime() - 86400000) });
       await promise('pull you off the schedule for tomorrow', { due_date: tomorrow });
@@ -5436,6 +5440,7 @@ postgres('SMS commitments on PostgreSQL', () => {
 
     test.each([['be there tomorrow at 9 a.m.', false], ['pull you off the schedule for tomorrow', true]])('several homes: %s, stamped %s', async (words, stamped) => {
       await mockPg('customer_properties').insert({ id: randomUUID(), customer_id: message.customer_id, address_line1: '200 Example Lane', city: 'Sarasota', zip: '34236', active: true });
+      await visit();
       expect(Boolean((await promise(words, { due_date: tomorrow })).sms_context.calendar)).toBe(stamped);
     });
 

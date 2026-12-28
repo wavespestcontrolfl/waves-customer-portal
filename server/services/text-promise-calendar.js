@@ -133,7 +133,9 @@ function calendarPromise(item, message, previous = null) {
   if (unsureWhen(item, `${said} ${item.quote || ''}`)) return null;
   const sentAt = new Date(message.created_at);
   if (type === 'move') return movePromise(item, sentAt);
-  const day = statedDay(item, said, sentAt);
+  // "Cancel your Friday appointment today": today is when we do it, Friday is the visit.
+  const ofVisit = type === 'remove' && namesADay(item.description);
+  const day = ofVisit ? onlyDayIn(item.description, sentAt) || false : statedDay(item, said, sentAt);
   if (day === false) return null;
   return type === 'remove' ? { type, day } : visitPromise(day, said, sentAt, previous);
 }
@@ -172,11 +174,9 @@ const SERVICE = /\b(lawn|pest|termite|mosquito|rodent|tree|shrub|palm|flea|roach
 const LINES = ['pest|roach|flea|bed ?bug|ant', 'lawn|mow|turf', 'tree|shrub|palm'];
 const serviceIn = (words) => { const service = SERVICE.exec(words)?.[1].toLowerCase(); return service ? { service: LINES.find((line) => new RegExp(line, 'i').test(service)) || service } : {}; };
 const ofService = (service) => (query) => { if (service) query.whereRaw("COALESCE(service_type, '') ~* ?", [service]); };
-// False when the day holds visits and none is the service named: which one is meant is not known.
-async function holdsOneMeant(conn, { day, service, customerId, propertyId }) {
-  const that = () => liveVisits(conn, customerId, propertyId).where('scheduled_date', day);
-  return Boolean(await that().modify(ofService(service)).first('id')) || !await that().first('id');
-}
+// Is there one that day to take off? With none, an empty day would prove a cancellation nobody made.
+const holdsOneMeant = async (conn, { day, service, customerId, propertyId }) => Boolean(
+  await liveVisits(conn, customerId, propertyId).where('scheduled_date', day).modify(ofService(service)).first('id'));
 
 // Where the visits a move may be about stood when we promised it: [{ id, slot }]. {} when one was already moved or taken off
 // since the text (the reader runs a little later): the old time is gone, so nothing can be compared with it. "Move your

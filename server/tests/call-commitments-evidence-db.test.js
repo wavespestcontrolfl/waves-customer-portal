@@ -343,6 +343,17 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     expect((await cc.refreshFulfillment(db, w.call.id)).fulfilled).toBe(kept ? 1 : 0);
   });
 
+  test('no service named and two on the books: which one was meant is not known', async () => {
+    const { etDateString } = require('../utils/datetime-et');
+    const arrived = later(24 * 60);
+    const w = await world({ kind: 'technician_follow_up' });
+    await db('call_commitments').where({ id: w.commitment.id }).update({ due_at: arrived, description: 'come back and check' });
+    const old = { created_at: new Date(Date.now() - 20 * DAY), scheduled_date: etDateString(arrived) };
+    await visit(w, { ...old, arrived_at: arrived, service_type: 'Lawn Care' });
+    await visit(w, { ...old, scheduled_date: etDateString(new Date(arrived.getTime() + 20 * DAY)), service_type: 'Pest Control' });
+    expect((await cc.refreshFulfillment(db, w.call.id)).fulfilled).toBe(0);
+  });
+
   test('a visit staff booked while the caller was still on the line keeps a promise to schedule one', async () => {
     const w = await world({ kind: 'schedule_visit' });
     const v = await visit(w, { created_at: new Date(Date.now() - 3 * DAY + 45 * 1000) }); // 45 s into a 90 s call
