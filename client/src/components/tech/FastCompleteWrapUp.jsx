@@ -31,7 +31,7 @@ import {
   customTimeProblem,
   exclusionQuoteHref,
   normalizeSkipCardCharge,
-  sameDayExclusionPromptCopy,
+  promptsSameDayExclusion,
   previewRecheckWanted,
   skipCardChargeChoicesForRole,
   skipCardChargeHelperText,
@@ -267,7 +267,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
       ...spotFlagView,
       composerMeta: review.composerMeta, composer, previewStatus: review.previewStatus, onRetryPreview: review.retryPreview, request: (...a) => requestRef.current(...a),
       payerBanner: billing.payerBanner, confirmDialog,
-      visit1TrappingPrompt: sameDayExclusionPromptCopy(service) ? { href: exclusionQuoteHref(service), isAdmin, copy: sameDayExclusionPromptCopy(service) } : null,
+      visit1TrappingPrompt: promptsSameDayExclusion(service) ? { href: exclusionQuoteHref(service), isAdmin } : null,
     },
   };
 }
@@ -424,10 +424,7 @@ function Visit1TrappingPrompt({ prompt }) {
   if (!prompt) return null;
   return (
     <div className="tech-wrapup-block" role="region" aria-label="Same-day exclusion prompt">
-      <span className="tech-product-editor-label">Same-day exclusion follow-up</span>
-      <p className="tech-visit-muted">
-        {prompt.copy || 'Visit-1 trapping complete — quote or flag same-day rodent exclusion while on site so traps are not reset next month.'}
-      </p>
+      <span className="tech-product-editor-label">Quote exclusion today</span>
       {prompt.isAdmin && (
         <a
           className="ui-btn ui-btn-secondary tech-visit-action"
@@ -443,12 +440,11 @@ function Visit1TrappingPrompt({ prompt }) {
 }
 
 export function Visit1TrappingExclusionPrompt({ service }) {
-  const copy = sameDayExclusionPromptCopy(service);
-  if (!copy) return null;
+  if (!promptsSameDayExclusion(service)) return null;
   const isAdmin = getAdminUser()?.role === 'admin';
   return (
     <Visit1TrappingPrompt
-      prompt={{ href: exclusionQuoteHref(service), isAdmin, copy }}
+      prompt={{ href: exclusionQuoteHref(service), isAdmin }}
     />
   );
 }

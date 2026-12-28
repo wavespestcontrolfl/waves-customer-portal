@@ -91,13 +91,13 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     expect(amountBox('Tekko Pro IGR').value).toBe('');
 
     openLine('Suspend Polyzone');
-    const polyChip = screen.getByRole('button', { name: 'Use 2.2 fl oz · ~2 gal · 3,000 sq ft (Estimated)' });
+    const polyChip = screen.getByRole('button', { name: 'Use 2.2 fl oz · ~2 gal · 3,000 sq ft (estimate)' });
     fireEvent.click(polyChip);
     expect(amountBox('Suspend Polyzone').value).toBe('2.2');
     expect(unitBox('Suspend Polyzone').value).toBe('fl_oz');
 
     openLine('Tekko Pro IGR');
-    fireEvent.click(screen.getByRole('button', { name: 'Use 2 fl oz · ~2 gal · 3,000 sq ft (Estimated)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Use 2 fl oz · ~2 gal · 3,000 sq ft (estimate)' }));
     expect(amountBox('Tekko Pro IGR').value).toBe('2');
   });
 

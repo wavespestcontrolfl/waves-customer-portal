@@ -275,15 +275,8 @@ export function isRodentInspectionVisit(service) {
   return /rodent[_ ]*inspection/i.test(label) && !/exclusion|trapping/i.test(label);
 }
 
-export function sameDayExclusionPromptCopy(service) {
-  if (isVisit1RodentTrapping(service)) {
-    return 'Visit-1 trapping complete — quote or flag same-day rodent exclusion while on site so traps are not reset next month.';
-  }
-  if (isRodentInspectionVisit(service)) {
-    return 'Rodent inspection complete — quote whole-home exclusion while on site before leaving the driveway.';
-  }
-  return null;
-}
+/** Whether the visit asks for an exclusion quote before the technician leaves. */
+export const promptsSameDayExclusion = (service) => isVisit1RodentTrapping(service) || isRodentInspectionVisit(service);
 
 export function exclusionQuoteHref(service) {
   const params = new URLSearchParams({

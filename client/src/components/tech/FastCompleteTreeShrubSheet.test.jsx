@@ -993,31 +993,36 @@ describe('one-tap product helpers', () => {
     expect(isOnVisit('Heritage G')).toBe(true);
   });
 
-  test('Snapshot 1 cup/100 sq ft, 13-0-13 live 0.75 lb/100 sf cap, and Palm 1/2 lb chips fill only on tap', async () => {
+  test('Snapshot and palm feed open on this home\'s amount and follow it until one is typed; the 13-0-13 cap fills only on tap', async () => {
     await readyVisit(makeRequest({
       context: {
         ...CONTEXT,
         bedSqft: 2000,
+        bedSqftEstimated: true,
         monthProducts: [
           ...CONTEXT.monthProducts,
-          { productId: 'snapshot', method: 'granular_broadcast' },
+          { productId: 'snapshot', method: 'granular_broadcast', lastAmount: { totalAmount: 3, amountUnit: 'lb', serviceDate: '2026-09-01' } },
           { productId: 'orn', method: 'granular_broadcast' },
           { productId: 'palm812', method: 'granular_broadcast' },
         ],
       },
     }));
 
+    expect(isOnVisit('Snapshot 2.5 TG')).toBe(true);
     fireEvent.click(tile('Snapshot 2.5 TG'));
+    if (!isOnVisit('Snapshot 2.5 TG')) fireEvent.click(tile('Snapshot 2.5 TG'));
     const snapGroup = screen.getByRole('group', { name: 'Snapshot 2.5 TG' });
-    expect(within(snapGroup).getByLabelText('How much?').value).toBe('');
-    fireEvent.click(within(snapGroup).getByRole('button', { name: 'Use 6.8 lb · 1 cup/100 sq ft · 2,000 sq ft bed' }));
+    expect(within(snapGroup).getByLabelText('How much?').value).toBe('6.8');
+    expect(within(snapGroup).getByText('1 cup/100 sq ft · 2,000 sq ft bed (estimate)')).toBeTruthy();
+    fireEvent.change(within(snapGroup).getByLabelText('How much?'), { target: { value: '5' } });
+    fireEvent.click(within(snapGroup).getByRole('button', { name: 'Use 6.8 lb · 1 cup/100 sq ft · 2,000 sq ft bed (estimate)' }));
     expect(within(snapGroup).getByLabelText('How much?').value).toBe('6.8');
 
     fireEvent.click(tile('LESCO 13-0-13 60% PolyPlus Landscape'));
     const ornGroup = screen.getByRole('group', { name: 'LESCO 13-0-13 60% PolyPlus Landscape' });
     expect(within(ornGroup).getByLabelText('How much?').value).toBe('');
     expect(within(ornGroup).getByRole('button', { name: 'Use 15 lb · 0.75 lb/100 sq ft max · 2,000 sq ft' })).toBeTruthy();
-    fireEvent.change(within(ornGroup).getByLabelText('Treated square feet'), { target: { value: '800' } });
+    fireEvent.change(within(ornGroup).getByLabelText('Treated square feet (estimate)'), { target: { value: '800' } });
     fireEvent.click(within(ornGroup).getByRole('button', { name: 'Use 6 lb · 0.75 lb/100 sq ft max · 800 sq ft' }));
     expect(within(ornGroup).getByLabelText('How much?').value).toBe('6');
 
@@ -1025,8 +1030,10 @@ describe('one-tap product helpers', () => {
     const palmGroup = screen.getByRole('group', { name: 'LESCO 8-0-12 Palm & Tropical' });
     fireEvent.change(within(palmGroup).getByLabelText('Palm dose total count'), { target: { value: '5' } });
     fireEvent.change(within(palmGroup).getByLabelText('Palm dose large count'), { target: { value: '2' } });
-    fireEvent.click(within(palmGroup).getByRole('button', { name: 'Use 7 lb · 5 palms (0.5 lb small / 1 lb medium / 2 lb large)' }));
     expect(within(palmGroup).getByLabelText('How much?').value).toBe('7');
+    fireEvent.change(within(palmGroup).getByLabelText('How much?'), { target: { value: '6' } });
+    fireEvent.change(within(palmGroup).getByLabelText('Palm dose total count'), { target: { value: '8' } });
+    expect(within(palmGroup).getByLabelText('How much?').value).toBe('6');
 
     // Non-granular liquid palm products (Palm-Jet) never get granular lb chips or PalmDoseHelper.
     fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Palm-Jet' } });

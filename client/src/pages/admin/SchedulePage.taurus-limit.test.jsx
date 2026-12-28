@@ -66,6 +66,16 @@ afterEach(() => {
   localStorage.clear();
 });
 
+// Owner 2026-12-28: the Job tab not opened, the full form still starts on this home's own tanks, not a 240 ft home's.
+it.each([[150, '0.1', '0.781', false], [null, '0.3', '1.25', true]])('starts the outside tanks on the home\'s feet (%s)', async (feet, taurus, crosscheck, warns) => {
+  const pestBand = { status: 'target', galPer1000: 1.5, crosscheckPerGal: 0.625 };
+  await openPanel({ taurusYearly: ROOM, pestBand, pestSizing: { linearFtPerimeter: feet, linearFtSource: feet && 'property' } });
+  await screen.findByText('LESCO Crosscheck Plus');
+  const amounts = [...document.querySelectorAll('input')].map((input) => input.value);
+  expect(amounts).toEqual(expect.arrayContaining([taurus, crosscheck]));
+  expect(Boolean(screen.queryByText('Linear feet missing. Amounts are for 240 ft.'))).toBe(warns);
+});
+
 it('no application fits: seeds the mix without Taurus, keeps Crosscheck and the surfactant, and says why', async () => {
   await openPanel({ taurusYearly: FULL });
   await screen.findByText('LESCO Crosscheck Plus');

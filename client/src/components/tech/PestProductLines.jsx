@@ -9,7 +9,7 @@ import { hasAmount } from '../../lib/fast-complete-products';
 import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
 import { typedPatch } from '../../lib/fast-complete-voice-plan';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
-import { pestHomeSize, pickedFeetByStop, shownFeetByStop } from '../../lib/pest-tanks';
+import { feetEstimated, pestHomeSize, pickedFeetByStop, shownFeetByStop } from '../../lib/pest-tanks';
 import { LEVEL_NAMES, crosscheckWarning, eachGallon, gallonsPatches, levelPatches, pestAmountText, pestTankOf, rateText, sharesGallons, tapPatches, visitFeet } from '../../lib/pest-sheet-rows';
 import { needsLabel } from '../../lib/spray-gallons';
 import AmountTile, { useAmountTap } from './AmountTile';
@@ -26,6 +26,7 @@ function HomeFeetField({ rows, dosageCtx, locked, onScale }) {
   const id = useId();
   const { visitId, dosageHints } = dosageCtx;
   const [text, setText] = useState(() => String(visitFeet(dosageCtx) || ''));
+  const estimated = feetEstimated(dosageHints) && Number(text) === pestHomeSize(dosageHints).feet && !pickedFeetByStop.has(visitId);
   const change = (value) => {
     setText(value);
     const feet = Number(value);
@@ -40,7 +41,7 @@ function HomeFeetField({ rows, dosageCtx, locked, onScale }) {
   };
   return (
     <div className="tech-home-feet">
-      <label htmlFor={id} className="tech-product-editor-label">Feet around home</label>
+      <label htmlFor={id} className="tech-product-editor-label">{`Feet around home${estimated ? ' (estimate)' : ''}`}</label>
       <Input id={id} className="tech-visit-control" type="number" inputMode="numeric" min="20" max="2000" disabled={locked} value={text} onChange={(e) => change(e.target.value)} />
     </div>
   );
@@ -76,7 +77,7 @@ function SprayLine({ row, rows, each, editing, locked, onChange, onScale }) {
   const pick = (patch) => onScale(gallonsPatches(rows, row, each, patch));
   return (
     <>
-      <p className="tech-visit-muted">{rateText(row, each)}</p>
+      <p className="tech-visit-muted">{[rateText(row, each), !sharesGallons(rows, row) && row.sizeText].filter(Boolean).join(' · ')}</p>
       {!sharesGallons(rows, row) && (
         <>
           {row.levels && <LevelPicker row={row} rows={rows} each={each} locked={locked} onScale={onScale} />}

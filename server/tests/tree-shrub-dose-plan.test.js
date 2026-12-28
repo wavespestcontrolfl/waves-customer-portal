@@ -56,6 +56,15 @@ test('a small or zero bed staff measured stands over an older, larger estimate',
   expect(dose(none, 'palm').skip).toBeNull();
 });
 
+test('uses the size recorded for the address, then its estimate\'s, the same one the Complete sheet opens on', async () => {
+  const { bedSizeOf } = require('../services/tree-shrub-fast-context');
+  const priced = measured(home(), { estimateSizing: { bedSqFt: 800 } });
+  for (const [property, sqft] of [[priced, 800], [{ ...priced, bed_sqft: 1200 }, 1200]]) {
+    expect((await planFor(property)).beds).toEqual({ sqft, confirmed: false });
+    expect(await bedSizeOf(property, makeDb(property))).toEqual({ sqft, confirmed: false });
+  }
+});
+
 test('gives no amount without a bed size or palm sizes, and passes the count on file', async () => {
   const plan = await planFor(measured(home(), { estimateSizing: { palmCount: 6 } }));
   expect(dose(plan, 'snap')).toEqual({ productId: 'snap', ifNeeded: false, basis: 'beds', cups: '1 cup per 100 sq ft', skip: null });

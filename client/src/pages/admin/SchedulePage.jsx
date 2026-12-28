@@ -110,7 +110,8 @@ import StopLookFor from "../../components/admin/StopLookFor";
 import StopDocuments from "../../components/admin/StopDocument";
 import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
 import { outsideRowFields, tracedSprayFill } from "../../lib/outside-spray-rules";
-import { pickedFeetByStop, shownTanks } from "../../lib/pest-tanks";
+import { pickedFeetByStop } from "../../lib/pest-tanks";
+import { feetMissingNote, shownTanks } from "../../lib/pest-sheet-rows";
 import { bandOf, pestBandNote } from "../../lib/spray-gallons";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import JobCardLawnTreatment from "../../components/schedule/JobCardLawnTreatment";
@@ -13580,7 +13581,7 @@ export function CompletionPanel({
       return;
     }
     pestDefaultMixSeededRef.current = true;
-    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownTanks(service.id, protocolCompletionDefaults?.pestBand)), taurusYearly)
+    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownTanks(service.id, protocolCompletionDefaults)), taurusYearly)
       .filter(({ product }) => !protocolCompletionDefaultsRemovedIds.includes(String(product.id)))
       .map(({ product, totalAmount }) => ({
       // A regular pest visit's seeded rows start on their area (owner
@@ -19210,7 +19211,7 @@ export function CompletionPanel({
   const mixNotes = [quietLimit(taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,
     countChecked: protocolCompletionDefaultsSettled, service,
-  })), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults }), useMissedPicksNote(service, products, selectedProducts)].filter(Boolean);
+  })), feetMissingNote(selectedProducts, service.id, protocolCompletionDefaults), ...warned([termiteMixNote(service, selectedProducts)]), pestBandNote(selectedProducts, { cardDefaults: protocolCompletionDefaults }), useMissedPicksNote(service, products, selectedProducts)].filter(Boolean);
   if (isMobile) {
     const M = CP_M;
     const font = "'Roboto', Arial, sans-serif";

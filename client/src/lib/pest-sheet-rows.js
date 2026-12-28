@@ -7,7 +7,7 @@ import { TSP_PER_FL_OZ } from './measure-units';
 import { UNIT_CHOICES, hasAmount, rowAmount } from './fast-complete-products';
 import { gallonsOf } from './lawn-weed-gallons';
 import { flOzNumber } from './mix-amount';
-import { PER_GALLON, gallonsText, pestHomeSize, pickedFeetByStop, shownFeetByStop } from './pest-tanks';
+import { DEFAULT_HOME_FEET, PER_GALLON, gallonsText, isTested, pestHomeSize, pestTanks, pickedFeetByStop, shownFeetByStop } from './pest-tanks';
 import { gallonsPatch, perGallonOf } from './spray-gallons';
 
 // The protocol's indoor spray where ants are active: 10 g per gallon.
@@ -56,6 +56,22 @@ export function pestAmountText(row) {
 export function visitFeet({ visitId, dosageHints }) {
   const home = pestHomeSize(dosageHints);
   return pickedFeetByStop.get(visitId) || shownFeetByStop.get(visitId) || (home.known ? home.feet : null);
+}
+
+const fullFormFeet = (visitId, cardDefaults) => visitFeet({ visitId, dosageHints: cardDefaults?.pestSizing });
+
+/** The outside tanks the full form starts on. No feet known: a typical home's at a tested sprayer's own mix, else null (its standing amounts). */
+export function shownTanks(visitId, cardDefaults) {
+  const feet = fullFormFeet(visitId, cardDefaults);
+  const band = cardDefaults?.pestBand;
+  if (feet) return pestTanks(feet, band);
+  return isTested(band) ? pestTanks(DEFAULT_HOME_FEET, band) : null;
+}
+
+/** The full form's warning while its starting amounts are a typical home's, else null. */
+export function feetMissingNote(rows, visitId, cardDefaults) {
+  const typical = !fullFormFeet(visitId, cardDefaults) && rows.some((row) => row.pestDefaultMixProduct && row.totalAmountSeeded);
+  return typical ? `Linear feet missing. Amounts are for ${DEFAULT_HOME_FEET} ft.` : null;
 }
 
 /** The warning for more Crosscheck than its label allows on this home's band, else null (none at a nest, `atNest`). It never holds Complete (owner 2026-12-26). */

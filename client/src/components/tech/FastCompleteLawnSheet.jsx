@@ -124,7 +124,7 @@ import CustomerInfoCard from '../visit/CustomerInfoCard';
 import TechMowingDayCard from './TechMowingDayCard';
 import { LAWN_FINDINGS_TYPE } from '../../lib/lawn-fast-complete';
 import { detectServiceCategory } from '../../lib/service-colors';
-import { LAWN_DEFAULT_AREAS, knownLawnArea } from '../../lib/lawn-completion';
+import { LAWN_DEFAULT_AREAS, knownLawnArea, lawnEstimated } from '../../lib/lawn-completion';
 import { normalizeApplicationMethod } from '@application-method';
 import { defaultApplicationMethodForLine, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
@@ -906,6 +906,7 @@ function usePropertyAreaLifecycle() {
   return {
     data, refreshToken, refreshing, failed, settled, onMeasurements, onUnavailable, refresh,
     wholeLawn: Number(knownLawnArea(data?.areas?.lawn)) || null,
+    lawnEstimated: lawnEstimated(data?.areas?.lawn),
     blocked: refreshing || !settled,
   };
 }
@@ -2132,7 +2133,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
             />
           )}
           <ProductsSection
-            ctx={sheetCtx} newSod={newSod} weedMix={weedMix} chinch={chinchDecision} areas={areas} gov={gov} rows={rows} products={products} catalog={catalog} lawnSqft={lawnSqft} guide={guide} guideChecks={guideChecks} onGuideCheck={onGuideCheck} chinchTap={chinchTap} onChinchTap={onChinchTap} locked={locked || dictationPending} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} lawnSize={{ value: form.lawnSqft, wholeLawn: propertyAreas.wholeLawn, onChange: (value) => setField('lawnSqft', value) }}
+            ctx={sheetCtx} newSod={newSod} weedMix={weedMix} chinch={chinchDecision} areas={areas} gov={gov} rows={rows} products={products} catalog={catalog} lawnSqft={lawnSqft} guide={guide} guideChecks={guideChecks} onGuideCheck={onGuideCheck} chinchTap={chinchTap} onChinchTap={onChinchTap} locked={locked || dictationPending} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} lawnSize={{ value: form.lawnSqft, wholeLawn: propertyAreas.wholeLawn, estimated: propertyAreas.lawnEstimated, onChange: (value) => setField('lawnSqft', value) }}
             propertyAreasSlot={<PropertyServiceAreas request={request} serviceId={serviceId} serviceLine="lawn" disabled={locked || dictationPending} refreshToken={propertyAreas.refreshToken} onMeasurements={propertyAreas.onMeasurements} onUnavailable={propertyAreas.onUnavailable} />}
           />
           <TreatmentZoneMapSection eligible={service.traceEligible !== false} traced={traced} hasCurrent={ctx.hasCurrentTreatmentZone} hasPrior={ctx.hasPriorTreatmentZone} reusableOutline={ctx.reusableOutline} outlineReuse={outlineReuse} disabled={locked || dictationPending} onOpen={openTracer} />

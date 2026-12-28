@@ -86,8 +86,7 @@ export function gallonsText(gallons) {
 export const pickedFeetByStop = new Map();
 export const shownFeetByStop = new Map();
 export const isTested = (band) => band?.status === 'tested';
-/** The tanks the Job tab showed for this stop. Not opened: a typical home's at a tested sprayer's own mix, else null. */
-export function shownTanks(stopId, band = null) {
-  if (shownFeetByStop.has(stopId)) return pestTanks(shownFeetByStop.get(stopId), band);
-  return isTested(band) ? pestTanks(DEFAULT_HOME_FEET, band) : null;
-}
+
+// Feet someone saved for the home, or the county drew. The rest are the quote's, a roof outline or a guess from its square feet.
+const MEASURED_FEET = ['property', 'customer', 'county_walls'];
+export const feetEstimated = (hints) => pestHomeSize(hints).known && !(positive(hints.linearFtPerimeter) && MEASURED_FEET.includes(hints.linearFtSource));

@@ -68,7 +68,7 @@ import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
-  FOLLOW_UP_DEFAULT_HINT, INTEREST_OPTIONS, LOST_REASON_OPTIONS, OUTCOME_OPTIONS,
+  INTEREST_OPTIONS, LOST_REASON_OPTIONS, OUTCOME_OPTIONS,
   buildOutcomePayload, followUpApplies, followUpPayload, formFromRow, readOnlyReason, useRecordedOutcome, validationErrorOf,
 } from '../ConsultationOutcomeSheet';
 import { adminEstimateHref, customerEstimateHref } from '../admin/StickyActionBar';
@@ -518,7 +518,7 @@ function OutcomeSections({ form, locksOutcome, locked, followUpShown, onChange, 
         ))}
       </ChoiceSection>
       {followUpApplies(form.outcome) && (
-        <Field label="Call back on" help={FOLLOW_UP_DEFAULT_HINT} className="tech-visit-field">
+        <Field label="Call back on (optional)" className="tech-visit-field">
           <Input
             className="tech-visit-control"
             type="date"

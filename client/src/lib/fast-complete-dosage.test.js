@@ -12,7 +12,7 @@ import {
 describe('suggestedSpecialtyDose', () => {
   it('computes a mosquito plan’s single product at a gallon per 1,000 sq ft, and nothing on a visit with no spray', () => {
     const dose = (name, mix) => suggestedSpecialtyDose({ name }, { programKey: 'mosquito', dosageHints: { mosquitoAreaSqft: 1600, mosquitoAreaEstimated: true, mix }, propertySizedAutofill: true });
-    expect(dose('LESCO Crosscheck Plus', 'bifenthrin')).toEqual({ amount: '1.6', unit: 'fl_oz', label: '~1.6 gal · 1,600 sq ft (Estimated)' });
+    expect(dose('LESCO Crosscheck Plus', 'bifenthrin')).toEqual({ amount: '1.6', unit: 'fl_oz', label: '~1.6 gal · 1,600 sq ft (estimate)' });
     expect(dose('Suspend Polyzone', 'polyzone')).toMatchObject({ amount: '1.2' });
     expect([dose('Tekko Pro IGR', 'polyzone'), dose('Suspend Polyzone', 'none'), dose('LESCO Crosscheck Plus', 'callback')]).toEqual([null, null, null]);
   });
@@ -26,13 +26,13 @@ describe('suggestedSpecialtyDose', () => {
 
     const estimated = { mosquitoAreaSqft: 450, mosquitoAreaEstimated: true };
     expect(suggestedSpecialtyDose({ name: 'Suspend Polyzone' }, { programKey: 'mosquito', dosageHints: estimated }))
-      .toEqual({ amount: '0.6', unit: 'fl_oz', label: '~0.5 gal · 450 sq ft (Estimated)' });
+      .toEqual({ amount: '0.3', unit: 'fl_oz', label: '~0.3 gal · 450 sq ft (estimate)' });
 
     expect(suggestedSpecialtyDose({ name: 'Suspend Polyzone' }, { programKey: 'mosquito', dosageHints: { mosquitoAreaSqft: null } }))
       .toBeNull();
   });
 
-  it('computes standalone Fire Ant Topchoice (2 lb/1,000 sf, min 0.5 lb) and Tick (Crosscheck 0.5 + Tekko 0.66)', () => {
+  it('computes standalone Fire Ant Topchoice (2 lb/1,000 sf, never rounded up) and Tick (Crosscheck 0.5 + Tekko 0.66)', () => {
     expect(suggestedSpecialtyDose(
       { name: 'Topchoice Granular Insecticide' },
       { programKey: 'pest', visitReason: 'fire_ant_service', dosageHints: { lawnSqft: 6200, lawnSqftEstimated: false } },
@@ -41,7 +41,7 @@ describe('suggestedSpecialtyDose', () => {
     expect(suggestedSpecialtyDose(
       { name: 'Topchoice Granular Insecticide' },
       { programKey: 'pest', visitReason: 'fire_ant_service', dosageHints: { lawnSqft: 100, lawnSqftEstimated: true } },
-    )).toEqual({ amount: '0.5', unit: 'lb', label: '2 lb/1k · 100 sq ft (Estimated)' });
+    )).toEqual({ amount: '0.2', unit: 'lb', label: '2 lb/1k · 100 sq ft (estimate)' });
 
     expect(suggestedSpecialtyDose(
       { name: 'LESCO Crosscheck Plus' },

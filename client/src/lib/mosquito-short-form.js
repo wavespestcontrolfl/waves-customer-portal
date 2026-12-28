@@ -18,9 +18,11 @@ export const isMosquitoShortFormProfile = (profile) => shortForm.serviceKeys.inc
   && [undefined, null, '', MOSQUITO_EVENT_TYPE].includes(profile.findingsType);
 
 // ── the products ────────────────────────────────────────────────────────────
-const round1 = (value) => Math.round(value * 10) / 10;
+// Down, so the planned water never carries more than the label's share for the yard.
+const floor1 = (value) => Math.floor(value * 10 + 1e-9) / 10;
 // Ounces keep hundredths: 0.75 fl oz a gallon must never read 0.8.
 const round2 = (value) => Math.round(value * 100) / 100;
+const floor2 = (value) => Math.floor(value * 100 + 1e-9) / 100;
 const sameName = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 
 /**
@@ -44,7 +46,7 @@ export const protocolRows = (products, mix, yardSqft = null) => mosquitoMixFor(m
   return [{ product, productId: product.id, name: product.name, ...line }];
 });
 
-const plannedTank = (mixRate, gallons) => ({ plannedGallons: gallons, totalAmount: gallons ? String(round2(gallons * mixRate)) : '' });
+const plannedTank = (mixRate, gallons) => ({ plannedGallons: gallons, totalAmount: gallons ? String(floor2(gallons * mixRate)) : '' });
 
 /** What another yard size changes: the planned gallons, and the amounts still worked out from them. */
 export function yardPatches(rows, yardSqft, mix) {
@@ -55,7 +57,7 @@ export function yardPatches(rows, yardSqft, mix) {
 }
 
 /** The barrier tank for this many sprayed square feet, in gallons, or null when the size is not known or nothing is sprayed. */
-export const tankGallons = (yardSqft, mix) => (Number(yardSqft) > 0 && mosquitoMixFor(mix).sqftPerGallon ? Math.max(0.1, round1(Number(yardSqft) / mosquitoMixFor(mix).sqftPerGallon)) : null);
+export const tankGallons = (yardSqft, mix) => (Number(yardSqft) > 0 && mosquitoMixFor(mix).sqftPerGallon ? floor1(Number(yardSqft) / mosquitoMixFor(mix).sqftPerGallon) || null : null);
 
 /** What the record gets for one row, or null while its amount is missing. */
 export function rowAmount(row) {
