@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, renderHook } from "@testing-library/react";
-import { beginTabTiming, tabTimingSummary, useTabReady, useTabTimingSession } from "./useMobileTabTiming";
+import { beginTabTiming, tabTimingSummary, takeTabTimings, useTabReady, useTabTimingSession } from "./useMobileTabTiming";
 
 let now;
 beforeEach(() => {
@@ -63,4 +63,16 @@ it("keeps a tap across the route boundary while the same account is verified aga
   now = 239;
   renderHook(() => useTabReady("schedule", true));
   expect(tabTimingSummary()).toEqual([{ name: "Schedule", count: 1, median: 239, p95: null }]);
+});
+
+it("hands each measured open over once, and none of the last account's", () => {
+  const session = renderHook((staff) => useTabTimingSession(staff), { initialProps: "handover-a" });
+  const open = (ms) => { beginTabTiming("schedule"); now += ms; renderHook(() => useTabReady("schedule", true)); };
+  open(120);
+  open(80);
+  expect(takeTabTimings()).toEqual([{ screen: "schedule", ms: 120 }, { screen: "schedule", ms: 80 }]);
+  expect(takeTabTimings()).toBeUndefined();
+  open(50);
+  session.rerender("handover-b");
+  expect(takeTabTimings()).toBeUndefined();
 });

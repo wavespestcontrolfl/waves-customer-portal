@@ -31317,7 +31317,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/lib/adminUsage.js",
-        "line": 223,
+        "line": 227,
         "handler": "flushPendingBeacon"
       },
       "operation": {
@@ -31325,16 +31325,16 @@
         "endpoint": "/admin/usage/track",
         "resolution": "literal_or_template"
       },
-      "fingerprint": "tKr5bgqnfpZHUKhmpcCXzAKdVs-_QEUqB3LOy2yMhVE",
+      "fingerprint": "kUv4PG4V-1JB1MRd0qqexVEbbdDXoh02zp4eQuOrhOk",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "tKr5bgqnfpZHUKhmpcCXzAKdVs-_QEUqB3LOy2yMhVE",
+      "reviewedFingerprint": "kUv4PG4V-1JB1MRd0qqexVEbbdDXoh02zp4eQuOrhOk",
       "tools": [],
       "evidence": [
         "client/src/lib/adminUsage.test.js",
         "server/tests/admin-usage-routes.test.js"
       ],
       "exception": {
-        "review": "Staff usage beacon (Settings, Portal Usage; tab reload logging, owner 2026-11-19 option A). Any signed-in staff account (adminAuthenticate + requireTechOrAdmin at router level, server/routes/admin-usage.js). POST /admin/usage/track. The body holds the page key, the ID-stripped path, a tab slug and the navigation source, plus what the tab runs: its build tag, the start time and build of the newest server it has heard from, and the code name of what kept its last page move from reloading it. From those four tab fields the route stores only whether the tab's build is out of date (stale_build) and, for such a tab, the code name when it is on a fixed list (reload_hold). No customer data.",
+        "review": "Staff usage beacon (Settings, Portal Usage; tab reload logging, owner 2026-11-19 option A). Any signed-in staff account (adminAuthenticate + requireTechOrAdmin at router level, server/routes/admin-usage.js). POST /admin/usage/track. The body holds the page key, the ID-stripped path, a tab slug and the navigation source, plus what the tab runs: its build tag, the start time and build of the newest server it has heard from, and the code name of what kept its last page move from reloading it. From those four tab fields the route stores only whether the tab's build is out of date (stale_build) and, for such a tab, the code name when it is on a fixed list (reload_hold). It also carries how long the phone's bottom-tab screens took to open (a known screen id and milliseconds), which go to the server log only. No customer data.",
         "reason": "A background page-view record that the staff layout sends by itself after a page move. No person triggers it and it changes nothing on screen. Not an Intelligence Bar capability."
       }
     },
