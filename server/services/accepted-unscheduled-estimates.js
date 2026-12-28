@@ -8,7 +8,7 @@
 const { excludeAssessmentBookings } = require('./assessment-booking');
 const { isReService } = require('./re-service');
 const { etDateString } = require('../utils/datetime-et');
-const { loadCustomerLeft } = require('./customer-stages');
+const { loadCustomerLeft, quoteCustomerLeftSql } = require('./customer-stages');
 
 const TERMINAL_UNBOOKED_STATUSES = Object.freeze(['cancelled', 'rescheduled', 'skipped', 'no_show']);
 const ACCEPT_WINDOW_SLACK_MS = 60 * 60 * 1000;
@@ -134,15 +134,17 @@ async function findAcceptedUnscheduledIds(conn, estimates = []) {
 /**
  * The open (sent or viewed) estimates whose customer has booked since the quote went out, as a Set of ids: a live or
  * completed non-assessment visit that names the estimate, or that the customer booked after it was sent. Those leave
- * the staff call lists, as the automatic follow-ups already stop (estimate-conversion-guard.js). A failed read throws.
+ * the staff call lists, as the automatic follow-ups already stop (estimate-conversion-guard.js). So does a quote whose
+ * customer has left since (quoteCustomerLeftSql, owner 2026-12-28). A failed read throws.
  */
 async function findBookedSinceSentIds(conn, estimates = []) {
   const open = estimates.filter((e) => ['sent', 'viewed'].includes(e.status) && e.sent_at);
   if (!open.length) return new Set();
   const visits = await loadCandidateVisits(conn, open, new Set());
+  const left = new Set(await conn('estimates').whereIn('id', open.map((e) => e.id)).whereRaw(quoteCustomerLeftSql('estimates')).pluck('id'));
   const bookedSince = (e, v) => String(v.source_estimate_id || '') === String(e.id)
     || (!!e.customer_id && v.customer_id === e.customer_id && new Date(v.created_at) > new Date(e.sent_at));
-  return new Set(open.filter((e) => visits.some((v) => bookedSince(e, v))).map((e) => e.id));
+  return new Set(open.filter((e) => left.has(e.id) || visits.some((v) => bookedSince(e, v))).map((e) => e.id));
 }
 
 async function safeFindAcceptedUnscheduledIds(conn, estimates, logger) {

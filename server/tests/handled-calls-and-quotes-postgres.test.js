@@ -17,6 +17,10 @@ const logger = require('../services/logger');
 const { listHeldVisits, dismissHeldVisit } = require('../services/call-held-visits');
 const { handledByEstimateId, lastCalledAtByEstimateId } = require('../services/estimate-call-list');
 const { findAcceptedUnscheduledIds, findBookedSinceSentIds } = require('../services/accepted-unscheduled-estimates');
+const { churnedAfter, quoteCustomerLeftSql } = require('../services/customer-stages');
+const { leadsWaitingForEstimate, loadStaleDraftsBucket } = require('../services/lead-followup-queue');
+const { loadActionableUnsentDrafts } = require('../services/estimate-stuck-alert');
+const { _private: { loadUnkeptPromises } } = require('../services/promised-estimate-watcher');
 const { etDateString } = require('../utils/datetime-et');
 
 const SKIP = !process.env.DATABASE_URL;
@@ -323,6 +327,72 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
       const open = await quote(null);
       await visit(await customer(), { source_estimate_id: open });
       expect([...await findBookedSinceSentIds(mockTrx, await rows())]).toEqual([open]);
+    });
+  });
+
+  describe('a customer who left (owner 2026-12-28)', () => {
+    const leaves = (id, at) => mockTrx('customers').where({ id }).update({ pipeline_stage: 'churned', active: false, churned_at: etDateString(at), pipeline_stage_changed_at: at });
+    const chased = async (id) => !(await findBookedSinceSentIds(mockTrx, await mockTrx('estimates').where({ id }))).has(id);
+
+    test('their open quote is off the call lists, until they open it again', async () => {
+      const id = await customer();
+      const open = await quote(id, { status: 'viewed', viewed_at: hours(-20), created_at: hours(-31) });
+      expect(await chased(open)).toBe(true);
+      await leaves(id, hours(-2));
+      expect(await chased(open)).toBe(false);
+      await mockTrx('estimates').where({ id: open }).update({ last_viewed_at: hours(-1) });
+      expect(await chased(open)).toBe(true);
+    });
+
+    test('a quote made after they left, or for a customer who came back, is still chased', async () => {
+      const id = await customer();
+      await leaves(id, hours(-50));
+      const open = await quote(id, { created_at: hours(-31) });
+      expect(await chased(open)).toBe(true);
+      await leaves(id, hours(-1));
+      expect(await chased(open)).toBe(false);
+      await mockTrx('customers').where({ id }).update({ pipeline_stage: 'active_customer' });
+      expect(await chased(open)).toBe(true);
+    });
+
+    test('SQL and JS give the same answer around the day they left', async () => {
+      const id = await customer();
+      for (const sent of [-72, -49, -24, -3, -1, 0]) {
+        const [open, at] = [await quote(id, { sent_at: hours(sent), created_at: hours(sent) }), hours(-2)];
+        await leaves(id, at);
+        const { left } = await mockTrx('estimates').where({ id: open }).first(mockTrx.raw(`${quoteCustomerLeftSql('estimates')} AS left`));
+        expect(left).toBe(!!churnedAfter(await mockTrx('customers').where({ id }).first(), hours(sent)));
+      }
+    });
+
+    test('their lead and its unsent draft stop waiting, until they call again', async () => {
+      const id = await customer();
+      const [leadId, draft] = [randomUUID(), await quote(id, { status: 'draft', sent_at: null, created_at: hours(-40), monthly_total: 40, address: '1 Test Way', customer_phone: '+12025550123', delivered: false })];
+      await mockTrx('leads').insert({ id: leadId, customer_id: id, first_name: 'Fixture', last_name: 'Caller', phone: '+12025550123', status: 'new', created_at: hours(-40) });
+      const waits = async () => (await (await leadsWaitingForEstimate(mockTrx)).query.where('l.id', leadId).select('l.id')).length;
+      const drafts = async () => [
+        (await loadActionableUnsentDrafts({ conn: mockTrx, now })).some((row) => row.id === draft),
+        (await loadStaleDraftsBucket(mockTrx, now)).some((row) => row.estimateId === draft),
+      ];
+      await mockTrx('customers').where({ id }).update({ pipeline_stage: 'new_lead' });
+      expect(await waits()).toBe(1);
+      await mockTrx('leads').where({ id: leadId }).update({ estimate_id: draft });
+      expect(await drafts()).toEqual([true, true]);
+      await leaves(id, hours(-2));
+      expect(await waits()).toBe(0);
+      expect(await drafts()).toEqual([false, false]);
+      await mockTrx('sms_log').insert({ customer_id: id, direction: 'inbound', from_phone: '+12025550123', to_phone: '+12025550100', message_body: 'Fixture', created_at: hours(-1) });
+      expect(await waits()).toBe(1);
+    });
+
+    test('an estimate promised on a call is not owed once they left', async () => {
+      const id = await customer();
+      const callId = await call(id, {});
+      await mockTrx('call_log').where({ id: callId }).update({ created_at: hours(-60), ai_extraction_enriched: JSON.stringify({ service_request: { quote_promised: true } }) });
+      const owed = async () => (await loadUnkeptPromises(mockTrx, { limit: null })).some((row) => row.id === callId);
+      expect(await owed()).toBe(true);
+      await leaves(id, hours(-2));
+      expect(await owed()).toBe(false);
     });
   });
 

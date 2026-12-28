@@ -19,7 +19,7 @@ const logger = require('./logger');
 const { leadFollowupWinbackLive, followupEmailsAutoLive } = require('../config/feature-gates');
 const { hasRecentCrossQueueMarketingEmail, autoWinbackLeadQuietBlock } = require('./followup-emails-auto');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
-const { CUSTOMER_STAGES } = require('./customer-stages');
+const { CUSTOMER_STAGES, leadCustomerLeftSql } = require('./customer-stages');
 const { NON_LIVE_APPOINTMENT_STATUSES } = require('./estimate-conversion-guard');
 const { checkStaffDnc, REASONS: EMAIL_ELIGIBILITY_REASONS } = require('./email-division/eligibility');
 const { isValidEmail, isInternalEmailRecipient, normalizeEmail } = require('../utils/internal-email-recipients');
@@ -225,7 +225,7 @@ async function loadStaleDraftsBucket(conn, now) {
     })
     .whereNull('l.deleted_at')
     .whereNull('l.converted_at')
-    .whereRaw('COALESCE(l.is_commercial, false) = false')
+    .whereRaw(`COALESCE(l.is_commercial, false) = false AND NOT ${leadCustomerLeftSql('l')}`)
     .whereIn('l.status', OPEN_LEAD_STATUSES)
     .where('e.status', 'draft')
     .whereNull('e.sent_at')
@@ -311,6 +311,7 @@ async function leadsWaitingForEstimate(conn) {
   const query = conn('leads as l')
     .whereNull('l.deleted_at')
     .whereNull('l.converted_at')
+    .whereRaw(`NOT ${leadCustomerLeftSql('l')}`)
     .whereIn('l.status', ['new', 'contacted'])
     .whereNotExists(function noSentEstimate() {
       this.select(1)

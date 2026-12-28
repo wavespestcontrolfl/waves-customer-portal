@@ -55,6 +55,16 @@ function churnedAfter(customer, since) {
   return changedAt > from ? changedAt : null;
 }
 
+// The same rule in SQL, true when the customer in `customerCol` has left since `sinceSql` (both trusted column SQL).
+const customerLeftSql = (customerCol, sinceSql) => `EXISTS (SELECT 1 FROM customers left_c WHERE left_c.id = ${customerCol}
+  AND left_c.pipeline_stage = 'churned' AND (left_c.churned_at > (${sinceSql} AT TIME ZONE 'America/New_York')::date
+    OR (left_c.churned_at = (${sinceSql} AT TIME ZONE 'America/New_York')::date AND left_c.pipeline_stage_changed_at > ${sinceSql})))`;
+// A quote or a lead (`t` is its table or alias) nobody chases any more: its customer has left since they last had to do
+// with it. Opening the quote, calling or texting us after leaving is somebody coming back, so it counts again.
+const quoteCustomerLeftSql = (t) => customerLeftSql(`${t}.customer_id`, `GREATEST(${t}.created_at, ${t}.sent_at, ${t}.viewed_at, ${t}.last_viewed_at)`);
+const leadCustomerLeftSql = (t) => customerLeftSql(`${t}.customer_id`, `GREATEST(${t}.created_at, ${['call_log', 'sms_log']
+  .map((log) => `(SELECT MAX(wrote.created_at) FROM ${log} wrote WHERE wrote.customer_id = ${t}.customer_id AND wrote.direction = 'inbound')`).join(', ')})`);
+
 // Marks each call_log row ({ customer_id, created_at }) whose linked customer has left since the call with
 // `customer_left_at`: nothing agreed on it is still to be booked (owner 2026-12-28). A call after the churn (a
 // customer coming back) and an unlinked call are never marked. Returns the same rows.
@@ -191,7 +201,7 @@ async function promoteCustomerOnBooking(database, customerId, { serviceType = nu
 }
 
 module.exports = {
-  churnedAfter, loadCustomerLeft,
+  churnedAfter, loadCustomerLeft, quoteCustomerLeftSql, leadCustomerLeftSql,
   CUSTOMER_STAGES, FORMER_CUSTOMER_STAGES, ALL_PIPELINE_STAGES, whereLiveCustomer,
   CONVERSION_DATE_SQL, stageLifecycleStamps, promoteCustomerOnBooking,
 };
