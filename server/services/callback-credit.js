@@ -53,12 +53,15 @@ const VISIT_IS_CALLBACK_SQL = (alias) => `(${alias}.is_callback IS TRUE OR (${al
 const STREET_WORDS_SQL = Object.entries({ ...STREET_SUFFIX_CANON, ...DIRECTIONAL_CANON })
   .filter(([word, spelled]) => word !== spelled).map(([word, spelled]) => `('${word}', '${spelled}')`).join(', ');
 const UNIT_WORDS_SQL = [...UNIT_DESIGNATOR_WORDS].map((word) => `'${word}'`).join(', ');
-const ADDRESS_SQL = (line, zip, city) => `(SELECT concat_ws('|', string_agg(COALESCE(known.spelled, part.word), ' ' ORDER BY part.at) FILTER (WHERE NOT part.in_unit),
-               COALESCE(string_agg(DISTINCT part.word, ' ' ORDER BY part.word) FILTER (WHERE part.in_unit), ''), COALESCE(NULLIF(left(btrim(${zip}), 5), ''), lower(btrim(${city})), ''))
-             FROM (SELECT w.word, w.at, bool_or(w.word IN (${UNIT_WORDS_SQL})) OVER (ORDER BY w.at) AS in_unit
-                     FROM regexp_split_to_table(lower(replace(concat_ws(' unit ', ${line}1, NULLIF(btrim(${line}2), '')), '#', ' unit ')), '[^a-z0-9]+') WITH ORDINALITY w(word, at)) part
-             LEFT JOIN (VALUES ${STREET_WORDS_SQL}) known(word, spelled) ON known.word = part.word
-            WHERE part.word <> '' AND part.word NOT IN (${UNIT_WORDS_SQL}))`;
+const ADDRESS_SQL = (line, zip, city) => `(SELECT concat_ws('|', words.street, concat_ws(' ', words.unit, NULLIF(words.line2, words.unit)), COALESCE(NULLIF(left(btrim(${zip}), 5), ''), lower(btrim(${city})), ''))
+             FROM (SELECT string_agg(COALESCE(known.spelled, part.word), ' ' ORDER BY part.at) FILTER (WHERE part.line = 1 AND NOT part.in_unit) AS street,
+                          string_agg(part.word, ' ' ORDER BY part.at) FILTER (WHERE part.line = 1 AND part.in_unit) AS unit,
+                          string_agg(part.word, ' ' ORDER BY part.at) FILTER (WHERE part.line = 2) AS line2
+                     FROM (SELECT l.line, w.word, w.at, bool_or(w.word IN (${UNIT_WORDS_SQL})) OVER (PARTITION BY l.line ORDER BY w.at) AS in_unit
+                             FROM (VALUES (1, ${line}1), (2, ${line}2)) l(line, text)
+                            CROSS JOIN LATERAL regexp_split_to_table(lower(replace(l.text, '#', ' unit ')), '[^a-z0-9]+') WITH ORDINALITY w(word, at)) part
+                     LEFT JOIN (VALUES ${STREET_WORDS_SQL}) known(word, spelled) ON known.word = part.word
+                    WHERE part.word <> '' AND part.word NOT IN (${UNIT_WORDS_SQL})) words)`;
 // SQL for the home a visit was at, as text. The address saved on it comes first, because a customer's move changes their
 // property in place and leaves finished visits at the old address: it is the customer's property there, or the address itself
 // when they have none. With no saved address it is the visit's property, else the customer's primary home

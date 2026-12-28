@@ -161,7 +161,7 @@ postgres('the visit a re-service puts right (real Postgres)', () => {
     expect([...await callbacks('2069-04-01', '2069-04-30')]).toEqual([[owner, 1]]);
   });
 
-  test.each([['E', 'East'], ['Dr', 'Drive']])('Unit %s is not Unit %s', async (short, long) => {
+  test.each([['E', 'East'], ['Dr', 'Drive'], ['A-12', '12-A'], ['1-1', '1']])('Unit %s is not Unit %s', async (short, long) => {
     const c = await customer();
     await home(c, '5 Bay Dr', { address_line2: `Unit ${short}`, is_primary: true });
     await visit(c, '2041-03-20', { service_address_line1: '5 Bay Dr', service_address_line2: `Unit ${long}`, service_address_zip: '00000' });
