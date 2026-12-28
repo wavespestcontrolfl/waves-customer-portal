@@ -174,10 +174,18 @@ async function askBar(holder, body, wallet, spoken) {
   return { status: 200, body: { spokenLimit: true, taskId: wallet.taskId } };
 }
 
+const repeatIt = (words, lateFrom) => ({ answer: { say: Late.sayAgain({ words, at: lateFrom }), ends: null, again: true } });
+
 /** Late words that did not run: he hears them, and says them once more. */
 async function sayAgain({ seq, words, lateFrom, startedAt, taskId = null }) {
   await db('glasses_commands').where({ seq }).update({ outcome: 'say_again', task_id: taskId, total_ms: Date.now() - startedAt });
-  return { answer: { say: Late.sayAgain({ words, at: lateFrom }), ends: null, again: true } };
+  return repeatIt(words, lateFrom);
+}
+
+/** The same id once more: it runs nothing. When the answer "say it again" was lost on its way, he gets it now. */
+async function hadAlready(holder, { id, words, lateFrom }) {
+  const first = await db('glasses_commands').where({ pass_id: holder.passId, request_id: id }).first('outcome');
+  return lateFrom && first?.outcome === 'say_again' ? repeatIt(words, lateFrom) : { answer: { say: Late.fromEarlier(lateFrom, SAY.repeat), ends: 'phone' } };
 }
 
 /** Whether late words came to nothing: they asked for a change that may not run late, or they need an answer from him. The
@@ -196,8 +204,7 @@ async function run(holder, { id, words, visitId, photoAt, lateFrom }) {
   if (sos && !lateFrom) return answerSos(holder, sos, { id, words, visitId });
   const startedAt = Date.now();
   const [row] = await db('glasses_commands').insert({ pass_id: holder.passId, request_id: id }).onConflict(['pass_id', 'request_id']).ignore().returning('seq');
-  const told = (say) => Late.fromEarlier(lateFrom, say);
-  if (!row) return { answer: { say: told(SAY.repeat), ends: 'phone' } };
+  if (!row) return hadAlready(holder, { id, words, lateFrom });
   if (!Late.mayRun({ words, visitId, at: lateFrom })) return sayAgain({ seq: row.seq, words, lateFrom, startedAt });
   if (Undo.asked(words)) {
     const undone = await Undo.answer(holder);
@@ -221,7 +228,7 @@ async function run(holder, { id, words, visitId, photoAt, lateFrom }) {
   if (await cameTooLate(holder, earlier, answer, answered.body.pendingActions)) return sayAgain({ seq: row.seq, words, lateFrom, startedAt, taskId });
   await db('glasses_commands').where({ seq: row.seq }).update({ ...logged(answer), task_id: taskId, total_ms: Date.now() - startedAt });
   return { seq: row.seq, asksAloud: answer.asksAloud === true,
-    answer: { say: told(answer.say), ends: answer.ends, ...(answer.cardId ? { cardId: answer.cardId, cardHash: answer.cardHash } : {}) } };
+    answer: { say: Late.fromEarlier(lateFrom, answer.say), ends: answer.ends, ...(answer.cardId ? { cardId: answer.cardId, cardHash: answer.cardHash } : {}) } };
 }
 
 /** This answer goes to a phone that still waits. Only a question he hears may be answered by the next command. */

@@ -60,6 +60,12 @@ function refusal(earlier, { name, input }) {
   return REFUSED;
 }
 
+/** Every tool the model asks for, before the bar's other checks: one that they stop first was asked for all the same. */
+function noted(earlier, toolUses) {
+  if (earlier?.at) toolUses.filter(({ name }) => require('./intelligence-bar/action-registry').actions.get(name)?.approval).forEach((toolUse) => refusal(earlier, toolUse));
+  return toolUses;
+}
+
 const since = (at) => `${etDateString(new Date(at)) === etDateString() ? '' : `${formatETDay(new Date(at))}, `}${formatETTime(new Date(at))}`;
 
 /** Said before the answer of a late command, so he knows which one it is. */
@@ -72,4 +78,4 @@ function sayAgain({ words, at }) {
   return `${what} Say it again if you still want it.`;
 }
 
-module.exports = { mayRun, refusal, fromEarlier, sayAgain };
+module.exports = { mayRun, refusal, noted, fromEarlier, sayAgain };

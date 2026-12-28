@@ -332,12 +332,15 @@ suite('commands from the glasses', () => {
         expect(mockModel).toHaveBeenCalledTimes(asked);
       }, 30000);
 
-      test('whatever the model makes of allowed words, another change is refused, the card beside it is taken back, and he says it again', async () => {
+      test.each([['first', true], ['after the card', false]])('whatever the model makes of allowed words, another change, asked for %s, is refused, the card beside it is taken back, and he says it again', async (_order, isFirst) => {
         const { id: customer, visitId } = await visitFor('Ivy');
         const text = `House note for Ivy ${name}: the gate sticks, and Friday fits better`;
         const before = await waiting();
-        mockModel.mockResolvedValueOnce(uses('discover_capabilities', { query: 'assign technician' })).mockResolvedValueOnce(uses('assign_technician', { service_ids: [visitId], technician_name: 'Synthetic glasses owner' }))
-          .mockResolvedValueOnce(uses('discover_capabilities', { query: 'house note' })).mockResolvedValueOnce(note(customer)).mockResolvedValue(words('Both wait on the card.'));
+        const find = (query) => uses('discover_capabilities', { query });
+        const other = uses('assign_technician', { service_ids: [visitId], technician_name: 'Synthetic glasses owner' });
+        mockModel.mockResolvedValueOnce(find('house note')).mockResolvedValueOnce(find('assign technician'));
+        for (const step of isFirst ? [other, note(customer)] : [note(customer), other]) mockModel.mockResolvedValueOnce(step);
+        mockModel.mockResolvedValue(words('Both wait on the card.'));
         const { body } = await late(text);
         mockModel.mockReset();
         expect(body).toMatchObject({ again: true, ends: null, say: expect.stringContaining('Nothing was done.') });
@@ -345,6 +348,14 @@ suite('commands from the glasses', () => {
         expect(await waiting()).toBe(before);
         expect((await rows())[0]).toMatchObject({ outcome: 'say_again' });
       }, 30000);
+
+      test('the answer "say it again" was lost on its way: the same id gets it once more and runs nothing', async () => {
+        const id = uuid(), text = 'Email Ida that I finished the treatment';
+        const { body } = await late(text, { id });
+        expect(body).toMatchObject({ again: true });
+        expect((await late(text, { id })).body).toMatchObject({ again: true, ends: null, say: expect.stringContaining(`You said: ${text}. Nothing was done.`) });
+        expect(mockModel).not.toHaveBeenCalled();
+      });
 
       test('a late command that needs an answer is said again: his next words are for now', async () => {
         mockModel.mockResolvedValueOnce(words('Which house do you mean?'));

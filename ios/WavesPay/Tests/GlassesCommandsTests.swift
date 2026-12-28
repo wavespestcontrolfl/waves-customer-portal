@@ -164,6 +164,25 @@ final class GlassesCommandsTests: XCTestCase {
         XCTAssertEqual(rig.door.asked.last?.door, "press")
     }
 
+    func testKeptWordsWaitUntilWavesHasFinishedSpeaking() async {
+        let rig = rig()
+        rig.bridge.commands.kept.mayKeep = true
+        rig.door.trouble = .noSignal
+        await hold(rig, "What did we use last month")
+        await until { rig.mouth.said.contains("I kept it and will send it later.") }
+        await finished(rig)
+        await until { !rig.bridge.isSpeaking }
+        let alert = (1...40).map { "Line \($0)." }
+        let reading = Task { await rig.bridge.sayToGlasses(alert) { true } }
+        await until { rig.bridge.isSpeaking }
+        rig.door.trouble = nil
+        rig.door.answers = ["command": ["say": "Fixol.", "keep": true]]
+        let said = await reading.value
+        XCTAssertEqual(said, alert.count, "A kept command cut the alert short.")
+        await until { rig.mouth.said.last == "Fixol." }
+        XCTAssertTrue(rig.bridge.commands.kept.list.isEmpty)
+    }
+
     func testNothingIsKeptBeforeWavesSaidThatItMayBe() async {
         let rig = rig()
         rig.door.trouble = .noSignal

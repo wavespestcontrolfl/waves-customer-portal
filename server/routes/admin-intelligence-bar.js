@@ -92,6 +92,7 @@ const {
 const { outsideWritePins } = require('../services/intelligence-bar/outside-write-pins');
 const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const OwnerDirect = require('../services/intelligence-bar/owner-direct');
+const LateWords = require('../services/glasses-late-words');
 const PendingActions = require('../services/intelligence-bar/pending-actions');
 const VoiceWaiting = require('../services/intelligence-bar/voice-waiting');
 const { isToolFailure, recordToolOutcome, executionOutcome, TRANSIENT_FROZEN_REASONS } = require('../services/intelligence-bar/outcomes');
@@ -4023,7 +4024,7 @@ function canReadOwnerAlerts(req, context) {
 // A change the model asks for. For words said earlier, with no signal, only a house note or the finish of that visit gets
 // a card (services/glasses-late-words.js). The short path makes only other changes, so it takes no such words.
 async function proposeForModel(request) {
-  const tooLate = require('../services/glasses-late-words').refusal(request.req.spokenEarlier, request.toolUse);
+  const tooLate = LateWords.refusal(request.req.spokenEarlier, request.toolUse);
   return tooLate ? { failed: true, modelResult: tooLate } : proposePendingWrite(request);
 }
 
@@ -4552,7 +4553,7 @@ Write tools (creating/updating customers, scheduling, sending SMS, etc.) do NOT 
 
       // Execute all tool calls using context-aware router
       const results = [];
-      for (const toolUse of toolUses) {
+      for (const toolUse of LateWords.noted(req.spokenEarlier, toolUses)) {
         // PII-bearing tool inputs (name/phone/email/address/SMS search terms) — log keys only
         // Outside-service writes too (Codex r1 on #5275, P1): assign_sentry_issue
         // takes an account email, and their scope is 'none' so they are never

@@ -183,7 +183,7 @@ final class GlassesCommands {
     // True when it is through, and the next one may go.
     private func sendOldest() async -> Bool {
         kept.dropOld()
-        guard mayTalk, !bridge.isBusyForAlerts, let said = kept.list.first(where: { !onTheirWay.contains($0.id) }) else { return false }
+        guard mayTalk, !bridge.isBusyForAlerts, !bridge.isSpeaking, let said = kept.list.first(where: { !onTheirWay.contains($0.id) }) else { return false }
         take(outOfTime: {}) { [self] mine in await answer(said, late: true, mine) }
         while isBusy { try? await Task.sleep(nanoseconds: 100_000_000) }
         return !kept.holds(said.id)
