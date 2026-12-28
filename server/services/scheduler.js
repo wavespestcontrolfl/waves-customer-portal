@@ -1690,27 +1690,13 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // DAILY 12:07 AM ET — pay rate steps (owner 2026-11-05: $23.00, then $25 in the first full pay week after day 90).
-  // Applies every step whose Monday has come, so the staff record shows the new rate that day. It catches up: any
-  // due step, not only today's. A pay run applies due steps too. No gate, no message to anyone.
+  // DAILY 12:07 AM ET — due pay rate steps (owner 2026-11-05: $23.00, then $25 in the first full pay week after day 90; every
+  // step whose Monday has come, not only today's; no gate), then the draft of last week's pay run (GATE_PAYROLL). No message to anyone.
   cron.schedule('7 0 * * *', async () => {
     try {
-      await runExclusive('payroll-rate-steps', async () => {
-        const applied = await require('./payroll-rate-steps').applyDueStepsDaily();
-        if (applied.length) logger.info(`[payroll-rate-steps] ${applied.length} pay rate step(s) applied`);
-      });
+      await runExclusive('payroll-rate-steps', () => require('./payroll-runs').runNightly());
     } catch (err) {
       logger.error(`[payroll-rate-steps] tick failed: ${err.message}`);
-    }
-    // Then last week's pay run is drafted once its timesheets are approved (GATE_PAYROLL). The owner still finalizes and pays it.
-    if (!require('../config/feature-gates').payrollLive()) return;
-    try {
-      await runExclusive('payroll-weekly-draft', async () => {
-        const run = await require('./payroll-runs').draftLastWeek();
-        if (run) logger.info(`[payroll-weekly-draft] pay run ${run.id} drafted`);
-      });
-    } catch (err) {
-      logger.error(`[payroll-weekly-draft] tick failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

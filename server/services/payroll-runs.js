@@ -74,6 +74,7 @@
 const crypto = require('crypto');
 const Joi = require('joi');
 const db = require('../models/db');
+const logger = require('./logger');
 const { recordAuditEvent } = require('./audit-log');
 const { computePaycheck } = require('./payroll-calc');
 const { currentW4For, PayrollError } = require('./payroll-w4');
@@ -90,10 +91,10 @@ const {
 } = require('../utils/staff-time-work-date');
 const { WAVES_BUSINESS_NAME, WAVES_ADDRESS_LINE } = require('../constants/business');
 const { PAYROLL_LOCK_NS, PAYROLL_LOCK_KEY, lockPayrollMutations } = require('./payroll-lock');
-const { applyDueSteps, hasDueSteps, withWeekRates } = require('./payroll-rate-steps');
+const { applyDueSteps, applyDueStepsDaily, hasDueSteps, withWeekRates } = require('./payroll-rate-steps');
 const weekMinimum = require('./payroll-week-minimum');
 const { holidayWorkByDay, capHolidayDays } = require('./payroll-holiday-work');
-const { shiftCloseReviewLive, payrollTimeOffLive, payrollBankMatchLive, payrollMercuryStatusLive } = require('../config/feature-gates');
+const { shiftCloseReviewLive, payrollLive, payrollTimeOffLive, payrollBankMatchLive, payrollMercuryStatusLive } = require('../config/feature-gates');
 const {
   payLinesOn, openLinesFor, priceLines, totalsOf, markLinesPaid, reopenLinesOfRun,
 } = require('./payroll-pay-lines');
@@ -1491,8 +1492,7 @@ async function draftRun(input, actor, conn = db, { whenApproved = false } = {}) 
   return runView(conn, runId);
 }
 
-// Drafts the pay run of the week that ended last, so the owner only reviews and finalizes it (owner 2026-12-27; nightly in
-// scheduler.js). Not while a timesheet waits for approval, and not for a week that ever had a run: a voided one was a
+// Drafts the pay run of the week that ended last, so the owner only reviews and finalizes it (owner 2026-12-27; runNightly). Not while a timesheet waits for approval, and not for a week that ever had a run: a voided one was a
 // person's decision. Returns the run, or null when there is nothing to draft. It finalizes and pays nothing.
 async function draftLastWeek(today = etDateString(), conn = db) {
   const weekStart = addStaffWorkDays(staffWeekStartForWorkDate(today), -7);
@@ -1503,6 +1503,15 @@ async function draftLastWeek(today = etDateString(), conn = db) {
     if (err instanceof PayrollError && err.status === 409) return null;
     throw err;
   }
+}
+
+// The midnight job: pay rate steps that are due, so the staff record shows the new rate that day, then last week's draft.
+async function runNightly() {
+  const applied = await applyDueStepsDaily();
+  if (applied.length) logger.info(`[payroll-rate-steps] ${applied.length} pay rate step(s) applied`);
+  if (!payrollLive()) return;
+  const run = await draftLastWeek();
+  if (run) logger.info(`[payroll-runs] pay run ${run.id} drafted`);
 }
 
 async function recomputeRun(runId, actor, conn = db) {
@@ -2012,6 +2021,7 @@ module.exports = {
   getRun,
   draftRun,
   draftLastWeek,
+  runNightly,
   recomputeRun,
   finalizeRun,
   voidRun,

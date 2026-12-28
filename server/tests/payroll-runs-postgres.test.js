@@ -371,6 +371,19 @@ postgres('payroll pay runs', () => {
       expect((await finalize(run.id)).status).toBe(200);
     });
 
+    it('runs each night for the week before this one, and not with payroll off', async () => {
+      const { etDateString } = require('../utils/datetime-et');
+      const { staffWeekStartForWorkDate } = require('../utils/staff-time-work-date');
+      const lastWeek = addDays(staffWeekStartForWorkDate(etDateString()), -7);
+      await approvedWeek(await readyTech('Sample Alpha'), lastWeek);
+      process.env.GATE_PAYROLL = 'false';
+      await payrollRuns.runNightly();
+      expect(await runs()).toEqual([]);
+      process.env.GATE_PAYROLL = 'true';
+      await payrollRuns.runNightly();
+      expect(await runs()).toEqual([{ status: 'draft', week: lastWeek }]);
+    });
+
     it('leaves a week alone after its run was voided', async () => {
       await approvedWeek(await readyTech('Sample Alpha'), W1);
       const run = await payrollRuns.draftLastWeek(TUESDAY_AFTER_W1);
