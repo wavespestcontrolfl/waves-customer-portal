@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../utils/admin-fetch";
 import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader } from "../ui";
@@ -25,7 +25,7 @@ function Section({ title, empty, children }) {
   );
 }
 
-function Line({ name, tag, children, actions }) {
+function Line({ name, tag, children, actions, failure }) {
   return (
     <div className="border-b border-hairline border-zinc-200 p-4 last:border-b-0">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -34,9 +34,13 @@ function Line({ name, tag, children, actions }) {
       </div>
       {children}
       {actions && <div className="mt-3 flex flex-wrap gap-2">{actions}</div>}
+      {failure && <p role="alert" className="mt-2 text-ui-body text-alert-fg">{failure}</p>}
     </div>
   );
 }
+
+// A save that failed is said on the row that was tapped, never off screen at the top of the page.
+const failureAt = ({ failed }, at) => (failed?.at === at ? failed.message : null);
 
 function betterPrice(best) {
   const what = best.generic ? `Approved generic: ${best.generic}, ` : "";
@@ -45,7 +49,7 @@ function betterPrice(best) {
 }
 
 // What the owner can do with a finding. A generic that is not ready to record is only ever "ask Mark".
-function findingActions(finding, decide) {
+function findingActions(finding, { decide, busy }, at) {
   const { best, overpaidPerUnit } = finding;
   const cheaper = Boolean(best) && overpaidPerUnit > 0;
   const base = {
@@ -55,7 +59,7 @@ function findingActions(finding, decide) {
   };
   const choices = [["open", "Add to my list for Mark"], ["bought", "I bought the cheaper one"], ["skipped", "Skip"]];
   return choices.filter(([status]) => status !== "bought" || (cheaper && best.action === "buy")).map(([status, label]) => (
-    <Button key={status} variant={status === "open" ? "primary" : "ghost"} onClick={() => decide({ ...base, status })}>{label}</Button>
+    <Button key={status} variant={status === "open" ? "primary" : "ghost"} disabled={busy} onClick={() => decide({ ...base, status }, at)}>{label}</Button>
   ));
 }
 
@@ -65,11 +69,12 @@ function askFor({ best, lowest, overpaidPerUnit }) {
   return lowest?.price ?? null;
 }
 
-function Finding({ finding, decide, busy }) {
+function Finding({ finding, act }) {
   const { best, latest, lowest, overpaidPerUnit, risePerUnit, yearlySaving } = finding;
   const ask = askFor(finding);
+  const at = `week ${finding.key} ${finding.size}`;
   return (
-    <Line name={nameWithSize(finding)} actions={busy ? null : findingActions(finding, decide)}>
+    <Line name={nameWithSize(finding)} actions={findingActions(finding, act, at)} failure={failureAt(act, at)}>
       {yearlySaving > 0 && <Quiet>Could save about {dollars(yearlySaving)} a year</Quiet>}
       <Quiet>Paid {money(latest.price)} on {day(latest.on)}</Quiet>
       {(finding.priceNow > latest.price || finding.overQuote) && (
@@ -94,27 +99,29 @@ function riseFrom({ up, quote, last, first }) {
   return { price: paid.price, why: `We paid ${money(paid.price)} on ${day(paid.on)}` };
 }
 
-function Rise({ line, decide, busy }) {
+function Rise({ line, act }) {
   const before = riseFrom(line);
+  const at = `rise ${line.itemNumber}`;
   const choice = {
     key: line.key || `item:${line.itemNumber}`, name: line.name, itemNumber: line.itemNumber, size: line.size,
     seenPrice: line.price, wantedPrice: before.price, wantedFrom: "SiteOne", status: "open",
   };
   return (
-    <Line name={line.name} actions={busy ? null : <Button onClick={() => decide(choice)}>Add to my list for Mark</Button>}>
+    <Line name={line.name} actions={<Button disabled={act.busy} onClick={() => act.decide(choice, at)}>Add to my list for Mark</Button>} failure={failureAt(act, at)}>
       <p className="text-ui-body text-alert-fg u-nums">Up from {money(before.price)} to {money(line.price)}</p>
       <Quiet>{before.why}</Quiet>
     </Line>
   );
 }
 
-function Listed({ row, decide, busy }) {
+function Listed({ row, act }) {
+  const at = `list ${row.id}`;
   const choices = [["asked", "I asked Mark"], ["bought", "Done"], ["skipped", "Remove"]];
   const actions = choices.filter(([status]) => status !== row.status).map(([status, label]) => (
-    <Button key={status} variant="ghost" onClick={() => decide({ ...row, status })}>{label}</Button>
+    <Button key={status} variant="ghost" disabled={act.busy} onClick={() => act.decide({ ...row, status }, at)}>{label}</Button>
   ));
   return (
-    <Line name={row.name} tag={<Badge>{row.status === "asked" ? "Asked Mark" : "To ask"}</Badge>} actions={busy ? null : actions}>
+    <Line name={row.name} tag={<Badge>{row.status === "asked" ? "Asked Mark" : "To ask"}</Badge>} actions={actions} failure={failureAt(act, at)}>
       {row.wantedPrice != null && <Quiet>You want {money(row.wantedPrice)}</Quiet>}
       {row.priceNow != null && <Quiet>SiteOne shows {money(row.priceNow)}, read {day(row.readOn)}</Quiet>}
       {row.note && <Quiet>{row.note}</Quiet>}
@@ -124,11 +131,20 @@ function Listed({ row, decide, busy }) {
 
 function Totals({ week }) {
   const share = week.overpaidPct == null ? "" : `, ${(week.overpaidPct * 100).toFixed(1)}%,`;
+  const leftOut = week.skipped || []; // does not add up, or prints no sales tax: never compared
   return (
-    <p className="mb-4 text-ui-body text-ink-secondary u-nums">
-      We spent {money(week.spent)} at SiteOne since {day(week.from)}. {money(week.overpaid)}{share} was more than the best price we know.
-      {week.savedFromList > 0 && ` Your list has saved ${money(week.savedFromList)} since ${day(week.savedFrom)}.`}
-    </p>
+    <>
+      <p className="mb-4 text-ui-body text-ink-secondary u-nums">
+        We spent {money(week.spent)} at SiteOne since {day(week.from)}. {money(week.overpaid)}{share} was more than the best price we know.
+        {week.savedFromList > 0 && ` Your list has saved ${money(week.savedFromList)} since ${day(week.savedFrom)}.`}
+      </p>
+      {leftOut.length > 0 && (
+        <p className="mb-4 text-ui-body text-alert-fg u-nums">
+          {leftOut.length === 1 ? "1 SiteOne invoice is" : `${leftOut.length} SiteOne invoices are`} left out of these totals:{" "}
+          {leftOut.map(({ invoice, receivedOn }) => `${invoice} (${day(receivedOn)})`).join(", ")}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -150,7 +166,7 @@ function Smaller({ items }) {
 
 // Prices that went up: what we buy first, then what is only on Mark's sheets, folded away.
 function Rises({ lines, act }) {
-  const show = (line) => <Rise key={line.itemNumber} line={line} {...act} />;
+  const show = (line) => <Rise key={line.itemNumber} line={line} act={act} />;
   const bought = lines.filter((line) => line.boughtInYear > 0);
   const others = lines.filter((line) => !(line.boughtInYear > 0));
   return (
@@ -214,7 +230,7 @@ function WeekSections({ week, act }) {
     <>
       <Totals week={week} />
       <Section title="This week" empty={week.week.length ? null : "Nothing worth $50 a year or more this week."}>
-        {week.week.map((finding) => <Finding key={`${finding.key} ${finding.size}`} finding={finding} {...act} />)}
+        {week.week.map((finding) => <Finding key={`${finding.key} ${finding.size}`} finding={finding} act={act} />)}
       </Section>
       <Smaller items={week.rest} />
       {wentUp.length > 0 && <Rises lines={wentUp} act={act} />}
@@ -225,7 +241,7 @@ function WeekSections({ week, act }) {
       )}
       <Section title="My list for Mark" empty={week.myList.length ? null : "Nothing on your list. Mark sees nothing until you send it."}>
         {week.myList.length > 0 && <CardBody><Quiet>Emailed to you every Monday. Mark sees nothing until you send it.</Quiet></CardBody>}
-        {week.myList.map((row) => <Listed key={row.id} row={row} {...act} />)}
+        {week.myList.map((row) => <Listed key={row.id} row={row} act={act} />)}
       </Section>
       {week.generics && <Generics {...week.generics} />}
       {week.points && (
@@ -244,25 +260,36 @@ export default function PriceMatchWeek() {
   const [week, setWeek] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(null); // { at, message }: the row whose choice did not go through
 
+  // Only the newest read is shown: one that started before a choice was saved must not put the old week back.
+  const reads = useRef(0);
   const load = useCallback(async () => {
+    const read = ++reads.current;
     try {
-      setWeek(await adminFetch("/admin/price-match/week"));
+      const next = await adminFetch("/admin/price-match/week");
+      if (read !== reads.current) return true;
+      setWeek(next);
       setError(null);
+      return true;
     } catch (err) {
-      setError(err.message || "Could not load this week's prices.");
+      if (read === reads.current) setError(err.message || "Could not load this week's prices.");
+      return false;
     }
   }, []);
   useEffect(() => { load(); }, [load]);
   useVisiblePageRefresh(load, { intervalMs: 300000, enabled: !busy });
 
-  const decide = useCallback(async (choice) => {
+  // `at` names the row that was tapped: what went wrong is said there.
+  const decide = useCallback(async (choice, at) => {
     setBusy(true);
+    setFailed(null);
     try {
       await adminFetch("/admin/price-match/list", { method: "POST", body: JSON.stringify(choice) });
-      await load();
+      // Saved. A refresh that fails says so on the row, which still shows what was there before.
+      if (!(await load())) setFailed({ at, message: "Saved, but this list did not refresh." });
     } catch (err) {
-      setError(err.message || "Could not save that. Try again.");
+      setFailed({ at, message: err.message || "Could not save that. Try again." });
     } finally {
       setBusy(false);
     }
@@ -270,9 +297,9 @@ export default function PriceMatchWeek() {
 
   return (
     <div className="mb-6">
-      <PriceMatchSearch list={week && { rows: week.myList, decide, busy }} />
+      <PriceMatchSearch list={week && { rows: week.myList, decide, busy, failed }} />
       {error && <ActionFeedback error onRetry={busy ? undefined : load} className="mb-4">{error}</ActionFeedback>}
-      {week && <WeekSections week={week} act={{ decide, busy }} />}
+      {week && <WeekSections week={week} act={{ decide, busy, failed }} />}
       {!week && !error && <p role="status" className="text-ui-body text-ink-secondary">Loading…</p>}
     </div>
   );

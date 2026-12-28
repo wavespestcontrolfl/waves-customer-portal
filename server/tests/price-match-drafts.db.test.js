@@ -4,7 +4,7 @@ const describeDb = SKIP ? describe.skip : describe;
 
 const { randomUUID } = require('crypto');
 const knexFactory = require('knex');
-const { createDraft, sendDraft } = require('../services/price-scan/price-match-draft');
+const { createDraft, sendDraft, listDrafts, getDraft } = require('../services/price-scan/price-match-draft');
 const { loadPastAsks, planAsks, withYearlySaving } = require('../services/price-scan/asks');
 
 const match = (product, price, spend = 1000) => withYearlySaving({
@@ -55,6 +55,14 @@ describeDb('price-match drafts through PostgreSQL', () => {
 
     await knex('price_match_drafts').where({ id: first.id }).update({ sent_at: new Date(Date.now() - 91 * DAY) });
     expect((await loadPastAsks(knex)).settled).toEqual([]);
+  });
+
+  test('the list read names real columns and leaves the email out; one draft read alone has it', async () => {
+    const made = await createDraft(knex, [match('Listed Item', 80)]);
+    const line = (await listDrafts(knex, { status: null })).find((draft) => draft.id === made.id);
+    expect(Object.keys(line).sort()).toEqual(['created_at', 'dismissed_at', 'id', 'included_count', 'sent_at', 'status', 'subject']);
+    expect(line).toMatchObject({ status: 'pending', included_count: 1, sent_at: null, dismissed_at: null });
+    expect((await getDraft(knex, made.id)).html).toContain('Listed Item');
   });
 
   test('two drafts sent at the same moment: Mark gets one email', async () => {

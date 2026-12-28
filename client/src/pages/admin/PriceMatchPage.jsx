@@ -33,6 +33,29 @@ const FILTERS = [
   { key: "all", label: "All" },
 ];
 
+// What staff call each state. The stored word never shows.
+const STATE = { pending: "Waiting", sending: "Sending", sent: "Sent", dismissed: "Dismissed", superseded: "Out of date" };
+const isWaiting = (draft) => draft.status === "pending" || draft.status === "sending";
+
+// When a draft reached its state: "sent Dec 7, 6:02 AM". One that went out of date has no day of its own.
+function when(draft) {
+  if (draft.status === "sent") return `sent ${fmt(draft.sent_at)}`;
+  if (draft.status === "dismissed") return `dismissed ${fmt(draft.dismissed_at)}`;
+  return `created ${fmt(draft.created_at)}`;
+}
+const capital = (text) => text[0].toUpperCase() + text.slice(1);
+const items = (count) => `${count} item${count === 1 ? "" : "s"}`;
+// Why a draft is closed, said once. One dismissed after a send was tried may have reached Mark: it never says "not sent".
+// A scan takes a waiting draft off when its prices no longer hold, with or without a new one in its place.
+function closedLine(draft) {
+  if (draft?.status === "superseded") return "Out of date, not sent.";
+  if (draft?.status !== "dismissed") return null;
+  return draft.send_attempted_at ? `Dismissed after a send was tried. It may have reached ${draft.recipient}.` : "Dismissed, not sent.";
+}
+// The server frees a stuck send only when its claim is older than this. A claim with no time is never freed.
+const STALE_CLAIM_MS = 10 * 60 * 1000;
+const claimAge = (draft) => (draft?.claimed_at ? Date.now() - new Date(draft.claimed_at).getTime() : NaN);
+
 function fmt(ts) {
   if (!ts) return "—";
   try {
@@ -127,7 +150,7 @@ export default function PriceMatchPage() {
     try {
       const data = await adminFetch(`/admin/price-match/drafts?status=${filter}`);
       if (seq !== loadSeqRef.current) return; // superseded by a newer load
-      const nextDrafts = (data && data.drafts) || [];
+      const { drafts: nextDrafts = [], recipient: to = null } = data || {};
       const currentSelectedId = selectedIdRef.current;
       if (
         currentSelectedId &&
@@ -136,7 +159,7 @@ export default function PriceMatchPage() {
         selectDraft(null);
       }
       setDrafts(nextDrafts);
-      setRecipient((data && data.recipient) || null);
+      setRecipient(to);
       setReadError(null);
       if (background && selectedIdRef.current)
         await refreshDetail(selectedIdRef.current);
@@ -151,6 +174,15 @@ export default function PriceMatchPage() {
   useEffect(() => {
     loadDrafts();
   }, [loadDrafts]);
+  // The draft to act on opens by itself once the screen has its first list. Never later: a draft
+  // that opened after a send would put its own Send button where the last one was.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (opened.current || loading || readError) return;
+    opened.current = true;
+    const first = drafts.find(isWaiting);
+    if (first && !selectedIdRef.current) selectDraft(first.id);
+  }, [loading, readError, drafts, selectDraft]);
   useVisiblePageRefresh(() => loadDrafts({ background: true }), {
     intervalMs: 60000, enabled: !loading && !busy && !scanning && !confirmSend,
   });
@@ -185,7 +217,7 @@ export default function PriceMatchPage() {
           setNotice(
             res && res.reconcile
               ? "Email sent, but its status couldn't be recorded automatically — verify in SendGrid before any resend."
-              : `Price-match request sent to ${recipient || "the rep"}.`,
+              : `Price-match request sent to ${res?.draft?.recipient || "the rep"}.`,
           );
         } else if (action === "dismiss") {
           setNotice("Draft dismissed.");
@@ -219,7 +251,7 @@ export default function PriceMatchPage() {
         setConfirmSend(false);
       }
     },
-    [recipient, loadDrafts, refreshDetail],
+    [loadDrafts, refreshDetail],
   );
 
   // Manually trigger the weekly scan to validate it before the cron is enabled.
@@ -264,20 +296,10 @@ export default function PriceMatchPage() {
   // older than the stale window (server STALE_CLAIM_MS). Gate the recovery controls
   // on the same window so a fresh 'sending' row shows a wait state instead of a
   // button that just 409s. (Recomputed as the draft list updates.)
-  const STALE_CLAIM_MS = 10 * 60 * 1000;
-  const claimedAtMs =
-    detail && detail.claimed_at ? new Date(detail.claimed_at).getTime() : null;
-  const staleElapsed =
-    !claimedAtMs || Number.isNaN(claimedAtMs)
-      ? true
-      : Date.now() - claimedAtMs >= STALE_CLAIM_MS;
-  const staleInMin =
-    !claimedAtMs || Number.isNaN(claimedAtMs)
-      ? 0
-      : Math.max(
-          1,
-          Math.ceil((STALE_CLAIM_MS - (Date.now() - claimedAtMs)) / 60000),
-        );
+  const age = claimAge(detail);
+  const staleElapsed = age > STALE_CLAIM_MS;
+  const staleInMin = Math.max(1, Math.ceil((STALE_CLAIM_MS - age) / 60000)) || 10;
+  const closed = closedLine(detail);
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
@@ -345,11 +367,13 @@ export default function PriceMatchPage() {
               </p>
             </CardBody>
           ) : drafts.length === 0 ? (
-            <CardBody>
-              <p className="text-ui-body text-ink-secondary">
-                No drafts in this view.
-              </p>
-            </CardBody>
+            !readError && (
+              <CardBody>
+                <p className="text-ui-body text-ink-secondary">
+                  No drafts in this view.
+                </p>
+              </CardBody>
+            )
           ) : (
             drafts.map((d) => (
               <Button
@@ -367,19 +391,17 @@ export default function PriceMatchPage() {
                 <div className="min-w-0 flex-1">
                   <div className="mb-1 flex flex-wrap items-center gap-2">
                     <Badge tone={d.status === "sending" ? "strong" : "neutral"}>
-                      {d.status}
+                      {STATE[d.status]}
                     </Badge>
                     <span className="text-ui-caption font-normal text-ink-secondary u-nums">
-                      {d.included_count} item{d.included_count === 1 ? "" : "s"}
+                      {items(d.included_count)}
                     </span>
                   </div>
                   <div className="break-words text-ui-body font-medium text-ink-primary">
                     {d.subject}
                   </div>
                   <div className="mt-1 text-ui-caption font-normal text-ink-secondary u-nums">
-                    {d.status === "sent"
-                      ? `Sent ${fmt(d.sent_at)}`
-                      : `Created ${fmt(d.created_at)}`}
+                    {capital(when(d))}
                   </div>
                 </div>
                 <ChevronRight
@@ -409,9 +431,9 @@ export default function PriceMatchPage() {
             </CardBody>
           ) : !detail ? (
             <CardBody>
-              <p className="text-ui-body text-ink-secondary">
+              <ActionFeedback error onRetry={() => refreshDetail(selectedId, { foreground: true })}>
                 Couldn't load this draft.
-              </p>
+              </ActionFeedback>
             </CardBody>
           ) : (
             <CardBody>
@@ -419,14 +441,10 @@ export default function PriceMatchPage() {
                 <Badge
                   tone={detail.status === "sending" ? "strong" : "neutral"}
                 >
-                  {detail.status}
+                  {STATE[detail.status]}
                 </Badge>
                 <span className="break-words text-ui-caption text-ink-secondary u-nums">
-                  To {detail.recipient} · {detail.included_count} item
-                  {detail.included_count === 1 ? "" : "s"} ·{" "}
-                  {detail.status === "sent"
-                    ? `sent ${fmt(detail.sent_at)}`
-                    : `created ${fmt(detail.created_at)}`}
+                  To {detail.recipient} · {items(detail.included_count)} · {when(detail)}
                   {detail.sent_by ? ` by ${detail.sent_by}` : ""}
                 </span>
               </div>
@@ -531,9 +549,9 @@ export default function PriceMatchPage() {
                     Sent{detail.message_id ? ` · ${detail.message_id}` : ""}
                   </span>
                 )}
-                {detail.status === "dismissed" && (
+                {closed && (
                   <span className="text-ui-body text-ink-secondary">
-                    Dismissed — not sent.
+                    {closed}
                   </span>
                 )}
               </div>
