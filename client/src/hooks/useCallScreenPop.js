@@ -81,9 +81,9 @@ function useHangupMemory() {
   }, []);
 }
 
-// A late signal for a call that is over must not push aside the call on screen, unless that one is over too and older
-// (a quick missed call whose hang-up beat its own ring signal).
-function isLateSignal(call, shownId, shown) {
+// A call that is over must not push aside the call on screen, unless that one is over too and older (a quick missed
+// call whose hang-up beat its own ring signal).
+function isOlderNews(call, shownId, shown) {
   if (call.state !== 'ended' || !shownId || shownId === call.call_id) return false;
   return shown?.state !== 'ended' || Date.parse(call.started_at) <= Date.parse(shown.started_at);
 }
@@ -119,13 +119,21 @@ export default function useCallScreenPop(enabled) {
   const detailSeqRef = useRef(0);
   const selectionSeqRef = useRef(0);
   const activeCallIdRef = useRef(null);
-  const activeCallRef = useRef(null);
-  activeCallRef.current = activeCall;
+  const shownRef = useRef(null);
   const detailAbortRef = useRef(null);
   const activeAbortRef = useRef(null);
   const propertyIdRef = useRef(null);
   const openedFromLinkRef = useRef(null);
   const withHangup = useHangupMemory();
+
+  // The only way a card changes. The ref moves at once, so two signals in one tick see each other; activeCallIdRef
+  // runs ahead of it only while a tapped banner's call is still loading.
+  const show = useCallback((call) => {
+    shownRef.current = call && withHangup(call);
+    activeCallIdRef.current = call?.call_id || null;
+    setActiveCall(shownRef.current);
+    setDetail((prev) => (prev?.call_id === call?.call_id ? prev : null));
+  }, [withHangup]);
 
   const loadDetail = useCallback(async (callId, propertyId = null) => {
     if (!enabled || !callId || dismissedRef.current.has(callId)) return;
@@ -140,15 +148,14 @@ export default function useCallScreenPop(enabled) {
       const json = await fetchPopJson(`/admin/call-screen-pop/${encodeURIComponent(callId)}${qs}`, controller.signal);
       if (controller.signal.aborted || seq !== detailSeqRef.current || dismissedRef.current.has(callId)) return;
       // The server no longer serves this call (a quarantined recording), so its card goes too.
-      if (json.gone) { dismissedRef.current.add(callId); setActiveCall((prev) => (prev?.call_id === callId ? null : prev)); }
+      if (json.gone) { dismissedRef.current.add(callId); show(null); }
       if (!json.call) return;
       const c = json.call;
-      activeCallIdRef.current = c.call_id;
       propertyIdRef.current = c.selected_property_id;
       setDetail(c);
-      setActiveCall((prev) => withHangup({ ...prev, call_id: c.call_id, state: c.state, started_at: c.started_at, ended_at: c.ended_at, caller_name: c.caller_name, caller_type: c.caller_type, office_line: c.office_line }));
+      show({ ...shownRef.current, call_id: c.call_id, state: c.state, started_at: c.started_at, ended_at: c.ended_at, caller_name: c.caller_name, caller_type: c.caller_type, office_line: c.office_line });
     } catch { /* non-fatal */ } finally { if (seq === detailSeqRef.current) setLoadingDetail(false); }
-  }, [enabled, withHangup]);
+  }, [enabled, show]);
 
   const hydrateActive = useCallback(() => {
     if (!enabled) return;
@@ -158,19 +165,17 @@ export default function useCallScreenPop(enabled) {
     const snapSeq = selectionSeqRef.current;
     fetchPopJson('/admin/call-screen-pop/active', controller.signal).then((json) => {
       if (controller.signal.aborted || snapSeq !== selectionSeqRef.current || !json.enabled || !Array.isArray(json.calls)) return;
-      const next = json.calls.find((c) => c?.call_id && !dismissedRef.current.has(c.call_id));
+      const calls = json.calls.filter((c) => c?.call_id && !dismissedRef.current.has(c.call_id)).map(withHangup);
+      const shownId = activeCallIdRef.current;
+      const next = calls.find((c) => c.state !== 'ended') || calls[0];
       // The list drops a call 15 minutes after hang-up, so a card still open here asks about its own call.
-      if (!next) { void loadDetail(activeCallIdRef.current, propertyIdRef.current); return; }
-      const sameCall = activeCallIdRef.current === next.call_id;
-      activeCallIdRef.current = next.call_id;
-      setActiveCall(withHangup(next));
-      if (!sameCall) {
-        setDetail(null);
-        if (next.state === 'live' || next.state === 'ringing') setOpen(true);
-        void loadDetail(next.call_id);
-      }
+      if (!next || isOlderNews(next, shownId, calls.find((c) => c.call_id === shownId) || shownRef.current)) { void loadDetail(shownId, propertyIdRef.current); return; }
+      show(next);
+      if (shownId === next.call_id) return;
+      if (next.state !== 'ended') setOpen(true);
+      void loadDetail(next.call_id);
     }).catch(() => {});
-  }, [enabled, loadDetail, withHangup]);
+  }, [enabled, loadDetail, show, withHangup]);
 
   useEffect(() => () => { detailAbortRef.current?.abort(); activeAbortRef.current?.abort(); }, []);
 
@@ -182,17 +187,17 @@ export default function useCallScreenPop(enabled) {
     const popId = params.get('callPop');
     if (!popId) return;
     selectionSeqRef.current += 1;
+    if (shownRef.current?.call_id !== popId) show(null);
     activeCallIdRef.current = popId;
     openedFromLinkRef.current = { callId: popId, at: Date.now() };
     dismissedRef.current.delete(popId);
     saveDismissed(dismissedRef.current);
-    setDetail((prev) => (prev?.call_id === popId ? prev : null));
     setOpen(true);
     void loadDetail(popId);
     params.delete('callPop');
     const qs = params.toString();
     navigate(`${location.pathname}${qs ? `?${qs}` : ''}`, { replace: true });
-  }, [enabled, location.pathname, location.search, navigate, loadDetail]);
+  }, [enabled, location.pathname, location.search, navigate, loadDetail, show]);
 
   useEffect(() => {
     hydrateActive();
@@ -202,21 +207,18 @@ export default function useCallScreenPop(enabled) {
   const onCallPop = useCallback((payload) => {
     // One call signals twice, at ring and at answer. A dismissed call stays dismissed.
     if (!payload?.call_id || dismissedRef.current.has(payload.call_id)) return;
-    const call = withHangup(payload);
-    if (isLateSignal(call, activeCallIdRef.current, activeCallRef.current)) return;
+    if (isOlderNews(withHangup(payload), activeCallIdRef.current, shownRef.current)) return;
     selectionSeqRef.current += 1;
-    activeCallIdRef.current = payload.call_id;
-    setDetail((prev) => (prev?.call_id === payload.call_id ? prev : null));
-    setActiveCall(call);
+    show(payload);
     setOpen(true);
     void loadDetail(payload.call_id);
-  }, [loadDetail, withHangup]);
+  }, [loadDetail, show, withHangup]);
 
   // Only marks a card that is already up for this call. It never opens or replaces one.
   const onCallEnd = useCallback((payload) => {
     withHangup(payload);
-    setActiveCall((prev) => (prev ? withHangup(prev) : prev));
-  }, [withHangup]);
+    if (shownRef.current) show(shownRef.current);
+  }, [show, withHangup]);
 
   useCallSocket({ enabled, authEpoch, onCallPop, onCallEnd, onConnect: hydrateActive });
 
@@ -225,16 +227,14 @@ export default function useCallScreenPop(enabled) {
   const dismiss = useCallback(() => {
     selectionSeqRef.current += 1;
     detailSeqRef.current += 1;
-    activeCallIdRef.current = null;
     detailAbortRef.current?.abort();
     activeAbortRef.current?.abort();
-    if (activeCall?.call_id) { dismissedRef.current.add(activeCall.call_id); saveDismissed(dismissedRef.current); }
-    setActiveCall(null); setDetail(null); setLoadingDetail(false); setOpen(false);
-  }, [activeCall?.call_id]);
-  // The card may run out while another call is loading, or while a reconnect is asking for newer calls. Neither is lost.
+    if (shownRef.current) { dismissedRef.current.add(shownRef.current.call_id); saveDismissed(dismissedRef.current); }
+    show(null); setLoadingDetail(false); setOpen(false);
+  }, [show]);
+  // Closing stops any reconnect read still out, so ask again: it may hold a newer call.
   const expire = useCallback((callId) => {
-    setActiveCall((prev) => (prev?.call_id === callId ? null : prev));
-    if (activeCallIdRef.current === callId) { dismiss(); hydrateActive(); }
+    if (shownRef.current?.call_id === callId) { dismiss(); hydrateActive(); }
   }, [dismiss, hydrateActive]);
   useCloseAfterHangup(activeCall, openedFromLinkRef, expire);
 

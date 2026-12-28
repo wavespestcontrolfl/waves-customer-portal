@@ -425,6 +425,41 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
       expect(bar()).toHaveTextContent('Call ended');
       await signal();
       expect(bar()).toHaveTextContent('Newer Caller');
+
+      // A live call and the older call's late ring land together: the live call stays.
+      await act(async () => {
+        const send = socketHandlers['dispatch:call_screen_pop'];
+        send(payload({ call_id: 'call-c', started_at: iso(T0 + 3 * MIN) }));
+        send(payload({ call_id: 'call-d', started_at: iso(T0 + 2.5 * MIN), ended_at: iso(T0 + 2.6 * MIN) }));
+      });
+      expect(bar()).toHaveTextContent('Live call');
+      expect(global.fetch.mock.lastCall[0]).toContain('call-c');
+    });
+
+    it('a reconnect keeps the live call when a newer call was missed, then shows that one once the live call is over', async () => {
+      renderPop();
+      await signal();
+      const missed = payload({ call_id: 'call-b', state: 'ended', caller_name: 'Newer Caller', started_at: iso(T0 + MIN), ended_at: iso(T0 + MIN) });
+      server.detail['call-b'] = { ...missed };
+      server.active = [missed, payload()];
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toHaveTextContent('Live call');
+      server.active = [missed, payload({ state: 'ended', ended_at: iso(T0 + 2 * MIN) })];
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toHaveTextContent('Newer Caller');
+    });
+
+    it('a call the server refused does not block the next quick missed call', async () => {
+      const answer = global.fetch;
+      renderPop();
+      await signal();
+      global.fetch = vi.fn(async (url) => (url.endsWith('/active') ? answer(url) : { ok: false, status: 404, json: async () => ({}) }));
+      await act(async () => { socketHandlers.connect(); });
+      expect(bar()).toBeNull();
+      global.fetch = answer;
+      await hangUp('call-b', T0);
+      await signal({ call_id: 'call-b', state: 'ringing' });
+      expect(bar()).toHaveTextContent('Call ended');
     });
 
     it('stays ended when an answer signal or a slower read lands after the hang-up', async () => {
