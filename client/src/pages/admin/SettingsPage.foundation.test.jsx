@@ -168,8 +168,8 @@ describe("Settings new UI foundation", () => {
 
   it("saves the owner's own office time with the same PUT, blank clears it", async () => {
     mount("operating-costs");
-    fireEvent.change(await screen.findByLabelText("Your office hours"), { target: { value: "12.5" } });
-    fireEvent.change(screen.getByLabelText("Your office hourly rate"), { target: { value: "40" } });
+    fireEvent.change(await screen.findByLabelText("Your office hours (per month)"), { target: { value: "12.5" } });
+    fireEvent.change(screen.getByLabelText("Your office hourly rate ($)"), { target: { value: "40" } });
     expect(screen.getByText("$500")).toBeInTheDocument(); // the allowance counted, 12.5 x 40
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Saved.");
@@ -179,10 +179,10 @@ describe("Settings new UI foundation", () => {
 
   it("says each owner hourly rate is a placeholder, naming the figure in the box, and says nothing while the box is empty", async () => {
     mount("operating-costs");
-    const rate = await screen.findByLabelText("Your office hourly rate");
+    const rate = await screen.findByLabelText("Your office hourly rate ($)");
     expect(screen.queryByText(/is a placeholder, not a final rate/)).not.toBeInTheDocument();
     fireEvent.change(rate, { target: { value: "31.5" } });
-    fireEvent.change(screen.getByLabelText("Your field hourly wage"), { target: { value: "28" } });
+    fireEvent.change(screen.getByLabelText("Your field hourly wage ($)"), { target: { value: "28" } });
     expect(screen.getByText(/\$31.5 an hour is a placeholder, not a final rate/)).toBeInTheDocument();
     expect(screen.getByText(/\$28 an hour is a placeholder, not a final rate/)).toBeInTheDocument();
     expect(screen.queryByText(/\$25 an hour/)).not.toBeInTheDocument();
@@ -190,11 +190,11 @@ describe("Settings new UI foundation", () => {
 
   it("saves the owner's field hourly wage in the same PUT, and the preview rounds like the snapshot (hundredths of an hour x cents, once)", async () => {
     mount("operating-costs");
-    fireEvent.change(await screen.findByLabelText("Your office hours"), { target: { value: "2.5" } });
-    fireEvent.change(screen.getByLabelText("Your office hourly rate"), { target: { value: "21.29" } });
+    fireEvent.change(await screen.findByLabelText("Your office hours (per month)"), { target: { value: "2.5" } });
+    fireEvent.change(screen.getByLabelText("Your office hourly rate ($)"), { target: { value: "21.29" } });
     // 2.5 x 21.29 = 53.225 in whole cents; a float product reads 53.22499... and shows $53.22.
     expect(screen.getByText("$53.23")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Your field hourly wage"), { target: { value: "25" } });
+    fireEvent.change(screen.getByLabelText("Your field hourly wage ($)"), { target: { value: "25" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Saved.");
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
@@ -203,16 +203,16 @@ describe("Settings new UI foundation", () => {
 
   it("refuses owner office time the server would refuse: extra decimals and values past the columns, no PUT sent", async () => {
     mount("operating-costs");
-    const hours = await screen.findByLabelText("Your office hours");
+    const hours = await screen.findByLabelText("Your office hours (per month)");
     expect(hours).toHaveAttribute("max", "9999.99");
     expect(hours).toHaveAttribute("step", "0.01");
-    expect(screen.getByLabelText("Your office hourly rate")).toHaveAttribute("max", "999999.99");
-    expect(screen.getByLabelText("Your field hourly wage")).toHaveAttribute("max", "999999.99");
+    expect(screen.getByLabelText("Your office hourly rate ($)")).toHaveAttribute("max", "999999.99");
+    expect(screen.getByLabelText("Your field hourly wage ($)")).toHaveAttribute("max", "999999.99");
     const puts = () => fetch.mock.calls.filter(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
-    for (const [label, value] of [["Your office hours", "12.345"], ["Your office hours", "10000"], ["Your office hourly rate", "1000000"], ["Your field hourly wage", "25.005"]]) {
+    for (const [label, value] of [["Your office hours (per month)", "12.345"], ["Your office hours (per month)", "10000"], ["Your office hourly rate ($)", "1000000"], ["Your field hourly wage ($)", "25.005"]]) {
       fireEvent.change(screen.getByLabelText(label), { target: { value } });
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
-      expect(await screen.findByText(new RegExp(`"${label}" must be from 0 to`))).toBeInTheDocument();
+      expect(await screen.findByText((text) => text.startsWith(`"${label}" must be from 0 to`))).toBeInTheDocument();
       expect(puts()).toHaveLength(0);
       fireEvent.change(screen.getByLabelText(label), { target: { value: "" } }); // blank clears the figure, not an error
     }
@@ -228,7 +228,7 @@ describe("Settings new UI foundation", () => {
       && options.body === JSON.stringify({ daysOff: [0, 6] }))).toBe(true));
 
     fireEvent.change(screen.getByLabelText("Blackout date"), { target: { value: "2026-12-31" } });
-    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Office closed" } });
+    fireEvent.change(screen.getByLabelText("Reason (optional)"), { target: { value: "Office closed" } });
     fireEvent.click(screen.getByRole("button", { name: "Block day" }));
     await waitFor(() => expect(fetch.mock.calls.some(([url, options]) =>
       url === "/api/admin/schedule/blackout-dates"
@@ -290,14 +290,14 @@ describe("Settings new UI foundation", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Show map" }));
     const saveButtons = screen.getAllByRole("button", { name: "Save" });
     fireEvent.click(saveButtons[1]);
-    await screen.findByText("Service Coverage settings saved.");
+    await screen.findByText("Service coverage settings saved.");
     const coverageCall = fetch.mock.calls.find(([url, options]) =>
       url === "/api/admin/settings/service-coverage" && options?.method === "PUT");
     expect(JSON.parse(coverageCall[1].body).config.showMap).toBe(false);
 
     fireEvent.click(screen.getByRole("switch", { name: "Duration when reliable" }));
     fireEvent.click(saveButtons[0]);
-    await screen.findByText("Visit Timeline settings saved.");
+    await screen.findByText("Visit timeline settings saved.");
     const timelineCall = fetch.mock.calls.find(([url, options]) =>
       url === "/api/admin/settings/visit-timeline" && options?.method === "PUT");
     expect(JSON.parse(timelineCall[1].body).config.showDuration).toBe(false);
@@ -338,7 +338,7 @@ const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)
 describe("Settings audit fixes", () => {
   it("links System info to Tool Health for admins", async () => {
     mount("system");
-    expect(await screen.findByRole("link", { name: "Tool Health" })).toHaveAttribute("href", "/admin/tool-health");
+    expect(await screen.findByRole("link", { name: "Tool health" })).toHaveAttribute("href", "/admin/tool-health");
   });
 
   it.each([
@@ -356,7 +356,7 @@ describe("Settings audit fixes", () => {
     mount(tab);
     expect(await screen.findByText("Signed in as")).toBeInTheDocument();
     await settle();
-    expect(screen.queryByRole("link", { name: "Tool Health" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Tool health" })).not.toBeInTheDocument();
     expect(requestedPaths().filter((p) => p !== "/health" && p !== "/admin/auth/me")).toEqual([]);
   });
 
@@ -450,15 +450,15 @@ describe("Settings audit fixes", () => {
     let fail = true;
     override({ "/admin/settings/service-coverage": () => (fail ? response({ error: "Coverage read failed" }, 500) : undefined) });
     mount("service-reports");
-    const message = await screen.findByText("Could not load Service Coverage settings. Coverage read failed");
+    const message = await screen.findByText("Could not load service coverage settings. Coverage read failed");
     expect(message.closest('[role="alert"]')).not.toBeNull();
-    expect(screen.queryByText("Loading Service Coverage settings...")).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading service coverage settings...")).not.toBeInTheDocument();
     // Visit Timeline has its own read: the Service Coverage failure does not hide it.
     fireEvent.change(await screen.findByDisplayValue("Synthetic timeline source note."), { target: { value: "Typed before the retry." } });
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Service coverage", { exact: true })).toBeInTheDocument();
-    expect(screen.queryByText(/Could not load Service Coverage settings/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Could not load service coverage settings/)).not.toBeInTheDocument();
     // The Visit Timeline card stayed mounted: one read, and the typed note is still there.
     expect(screen.getByDisplayValue("Typed before the retry.")).toBeInTheDocument();
     expect(requestedPaths().filter((p) => p === "/admin/settings/visit-timeline")).toHaveLength(1);
@@ -471,14 +471,14 @@ describe("Settings audit fixes", () => {
       "/admin/settings/visit-timeline/reset": () => response({}),
     });
     mount("service-reports");
-    const failed = await screen.findByText("Could not load Visit Timeline settings. Timeline read failed");
+    const failed = await screen.findByText("Could not load visit timeline settings. Timeline read failed");
     expect(failed.closest('[role="alert"]')).not.toBeNull();
-    expect(screen.queryByText("Loading Visit Timeline settings...")).not.toBeInTheDocument();
+    expect(screen.queryByText("Loading visit timeline settings...")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("Could not load Visit Timeline settings. The reply had no settings.")).toBeInTheDocument();
+    expect(await screen.findByText("Could not load visit timeline settings. The reply had no settings.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByDisplayValue("Synthetic timeline source note.")).toBeInTheDocument();
-    expect(screen.queryByText(/Could not load Visit Timeline settings/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Could not load visit timeline settings/)).not.toBeInTheDocument();
     // A restore whose reply has no settings is an error, and the form stays.
     fireEvent.click(screen.getAllByRole("button", { name: "Restore defaults" })[0]);
     const confirmButtons = await screen.findAllByRole("button", { name: "Restore defaults" });
@@ -499,7 +499,7 @@ describe("Settings audit fixes", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Save" })[1]);
     expect(screen.getByRole("switch", { name: "Show map" })).toBeDisabled();
     put.resolve();
-    await screen.findByText("Service Coverage settings saved.");
+    await screen.findByText("Service coverage settings saved.");
     expect(screen.getByRole("switch", { name: "Show map" })).not.toBeDisabled();
   });
 
@@ -511,12 +511,12 @@ describe("Settings audit fixes", () => {
         : undefined),
     });
     mount("operating-costs");
-    fireEvent.change(await screen.findByLabelText("Your office hours"), { target: { value: "1750" } });
+    fireEvent.change(await screen.findByLabelText("Your office hours (per month)"), { target: { value: "1750" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    fireEvent.change(screen.getByLabelText("Your office hourly rate"), { target: { value: "900" } });
+    fireEvent.change(screen.getByLabelText("Your office hourly rate ($)"), { target: { value: "900" } });
     put.resolve();
     await screen.findByText("Saved.");
-    expect(screen.getByLabelText("Your office hourly rate")).toHaveValue(900);
+    expect(screen.getByLabelText("Your office hourly rate ($)")).toHaveValue(900);
     expect(screen.getAllByText("Unsaved")).toHaveLength(1);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(JSON.parse(call[1].body)).toEqual({ ownerOfficeHoursPerMonth: 1750 });
@@ -582,7 +582,7 @@ describe("Settings audit fixes", () => {
     mount("blackout-days");
     await screen.findByText("Holiday");
     fireEvent.change(screen.getByLabelText("Blackout date"), { target: { value: "2026-12-31" } });
-    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Office closed" } });
+    fireEvent.change(screen.getByLabelText("Reason (optional)"), { target: { value: "Office closed" } });
     fireEvent.click(screen.getByRole("button", { name: "Block day" }));
     expect(await screen.findByText("Could not refresh blackout days. Schedule read failed")).toBeInTheDocument();
     expect(screen.getByText("Office closed")).toBeInTheDocument();
@@ -934,17 +934,17 @@ describe("Settings hardening (Track 3)", () => {
         : adminFixture(url, options)
     ));
     mount("general");
-    expect(await screen.findByRole("link", { name: /Two-step sign-in: Off/ })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Two-step: Off" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Change password/ })).not.toBeInTheDocument();
   });
 
   it("blocks tab switch when Operating Costs has unsaved changes and user cancels confirmation", async () => {
     mount("operating-costs");
-    fireEvent.change(await screen.findByLabelText("Your office hours"), { target: { value: "1999" } });
+    fireEvent.change(await screen.findByLabelText("Your office hours (per month)"), { target: { value: "1999" } });
     fireEvent.click(screen.getByRole("button", { name: "General" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.getByText("Your own office time", { exact: true })).toBeInTheDocument();
-    expect(screen.getByLabelText("Your office hours")).toHaveValue(1999);
+    expect(screen.getByLabelText("Your office hours (per month)")).toHaveValue(1999);
     fireEvent.click(screen.getByRole("button", { name: "General" }));
     fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     expect(await screen.findByText("Signed in as")).toBeInTheDocument();
@@ -1046,6 +1046,8 @@ describe("Settings audit polish (PR C)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     const select = await screen.findByLabelText("Van leaves at");
     expect(select).toHaveValue("07:30");
+    // A time that is in use says nothing more; only "Not in use yet" is worth a line.
+    expect(screen.queryByText(/in use/i)).not.toBeInTheDocument();
 
     fireEvent.change(select, { target: { value: "07:00" } });
     fireEvent.click(screen.getByRole("button", { name: "General" }));
@@ -1070,16 +1072,16 @@ describe("Settings audit polish (PR C)", () => {
 
     // Cancel Visit Timeline restore -> no POST sent
     fireEvent.click(screen.getAllByRole("button", { name: "Restore defaults" })[0]);
-    expect(await screen.findByText(/Restore Visit Timeline settings to their defaults/)).toBeInTheDocument();
+    expect(await screen.findByText(/Restore visit timeline settings to their defaults/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(resetCalls).toEqual([]);
 
     // Confirm Service Coverage restore -> POST sent
     fireEvent.click(screen.getAllByRole("button", { name: "Restore defaults" })[1]);
-    expect(await screen.findByText(/Restore Service Coverage settings to their defaults/)).toBeInTheDocument();
+    expect(await screen.findByText(/Restore service coverage settings to their defaults/)).toBeInTheDocument();
     const confirmBtns = screen.getAllByRole("button", { name: "Restore defaults" });
     fireEvent.click(confirmBtns[confirmBtns.length - 1]);
-    await screen.findByText("Service Coverage settings restored to defaults.");
+    await screen.findByText("Service coverage settings restored to defaults.");
     expect(resetCalls).toEqual(["service-coverage"]);
   });
 
@@ -1207,12 +1209,12 @@ describe("Settings function fixes (2026-12-28 audit)", () => {
     expect(box).toHaveValue(8);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
-    expect(await screen.findByText("Visit Timeline settings saved.")).toBeInTheDocument();
+    expect(await screen.findByText("Visit timeline settings saved.")).toBeInTheDocument();
     expect(puts).toHaveLength(1);
     expect(puts[0].minimumDurationMinutes).toBe(8);
     // An edit after a save takes the "saved" line away: it must not sit over unsaved changes.
     fireEvent.change(box, { target: { value: "9" } });
-    expect(screen.queryByText("Visit Timeline settings saved.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Visit timeline settings saved.")).not.toBeInTheDocument();
   });
 
   it("Restore shows its spinner on Restore, and Save only waits", async () => {
@@ -1228,7 +1230,7 @@ describe("Settings function fixes (2026-12-28 audit)", () => {
     expect(save).toBeDisabled();
     expect(save).not.toHaveAttribute("aria-busy", "true");
     held.resolve();
-    expect(await screen.findByText("Visit Timeline settings restored to defaults.")).toBeInTheDocument();
+    expect(await screen.findByText("Visit timeline settings restored to defaults.")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Save" })[0]).toBeEnabled();
   });
 
@@ -1246,8 +1248,10 @@ describe("Settings function fixes (2026-12-28 audit)", () => {
     expect(screen.queryByText("Environment")).not.toBeInTheDocument();
     expect(screen.queryByText("\u2014")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("degraded")).toBeInTheDocument();
-    expect(screen.getByText("unavailable")).toBeInTheDocument();
+    // The server's words read as words, and what is wrong is red.
+    expect(await screen.findByText("Degraded")).toHaveClass("text-alert-fg");
+    expect(screen.getByText("Unavailable")).toHaveClass("text-alert-fg");
+    expect(screen.getByText("Synthetic")).not.toHaveClass("text-alert-fg");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -1281,5 +1285,104 @@ describe("Settings function fixes (2026-12-28 audit)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText(/12 page views across 4 active days/)).toBeInTheDocument();
     expect(reads).toBe(2);
+  });
+});
+
+describe("Settings look pass (2026-12-28 audit)", () => {
+  it("a failed switch read says so once in red, and Retry reads again", async () => {
+    let reads = 0;
+    override({
+      "/admin/settings/gates": () => {
+        reads += 1;
+        return reads === 1
+          ? response({ error: "Switch read failed" }, 500)
+          : response({ flipAvailable: false, gates: [{ name: "GATE_ALPHA_SMS", set: true, value: "true", readsOn: true, readByCode: true, description: "Alpha billing flow" }] });
+      },
+    });
+    mount("gates");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load switches. Switch read failed");
+    expect(screen.getAllByRole("button", { name: "Retry" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Alpha text")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a healthy system reads OK in plain ink, with Tool health in the card's header", async () => {
+    mount("system");
+    expect(await screen.findByText("OK")).not.toHaveClass("text-alert-fg");
+    const header = screen.getByText("System info").parentElement;
+    expect(within(header).getByRole("link", { name: "Tool health" })).toHaveAttribute("href", "/admin/tool-health");
+  });
+
+  it("a failed weekly save says so under the weekday chips, and a failed holiday save in that holiday's row", async () => {
+    override({
+      "/admin/schedule/blackout-dates/weekly": () => response({ error: "Weekly save failed" }, 500),
+      "/admin/schedule/blackout-dates/holidays": () => response({ error: "Holiday save failed" }, 500),
+    });
+    mount("blackout-days");
+    await screen.findByText("Holiday");
+    const after = (first, second) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+    fireEvent.click(screen.getByRole("button", { name: "Sat open weekly" }));
+    const weekly = await screen.findByText("Weekly save failed");
+    // The chip went back, and the line sits between the chips and the holidays.
+    expect(screen.getByRole("button", { name: "Sat open weekly" })).toBeEnabled();
+    expect(after(screen.getByRole("button", { name: "Sat open weekly" }), weekly)).toBe(true);
+    expect(after(weekly, screen.getByText("Holidays"))).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "Christmas open" }));
+    const holiday = await screen.findByText("Holiday save failed");
+    expect(screen.queryByText("Weekly save failed")).not.toBeInTheDocument();
+    const row = holiday.closest('[role="alert"]').parentElement;
+    expect(within(row).getByRole("button", { name: "Christmas open" })).toBeEnabled();
+    expect(within(row).queryByText("Thanksgiving")).not.toBeInTheDocument();
+  });
+
+  it("blocking a day comes first on the tab, and its error stays under the form", async () => {
+    override({ "/admin/schedule/blackout-dates": (options) => (options.method === "POST" ? response({ error: "Day save failed" }, 500) : undefined) });
+    mount("blackout-days");
+    await screen.findByText("Holiday");
+    const after = (first, second) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(after(screen.getByRole("button", { name: "Block day" }), screen.getByText("Weekly days off"))).toBe(true);
+    expect(after(screen.getByText("Weekly days off"), screen.getByText("Holidays"))).toBe(true);
+    fireEvent.change(screen.getByLabelText("Blackout date"), { target: { value: "2026-12-31" } });
+    fireEvent.click(screen.getByRole("button", { name: "Block day" }));
+    const failed = await screen.findByText("Day save failed");
+    expect(after(screen.getByRole("button", { name: "Block day" }), failed)).toBe(true);
+    expect(after(failed, screen.getByText("Weekly days off"))).toBe(true);
+  });
+
+  it("a blank target is refused by name, and a target nobody changed shows no filler words", async () => {
+    const [metric, label] = Object.entries(KPI_METRIC_LABELS)[0];
+    const sent = [];
+    override({ "/admin/kpi-targets": (options) => { if (options.method === "PUT") sent.push(options.body); return undefined; } });
+    mount("kpi-targets");
+    const box = await screen.findByLabelText(`${label} target`);
+    expect(screen.queryByText("seeded")).not.toBeInTheDocument();
+    expect(screen.queryByText("no target set")).not.toBeInTheDocument();
+    fireEvent.change(box, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(`Enter a target for ${label}.`);
+    expect(sent).toEqual([]);
+    expect(metric).toBeTruthy();
+  });
+
+  it("a new link's notice names it, and the add form asks for nothing in grey words", async () => {
+    mount("link-library");
+    const name = await screen.findByLabelText(/Link name/);
+    expect(name.closest("form").querySelectorAll("[placeholder]")).toHaveLength(0);
+    fireEvent.change(name, { target: { value: "Termite video" } });
+    fireEvent.change(screen.getByLabelText(/Link URL/), { target: { value: "https://example.invalid/termite" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add link" }));
+    expect(await screen.findByText("Termite video added.")).toBeInTheDocument();
+  });
+
+  it("a library with no saved links shows no 'no match' line, and a search with no matches still says so", async () => {
+    override({ "/admin/communications/link-library": (options) => (options.method ? undefined : response({ links: [], lastSyncedAt: null })) });
+    mount("link-library");
+    expect(await screen.findByText("0 links")).toBeInTheDocument();
+    expect(screen.queryByText(/No links match/)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Search links"), { target: { value: "termite" } });
+    expect(screen.getByText(/No links match/)).toBeInTheDocument();
   });
 });

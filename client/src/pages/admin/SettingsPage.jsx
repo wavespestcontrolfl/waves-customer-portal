@@ -2,13 +2,7 @@
 import { hasLeaveGuards } from "../../lib/navigation-guard";
 import React, { useState, useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import {
-  KeyRound,
-  Save,
-  Settings as SettingsIcon,
-  ShieldCheck,
-  X,
-} from "lucide-react";
+import { Settings as SettingsIcon, X } from "lucide-react";
 import AccessCard from "../../components/admin/AccessCard";
 import ActionSlider from "../../components/admin/ActionSlider";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -102,19 +96,19 @@ function AccountProfileCard({ user }) {
           </div>
           <div className="min-w-0">
             <div className="font-medium text-ink-primary">{user?.name || "Unknown"}</div>
-            <div className="break-words text-ui-caption text-ink-secondary">{user?.email} · {user?.role}</div>
+            <div className="break-words text-ui-caption text-ink-secondary">{user?.email} · <span className="capitalize">{user?.role}</span></div>
           </div>
         </div>
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="mt-4 flex gap-2">
           {showPasswordLink && (
-            <Link to="/admin/change-password" className={buttonStyles({ variant: "primary", density: "comfortable", className: "gap-2" })}>
-              <KeyRound size={16} aria-hidden /> Change password
+            <Link to="/admin/change-password" className={buttonStyles({ variant: "primary", density: "comfortable", className: "max-md:flex-1" })}>
+              Change password
             </Link>
           )}
           {/* Present only while GATE_ADMIN_MFA is on (/auth/me twoStep). */}
           {user?.twoStep && (
-            <Link to="/admin/two-step" className={buttonStyles({ variant: "primary", density: "comfortable", className: "gap-2" })}>
-              <ShieldCheck size={16} aria-hidden /> Two-step sign-in: {user.twoStep.enabled ? "On" : "Off"}
+            <Link to="/admin/two-step" className={buttonStyles({ variant: "primary", density: "comfortable", className: "max-md:flex-1" })}>
+              Two-step: {user.twoStep.enabled ? "On" : "Off"}
             </Link>
           )}
         </div>
@@ -399,15 +393,6 @@ function useGateList() {
   return { gates, flipAvailable, error, retry: () => setAttempt((n) => n + 1) };
 }
 
-function GateListError({ error, onRetry }) {
-  return (
-    <ActionFeedback className="flex flex-wrap items-center justify-between gap-3">
-      <span>Could not load switches: {error}</span>
-      <Button onClick={onRetry}>Retry</Button>
-    </ActionFeedback>
-  );
-}
-
 // The badge shows the SETTING: what the variable holds in Railway now. It
 // does not claim the feature runs; that depends on its reader and often on
 // other gates (see gate-list.js).
@@ -615,7 +600,7 @@ function GateDescription({ gate }) {
     <>
       {(summary || description) && <div className="mt-1 break-words text-ui-caption text-ink-secondary">{summary || description}</div>}
       <details>
-        <summary aria-label={`Details for ${switchLabel(gate)}`} className="inline-flex min-h-11 cursor-pointer items-center text-ui-caption font-medium text-ink-primary underline sm:min-h-8 u-focus-ring">
+        <summary aria-label={`Details for ${switchLabel(gate)}`} className="inline-flex min-h-11 min-w-11 cursor-pointer items-center text-ui-caption font-medium text-ink-primary underline sm:min-h-8 u-focus-ring">
           Details
         </summary>
         <p className="break-all pb-1 text-ui-caption text-ink-secondary u-nums">{name}</p>
@@ -719,7 +704,7 @@ function FeatureGatesTab() {
         )}
       </CardHeader>
       <CardBody>
-        {error && <GateListError error={error} onRetry={retry} />}
+        {error && <ActionFeedback error onRetry={retry}>Could not load switches. {error}</ActionFeedback>}
         {!gates && !error && <ActionFeedback>Loading switches...</ActionFeedback>}
         {gates && (
           <FeatureGatesList
@@ -764,35 +749,35 @@ function SystemTab() {
       .catch(() => { if (current) setFailed(true); });
     return () => { current = false; };
   }, [attempt]);
+  // The server's own words, read as words. Anything but "ok" is a problem and shows in red.
+  const word = (value) => (value === "ok" ? "OK" : value && `${value[0].toUpperCase()}${value.slice(1)}`);
   const fields = health ? [
-    { label: "Environment", value: health.environment },
-    { label: "Status", value: health.status },
-    { label: "Database", value: health.database },
+    { label: "Environment", value: word(health.environment) },
+    { label: "Status", value: word(health.status), problem: health.status !== "ok" },
+    { label: "Database", value: word(health.database), problem: health.database !== "ok" },
     { label: "Server time", value: health.timestamp && formatETDateTime(health.timestamp) },
   ].filter((field) => field.value) : [];
   return (
-    <div className="space-y-5">
-      <Card>
-        <CardHeader><CardTitle>System info</CardTitle></CardHeader>
-        <CardBody>
-          {failed && <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>Could not load system status.</ActionFeedback>}
-          {!failed && !health && <ActionFeedback>Loading system status...</ActionFeedback>}
-          {!failed && fields.length > 0 && (
-            <dl className="grid gap-3 sm:grid-cols-2">
-              {fields.map((field) => (
-                <div key={field.label} className="rounded-md bg-[var(--surface-hover)] p-3">
-                  <dt className="text-ui-caption text-ink-secondary">{field.label}</dt>
-                  <dd className="mt-1 break-words font-medium text-ink-primary u-nums">{field.value}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          <Link to="/admin/tool-health" className={buttonStyles({ variant: "primary", density: "comfortable", className: "mt-4 w-full sm:w-auto" })}>
-            Tool Health
-          </Link>
-        </CardBody>
-      </Card>
-    </div>
+    <Card>
+      <CardHeader className="flex flex-wrap items-center justify-between gap-3">
+        <CardTitle>System info</CardTitle>
+        <Link to="/admin/tool-health" className={buttonStyles({ variant: "primary", density: "comfortable" })}>Tool health</Link>
+      </CardHeader>
+      <CardBody>
+        {failed && <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>Could not load system status.</ActionFeedback>}
+        {!failed && !health && <ActionFeedback>Loading system status...</ActionFeedback>}
+        {!failed && fields.length > 0 && (
+          <dl className="divide-y divide-zinc-200 md:max-w-md">
+            {fields.map((field) => (
+              <div key={field.label} className="flex justify-between gap-3 py-3 first:pt-0 last:pb-0">
+                <dt className="text-ink-secondary">{field.label}</dt>
+                <dd className={cn("break-words text-right font-medium u-nums", field.problem ? "text-alert-fg" : "text-ink-primary")}>{field.value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </CardBody>
+    </Card>
   );
 }
 
@@ -884,14 +869,14 @@ function VisitTimelineSettingsCard() {
       const saved = data.config || config;
       setConfig(saved);
       setSavedSnapshot(JSON.stringify(saved));
-      setMessage({ text: "Visit Timeline settings saved.", error: false });
+      setMessage({ text: "Visit timeline settings saved.", error: false });
     } catch (err) {
-      setMessage({ text: err.message || "Could not save Visit Timeline settings.", error: true });
+      setMessage({ text: err.message || "Could not save visit timeline settings.", error: true });
     } finally { setBusy(null); }
   };
 
   const reset = async () => {
-    if (!(await ask("Restore Visit Timeline settings to their defaults?", RESTORE_DEFAULTS_OPTS))) return;
+    if (!(await ask("Restore visit timeline settings to their defaults?", RESTORE_DEFAULTS_OPTS))) return;
     setBusy("restore");
     setMessage(null);
     try {
@@ -899,16 +884,16 @@ function VisitTimelineSettingsCard() {
       if (!data?.config) throw new Error("The reply had no settings.");
       setConfig(data.config);
       setSavedSnapshot(JSON.stringify(data.config));
-      setMessage({ text: "Visit Timeline settings restored to defaults.", error: false });
+      setMessage({ text: "Visit timeline settings restored to defaults.", error: false });
     } catch (err) {
-      setMessage({ text: err.message || "Could not restore Visit Timeline settings.", error: true });
+      setMessage({ text: err.message || "Could not restore visit timeline settings.", error: true });
     } finally { setBusy(null); }
   };
 
   if (!config) {
     return loadError
-      ? <ActionFeedback error onRetry={() => setLoadAttempt((n) => n + 1)} className="min-h-20">Could not load Visit Timeline settings. {loadError}</ActionFeedback>
-      : <ActionFeedback className="min-h-20">Loading Visit Timeline settings...</ActionFeedback>;
+      ? <ActionFeedback error onRetry={() => setLoadAttempt((n) => n + 1)} className="min-h-20">Could not load visit timeline settings. {loadError}</ActionFeedback>
+      : <ActionFeedback className="min-h-20">Loading visit timeline settings...</ActionFeedback>;
   }
 
   return (
@@ -943,7 +928,7 @@ function VisitTimelineSettingsCard() {
         <Toggle checked={config.showDataSourceNote !== false} onChange={(value) => update({ showDataSourceNote: value })} label="Data source note" />
         <Field label="Data source note text" className="mt-3">
           <Textarea
-            rows={2}
+            rows={2} className="[field-sizing:content]"
             value={config.dataSourceNote || ""}
             onChange={(event) => update({ dataSourceNote: event.target.value })}
           />
@@ -963,9 +948,9 @@ function VisitTimelineSettingsCard() {
 // The field hourly wage (owner_field_hourly_rate) is a tech wage counted for the owner's completed stops (the job-costing
 // standard minutes, not clock time) in the dashboard's Buyer view profit and gross margin.
 const OWNER_OFFICE_FIELDS_UI = [
-  { key: "ownerOfficeHoursPerMonth", col: "owner_office_hours_per_month", label: "Your office hours", unit: "hours / month", max: 9999.99 },
-  { key: "ownerOfficeHourlyRate", col: "owner_office_hourly_rate", label: "Your office hourly rate", unit: "$ / hour", max: 999999.99, rate: true },
-  { key: "ownerFieldHourlyRate", col: "owner_field_hourly_rate", label: "Your field hourly wage", unit: "$ / hour", max: 999999.99, rate: true },
+  { key: "ownerOfficeHoursPerMonth", col: "owner_office_hours_per_month", label: "Your office hours (per month)", max: 9999.99 },
+  { key: "ownerOfficeHourlyRate", col: "owner_office_hourly_rate", label: "Your office hourly rate ($)", max: 999999.99, rate: true },
+  { key: "ownerFieldHourlyRate", col: "owner_field_hourly_rate", label: "Your field hourly wage ($)", max: 999999.99, rate: true },
 ];
 // The server (admin-revenue.js OWNER_OFFICE_FIELDS) refuses anything else: plain digits, at most two decimals, up to max.
 const OWNER_OFFICE_NUMBER = /^\d+(\.\d{1,2})?$/;
@@ -1021,10 +1006,6 @@ function OperatingCostsSettingsTab() {
       }
       body[f.key] = v;
     }
-    if (!Object.keys(body).length) {
-      setMessage({ text: "Nothing to save yet — edit a figure first.", error: true });
-      return;
-    }
     setSaving(true);
     setMessage(null);
     try {
@@ -1063,9 +1044,7 @@ function OperatingCostsSettingsTab() {
       <Card data-swipe-free>
         <CardHeader className="flex items-center justify-between gap-3">
           <CardTitle>Your own office time</CardTitle>
-          <Button onClick={save} loading={saving} disabled={Object.keys(dirty).length === 0}>
-            <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save"}
-          </Button>
+          <Button onClick={save} loading={saving} disabled={Object.keys(dirty).length === 0}>Save</Button>
         </CardHeader>
         {message && <CardBody><ActionFeedback error={message.error}>{message.text}</ActionFeedback></CardBody>}
         <CardBody className="divide-y divide-zinc-200">
@@ -1078,23 +1057,22 @@ function OperatingCostsSettingsTab() {
                   min="0"
                   max={f.max}
                   value={valueOf(f)}
-                  placeholder="0"
                   onChange={(ev) => setDirty((d) => ({ ...d, [f.key]: ev.target.value }))}
                   className="u-nums"
                 />
               </Field>
-              <div className="flex items-center gap-2 sm:pb-3">
-                {dirty[f.key] !== undefined && <Badge tone="neutral">Unsaved</Badge>}
-                <span className="text-ui-caption text-ink-secondary">{f.unit}</span>
-              </div>
+              {dirty[f.key] !== undefined && <Badge tone="neutral" className="self-start sm:mb-3 sm:self-auto">Unsaved</Badge>}
             </div>
           ))}
-          <div className="flex justify-between gap-3 pt-4">
-            <span className="text-ink-secondary">Monthly office allowance counted</span>
-            <span className="font-medium text-ink-primary u-nums">
-              ${ownerAllowance.toLocaleString("en-US", { maximumFractionDigits: 2 })}
-            </span>
-          </div>
+          {/* Nothing counted yet = no line: a $0 here would read as a figure. */}
+          {ownerAllowance > 0 && (
+            <div className="flex justify-between gap-3 pt-4">
+              <span className="text-ink-secondary">Monthly office allowance counted</span>
+              <span className="font-medium text-ink-primary u-nums">
+                ${ownerAllowance.toLocaleString("en-US", { maximumFractionDigits: 2 })}
+              </span>
+            </div>
+          )}
         </CardBody>
       </Card>
       <CostCardsSection />
@@ -1162,7 +1140,7 @@ function KpiTargetsSettingsTab() {
       const blank = e.target == null || (typeof e.target === "string" && e.target.trim() === "");
       const target = Number(e.target);
       if (blank || !Number.isFinite(target)) {
-        setMessage({ text: `Enter a numeric target for "${KPI_METRIC_LABELS[metric] || metric}" (or discard the edit).`, error: true });
+        setMessage({ text: `Enter a target for ${KPI_METRIC_LABELS[metric] || metric}.`, error: true });
         return;
       }
       targets.push({
@@ -1171,10 +1149,6 @@ function KpiTargetsSettingsTab() {
         amberBandPct: e.amberBandPct == null || e.amberBandPct === "" ? 10 : Number(e.amberBandPct),
         lowerIsBetter: !!e.lowerIsBetter,
       });
-    }
-    if (!targets.length) {
-      setMessage({ text: "Nothing to save yet — edit a target first.", error: true });
-      return;
     }
     setSaving(true);
     setMessage(null);
@@ -1186,8 +1160,8 @@ function KpiTargetsSettingsTab() {
       if (result?.error) throw new Error(result.error);
       // Re-fetch instead of merging locally: the server stamps
       // updated_by/updated_at (and the save busted its GET cache), so the
-      // table shows the authoritative row, not stale "seeded"/old-editor
-      // metadata until a reload.
+      // table shows the authoritative row, not the old editor and date
+      // until a reload.
       const fresh = await adminFetch("/admin/kpi-targets").catch(() => null);
       if (Array.isArray(fresh?.targets)) {
         const byMetric = {};
@@ -1207,7 +1181,7 @@ function KpiTargetsSettingsTab() {
       setDirty((current) => Object.fromEntries(
         Object.entries(current).filter(([metric, patch]) => patch !== submitted[metric]),
       ));
-      setMessage({ text: `Saved ${targets.length} target${targets.length === 1 ? "" : "s"}. Dashboard tiles pick this up on their next refresh.`, error: false });
+      setMessage({ text: `Saved ${targets.length} target${targets.length === 1 ? "" : "s"}.`, error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not save KPI targets.", error: true });
     } finally {
@@ -1231,9 +1205,7 @@ function KpiTargetsSettingsTab() {
           <div className="min-w-0 flex-1">
             <CardTitle>Targets</CardTitle>
           </div>
-          <Button onClick={save} loading={saving} disabled={Object.keys(dirty).length === 0}>
-            <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save"}
-          </Button>
+          <Button onClick={save} loading={saving} disabled={Object.keys(dirty).length === 0}>Save</Button>
         </CardHeader>
         {message && (
           <CardBody><ActionFeedback error={message.error}>{message.text}</ActionFeedback></CardBody>
@@ -1248,7 +1220,7 @@ function KpiTargetsSettingsTab() {
                 <TH>Metric</TH>
                 <TH>Target</TH>
                 <TH>Direction</TH>
-                <TH>Amber within %</TH>
+                <TH>Amber within (%)</TH>
                 <TH>Last updated</TH>
               </TR>
             </THead>
@@ -1259,7 +1231,7 @@ function KpiTargetsSettingsTab() {
                 const isDirty = !!dirty[metric];
                 return (
                   <TR key={metric}>
-                    <TD data-label="Metric">
+                    <TD className="font-medium">
                       <span>{KPI_METRIC_LABELS[metric]}
                       {isDirty && <Badge tone="neutral" className="ml-2">Unsaved</Badge>}</span>
                     </TD>
@@ -1268,7 +1240,6 @@ function KpiTargetsSettingsTab() {
                         type="number"
                         step="any"
                         value={e.target ?? ""}
-                        placeholder="—"
                         aria-label={`${KPI_METRIC_LABELS[metric]} target`}
                         onChange={(ev) => edit(metric, { target: ev.target.value })}
                         className="w-28 u-nums"
@@ -1285,7 +1256,7 @@ function KpiTargetsSettingsTab() {
                         <option value="lower">Lower is better</option>
                       </Select>
                     </TD>
-                    <TD data-label="Amber within %">
+                    <TD data-label="Amber within (%)">
                       <Input
                         type="number"
                         min="0"
@@ -1297,10 +1268,9 @@ function KpiTargetsSettingsTab() {
                         className="w-28 u-nums"
                       />
                     </TD>
-                    <TD data-label="Last updated" className="text-ink-secondary">
-                      {stored?.updatedAt
-                        ? `${formatETDate(stored.updatedAt)}${stored.updatedBy ? ` · ${stored.updatedBy}` : ""}`
-                        : stored ? "seeded" : "no target set"}
+                    {/* A target nobody has changed has no date: the phone row then shows no "Last updated" line. */}
+                    <TD data-label={stored?.updatedAt ? "Last updated" : undefined} className={cn("text-ink-secondary", !stored?.updatedAt && "max-[1100px]:!hidden")}>
+                      {stored?.updatedAt && `${formatETDate(stored.updatedAt)}${stored.updatedBy ? ` · ${stored.updatedBy}` : ""}`}
                     </TD>
                   </TR>
                 );
@@ -1379,7 +1349,7 @@ function LinkLibraryTab() {
         method: "POST",
         body: JSON.stringify(force ? { force: true } : {}),
       });
-      setNotice({ ok: true, text: `Synced ${r.fetched} website pages — ${r.added} added, ${r.updated} renamed, ${r.removed} removed.` });
+      setNotice({ ok: true, text: `Synced ${r.fetched} website pages: ${r.added} added, ${r.updated} renamed, ${r.removed} removed.` });
       load();
     } catch (e) {
       const shrinkage = /implausible shrinkage/i.test(String(e.message || ""));
@@ -1399,7 +1369,7 @@ function LinkLibraryTab() {
         method: "POST",
         body: JSON.stringify(form),
       });
-      setNotice({ ok: true, text: `${form.name.trim()} added — it's now searchable in the composer.` });
+      setNotice({ ok: true, text: `${form.name.trim()} added.` });
       setForm({ name: "", url: "", category: "website", clause: "" });
       load();
     } catch (err) {
@@ -1450,9 +1420,7 @@ function LinkLibraryTab() {
           <ActionFeedback error={!notice.ok}>
             <span>{notice.text}</span>
             {notice.shrinkage && (
-              <Button variant="ghost" onClick={() => handleSync(true)} loading={syncing}>
-                Force full reconcile…
-              </Button>
+              <Button variant="ghost" onClick={() => handleSync(true)} loading={syncing}>Force sync</Button>
             )}
           </ActionFeedback>
         )}
@@ -1474,7 +1442,7 @@ function LinkLibraryTab() {
                     variant="ghost"
                     onClick={() => handleRemove(row)}
                     aria-label={`Remove ${row.name}`}
-                    className="shrink-0 px-3"
+                    className="min-w-11 shrink-0 px-3"
                   >
                     <X size={16} aria-hidden />
                   </Button>
@@ -1482,7 +1450,7 @@ function LinkLibraryTab() {
               </div>
             );
           })}
-          {links !== null && !visible.length && (
+          {links !== null && q && !visible.length && (
             <div className="py-6 text-center text-ink-secondary">
               No links match &ldquo;{search.trim()}&rdquo;.
             </div>
@@ -1495,11 +1463,11 @@ function LinkLibraryTab() {
         <CardHeader><CardTitle>Add a link</CardTitle></CardHeader>
         <CardBody>
         <form onSubmit={handleAdd} className="grid gap-3">
-          <Field label="Link name" required><Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="Name — e.g. Termite inspection video" /></Field>
-          <Field label="Link URL" required><Input type="url" value={form.url} onChange={(e) => setForm((f) => ({ ...f, url: e.target.value }))} placeholder="https://…" /></Field>
+          <Field label="Link name" required><Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></Field>
+          <Field label="Link URL" required><Input type="url" value={form.url} onChange={(e) => setForm((f) => ({ ...f, url: e.target.value }))} /></Field>
           <Field label="Category"><Select value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}>{LINK_LIBRARY_CATEGORIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>
-          <Field label="Message text before the link"><Input value={form.clause} onChange={(e) => setForm((f) => ({ ...f, clause: e.target.value }))} placeholder="Text before the link (optional) — e.g. Watch our termite video here" /></Field>
-          <Button type="submit" loading={saving} className="sm:justify-self-start">{saving ? "Adding…" : "Add link"}</Button>
+          <Field label="Text before the link (optional)"><Input value={form.clause} onChange={(e) => setForm((f) => ({ ...f, clause: e.target.value }))} /></Field>
+          <Button type="submit" loading={saving} className="sm:justify-self-start">Add link</Button>
         </form></CardBody>
       </Card>
       <ReferralPartnersCard partners={partnerData.partners} partnerNotifySmsEnabled={partnerData.notifyEnabled} onChanged={load} />
@@ -1519,7 +1487,7 @@ function BlackoutDaysTab() {
   const [date, setDate] = useState("");
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState(null); // { at: "days" | "weekly" | a holiday key, text }: shown where the tap was
   // The day being unblocked: a double-click used to send a second DELETE,
   // whose "Not found" showed as an error after the day was already gone.
   const [removingId, setRemovingId] = useState(null);
@@ -1578,7 +1546,7 @@ function BlackoutDaysTab() {
       rereadIfStale();
     } catch (e) {
       setWeeklyDaysOff(prev);
-      setError(e.message);
+      setError({ at: "weekly", text: e.message });
     } finally {
       setWeeklySaving(false);
     }
@@ -1604,7 +1572,7 @@ function BlackoutDaysTab() {
       rereadIfStale();
     } catch (e) {
       setHolidays(prev);
-      setError(e.message);
+      setError({ at: key, text: e.message });
     } finally {
       setHolidaySaving(false);
     }
@@ -1630,7 +1598,7 @@ function BlackoutDaysTab() {
       setReason("");
       load();
     } catch (e) {
-      setError(e.message);
+      setError({ at: "days", text: e.message });
     } finally {
       setSaving(false);
     }
@@ -1651,7 +1619,7 @@ function BlackoutDaysTab() {
       setBlackouts((prev) => prev.filter((b) => b.id !== id));
       rereadIfStale();
     } catch (e) {
-      setError(e.message);
+      setError({ at: "days", text: e.message });
     } finally {
       setRemovingId(null);
     }
@@ -1666,11 +1634,7 @@ function BlackoutDaysTab() {
     } catch { return d; }
   };
 
-  const header = (
-    <CardHeader>
-      <CardTitle>Blackout days</CardTitle>
-    </CardHeader>
-  );
+  const header = <CardHeader><CardTitle>Blackout days</CardTitle></CardHeader>;
 
   // No controls until a read lands: a weekly chip clicked on the empty
   // default would PUT a whole array that erases every stored day off.
@@ -1687,17 +1651,43 @@ function BlackoutDaysTab() {
     );
   }
 
+  // Errors show where the tap was: under the form, under the weekday chips, or in the holiday's own row.
+  const errorLine = (at) => error?.at === at && <ActionFeedback error className="mb-3">{error.text}</ActionFeedback>;
+
   return (
     <Card>
       {header}
       <CardBody>
-      <h4 className="text-ui-body font-medium text-ink-primary">Weekly days off</h4>
-      <div className="my-4 flex flex-wrap gap-2">
+      <div className="mb-4 grid items-end gap-3 md:grid-cols-[minmax(180px,0.6fr)_minmax(240px,1fr)_auto]">
+        <Field label="Blackout date"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+        <Field label="Reason (optional)"><Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} /></Field>
+        <Button onClick={add} loading={saving} disabled={!date}>Block day</Button>
+      </div>
+
+      {errorLine("days")}
+      {loadError && <ActionFeedback error onRetry={load} className="mb-3">Could not refresh blackout days. {loadError}</ActionFeedback>}
+
+      {blackouts.length > 0 && (
+        <div className="divide-y divide-zinc-200">
+          {blackouts.map((b) => (
+            <div key={b.id} className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
+              <div>
+                <div className="font-medium text-ink-primary u-nums">{fmtDay(b.date)}</div>
+                {b.reason && <div className="text-ui-caption text-ink-secondary">{b.reason}</div>}
+              </div>
+              <Button variant="ghost" className="min-w-11 shrink-0 px-3" aria-label={`Unblock ${fmtDay(b.date)}`} onClick={() => remove(b)} disabled={removingId !== null}><X size={16} aria-hidden /></Button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <h4 className="mt-6 text-ui-body font-medium text-ink-primary">Weekly days off</h4>
+      <div className="my-4 grid grid-cols-7 gap-0.5 md:flex md:gap-2">
         {WEEKDAY_CHIP_LABELS.map((label, dow) => {
           const off = weeklyDaysOff.includes(dow);
           return (
             <Button
-              key={label}
+              key={label} className="min-h-[44px] px-0.5 md:px-4"
               onClick={() => toggleWeeklyDay(dow)}
               disabled={weeklySaving}
               aria-pressed={off}
@@ -1708,12 +1698,13 @@ function BlackoutDaysTab() {
           );
         })}
       </div>
+      {errorLine("weekly")}
 
       <h4 className="text-ui-body font-medium text-ink-primary">Holidays</h4>
       <p className="mt-1 text-ui-body text-ink-secondary">
         Closing a day does not cancel booked visits.
       </p>
-      <div className="mb-6 mt-2 divide-y divide-zinc-200">
+      <div className="mt-2 divide-y divide-zinc-200">
         {holidays.map((h) => (
           <div key={h.key} className="flex min-h-12 flex-wrap items-center justify-between gap-3 py-2">
             <div>
@@ -1732,34 +1723,10 @@ function BlackoutDaysTab() {
             >
               {h.closed ? "Closed" : "Open"}
             </Button>
+            {error?.at === h.key && <ActionFeedback error className="basis-full">{error.text}</ActionFeedback>}
           </div>
         ))}
       </div>
-
-      <div className="mb-4 grid items-end gap-3 md:grid-cols-[minmax(180px,0.6fr)_minmax(240px,1fr)_auto]">
-        <Field label="Blackout date"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
-        <Field label="Reason"><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Optional — e.g. Vacation" maxLength={200} /></Field>
-        <Button onClick={add} loading={saving} disabled={!date}>Block day</Button>
-      </div>
-
-      {error && <ActionFeedback error className="mb-3">{error}</ActionFeedback>}
-      {loadError && (
-        <ActionFeedback error onRetry={load} className="mb-3">Could not refresh blackout days. {loadError}</ActionFeedback>
-      )}
-
-      {blackouts.length > 0 && (
-        <div className="divide-y divide-zinc-200">
-          {blackouts.map((b) => (
-            <div key={b.id} className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
-              <div>
-                <div className="font-medium text-ink-primary u-nums">{fmtDay(b.date)}</div>
-                {b.reason && <div className="text-ui-caption text-ink-secondary">{b.reason}</div>}
-              </div>
-              <Button variant="ghost" className="min-w-11 shrink-0 px-3" aria-label={`Unblock ${fmtDay(b.date)}`} onClick={() => remove(b)} disabled={removingId !== null}><X size={16} aria-hidden /></Button>
-            </div>
-          ))}
-        </div>
-      )}
       </CardBody>
       {dialog}
     </Card>
@@ -1784,17 +1751,9 @@ function DayStartBody({ loaded, value, inUse, saving, saved, error, onValueChang
             {DEPARTURE_TIME_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </Select>
         </Field>
-        <Button onClick={onSave} loading={saving} disabled={saving || loaded === null || value === loaded}>
-          {saving ? "Saving…" : "Save"}
-        </Button>
+        <Button onClick={onSave} loading={saving} disabled={saving || loaded === null || value === loaded}>Save</Button>
       </div>
-      {loaded !== null && (
-        <p className="mt-3 text-ui-body text-ink-secondary">
-          {inUse
-            ? "In use by the nightly auto-dispatch, the 4:20 AM route check and the day reports."
-            : "Not in use yet"}
-        </p>
-      )}
+      {loaded !== null && !inUse && <p className="mt-3 text-ui-body text-ink-secondary">Not in use yet</p>}
       {saved && <ActionFeedback className="mt-3">Saved.</ActionFeedback>}
       {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
     </>
@@ -1925,14 +1884,14 @@ function ServiceCoverageSettingsTab() {
       const saved = data.config || config;
       setConfig(saved);
       setSavedSnapshot(JSON.stringify(saved));
-      setMessage({ text: "Service Coverage settings saved.", error: false });
+      setMessage({ text: "Service coverage settings saved.", error: false });
     } catch (err) {
-      setMessage({ text: err.message || "Could not save Service Coverage settings.", error: true });
+      setMessage({ text: err.message || "Could not save service coverage settings.", error: true });
     } finally { setBusy(null); }
   };
 
   const reset = async () => {
-    if (!(await ask("Restore Service Coverage settings to their defaults?", RESTORE_DEFAULTS_OPTS))) return;
+    if (!(await ask("Restore service coverage settings to their defaults?", RESTORE_DEFAULTS_OPTS))) return;
     setBusy("restore");
     setMessage(null);
     try {
@@ -1940,9 +1899,9 @@ function ServiceCoverageSettingsTab() {
       const restored = data.config || defaults;
       setConfig(restored);
       setSavedSnapshot(JSON.stringify(restored));
-      setMessage({ text: "Service Coverage settings restored to defaults.", error: false });
+      setMessage({ text: "Service coverage settings restored to defaults.", error: false });
     } catch (err) {
-      setMessage({ text: err.message || "Could not restore Service Coverage settings.", error: true });
+      setMessage({ text: err.message || "Could not restore service coverage settings.", error: true });
     } finally { setBusy(null); }
   };
 
@@ -1955,8 +1914,8 @@ function ServiceCoverageSettingsTab() {
       <div className="space-y-5">
         <VisitTimelineSettingsCard />
         {loadError
-          ? <ActionFeedback error onRetry={() => setLoadAttempt((n) => n + 1)} className="min-h-20">Could not load Service Coverage settings. {loadError}</ActionFeedback>
-          : <ActionFeedback className="min-h-20">Loading Service Coverage settings...</ActionFeedback>}
+          ? <ActionFeedback error onRetry={() => setLoadAttempt((n) => n + 1)} className="min-h-20">Could not load service coverage settings. {loadError}</ActionFeedback>
+          : <ActionFeedback className="min-h-20">Loading service coverage settings...</ActionFeedback>}
       </div>
     );
   }
@@ -2000,7 +1959,7 @@ function ServiceCoverageSettingsTab() {
           <Card>
             <CardHeader><CardTitle>Copy by service line</CardTitle></CardHeader>
             <CardBody className="space-y-3">
-            <div className="flex flex-wrap gap-2" aria-label="Service line">
+            <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Service line">
               {SERVICE_COVERAGE_SERVICE_LINES.map((line) => (
                 <Button
                   key={line.key}
@@ -2024,14 +1983,14 @@ function ServiceCoverageSettingsTab() {
               <Textarea
                 value={lineIntro || ""}
                 onChange={(event) => update({ introByServiceLine: { [serviceLine]: event.target.value } })}
-                rows={3}
+                rows={3} className="[field-sizing:content]"
               />
             </Field>
             <Field label="Disclaimer">
               <Textarea
                 value={config.disclaimerText || ""}
                 onChange={(event) => update({ disclaimerText: event.target.value })}
-                rows={2}
+                rows={2} className="[field-sizing:content]"
               />
             </Field>
             </CardBody>
@@ -2059,7 +2018,7 @@ function ServiceCoverageSettingsTab() {
             <CardHeader><CardTitle>Customer status labels</CardTitle></CardHeader>
             <CardBody className="grid gap-3 sm:grid-cols-2">
               {SERVICE_COVERAGE_STATUS_KEYS.map((key) => (
-                <Field key={key} label={key.replace(/_/g, " ")}>
+                <Field key={key} label={key.replace(/_/g, " ").replace(/^./, (first) => first.toUpperCase())}>
                   <Input
                     value={config.statusLabels?.[key] || ""}
                     onChange={(event) => update({ statusLabels: { [key]: event.target.value } })}
