@@ -31,7 +31,7 @@ function OneCart({ cart, busy, send, confirm }) {
   const button = (action, label, run, variant = 'primary') => <Button variant={variant} className="flex-1" loading={busy === `${action}${cart.id}`} disabled={Boolean(busy)} onClick={run}>{label}</Button>;
   const remove = async () => { if (await confirm('Nothing is ordered.', { title: 'Remove this Amazon cart?', confirmLabel: 'Remove' })) act('remove'); };
   const notThere = async () => { if (await confirm('Only if Amazon does not show it. It can then be bought again.', { title: 'Is the order not on Amazon?', confirmLabel: 'Not on Amazon' })) act('answer', { answer: 'not_there', version: cart.version }); };
-  const refused = async () => { if (await confirm(`Only if Amazon said so by email about order ${cart.poNumber}. It stops counting toward the limits.`, { title: 'Did Amazon refuse this order?', confirmLabel: 'Amazon refused it' })) act('answer', { answer: 'refused', version: cart.version }); };
+  const refused = async () => { if (await confirm(`Only if Amazon\u2019s email about order ${cart.poNumber} refuses every item. It stops counting toward the limits.`, { title: 'Did Amazon refuse this order?', confirmLabel: 'Amazon refused it' })) act('answer', { answer: 'refused', version: cart.version }); };
   const waiting = cart.state === 'waiting';
   const facts = factsOf(cart);
   return (
