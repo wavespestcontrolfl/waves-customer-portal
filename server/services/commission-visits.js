@@ -107,7 +107,7 @@ async function addDuesPayments(conn, rows, visits) {
       if (row.second_on || visit.owes) continue;
       const { paidOn, owes } = await readDues(conn, row, visit);
       if (owes) visit.owes = true;
-      if (paidOn && !visit.paid) Object.assign(visit, { paid: true, settled_on: paidOn > visit.settled_on ? paidOn : visit.settled_on });
+      if (paidOn) Object.assign(visit, { paid: true, settled_on: paidOn > visit.settled_on ? paidOn : visit.settled_on });
     }
   }
 }
@@ -132,6 +132,15 @@ function bothSettledOn(row, visits) {
 const FOLLOWUP_OF = (visit) => `(f.followup_source_service_id = ${visit}.id OR (f.parent_service_id = ${visit}.id AND f.followup_included))
   AND f.is_callback IS NOT TRUE`;
 
+/** The visits that follow these in the same job, however many in a row. */
+async function readFollowUps(conn, visitIds) {
+  const { rows } = await conn.raw(`
+    WITH RECURSIVE job AS (SELECT unnest(?::uuid[]) AS id UNION SELECT f.id FROM job JOIN scheduled_services f ON ${FOLLOWUP_OF('job')})
+    SELECT f.id, f.customer_id, f.first_application_invoice_id FROM job JOIN scheduled_services f USING (id)
+     WHERE f.id <> ALL(?::uuid[])`, [visitIds, visitIds]);
+  return rows;
+}
+
 /**
  * The day each one-time job was finished: Map estimate id -> day, without the jobs still under way. A day payroll
  * already counted money by stays. Then the day the office recorded wins (visit_1_completed_on of a one-time sale). Otherwise every visit planned for the job is over, at least one
@@ -142,7 +151,7 @@ const FOLLOWUP_OF = (visit) => `(f.followup_source_service_id = ${visit}.id OR (
 async function readJobDoneDays(conn, estimateIds) {
   if (!estimateIds.length) return new Map();
   const { rows } = await conn.raw(`
-    WITH sold AS (SELECT unnest(?::uuid[]) AS estimate_id),
+    WITH RECURSIVE sold AS (SELECT unnest(?::uuid[]) AS estimate_id),
     own AS (
       SELECT sold.estimate_id, ss.id FROM sold JOIN scheduled_services ss
         ON ss.source_estimate_id = sold.estimate_id OR ss.area_addon_scope->>'sourceEstimateId' = sold.estimate_id::text
@@ -150,8 +159,7 @@ async function readJobDoneDays(conn, estimateIds) {
         ON a.area_addon_scope->>'sourceEstimateId' = sold.estimate_id::text
     ), job AS (
       SELECT estimate_id, id FROM own
-      UNION SELECT own.estimate_id, f.id FROM own JOIN scheduled_services o ON o.id = own.id
-        JOIN scheduled_services f ON ${FOLLOWUP_OF('o')}
+      UNION SELECT job.estimate_id, f.id FROM job JOIN scheduled_services f ON ${FOLLOWUP_OF('job')}
     ), done AS (
       SELECT job.estimate_id, MAX((COALESCE(ss.completed_at AT TIME ZONE '${STAFF_TIME_ZONE}', ss.scheduled_date))::date)
                FILTER (WHERE ${PERFORMED}) AS done_on,
@@ -185,4 +193,4 @@ async function owesSecondTreatment(conn, visitIds) {
   return false;
 }
 
-module.exports = { SOLD_RECURRING_SQL, readPlanVisits, isSettled, bothSettledOn, readJobDoneDays };
+module.exports = { SOLD_RECURRING_SQL, readPlanVisits, isSettled, bothSettledOn, readFollowUps, readJobDoneDays };

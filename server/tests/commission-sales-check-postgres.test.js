@@ -108,6 +108,14 @@ postgres('sales check', () => {
     const ids = async () => (await list('2027-01-20')).items.map((item) => item.estimateId);
     // Every sale that is not surely a plan needs a check, whatever its date.
     expect(await ids()).toEqual([oldOneTime, scanned, unknown, recurring, oneTime]);
+    await trx('commission_sales').insert({
+      estimate_id: unknown, technician_id: tech, customer_id: (await trx('estimates').where({ id: unknown }).first()).customer_id,
+      accepted_on: '2026-12-23', window_end: '2027-12-22', rate_bps: 1000,
+    });
+    expect([(await itemFor('2027-01-20', unknown)).inLedger, (await itemFor('2027-01-20', scanned)).inLedger]).toEqual([true, false]);
+    // A plan payroll already pays by its invoices is checked without a plan value, at the rate it has.
+    const { firstYearValueCents: _value, flatValueCents: _flat, ...inLedger } = CHECK;
+    expect(await checkSale(unknown, inLedger, { actorId: ADMIN })).toMatchObject({ rateBps: 1000 });
     // With a written ladder start, plans from that day on need one too.
     await start('2026-12-15');
     expect(await ids()).toEqual([old, oldOneTime, scanned, unknown, recurring, oneTime]);
@@ -286,17 +294,17 @@ postgres('sales check', () => {
     }).returning('id'))[0]);
     await expect(step(id, { secondPaidOn: '2027-01-20' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
     // Nor does a paid invoice of the visit's own hide it.
-    const own = await trx('invoices').insert((await trx('scheduled_services').where({ source_estimate_id: id }).select('id')).map((row, n) => ({
+    await trx('invoices').insert((await trx('scheduled_services').where({ source_estimate_id: id }).select('id')).map((row, n) => ({
       customer_id: customerId, scheduled_service_id: row.id, invoice_number: `SAMPLE-SC-9${n}`, token: randomUUID(),
       status: 'paid', paid_at: '2027-01-15T16:00:00Z', subtotal: '10.00', total: '10.00', line_items: '[]',
-    }))).returning('id');
+    })));
     await expect(step(id, { secondPaidOn: '2027-01-20' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
-    await trx('invoices').whereIn('id', own.map(idOf)).del();
     // Dues paid for the month do not hide the open bill.
     await trx('payments').insert({ customer_id: customerId, amount: '50.00', payment_date: '2027-01-16', description: 'WaveGuard Monthly', status: 'paid' });
     await expect(step(id, { secondPaidOn: '2027-01-20' })).rejects.toThrow('The first or second visit still has an unpaid bill.');
     await trx('payments').where({ customer_id: customerId }).del();
     await trx('invoices').where({ id: invoiceId }).update({ status: 'paid', paid_at: '2027-01-19T16:00:00Z' });
+    // Both bills cleared: the later one is the day.
     expect(await itemFor('2027-01-25', id)).toMatchObject({ due: true, suggestedOn: '2027-01-19' });
     await step(id, { secondPaidOn: '2027-01-19' });
   });

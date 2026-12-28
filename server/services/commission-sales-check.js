@@ -69,7 +69,8 @@ async function readOpenSales(conn, today) {
            c.id AS customer_id, c.billing_mode, c.monthly_rate, c.waveguard_tier, c.payer_id,
            p.id AS event_id, p.is_recurring, p.service_category, p.locked_rate_bps, p.is_annual_prepay, ${day('p.visit_1_completed_on', 'first_on')},
            ${day('p.visit_2_paid_on', 'second_on')}, ${day('p.day_180_on', 'day_180_on')}, ${day('p.cancelled_on', 'cancelled_on')},
-           EXISTS (SELECT 1 FROM commission_plan_events later WHERE later.technician_id = t.id AND later.is_recurring AND later.accepted_on > d.sold_on) AS newer_checked
+           EXISTS (SELECT 1 FROM commission_plan_events later WHERE later.technician_id = t.id AND later.is_recurring AND later.accepted_on > d.sold_on) AS newer_checked,
+           EXISTS (SELECT 1 FROM commission_sales cs WHERE cs.estimate_id = e.id) AS in_ledger
       FROM estimates e
       JOIN technicians t ON t.id = e.sold_by_technician_id AND t.employment_type = 'w2'
       JOIN customers c ON c.id = e.customer_id
@@ -120,7 +121,7 @@ function toItem(row, visits, today) {
     customerName: [row.first_name, row.last_name].filter(Boolean).join(' ') || 'Customer',
     customerActive: row.customer_active !== false, soldOn: row.sold_on, source: row.sold_by_source,
     mode: row.accepted_service_mode, estimateAnnualCents: annual > 0 ? annual : null,
-    serviceCategory: row.service_category, rateBps: row.locked_rate_bps,
+    inLedger: row.in_ledger, serviceCategory: row.service_category, rateBps: row.locked_rate_bps,
     tooLate: !row.event_id && row.newer_checked && row.accepted_service_mode === 'recurring', cancelledOn: row.cancelled_on, ...stepAfterCancel(row, visits, today),
   };
 }

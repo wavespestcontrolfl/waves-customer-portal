@@ -38,6 +38,8 @@ const REASONS = {
   customer_deceased: 'Passed away', other: 'Another reason',
 };
 const percent = bps => `${Number(bps) / 100}%`;
+// The lawn, tree and shrub part of a mixed quote pays 5% beside the rate of the rest.
+const rateText = (bps, { flatValueCents }) => (flatValueCents > 0 && bps > 500 ? `${percent(bps)} and 5%` : percent(bps));
 const Options = ({ from }) => Object.entries(from).map(([value, label]) => <option key={value} value={value}>{label}</option>);
 
 export async function request(path, options) {
@@ -63,14 +65,16 @@ const cents = text => {
   return /^\d+(\.\d{1,2})?$/.test(clean) ? Math.round(Number(clean) * 100) : null;
 };
 
-const hasFlatPart = form => form.plan !== 'one_time' && LADDER_SERVICES.includes(form.service);
+// A sale payroll already pays by its invoices takes no plan value: it stays on that path.
+const hasValue = (form, item) => form.plan !== 'one_time' && !item.inLedger;
+const hasFlatPart = (form, item) => hasValue(form, item) && LADDER_SERVICES.includes(form.service);
 
-function checkBody(form) {
+function checkBody(form, item) {
   const isRecurring = form.plan !== 'one_time';
   return {
     kind: 'check', originationVerified: form.brought, priceListVerified: form.fullPrice, serviceCategory: form.service,
-    isRecurring, isAnnualPrepay: form.plan === 'prepaid', ...(isRecurring ? { firstYearValueCents: cents(form.value) } : {}),
-    ...(hasFlatPart(form) ? { flatValueCents: cents(form.flat) } : {}),
+    isRecurring, isAnnualPrepay: form.plan === 'prepaid', ...(hasValue(form, item) ? { firstYearValueCents: cents(form.value) } : {}),
+    ...(hasFlatPart(form, item) ? { flatValueCents: cents(form.flat) } : {}),
   };
 }
 
@@ -78,9 +82,9 @@ function stepBody(form) {
   return { kind: 'step', [STEPS[form.step].field]: form.date, ...(form.step === 'cancel' ? { cancelReason: form.reason } : {}) };
 }
 
-const flatReady = form => !hasFlatPart(form) || (cents(form.flat) != null && cents(form.flat) < cents(form.value));
-const checkReady = form => form.brought && form.fullPrice && form.service && form.plan
-  && (form.plan === 'one_time' || (cents(form.value) > 0 && flatReady(form)));
+const flatReady = (form, item) => !hasFlatPart(form, item) || (cents(form.flat) != null && cents(form.flat) < cents(form.value));
+const checkReady = (form, item) => form.brought && form.fullPrice && form.service && form.plan
+  && (!hasValue(form, item) || (cents(form.value) > 0 && flatReady(form, item)));
 const stepReady = form => form.date && (form.step !== 'cancel' || form.reason);
 
 const blankForm = item => ({
@@ -98,10 +102,10 @@ function CheckFields({ item, form, set }) {
     <Checkbox id="sale-price" label="Sold at full price" checked={form.fullPrice} onChange={e => set({ fullPrice: e.target.checked })} />
     <Field label="Service" help="If the quote also has lawn or tree and shrub, choose the other one."><Select value={form.service} onChange={e => set({ service: e.target.value })}><option value="">Choose</option><Options from={SERVICES} /></Select></Field>
     <Field label="Plan"><Select value={form.plan} onChange={e => set({ plan: e.target.value })}><option value="">Choose</option><Options from={plans} /></Select></Field>
-    {form.plan && form.plan !== 'one_time' && <Field label="First-year value ($)" help={item.estimateAnnualCents ? `The estimate says ${centsToDollars(item.estimateAnnualCents)} a year.` : undefined}>
+    {form.plan && hasValue(form, item) && <Field label="First-year value ($)" help={item.estimateAnnualCents ? `The estimate says ${centsToDollars(item.estimateAnnualCents)} a year.` : undefined}>
       <Input inputMode="decimal" autoComplete="off" value={form.value} onChange={e => set({ value: e.target.value })} />
     </Field>}
-    {form.plan && hasFlatPart(form) && <Field label="Lawn, tree and shrub part of that ($)" help="This part pays 5%. Enter 0 if there is none.">
+    {form.plan && hasFlatPart(form, item) && <Field label="Lawn, tree and shrub part of that ($)" help="This part pays 5%. Enter 0 if there is none.">
       <Input inputMode="decimal" autoComplete="off" value={form.flat} onChange={e => set({ flat: e.target.value })} />
     </Field>}
   </>;
@@ -123,9 +127,9 @@ function StepFields({ item, form, set, today }) {
 function Review({ item, form, result }) {
   if (item.step !== 'check') return <p className="m-0">{STEPS[form.step].label}: {dayLabel(form.date)}. This date cannot change once saved.</p>;
   return <>
-    <p className="m-0 text-ui-title font-semibold">{item.technicianName} earns {percent(result.rateBps)}{result.flatValueCents > 0 && result.rateBps > 500 ? ' and 5%' : ''}</p>
-    <p className="m-0">{SERVICES[form.service]}, {PLANS[form.plan].toLowerCase()}{form.plan === 'one_time' ? '' : `, ${centsToDollars(cents(form.value))} first year`}{result.flatValueCents > 0 ? `, of which ${centsToDollars(result.flatValueCents)} is lawn, tree and shrub at 5%` : ''}. This cannot change once saved.</p>
-    {result.previewBps > result.rateBps && <p role="alert" className="m-0 text-alert-fg">The sales ladder is off. With it on, this sale would earn {percent(result.previewBps)}.</p>}
+    <p className="m-0 text-ui-title font-semibold">{item.technicianName} earns {rateText(result.rateBps, result)}</p>
+    <p className="m-0">{SERVICES[form.service]}, {PLANS[form.plan].toLowerCase()}{hasValue(form, item) ? `, ${centsToDollars(cents(form.value))} first year` : ''}{result.flatValueCents > 0 ? `, of which ${centsToDollars(result.flatValueCents)} is lawn, tree and shrub at 5%` : ''}. This cannot change once saved.</p>
+    {result.previewBps > result.rateBps && <p role="alert" className="m-0 text-alert-fg">The sales ladder is off. With it on, this sale would earn {rateText(result.previewBps, result)}.</p>}
   </>;
 }
 
@@ -135,13 +139,13 @@ function SaleDialog({ item, older, today, onClose, onSaved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const checking = item.step === 'check';
-  const ready = (checking ? checkReady(form) : stepReady(form)) && form.proof.trim();
+  const ready = (checking ? checkReady(form, item) : stepReady(form)) && form.proof.trim();
   const set = patch => setForm(prev => ({ ...prev, ...patch }));
 
   async function send(apply) {
     setBusy(true); setError('');
     const body = {
-      ...(checking ? checkBody(form) : stepBody(form)), evidenceRef: form.proof.trim().replace(/\s+/g, '-'),
+      ...(checking ? checkBody(form, item) : stepBody(form)), evidenceRef: form.proof.trim().replace(/\s+/g, '-'),
       apply, ...(apply ? { expectedRateBps: result.rateBps } : {}),
     };
     try {

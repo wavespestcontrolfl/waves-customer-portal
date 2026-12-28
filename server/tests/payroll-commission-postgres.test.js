@@ -779,6 +779,8 @@ postgres('payroll commission ledger', () => {
         await trx('commission_entries').update({ job_done_on: null });
         await set(id, { status: 'confirmed', completed_at: null });
         await trx('payments').where({ id: pay }).update({ refund_amount: null });
+        // The larger figure may already be stored, from before the rule.
+        await trx('commission_entries').update({ commission_cents: 1000, counted_cents: 20000, refund_counted_cents: 0 });
         await syncTo('2026-08-23');
         expect(await cents()).toEqual([500]);
         await set(id, done('2026-08-18'));
@@ -809,6 +811,22 @@ postgres('payroll commission ledger', () => {
         await set(id, done('2026-08-19'));
         await syncTo('2026-08-23');
         expect(await cents()).toEqual([1000]);
+      });
+
+      it('waits for every follow-up in a row, and counts the bill of the last', async () => {
+        const { cust, est } = await job();
+        const first = await visit(cust, est, done('2026-08-20'));
+        const second = await visit(cust, null, { ...done('2026-08-27'), followup_source_service_id: first });
+        const third = await visit(cust, null, { scheduled_date: '2026-09-03', followup_source_service_id: second });
+        await syncTo('2026-08-30');
+        expect(await cents()).toEqual([]);
+        await set(third, done('2026-09-03'));
+        const bill = await invoice(cust, {
+          scheduled_service_id: third, line_items: JSON.stringify([{ description: 'Third visit', quantity: 1, unit_price: 100, amount: 100 }]),
+        });
+        await payment(cust, bill, '2026-09-04', '100.00');
+        await syncTo('2026-09-06');
+        expect((await cents()).sort()).toEqual([1000, 500]);
       });
 
       it('counts the separate bill of the second visit of the same job', async () => {

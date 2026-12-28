@@ -58,7 +58,7 @@ describe('SalesCheck', () => {
     answers = [reply({ rateBps: 500, previewBps: 750, flatValueCents: 30000 }), reply({ rateBps: 500, applied: true })];
     press('Review');
     expect(await screen.findByText('Taylor Sample earns 5%')).toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent('The sales ladder is off. With it on, this sale would earn 7.5%.');
+    expect(screen.getByRole('alert')).toHaveTextContent('The sales ladder is off. With it on, this sale would earn 7.5% and 5%.');
     expect(onSaved).not.toHaveBeenCalled();
     items = [];
     press('Save');
@@ -128,6 +128,21 @@ describe('SalesCheck', () => {
     type('Service', 'lawn');
     expect(screen.queryByLabelText(part)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled();
+  });
+
+  it('takes no plan value for a sale payroll already pays by its invoices', async () => {
+    items = [{ ...SALE, mode: null, inLedger: true }];
+    render(<SalesCheck />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check Pat Sample' }));
+    fireEvent.click(screen.getByLabelText('Taylor Sample brought in this customer'));
+    fireEvent.click(screen.getByLabelText('Sold at full price'));
+    type('Service', 'pest'); type('Plan', 'recurring'); type('Proof (call, message or invoice number)', 'call 7');
+    expect(screen.queryByLabelText('First-year value ($)')).not.toBeInTheDocument();
+    answers = [reply({ rateBps: 1000 })];
+    press('Review');
+    expect(await screen.findByText('Taylor Sample earns 10%')).toBeInTheDocument();
+    expect(posts()[0][1]).not.toHaveProperty('firstYearValueCents');
+    expect(posts()[0][1]).not.toHaveProperty('flatValueCents');
   });
 
   it('names both rates of a mixed quote in the review', async () => {

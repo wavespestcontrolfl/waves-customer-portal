@@ -79,7 +79,7 @@
 const { readSalesPilotStart, OFFER_V11_EFFECTIVE_ON } = require('./dynamic-sales-ladder');
 const { lockLadderStartShared } = require('./payroll-lock');
 const { loadMilestonePlanEvents, syncMilestoneAutoRefunds, buildMilestoneEntries } = require('./payroll-commission-milestones');
-const { SOLD_RECURRING_SQL, readJobDoneDays } = require('./commission-visits');
+const { SOLD_RECURRING_SQL, readFollowUps, readJobDoneDays } = require('./commission-visits');
 const { recordAuditEvent } = require('./audit-log');
 const { stackDocumentDiscounts } = require('./discount-stack');
 const { roundDiv } = require('./payroll-calc');
@@ -250,10 +250,7 @@ async function lineageOf(trx, sale) {
     })
     .select('id', 'customer_id', 'first_application_invoice_id');
   // The second visit of a one-time job can carry its own bill and no estimate: completion-followup-booking.js links it to the first.
-  if (sale.one_time && visits.length) {
-    visits.push(...await trx('scheduled_services').whereIn('followup_source_service_id', visits.map((v) => v.id))
-      .whereNotIn('id', visits.map((v) => v.id)).whereRaw('is_callback IS NOT TRUE').select('id', 'customer_id', 'first_application_invoice_id'));
-  }
+  if (sale.one_time && visits.length) visits.push(...await readFollowUps(trx, visits.map((v) => v.id)));
   const addons = await trx('scheduled_service_addons')
     .whereRaw("area_addon_scope->>'sourceEstimateId' = ?", [estimateId])
     .select('id', 'scheduled_service_id', 'service_key_snapshot');
@@ -956,19 +953,20 @@ const entryRow = (sale, figure) => ({
 
 /**
  * The figures of the entries a sale already has. An entry of a one-time sale with no finish day was written before that day
- * was needed: paid, it stays as it was; never paid, it counts 0 until the job qualifies, then is dated like new money.
+ * was needed. Until the job qualifies it is worth no more than was already paid on it. Then a paid one stays as it was, and
+ * one never paid is dated like new money. Refunds are followed all along.
  */
-async function countedFigures(trx, { sale, existing, waiting, paidIds }, weekEnd, today, techState) {
-  const isOld = (entry) => sale.one_time && !entry.job_done_on && !paidIds.has(entry.id);
+async function countedFigures(trx, { sale, existing, waiting, paidByEntry }, weekEnd, today, techState) {
+  if (waiting) {
+    return (await entryFigures(trx, sale, existing, weekEnd, today, techState)).map((figure) => {
+      const paid = paidByEntry.get(figure.entry.id) || 0n;
+      if (figure.entry.job_done_on || figure.commission <= paid) return figure;
+      return { ...figure, commission: paid, counted: paid ? figure.counted : 0n };
+    });
+  }
+  const isOld = (entry) => sale.one_time && !entry.job_done_on && !paidByEntry.has(entry.id);
   const old = existing.filter(isOld);
   const figures = await entryFigures(trx, sale, existing.filter((entry) => !isOld(entry)), weekEnd, today, techState);
-  if (waiting) {
-    // Refunds are still followed, so one made during the wait is not lost.
-    const held = await entryFigures(trx, sale, old, weekEnd, today, techState);
-    // A paid entry does not grow meanwhile either: a refund that is reversed counts again once the job qualifies.
-    return [...figures.filter(({ entry, commission }) => commission <= BigInt(entry.commission_cents)),
-      ...held.map((figure) => ({ ...figure, counted: 0n, commission: 0n }))];
-  }
   const requalified = old.map((entry) => ({
     ...entry, job_done_on: sale.jobDoneOn, payment_on: laterDay(entry.payment_on, sale.jobDoneOn), requalified: true,
   }));
@@ -980,7 +978,7 @@ async function countedFigures(trx, { sale, existing, waiting, paidIds }, weekEnd
  * that attribution is fixed from then on. An entry follows its payment row (see countedRefund for which refunds count),
  * so a refund inside the 12 months comes off the next commission. `doneOn` is the day a one-time job was finished, if it is.
  */
-async function syncEntries(trx, sold, weekEnd, today, { techState, doneOn, paidIds }) {
+async function syncEntries(trx, sold, weekEnd, today, { techState, doneOn, paidByEntry }) {
   const existing = await trx('commission_entries').where({ sale_id: sold.id })
     .select('id', 'payment_id', 'payment_source', 'invoice_id', 'counted_cents', 'commission_cents', 'refund_counted_cents', 'share_own_cents', 'share_all_cents',
       'pre_tax_cents', 'tax_cents', 'statement_part_cents', 'statement_total_cents', trx.raw("to_char(payment_on, 'YYYY-MM-DD') as payment_on"),
@@ -1000,7 +998,7 @@ async function syncEntries(trx, sold, weekEnd, today, { techState, doneOn, paidI
   const inserts = figures.map((figure) => entryRow(sale, figure));
   if (inserts.length) await trx('commission_entries').insert(inserts);
   let updated = 0;
-  for (const { entry, counted, commission, refund, paymentOn } of await countedFigures(trx, { sale, existing, waiting, paidIds }, weekEnd, today, techState)) {
+  for (const { entry, counted, commission, refund, paymentOn } of await countedFigures(trx, { sale, existing, waiting, paidByEntry }, weekEnd, today, techState)) {
     const nextDate = paymentOn || entry.payment_on;
     if (BigInt(entry.counted_cents) === counted && BigInt(entry.commission_cents) === commission
       && BigInt(entry.refund_counted_cents) === refund && entry.payment_on === nextDate && !entry.requalified) continue;
@@ -1217,11 +1215,15 @@ async function syncCommissionLines(trx, { weekEnd, lock = false, actorId = null 
   const jobsDone = await readJobDoneDays(trx, loadedSales.filter((s) => s.one_time && s.checked).map((s) => s.estimate_id));
   let entriesAdded = 0;
   let entriesUpdated = 0;
-  const paidLines = await trx('payroll_pay_lines').where({ source_type: SOURCE_TYPE, status: 'paid' }).select('source_id');
-  const paidIds = new Set(paidLines.map((line) => entryIdOf(line.source_id)));
+  const paidLines = await trx('payroll_pay_lines').where({ source_type: SOURCE_TYPE, status: 'paid' }).select('source_id', 'amount_cents');
+  const paidByEntry = new Map();
+  for (const line of paidLines) {
+    const id = entryIdOf(line.source_id);
+    paidByEntry.set(id, (paidByEntry.get(id) || 0n) + BigInt(line.amount_cents));
+  }
   for (const sale of loadedSales) {
     const done = await syncEntries(trx, sale, weekEnd, today, {
-      techState: employmentByTech.get(sale.technician_id) || null, doneOn: jobsDone.get(sale.estimate_id), paidIds,
+      techState: employmentByTech.get(sale.technician_id) || null, doneOn: jobsDone.get(sale.estimate_id), paidByEntry,
     });
     entriesAdded += done.added;
     entriesUpdated += done.updated;
