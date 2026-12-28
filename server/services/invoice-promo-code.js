@@ -249,17 +249,20 @@ async function invoiceIdsWithPendingPromo(invoiceIds, conn = db) {
  * re-runs /setup to redeem the promo and mint a reduced PaymentIntent instead
  * of charging the undiscounted total. Fails closed on DB lookup errors.
  */
-async function assertNoPendingPromoCode(invoice, conn = db) {
+async function assertNoPendingPromoCode(invoice, conn = db, message = 'A promo code was applied to this invoice — refreshing your total.') {
   if (!invoice) return;
   const pending = await strictPendingPromoCredit(invoice, conn);
   if (pending > 0) {
-    const err = new Error('A promo code was applied to this invoice — refreshing your total.');
+    const err = new Error(message);
     err.statusCode = 409;
     err.staleBalance = true;
     err.code = 'PENDING_PROMO_REQUIRES_SETUP';
     throw err;
   }
 }
+
+// Read by staff on the charge sheet and in the logs. Switching the code off voids it at the next charge (redeemRow).
+const SAVED_CARD_PROMO_REFUSAL = 'This invoice has a promo code that could not be applied, so the card was not charged. Try again. If it happens again, switch the code off in Discounts to charge the full amount.';
 
 /**
  * A saved-card charge skips the pay page, so the payment-setup step that
@@ -486,6 +489,7 @@ module.exports = {
   strictPendingPromoCredit,
   invoiceIdsWithPendingPromo,
   assertNoPendingPromoCode,
+  SAVED_CARD_PROMO_REFUSAL,
   redeemPromoBeforeSavedCardCharge,
   promoCodeViewForInvoice,
   enterPromoCodeOnInvoice,

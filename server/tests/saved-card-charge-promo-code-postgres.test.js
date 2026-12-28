@@ -157,12 +157,40 @@ postgres('saved-card charge on an invoice with a promo code waiting', () => {
     await expect(charge(inv)).resolves.toMatchObject({ amount: 75 });
   });
 
-  test('a code switched off since is voided and the bill is charged as it stands', async () => {
+  test.each([
+    ['switched off', { is_active: false }, 'code_inactive'],
+    ['expired', { promo_code_expiry: '2020-01-01' }, 'code_inactive'],
+    ['used up by other customers', { promo_code_max_uses: 1, promo_code_current_uses: 1 }, 'uses_exhausted'],
+  ])('a code %s since it was entered never blocks collection: it is voided and the bill is charged in full', async (_name, change, reason) => {
     const inv = await invoice();
     await enter(inv);
+    await db('discounts').where({ id: discount.id }).update(change);
+    await expect(charge(inv)).resolves.toMatchObject({ amount: 100 });
+    expect(await code(inv)).toMatchObject({ status: 'void', void_reason: reason });
+  });
+
+  test('a code whose discount was deleted goes with it, and the bill is charged in full', async () => {
+    const inv = await invoice();
+    await enter(inv);
+    await db('discounts').where({ id: discount.id }).del();
+    expect(await code(inv)).toBeUndefined();
+    await expect(charge(inv)).resolves.toMatchObject({ amount: 100 });
+  });
+
+  test('a credit the invoice will not take refuses the charge in staff words, and switching the code off unblocks it', async () => {
+    const inv = await invoice();
+    await enter(inv);
+    const apply = jest.spyOn(require('../services/customer-credit'), 'applyAccountCreditToInvoice')
+      .mockResolvedValue({ applied: 0, skipped: 'payer_check_failed' });
+    await expect(charge(inv)).rejects.toThrow('switch the code off in Discounts');
+    expect(mockIntents.create).not.toHaveBeenCalled();
+    expect(await balance()).toBe(0);
+    expect((await code(inv)).status).toBe('entered');
+    expect((await db('stripe_invoice_charge_attempts').where({ invoice_id: inv.id }).first()).status).toBe('failed');
+
     await db('discounts').where({ id: discount.id }).update({ is_active: false });
     await expect(charge(inv)).resolves.toMatchObject({ amount: 100 });
-    expect(await code(inv)).toMatchObject({ status: 'void', void_reason: 'code_inactive' });
+    expect(apply).toHaveBeenCalledTimes(1);
   });
 
   test('gate off, or no code: the full bill is charged', async () => {

@@ -3143,7 +3143,8 @@ const StripeService = {
           }
         }
         // A code still waiting here (entered since, or not redeemable right now) refuses the full amount.
-        await require('./invoice-promo-code').assertNoPendingPromoCode(lockedInvoice, trx);
+        const Promo = require('./invoice-promo-code');
+        await Promo.assertNoPendingPromoCode(lockedInvoice, trx, Promo.SAVED_CARD_PROMO_REFUSAL);
         chargeOriginalCreditApplied = Number(lockedInvoice.credit_applied) || 0;
         chargeCreditAppliedTotal = chargeOriginalCreditApplied;
         let stalePaymentIntentToCancel = null;
