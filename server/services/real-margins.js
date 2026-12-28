@@ -41,7 +41,7 @@ const SERVICES = [
   ['pest', 'Pest', /pest/i],
   ['other', 'Other', /./],
 ];
-const NO_PRODUCTS_EXPECTED = /inspection|assessment|appointment|estimate/i;
+const NO_PRODUCTS_EXPECTED = /inspection|assessment|appointment|estimate|trap.*(check|follow[- ]?up)|additional.*trap/i;
 // In SQL: a visit closed as no treatment, or as done without a product. Its products are $0 because nothing was applied.
 const UNTREATED = `(COALESCE(sr.structured_notes->>'noPesticideApplied', '') = 'true' OR COALESCE(sr.structured_notes->>'visitOutcome', '') IN (${NON_PERFORMED_VISIT_OUTCOMES.map((outcome) => `'${outcome}'`).join(', ')}))`;
 

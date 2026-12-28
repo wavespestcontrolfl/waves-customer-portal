@@ -91,7 +91,7 @@ async function visitsCosted(conn, now) {
   const visits = (rows) => some(rows.map((row) => `${row.service_type || 'Visit'} ${dateOnlyString(row.date)}`));
   return answer('Costs of finished visits', [
     missing.length && `${missing.length} finished but not on Margins, with no costs or costs it cannot count (${visits(missing)})`,
-    bare.length && `${bare.length} in the last week with no products (${visits(bare)})`,
+    bare.length && `${bare.length} in the last week with no product cost (${visits(bare)})`,
     unpriced.length && `${unpriced.length} used products with no price, now or on some visits (${some(unpriced)})`,
     stale.length && `${stale.length} used products with an out-of-date price (${some(stale)})`,
   ].filter(Boolean), 'every visit has its costs and products, at prices that are up to date');
