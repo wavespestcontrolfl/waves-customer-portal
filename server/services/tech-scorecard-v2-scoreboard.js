@@ -40,6 +40,7 @@ const {
   readCommission,
   readCommissionRecordedThrough,
 } = require('./tech-rewards-scoreboard');
+const { readCommissionLines } = require('./tech-scoreboard-pay-lines');
 const { readLeanV3ForScoreboard } = require('./tech-scoreboard-v3-daily');
 const { readReviewPayouts, readGame } = require('./tech-scoreboard-game');
 const { readSignedPlanEligibility } = require('./tech-rewards-plan');
@@ -177,7 +178,7 @@ function summarizeMonthlyReviews(payoutRows, policy, { paidLineAmountByPayoutId 
     earnedCents += total;
     if (isPaid) paidCount += 1;
   }
-  const recent = [...payoutRows]
+  const lines = [...payoutRows]
     .sort((a, b) => {
       if (a.earned_date !== b.earned_date) return a.earned_date < b.earned_date ? 1 : -1;
       const aTime = a.earned_at ? new Date(a.earned_at).getTime() : 0;
@@ -185,7 +186,6 @@ function summarizeMonthlyReviews(payoutRows, policy, { paidLineAmountByPayoutId 
       if (aTime !== bTime) return bTime - aTime;
       return String(b.id).localeCompare(String(a.id));
     })
-    .slice(0, 3)
     .map((p) => {
       const overCap = p.status !== 'paid' && plan.overCapPayoutIds.has(p.id);
       return {
@@ -205,8 +205,9 @@ function summarizeMonthlyReviews(payoutRows, policy, { paidLineAmountByPayoutId 
     stepAmountCents: plan.stepAmountCents,
     stepReached: plan.stepReached,
     monthlyCapCount: plan.monthlyCapCount,
-    latestReview: recent[0] || null,
-    recent,
+    latestReview: lines[0] || null,
+    // Every review of the month: their amounts add up to earnedCents.
+    lines,
   };
 }
 
@@ -503,6 +504,7 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today, 
       yearToDateCents: commission.paidCents + commission.unpaidCents,
       paidCents: commission.paidCents,
       unpaidCents: commission.unpaidCents,
+      lines: await readCommissionLines(conn, technicianId, today),
       recordedThrough: commissionRecordedThrough || null,
     },
     leanV3,
@@ -512,7 +514,8 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today, 
 
 /**
  * Read-only Scoreboard v2 for one technician and calendar month (default: current ET month).
- * Single REPEATABLE READ read-only transaction. No customer PII.
+ * Single REPEATABLE READ read-only transaction. The one customer detail is the name
+ * on the technician's own commission lines (owner 2026-12-28).
  */
 async function getScoreboardV2(technicianId, { month, now = new Date(), includeAdminNotes = false } = {}) {
   const id = validateTechnicianId(technicianId);

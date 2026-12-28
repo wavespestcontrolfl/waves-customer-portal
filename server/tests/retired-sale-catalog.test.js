@@ -24,6 +24,7 @@ describe('RETIRED_SALE_SERVICE_KEYS', () => {
       'tree_shrub_6week',
       'lawn_care_quarterly',
       'german_roach_initial',
+      'german_roach',
       'top_dressing',
       'dethatching',
       'lawn_care_recurring',
@@ -160,7 +161,8 @@ describe('retiredSaleKeyForLabel — free-text labels', () => {
       'Every 6 Weeks Lawn Care',
       'Premium Lawn Care (12x)',
       'One-Time Lawn Treatment',
-      'German Roach Cleanout',
+      'Cockroach Treatment Service',
+      'Vehicle German Roach Treatment (2 Visits)',
       'German Cockroach Treatment',
       'Initial German Roach Knockdown',
     ]) {
@@ -168,6 +170,8 @@ describe('retiredSaleKeyForLabel — free-text labels', () => {
     }
     expect(retiredSaleKeyForLabel('German Roach Initial Service (3-Visit)')).toBe('german_roach_initial');
     expect(labelMayNameRetiredSale('German Roach Initial Service (3-Visit)')).toBe(true);
+    // Sold as Cockroach Treatment since 2026-12-27.
+    for (const label of ['German Roach Cleanout Service', 'German cockroach clean-out']) expect(retiredSaleKeyForLabel(label)).toBe('german_roach');
   });
 
   test('retired 4x and 6x lawn labels resolve cleanly to lawn_care_quarterly and lawn_care_recurring', () => {

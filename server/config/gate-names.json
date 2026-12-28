@@ -347,6 +347,7 @@
   "GATE_IB_CANCEL_APPOINTMENT": ["Ask Waves: cancel simple visit", "Lets Ask Waves cancel a visit with no invoice, credit or linked visit after you confirm, which can text the customer."],
   "GATE_IB_CANCEL_WITH_EFFECTS": ["Ask Waves: cancel visit with billing", "Lets Ask Waves also cancel visits with invoices, credit or linked visits, voiding bills and texting the customer on confirm."],
   "GATE_IB_CHARGE_SAVED_CARD": ["Ask Waves: charge saved card", "Lets the owner charge one open invoice to a saved card or bank account from Ask Waves."],
+  "GATE_IB_COMPLETE_TREE_LAWN": ["Ask Waves: complete tree and lawn visits", "Also finishes tree and shrub visits and lawn re-services, sends the report and bills the customer."],
   "GATE_IB_COMPLETE_VISIT": ["Ask Waves: complete visit", "Lets an admin finish one of today's pest visits from Ask Waves, with the usual billing and customer messages."],
   "GATE_IB_COMPOSE_EMAIL": ["Ask Waves: send new email", "Lets an admin send a new email to one person from Ask Waves after confirming."],
   "GATE_IB_DELETE_CUSTOMER": ["Ask Waves: archive duplicate customer", "Lets an admin archive one empty duplicate customer record from Ask Waves."],

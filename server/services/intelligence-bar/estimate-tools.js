@@ -40,6 +40,7 @@ const {
   normalizeProtocolKey,
 } = require('../protocol-reader');
 const { isSellableTreeShrubTier } = require('../pricing-engine/retired-sale-catalog');
+const { normalizeRoachType } = require('../pricing-engine/service-pricing');
 const { withNewTermiteBaitOffer, soldQuarterlyBait } = require('../pricing-engine/new-termite-bait-offer');
 const { agentEstimatePreviewFingerprint, agentEngineResultDigest } = require('../agent-estimate-preview');
 const { clearEstimatePricingCache } = require('../estimate-pricing-cache');
@@ -1256,7 +1257,7 @@ const APPROVED_REACT_SERVICE_TEMPLATES = Object.freeze({
   lawnPestControl: 'lawn_pest_knockdown',
   oneTimeMosquito: 'one_time_mosquito',
   one_time_mosquito: 'one_time_mosquito',
-  germanRoach: 'german_roach_cleanout',
+  germanRoach: 'cockroach_control',
   german_roach: 'german_roach_cleanout',
   pestInitialRoach: 'cockroach_control',
   pest_initial_roach: 'cockroach_control',
@@ -1308,6 +1309,8 @@ function agentCoverageServiceKey(rawKey) {
     commercial_mosquito: 'mosquito',
     commercial_termite_bait: 'termite_bait',
     commercial_rodent_bait: 'rodent_bait',
+    // A saved or restaurant cleanout still prices on its own row.
+    german_roach_cleanout: 'cockroach_control',
   })[key] || key;
 }
 
@@ -1450,14 +1453,26 @@ function duplicateCurrentServices(services = {}, activeServices = [], quoteAddre
 // services make a recurring customer). Never merge this into the
 // echoed/stored engineInputs — a persisted copy would be rejected by the
 // guard on the next revision round-trip.
+// A home is sold one cockroach treatment for any roach (owner 2026-12-27). Asked for by German type, the stand-alone line would
+// price as the one-visit fee of a pest plan. A draft already quoted that fee ('german') or the old cleanout ('cleanout') stays
+// on it, whichever of the two names the request uses. null: settled before.
+const asksForGermanRoach = (services) => normalizeRoachType(services?.pestInitialRoach?.roachType).roachType === 'german';
+function withRoachTreatment(services, soldRoach) {
+  const { germanRoach, pestInitialRoach, ...rest } = services || {};
+  if (soldRoach === null || !(germanRoach || pestInitialRoach)) return services;
+  if (soldRoach === 'cleanout') return { ...rest, germanRoach: germanRoach || {} };
+  if (soldRoach === 'german') return { ...rest, pestInitialRoach: { ...pestInitialRoach, roachType: 'german' } };
+  return asksForGermanRoach(services) ? { ...services, pestInitialRoach: { roachType: 'regular' } } : services;
+}
+
 // compute_estimate builds engine_input from a fixed field list that never carries livingAreaSqFt, so a draft that carries one
 // holds an area nothing verified. Both entry points drop it through this one function (pricing and the persisted inputs),
 // so the two cannot price the same measurements differently. Home termite bait with no plan named gets today's plan in
 // the same place; a plan the office asked for by name stays, and `termitePlan` holds a revised draft to the one it sold.
-function normalizeAgentEngineInputs(engineInputs, { termitePlan = null, quotedRules } = {}) {
+function normalizeAgentEngineInputs(engineInputs, { termitePlan = null, quotedRules, soldRoach } = {}) {
   if (!engineInputs || typeof engineInputs !== 'object' || Array.isArray(engineInputs)) return engineInputs;
   const { livingAreaSqFt: _unverified, ...rest } = engineInputs;
-  return { ...rest, ...quotedRules, services: withNewTermiteBaitOffer(rest.services, { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
+  return { ...rest, ...quotedRules, services: withNewTermiteBaitOffer(withRoachTreatment(rest.services, soldRoach), { keepPlan: true, isCommercial: rest.isCommercial, plan: termitePlan }) };
 }
 
 // A draft keeps the mosquito and sealing prices it was quoted on. One sold on the quarterly program stays on it through every revision; a new quote sells the yearly plan.
@@ -1471,10 +1486,12 @@ async function termsSoldOnDraft(input, lead) {
   const saved = parseStoredJson(draft.estimate_data);
   const replay = require('../estimate-floor-signal-replay');
   const trusted = require('../estimate-tree-shrub-knob-replay').storedRowTrustedForRevisionReuse(draft);
+  const cleanoutTerms = trusted ? require('../estimate-german-roach-replay').germanRoachReplayOverrides(saved) : {};
   return {
     termitePlan: soldQuarterlyBait(saved) ? 'quarterly' : null,
+    soldRoach: cleanoutTerms.germanRoachReplay ? 'cleanout' : (asksForGermanRoach(saved.engineInputs?.services) && 'german') || undefined,
     quotedRules: { ...replay.quotedMosquitoRule(saved), ...replay.quotedSealRule(saved) },
-    cleanoutTerms: trusted ? require('../estimate-german-roach-replay').germanRoachReplayOverrides(saved) : {},
+    cleanoutTerms,
   };
 }
 
@@ -1493,7 +1510,8 @@ async function resolveAgentActivePlanMembership(accountPricing) {
 }
 
 function buildAgentPricingInput(rawEngineInput, accountPricing) {
-  const engineInput = { ...normalizeAgentEngineInputs(rawEngineInput) };
+  // The roach treatment was settled when these inputs were first normalized.
+  const engineInput = { ...normalizeAgentEngineInputs(rawEngineInput, { soldRoach: null }) };
   const priorQualifyingServices = accountPricing.priorQualifyingServices || [];
   if (priorQualifyingServices.length) engineInput.priorQualifyingServices = priorQualifyingServices;
   const isMember = priorQualifyingServices.length > 0
@@ -1522,7 +1540,7 @@ function unknownServiceKeysError(services = {}) {
   // Retired (owner 2026-10-25): the legacy $100 three-visit German roach
   // initial series. Name the live program so the model re-quotes.
   if (Object.keys(services).includes('germanRoachInitial')) {
-    return 'germanRoachInitial is retired and cannot be quoted. Quote germanRoach (the German roach cleanout, one price for two visits) instead.';
+    return 'germanRoachInitial is retired and cannot be quoted. Quote pestInitialRoach (Cockroach Treatment, one price for two visits) instead.';
   }
   const unknown = Object.keys(services).filter((key) => !AGENT_ALLOWED_SERVICE_KEYS.has(key));
   if (!unknown.length) return null;

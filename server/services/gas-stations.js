@@ -99,4 +99,4 @@ async function findStations(day, { now = new Date(), conn = db } = {}) {
   }
 }
 
-module.exports = { MONTH_LIMIT, available, findStations, _test: { rankStations, regularPrice } };
+module.exports = { MONTH_LIMIT, ask, available, findStations, mapsKey, waypoint, _test: { rankStations, regularPrice } };

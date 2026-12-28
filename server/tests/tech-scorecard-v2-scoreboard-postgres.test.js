@@ -242,6 +242,8 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     expect(board.streak.chips).toHaveLength(6);
     expect(board.reviews).toMatchObject({ count: 8, countedCount: 8, earnedCents: 16000, stepReached: true });
     expect(board.reviews.latestReview).toMatchObject({ earnedDate: '2027-07-09', amountCents: 2000 });
+    expect(board.reviews.lines).toHaveLength(8);
+    expect(board.reviews.lines.reduce((total, line) => total + line.amountCents, 0)).toBe(board.reviews.earnedCents);
     // $300 3rd+ straight Gold + $160 reviews = $460
     expect(board.moneyThisMonth).toMatchObject({
       monthlyBonusEligible: true, monthlyBonusCents: 30000, monthlyBonusPaid: false, reviewBonusCents: 16000, totalCents: 46000,
@@ -489,6 +491,17 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
       invoice_id: randomUUID(), share_own_cents: 15000, share_all_cents: 15000, pre_tax_cents: 15000, tax_cents: 0,
     });
 
+    const [entry] = await trx('commission_entries').where({ sale_id: saleId }).select('id');
+    const otherId = randomUUID();
+    await trx('technicians').insert({ id: otherId, name: 'Other Tech', role: 'technician', employment_type: 'w2', employment_status: 'active', active: true, field_dispatchable: true, hire_date: '2026-01-10' });
+    const payLine = { technician_id: techId, kind: 'commission', status: 'open', earned_week_start: '2027-07-05' };
+    await trx('payroll_pay_lines').insert([
+      { ...payLine, amount_cents: 1500, earned_week_start: '2027-07-12', covers_from: '2027-06-28', covers_to: '2027-07-14', source_type: 'commission_payment', source_id: `${entry.id}:1` },
+      // Added by hand, so there is no sale behind it.
+      { ...payLine, amount_cents: 2500 },
+      { ...payLine, amount_cents: 700, technician_id: otherId },
+    ].map((row) => ({ covers_from: null, covers_to: null, source_type: null, source_id: null, ...row })));
+
     const board = await scoreboardV2.getScoreboardV2(techId, { month: '2027-07', now: new Date('2027-07-16T21:00:00Z') });
     expect(board.leanV3.dailyRings).toMatchObject({
       clockStatus: 'paused_clocked_out',
@@ -496,14 +509,20 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
       route: { done: 1, target: 1, pct: 100, cancelledExemptCount: 1 },
     });
     expect(board.leanV3.salesLadder).toMatchObject({ activePlans90d: 1, effectivePlans90d: 1, tier: 'starter', effectiveRateBps: 500, qualityGateMet: true });
-    expect(board.leanV3.fridayPay.ownSoldPlanLines).toHaveLength(1);
+    // What the plan was sold for is the owner's; the technician gets the commission, with their customer's name.
+    expect(board.leanV3.fridayPay).not.toHaveProperty('ownSoldPlanLines');
     // Uses actual payroll rate_bps (1000 = 10%), NOT shadow locked_rate_bps (1300)
-    expect(board.leanV3.fridayPay.ownSoldPlanLines[0]).toMatchObject({
-      planLabel: 'Pest plan', rateBps: 1000, status: 'open',
-    });
+    expect(board.commission).toMatchObject({ yearToDateCents: 4000, paidCents: 0, unpaidCents: 4000 });
+    expect(board.commission.lines).toEqual([
+      expect.objectContaining({ cents: 1500, customerName: 'SecretCust PrivateLast', planLabel: 'Pest plan', half: null, rateBps: 1000, date: '2027-07-14', status: 'open' }),
+      expect.objectContaining({ cents: 2500, customerName: null, planLabel: null, rateBps: null, date: null, weekStart: '2027-07-05', status: 'open' }),
+    ]);
+    const other = await scoreboardV2.getScoreboardV2(otherId, { month: '2027-07', now: new Date('2027-07-16T21:00:00Z') });
+    expect(other.commission.lines.map((line) => line.cents)).toEqual([700]);
+    expect(JSON.stringify(other)).not.toMatch(/SecretCust|PrivateLast/);
     expect(board.leanV3.fieldPaused).toBe(false);
     expect(board.leanV3.dailyRings.perfectDay).toBe(false);
-    expect(JSON.stringify(board.leanV3.fridayPay.ownSoldPlanLines)).not.toMatch(/countedCents|commissionCents|refundCountedCents|paidCents|openCents|offsetSettledCents/);
+    expect(JSON.stringify(board)).not.toMatch(/countedCents|refundCountedCents|offsetSettledCents/);
     const admin = await scoreboardV2.getScoreboardV2(techId, { now: new Date('2027-07-16T21:00:00Z'), includeAdminNotes: true });
     expect(admin.leanV3.fridayPay.ownSoldPlanLines[0]).toMatchObject({ countedCents: 15000, commissionCents: 1500 });
     await trx('scheduled_services').insert({ technician_id: techId, customer_id: custId,
@@ -512,7 +531,9 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     expect(past.leanV3).toMatchObject({ fieldPaused: true, dailyRings: null });
     // Zero customer PII or route-revenue dollars leak into weeklyPace / board
     expect(JSON.stringify(board.leanV3.weeklyPace)).not.toMatch(/creditedCents|barCents|shareCents/i);
-    expect(JSON.stringify(board)).not.toMatch(/SecretCust|PrivateLast|999 Private Blvd|secret@example/i);
+    // The name on their own commission line is the only customer detail anywhere on the board.
+    expect(JSON.stringify({ ...board, commission: null })).not.toMatch(/SecretCust|PrivateLast/i);
+    expect(JSON.stringify(board)).not.toMatch(/999 Private Blvd|secret@example/i);
   });
 
   it('pauses the board and recaps for a trip under way, never for one left open', async () => {
