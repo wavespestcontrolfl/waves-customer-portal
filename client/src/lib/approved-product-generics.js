@@ -1,6 +1,6 @@
 // Display-only approved same-active generic equivalents shown beside canonical
 // brand names on protocol cards (owner ruling 2026-12-02 "update cards").
-// Only the ones that cost less than their brand (owner 2026-12-28); protocol-generics.db.test.js holds this list to
+// Only the ones that cost less than their brand (owner 2026-12-28); generics-only-when-cheaper-migration.db.test.js holds this list to
 // approved_product_generics. Catalog usage names (products_catalog.name) and protocol line keys stay unchanged.
 
 const GENERIC_BY_PRODUCT = new Map([
@@ -20,6 +20,9 @@ const GENERIC_BY_PRODUCT = new Map([
   // 2025-11-10 label) caps handheld landscape-turf foliar sprays at 0.6 fl oz/acre and stays blocked.
   ["headway fungicide", "Quali-Pro Strobe Pro SC"],
   ["certainty turf herbicide", "Atticus Sertay"],
+  ["sedgehammer", "Empero Herbicide"],
+  ["sedgehammer halosulfuron-methyl 75% post emergent soluble herbicide", "Empero Herbicide"],
+  ["heritage wdg", "Strobe 50WG"],
   ["dismiss 64 oz", "Albaugh Sulfentrazone 4SC Select"],
   ["dismiss", "Albaugh Sulfentrazone 4SC Select"],
 ]);
