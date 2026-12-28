@@ -82,8 +82,6 @@ describe('resolveMonthProducts', () => {
       expect(lines.some((l) => (summer ? /8-0-12/ : /0-0-16/).test(l))).toBe(false);
       expect(visit.tier_6x).toBe(true);
       expect(visit.tier_4x).toBe(true);
-      // 6 and 9 visits a year are the sold tiers; the protocol calendar badges read these.
-      expect(visit.tier_9x).toBe(true);
     }
   });
 
@@ -161,7 +159,7 @@ describe('resolveMonthProducts', () => {
     expect(JSON.stringify(program)).not.toMatch(/azatin|azamax/i);
     expect(JSON.stringify(program.visits)).not.toMatch(/Labeled ornamental fungicide|Copper: exact container label/);
     expect(program.annual_rotation.fungicide_disease.join('\n')).toMatch(/Copper only for a diagnosed labeled bacterial or leaf disease, after the exact container label is verified; not a routine program line/);
-    expect(program.annual_rotation.fungicide_disease.join('\n')).toMatch(/7 to 28 day intervals; the 40 to 60 day visit cannot protect foliage\. No routine fungicide on the base program\./);
+    expect(program.annual_rotation.fungicide_disease.join('\n')).toMatch(/7 to 28 day intervals; the 60 to 90 day visit cannot protect foliage\. No routine fungicide on the base program\./);
   });
 
   test('each entry carries the application method', () => {

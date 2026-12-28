@@ -166,6 +166,16 @@ it("keeps the rate open while it is edited or outside the label", async () => {
   expect(screen.getByRole("button", { name: /^Rate/ })).toHaveTextContent("0.5 fl oz per gallon");
 });
 
+it("asks for an area, not a lawn, for a dust that goes in cracks", async () => {
+  const dust = { id: "w", name: "Dust W", useSiteRates: [rate("v", "Attic", "pest", { basis: "per_1000", unit: "lb", rateMin: 1, rateMax: 1, defaultRate: 1 })] };
+  answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: [dust] });
+  await open(["pest"]);
+  choose("Product", "Dust W");
+  type("Area (sq ft)", "2000");
+  expect(amount()).toBe("2 lb");
+  expect(screen.queryByLabelText("Lawn (sq ft)")).toBeNull();
+});
+
 it("counts bags for a lawn and reads the spreader's dial for the rate", async () => {
   await open(["lawn"]);
   choose("Product", "Granule B");

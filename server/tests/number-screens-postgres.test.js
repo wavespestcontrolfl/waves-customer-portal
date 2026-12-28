@@ -130,6 +130,21 @@ postgres('The screens against migrated PostgreSQL', () => {
     expect([reviews - dashboard, charts - dashboard]).toEqual([40, 0]);
   });
 
+  test('the Dashboard chart facts are the numbers its own addresses give', async () => {
+    const { chartFacts, readFeeds } = require('../services/dashboard-facts');
+    const facts = async () => Object.fromEntries(chartFacts(await readFeeds()).map((chart) => [chart.key, chart]));
+    const collected = (charts) => Number(charts['revenue.Year']?.facts[0].text.replace(/\D/g, '') || 0);
+    const before = collected(await facts());
+    const [pat] = await times(4, () => customer());
+    await add('payments', { customer_id: pat, payment_date: last('10'), amount: 600, status: 'paid', processor: 'stripe', description: 'Synthetic' });
+    await add('service_records', { customer_id: pat, service_date: last('10'), service_type: 'Pest Control', status: 'completed', revenue: 90 });
+    const charts = await facts();
+    expect(Object.keys(charts)).toEqual(expect.arrayContaining(['revenue.Month', 'revenue.Year', 'services.Trend', 'recurring.Month', 'recurring.Total', 'recurring.Kept']));
+    expect(collected(charts) - before).toBe(600);
+    expect(charts['recurring.Month'].facts[0].text).toBe('Plans bring in $160 a month now');
+    for (const { basis } of Object.values(charts)) expect(Object.values(basis)).not.toContain(null); // every part it names is in the feed
+  });
+
   test('a missing day of search clicks is said, not read as screens that agree on nothing', async () => {
     await searchClicks(5);
     await trx('gsc_performance_daily').where({ domain: 'wavespestcontrol.com', date: etDateString(addETDays(now, -3)) }).del();

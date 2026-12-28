@@ -39,7 +39,7 @@ const BASES = [
   ["a share of the tank", { basis: "pct_tank_volume", unit: "% v/v" }, "gallons", 0.25, "1.28 fl oz"],
   ["a rate per 1,000 sq ft in water", { basis: "per_1000", unit: "fl oz", carrierGalPer1000: 2 }, "gallons", 1.5, "3 fl oz"],
   ["pounds per 1,000 sq ft in water", { basis: "per_1000", unit: "lb", carrierGalPer1000: 2 }, "gallons", 1, "2 lb"],
-  ["a granule per 1,000 sq ft", { basis: "per_1000", unit: "lb" }, "sqft", 3, "0.01 lb"],
+  ["a granule per 1,000 sq ft", { basis: "per_1000", unit: "lb" }, "sqft", 3, "0.192 oz"],
   ["a bed rate", { basis: "per_100_bed", unit: "lb" }, "bedSqft", 25, "1 lb"],
   ["a rate per inch of trunk", { basis: "per_dbh_in", unit: "fl oz" }, "dbhIn", 0.5, "2 fl oz"],
   ["a rate per foot of height", { basis: "per_shrub_ft", unit: "fl oz" }, "shrubHeightFt", 0.5, "2 fl oz"],

@@ -539,6 +539,13 @@ describe('Morning Ops & Money Audit Email', () => {
     expect((await checkUnreadCriticalBells({ raw: rawClean }, SAMPLE_DATE)).items).toEqual([]);
   });
 
+  test('the AI check of the numbers has its own section, whatever it says', () => {
+    const readerLines = [{ title: 'AI CHECK OF THE NUMBERS', lines: ['Money owed is $900 twice. Likely cause: A payment was not matched.'], need: 'fix' }];
+    const { text } = composeMorningOpsAuditEmail({ checks: [{ key: 'a', label: 'A', ok: true, items: [], meta: {} }], isFriday: false, priorState: { seenKeys: [] }, readerLines });
+    expect(text).toContain('AI CHECK OF THE NUMBERS');
+    expect(text).toContain('Money owed is $900 twice. Likely cause: A payment was not matched.');
+  });
+
   test('the LSA simulation lines ride along on a quiet morning without changing isQuiet or seenKeys', () => {
     const lines = ['Practice yesterday: no paid call', 'Practice, Dec 8 to Dec 21: 3 paid calls, $180, 1 missed, 1 new customer. No money spent'];
     const quiet = composeMorningOpsAuditEmail({

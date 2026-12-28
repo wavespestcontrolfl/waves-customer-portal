@@ -43,6 +43,8 @@ async function pretreatCard(conn, { squareFootage = null, productName = null } =
   const ready = PRODUCTS.filter(({ name }) => name !== 'LESCO Crosscheck Plus' || pretreatCrosscheckLive());
   const sold = productName && ready.filter(({ name }) => name === productName);
   return {
+    // What "This step is wrong" can name (sop-step-reports.js): the card's own steps.
+    parts: ['Bring', 'Check', 'Mix', 'Spray', 'Finish'],
     slabSqFt: squareFootage,
     // A product sold that is not cleared here: no amounts at all, never another product's.
     ...(sold?.length === 0 && { notReady: productName }),
