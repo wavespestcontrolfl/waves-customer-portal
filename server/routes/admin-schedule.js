@@ -15347,7 +15347,7 @@ function retiredSaleKeysVouchedByAcceptedEstimate(linkedEstimate) {
   const { recurringSvcList: rows, oneTimeList } = acceptanceServiceLists(data);
   if (require('../services/estimate-german-roach-replay').soldGermanCleanout(data)) vouched.add('german_roach');
   // One-time work off the list since 2026-12-27: whoever was quoted it can still be booked for it.
-  oneTimeList.flatMap((row) => [row.catalogServiceKey, `area_addon_${row.addOnKey}`, row.service, retiredSaleKeyForLabel(row.name), { one_time_lawn: 'lawn_care_one_time', trenching: 'termite_liquid', Trenching: 'termite_liquid' }[row.treatmentType || row.service || row.name]])
+  oneTimeList.flatMap((row) => [row.catalogServiceKey, `area_addon_${row.addOnKey}`, row.service, retiredSaleKeyForLabel(row.name), { one_time_lawn: 'lawn_care_one_time' }[row.treatmentType || row.service]])
     .filter((key) => REMOVED_SERVICES[key]).forEach((key) => vouched.add(key));
   for (const svc of linkedEstimate.status === 'accepted' ? rows : rows.filter((row) => recurringServiceKey(row) === 'tree_shrub' && soldOfficeFourVisits(data))) {
     const prefix = VOUCHED_ESTIMATE_FAMILY_PREFIX[recurringServiceKey(svc)];
@@ -30471,7 +30471,7 @@ router.get('/services-dropdown', async (req, res, next) => {
           S('Quarterly Termite Active Bait Station Service', 60, 'termite_active_bait_quarterly'),
           S('Termite Installation Setup', 60, 'termite_installation_setup'),
           // One-Time
-          S('Termite Spot Treatment Service', 60, 'termite_spot_treatment'),
+          S('Termite Spot Treatment Service', 60, 'termite_spot_treatment'), S('Termite Trenching Service', 60, 'termite_trenching'),
           { name: 'Termite Bait Station Cartridge Replacement', duration: 60, priceMin: 20, priceMax: 20, serviceKey: 'termite_cartridge_replacement', excludedFromPercentDiscount: false },
           S('Slab Pre-Treat Termite Service', 60, 'termite_slab_pretreat'),
         ]},
@@ -30626,6 +30626,63 @@ async function refreshRecurringPlanAlert(conn, alert, cols) {
   return { ...alert, remainingVisits, lastVisitDate, serviceType: template.service_type, pattern: template.recurring_pattern };
 }
 
+
+// Of these alerts, the ones refreshRecurringPlanAlert could still keep, in one read. It drops only what that check is
+// certain to drop (customer, plan decision, no finished visit, visits still ahead); the check decides on the rest.
+async function alertsWorthChecking(conn, alerts) {
+  const today = etDateString();
+  const plans = await conn('scheduled_services as p')
+    .join('customers as c', 'c.id', 'p.customer_id')
+    .joinRaw(`CROSS JOIN LATERAL (
+      SELECT count(*) FILTER (WHERE v.status = ANY(?) AND v.scheduled_date >= ?) AS upcoming,
+        max(v.scheduled_date) FILTER (WHERE v.status = ANY(?)) AS latest,
+        coalesce(bool_or(v.status = 'completed'), false) AS completed
+      FROM scheduled_services v WHERE (v.recurring_parent_id = p.id OR v.id = p.id) AND v.is_recurring) AS series`,
+    [UPCOMING_VISIT_STATUSES, today, UPCOMING_VISIT_STATUSES])
+    .joinRaw(`LEFT JOIN LATERAL (
+      SELECT a.resolved_action FROM recurring_plan_alerts a
+      WHERE a.recurring_parent_id = p.id AND a.customer_id = p.customer_id AND a.resolved_at IS NOT NULL
+      ORDER BY a.resolved_at DESC, a.id DESC LIMIT 1) AS decision ON true`)
+    .whereIn('p.id', [...new Set(alerts.map((alert) => alert.parentId).filter(Boolean))])
+    .where('p.is_recurring', true)
+    .modify((query) => whereAlertableCustomer(query, 'c.'))
+    .whereRaw("decision.resolved_action IS DISTINCT FROM 'cancel_series'")
+    .whereRaw("NOT (decision.resolved_action IS NOT DISTINCT FROM 'let_lapse' AND series.upcoming = 0)")
+    .select('p.id', 'p.customer_id', 'p.recurring_ongoing', 'series.*');
+  const planById = new Map(plans.map((plan) => [String(plan.id), plan]));
+  const soon = etDateString(addETDays(new Date(), 14));
+  return alerts.filter((alert) => {
+    const plan = planById.get(String(alert.parentId));
+    if (!plan || String(plan.customer_id) !== String(alert.customerId)) return false;
+    if (alert.alertType === 'plan_lapsed') return true;
+    const upcoming = Number(plan.upcoming);
+    return plan.completed && upcoming <= (plan.recurring_ongoing ? 0 : 1) && !(upcoming && dateOnly(plan.latest) > soon);
+  });
+}
+
+// The alerts that still apply, as they stand now: narrowed in one read, then checked a few at a time.
+async function currentRecurringAlerts(conn, alerts, knownCols) {
+  if (!alerts.length) return [];
+  const cols = knownCols || await conn('scheduled_services').columnInfo().catch(() => null);
+  if (!cols) {
+    logger.warn('[recurring-alerts] schema lookup failed; skipping recurring alerts');
+    return [];
+  }
+  const worthChecking = await alertsWorthChecking(conn, alerts).catch((e) => {
+    logger.warn(`[recurring-alerts] grouped check failed: ${e.message}`);
+    return alerts;
+  });
+  const current = [];
+  for (let offset = 0; offset < worthChecking.length; offset += 5) {
+    const batch = await Promise.all(worthChecking.slice(offset, offset + 5)
+      .map(alert => refreshRecurringPlanAlert(conn, alert, cols).catch(() => {
+        logger.warn(`[recurring-alerts] revalidation failed for alert ${alert.id}`);
+        return null;
+      })));
+    current.push(...batch.filter(Boolean));
+  }
+  return current;
+}
 
 // GET /api/admin/schedule/recurring-alerts — end-of-plan alerts + upcoming fixed plans ending soon
 router.get('/recurring-anomalies', requireAdmin, async (req, res, next) => {
@@ -30795,20 +30852,7 @@ router.get('/recurring-alerts', requireAdmin, async (req, res, next) => {
       }
     } catch (e) { logger.warn(`[recurring-alerts] derived scan failed: ${e.message}`); }
 
-    const currentAlerts = [];
-    const alertCols = alerts.length ? scheduledCols || await db('scheduled_services').columnInfo().catch(() => {
-      logger.warn('[recurring-alerts] schema lookup failed; skipping recurring alerts');
-      return null;
-    }) : {};
-    for (let offset = 0; alertCols && offset < alerts.length; offset += 5) {
-      const batch = await Promise.all(alerts.slice(offset, offset + 5)
-        .map(alert => refreshRecurringPlanAlert(db, alert, alertCols).catch(() => {
-          logger.warn(`[recurring-alerts] revalidation failed for alert ${alert.id}`);
-          return null;
-        })));
-      currentAlerts.push(...batch.filter(Boolean));
-    }
-
+    const currentAlerts = await currentRecurringAlerts(db, alerts, scheduledCols);
     res.json({ alerts: currentAlerts, total: currentAlerts.length });
   } catch (err) { next(err); }
 });

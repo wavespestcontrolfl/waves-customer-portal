@@ -247,7 +247,7 @@ describe('blog Astro frontmatter validation', () => {
   test('accepts the vendored cost-guide price_range and next_steps fields, shape-checked', () => {
     expect(validateBlogFrontmatter(validFrontmatter({
       post_type: 'cost',
-      price_range: ['termite_bait_install', 'bora_care'],
+      price_range: ['termite_bait_install', 'termite_trenching'],
       next_steps: [{ label: 'Get a quote', href: '/pest-control-calculator/' }],
     }))).toEqual({ ok: true, errors: [] });
     const blank = validateBlogFrontmatter(validFrontmatter({ price_range: [''] }));
@@ -1137,8 +1137,8 @@ describe('Astro publisher autonomous draft adapter', () => {
 
     const committed = gh.putFile.mock.calls.find(([arg]) => arg.path.endsWith('.mdx'))[0];
     const parsed = require('../services/content-astro/frontmatter').parse(committed.content);
-    expect(parsed.data.price_range).toEqual(['termite_bait_install', 'termite_bait_monitoring']);
-    expect(gh.createPr.mock.calls[0][0].body).toContain('Price card (`price_range`): termite_bait_install, termite_bait_monitoring');
+    expect(parsed.data.price_range).toEqual(['termite_bait_install', 'termite_bait_monitoring', 'termite_trenching']);
+    expect(gh.createPr.mock.calls[0][0].body).toContain('Price card (`price_range`): termite_bait_install, termite_bait_monitoring, termite_trenching');
   });
 
   test('updating a live post keeps its owner-set price_range verbatim', async () => {
@@ -1905,15 +1905,15 @@ describe('Astro publisher hero image republish', () => {
 
     test('a cost row publishes with the mapped price_range', async () => {
       expect((await publishAndReadCommitted()).price_range)
-        .toEqual(['termite_bait_install', 'termite_bait_monitoring']);
+        .toEqual(['termite_bait_install', 'termite_bait_monitoring', 'termite_trenching']);
     }, 60000);
 
     test('a republish keeps the live post\'s owner-set price_range verbatim', async () => {
       gh.getFile.mockImplementation(async (path) => {
-        if (path === livePath) return { sha: 'live-sha', content: '---\ntitle: Old\nprice_range:\n  - bora_care\n---\nold body' };
+        if (path === livePath) return { sha: 'live-sha', content: '---\ntitle: Old\nprice_range:\n  - termite_trenching\n---\nold body' };
         return path.endsWith('/hero.webp') ? { sha: 'existing-hero-sha' } : null;
       });
-      expect((await publishAndReadCommitted()).price_range).toEqual(['bora_care']);
+      expect((await publishAndReadCommitted()).price_range).toEqual(['termite_trenching']);
     }, 60000);
   });
 

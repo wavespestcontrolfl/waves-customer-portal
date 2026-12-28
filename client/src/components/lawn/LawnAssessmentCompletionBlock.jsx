@@ -101,14 +101,21 @@ export async function readLawnAssessmentPhoto(file) {
   });
 }
 
+// The lawn sheet (compact) is a field screen with 48px targets; the Schedule form keeps 44px.
+const SURFACE_DENSITY = { true: "touch", false: "comfortable" };
+
 // Quietly archive full-res phone originals in the background after /assess
 // succeeds. Sequential with one silent retry on network/5xx error; never
 // blocks closeout or surfaces an error banner on weak cell signal.
+// One send per photo: the background read and Confirm can both hold the same
+// /assess reply. A send that failed frees the photo for a later try.
+const originalsStarted = new Set();
 export async function uploadOriginalPhotosInBackground(photoIds, capturedPhotos) {
   if (!Array.isArray(photoIds) || !photoIds.length) return;
   for (const entry of photoIds) {
     const rawFile = capturedPhotos?.[entry?.index]?.rawFile;
-    if (!entry?.id || !rawFile) continue;
+    if (!entry?.id || !rawFile || originalsStarted.has(entry.id)) continue;
+    originalsStarted.add(entry.id);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const body = new FormData();
@@ -120,7 +127,8 @@ export async function uploadOriginalPhotosInBackground(photoIds, capturedPhotos)
         });
         break;
       } catch (err) {
-        if (attempt === 1 || (err?.status >= 400 && err?.status < 500)) break;
+        const status = err?.status;
+        if (attempt === 1 || (status >= 400 && status < 500)) { originalsStarted.delete(entry.id); break; }
         await new Promise((r) => setTimeout(r, 1500));
       }
     }
@@ -540,7 +548,7 @@ function LawnAssessmentCompletionBlock({
   );
 
   return (
-    <UiSurface density="comfortable" className="flex flex-col gap-3 text-zinc-900">
+    <UiSurface density={SURFACE_DENSITY[Boolean(compact)]} className="flex flex-col gap-3 text-zinc-900">
       {loading && (
         <div className="text-14 text-zinc-500">Checking existing assessment...</div>
       )}
@@ -614,9 +622,9 @@ function LawnAssessmentCompletionBlock({
                     disabled={disabled || confirming}
                     onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== index))}
                     aria-label="Remove assessment photo"
-                    className="absolute -right-2 -top-2 flex h-8 w-8 items-center justify-center rounded-full border-0 bg-zinc-900 p-0 text-14 leading-none text-white disabled:opacity-50"
+                    className="absolute right-0 top-0 flex h-12 w-12 items-start justify-end border-0 bg-transparent p-1 disabled:opacity-50"
                   >
-                    x
+                    <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-900 text-14 leading-none text-white">×</span>
                   </button>
                   {/* Optional slot label — all optional, no count requirement.
                       Only one photo may hold "front" at a time (setPhotoZone). */}

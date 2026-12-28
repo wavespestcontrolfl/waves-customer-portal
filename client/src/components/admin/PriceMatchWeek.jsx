@@ -359,7 +359,8 @@ export default function PriceMatchWeek({ children }) {
       {error && <ActionFeedback error onRetry={busy ? undefined : load} className="mb-4">{error}</ActionFeedback>}
       {week && <WeekLists week={week} act={{ decide, busy, failed }} />}
       {!week && !error && <p role="status" className="mb-4 text-ui-body text-ink-secondary">Loading…</p>}
-      {children}
+      {/* Read at the same time, shown once this week is above it: it never jumps down. */}
+      <div hidden={!week && !error}>{children}</div>
       {week && <WeekFacts week={week} />}
     </div>
   );

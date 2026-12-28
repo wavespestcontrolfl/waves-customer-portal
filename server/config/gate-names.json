@@ -873,6 +873,7 @@
   "GATE_TERMITE_COMPARISON_SHEET": ["Termite options comparison sheet", "Shows customers a side-by-side sheet comparing buying and renting termite bait stations."],
   "GATE_TERMITE_COUNTY_WALLS": ["Termite quotes from county wall lengths", "Counts bait stations on new Manatee house quotes from county wall lengths, which changes the price."],
   "GATE_TERMITE_PROGRAM_AGREEMENT_AUTOSEND": ["Send termite agreement automatically", "Sends the customer the termite program agreement to sign once they accept the estimate."],
+  "GATE_TERMITE_SARASOTA_WALLS": ["Termite quotes from Sarasota wall lengths", "Counts bait stations on new Sarasota house quotes from county wall lengths, which changes the price."],
   "GATE_TERMITE_STATION_RENTAL": ["Termite station rental option", "Lets estimates price termite bait stations as a rental instead of a purchase."],
   "GATE_TERMITE_TREATMENT_RENEWAL_249": ["Annual termite retreatment offer", "Adds an optional $249 yearly retreatment renewal offer to trenching and Bora-Care quotes."],
   "GATE_TERRITORY_NIGHT_RUN": ["Night assignment stays in territory", "Makes overnight assignment give open pest, mosquito, rodent and termite visits only to the ZIP owner."],

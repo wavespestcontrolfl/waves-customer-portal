@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, SearchInput } from "../../../components/ui";
+import { Button, Dialog, DialogBody, DialogHeader, DialogTitle, SearchInput } from "../../../components/ui";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { SourceLabel } from "../../../components/admin/brandMarks";
 import { UNPIN, modelLabel } from "./modelDraft";
@@ -130,7 +130,7 @@ export default function PickModelDialog({ target, catalog, onClose, onPick }) {
 
   return (
     <Dialog open onClose={onClose} size="md">
-      <DialogHeader>
+      <DialogHeader onClose={onClose}>
         <DialogTitle>{target.title}</DialogTitle>
         {target.subtitle && <p className="m-0 mt-1 text-14 text-ink-secondary">{target.subtitle}</p>}
         <p className="m-0 mt-1 text-14 text-ink-tertiary">Now: {modelLabel(catalog, target.current)}</p>
@@ -148,12 +148,7 @@ export default function PickModelDialog({ target, catalog, onClose, onPick }) {
           </div>
         )}
         {catalogOnly ? (
-          <>
-            <div className="text-14 text-ink-secondary">
-              This lane only runs models already known to this server — the runtime checks a pin against the same list, so live provider search is off here.
-            </div>
-            <CatalogOnlyResults q={q} target={target} matches={catalogMatches} probing={probing} choose={choose} deepBlocked={deepBlocked} onPick={onPick} />
-          </>
+          <CatalogOnlyResults q={q} target={target} matches={catalogMatches} probing={probing} choose={choose} deepBlocked={deepBlocked} onPick={onPick} />
         ) : (
           <LiveSearchPanel
             q={q}
@@ -172,11 +167,6 @@ export default function PickModelDialog({ target, catalog, onClose, onPick }) {
           />
         )}
       </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose}>
-          Cancel
-        </Button>
-      </DialogFooter>
     </Dialog>
   );
 }
@@ -195,7 +185,7 @@ function CatalogOnlyResults({ q, target, matches, probing, choose, deepBlocked, 
       {matches.length > 0 ? (
         <ResultList items={matches} probing={probing} onChoose={choose} deepBlocked={deepBlocked} />
       ) : (
-        <div className="text-14 text-ink-secondary">No model matches "{q.trim()}".</div>
+        <div className="text-14 text-ink-secondary">No model matches "{q.trim()}". This lane runs only the models this server already knows.</div>
       )}
     </div>
   );

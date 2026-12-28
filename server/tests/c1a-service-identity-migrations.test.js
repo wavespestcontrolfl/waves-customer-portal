@@ -154,7 +154,7 @@ describe('estimator concrete-product labels equal catalog names', () => {
     ['svcBedbug', 'Bed Bug Treatment Service'],
     ['svcRodentTrap', 'Rodent Trapping Service'],
     ['svcExclusion', 'Rodent Exclusion Service'],
-    ['svcTrenching', 'Termite Liquid Treatment Service'],
+    ['svcTrenching', 'Termite Trenching Service'],
     ['svcPreslab', 'Slab Pre-Treat Termite Service'],
     ['svcFoam', 'Termite Foam Service'],
     ['svcPlugging', 'Lawn Plugging Service'],

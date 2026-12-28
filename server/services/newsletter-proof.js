@@ -219,9 +219,9 @@ function syncedApprovalMailbox() {
 /**
  * Addresses whose "approved" reply is allowed to release the list send.
  * FAIL CLOSED: no default. The obvious default (contact@) is the shared
- * inbox non-owner staff work from, and approval is From-address-based —
- * so the operator must explicitly name the approver address(es) via
- * NEWSLETTER_PROOF_APPROVERS before any reply can release a broadcast.
+ * inbox non-owner staff work from, so the operator must explicitly name the
+ * approver address(es) via NEWSLETTER_PROOF_APPROVERS before any reply can
+ * release a broadcast. The reply must also pass isVerifiedSender.
  */
 function approvalSenders() {
   return String(process.env.NEWSLETTER_PROOF_APPROVERS || '')
@@ -456,15 +456,15 @@ function holdAddresses(fyiTos) {
 }
 
 /**
- * Whether a reply's sender may HOLD a planned issue, verified rather than read from the From line
- * a sender types: this mailbox's own account (Gmail's SENT label, which no outside sender can set),
- * on mail addressed to this mailbox (a reply to the FYI copy goes to its Reply-To, this mailbox; a
- * forward to someone else does not count; INBOX is not needed, since Send & Archive removes it), or
- * one of holdAddresses (an approver, or an address the issue's FYI copy went to) whose message
- * Gmail itself authenticated for its From domain (aligned DKIM or SPF pass in Google's own
- * Authentication-Results, read strictly: inbox-hygiene.hasAlignedAuth). A draft never counts.
+ * Whether a reply really came from its sender, verified rather than read from the From line a
+ * sender types: this mailbox's own account (Gmail's SENT label, which no outside sender can set),
+ * on mail addressed to this mailbox (a reply to a proof or FYI copy goes to its Reply-To, this
+ * mailbox; a forward to someone else does not count; INBOX is not needed, since Send & Archive
+ * removes it), or a message Gmail itself authenticated for its From domain (aligned DKIM or SPF
+ * pass in Google's own Authentication-Results, read strictly: inbox-hygiene.hasAlignedAuth).
+ * A draft never counts.
  */
-function verifiedHoldSender(email, fyiTos) {
+function isVerifiedSender(email) {
   const labels = labelList(email?.label_ids);
   if (labels.includes('DRAFT')) return false;
   if (labels.includes('SENT')) {
@@ -472,11 +472,19 @@ function verifiedHoldSender(email, fyiTos) {
     return extractEmailAddresses([email.to_address, email.cc_address, email.bcc_address].filter(Boolean).join(','))
       .includes(syncedApprovalMailbox());
   }
-  const from = normalizeEmail(email?.from_address);
-  if (!from || !holdAddresses(fyiTos).has(from)) return false;
   const { hasAlignedAuth } = require('./email/inbox-hygiene');
   const { domainFromAddress } = require('./email/spam-blocker');
-  return hasAlignedAuth(email.authentication_results, domainFromAddress(from), { strict: true });
+  return hasAlignedAuth(email?.authentication_results, domainFromAddress(normalizeEmail(email?.from_address)), { strict: true });
+}
+
+/**
+ * Whether a reply's sender may HOLD a planned issue: this mailbox's own account, or one of
+ * holdAddresses (an approver, or an address the issue's FYI copy went to), verified either way.
+ */
+function verifiedHoldSender(email, fyiTos) {
+  const mayHold = labelList(email?.label_ids).includes('SENT')
+    || holdAddresses(fyiTos).has(normalizeEmail(email?.from_address));
+  return mayHold && isVerifiedSender(email);
 }
 
 /**
@@ -1083,6 +1091,21 @@ async function ignorePlannedHold(send, from, kind) {
 }
 
 /**
+ * An APPROVED reply whose sender Gmail could not verify (anyone can type an approver's address
+ * into a From line): nothing sends, the draft and its proof stay as they are, so a verified
+ * APPROVED reply still works, and the owner is told once.
+ */
+async function ignoreUnverifiedApproval(send, from) {
+  logger.warn(`[newsletter-proof] APPROVED for send ${send.id} from ${maskEmail(from)} failed sender verification — ignored`);
+  await notifyProof('newsletter_proof_blocked', { sendId: send.id,
+    subject: send.subject,
+    errors: [`An APPROVED reply from ${maskEmail(from)} was ignored: Gmail could not verify that this address sent it. Nothing was sent and the draft is unchanged. If you sent it, reply APPROVED again straight from that inbox`],
+    outcome: true,
+  }, { dedupeKey: `newsletter-unverified-approval:${send.id}` });
+  return true;
+}
+
+/**
  * HOLD reply on an auto-queued issue: back to draft and the week skipped, so
  * neither the catch-up nor the Wednesday autopilot proofs or queues it again
  * (sendNewsletterProof skips a skipped week). The proof token is cleared, so
@@ -1260,12 +1283,13 @@ async function maybeHandleProofApproval(email) {
     return true;
   }
 
+  if (!isVerifiedSender(email)) return ignoreUnverifiedApproval(send, from);
+
   // Staleness gate: the proof stamps proof_sent_at === updated_at in one
   // write, so ANY later edit (composer PATCH bumps updated_at) means the
   // owner approved content that was never proofed. Refuse, invalidate the
   // stale proof, and immediately issue a fresh one for the edited draft.
-  if (send.proof_sent_at && send.updated_at
-      && new Date(send.updated_at).getTime() > new Date(send.proof_sent_at).getTime()) {
+  if (send.proof_sent_at && new Date(send.updated_at).getTime() > new Date(send.proof_sent_at).getTime()) {
     logger.info(`[newsletter-proof] send ${send.id} was edited after its proof — refusing stale approval, re-proofing`);
     await notifyProof('newsletter_proof_blocked', { sendId: send.id,
       subject: send.subject,

@@ -211,9 +211,13 @@ const WORDS = {
       ...(preview.closed ? { button: 'Close visit', done: 'The visit is closed.', not_done: 'Not closed.' } : { button: 'Complete visit', done: 'The visit is completed.', not_done: 'Not completed.' }),
       ...(preview.held ? { done: 'It goes out in one minute. Open the visit to stop it.' } : {}),
       says: ['contact'],
-      // Only a card with these words may be confirmed by pressing twice on the glasses (glasses-commands.js). So has label_visit_photo below.
+      // Only a card with these words may be confirmed by pressing twice on the glasses (glasses-commands.js). So have mark_en_route and label_visit_photo below.
       aloud: require('./complete-visit-tools').cardAloud(preview),
     };
+  },
+  // The common words, and the ones for the glasses.
+  mark_en_route(about) {
+    return about.preview.preview === true ? { ...commonWords(about), aloud: require('./en-route-tools').cardAloud(about.preview) } : null;
   },
   label_visit_photo({ preview }) {
     if (preview.preview !== true || !preview.label) return null;

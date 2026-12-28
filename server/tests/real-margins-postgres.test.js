@@ -285,7 +285,7 @@ postgres('real margins (live Postgres)', () => {
     await trx('monthly_financial_snapshots').insert({ month: '2026-11-01', completed_job_revenue: 100, cash_revenue: 100, office_cost: 75, owner_allowance: 50, paid_stops: 1, net_income: 0 });
     await bill(25);
     // Kept in November: $100 less an hour at $10 and $2 of van, or at $30.
-    expect((await read()).office).toEqual({ month: '2026-11', bills: 25, yours: { kept: 88, after: 63 }, buyer: { kept: 70, after: 45 } });
+    expect((await read()).office).toEqual({ month: '2026-11', bills: 25, onVisits: 0, yours: { kept: 88, after: 63 }, buyer: { kept: 70, after: 45 } });
     // An office bill tied to a visit is in that visit's costs already, so it is not taken off twice.
     const id = await visit('2026-11-11', 'Lawn Care Service', { total_cost: 10, revenue: 10 });
     await bill(10, { scheduled_service_id: id });

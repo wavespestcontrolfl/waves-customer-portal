@@ -684,10 +684,15 @@ export default function ReferralsPageV2() {
     tierSelectRef.current?.focus();
   };
 
+  const queueLabel = loading || loadErrors.queue || loadErrors.inbound ? "Queue" : `Queue (${queue.length + inbound.items.length})`;
+  const header = (
+    <AdminCommandHeader swipe title="Referrals" icon={Gift} activeKey={tab} onSectionChange={openTab} ariaLabel="Referrals section"
+      sections={REFERRALS_TABS.map(({ key, label }) => ({ key, label: key === "queue" ? queueLabel : label }))} />
+  );
   if (loading) {
     return (
       <PageFrame>
-        <AdminCommandHeader title="Referrals" icon={Gift} />
+        {header}
         <ActionFeedback className="py-6">Loading referral program...</ActionFeedback>
       </PageFrame>
     );
@@ -695,18 +700,10 @@ export default function ReferralsPageV2() {
 
   // Row controls are off while a row saves and while the lists are being read again.
   const rowState = { busy: rowBusy, locked: rowBusy !== null || data.refreshing, error: rowError };
-  const queueLabel = loadErrors.queue || loadErrors.inbound ? "Queue" : `Queue (${queue.length + inbound.items.length})`;
 
   return (
     <PageFrame>
-      <AdminCommandHeader swipe
-        title="Referrals"
-        icon={Gift}
-        sections={REFERRALS_TABS.map(({ key, label }) => ({ key, label: key === "queue" ? queueLabel : label }))}
-        activeKey={tab}
-        onSectionChange={openTab}
-        ariaLabel="Referrals section"
-      />
+      {header}
       <div className="space-y-4">
         {notice && <ActionFeedback error={notice.error}>{notice.text}</ActionFeedback>}
         {tab === "queue" && <SubmitAction onClick={() => setSubmitOpen(true)} />}

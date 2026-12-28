@@ -114,11 +114,11 @@ export function showsPlain(contract, status) {
 }
 
 /** One card: the question with its two buttons, or what happened. `details` is the full contract. */
-export function PlainCard({ plain, status, detail, receipt, remaining, number, total, titleId, details, onConfirm, onCancel, onCheck }) {
+export function PlainCard({ plain, status, detail, receipt, remaining, number, total, titleId, details, cancelLabel, onConfirm, onCancel, onCheck }) {
   const busy = status === "confirming" || status === "cancelling";
   const asking = busy || !status;
   // "Cancel visit" beside "Cancel" would be a trap.
-  const goBack = plain.button.startsWith("Cancel") ? "Go back" : "Cancel";
+  const goBack = cancelLabel || (plain.button.startsWith("Cancel") ? "Go back" : "Cancel");
   return (
     // No box of its own: the bar it sits in is the box. A line parts it from the card above.
     <div className={number > 1 ? "border-t border-zinc-300 pt-3" : ""}>

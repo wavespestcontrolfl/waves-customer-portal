@@ -16,7 +16,7 @@ import { addETDays, etDateString, etDatetimeLocalToISO, etParts, formatETDateOnl
 // never immediate, and the panel says so. The old "Now" / "In 2 hours"
 // values are gone: saved drafts carrying them fall back to Automatic.
 export const REVIEW_TIMING_OPTIONS = [
-  { value: "auto", label: "Automatic (recommended)" },
+  { value: "auto", label: "Automatic" },
   { value: "customer_requested", label: "Customer asked for the link" },
   { value: "tomorrow_8", label: "Tomorrow at 8 AM" },
   { value: "custom", label: "Custom time" },

@@ -312,7 +312,7 @@ describe('TimeTrackingPage team edit form names', () => {
     render(<TeamTab showToast={showToast} />);
     fireEvent.click(await personButton('Edit'));
     const field = screen.getByRole('textbox', { name: 'Google sign-in' });
-    expect(screen.getByText('Optional. A company Google account for Sign in with Google.')).toBeInTheDocument();
+    expect(field).not.toHaveAccessibleDescription();
     fireEvent.change(field, { target: { value: ' River@WavesPestControl.com ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 

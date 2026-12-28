@@ -1,6 +1,8 @@
 'use strict';
 
 jest.mock('../models/db', () => jest.fn());
+// No real weather.gov call: a slow answer would slow the test or time it out.
+jest.mock('../services/weather-forecast', () => ({ getDailyRainOutlookBounded: jest.fn(async () => null), getHourlyRainOutlook: jest.fn(async () => null) }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { SERVICE_TIME_STANDARDS, sizedServiceMinutes } = require('../services/scheduling/service-time-standards');

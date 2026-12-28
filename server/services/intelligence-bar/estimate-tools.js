@@ -118,7 +118,7 @@ Use for: every standard residential quote (pest, lawn, mosquito, tree & shrub, t
         operatorPriceAdjustment: OPERATOR_PRICE_ADJUSTMENT_SCHEMA,
         services: {
           type: 'object',
-              description: 'Only services requested in this quote. The server selects the approved React presentation from priced line items. Recurring keys: pest, lawn, mosquito, treeShrub, termiteBait, rodentBait. One-time/specialty keys: oneTimePest, oneTimeLawn, lawnPestControl, oneTimeMosquito, germanRoach (multi-visit cleanout), pestInitialRoach (standalone cockroach treatment), vehicleRoach (cockroach treatment for a car, truck or van), flea, bedBug, stinging, rodentTrapping, boraCare, preSlabTermiticide. Never substitute generic pest for a specifically requested one-time or cockroach program.',
+              description: 'Only services requested in this quote. The server selects the approved React presentation from priced line items. Recurring keys: pest, lawn, mosquito, treeShrub, termiteBait, rodentBait. One-time/specialty keys: oneTimePest, oneTimeLawn, lawnPestControl, oneTimeMosquito, germanRoach (multi-visit cleanout), pestInitialRoach (standalone cockroach treatment), vehicleRoach (cockroach treatment for a car, truck or van), flea, bedBug, stinging, rodentTrapping, trenching, boraCare, preSlabTermiticide. Never substitute generic pest for a specifically requested one-time or cockroach program.',
           properties: {
             pest: { type: 'object' },
             lawn: { type: 'object' },
@@ -126,6 +126,7 @@ Use for: every standard residential quote (pest, lawn, mosquito, tree & shrub, t
             treeShrub: { type: 'object' },
             termite: { type: 'object' },
             termiteBait: { type: 'object' },
+            trenching: { type: 'object' },
             boraCare: { type: 'object' },
             preSlabTermiticide: { type: 'object' },
             preSlabTermidor: { type: 'object' },
@@ -1531,7 +1532,7 @@ function buildAgentPricingInput(rawEngineInput, accountPricing) {
 // "rodent") would pass the zero-total check, appear in service_interest and
 // the confirmation card, and never show up or charge on the customer estimate.
 const AGENT_ALLOWED_SERVICE_KEYS = new Set([
-  'pest', 'lawn', 'mosquito', 'treeShrub', 'termite', 'termiteBait',
+  'pest', 'lawn', 'mosquito', 'treeShrub', 'termite', 'termiteBait', 'trenching',
   'boraCare', 'preSlabTermiticide', 'preSlabTermidor', 'rodentBait', 'oneTimePest',
   'oneTimeLawn', 'lawnPestControl', 'oneTimeMosquito', 'germanRoach',
   'pestInitialRoach', 'vehicleRoach', 'flea', 'bedBug', 'stinging',
@@ -2498,6 +2499,14 @@ function compactAgentLine(line) {
   };
 }
 
+// [service asked for, verified fact it needs, why the draft waits for a person when that fact is missing]
+const MEASURED_BEFORE_QUOTING = [
+  [/mosquito/i, /lot|outdoor|treatable|lawn|turf/i, 'mosquito treatable outdoor area was not verified'],
+  [/trench/i, /perimeter|concrete|dirt|linear/i, 'trenching perimeter and concrete/dirt measurements were not verified'],
+  [/termite|bait/i, /perimeter|footprint|building/i, 'termite footprint or perimeter measurement was not verified'],
+  [/palm/i, /palm.*count|treated.*palm/i, 'treated palm count was not operator-confirmed'],
+];
+
 async function computeAgentDraftPreview(input, accountPricing = accountPricingFromContext(), cleanoutTerms) {
   if (!input?.engineInputs || typeof input.engineInputs !== 'object' || Array.isArray(input.engineInputs)) {
     return { error: 'engineInputs must be the exact engine_input returned by compute_estimate' };
@@ -2950,18 +2959,9 @@ async function computeAgentDraftPreview(input, accountPricing = accountPricingFr
   if (isCommercial && !verifiedFactKeys.some((key) => /commercial|building|unit/i.test(key))) {
     laneReasons.push('commercial treated building or unit area was not verified');
   }
-  if (serviceKeys.some((key) => /mosquito/i.test(key))
-    && !verifiedFactKeys.some((key) => /lot|outdoor|treatable|lawn|turf/i.test(key))) {
-    laneReasons.push('mosquito treatable outdoor area was not verified');
-  }
-  if (serviceKeys.some((key) => /termite|bait/i.test(key))
-    && !verifiedFactKeys.some((key) => /perimeter|footprint|building/i.test(key))) {
-    laneReasons.push('termite footprint or perimeter measurement was not verified');
-  }
-  if (serviceKeys.some((key) => /palm/i.test(key))
-    && !verifiedFactKeys.some((key) => /palm.*count|treated.*palm/i.test(key))) {
-    laneReasons.push('treated palm count was not operator-confirmed');
-  }
+  laneReasons.push(...MEASURED_BEFORE_QUOTING
+    .filter(([service, fact]) => serviceKeys.some((key) => service.test(key)) && !verifiedFactKeys.some((key) => fact.test(key)))
+    .map(([, , reason]) => reason));
   if (!protocolReview.length) {
     laneReasons.push('complete protocols were not checked for the selected services');
   } else {

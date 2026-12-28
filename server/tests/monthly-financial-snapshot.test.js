@@ -143,8 +143,8 @@ describe('office cost math', () => {
 });
 
 describe('office categories', () => {
-  test('the list is exactly the five office categories; field and non-office costs are not in it', () => {
-    expect(svc.OFFICE_CATEGORIES).toEqual(['Legal & Professional', 'Office Expenses', 'Utilities', 'Software & Technology', 'AI Tools']);
+  test('the list is exactly the six office categories, the office rent included; field and non-office costs are not in it', () => {
+    expect(svc.OFFICE_CATEGORIES).toEqual(['Legal & Professional', 'Office Expenses', 'Rent', 'Utilities', 'Software & Technology', 'AI Tools']);
     for (const out of ['Insurance', 'Vehicle', 'Advertising', 'Interest', 'Taxes & Licenses', 'Supplies', 'Tools & Equipment', 'Uniforms', 'Depreciation', 'Home Office']) {
       expect(svc.OFFICE_CATEGORIES).not.toContain(out);
     }

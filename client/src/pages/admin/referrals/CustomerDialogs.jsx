@@ -55,13 +55,12 @@ export function ConvertDialog({ draft, onDraft, search, onSearch, results, onPic
 
 export function EnrollDialog({ search, onSearch, results, onPick, pending, error, onClose }) {
   return <Dialog open onClose={onClose}>
-    <DialogHeader><DialogTitle>Enroll customer</DialogTitle></DialogHeader>
+    <DialogHeader onClose={onClose} closeDisabled={pending}><DialogTitle>Enroll customer</DialogTitle></DialogHeader>
     <DialogBody className="space-y-2">
       <SearchInput aria-label="Search customers to enroll" autoFocus value={search} onChange={(e) => onSearch(e.target.value)} />
       <CustomerResults customers={results} disabled={pending} onPick={(c) => onPick(c.id)} />
       {pending && <ActionFeedback>Enrolling...</ActionFeedback>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
     </DialogBody>
-    <DialogFooter><Button variant="ghost" onClick={onClose} disabled={pending}>Cancel</Button></DialogFooter>
   </Dialog>;
 }

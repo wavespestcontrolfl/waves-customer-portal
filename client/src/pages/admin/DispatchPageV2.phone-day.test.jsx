@@ -27,6 +27,9 @@ vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({
   ReminderModal: () => null, patchCalendarReminder: vi.fn(),
 }));
 vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults: () => ({}) }));
+vi.mock('./useDayStrips', () => ({
+  default: () => ({ callers: [], unassigned: [], alerts: { alerts: [] }, reminders: {}, answered: true }), useSettledDay: (date, { reading }) => !reading, warmStrips: vi.fn(),
+}));
 vi.mock('../../components/schedule/BatchRainOutSheet', () => ({ default: () => null }));
 vi.mock('../../components/schedule/TimeGridDay', () => ({ default: ({ onReassignReminder }) => <button type="button" data-testid="day-grid" onClick={() => onReassignReminder?.('r1', 'tech-1')}>Day grid</button> }));
 vi.mock('./SchedulePage', () => ({

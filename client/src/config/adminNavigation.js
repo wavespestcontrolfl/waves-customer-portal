@@ -14,6 +14,7 @@ import {
   Gift,
   Home,
   Landmark,
+  ListChecks,
   LayoutDashboard,
   Megaphone,
   Menu,
@@ -59,6 +60,14 @@ export const ADMIN_NAV_ITEMS = {
     keywords: ["home", "overview", "numbers"],
     // server/routes/admin-dashboard.js is requireAdmin — the page is a wall
     // of 403s for any other role. Technicians land on Schedule.
+    adminOnly: true,
+  },
+  approvals: {
+    id: "approvals",
+    path: "/admin/approvals",
+    label: "Approvals",
+    keywords: ["waiting", "claude", "requests", "review"],
+    icon: ListChecks,
     adminOnly: true,
   },
   customers: {
@@ -373,7 +382,7 @@ const FIELD_OPS_ITEM_IDS = [
 ];
 
 const NAV_SECTION_DEFINITIONS = [
-  { section: "Daily", itemIds: ["schedule", "communications", "pipeline", "customers", "dashboard"] },
+  { section: "Daily", itemIds: ["schedule", "communications", "pipeline", "customers", "approvals", "dashboard"] },
   { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },
   { section: "Field", itemIds: FIELD_OPS_ITEM_IDS },
   { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
@@ -463,7 +472,7 @@ const WORKSPACE_GROUPS = [
     label: "Daily",
     icon: Calendar,
     alwaysOpen: true,
-    itemIds: ["schedule", "communications", "pipeline", "customers", "dashboard"],
+    itemIds: ["schedule", "communications", "pipeline", "customers", "approvals", "dashboard"],
     section: "Daily",
   },
   {
@@ -515,7 +524,7 @@ const TECH_SCHEDULE_LINKS = [
 ];
 // The technician's own estimates, for one the office lets make them.
 const TECH_ESTIMATES_LINK = { id: "techEstimates", path: "/admin/walkup-estimate", label: "Estimates", icon: FileText };
-const MOBILE_SYSTEM_IDS = ["agents", "settings"];
+const MOBILE_SYSTEM_IDS = ["approvals", "agents", "settings"];
 
 export const ADMIN_WORKSPACE_GROUP_IDS = [
   ...new Set([

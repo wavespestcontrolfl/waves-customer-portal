@@ -27,7 +27,7 @@ const visits = [
   ['alice-lawn', 'alice', '2027-01-06', '11:00', 'Bi-Monthly Lawn Care Service'],
   ['john-pest', 'john', '2026-12-29', '15:00', 'Quarterly Pest Control Service'],
   ['jon-pest', 'jon', '2027-01-05', '09:00', 'Quarterly Pest Control Service'],
-].map(([id, customer_id, date, time, service_type]) => ({ id, customer_id, date, time, service_type, property_id: null }));
+].map(([id, customer_id, date, time, service_type]) => ({ id, customer_id, date, time, service_type, property_id: null, technician_id: 'adam' }));
 
 const nameOf = (id) => { const c = customers.find((x) => x.id === id); return `${c.first_name} ${c.last_name}`; };
 /** screenOf('jane-pest') = that visit is open; screenOf('jane') = that customer; screenOf('') = nothing. */
@@ -38,9 +38,22 @@ function screenOf(id) {
   return { customerId, visitId: visit?.id || null, name: nameOf(customerId) };
 }
 
+// The owner's own route: three stops today (he is at the first), and on the other days every visit above.
+const TECHNICIAN = 'adam';
+const today = [
+  ['Olivia', 'Park', '5 Reef Rd', 'Osprey', '08:00', 'Quarterly Pest Control Service'],
+  ['Sam', 'Porter', '18 Cedar Ct', 'Nokomis', '14:00', 'Seasonal Mosquito Control Service'],
+  ['Lena', 'Cruz', '77 Dune Way', 'Venice', '15:30', 'Bi-Monthly Lawn Care Service'],
+].map(([first_name, last_name, address_line1, city, window_start, service_type], i) => ({ id: `today-${i}`, first_name, last_name, address_line1, city, window_start, service_type, date: '2026-12-21', here: i === 0 }));
+const later = visits.map((v) => ({ ...customers.find((c) => c.id === v.customer_id), id: v.id, date: v.date, window_start: v.time, service_type: v.service_type, here: false }))
+  .sort((a, b) => a.window_start.localeCompare(b.window_start));
+const route = [...today, ...later];
+
 const find = {
+  dayStops: async (technicianId, date) => (technicianId === TECHNICIAN ? route.filter((s) => s.date === date) : []),
   allCustomers: async () => customers,
+  comingVisits: async (customerId) => visits.filter((v) => v.customer_id === customerId),
   openVisits: async (customerId) => visits.filter((v) => v.customer_id === customerId),
 };
 
-module.exports = { NOW, customers, visits, screenOf, find };
+module.exports = { NOW, TECHNICIAN, customers, visits, screenOf, find };

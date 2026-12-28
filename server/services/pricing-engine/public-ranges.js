@@ -25,6 +25,7 @@
 // - commercial is custom-quoted and excluded from the sweep.
 const constants = require('./constants');
 const sp = require('./service-pricing');
+const { calculatePerimeter } = require('./property-calculator');
 const { NEW_TERMITE_BAIT_OFFER } = require('./new-termite-bait-offer');
 
 // Typical SW Florida residential property, as measured by the estimator's own
@@ -141,6 +142,29 @@ function buildPalmInjectionRangeRow() {
       // raises small palm counts above the raw catalog rate.
       (r, { palmCount }) => r.perVisit / palmCount),
     notes: 'Nutrition, insecticide, and TREE-age treatments (quoted separately per product labels). Larger or older palms and smaller palm counts price higher per palm. Fungal and lethal-bronzing work is diagnosed and quoted on site.',
+  });
+}
+
+function buildTrenchingRangeRow() {
+  return rangeRow({
+    key: 'termite_trenching',
+    name: 'Termite Trenching (liquid termite barrier)',
+    unit: 'per job',
+    // Typical homes' perimeters (the engine's own footprint-to-perimeter
+    // estimate at typical landscape complexity) x every product, at
+    // standard scheduling.
+    values: sweepValues(
+      TYPICAL_FOOTPRINTS.flatMap((footprint) =>
+        TYPICAL_LANDSCAPES.flatMap(({ complexity }) =>
+          Object.keys(constants.SPECIALTY.trenching.products).map((productKey) => ({ footprint, complexity, productKey })))),
+      ({ footprint, complexity, productKey }) => sp.priceTrenching({ footprint }, {
+        perimeterLF: calculatePerimeter(footprint, complexity),
+        productKey, applicationRate: 'standard', warrantyTier: 'none', concretePct: 0.2, labelConfirmed: true,
+        // A label check made for each product's current bottle (bifenthrin: LESCO Crosscheck Plus, owner 2026-11-18).
+        labelBottle: sp.BIFENTHRIN_LABEL_BOTTLE,
+      }),
+      (r) => (r.quoteRequired || !Number.isFinite(r.price) ? NaN : r.price)),
+    notes: 'Priced by treated perimeter and product; longer measured perimeters, deeper trenching, a higher application rate, added warranty terms, and greater concrete coverage price higher; exact footage measured on site.',
   });
 }
 
@@ -497,16 +521,12 @@ function buildRows() {
     name: 'Bora-Care Wood Treatment Service',
     unit: 'per job',
     values: sweepValues(
-      [
-        { atticSqFt: 1000 },
-        { atticSqFt: 2000 },
-        { surfaceLinearFt: 50, surfaceHeightFt: 2 },
-      ],
+      [{ atticSqFt: 1000 }, { atticSqFt: 2000 }, { surfaceLinearFt: 50, surfaceHeightFt: 2 }],
       (opts) => sp.priceBoraCare({ footprint: MEDIAN_FOOTPRINT }, opts),
       (r) => (r.quoteRequired ? NaN : r.price)),
     notes: 'Borate treatment for exposed wood; priced by treated attic and surface area — larger areas price higher at the same per-area rates.',
   }));
-
+  add('termite_trenching', buildTrenchingRangeRow);
   add('pre_slab_termiticide', () => rangeRow({
     key: 'pre_slab_termiticide',
     name: 'Pre-Slab Termiticide Treatment',

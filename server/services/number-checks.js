@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * Eleven numbers the owner runs the business on, each held against a second record that something else wrote, then the numbers
- * several screens show, held against each other (number-screens.js) (owner 2026-12-26).
+ * Eleven numbers the owner runs the business on, each held against a second record that something else wrote, then costs and
+ * margins (number-costs.js), then the numbers several screens show, held against each other (number-screens.js) (owner 2026-12-26).
  * Plain code inside the 5:30 AM Morning Ops email; read-only, no email, alert or screen of its own.
  * A check answers { off, line }: `off` when the two records differ, `line` says both. One that cannot run throws, and the email
  * lists it under CHECK BROKE. Two reads of one field prove nothing, so each check names its other record in its comment.
@@ -15,6 +15,7 @@ const { excludeInternalTestLeads } = require('./lead-waiting-queue');
 const { whereRecurringPlanCustomer } = require('./mrr-breakdown');
 const { coveredTermsAsOf } = require('./annual-prepay-renewals');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+const { COST_CHECKS } = require('./number-costs');
 const { SCREEN_CHECKS } = require('./number-screens');
 
 const TEN = (column) => `RIGHT(REGEXP_REPLACE(COALESCE(${column}, ''), '\\D', '', 'g'), 10)`;
@@ -300,6 +301,7 @@ const CHECKS = [
   ['number_plans', 'Plan customers billed', planNotBilled], ['number_leads_in', 'Leads in', leadsIn],
   ['number_leads_answered', 'Leads answered', leadsAnswered], ['number_won', 'Leads won', wonNotPaid],
   ['number_lost', 'Customers lost', customersLost], ['number_price', 'Price billed', priceBilled], ['number_stock', 'Stock', stock],
+  ...COST_CHECKS,
   ...SCREEN_CHECKS,
 ];
 

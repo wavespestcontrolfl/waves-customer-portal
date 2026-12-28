@@ -142,6 +142,7 @@ function Margins({ value, old }) {
   return (
     <div aria-busy={old} className={cn("space-y-5", old && "opacity-60")}>
       {!value.reconciled && <ActionFeedback error>These services do not add up to the job costs.</ActionFeedback>}
+      {value.leftOut > 0 && <p className="m-0 text-14 text-ink-secondary">{plural(value.leftOut, "finished visit")} without costs {value.leftOut === 1 ? "is" : "are"} not counted here.</p>}
       <ChartSlides label="Margins">
         {hourly && <Exhibit headline={hourly}><BarRows rows={hourly.rows} /></Exhibit>}
         {office && <Exhibit headline={office}><BarRows rows={office.rows} /></Exhibit>}

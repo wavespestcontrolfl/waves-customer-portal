@@ -29,6 +29,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Field,
   Input, SearchInput,
   Select,
   Table,
@@ -2912,38 +2913,18 @@ function OutreachDraftModal({ prospect, onClose, onSaved }) {
   return (
     <Dialog open onClose={onClose} size="lg">
       <DialogHeader>
-        <DialogTitle>Outreach draft — {prospect.target_domain}</DialogTitle>
-        <p className="[margin:4px_0_0] text-ui-body text-ink-secondary">
-          One-to-one only. Saving does not send; an admin approves + sends from
-          the primary inbox.
-        </p>
+        <DialogTitle>Outreach draft for {prospect.target_domain}</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-3">
-        <label className="block text-ui-body text-ink-secondary">
-          Recipient email
-          <Input
-            value={to}
-            onChange={(e) => setTo(e.target.value)}
-            placeholder="editor@example.com"
-            className="[margin-top:4px]"
-          />
-        </label>
-        <label className="block text-ui-body text-ink-secondary">
-          Subject
-          <Input
-            value={subject}
-            onChange={(e) => setSubject(e.target.value)}
-            className="[margin-top:4px]"
-          />
-        </label>
-        <label className="block text-ui-body text-ink-secondary">
-          Body
-          <Textarea
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            className="[margin-top:4px] resize-y"
-          />
-        </label>
+        <Field label="Recipient email">
+          <Input type="email" value={to} onChange={(e) => setTo(e.target.value)} />
+        </Field>
+        <Field label="Subject">
+          <Input value={subject} onChange={(e) => setSubject(e.target.value)} />
+        </Field>
+        <Field label="Body">
+          <Textarea value={body} onChange={(e) => setBody(e.target.value)} className="resize-y" />
+        </Field>
         {err && <ActionFeedback error>{err}</ActionFeedback>}
       </DialogBody>
       <DialogFooter>
@@ -2955,7 +2936,7 @@ function OutreachDraftModal({ prospect, onClose, onSaved }) {
           loading={busy}
           disabled={!to || !subject || !body}
         >
-          {busy ? "Saving…" : "Save"}
+          Save
         </Button>
       </DialogFooter>
     </Dialog>

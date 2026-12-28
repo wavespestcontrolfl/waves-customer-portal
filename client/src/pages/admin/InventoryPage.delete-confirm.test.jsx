@@ -69,6 +69,9 @@ describe('deleting a product', () => {
     const before = statReads();
     const confirm = within(dialog).getByRole('button', { name: 'Delete product' });
     fireEvent.click(confirm);
+    // A busy button keeps its name.
+    expect(confirm).toHaveAttribute('aria-busy', 'true');
+    expect(confirm).toHaveTextContent('Delete product');
     fireEvent.click(confirm);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(sent('DELETE').map(([url]) => String(url))).toEqual([expect.stringMatching(/\/admin\/inventory\/p-1$/)]);

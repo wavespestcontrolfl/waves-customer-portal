@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import HeldVisitsStrip from './HeldVisitsStrip';
+import { useUnassignedVisits } from './UnassignedVisits';
 import { showScheduleSaveNotice } from '../../components/schedule/ScheduleSaveNotice';
 import { adminFetch } from '../../utils/admin-fetch';
 
@@ -26,7 +27,8 @@ const caller = {
 
 function Card({ onAssigned = () => {}, heldVisits = [], ...props }) {
   const page = { phoneDay: true, isAdminRole: true, offlineSnapshotAt: null, data: null, refreshKey: 0, onAssigned, ...props };
-  return <MemoryRouter><HeldVisitsStrip heldVisits={heldVisits} onBook={() => {}} page={page} /></MemoryRouter>;
+  const { unassigned, onAssign } = useUnassignedVisits(page);
+  return <MemoryRouter><HeldVisitsStrip heldVisits={heldVisits} onBook={() => {}} unassigned={unassigned} onAssign={onAssign} /></MemoryRouter>;
 }
 const serve = (visits, assign = async () => ({ success: true })) => vi.mocked(adminFetch)
   .mockImplementation((path, options) => (path === '/admin/schedule/unassigned' ? Promise.resolve({ visits }) : assign(path, options)));

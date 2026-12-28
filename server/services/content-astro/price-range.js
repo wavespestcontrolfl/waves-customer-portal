@@ -34,6 +34,7 @@ const { COMMERCIAL_RISK_TYPE_TERMS } = require('../pricing-engine/commercial-ris
 const { CITY_TO_LOCATION } = require('../../config/locations');
 const logger = require('../logger');
 
+const TERMITE_STABLE = ['termite_bait_install', 'termite_bait_monitoring', 'termite_trenching'];
 const TERMITE_BAIT = ['termite_bait_install', 'termite_bait_monitoring'];
 const RODENT_FAMILY = ['rodent_bait_program', 'rodent_trapping', 'rodent_exclusion'];
 const GENERAL_PEST = ['general_pest_quarterly', 'one_time_pest'];
@@ -51,12 +52,14 @@ const CANONICAL_PRICE_PHRASES = Object.freeze({
   'exterminator': GENERAL_PEST,
   'quarterly pest control': ['general_pest_quarterly'],
   'one time pest control': ['one_time_pest'],
-  'termite treatment': TERMITE_BAIT,
-  'termite control': TERMITE_BAIT,
-  'subterranean termite treatment': TERMITE_BAIT,
+  'termite treatment': TERMITE_STABLE,
+  'termite control': TERMITE_STABLE,
+  'subterranean termite treatment': TERMITE_STABLE,
   'termite bait stations': TERMITE_BAIT,
   'termite bait station': TERMITE_BAIT,
   'termite bait system': TERMITE_BAIT,
+  'termite trenching': ['termite_trenching'],
+  'liquid termite treatment': ['termite_trenching'],
   'pre slab termite treatment': ['pre_slab_termiticide'],
   'bora care treatment': ['bora_care'],
   'wdo inspection': ['wdo_inspection'],

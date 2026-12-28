@@ -165,7 +165,7 @@ export function deleteAdminCacheEntry(key) {
 // answers, so unlike `entries` a write or a push does not clear it. Kept in
 // memory only, for one login and role, and never cloned: treat it as read-only.
 const LAST_LIST_MS = 60 * 60_000;
-const MAX_LAST_LISTS = 20;
+const MAX_LAST_LISTS = 60;
 const lastLists = new Map();
 
 function lastListScope() {

@@ -154,6 +154,8 @@ for (const [moduleName, exportName, executeName] of MODULES) {
       || !(p.say_aloud === undefined || (p.say_aloud === true && p.kind === 'read'))
       // asks_aloud: a change that asks for what is missing; the glasses may read that question aloud, never a claim.
       || !(p.asks_aloud === undefined || (p.asks_aloud === true && p.kind !== 'read'))
+      // press_with_own_gate: its card takes the double press on the glasses without GATE_GLASSES_PRESS_FINISH.
+      || !(p.press_with_own_gate === undefined || (p.press_with_own_gate === true && p.approval === 'ui_confirm'))
       || typeof mod[executeName] !== 'function' || actions.has(tool.name)) {
       policyErrors.push(tool.name);
       continue;

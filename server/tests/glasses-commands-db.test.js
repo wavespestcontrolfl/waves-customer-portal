@@ -925,6 +925,43 @@ suite('commands from the glasses', () => {
   });
 
   // Only the completion itself is faked: it texts, bills and renders. Its card, its bill and its checks are the real ones.
+  describe('on my way', () => {
+    let going;
+    beforeAll(() => { process.env.GATE_IB_EN_ROUTE = 'true'; });
+    afterAll(() => { delete process.env.GATE_IB_EN_ROUTE; });
+    beforeEach(() => {
+      delete process.env.GATE_GLASSES_PRESS_FINISH;
+      going = jest.spyOn(require('../routes/admin-schedule'), 'markEnRouteFromBar').mockImplementation(async ({ visitId }) => {
+        await db('scheduled_services').where({ id: visitId }).update({ status: 'en_route', track_state: 'en_route' });
+        return { status: 200, json: { success: true }, messageOutcome: 'sent' };
+      });
+    });
+    afterEach(() => going.mockRestore());
+    async function onMyWay(first) {
+      const { visitId } = await visitFor(first, 0);
+      await db('scheduled_services').where({ id: visitId }).update({ technician_id: owner });
+      mockModel.mockResolvedValueOnce(unknown()).mockResolvedValueOnce(uses('mark_en_route', { appointment_id: visitId })).mockResolvedValue(words('Check the card.'));
+      return { visitId, ...(await say(`I'm on my way to ${first} ${name}`)).body };
+    }
+
+    test('he hears who and which street, nobody is told before two presses, and then once', async () => {
+      const card = await onMyWay('Nia');
+      expect(card).toMatchObject({ ends: 'press', say: expect.stringMatching(new RegExp(`^On the way to Nia ${name}, \\d+ Example Street, .*Press twice to confirm\\.$`)) });
+      expect(going).not.toHaveBeenCalled();
+      const twice = await Promise.all([press(card), press(card)]);
+      expect(twice.map(({ body }) => body.done).sort()).toEqual([false, true]);
+      expect(twice.find(({ body }) => body.done).body.say).toBe(`Done. Nia ${name} was told.`);
+      expect(going).toHaveBeenCalledTimes(1);
+      expect(going.mock.calls[0][0]).toMatchObject({ visitId: card.visitId });
+    }, 30000);
+    test('its own switch turned off after he heard it: nobody is told', async () => {
+      const card = await onMyWay('Oto');
+      process.env.GATE_IB_EN_ROUTE = 'false';
+      try { expect((await press(card)).body.done).toBe(false); } finally { process.env.GATE_IB_EN_ROUTE = 'true'; }
+      expect(going).not.toHaveBeenCalled();
+    }, 30000);
+  });
+
   describe('finishing a visit', () => {
     let complete, product;
     const done = { status: 200, body: { success: true, completionSmsStatus: 'sent' } };

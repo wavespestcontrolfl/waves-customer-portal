@@ -447,6 +447,8 @@ describe('maybeHandleProofApproval', () => {
     subject: 'Re: [PROOF-ab12cd34] Bubbles & Sea Lions',
     from_address: 'contact@wavespestcontrol.com',
     body_text: 'approved\n\nOn Thu wrote:\n> Reply APPROVED to this email',
+    label_ids: ['INBOX'],
+    authentication_results: 'mx.google.com; dkim=pass header.i=@wavespestcontrol.com header.s=s1 header.b=abc',
   };
 
   test('inert when the gate is off', async () => {
@@ -506,6 +508,32 @@ describe('maybeHandleProofApproval', () => {
     const r = await maybeHandleProofApproval({ ...APPROVAL_EMAIL, from_address: 'attacker@evil.com' });
     expect(r).toBe(false);
     expect(mockSendCampaign).not.toHaveBeenCalled();
+  });
+
+  // #7765 B4: the From line is text the sender types.
+  test.each([
+    ['no authentication result', { authentication_results: null }],
+    ['another domain\'s signature', { authentication_results: 'mx.google.com; dkim=pass header.i=@evil.example header.s=s1 header.b=abc' }],
+    ['a result Google did not write', { authentication_results: 'mail.evil.example; dkim=pass header.i=@wavespestcontrol.com header.s=s1 header.b=abc' }],
+    ['a draft in this mailbox', { label_ids: ['DRAFT'] }],
+    ['mail this mailbox sent to someone else', { label_ids: ['SENT'], to_address: 'someone@example.com' }],
+  ])('an approver address Gmail did not verify (%s) approves nothing, and the owner is told', async (_name, over) => {
+    const { sendsChain } = wireDb({ sends: { first: PROOFED_DRAFT } });
+    expect(await maybeHandleProofApproval({ ...APPROVAL_EMAIL, ...over })).toBe(true);
+    expect(sendsChain.update).not.toHaveBeenCalled();
+    expect(mockSendCampaign).not.toHaveBeenCalled();
+    expect(mockTrigger).toHaveBeenCalledTimes(1);
+    expect(mockTrigger).toHaveBeenCalledWith('newsletter_proof_blocked', expect.objectContaining({
+      errors: [expect.stringContaining('could not verify')],
+    }), { dedupeKey: 'newsletter-unverified-approval:send-1' });
+  });
+
+  test('an approval sent from this mailbox itself carries no authentication result and still queues the issue', async () => {
+    const { sendsChain } = wireDb({ sends: { first: PROOFED_DRAFT } });
+    expect(await maybeHandleProofApproval({
+      ...APPROVAL_EMAIL, label_ids: ['SENT'], to_address: 'contact@wavespestcontrol.com', authentication_results: null,
+    })).toBe(true);
+    expect(sendsChain.update).toHaveBeenCalledWith(expect.objectContaining({ status: 'scheduled' }));
   });
 
   test('no approvers configured → nobody can approve (fail closed)', async () => {

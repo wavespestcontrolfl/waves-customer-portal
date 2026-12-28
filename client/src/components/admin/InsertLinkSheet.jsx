@@ -4,6 +4,7 @@ import { Sheet, SheetHeader, SheetBody } from '../ui/Sheet';
 import { cn } from '../ui/cn';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
+import { CloseButton } from '../ui/CloseButton';
 import { SearchInput } from '../ui/SearchInput';
 import EmergencyContactsView from '../tech/EmergencyContactsView';
 import { isAdminLogin } from '../../lib/adminAuth';
@@ -260,15 +261,7 @@ export default function InsertLinkSheet({
     <Sheet open={open} onClose={close} width="sm" ariaLabel="Quick Links" layer={layer} className={screen.className} keepMounted={!!prepGuide}>
       <SheetHeader>
         <span className="text-14 font-medium text-zinc-900">Quick Links</span>
-        <Button
-          variant="ghost"
-          onClick={close}
-          disabled={prepSending}
-          aria-label="Close"
-          className="ui-icon-action"
-        >
-          <span aria-hidden>✕</span>
-        </Button>
+        <CloseButton onClick={close} disabled={prepSending} />
       </SheetHeader>
       {prepGuide ? (
         <SheetScreen disabled={prepSending} onBack={() => setPrepGuide(null)}>

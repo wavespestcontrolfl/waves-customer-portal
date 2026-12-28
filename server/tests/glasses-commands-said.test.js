@@ -89,6 +89,13 @@ describe('a card that pressing twice may confirm', () => {
   ])('%s ends on the phone', (_label, cards) => {
     expect(said(cards())).toMatchObject({ ends: 'phone', say: expect.stringMatching(/on your phone\.$/) });
   });
+  test('"on my way" takes the press with the switch for finishing visits off, and only that one does', () => {
+    delete process.env.GATE_GLASSES_PRESS_FINISH;
+    const going = card({ tool: 'mark_en_route', contract: { action_label: 'x', plain: { title: 'x', aloud: 'On the way to Ada. Press twice to confirm.' } } });
+    expect(said([going])).toMatchObject({ say: 'On the way to Ada. Press twice to confirm.', ends: 'press' });
+    expect(said([going, finish]).ends).toBe('phone');
+    expect(Object.keys(policy).filter((name) => 'press_with_own_gate' in policy[name])).toEqual(['mark_en_route']);
+  });
   test('what is still missing is asked aloud, and nothing else about the visit is', () => {
     const missing = (response) => spokenAnswer(full(response, [], { toolActivity: [{ tool: 'complete_visit', status: 'error' }, { tool: 'query_stock', status: 'done' }] }));
     expect(missing('How much Suspend did you use?')).toMatchObject({ say: 'How much Suspend did you use?', asksAloud: true, ends: null });
@@ -99,9 +106,9 @@ describe('a card that pressing twice may confirm', () => {
 });
 
 describe('one bar, two ways in', () => {
-  test('two changes may ask aloud, and their cards have words for the ear: a new one is a decision, so it is added here too', () => {
+  test('two changes may ask aloud, three cards have words for the ear: a new one is a decision, so it is added here too', () => {
     expect(Object.keys(policy).filter((name) => 'asks_aloud' in policy[name]).sort()).toEqual(['complete_visit', 'label_visit_photo']);
-    expect(fs.readFileSync(path.join(__dirname, '../services/intelligence-bar/plain-card.js'), 'utf8').match(/^\s+aloud:/gm)).toHaveLength(2);
+    expect(fs.readFileSync(path.join(__dirname, '../services/intelligence-bar/plain-card.js'), 'utf8').match(/\baloud: require\(/g)).toHaveLength(3);
   });
   test('say_aloud is on reads only: a new one is a decision, so it is added here too', () => {
     const marked = Object.entries(policy).filter(([, entry]) => 'say_aloud' in entry);

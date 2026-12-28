@@ -336,7 +336,7 @@ async function main() {
       await sheet.waitFor();
       await sheet.getByRole("combobox").selectOption("resolution_check");
       await sheet
-        .getByPlaceholder("Compose review request...")
+        .getByRole("textbox", { name: "Message" })
         .fill("Hi Taylor, checking that everything is resolved.");
       await Promise.all([
         page.waitForResponse((res) =>

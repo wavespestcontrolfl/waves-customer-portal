@@ -17,9 +17,14 @@ describe('TechMowingDayCard', () => {
     const request = vi.fn().mockResolvedValue({ ok: true, mowingDays: ['Wed'] });
     const { rerender } = render(<TechMowingDayCard service={SERVICE} request={request} eligible />);
     expect(screen.getByText('Which day is this lawn mowed?')).toBeTruthy();
+    // Nothing is printed beside the title until a day is saved.
+    expect(screen.queryByText('Optional')).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('');
 
     fireEvent.click(screen.getByRole('button', { name: 'Wed' }));
     await waitFor(() => expect(screen.getByText('Saved · Wed')).toBeTruthy());
+    // The saved day is the pressed choice; the other six are not.
+    expect(screen.getAllByRole('button', { pressed: true }).map((b) => b.textContent)).toEqual(['Wed']);
     expect(request).toHaveBeenCalledWith('/admin/lawn-assessment/mowing-day', {
       method: 'POST',
       body: JSON.stringify({ customerId: 'cust-1', serviceId: 'svc-1', mowingDay: 'Wed', replacingDay: null }),

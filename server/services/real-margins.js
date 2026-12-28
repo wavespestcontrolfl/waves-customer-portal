@@ -13,10 +13,12 @@
  * Money is in whole cents per visit, so every service adds up to the ledger. `reconciled` says that it does.
  * Office bills are a line of their own (monthly-financial-snapshot.js), never inside a service.
  */
-const { etMonthStart, etDateString } = require('../utils/datetime-et');
+const { createHash } = require('node:crypto');
+const { addETDays, etMonthStart, etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
+const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
 const { loadVisitRates } = require('./tech-cost-rates');
@@ -40,6 +42,8 @@ const SERVICES = [
   ['other', 'Other', /./],
 ];
 const NO_PRODUCTS_EXPECTED = /inspection|assessment|appointment|estimate/i;
+// In SQL: a visit closed as no treatment, or as done without a product. Its products are $0 because nothing was applied.
+const UNTREATED = `(COALESCE(sr.structured_notes->>'noPesticideApplied', '') = 'true' OR COALESCE(sr.structured_notes->>'visitOutcome', '') IN (${NON_PERFORMED_VISIT_OUTCOMES.map((outcome) => `'${outcome}'`).join(', ')}))`;
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const NO_DRIVE = { minutes: 0, miles: 0 };
@@ -70,9 +74,18 @@ const finished = (db) => db('job_costs as jc')
 const ledger = (db, from, to) => finished(db).whereBetween('jc.service_date', [from, to]);
 
 const visitRows = (db, from, to) => ledger(db, from, to)
-  .select('jc.scheduled_service_id', 'jc.technician_id', 'jc.service_date', 'jc.service_type', 'jc.revenue', 'jc.labor_cost', 'jc.drive_cost',
+  .select('jc.id', 'jc.scheduled_service_id', 'jc.technician_id', 'jc.service_date', 'jc.service_type', 'jc.revenue', 'jc.labor_cost', 'jc.drive_cost',
     'jc.products_cost', 'jc.total_cost', 'jc.products_used', 'jc.charged_on_job_minutes', 'jc.charged_drive_minutes', 'ss.followup_included', 'ss.service_key_snapshot', 'ss.service_category_snapshot', 'jc.service_record_id', 'sr.structured_notes',
-    db.raw('(COALESCE(ss.is_callback, false) OR COALESCE(sr.is_callback, false)) AS is_callback'));
+    db.raw('(COALESCE(ss.is_callback, false) OR COALESCE(sr.is_callback, false)) AS is_callback'), db.raw(`${UNTREATED} AS untreated`));
+
+/** Finished visits that are on no service here: no cost row, or one this screen cannot count. A visit closed by hand skips the step that writes it. */
+function visitsLeftOut(db, from, to) {
+  const visitOf = 'COALESCE(jc.scheduled_service_id, sr.scheduled_service_id)';
+  // Costs dated up to the day after count: today's, on a morning run.
+  const costed = ledger(db, from, etDateString(addETDays(new Date(`${to}T17:00:00Z`), 1))).whereRaw(`${visitOf} IS NOT NULL`).select(db.raw(visitOf));
+  return db('scheduled_services as ss').where('ss.status', 'completed').whereBetween('ss.scheduled_date', [from, to])
+    .whereNotIn('ss.id', costed).modify(whereNotInternalTestCustomer, 'ss.customer_id');
+}
 
 /** The loaded labor rate a visit of a given day was costed at, read once per rate change. */
 async function loadedRates(db) {
@@ -168,13 +181,14 @@ function priceVisit(visit, context) {
   const products = toCents(visit.products_cost);
   return {
     ...time,
+    id: visit.id,
     month: dateOnlyString(visit.service_date).slice(0, 7),
     key: serviceKeyOf(visit),
     billed: toCents(visit.revenue),
     products,
     other: toCents(visit.total_cost) - toCents(visit.labor_cost) - toCents(visit.drive_cost) - products,
     listed: inCents([...visit.products_used, ...(context.uncosted.get(visit.service_record_id) || [])]),
-    noProducts: products === 0 && !NO_PRODUCTS_EXPECTED.test(visit.service_type),
+    noProducts: products === 0 && !visit.untreated && !NO_PRODUCTS_EXPECTED.test(visit.service_type),
     noTime: time.onJob === 0,
   };
 }
@@ -274,8 +288,11 @@ async function officeLine(db, visits, from) {
   const bills = (toCents(booked) - toCents(carried)) / 100;
   const { yours, buyer } = figures(own);
   const after = (basis) => basis && { kept: basis.kept, after: Math.round((basis.kept - bills) * 100) / 100 };
-  return { month, bills, yours: after(yours), buyer: after(buyer) };
+  return { month, bills, onVisits: carried, yours: after(yours), buyer: after(buyer) };
 }
+
+/** The same mark means the very same visits, so a figure that moved was changed after the fact (margin-days.js). */
+const markOf = (visits) => createHash('sha256').update(visits.map((visit) => visit.id).sort().join()).digest('hex').slice(0, 16);
 
 const monthsBetween = (now, count) => Array.from({ length: count }, (_, i) => etMonthStart(now, i - count + 1).slice(0, 7));
 
@@ -306,7 +323,7 @@ async function readMargins(db, months, now) {
   const rowOf = (key, name) => {
     const own = visits.filter((visit) => visit.key === key);
     const byMonth = list.map((month) => [month, own.filter((visit) => visit.month === month)]).filter(([, its]) => its.length)
-      .map(([month, its]) => ({ month, ...figures(its), productLines: productLines(its, catalog) }));
+      .map(([month, its]) => ({ month, mark: markOf(its), ...figures(its), productLines: productLines(its, catalog) }));
     return { key, name, ...figures(own), months: byMonth, productLines: productLines(own, catalog) };
   };
   const services = SERVICES.map(([key, name]) => rowOf(key, name)).filter((row) => row.visits || row.key !== 'other');
@@ -320,6 +337,7 @@ async function readMargins(db, months, now) {
     free,
     total,
     office: await officeLine(db, visits, from),
+    leftOut: Number((await visitsLeftOut(db, from, etDateString(addETDays(now, -1))).count('* as n').first()).n), // today's costs can still come
     reconciled: await addsUp(db, { from, to, total, shown: [...services, ...free] }),
   };
 }
@@ -329,4 +347,4 @@ function getRealMargins(db, { months = PERIODS[0], now = new Date() } = {}) {
   return db.transaction((trx) => readMargins(trx, months, now), { isolationLevel: 'repeatable read', readOnly: true });
 }
 
-module.exports = { PERIODS, getRealMargins, serviceKeyOf };
+module.exports = { PERIODS, NO_PRODUCTS_EXPECTED, UNTREATED, finished, getRealMargins, serviceKeyOf, visitsLeftOut };
