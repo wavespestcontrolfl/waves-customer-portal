@@ -59,7 +59,7 @@ const COMMON_REASON_CODES = [
   "competitor",
 ];
 
-function CancelReasonField({ reasonCode, onChange, reasonCodes, required, disabled, repairRetry = false, acceptedReasonCode = null }) {
+function CancelReasonField({ reasonCode, onChange, reasonCodes, disabled, repairRetry = false, acceptedReasonCode = null }) {
   if (repairRetry) {
     const label = acceptedReasonCode ? (REASON_LABELS[acceptedReasonCode] || acceptedReasonCode) : "None recorded";
     return (
@@ -77,7 +77,7 @@ function CancelReasonField({ reasonCode, onChange, reasonCodes, required, disabl
   return (
     <div className="flex flex-col gap-2 sm:col-span-2">
       <label htmlFor="cancel-plan-reason" className="text-14 font-medium text-ink-secondary">
-        Reason {required ? "(required)" : "(optional)"}
+        Reason (required)
       </label>
       <Select id="cancel-plan-reason" value={reasonCode} onChange={(e) => onChange(e.target.value)} disabled={disabled} aria-label="Reason">
         <option value="">Select a reason…</option>
@@ -121,6 +121,9 @@ function TierChange({ before, after }) {
   );
 }
 
+// Admin cancellations must record a reason so churn analytics stay out of
+// "unclassified". Repair retries inherit the accepted original request, so
+// they stay unblocked even without re-picking a reason.
 function isCancelCommitReady({ preview, loadErr, scopeBlocked, reasonCode, loading, running, result }) {
   if (!preview || loadErr || !preview.eligible || scopeBlocked || loading || running || result) return false;
   return preview.repairRetry === true || Boolean(reasonCode);
@@ -215,13 +218,9 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
   // reads as a mistake they have not made (ui-verify, 2026-09-02).
   const modeMismatch = !wholeAccount && families.length > 0 && preview?.wholeAccount === true;
   const scopeBlocked = !wholeAccount && (families.length === 0 || preview?.scopedSupported === false || modeMismatch);
-  // Admin cancellations must record a reason so churn analytics stay out of
-  // "unclassified". Repair retries inherit the accepted original request, so
-  // they stay unblocked even without re-picking a reason.
-  const reasonRequired = preview?.repairRetry !== true;
   // "Other" is described in the note: the server already reads the note as
   // the reason's own words when the pick is "other".
-  const noteLabel = reasonRequired && reasonCode === "other" ? "Describe the reason" : "Note";
+  const noteLabel = reasonCode === "other" ? "Describe the reason" : "Note";
   // !loadErr: a FAILED refresh leaves the prior preview rendered (so the
   // scope checkboxes survive), but it must never back the red button — the
   // facts shown and the scope committed have to come from the same
@@ -423,7 +422,6 @@ export default function CancelPlanDialog({ customer, onClose, onDone, layer }) {
                 reasonCode={reasonCode}
                 onChange={setReasonCode}
                 reasonCodes={preview?.reasonCodes}
-                required={reasonRequired}
                 disabled={running}
                 repairRetry={preview?.repairRetry === true}
                 acceptedReasonCode={preview?.reasonCode || null}
