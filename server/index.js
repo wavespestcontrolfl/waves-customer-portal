@@ -454,6 +454,8 @@ const {
   unauthenticatedAuthLimitKey,
 } = require('./middleware/rate-limit-key');
 
+const { hasSignedMcpAdminKey } = require('./routes/mcp-admin');
+const { isAdminReadRequest } = require('./utils/redact-request-url');
 const limiter = rateLimit({
   windowMs: config.rateLimit.windowMs,
   max: config.rateLimit.max,
@@ -464,7 +466,11 @@ const limiter = rateLimit({
   // window must not turn email links into 429 JSON). The route enforces
   // its own soft ATTRIBUTION budget and always redirects.
   skip: (req) => process.env.NODE_ENV !== 'production'
-    || (req.method === 'GET' && String(req.originalUrl || '').startsWith('/api/public/newsletter/e/')),
+    || (req.method === 'GET' && String(req.originalUrl || '').startsWith('/api/public/newsletter/e/'))
+    // The owner's Claude key is unlimited (owner 2026-12-28), and so are the screens it opens: read_admin_data
+    // calls this server back on the owner's login, which would use up the allowance his own portal runs on.
+    || hasSignedMcpAdminKey(req)
+    || (req.method === 'GET' && isAdminReadRequest(req)),
 });
 // The disabled payer-statement-pay surface must ALWAYS look like Not Found —
 // even ahead of the global /api/ limiter — so an IP that already exhausted the
@@ -817,8 +823,8 @@ app.use('/api/social/series', ...require('./routes/social-series-ingest').ingest
 // body parsing, then parse with its own 256kb cap — same reason as staff
 // auth above; unauthenticated callers must not force big JSON parse work.
 app.use('/api/mcp', ...require('./routes/mcp').mcpPreParsers);
-// Owner MCP admin reads (routes/mcp-admin.js): gate + key check + per-login
-// rate limit BEFORE any body parsing, then a 64kb capped parse.
+// Owner MCP admin reads (routes/mcp-admin.js): gate + key check
+// BEFORE any body parsing, then a 64kb capped parse.
 app.use('/api/mcp-admin', ...require('./routes/mcp-admin').mcpAdminPreParsers);
 
 // Commands from the glasses: pass + limit for one pass BEFORE any body parsing, then a 16kb capped parse.

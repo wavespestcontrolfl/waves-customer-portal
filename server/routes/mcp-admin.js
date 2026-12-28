@@ -39,7 +39,6 @@
  */
 
 const express = require('express');
-const rateLimit = require('express-rate-limit');
 const config = require('../config');
 const db = require('../models/db');
 const logger = require('../services/logger');
@@ -445,15 +444,19 @@ async function mcpAdminAuth(req, res, next) {
   }
 }
 
-// Per login, after auth: one key cannot run more than this.
-const mcpAdminLimiter = rateLimit({
-  windowMs: 60 * 1000,
-  max: 60,
-  standardHeaders: true,
-  legacyHeaders: false,
-  keyGenerator: (req) => `mcp-admin:${req.mcpActor?.id}`,
-  message: { error: 'rate limit exceeded — try again later' },
-});
+// The Claude key has no request limit (owner 2026-12-28: "Just make it
+// unlimited"): server/index.js skips the global /api limiter for these requests.
+// Anything on this path without a signed, unexpired key still counts there.
+function hasSignedMcpAdminKey(req) {
+  if (!/^\/api\/mcp-admin\/?(\?|$)/.test(req.originalUrl || '')) return false;
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ')) return false;
+  try {
+    return Boolean(verifyMcpAdminKey(header.slice(7), config.jwt.secret));
+  } catch {
+    return false;
+  }
+}
 
 router.post('/', mcpAdminAuth, (req, res) => createMcpRpc({
   tools: toolsFor(req.mcpActor),
@@ -467,10 +470,11 @@ router.post('/', mcpAdminAuth, (req, res) => createMcpRpc({
 router.get('/', mcpAdminAuth, (req, res) => res.status(405).json({ error: 'streaming not supported; POST JSON-RPC' }));
 
 // Mounted by server/index.js on /api/mcp-admin AHEAD of the global body
-// parsers: authenticate and rate-limit first, then parse with a small cap.
-const mcpAdminPreParsers = [noStore, mcpAdminAuth, mcpAdminLimiter, express.json({ limit: '64kb' }), createBodyErrorHandler({ limitLabel: '64kb' })];
+// parsers: authenticate first, then parse with a small cap.
+const mcpAdminPreParsers = [noStore, mcpAdminAuth, express.json({ limit: '64kb' }), createBodyErrorHandler({ limitLabel: '64kb' })];
 
 module.exports = router;
 module.exports.mcpAdminPreParsers = mcpAdminPreParsers;
+module.exports.hasSignedMcpAdminKey = hasSignedMcpAdminKey;
 module.exports.TOOL_FIELDS = TOOL_FIELDS;
 module.exports._private = { shapeAnswer, capStrings, toolsFor, SERVER_INSTRUCTIONS, CALENDAR_DAY_PATHS };
