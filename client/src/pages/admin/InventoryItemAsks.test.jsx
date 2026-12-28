@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// "Not listed? Ask for it" (owner 2026-12-23): the technician's ask and the office's line for it, on the real Order tab.
+// "Not listed? Ask for it" (owner 2026-12-23): the technician's ask and the office's line for it, on the real Buy tab.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -43,7 +43,7 @@ function Host({ role }) {
   go = useNavigate();
   return <IntelligenceBarPageDataProvider><Outlet context={{ user: { role } }} /></IntelligenceBarPageDataProvider>;
 }
-const mount = (role) => render(<MemoryRouter initialEntries={['/admin/inventory?tab=restock']}><Routes>
+const mount = (role, at = '/admin/inventory?tab=restock') => render(<MemoryRouter initialEntries={[at]}><Routes>
   <Route element={<Host role={role} />}>
     <Route path="/admin/inventory" element={<InventoryPage />} /><Route path="/admin/equipment" element={<EquipmentPage />} />
   </Route>
@@ -87,6 +87,17 @@ describe('a technician', () => {
   });
 });
 
+it('a technician has the same Buy tab on Equipment, with no price, store or Deciding', async () => {
+  asks = [itemAsk()];
+  mount('technician', '/admin/equipment?tab=buy');
+  expect(await screen.findByRole('list', { name: 'My asks, not listed' })).toHaveTextContent('Synthetic foam');
+  fireEvent.click(screen.getByRole('button', { name: 'Not listed? Ask for it' }));
+  expect(screen.getByLabelText('What is it?')).toBeInTheDocument();
+  expect(screen.queryByLabelText('Price each ($)')).toBeNull();
+  expect(screen.queryByLabelText('Store link')).toBeNull();
+  expect(screen.queryByText('Deciding')).toBeNull();
+});
+
 describe('the office', () => {
   it('puts an item that is not listed on the list itself', async () => {
     mount('admin');
@@ -113,6 +124,43 @@ describe('the office', () => {
     await waitFor(() => expect(sent(`/item-asks/${ASK}/action`)).toHaveLength(2));
   });
 
+  const buying = { priceCents: 34736, storeUrl: 'https://store.test/b-g', deciding: false };
+  const puts = () => fetch.mock.calls.filter(([, init]) => init?.method === 'PUT').map(([url, init]) => [String(url), JSON.parse(init.body)]);
+
+  it('keeps what it has not decided on apart, and moves it over with one tap', async () => {
+    asks = [officeAsk({ ...buying, name: 'Synthetic wand' }), officeAsk({ id: 'second', name: 'Synthetic rig', deciding: true })];
+    mount('admin');
+    const list = await screen.findByRole('list', { name: 'Asked for, not listed' });
+    expect(list).toHaveTextContent('$347.36 each');
+    expect(list).not.toHaveTextContent('Synthetic rig');
+    fireEvent.click(screen.getByRole('button', { name: 'Deciding' }));
+    expect(screen.queryByText('Synthetic wand')).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Move Synthetic rig to To buy' }));
+    await waitFor(() => expect(puts()).toEqual([[expect.stringContaining('/item-asks/second'), { name: 'Synthetic rig', quantity: 2, reason: 'Wasp nests', price: '', storeUrl: '', deciding: false }]]));
+  });
+
+  it('opens the store and saves an edit', async () => {
+    asks = [officeAsk(buying)];
+    mount('admin');
+    fireEvent.click(await screen.findByRole('button', { name: /^Synthetic foam/ }));
+    expect(screen.getByRole('link', { name: 'Open the store for Synthetic foam' })).toHaveAttribute('href', 'https://store.test/b-g');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByLabelText('Price each ($)'), { target: { value: '400' } });
+    fireEvent.click(screen.getByLabelText('Deciding'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts()[0][1]).toEqual({ name: 'Synthetic foam', quantity: 2, reason: 'Wasp nests', price: '400', storeUrl: 'https://store.test/b-g', deciding: true }));
+  });
+
+  it('opens the Equipment form when a tool is bought, and comes back to the tab it was on', async () => {
+    asks = [officeAsk({ ...buying, kind: 'equipment', name: 'Synthetic wand' })];
+    mount('admin', '/admin/equipment?tab=buy');
+    fireEvent.click(await screen.findByRole('button', { name: 'Bought Synthetic wand' }));
+    expect(await screen.findByLabelText('Name *')).toHaveValue('Synthetic wand');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(where).toMatchObject({ pathname: '/admin/equipment', search: '?tab=buy' }));
+    expect(JSON.parse(sent('/equipment/equipment')[0])).toMatchObject({ item_ask_id: ASK, purchase_price: 347.36 });
+  });
+
   it('shows a new ask when its alert opens over the list', async () => {
     asks = [officeAsk()];
     mount('admin');
@@ -120,7 +168,7 @@ describe('the office', () => {
     asks = [officeAsk(), officeAsk({ id: 'second', name: 'Synthetic wand' })];
     act(() => go('/admin/inventory?tab=restock&ask=second'));
     expect(await screen.findByRole('button', { name: /^Synthetic wand/ })).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: /^Order.*2/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Buy.*2/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Synthetic wand/ })).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('button', { name: /^Synthetic foam/ })).toHaveAttribute('aria-expanded', 'false');
   });

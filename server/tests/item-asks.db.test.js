@@ -56,6 +56,7 @@ describeDb('asks for something not listed', () => {
     files.forEach((file) => form.append('photos', new Blob([file]), 'photo.png'));
     return call(who, 'POST', '/inventory/item-asks', form);
   };
+  const edit = (who, id, fields = {}) => call(who, 'PUT', `/inventory/item-asks/${id}`, { name: `Fixture wand ${tag}`, quantity: 2, ...fields });
   const list = async (who, status = 'active') => (await call(who, 'GET', `/inventory/restock-requests?status=${status}&includeUsual=1`)).body.itemAsks;
   const mine = async (who, id, status) => (await list(who, status)).find((row) => row.id === id);
   const answer = (who, id, action) => call(who, 'POST', `/inventory/item-asks/${id}/action`, { action });
@@ -114,6 +115,38 @@ describeDb('asks for something not listed', () => {
     const seen = await mine('office', id);
     photos.getViewUrl.mockImplementation(async (key) => `https://photos.test/${key}`);
     expect(seen).toMatchObject({ id, photos: [] });
+  });
+
+  test('the office keeps a price, a store and Deciding, and a technician is sent none of them', async () => {
+    const { body: { id } } = await ask('matt', { price: '9', storeUrl: 'https://store.test/x', deciding: 'true' });
+    expect(await mine('office', id)).toMatchObject({ priceCents: null, storeUrl: null, deciding: false }); // a technician cannot set them
+    const before = [await badge('matt'), await badge('office')];
+    expect((await edit('matt', id, { price: '9' })).status).toBe(403);
+    expect((await edit('office', id, { quantity: 3, price: '$1,347.36', storeUrl: 'https://store.test/x', deciding: true })).status).toBe(200);
+    expect(await mine('office', id)).toMatchObject({ quantity: 3, reason: null, priceCents: 134736, storeUrl: 'https://store.test/x', deciding: true });
+    expect([await badge('matt'), await badge('office')]).toEqual([before[0], before[1] - 1]);
+    const seen = await call('matt', 'GET', '/inventory/restock-requests?status=all&includeUsual=1');
+    expect(seen.body.itemAsks.map((row) => row.id)).toContain(id);
+    expect(JSON.stringify(seen.body.itemAsks)).not.toMatch(/price|store|deciding|1347/i);
+    const own = await ask('office', { price: '45.99', storeUrl: '', deciding: 'true' });
+    expect(await mine('office', own.body.id)).toMatchObject({ priceCents: 4599, storeUrl: null, deciding: true });
+  });
+
+  test.each([
+    ['a price that is not a number', { price: 'about 5' }], ['a price below zero', { price: '-1' }], ['a link that is not a web address', { storeUrl: 'javascript:alert(1)' }],
+    ['a link with no address', { storeUrl: 'the store' }], ['no name', { name: '' }], ['none', { quantity: 0 }],
+  ])('refuses an edit with %s', async (_label, fields) => {
+    const { body: { id } } = await ask('office');
+    expect((await edit('office', id, fields)).status).toBe(400);
+    expect(await mine('office', id)).toMatchObject({ quantity: 2, priceCents: null, storeUrl: null });
+  });
+
+  test('an answered line cannot be changed, and a bought tool can still be added', async () => {
+    const { body: { id } } = await ask('office');
+    expect((await answer('office', id, 'bought')).status).toBe(200);
+    expect((await edit('office', id)).status).toBe(409);
+    expect((await call('office', 'POST', '/equipment/equipment', { name: `Bought wand ${tag}`, category: 'tool', item_ask_id: id })).status).toBe(201);
+    expect(await mine('office', id, 'all')).toMatchObject({ status: 'bought', added: true });
   });
 
   test("another technician's ask id is refused", async () => {

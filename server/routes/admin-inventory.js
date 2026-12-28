@@ -3410,6 +3410,8 @@ const itemAskRoute = (work) => async (req, res, next) => {
 };
 router.post('/item-asks', require('../middleware/staff-chat-upload'),
   itemAskRoute((req) => itemAsks.createAsk({ login: req.technician, isAdmin: req.techRole === 'admin', body: req.body, files: req.files })));
+// PUT /item-asks/:id — { name, quantity, reason, price, storeUrl, deciding } (admin-only): the office's changes to an open line. Buys nothing.
+router.put('/item-asks/:id', requireAdmin, itemAskRoute((req) => itemAsks.updateAsk({ id: req.params.id, body: req.body })));
 // POST /item-asks/:id/action — { action: bought | decline } (admin-only). Buys nothing.
 router.post('/item-asks/:id/action', requireAdmin,
   itemAskRoute((req) => itemAsks.closeAsk({ id: req.params.id, action: req.body?.action, adminId: req.technicianId })));

@@ -1,5 +1,5 @@
 import { Button, Field, Input, Select, Textarea, Card, UiSurface, ActionFeedback, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { Suspense, useState, useEffect, useCallback, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
 import { useOutletContext, useSearchParams, useNavigate } from "react-router-dom";
 import { Plus, Wrench } from "lucide-react";
@@ -9,6 +9,7 @@ import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import EquipmentMaintenancePage from "./EquipmentMaintenancePage";
 import EquipmentCalibrationPanel from "./EquipmentCalibrationPanel";
 import EquipmentList from "./EquipmentList";
+import { lazyPanel } from "../../components/LazyPanel";
 import { vehicleLabel } from "./EquipmentListFilters";
 import { showForm } from "./inventoryCompactHelpers";
 import ItemFinds from "./InventoryItemFinds";
@@ -83,6 +84,9 @@ const EQUIPMENT_SECTIONS = [{
   key: "assets",
   label: "Assets",
 }, {
+  key: "buy",
+  label: "Buy",
+}, {
   key: "maintenance",
   label: "Maintenance",
 }, {
@@ -109,7 +113,9 @@ const EQUIPMENT_TAB_ALIASES = {
 };
 const EQUIPMENT_TAB_KEYS = new Set(EQUIPMENT_SECTIONS.map(s => s.key));
 const EQUIPMENT_LEAF_BY_KEY = Object.fromEntries(EQUIPMENT_SECTIONS.map(s => [s.key, s]));
-const VISIBLE_SECTIONS = ["assets", "maintenance", "calibrations", "analytics"].map(key => EQUIPMENT_LEAF_BY_KEY[key]);
+// The one Buy list, the same screen Inventory shows.
+const BuyTab = lazyPanel(() => import("./InventoryPage").then(page => ({ default: page.RestockRequestsTab })));
+const VISIBLE_SECTIONS = ["assets", "buy", "maintenance", "calibrations", "analytics"].map(key => EQUIPMENT_LEAF_BY_KEY[key]);
 function normalizeEquipmentTab(value) {
   const key = EQUIPMENT_TAB_ALIASES[value] || value;
   return EQUIPMENT_TAB_KEYS.has(key) ? key : "assets";
@@ -159,6 +165,10 @@ export default function EquipmentPage() {
   // 'assets' and legacy links (?tab=fleet) normalize to 'maintenance' —
   // the raw ?tab= beacon can't see either (Codex #2961 r19).
   useRenderedTabBeacon("/admin/equipment", tab, [searchParams]);
+  const sharedPanels = {
+    buy: <Suspense fallback={<p role="status" className="m-0">Loading…</p>}><div className="inv-compact ui-tags-plain"><BuyTab showToast={showToast} canAuthor={isAdminRole} /></div></Suspense>,
+    calibrations: <EquipmentCalibrationPanel readOnly={!isAdminRole} />
+  };
   return <UiSurface density="comfortable" className="ui-workspace text-ui-body text-zinc-900">
       {" "}
       <AdminCommandHeader swipe title="Equipment" icon={Wrench} sections={VISIBLE_SECTIONS.filter(({ key }) => normalizeForRole(key) === key)} activeKey={tab} onSectionChange={selectLeaf} ariaLabel="Equipment section" action={tab === "assets" && isAdminRole ? {
@@ -180,11 +190,11 @@ export default function EquipmentPage() {
           recalculation are owner-only writes, and so are calibration entry
           and verification (owner 2026-10-03: not set up yet). */}
       {tab === "assets" && <EquipmentTab showToast={showToast} editing={editing} setEditing={setEditing} canEdit={isAdminRole} />}
+      {sharedPanels[tab]}
       {tab === "maintenance" && <EquipmentMaintenancePage key="maintenance" initialTab="fleet" readOnly={!isAdminRole} />}
       {tab === "analytics" && isAdminRole && <EquipmentMaintenancePage key="analytics" initialTab="analytics" />}
       {tab === "tank-mixes" && <TankMixTab showToast={showToast} canEdit={isAdminRole} />}
       {tab === "job-costs" && isAdminRole && <JobCostTab />}
-      {tab === "calibrations" && <EquipmentCalibrationPanel readOnly={!isAdminRole} />}
       {toast && <Card role="status" className="pointer-events-none fixed z-[300] right-4 bottom-[calc(80px+env(safe-area-inset-bottom))] sm:bottom-5 max-w-[calc(100vw-32px)] px-4 py-3">
           {toast}
         </Card>}
@@ -242,9 +252,10 @@ const editableRow = e => ({
 // The truck check's Add opens the form with that truck picked (truck=<id>).
 const linkedField = (params) => {
   const [param, field] = [["receipt_line", "receipt_line_id"], ["truck", "assigned_vehicle_id"]].find(([key]) => params.get(key)) || ["item_ask", "item_ask_id"];
-  return [field, params.get(param) || ""];
+  // Equipment's own Buy tab (from=equipment) gets its reader back.
+  return [field, params.get(param) || "", params.get("from") === "equipment" ? "/admin/equipment?tab=buy" : LINK_BACK[field]];
 };
-// Where the form goes back to, saved or not, when something else opened it: an ask still has to be bought on the Order list.
+// Where the form goes back to, saved or not, when something else opened it: an ask still has to be bought on the Buy list.
 const LINK_BACK = { item_ask_id: "/admin/inventory?tab=restock", assigned_vehicle_id: "/admin/dispatch?tab=truck&check=1" };
 
 function EquipmentTab({
@@ -311,8 +322,8 @@ function EquipmentTab({
   // with edit=<row id> opens that row; the save carries receipt_line_id so
   // the purchase is filed under the row. Opened once per link, admin only.
   const [searchParams, setSearchParams] = useSearchParams();
-  // An ask from the Order list ("Add to Equipment") opens the same new-row form with item_ask=<id>.
-  const [linkField, linkId] = linkedField(searchParams);
+  // An ask from the Buy list ("Add to Equipment") opens the same new-row form with item_ask=<id>.
+  const [linkField, linkId, linkBack] = linkedField(searchParams);
   const openedLink = useRef("");
   useEffect(() => {
     if (!canEdit || !linkId || loading || openedLink.current === linkId) return;
@@ -320,7 +331,7 @@ function EquipmentTab({
     const row = editId ? items.find(e => e.id === editId) : null;
     if (editId && !row) return;
     openedLink.current = linkId;
-    setEditing(row ? { ...editableRow(row), [linkField]: linkId } : { ...EMPTY_EQUIP, category: "tool", name: (searchParams.get("name") || "").slice(0, 200), [linkField]: linkId });
+    setEditing(row ? { ...editableRow(row), [linkField]: linkId } : { ...EMPTY_EQUIP, category: "tool", name: (searchParams.get("name") || "").slice(0, 200), purchase_price: searchParams.get("price") || "", [linkField]: linkId });
   }, [canEdit, linkField, linkId, loading, items, searchParams, setEditing]);
   const clearLink = () => {
     const params = new URLSearchParams(searchParams);
@@ -330,7 +341,7 @@ function EquipmentTab({
   const navigate = useNavigate();
   const closeEdit = (saved) => {
     setEditing(null);
-    if (linkId && LINK_BACK[linkField]) navigate(LINK_BACK[linkField], { replace: true });
+    if (linkId && linkBack) navigate(linkBack, { replace: true });
     else if (saved && linkId) clearLink();
   };
   const vehicles = items.filter(isLiveTruck);

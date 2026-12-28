@@ -1,34 +1,36 @@
 // admin-ui-standard: v1
-// Asks for something that is not in Inventory or Equipment (owner 2026-12-23), as their own kind of line on the Order list:
+// Asks for something that is not in Inventory or Equipment (owner 2026-12-23), as their own kind of line on the Buy list:
 // the technician's own, and the office's side of them. Nothing here buys or adds anything by itself.
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { Package, Wrench } from "lucide-react";
+import { swipeHold } from "../../components/admin/PageSwipe";
 import { StaffChatPhotos } from "../../components/admin/StaffChat";
-import { Button } from "../../components/ui";
+import { ActionFeedback, Button, Field, Input, buttonStyles } from "../../components/ui";
 import { formatETDate } from "../../lib/timezone";
-import { adminFetch } from "./inventoryCompactHelpers";
+import { CountStepper, OfficeFields } from "./InventoryOrderSection";
+import { adminFetch, safeExternalHref } from "./inventoryCompactHelpers";
 
 const HOME = { product: "Inventory", equipment: "Equipment" };
 const PHOTO_RELOAD_MS = 50 * 60 * 1000; // photo links work for an hour (server/services/item-asks.js)
 const STATE = { open: "Asked", bought: "Bought", declined: "Not buying" };
 
-const day = (value) => formatETDate(value, { month: "short", day: "numeric" });
+const day = (value) => formatETDate(value, { month: "short", day: "numeric" }).replace(" ", "\u00a0"); // never "Dec" on one line and "28" on the next
 
 // Whether the office already has it. An answered ask was not looked up, so it says nothing.
 function whereItIs(ask) {
   if (ask.added) return `now in ${HOME[ask.kind]}`;
-  if (ask.status !== "open") return "";
-  return `${ask.onFile ? "similar" : "not found"} in ${HOME[ask.kind]}`;
+  return ask.status === "open" && ask.onFile ? `similar in ${HOME[ask.kind]}` : "";
 }
 
 function askSummary(ask, canAuthor) {
   const who = canAuthor && String(ask.askedBy || "A tech").trim().split(/\s+/)[0];
-  return [`${ask.quantity}`, who, day(ask.createdAt), canAuthor && whereItIs(ask)].filter(Boolean).join(" \u00b7 ");
+  const price = ask.priceCents != null && `$${(ask.priceCents / 100).toLocaleString("en-US", { minimumFractionDigits: ask.priceCents % 100 ? 2 : 0 })}${ask.quantity > 1 ? " each" : ""}`;
+  return [`${ask.quantity}`, price, who, day(ask.createdAt), canAuthor && whereItIs(ask)].filter(Boolean).join(" \u00b7 ");
 }
 
-const addLink = (ask) => {
-  const params = new URLSearchParams({ tab: ask.kind === "equipment" ? "assets" : "products", new: "1", name: ask.name, item_ask: ask.id });
+const addLink = (ask, fromEquipment) => {
+  const params = new URLSearchParams({ tab: ask.kind === "equipment" ? "assets" : "products", new: "1", name: ask.name, item_ask: ask.id, ...(ask.priceCents != null && { price: wordsOf(ask).price }), ...(fromEquipment && { from: "equipment" }) });
   return `/admin/${ask.kind === "equipment" ? "equipment" : "inventory"}?${params}`;
 };
 
@@ -43,15 +45,56 @@ export function useAskToAdd({ canAuthor, setShowAddForm, onSelectTab }) {
   return { name: params.get("name") || "", fields: { itemAskId }, backToList: () => onSelectTab("restock") };
 }
 
-// What the office can open under a line: why, the photos, what is on file, and the two rarer answers.
-function OfficeDetail({ ask, busy, onAdd, onDecline }) {
+const wordsOf = (ask) => ({ name: ask.name, quantity: ask.quantity, reason: ask.reason || "", price: ask.priceCents == null ? "" : (ask.priceCents / 100).toFixed(2), storeUrl: ask.storeUrl || "", deciding: ask.deciding === true });
+const saveAsk = (ask, changes) => adminFetch(`/admin/inventory/item-asks/${ask.id}`, { method: "PUT", body: JSON.stringify({ ...wordsOf(ask), ...changes }) });
+
+// Edit, in the line's own place.
+function EditAsk({ ask, onDone }) {
+  const [form, setForm] = useState(() => wordsOf(ask));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const set = (key) => (value) => setForm((was) => ({ ...was, [key]: value }));
+  const save = async (event) => {
+    event.preventDefault();
+    setSaving(true);
+    try {
+      await saveAsk(ask, { ...form, quantity: Number(form.quantity) });
+      onDone(true);
+    } catch (err) {
+      setError(err.message);
+      setSaving(false);
+    }
+  };
+  return (
+    <form className="col-span-full grid gap-3 py-2" aria-label={`Edit ${ask.name}`} onSubmit={save}>
+      <Field label="What is it?"><Input value={form.name} maxLength={120} disabled={saving} onChange={(e) => set("name")(e.target.value)} /></Field>
+      <div className="flex items-center justify-between gap-3">
+        <span>How many</span>
+        <CountStepper value={form.quantity} onChange={set("quantity")} disabled={saving} />
+      </div>
+      <Field label="What for (optional)"><Input value={form.reason} maxLength={500} disabled={saving} onChange={(e) => set("reason")(e.target.value)} /></Field>
+      <OfficeFields value={form} onChange={setForm} disabled={saving} />
+      {error && <ActionFeedback error>{error}</ActionFeedback>}
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" disabled={saving} onClick={() => onDone(false)}>Cancel</Button>
+        <Button type="submit" variant="primary" loading={saving} disabled={saving || !form.name.trim()}>Save</Button>
+      </div>
+    </form>
+  );
+}
+
+// What the office can open under a line: why, the photos, what is on file, and the rarer answers.
+function OfficeDetail({ ask, busy, onAdd, onDecline, onEdit }) {
+  const store = safeExternalHref(ask.storeUrl);
   return (
     <div className="col-span-full grid gap-2 py-2 text-ink-secondary">
       {ask.reason && <div>{ask.reason}</div>}
       <StaffChatPhotos photos={ask.photos} />
       {ask.onFile && <div>Similar in {HOME[ask.kind]}: {ask.onFile.name}.{ask.onFile.hidden && " Technicians cannot see it."}</div>}
       {ask.status === "open" && (
-        <div className="flex gap-2">
+        <div {...swipeHold(true)} className="flex gap-2 overflow-x-auto [&>*]:shrink-0">
+          {store && <a href={store} target="_blank" rel="noopener noreferrer" aria-label={`Open the store for ${ask.name}`} className={buttonStyles({ variant: "ghost", className: "no-underline" })}>Store</a>}
+          <Button variant="ghost" disabled={busy} onClick={onEdit}>Edit</Button>
           {!ask.added && <Button variant="ghost" disabled={busy} onClick={onAdd}>Add to {HOME[ask.kind]}</Button>}
           <Button variant="ghost" disabled={busy} onClick={onDecline}>Not buying</Button>
         </div>
@@ -68,9 +111,16 @@ function AskPicture({ ask }) {
   return <span className="flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary"><Icon size={22} aria-hidden="true" /></span>;
 }
 
+// The one yellow button on a line: it is bought, or the office has decided to buy it.
+function OfficeAnswer({ ask, busy, onAnswer, onMove }) {
+  if (ask.deciding) return <Button variant="primary" disabled={busy} aria-label={`Move ${ask.name} to To buy`} onClick={() => onMove(ask)}>To buy</Button>;
+  return <Button variant="primary" disabled={busy} aria-label={`Bought ${ask.name}`} onClick={() => onAnswer(ask, "bought")}>Bought</Button>;
+}
+
 // named: an alert opened the list for this ask, so it is open and in view.
-function ItemAskRow({ ask, canAuthor, named, busy, onAnswer, onAdd, onDecline }) {
+function ItemAskRow({ ask, canAuthor, named, busy, onAnswer, onAdd, onDecline, onMove, onChanged }) {
   const [open, setOpen] = useState(named);
+  const [editing, setEditing] = useState(false);
   const line = useRef(null);
   useEffect(() => {
     if (!named) return;
@@ -92,17 +142,19 @@ function ItemAskRow({ ask, canAuthor, named, busy, onAnswer, onAdd, onDecline })
         <button type="button" className="inv-row-toggle u-focus-ring" aria-expanded={open} onClick={() => setOpen((was) => !was)}>{words}</button>
       ) : words}
       {canAuthor && ask.status === "open" ? (
-        <Button variant="primary" disabled={busy} aria-label={`Bought ${ask.name}`} onClick={() => onAnswer(ask, "bought")}>Bought</Button>
+        <OfficeAnswer ask={ask} busy={busy} onAnswer={onAnswer} onMove={onMove} />
       ) : (
         <span className="text-ink-secondary">{STATE[ask.status]}{ask.closedAt ? ` ${day(ask.closedAt)}` : ""}</span>
       )}
-      {canAuthor && open && <OfficeDetail ask={ask} busy={busy} onAdd={() => onAdd(ask)} onDecline={() => onDecline(ask)} />}
+      {canAuthor && open && !editing && <OfficeDetail ask={ask} busy={busy} onAdd={() => onAdd(ask)} onDecline={() => onDecline(ask)} onEdit={() => setEditing(true)} />}
+      {editing && <EditAsk ask={ask} onDone={(saved) => { setEditing(false); if (saved) onChanged(); }} />}
     </li>
   );
 }
 
 export function ItemAskList({ asks, askId, canAuthor, askFirst, onChanged, showToast }) {
   const [busyId, setBusyId] = useState("");
+  const { pathname } = useLocation();
   const navigate = useNavigate();
   const hasPhotos = Boolean(asks?.some((ask) => ask.photos.length));
   const reload = useRef(onChanged);
@@ -113,18 +165,28 @@ export function ItemAskList({ asks, askId, canAuthor, askFirst, onChanged, showT
     return () => clearInterval(timer);
   }, [hasPhotos]);
   if (!asks?.length) return null;
-  const answer = async (ask, action) => {
+  const change = async (ask, send, done) => {
     setBusyId(ask.id);
     try {
-      await adminFetch(`/admin/inventory/item-asks/${ask.id}/action`, { method: "POST", body: JSON.stringify({ action }) });
-      showToast(action === "bought" ? "Marked as bought." : "Taken off the list.");
+      await send();
+      showToast(done);
+      return true;
     } catch (err) {
       showToast(`Failed: ${err.message}`);
+      return false;
     } finally {
       setBusyId("");
       onChanged();
     }
   };
+  const toAdd = (ask) => navigate(addLink(ask, pathname === "/admin/equipment"));
+  const answer = async (ask, action) => {
+    const saved = await change(ask, () => adminFetch(`/admin/inventory/item-asks/${ask.id}/action`, { method: "POST", body: JSON.stringify({ action }) }),
+      action === "bought" ? "Marked as bought." : "Taken off the list.");
+    // A tool that is ours now goes in Equipment: its form opens with the name filled in.
+    if (saved && action === "bought" && ask.kind === "equipment" && !ask.added) toAdd(ask);
+  };
+  const move = (ask) => change(ask, () => saveAsk(ask, { deciding: false }), "Moved to To buy.");
   const decline = async (ask) => {
     if (await askFirst(`Take ${ask.name} off the list? It cannot be reopened.`, { confirmLabel: "Not buying" })) await answer(ask, "decline");
   };
@@ -132,7 +194,7 @@ export function ItemAskList({ asks, askId, canAuthor, askFirst, onChanged, showT
     <ul className="m-0 list-none border-0 border-b border-solid border-zinc-200 p-0" aria-label={canAuthor ? "Asked for, not listed" : "My asks, not listed"}>
       {asks.map((ask) => (
         <ItemAskRow key={ask.id} ask={ask} canAuthor={canAuthor} named={ask.id === askId} busy={busyId === ask.id}
-          onAnswer={answer} onDecline={decline} onAdd={() => navigate(addLink(ask))} />
+          onAnswer={answer} onDecline={decline} onAdd={toAdd} onMove={move} onChanged={onChanged} />
       ))}
     </ul>
   );

@@ -182,7 +182,7 @@ const LEAF_META = {
     Icon: ClipboardList,
   },
   restock: {
-    label: "Order",
+    label: "Buy",
     Icon: ShoppingCart,
   },
   registry: {
@@ -353,7 +353,7 @@ export default function InventoryPage() {
     if (["vendors", "approvals"].includes(key) && stats?.approvals?.pending > 0)
       return `${LEAF_META[key].label} (${stats.approvals.pending})`;
     if (key === "restock" && stats?.restockRequests?.open > 0)
-      return `Order (${stats.restockRequests.open})`;
+      return `Buy (${stats.restockRequests.open})`;
     return LEAF_META[key].label;
   };
   return (
@@ -1876,9 +1876,24 @@ export function ProductsTab({
 // Presigned evidence URLs last 1 h server-side; treat them as stale 5 min early.
 const EVIDENCE_LINK_TTL_MS = 55 * 60 * 1000;
 
-// The Order tab: the shared list of what to buy, and the card that adds to it. The office sees and works the whole
+const OFFICE_VIEWS = [["active", "To buy"], ["deciding", "Deciding"], ["all", "All"]];
+const TECHNICIAN_VIEWS = [["active", "My asks"], ["all", "All"]];
+// The status the server reads for each view. Deciding is a part of what is open.
+const QUEUE_OF_VIEW = { active: "active", deciding: "active", all: "all" };
+
+// What a view lists. Deciding holds only what the office has not said yes to, so it has no restock lines. The ask an alert
+// opened always shows. What is still to buy comes first; a bought line stays below it until its stock is in.
+function buyLines(view, requests, itemAsks, askId) {
+  const deciding = view === "deciding";
+  return {
+    asks: itemAsks.filter((ask) => view === "all" || ask.id === askId || Boolean(ask.deciding) === deciding),
+    lines: (deciding ? [] : [...requests]).sort((a, b) => REQUEST_ORDER.indexOf(a.status) - REQUEST_ORDER.indexOf(b.status)),
+  };
+}
+
+// The Buy tab, here and on Equipment: the shared list of what to buy, and the card that adds to it. The office sees and works the whole
 // list; a technician sees their own asks.
-function RestockRequestsTab({
+export function RestockRequestsTab({
   showToast,
   onUpdate,
   canAuthor,
@@ -1893,7 +1908,8 @@ function RestockRequestsTab({
   const [status, setStatus] = useState("active");
   // Back may restore the pinned URL before React commits the intermediate
   // unpinned render. A saved request always includes its terminal state.
-  const queueStatus = requestId ? "all" : status;
+  const view = requestId ? "all" : status;
+  const queueStatus = QUEUE_OF_VIEW[view];
   const [loadError, setLoadError] = useState(null);
   const loadSequence = useRef(0);
   const [receivingId, setReceivingId] = useState("");
@@ -2022,9 +2038,9 @@ function RestockRequestsTab({
     setOrdersRefreshId((n) => n + 1);
     onUpdate?.();
   }, [onUpdate]);
-  const listTitle = canAuthor ? "To buy" : "My asks";
-  // What is still to buy comes first; a bought line stays below it until its stock is in.
-  const lines = [...(requests || [])].sort((a, b) => REQUEST_ORDER.indexOf(a.status) - REQUEST_ORDER.indexOf(b.status));
+  const views = canAuthor ? OFFICE_VIEWS : TECHNICIAN_VIEWS;
+  const listTitle = views[0][1];
+  const { asks, lines } = buyLines(view, requests || [], extras.itemAsks || [], askId);
   const list = (
     <Card className="p-4 mb-3">
       {requestId ? (
@@ -2044,15 +2060,15 @@ function RestockRequestsTab({
         </Button>
       ) : (
         <div role="group" aria-label="Request status" className="inv-tabs-row u-scroll-strip mb-1">
-          {[["active", listTitle], ["all", "All"]].map(([key, label]) => (
+          {views.map(([key, label]) => (
             <CountTab key={key} label={label} active={status === key} onClick={() => setStatus(key)} />
           ))}
         </div>
       )}
       {loadError ? <LoadRetry what="restock requests" error={loadError} onRetry={load} />
         : !requests ? <ActionFeedback>Loading restock requests...</ActionFeedback>
-          : !lines.length && !extras.itemAsks?.length && <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>}
-      {requests && <ItemAskList asks={extras.itemAsks} askId={askId} canAuthor={canAuthor} askFirst={askFirst} onChanged={onAdded} showToast={showToast} />}
+          : !lines.length && !asks.length && <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>}
+      {requests && <ItemAskList asks={asks} askId={askId} canAuthor={canAuthor} askFirst={askFirst} onChanged={onAdded} showToast={showToast} />}
       <ul className="m-0 list-none p-0" aria-label={listTitle}>
         {lines.map((request) => (
           <RestockRequestRow
