@@ -20,7 +20,8 @@ const env = {
   AMAZON_PUNCHOUT_ORDER_URL: 'https://orders.amazonsedi.com/po', AMAZON_PUNCHOUT_MODE: 'test', AMAZON_PUNCHOUT_MAX_EXTRA_CENTS: '0', AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000',
 };
 const SESSION = '135-4871846-5290837';
-const cartXml = ({ cookie, price = '100.00', quantity = 1, header = '<Tax><Money currency="USD">7.00</Money></Tax>', items = null }) => `<cXML><Message><PunchOutOrderMessage><BuyerCookie>${cookie}</BuyerCookie><PunchOutOrderMessageHeader>${header}</PunchOutOrderMessageHeader>${items ?? `<ItemIn quantity="${quantity}"><ItemID><SupplierPartID>B000EXMPL1</SupplierPartID><SupplierPartAuxiliaryID>${SESSION},1</SupplierPartAuxiliaryID></ItemID><ItemDetail><UnitPrice><Money currency="USD">${price}</Money></UnitPrice><Description>Synthetic item</Description><UnitOfMeasure>EA</UnitOfMeasure><Classification>1</Classification></ItemDetail></ItemIn>`}</PunchOutOrderMessage></Message></cXML>`;
+let carts = 0; // each cart is another one of Amazon's, unless a test says which
+const cartXml = ({ cookie, session = `135-4871846-${String(1000000 + (carts += 1))}`, price = '100.00', quantity = 1, header = '<Tax><Money currency="USD">7.00</Money></Tax>', items = null }) => `<cXML><Message><PunchOutOrderMessage><BuyerCookie>${cookie}</BuyerCookie><PunchOutOrderMessageHeader>${header}</PunchOutOrderMessageHeader>${items ?? `<ItemIn quantity="${quantity}"><ItemID><SupplierPartID>B000EXMPL1</SupplierPartID><SupplierPartAuxiliaryID>${session},1</SupplierPartAuxiliaryID></ItemID><ItemDetail><UnitPrice><Money currency="USD">${price}</Money></UnitPrice><Description>Synthetic item</Description><UnitOfMeasure>EA</UnitOfMeasure><Classification>1</Classification></ItemDetail></ItemIn>`}</PunchOutOrderMessage></Message></cXML>`;
 const says = (body) => jest.fn(async () => ({ text: async () => body }));
 const status = (code) => says(`<cXML><Response><Status code="${code}"/></Response></cXML>`);
 const SKIP = !process.env.DATABASE_URL;
@@ -39,7 +40,7 @@ const SKIP = !process.env.DATABASE_URL;
     await amazon.receiveCart({ token, xml: cartXml({ cookie, ...cart }) });
     return mockTrx('amazon_carts').where({ buyer_cookie: cookie }).first();
   };
-  const most = (cart, extra) => cart.total_cents + Number(extra) + Math.ceil((Number(extra) + (cart.tax_cents == null ? cart.total_cents : 0)) * 0.1);
+  const most = (cart, extra) => { const taxed = cart.item_cents + (cart.shipping_cents || 0) + Number(extra); return taxed + Math.max(cart.tax_cents || 0, Math.ceil(taxed * 0.1)); };
   const buy = (cart, fetchImpl, over = {}) => amazon.buyCart({ cartId: cart.id, totalCents: cart.total_cents, maxCents: over.maxCents ?? most(cart, over.AMAZON_PUNCHOUT_MAX_EXTRA_CENTS || 0), adminId: admin, env: { ...env, ...over }, fetchImpl });
   const order = (cart) => mockTrx('vendor_orders').where({ amazon_cart_id: cart.id }).first();
   const shown = async (cart) => (await amazon.readAmazonCarts({ env })).carts.find(({ id }) => id === cart.id);
@@ -94,7 +95,7 @@ const SKIP = !process.env.DATABASE_URL;
   describe('Buy', () => {
     test('sends the cart once, writes who tapped, and counts it toward the limits', async () => {
       const before = await monthlySpentCents(mockTrx);
-      const cart = await waiting();
+      const cart = await waiting({ session: SESSION });
       const fetchImpl = status(200);
       expect(await buy(cart, fetchImpl)).toEqual({ state: 'sent' });
       expect(fetchImpl).toHaveBeenCalledTimes(1);
@@ -102,8 +103,8 @@ const SKIP = !process.env.DATABASE_URL;
       expect([to, redirect]).toEqual([env.AMAZON_PUNCHOUT_ORDER_URL, 'error']);
       expect(body).toContain(`${SESSION},1</SupplierPartAuxiliaryID>`);
       expect(body).toContain('<Total><Money currency="USD">100.00</Money></Total>');
-      expect(await order(cart)).toMatchObject({ status: 'placed', amount_cents: 10700, restock_request_id: null, request_payload: { boughtBy: admin, testMode: true } });
-      expect(await monthlySpentCents(mockTrx)).toBe(before + 10700);
+      expect(await order(cart)).toMatchObject({ status: 'placed', amount_cents: 11000, restock_request_id: null, request_payload: { boughtBy: admin, testMode: true } });
+      expect(await monthlySpentCents(mockTrx)).toBe(before + 11000);
       await expect(buy(cart, fetchImpl)).rejects.toMatchObject({ code: 'cart_used' });
       expect(fetchImpl).toHaveBeenCalledTimes(1);
       expect(await shown(cart)).toMatchObject({ state: 'sent' });
@@ -112,7 +113,7 @@ const SKIP = !process.env.DATABASE_URL;
       const cart = await waiting();
       let seen;
       await buy(cart, jest.fn(async () => { seen = await order(cart); return { text: async () => '' }; }));
-      expect(seen).toMatchObject({ status: 'placing', amount_cents: 10700 });
+      expect(seen).toMatchObject({ status: 'placing', amount_cents: 11000 });
     });
     test.each([
       ['no answer', jest.fn(async () => { throw new Error('timeout'); })], ['an error page', says('<html>Bad gateway</html>')], ['a server error', status(500)], ['a code we do not know', status(409)],
@@ -124,7 +125,7 @@ const SKIP = !process.env.DATABASE_URL;
       await expect(buy(cart, fetchImpl)).rejects.toMatchObject({ code: 'cart_used' });
       expect(fetchImpl).toHaveBeenCalledTimes(1);
       expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
-      expect(await monthlySpentCents(mockTrx)).toBe(before + 10700);
+      expect(await monthlySpentCents(mockTrx)).toBe(before + 11000);
       const later = status(200);
       await expect(buy(next, later)).rejects.toMatchObject({ code: 'order_unclear' });
       expect(later).not.toHaveBeenCalled();
@@ -168,7 +169,8 @@ const SKIP = !process.env.DATABASE_URL;
     test.each([
       ['over the limit for one order', { price: '340.00', header: '<Tax><Money currency="USD">23.80</Money></Tax>' }, {}, 'over_per_order_cap'],
       ['no tax given, and tax could take it over', { price: '330.00', header: '' }, {}, 'over_per_order_cap'],
-      ['over the limit for the month', {}, { AUTO_ORDER_MAX_MONTHLY_CENTS: '10699' }, 'over_monthly_cap'],
+      ['a tax of zero in the cart, and the real one could take it over', { price: '340.00', header: '<Tax><Money currency="USD">0.00</Money></Tax>' }, {}, 'over_per_order_cap'],
+      ['over the limit for the month', {}, { AUTO_ORDER_MAX_MONTHLY_CENTS: '10999' }, 'over_monthly_cap'],
       ['no limit set', {}, { AUTO_ORDER_MAX_MONTHLY_CENTS: '' }, 'caps_unconfigured'],
       ['filled on the test connection, live now', {}, { AMAZON_PUNCHOUT_MODE: 'live' }, 'switch_changed'],
       ['what Amazon may add could take it over', { price: '320.00', header: '<Tax><Money currency="USD">22.40</Money></Tax>' }, { AMAZON_PUNCHOUT_MAX_EXTRA_CENTS: '1000' }, 'over_per_order_cap'],
@@ -200,7 +202,7 @@ const SKIP = !process.env.DATABASE_URL;
     test('what Amazon may add is counted with its tax', async () => {
       const cart = await waiting();
       await buy(cart, status(200), { AMAZON_PUNCHOUT_MAX_EXTRA_CENTS: '500' });
-      expect((await order(cart)).amount_cents).toBe(10700 + 500 + 50);
+      expect((await order(cart)).amount_cents).toBe(11550);
     });
     test.each([[['there']], [['not_there']], [true], [undefined], [{}], ['toString']])('an answer that is not one of ours (%j) changes nothing', async (answer) => {
       const cart = await waiting();
@@ -208,6 +210,27 @@ const SKIP = !process.env.DATABASE_URL;
       await expect(amazon.answerOrder({ cartId: cart.id, answer, adminId: admin })).rejects.toMatchObject({ statusCode: 400 });
       expect((await order(cart)).evidence.revokedAt).toBeUndefined();
       expect(await shown(cart)).toMatchObject({ state: 'check' });
+    });
+    test('the same Amazon cart back through two sessions is ordered once', async () => {
+      const [one, two] = [await waiting({ session: SESSION }), await waiting({ session: SESSION })];
+      const fetchImpl = status(200);
+      await buy(one, fetchImpl);
+      await expect(buy(two, fetchImpl)).rejects.toMatchObject({ code: 'cart_used' });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+    test('a yes that comes after a person said it is not there counts again and goes back to a person', async () => {
+      const before = await monthlySpentCents(mockTrx);
+      const cart = await waiting();
+      const slow = jest.fn(async () => {
+        await amazon.markDeadOrders({ now: new Date(Date.now() + 11 * 60 * 1000) });
+        await amazon.answerOrder({ cartId: cart.id, answer: 'not_there', adminId: admin });
+        expect(await monthlySpentCents(mockTrx)).toBe(before);
+        return { text: async () => '<cXML><Response><Status code="200"/></Response></cXML>' };
+      });
+      expect(await buy(cart, slow)).toEqual({ state: 'check' });
+      expect(await monthlySpentCents(mockTrx)).toBe(before + 11000);
+      expect(await shown(cart)).toMatchObject({ state: 'check' });
+      expect(raiseAdminAlert).toHaveBeenCalledTimes(2);
     });
     test('a removed cart cannot be bought', async () => {
       const cart = await waiting();
@@ -220,7 +243,7 @@ const SKIP = !process.env.DATABASE_URL;
     const outer = mockTrx;
     mockTrx = conn; // real commits, cleaned up below
     const person = randomUUID();
-    const row = () => ({ status: 'returned', test_mode: true, started_by: person, buyer_cookie: randomUUID(), return_token_hash: randomUUID().replace(/-/g, '').repeat(2), return_expires_at: new Date(), returned_at: new Date(), lines: JSON.stringify([{ itemId: 'B000EXMPL1', auxiliaryId: `${SESSION},1`, quantity: 1, unitCents: 100, name: 'x', unit: 'EA', classification: '1' }]), item_cents: 100, tax_cents: 0, total_cents: 100 });
+    const row = (_one, i) => ({ status: 'returned', test_mode: true, started_by: person, buyer_cookie: randomUUID(), return_token_hash: randomUUID().replace(/-/g, '').repeat(2), return_expires_at: new Date(), returned_at: new Date(), lines: JSON.stringify([{ itemId: 'B000EXMPL1', auxiliaryId: `135-4871846-900000${i},1`, quantity: 1, unitCents: 100, name: 'x', unit: 'EA', classification: '1' }]), item_cents: 100, tax_cents: 0, total_cents: 100 });
     try {
       await conn('technicians').insert({ id: person, name: 'Sam Example' });
       const carts = await conn('amazon_carts').insert(Array.from({ length: count }, row)).returning('*');

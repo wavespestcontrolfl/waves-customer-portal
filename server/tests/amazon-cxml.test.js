@@ -22,6 +22,7 @@ describe('reading a cart', () => {
     ['a price in words', cart(item({ price: '1e3' }))],
     ['half a piece', cart(item({ quantity: 1.5 }))],
     ['no pieces', cart(item({ quantity: 0 }))],
+    ['more money than the database can hold', cart(item({ quantity: 999, price: '30000.00' }))],
     ['1,000 pieces', cart(item({ quantity: 1000 }))],
     ['no cart number', cart(item({ aux: '' }))],
     ['two carts in one', cart(item() + item({ aux: '135-4871846-5290838,2' }))],

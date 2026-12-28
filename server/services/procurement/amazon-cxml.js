@@ -13,6 +13,7 @@ const { WAVES_ADDRESS_LINE } = require('../../constants/business');
 
 const MAX_LINES = 50; // Amazon refuses an order over either
 const MAX_QUANTITY = 999;
+const MAX_TOTAL_CENTS = 10000000; // far over any limit, and well inside what the columns hold
 const AUXILIARY_ID = /^(\d{3}-\d{7}-\d{7}),(\d{1,3})$/;
 const ITEM_ID = /^[A-Z0-9]{10}$/;
 const MONEY = /^\d{1,7}(\.\d{1,2}0{0,2})?$/; // whole cents: a part of a cent, times a quantity, would not add up to what Amazon charges
@@ -94,20 +95,25 @@ function readLine(item) {
   };
 }
 
+/** Amazon's own number of the cart a line came in. */
+const amazonCartOf = (line) => AUXILIARY_ID.exec(line.auxiliaryId)[1];
+
 /** The cart Amazon posted: `{ buyerCookie, lines, itemCents, shippingCents, taxCents, totalCents }`. Throws `badMessage` for anything it cannot vouch for. */
 function readCart(xml) {
   const order = first(parse(xml), 'Message', 'PunchOutOrderMessage');
   if (!order) throw bad('not a cart');
   const lines = (order.ItemIn || []).map(readLine);
   if (lines.length > MAX_LINES) throw bad('more than 50 lines');
-  if (new Set(lines.map((line) => AUXILIARY_ID.exec(line.auxiliaryId)[1])).size > 1) throw bad('lines from more than one cart');
+  if (new Set(lines.map(amazonCartOf)).size > 1) throw bad('lines from more than one cart');
   if (new Set(lines.map((line) => line.auxiliaryId)).size !== lines.length) throw bad('the same line twice');
   const header = first(order, 'PunchOutOrderMessageHeader');
   const shippingCents = maybeCents(first(header, 'Shipping'), 'shipping');
   const taxCents = maybeCents(first(header, 'Tax'), 'tax');
   // Our own sum, never the message's: its Total may leave shipping and tax out.
   const itemCents = lines.reduce((sum, line) => sum + line.unitCents * line.quantity, 0);
-  return { buyerCookie: text(first(order, 'BuyerCookie')), lines, itemCents, shippingCents, taxCents, totalCents: itemCents + (shippingCents || 0) + (taxCents || 0) };
+  const totalCents = itemCents + (shippingCents || 0) + (taxCents || 0);
+  if (totalCents > MAX_TOTAL_CENTS) throw bad('more than any order of ours');
+  return { buyerCookie: text(first(order, 'BuyerCookie')), lines, itemCents, shippingCents, taxCents, totalCents };
 }
 
 /** cXML status code of an answer, or null when it does not say exactly one. */
@@ -128,4 +134,4 @@ function readSetup(xml) {
   } catch { return null; }
 }
 
-module.exports = { setupRequest, orderRequest, readCart, readStatus, readSetup };
+module.exports = { setupRequest, orderRequest, readCart, readStatus, readSetup, amazonCartOf };

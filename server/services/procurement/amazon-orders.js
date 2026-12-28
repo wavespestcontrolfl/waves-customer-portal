@@ -109,11 +109,11 @@ async function receiveCart({ token, xml, now = new Date() }) {
   return stored === 1 ? { empty: false } : false;
 }
 
-// The most the order can cost: what Amazon lets it go over the cart, and tax on whatever the cart gives no tax for. Florida's
-// sales tax with any county's is under 10%.
+// The most the order can cost: what Amazon lets it go over the cart, and 10% tax on all of it (Florida's with any county's is
+// under that) or the cart's own tax if that is more. The cart's tax is only an estimate: Amazon works it out again.
 const countedCents = (cart, { extraCents }) => {
-  const untaxed = extraCents + (cart.tax_cents == null ? cart.total_cents : 0);
-  return cart.total_cents + extraCents + Math.ceil(untaxed * 0.1);
+  const taxed = cart.item_cents + (cart.shipping_cents || 0) + extraCents;
+  return taxed + Math.max(cart.tax_cents || 0, Math.ceil(taxed * 0.1));
 };
 
 /** The one limit check for Amazon orders, or null. Buy calls it under CAPS_LOCK_KEY. */
@@ -150,6 +150,9 @@ async function claimCart(trx, { cartId, totalCents, maxCents, adminId, config, e
   const no = cartRefusal(cart, { totalCents, maxCents, config, now });
   if (no) throw no;
   if (await unsettled(trx).first('id')) throw refuse('Check the last Amazon order first.', 'order_unclear');
+  // The same Amazon cart can come back through two of our sessions: it is ordered once, for ever.
+  const again = await trx('amazon_carts').where({ status: 'sent' }).whereRaw("split_part(lines->0->>'auxiliaryId', ',', 1) = ?", [cxml.amazonCartOf(cart.lines[0])]).first('id');
+  if (again) throw refuse('This Amazon cart was already sent. Fill a new one on Amazon.', 'cart_used');
   const cents = countedCents(cart, config);
   const over = (await limitCheck(trx, { now, env }))(cents);
   if (over) throw refuse(`${whyWords(over)}. Nothing was ordered.`, over);
@@ -186,6 +189,25 @@ async function settle(conn, order, { status, error = null, answer = null }) {
   });
 }
 
+/**
+ * Amazon's answer came after the row was settled without it: recovery took the order for lost, and a person may have said it is
+ * not there. A yes then counts again and goes back to a person. Any other answer changes nothing.
+ */
+async function settleLate(order, { status, answer }) {
+  if (status !== 'placed') return;
+  await db.transaction(async (trx) => {
+    await lockLimits(trx);
+    const now = new Date();
+    const changed = await trx('vendor_orders').where({ id: order.id }).whereRaw("(status <> 'placed' OR NULLIF(evidence->>'revokedAt', '') IS NOT NULL)").update({
+      status: 'needs_review', error: `${UNCLEAR}: Amazon said yes late`, placed_at: now, updated_at: now, response_payload: JSON.stringify({ cxmlStatus: answer }),
+      evidence: trx.raw("(evidence - 'revokedAt' - 'revokedBy') || ?::jsonb", [JSON.stringify({ lateYesAt: now.toISOString() })]),
+    });
+    if (changed !== 1) return;
+    await tellOffice(trx, order);
+    await auditVendorOrder({ vendor_order_id: order.id, restock_request_id: null, vendor_id: order.vendor_id, adapter: ADAPTER, outcome: 'needs_review', amount_cents: order.amount_cents, reason: 'Amazon said yes late', trx });
+  });
+}
+
 const readOutcome = (code) => {
   if (code === 200) return { status: 'placed', answer: code };
   return NOT_TAKEN.has(code) ? { status: 'failed', error: `refused_by_store: ${code}`, answer: code } : { status: 'needs_review', error: `${UNCLEAR}: ${code || 'no answer'}`, answer: code };
@@ -201,8 +223,10 @@ async function buyCart({ cartId, totalCents, maxCents, adminId, env = process.en
     return null;
   });
   const outcome = readOutcome(code);
-  await settle(db, order, outcome); // if this write fails, the row stays `placing` and markDeadOrders asks a person
-  return { state: STATES[outcome.status] };
+  // If this write fails, the row stays `placing` and markDeadOrders asks a person.
+  if (await settle(db, order, outcome)) return { state: STATES[outcome.status] };
+  await settleLate(order, outcome);
+  return { state: 'check' };
 }
 
 /** Orders whose process died before it wrote Amazon's answer: a person looks. Never sent again. */
