@@ -16,7 +16,7 @@ const SKIP = !process.env.DATABASE_URL;
   });
   afterEach(async () => { jest.restoreAllMocks(); await trx.rollback(); });
   afterAll(() => db.destroy());
-  const names = () => trx('equipment').whereRaw('name ~* ?', ['marker|adapter|nut.?driver']).orderBy('name').pluck('name');
+  const names = async () => (await trx('equipment').whereRaw('name ~* ?', ['marker|adapter|nut.?driver']).pluck('name')).sort();
 
   test('missing items are added once', async () => {
     await migration.up(trx);
@@ -29,6 +29,6 @@ const SKIP = !process.env.DATABASE_URL;
   test('items already on the list are not added again', async () => {
     await trx('equipment').insert([ADAPTER, DRIVER].map((name) => ({ name, category: 'tool', status: 'active' })));
     await migration.up(trx);
-    expect((await names()).sort()).toEqual([MARKER, DRIVER, ADAPTER].sort());
+    expect(await names()).toEqual([MARKER, DRIVER, ADAPTER].sort());
   });
 });
