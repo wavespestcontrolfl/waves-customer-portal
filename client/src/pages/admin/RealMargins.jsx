@@ -21,8 +21,8 @@ const cents = (n) => `$${n.toFixed(2)}`;
 const COLUMNS = "grid grid-cols-[minmax(0,1fr)_54px_54px] items-baseline gap-x-1 pl-4 pr-12"; // the arrow's room stays free, so figures line up
 const SHOWN = 5;
 
-function Heads({ children }) {
-  return <div className={cn(COLUMNS, "py-2 text-14 font-medium text-ink-secondary")}><span>{children}</span><span className="text-right">Yours</span><span className="text-right">Buyer</span></div>;
+function Heads({ children, columns: [first, second] = ["Yours", "Buyer"] }) {
+  return <div className={cn(COLUMNS, "py-2 text-14 font-medium text-ink-secondary")}><span>{children}</span><span className="text-right">{first}</span><span className="text-right">{second}</span></div>;
 }
 
 function CostLine({ name, from, yours, buyer, strong }) {
@@ -51,6 +51,28 @@ function Costs({ service: { yours, buyer, billed, products, other, onJobMinutes,
     </div>
   );
 }
+
+/** What today's program and the 10-minute drive would cost for these visits, beside what they did, at the buyer's rate. */
+function BesidePlan({ service: { visits, trips, plan, buyer }, driveMinutes }) {
+  const { products } = plan;
+  if (!trips && !products) return null;
+  return (
+    <div>
+      <Heads columns={["Plan", "Real"]}>Against today&apos;s plan</Heads>
+      {products && <>
+        <PlanLine name="Whole lawn" from={`${products.visits} of ${plural(visits, "visit")}`} plan={products.planned == null ? "No price" : money(products.planned)} real={money(products.used.whole)} />
+        {products.missing.length > 0 && <p className="m-0 px-4 text-14 text-alert-fg">{`No price: ${products.missing.map(shortProduct).join(", ")}`}</p>}
+        <PlanLine name="Per 1,000 sq ft" plan={products.per1000.planned == null ? "" : cents(products.per1000.planned)} real={cents(products.per1000.whole)} />
+        <PlanLine name="Only if found" from="Weeds, disease, insects" real={money(products.used.asNeeded)} />
+        {products.used.other > 0 && <PlanLine name="Not in the plan" real={money(products.used.other)} />}
+        <PlanLine name="All per 1,000 sq ft" real={cents(products.per1000.all)} />
+      </>}
+      {trips > 0 && <PlanLine name="Driving" from={`${driveMinutes} minutes a trip planned`} plan={money(plan.drive)} real={money(buyer.drive)} />}
+    </div>
+  );
+}
+
+const PlanLine = ({ name, from, plan, real }) => <CostLine name={name} from={from} yours={plan} buyer={real} />;
 
 function priceNow({ price, pack, previousPrice, stale, priceDate }) {
   if (price == null) return "No price";
@@ -85,13 +107,13 @@ function Products({ lines }) {
 
 const LINK = "inline-flex min-h-11 items-center text-ink-primary underline u-focus-ring";
 
-function Details({ service, free }) {
+function Details({ service, free, driveMinutes }) {
   const line = byMonth(service.months);
   return (
     <div className="space-y-4 pb-4">
-      <div><Costs service={service} /><Products lines={service.productLines} /></div>
+      <div><Costs service={service} /><BesidePlan service={service} driveMinutes={driveMinutes} /><Products lines={service.productLines} /></div>
       {line && <Exhibit card={false} className="px-4" headline={line}><SmoothLine label={line.sub} points={line.points} /></Exhibit>}
-      <div>{service.months.map((month) => <VisitsRow key={month.month} name={longMonth(`${month.month}-01`)} visits={month} free={free}><Costs service={month} /><Products lines={month.productLines} /></VisitsRow>)}</div>
+      <div>{service.months.map((month) => <VisitsRow key={month.month} name={longMonth(`${month.month}-01`)} visits={month} free={free}><Costs service={month} /><BesidePlan service={month} driveMinutes={driveMinutes} /><Products lines={month.productLines} /></VisitsRow>)}</div>
       <div className="flex gap-6 px-4 text-14">
         <Link className={LINK} to={`/admin/dispatch?tab=protocols&view=${SOPS[service.key] || "pest"}`}>SOP</Link>
         <Link className={LINK} to="/admin/inventory?tab=price-match">Price match</Link>
@@ -118,17 +140,17 @@ function VisitsRow({ name, visits: some, free, children }) {
   return <PricingRow name={name} facts={facts} open={open} onToggle={() => setOpen(!open)} figure={<Figure service={some} free={free} />}>{children}</PricingRow>;
 }
 
-function ServiceRow({ service, free }) {
+function ServiceRow({ service, free, driveMinutes }) {
   const { name, visits } = service;
   if (!visits) return <div className="px-4 py-3"><span className="block text-16 font-medium text-ink-primary">{name}</span><span className="mt-1 block text-14 text-ink-secondary">No data yet</span></div>;
-  return <VisitsRow name={name} visits={service} free={free}><Details service={service} free={free} /></VisitsRow>;
+  return <VisitsRow name={name} visits={service} free={free}><Details service={service} free={free} driveMinutes={driveMinutes} /></VisitsRow>;
 }
 
-function Rows({ label, rows, free }) {
+function Rows({ label, rows, free, driveMinutes }) {
   return (
     <Card role="group" aria-label={label} className="overflow-hidden">
       <Heads>{label}</Heads>
-      {rows.map((service) => <ServiceRow key={service.key} service={service} free={free} />)}
+      {rows.map((service) => <ServiceRow key={service.key} service={service} free={free} driveMinutes={driveMinutes} />)}
     </Card>
   );
 }
@@ -147,8 +169,8 @@ function Margins({ value, old }) {
         {hourly && <Exhibit headline={hourly}><BarRows rows={hourly.rows} /></Exhibit>}
         {office && <Exhibit headline={office}><BarRows rows={office.rows} /></Exhibit>}
       </ChartSlides>
-      <Rows label="Margin before office" rows={[...value.services].sort(byKept)} />
-      <Rows label="Cost of free visits" rows={value.free} free />
+      <Rows label="Margin before office" rows={[...value.services].sort(byKept)} driveMinutes={value.plannedDriveMinutes} />
+      <Rows label="Cost of free visits" rows={value.free} free driveMinutes={value.plannedDriveMinutes} />
     </div>
   );
 }
