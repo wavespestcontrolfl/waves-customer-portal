@@ -8,4 +8,4 @@
 
 **Left as they are:** the $350 home price, a business kitchen's cleanout, and quotes already sent.
 
-**Revisit if:** the owner sets a price for a home and a vehicle together. Today that is both prices.
+**Revisit if:** the owner sets a price for a home and a vehicle together. Today each goes on its own quote, at its own price.

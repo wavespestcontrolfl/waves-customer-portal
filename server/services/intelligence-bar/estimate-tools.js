@@ -1545,6 +1545,10 @@ function unknownServiceKeysError(services = {}) {
   if (Object.keys(services).includes('germanRoachInitial')) {
     return 'germanRoachInitial is retired and cannot be quoted. Quote pestInitialRoach (Cockroach Treatment, one price for two visits) instead.';
   }
+  // The quote form holds one place, so a reopened quote with both would lose one of the two prices.
+  if (services.vehicleRoach && (services.pestInitialRoach || services.germanRoach)) {
+    return 'A home and a vehicle cockroach treatment go on separate quotes. Make one quote for the home and one for the vehicle.';
+  }
   const unknown = Object.keys(services).filter((key) => !AGENT_ALLOWED_SERVICE_KEYS.has(key));
   if (!unknown.length) return null;
   return `Unknown service key(s): ${unknown.join(', ')}. The pricing engine ignores unrecognized services, which would list a service the customer is never charged for. Use the documented service keys only (rodent control is rodentBait or rodentTrapping).`;

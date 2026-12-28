@@ -30,3 +30,26 @@ test('the accepted line books the vehicle visit, under either name', () => {
   expect(bookingServiceFor(NAME, rows({ vehicleRoach: {} }))).toEqual({ id: 'vehicle_german_roach', label: NAME });
   for (const name of [NAME, 'Vehicle German Roach Treatment (2 Visits)']) expect(tableMinutes({ service_type: name })).toBe(30);
 });
+
+test('a reopened draft keeps the vehicle, from the request or the priced line', () => {
+  const { draftRequestedServicesFromEstimate } = require('../services/estimate-draft-requested-services');
+  for (const data of [{ engineInputs: { services: { vehicleRoach: {} } } }, { engineResult: { lineItems: quote({ vehicleRoach: {} }).lineItems } }]) {
+    expect(draftRequestedServicesFromEstimate({}, data)).toEqual({ svcRoach: true, roachPlace: 'VEHICLE' });
+  }
+});
+
+test('the customer reads two visits to the vehicle, with no guarantee nobody has set', () => {
+  const { oneTimeOnlyIntelligenceCopy, resolveOneTimeServiceCopy } = require('../services/estimate-one-time-copy');
+  const [row] = rows({ vehicleRoach: {} });
+  const page = oneTimeOnlyIntelligenceCopy([row]);
+  const copy = resolveOneTimeServiceCopy(row);
+  expect(page.hero.sub).toMatch(/^Two visits at one price/);
+  expect(copy.outcome).toMatch(/^Two visits that treat the inside of your car/);
+  expect(JSON.stringify([page, copy])).not.toMatch(/guarantee|one visit|your home/i);
+});
+
+test('the assistant puts a home and a vehicle on separate quotes, because the form holds one place', () => {
+  const { validateAgentEngineInput } = require('../services/intelligence-bar/estimate-tools')._private;
+  expect(validateAgentEngineInput({ homeSqFt: 2000, services: { vehicleRoach: {} } })).toBeNull();
+  expect(validateAgentEngineInput({ homeSqFt: 2000, services: { vehicleRoach: {}, pestInitialRoach: {} } })).toMatch(/separate quotes/);
+});
