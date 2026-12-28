@@ -212,6 +212,7 @@
       "setting": 12,
       "bagSetting": 12,
       "basis": "label_number",
+      "swathFt": 9,
       "source": "BASF EPA 7969-304 Lesco Commercial Plus Rotary 80 LB label setting (3 mph, 9 ft swath; pesticide granule: no minus-4).",
       "note": "3 lb/1k sits at the label maximum — weigh test first use."
     },

@@ -97,7 +97,17 @@ describe('the spreader number for a rate', () => {
   test('what a Complete sheet shows: the dial for each rate, and the walking width only when it is not the usual 10 ft', () => {
     expect(dialRatesFor('LESCO T-Storm 2G Fungicide')).toEqual([{ lbPer1000: 3, dial: '9½', walkFt: null }]);
     expect(dialRatesFor('Talstar XTRA Granular Insecticide (Verge)')[0]).toEqual({ lbPer1000: 2.3, dial: '10½', walkFt: 8 });
+    expect(dialRatesFor('Pillar G Intrinsic Fungicide')).toEqual([{ lbPer1000: 3, dial: '12', walkFt: 9 }]);
+    expect(dialRatesFor('LESCO 10-0-22')).toEqual([{ lbPer1000: 4.5, dial: '12', walkFt: null }]);
+    // Its numbers are for the LESCO 705698, not the truck's spreader.
+    expect(dialRatesFor('17-0-3 Fertilizer with Grubout Plus')).toEqual([]);
     expect(dialRatesFor('Celsius WG')).toEqual([]);
+  });
+  test('a row whose source names a walking width carries that width', () => {
+    for (const row of config.rows) {
+      const named = /(\d+)[ -]ft swath/.exec(row.source);
+      if (named) expect([row.productMatch, row.swathFt ?? config.swathFt]).toEqual([row.productMatch, Number(named[1])]);
+    }
   });
   test('settingText and the line rate', () => {
     expect([settingText(9.5), settingText(11), settingText(16)]).toEqual(['9½', '11', '16']);
