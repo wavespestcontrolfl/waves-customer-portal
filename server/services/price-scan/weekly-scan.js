@@ -611,7 +611,7 @@ async function scanAndStage({ db, scanMany, create, specs, genericSpecs, vendors
   // Was this a real scan? A run the process signal cut short, or one where half the
   // products got no usable vendor answer because the fetches failed, is a failed run
   // even though scanMany returned. Fresh matches are still staged below.
-  const { failedProducts, degraded } = classifyFetchFailures(results, specs.length);
+  const { failedProducts, degraded } = classifyFetchFailures(found, specs.length + genericSpecs.length);
   summary.fetchFailed = failedProducts.length;
   const failure = interrupt.signal ? 'interrupted' : (degraded ? 'degraded' : null);
 

@@ -153,11 +153,13 @@ function newestOfEach(offers) {
 // A price we can compare: a rate, with a delivery cost that is known, from the store itself.
 const isProven = (offer) => offer.rate != null && offer.deliveryKnown && !offer.shipping?.estimated && !offer.seller;
 const isBrandOffer = (offer, brand) => !offer.generic && offer.name === brand && namesBrand({ vendor_product_url: offer.url }, { name: brand });
+// Costs less per ounce (or piece), not by a rounding of delivery over ounces. Never when either side is unknown.
+const isCheaper = (one, other) => Boolean(other) && one.per === other.per && one.rate < other.rate * (1 - 1e-6);
 const canWin = (offer) => offer.rate != null && !offer.shipping?.estimated && !offer.seller && offer.action === 'buy';
 // The cheapest one we can buy. A generic only when it costs less than a proven price of its brand (owner 2026-12-28).
 function bestOf(offers) {
   const brandOf = (generic) => offers.find((offer) => isProven(offer) && isBrandOffer(offer, generic.brand));
-  return offers.filter(canWin).find((offer) => !offer.generic || offer.rate < brandOf(offer)?.rate);
+  return offers.filter(canWin).find((offer) => !offer.generic || isCheaper(offer, brandOf(offer)));
 }
 
 // The last time we paid for one container of an offer's size, and how much less the offer is; null when we never bought that size.
@@ -250,4 +252,4 @@ async function findPrices({ q = '', id = null }, { conn = dbModule, now = new Da
   };
 }
 
-module.exports = { findPrices, loadAllPrices, rankOffers, isProven, isBrandOffer }; // generic-check.js asks the same of every pair
+module.exports = { findPrices, loadAllPrices, rankOffers, isProven, isBrandOffer, isCheaper }; // generic-check.js asks the same of every pair

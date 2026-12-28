@@ -231,6 +231,8 @@ describe('runWeeklyScan (injected deps)', () => {
     expect(r).toMatchObject({ ok: true, evaluated: 3, scanned: 3, generics: 1, opportunities: 0, pricesKept: 4 });
     const alone = await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs: [], genericSpecs: [generic], scanMany, keepPrices, createDraft, pastAsks: NO_PAST });
     expect(alone).toMatchObject({ ok: true, evaluated: 0, generics: 1, pricesKept: 4 });
+    const failed = jest.fn(async (all) => all.map(({ product }) => ({ product, scan: { verified: [], skipped: [{ vendor: 'DoMyOwn', reason: 'fetch_error' }], opportunity: { isOpportunity: false } } })));
+    expect(await runWeeklyScan({ vendorByName: siteoneOnly, vendors: VENDORS, specs: [], genericSpecs: [generic], scanMany: failed, keepPrices, createDraft, pastAsks: NO_PAST })).toMatchObject({ ok: false, reason: 'degraded' });
   });
 
   test('no opportunities -> no draft, but breakdown still explains why', async () => {

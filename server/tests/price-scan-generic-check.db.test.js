@@ -58,6 +58,9 @@ describeDb('approved generics against their brand', () => {
     expect(await verdict()).toEqual(['not_cheaper']);
     await knex('vendor_pricing').where({ product_id: ids.generic }).update({ quantity: '32 oz', price: 100, price_amount: 100, landed_cost: 100 });
     expect(await verdict()).toEqual(['not_cheaper']); // the same price is not cheaper
+    await knex('vendor_pricing').where({ product_id: ids.brand }).update({ price: 108, price_amount: 108, landed_cost: 108 });
+    await knex('vendor_pricing').where({ product_id: ids.generic }).update({ price: 99, price_amount: 99, shipping_cost: 9, landed_cost: 108 });
+    expect(await verdict()).toEqual(['not_cheaper']); // nor with its delivery added
   });
 
   test.each([

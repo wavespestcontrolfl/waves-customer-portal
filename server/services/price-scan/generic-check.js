@@ -7,7 +7,7 @@
 const dbModule = require('../../models/db');
 const { loadMatchCatalog } = require('../purchase-receipts/product-matcher');
 const { isGenericProduct, namesBrand, ouncesIn, isOneContainer, PRICE_MAX_AGE_DAYS } = require('./invoice-check');
-const { loadAllPrices, rankOffers, isProven, isBrandOffer } = require('./find-prices');
+const { loadAllPrices, rankOffers, isProven, isBrandOffer, isCheaper } = require('./find-prices');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
 
 const SAME_STRENGTH = 0.02; // 40.7% and 40.8% are one strength
@@ -36,7 +36,7 @@ const shown = (offer) => offer && {
 
 function verdictOf(brand, generic) {
   if (!brand || !generic || brand.per !== generic.per) return 'no_price';
-  return generic.rate < brand.rate ? 'cheaper' : 'not_cheaper';
+  return isCheaper(generic, brand) ? 'cheaper' : 'not_cheaper';
 }
 
 // What we last paid SiteOne for the brand itself, when no store's own listing of it is on file. An invoice is proof of a price too.
@@ -83,7 +83,7 @@ function possibleGenerics(spend, pairs, context) {
     if (!best) return [];
     return known.filter((other) => other.product.id !== product.id && sameStrengths(strengths, other.strengths))
       .map((other) => ({ other: other.product.name, offer: ownBest(other.product, context) }))
-      .filter(({ offer }) => offer && offer.per === best.per && offer.rate < best.rate)
+      .filter(({ offer }) => offer && isCheaper(offer, best))
       .map(({ other, offer }) => ({ product: product.name, possible: other, price: shown(best), possiblePrice: shown(offer), lessPct: 1 - offer.rate / best.rate }));
   });
 }

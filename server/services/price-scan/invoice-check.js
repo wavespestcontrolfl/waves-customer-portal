@@ -320,7 +320,7 @@ function summarizeItem(key, lines, { best, product, fromDay, history }) {
     boughtInWindow: sumOf(recent, (l) => l.quantity),
     yearlySpend: cents(sumOf(lines, (l) => l.amount)),
     best: bestPrice == null ? null : {
-      price: cents(bestPrice), vendor: best.vendor, generic: best.generic, shipping: best.shipping, url: best.url, checkedOn: best.checkedOn,
+      price: cents(bestPrice), rate: best.rate, per: best.byOunce ? 'oz' : 'each', vendor: best.vendor, generic: best.generic, shipping: best.shipping, url: best.url, checkedOn: best.checkedOn,
       action: actionOn(gapOf(latest, best), best),
     },
     checkItem: recent.some((l) => gapOf(l, best).checkItem),
