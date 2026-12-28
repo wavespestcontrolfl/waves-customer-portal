@@ -49,7 +49,7 @@ function installFetch() {
       return ok({ equipment: payload.vehicle, schedules: [payload.schedule], recentRecords: [payload.record], costOfOwnership: payload.cost });
     }
     if (u.includes('/equipment-maintenance/v1/mileage')) return ok({
-      logs: [{ id: 1, log_date: '2026-01-14', total_miles: 20, fuel_cost: 30, irs_deduction_amount: 14 }],
+      logs: [{ id: 1, log_date: '2026-01-14', total_miles: 20, fuel_gallons: 2, irs_deduction_amount: 14 }],
       summary: { total_miles: 20, business_miles: 20, total_fuel_cost: 30, total_irs_deduction: 14 },
     });
     if (u.endsWith('/admin/equipment-maintenance')) return ok({ equipment: [payload.vehicle] });

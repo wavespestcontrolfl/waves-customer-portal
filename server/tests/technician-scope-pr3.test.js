@@ -61,7 +61,6 @@ describe('technician reach added for the field client (PR 3)', () => {
     ['POST', `/api/admin/equipment/tank-mixes/${ID}/recalculate`],
     ['PUT', `/api/admin/equipment-maintenance/alerts/${ID}`],
     ['POST', `/api/admin/equipment-maintenance/${ID}/records`],
-    ['POST', `/api/admin/equipment-maintenance/${ID}/mileage`],
   ])('%s %s stays denied', (method, path) => {
     expect(technicianMayReach(method, path)).toBe(false);
   });

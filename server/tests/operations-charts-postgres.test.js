@@ -67,7 +67,8 @@ postgres('operations charts against migrated PostgreSQL', () => {
     const [truck, rig] = [await add('equipment', { name: 'Sample truck' }), await add('equipment', { name: 'Sample rig' })];
     const repair = (id, at, cost) => ({ equipment_id: id, task_name: 'Synthetic', performed_at: at, total_cost: cost });
     await trx('maintenance_records').insert([repair(truck, '2031-07-01T03:00:00Z', 80), repair(rig, '2031-07-02T15:00:00Z', 50), repair(rig, '2031-07-03T15:00:00Z', 0)]);
-    await trx('vehicle_mileage_log').insert({ vehicle_id: truck, log_date: '2031-07-10', fuel_cost: 40 });
+    await trx('mileage_log').insert({ equipment_id: truck, trip_date: '2031-07-10', distance_miles: 20 });
+    await trx('bank_transactions').insert({ account_label: 'sample-card', account_type: 'card', txn_date: '2031-07-10', description: 'SHELL OIL 0001', amount: 40, direction: 'debit', row_hash: 'sample-fuel' });
     await trx('equipment_downtime_log').insert([
       { equipment_id: rig, started_at: '2031-07-20T15:00:00Z' },
       { equipment_id: truck, started_at: '2031-07-01T15:00:00Z', ended_at: '2031-07-01T18:00:00Z' },

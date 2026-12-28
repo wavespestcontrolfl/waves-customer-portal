@@ -47,7 +47,7 @@ async function expandCard() {
   return expand;
 }
 
-it('keeps the detail and both buttons when only the mileage read fails, and Retry re-reads mileage only', async () => {
+it('keeps the detail and its button when only the mileage read fails, and Retry re-reads mileage only', async () => {
   stubFetch({
     detail: [() => response(detailBody)],
     mileage: [() => response({ error: 'Synthetic mileage outage' }, 503), () => response(mileageBody)],
@@ -55,7 +55,6 @@ it('keeps the detail and both buttons when only the mileage read fails, and Retr
   await expandCard();
   expect(await screen.findByText(/Failed to load mileage: Synthetic mileage outage/)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Record Maintenance' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Log Mileage' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(screen.queryByText(/Failed to load mileage/)).not.toBeInTheDocument());
   expect(await screen.findByText(/4,321/)).toBeInTheDocument();

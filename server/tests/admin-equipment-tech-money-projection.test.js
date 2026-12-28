@@ -11,7 +11,6 @@ jest.mock('../services/equipment-maintenance', () => ({
   getFleetOverview: jest.fn(),
   costOfOwnership: jest.fn(),
   recordMaintenance: jest.fn(),
-  logMileage: jest.fn(),
 }));
 
 const express = require('express');
@@ -89,7 +88,7 @@ function query(table) {
   const q = {};
   for (const method of ['leftJoin', 'join', 'select', 'orderBy', 'orderByRaw', 'limit', 'offset',
     'groupBy', 'whereIn', 'whereNot', 'whereNotIn', 'whereILike', 'whereNull', 'whereNotNull', 'whereRaw',
-    'count', 'orWhereILike']) {
+    'count', 'orWhereILike', 'modify', 'groupByRaw']) {
     q[method] = jest.fn(() => q);
   }
   q.where = jest.fn((value) => { if (value && typeof value === 'object') where = value; return q; });

@@ -14,7 +14,7 @@ const detail = {
  recentRecords: [{ id: 'r1', performed_at: '2026-09-01T12:00:00Z', task_name: 'Tire rotation', maintenance_type: 'scheduled', total_cost: 60 }],
  costOfOwnership: {}
 };
-const mileage = { summary: { total_miles: 1000, business_miles: 900, total_fuel_cost: 10, total_irs_deduction: 5 }, logs: [{ id: 'l1', log_date: '2026-09-02', total_miles: 40, business_pct: 100, fuel_cost: 12.5, irs_deduction_amount: 26.8 }] };
+const mileage = { summary: { total_miles: 1000, business_miles: 900, total_fuel_cost: 10, total_irs_deduction: 5 }, logs: [{ id: 'l1', log_date: '2026-09-02', total_miles: 40, business_pct: 100, fuel_gallons: 3.24, irs_deduction_amount: 26.8 }] };
 let posts;
 beforeEach(() => {
  posts = [];
@@ -62,27 +62,22 @@ it('gives each job, visit and trip one line, with the urgent ones marked', async
  expect(screen.getByText('High', { selector: '.ui-tag' }).className).toContain('text-alert-fg'); // priority keeps its urgency tone
  expect(line('Tire rotation')).toHaveTextContent('$60.00');
  expect(line('IRS $26.80')).toHaveTextContent('40 miles');
- expect(line('IRS $26.80')).toHaveTextContent('Fuel $12.50');
+ expect(line('IRS $26.80')).toHaveTextContent('3.2 gallons');
 });
 it('leaves out what is blank or zero instead of a dash or $0.00', async () => {
  await expandCard();
  expect(document.body.textContent).not.toMatch(/--|\$0\.00|undefined|NaN/);
 });
-it('opens one form at a time and keeps the card locked while a save is pending', async () => {
+it('keeps the card locked while a save is pending', async () => {
  const opener = await expandCard();
  fireEvent.click(screen.getByRole('button', { name: 'Record Maintenance' }));
  expect(screen.getByText('Task Name *')).toBeInTheDocument();
- fireEvent.click(screen.getByRole('button', { name: 'Log Mileage' }));
- expect(screen.queryByText('Task Name *')).not.toBeInTheDocument();
- expect(screen.getByText('Odometer End')).toBeInTheDocument();
- fireEvent.change(inputAfter('Odometer Start'), { target: { value: '1000' } });
- fireEvent.change(inputAfter('Odometer End'), { target: { value: '1050' } });
- fireEvent.click(screen.getByRole('button', { name: 'Save Mileage' }));
+ fireEvent.change(inputAfter('Task Name *'), { target: { value: 'Oil change' } });
+ fireEvent.click(screen.getByRole('button', { name: 'Save' }));
  await waitFor(() => expect(posts).toHaveLength(1));
  expect(opener).toBeDisabled();
- expect(screen.getByRole('button', { name: 'Record Maintenance' })).toBeDisabled();
- expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+ expect(screen.getAllByRole('button', { name: 'Cancel' })[0]).toBeDisabled();
  await act(async () => { posts[0](); });
  await waitFor(() => expect(screen.getByRole('button', { name: /Service truck/ })).not.toBeDisabled());
- expect(screen.queryByText('Odometer End')).not.toBeInTheDocument();
+ expect(screen.queryByText('Task Name *')).not.toBeInTheDocument();
 });

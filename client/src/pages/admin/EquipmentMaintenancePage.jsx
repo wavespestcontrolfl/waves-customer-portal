@@ -563,27 +563,24 @@ function MileageLog({ mileage }) {
       <ul className="m-0 mt-3 max-h-[420px] list-none overflow-y-auto p-0">
         {logs.slice(0, 30).map(l => <Line key={l.id} title={formatETDateOnly(l.log_date)} right={count(l.total_miles, " miles")} sub={[
           l.business_pct != null && `${Math.round(l.business_pct)}% business`, count(l.jobs_serviced, l.jobs_serviced === 1 ? " job" : " jobs"),
-          money(l.fuel_cost) && `Fuel ${fmt(l.fuel_cost)}`, money(l.irs_deduction_amount) && `IRS ${fmt(l.irs_deduction_amount)}`,
+          l.fuel_gallons > 0 && `${Number(l.fuel_gallons).toFixed(1)} gallons`, money(l.irs_deduction_amount) && `IRS ${fmt(l.irs_deduction_amount)}`,
         ]} />)}
       </ul>
     </>;
 }
 
-// The office's two buttons and the form they open. One form at a time.
+// The office's button and the form it opens.
 function MaintenanceActions({ eq, schedules, busy, onBusy, onSaved }) {
-  const [open, setOpen] = useState(null);
-  const toggle = name => setOpen(current => current === name ? null : name);
-  const saved = (what, message) => () => {
-    setOpen(null);
-    onSaved(what, message);
+  const [open, setOpen] = useState(false);
+  const saved = () => {
+    setOpen(false);
+    onSaved("Maintenance recorded");
   };
   return <>
       <div className="flex gap-2 [&>*]:flex-1 md:[&>*]:flex-none">
-        <EquipmentFormButton onClick={() => toggle("record")} open={open === "record"} disabled={busy}>Record Maintenance</EquipmentFormButton>
-        {eq.category === "vehicle" && <EquipmentFormButton onClick={() => toggle("mileage")} open={open === "mileage"} disabled={busy}>Log Mileage</EquipmentFormButton>}
+        <EquipmentFormButton onClick={() => setOpen(!open)} open={open} disabled={busy}>Record Maintenance</EquipmentFormButton>
       </div>
-      {open === "record" && <MaintenanceForm equipmentId={eq.id} schedules={schedules} onDone={saved("record", "Maintenance recorded")} onPendingChange={onBusy} />}
-      {open === "mileage" && <MileageForm vehicleId={eq.id} currentMiles={eq.current_miles} onDone={saved("mileage", "Mileage logged")} onPendingChange={onBusy} />}
+      {open && <MaintenanceForm equipmentId={eq.id} schedules={schedules} onDone={saved} onPendingChange={onBusy} />}
     </>;
 }
 
@@ -629,8 +626,7 @@ function EquipmentRow({ eq, isExpanded, onToggle, showToast, loadFleet, readOnly
   const detail = useRowRead(`/admin/equipment-maintenance/${eq.id}`, isExpanded);
   // The mileage log (personal miles, fuel cost, IRS deduction) is the office's: a technician never asks for it.
   const mileage = useRowRead(`/admin/equipment-maintenance/${eq.id}/mileage?limit=30`, isExpanded && eq.category === "vehicle" && !readOnly);
-  const onSaved = (what, message) => {
-    if (what === "mileage") mileage.reload();
+  const onSaved = message => {
     detail.reload();
     loadFleet();
     showToast(message);
@@ -922,184 +918,6 @@ export function MaintenanceForm({
           Save
         </Button>{" "}
       </div>{" "}
-    </div>;
-}
-
-// ═══════════════════════════════════════════════════════════════════
-// LOG MILEAGE FORM
-// ═══════════════════════════════════════════════════════════════════
-// ═══════════════════════════════════════════════════════════════════
-// LOG MILEAGE FORM
-// ═══════════════════════════════════════════════════════════════════
-// The trip a mileage form describes, and what is wrong with it per field.
-function mileageTrip(form) {
-  const hasStart = String(form.odometerStart) !== "";
-  const totalMiles = (parseInt(form.odometerEnd) || 0) - (parseInt(form.odometerStart) || 0);
-  const personalMiles = parseFloat(form.personalMiles || 0);
-  // A blank start would save with no start reading and the whole end reading as the trip.
-  const startError = !hasStart && form.odometerEnd !== "" ? "Enter the start reading" : undefined;
-  const endError = hasStart && form.odometerEnd !== "" && totalMiles <= 0 ? "Must be above the start reading" : undefined;
-  // Personal miles outside the trip would log negative business miles.
-  const personalError = totalMiles > 0 && !(personalMiles >= 0 && personalMiles <= totalMiles) ? "Must be between 0 and the trip's miles" : undefined;
-  return { totalMiles, personalMiles, startError, endError, personalError, valid: hasStart && totalMiles > 0 && !personalError };
-}
-export function MileageForm({
-  vehicleId,
-  currentMiles,
-  onDone,
-  onPendingChange
-}) {
-  const actionRef = useRef(false);
-  const [actionError, setActionError] = useState("");
-  const isMobile = useIsMobile(768);
-  const today = etDateString();
-  const [form, setForm] = useState({
-    logDate: today,
-    odometerStart: currentMiles ?? "",
-    odometerEnd: "",
-    personalMiles: "0",
-    fuelGallons: "",
-    fuelCost: "",
-    jobsServiced: "",
-    loggedBy: "",
-    notes: ""
-  });
-  const [saving, setSaving] = useState(false);
-  useEffect(() => {
-    onPendingChange?.(saving);
-    return () => onPendingChange?.(false);
-  }, [saving, onPendingChange]);
-  const set = (k, v) => setForm(p => ({
-    ...p,
-    [k]: v
-  }));
-  const { totalMiles, personalMiles, startError, endError, personalError, valid } = mileageTrip(form);
-  const irsDeduction = ((totalMiles - personalMiles) * 0.7).toFixed(2);
-  const submit = async () => {
-    if (actionRef.current) return;
-    actionRef.current = true;
-    setActionError("");
-    try {
-      if (!valid) return;
-      setSaving(true);
-      try {
-        await af(`/admin/equipment-maintenance/${vehicleId}/mileage`, {
-          method: "POST",
-          body: JSON.stringify({
-            logDate: form.logDate,
-            odometerStart: parseInt(form.odometerStart),
-            odometerEnd: parseInt(form.odometerEnd),
-            personalMiles: parseFloat(form.personalMiles) || 0,
-            fuelGallons: form.fuelGallons ? parseFloat(form.fuelGallons) : null,
-            fuelCost: form.fuelCost ? parseFloat(form.fuelCost) : null,
-            jobsServiced: form.jobsServiced ? parseInt(form.jobsServiced) : null,
-            loggedBy: form.loggedBy || null,
-            notes: form.notes || null,
-            source: "manual"
-          })
-        });
-        onDone();
-      } catch (e) {
-        setActionError(`Save failed: ${e.message || "Request failed"}`);
-      }
-      setSaving(false);
-    } finally {
-      actionRef.current = false;
-    }
-  };
-  return <div {...swipeHold(true)} className="mt-4">
-      {actionError && <ActionFeedback error className="mb-4">
-          {actionError}
-        </ActionFeedback>}{" "}
-      <h2 style={{
-      fontSize: 18,
-      fontWeight: 500,
-      color: "var(--text-primary)",
-      marginBottom: 12
-    }}>
-        Log Mileage
-      </h2>{" "}
-      <div style={{
-      display: "grid",
-      gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr 1fr",
-      gap: 10
-    }}>
-        {" "}
-        <div>
-          {" "}
-          <Field label="Date" className="min-w-0">
-            <Input type="date" value={form.logDate} onChange={e => set("logDate", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Odometer Start" className="min-w-0" error={startError}>
-            <Input type="number" value={form.odometerStart} onChange={e => set("odometerStart", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Odometer End" className="min-w-0" error={endError}>
-            <Input type="number" value={form.odometerEnd} onChange={e => set("odometerEnd", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Personal Miles" className="min-w-0" error={personalError}>
-            <Input type="number" step="0.1" value={form.personalMiles} onChange={e => set("personalMiles", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Fuel Gallons" className="min-w-0">
-            <Input type="number" step="0.01" value={form.fuelGallons} onChange={e => set("fuelGallons", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Fuel Cost ($)" className="min-w-0">
-            <Input type="number" step="0.01" value={form.fuelCost} onChange={e => set("fuelCost", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Jobs Serviced" className="min-w-0">
-            <Input type="number" value={form.jobsServiced} onChange={e => set("jobsServiced", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Logged By" className="min-w-0">
-            <Input value={form.loggedBy} onChange={e => set("loggedBy", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-        <div>
-          {" "}
-          <Field label="Notes" className="min-w-0">
-            <Input value={form.notes} onChange={e => set("notes", e.target.value)} disabled={saving} />
-          </Field>{" "}
-        </div>{" "}
-      </div>
-      {valid && <div style={{
-      marginTop: 10,
-      fontSize: 14,
-      color: "var(--text-tertiary)"
-    }}>
-          Total: {totalMiles} miles | Business:{" "}
-          {totalMiles - personalMiles} miles | IRS
-          Deduction:{" "}
-          <span style={{
-        color: "var(--text-primary)",
-        fontWeight: 500
-      }}>
-            ${irsDeduction}
-          </span>{" "}
-        </div>}
-      <div className="mt-3">
-        <Button onClick={submit} disabled={saving || !valid} type="button" variant="primary" loading={saving} className="min-w-11">
-          {"Save Mileage"}
-        </Button>
-      </div>
     </div>;
 }
 

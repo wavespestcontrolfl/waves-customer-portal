@@ -26,6 +26,7 @@ jest.mock('../services/bouncie-mileage', () => ({
   }),
 }));
 jest.mock('../services/bouncie', () => ({ syncMileage: jest.fn(async () => { mockOrder.push('sync'); return { tripsImported: 0 }; }) }));
+jest.mock('../services/vehicle-mileage', () => ({ fillTripGallons: jest.fn(async () => { mockOrder.push('gallons'); return 1; }) }));
 jest.mock('../services/mileage-trip-coords', () => ({
   fillRecentTripCoordinates: jest.fn(async () => { mockOrder.push('fill'); return {}; }),
 }));
@@ -41,7 +42,7 @@ beforeEach(() => { mockOrder.length = 0; jest.clearAllMocks(); });
 test('daily cron runs sync, coordinate fill, locked auto-match, then daily summary and logs real counts', async () => {
   initBouncieMileageCrons();
   await mockHandlers['0 1 * * *']();
-  expect(mockOrder).toEqual(['sync', 'fill', 'autoMatch', 'vehicles', 'summary']);
+  expect(mockOrder).toEqual(['sync', 'fill', 'gallons', 'autoMatch', 'vehicles', 'summary']);
   expect(coords.fillRecentTripCoordinates).toHaveBeenCalledTimes(1);
   expect(runExclusive).toHaveBeenCalledWith('bouncie-mileage-auto-match', expect.any(Function));
   expect(mileageService.autoMatchUnclassifiedTrips).toHaveBeenCalledWith({ sinceDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) });
@@ -53,7 +54,7 @@ test('a fill that reports an error (it never throws) still lets auto-match and s
   coords.fillRecentTripCoordinates.mockImplementationOnce(async () => { mockOrder.push('fill'); return { skipped: 'error' }; });
   initBouncieMileageCrons();
   await mockHandlers['0 1 * * *']();
-  expect(mockOrder).toEqual(['sync', 'fill', 'autoMatch', 'vehicles', 'summary']);
+  expect(mockOrder).toEqual(['sync', 'fill', 'gallons', 'autoMatch', 'vehicles', 'summary']);
 });
 
 test('weekly cron runs locked auto-match over the past 7 days', async () => {
