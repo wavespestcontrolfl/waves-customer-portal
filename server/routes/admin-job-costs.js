@@ -9,6 +9,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const { etDateString } = require('../utils/datetime-et');
 
 // 2026-08-25 role lockdown: per-job revenue/cost/profit/margin data and
 // expense records are owner-only (only live consumer is the owner-only
@@ -68,6 +69,16 @@ router.get('/margins', async (req, res, next) => {
     const months = req.query.months === undefined ? PERIODS[0] : Number(req.query.months);
     if (!PERIODS.includes(months)) return res.status(400).json({ error: 'months must be 3 or 12' });
     res.json(await getRealMargins(db, { months }));
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/job-costs/margins/customers?year=: what each customer makes this year or next (Pricing > Margins > Customers).
+router.get('/margins/customers', async (req, res, next) => {
+  try {
+    const thisYear = Number(etDateString().slice(0, 4));
+    const year = req.query.year === undefined ? thisYear : Number(req.query.year);
+    if (![thisYear, thisYear + 1].includes(year)) return res.status(400).json({ error: 'year must be this year or next' });
+    res.json(await require('../services/customer-margins').getCustomerMargins(db, { year }));
   } catch (err) { next(err); }
 });
 

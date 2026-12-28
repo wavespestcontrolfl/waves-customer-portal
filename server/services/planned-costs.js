@@ -97,6 +97,23 @@ async function lawnPlans(db, recordIds) {
   return plans;
 }
 
+/** What the products of visits still to come should cost, in whole cents by visit: a lawn by the step of its month, a listed service by its list. */
+async function productsAhead(db, { lawn, listed }) {
+  const ahead = new Map();
+  const program = lawn.length ? await pricedLawnProgram(db) : null;
+  const lawns = program ? await db('scheduled_services as ss').join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id').whereIn('ss.id', lawn)
+    .where('turf.active', true).where('turf.lawn_sqft', '>', 0).whereNotNull('ss.recurring_pattern')
+    .select('ss.id', db.raw('EXTRACT(MONTH FROM ss.scheduled_date)::int AS month'), 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type') : [];
+  for (const row of lawns.filter((one) => ![one.track_key, one.grass_type].some(isBahiaGrass))) {
+    const { visit: step } = await engine.visitForPlan(db, program.visits[row.month - 1], row, null, { trackKey: TRACK });
+    ahead.set(row.id, Math.round((program.steps.get(stepKey(step)).per1000 * row.lawn_sqft) / 10));
+  }
+  for (const { id, rows, areaSqFt } of listed.length ? await usageOfRecords(db, listed, { booked: true }) : []) {
+    if (rows.length) ahead.set(id, Math.round(sum(rows, (row) => costLineFromUsage(row, areaSqFt).cost) * 100));
+  }
+  return ahead;
+}
+
 /** Every stored amount that cannot be priced, whether or not a visit has used its list yet. */
 const unpricedUsage = async (db) => (await readUsageRows(db)).filter((row) => !costLineFromUsage(row).source);
 
@@ -145,4 +162,4 @@ function productsBesidePlan(visits) {
   };
 }
 
-module.exports = { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, pricedLawnProgram, productsBesidePlan, unpricedUsage };
+module.exports = { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, pricedLawnProgram, productsAhead, productsBesidePlan, unpricedUsage };
