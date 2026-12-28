@@ -2039,7 +2039,6 @@ export function RestockRequestsTab({
     onUpdate?.();
   }, [onUpdate]);
   const views = canAuthor ? OFFICE_VIEWS : TECHNICIAN_VIEWS;
-  const listTitle = views[0][1];
   const { asks, lines } = buyLines(view, requests || [], extras.itemAsks || [], askId);
   const list = (
     <Card className="p-4 mb-3">
@@ -2069,7 +2068,7 @@ export function RestockRequestsTab({
         : !requests ? <ActionFeedback>Loading restock requests...</ActionFeedback>
           : !lines.length && !asks.length && <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>}
       {requests && <ItemAskList asks={asks} askId={askId} canAuthor={canAuthor} askFirst={askFirst} onChanged={onAdded} showToast={showToast} />}
-      <ul className="m-0 list-none p-0" aria-label={listTitle}>
+      <ul className="m-0 list-none p-0" aria-label={views[0][1]}>
         {lines.map((request) => (
           <RestockRequestRow
             key={request.id}
@@ -2120,8 +2119,7 @@ export function RestockRequestsTab({
                 : "Vendor cancellation recorded. The request is cancelled.",
             );
             await load();
-            setOrdersRefreshId((n) => n + 1);
-            onUpdate && onUpdate();
+            onAdded();
           }}
         />
       )}
