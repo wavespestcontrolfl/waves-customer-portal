@@ -828,7 +828,16 @@ describe('audit round 4: carrier volume, negation, field context, same-as-last, 
     test.each([
       ['Did not use Taurus.', ['p-taurus']],
       ['Did not use Taurus at all, just the Talstar', ['p-taurus']],
+      ['Taurus was not used this time.', ['p-taurus']],
+      ['Did not use Taurus on this visit', ['p-taurus']],
+      ['Ran out of Taurus', ['p-taurus']],
+      ['Used Talstar in the kitchen and did not use Taurus', ['p-taurus']],
+      ['Did not use Taurus, just the Talstar in the back yard', ['p-taurus']],
       ['No Taurus in the back yard', []],
+      ['Taurus was not used in the back yard', []],
+      ['In the back yard we did not use Taurus', []],
+      ['In the back yard, no Taurus', []],
+      ['Did not use Taurus today around the pool', []],
       ['Used Taurus out front. No Taurus this side.', []],
     ])('"%s" takes back %j', (transcript, ids) => {
       expect(run([], transcript).notUsed || []).toEqual(ids);

@@ -172,10 +172,13 @@ function lastTimeAmount(plan, key, row) {
 
 const stampOf = (row) => `${row.totalAmount}|${row.amountUnit}`;
 
+/** Whether the tech set this row's amount by hand, even to the same one a fill had set. */
+export const amountByHand = (row) => Boolean(row.amountPicked) || Boolean(hasAmount(row) && row.amountByHand && row.amountFilled !== stampOf(row));
+
 // The tech's own entry: an amount that is not the house mix's starting one, nor one an earlier fill set.
 function amountIsTechs(plan, key, row) {
   // typed by the tech, even when it equals the starting amount
-  if (row.amountPicked) return true;
+  if (amountByHand(row)) return true;
   if (row.amountFilled === stampOf(row)) return false;
   const initial = plan.initial.get(key);
   return !(initial && hasAmount(initial) && sameAmount(rowAmount(row), rowAmount(initial)));
@@ -273,10 +276,10 @@ function addToSet(plan, field, values, allowed) {
   if (fresh.length) setField(plan, field, new Set([...plan.form[field], ...fresh]));
 }
 
-// A single-value field: set when empty or still what an earlier fill set. The tech's own value stays.
+// A single-value field: set when empty or still what an earlier fill set. The tech's own value (form.byHand) stays, even the same one.
 function setOpenField(plan, field, want) {
   const current = plan.form[field];
-  if (!String(current).trim() || current === plan.filled[field]) setField(plan, field, want);
+  if (!String(current).trim() || (current === plan.filled[field] && !plan.form.byHand?.[field])) setField(plan, field, want);
 }
 
 
@@ -319,7 +322,7 @@ function planVisit(plan, visit) {
  */
 export function takenBack(fill, rows, fromFill) {
   const notUsed = new Set((fill?.notUsed || []).map(String));
-  const byHand = (row) => hasAmount(row) && row.amountFilled !== stampOf(row) && (row.amountPicked || row.amountEntered);
+  const byHand = (row) => hasAmount(row) && row.amountByHand && row.amountFilled !== stampOf(row);
   return rows.filter((row) => notUsed.has(String(row.productId)) && (row.amountFilled || fromFill.has(String(row.productId))) && !byHand(row)).map((row) => String(row.productId));
 }
 

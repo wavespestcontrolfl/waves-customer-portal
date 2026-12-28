@@ -357,7 +357,7 @@ function useProductRows(ctx) {
         ...patch,
         // An amount the tech changed is no longer last time's; an area the
         // tech typed is no longer a fact the sheet filled in.
-        ...('totalAmount' in patch || 'amountUnit' in patch ? { fromLast: false } : {}),
+        ...('totalAmount' in patch || 'amountUnit' in patch ? { fromLast: false, amountByHand: true } : {}),
         ...('area' in patch ? { areaFrom: '' } : {}),
         ...('method' in patch ? { methodPicked: true } : {}),
       };

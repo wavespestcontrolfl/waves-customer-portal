@@ -229,6 +229,19 @@ describe('FastCompleteSheet voice fill, gate on', () => {
     expect(screen.getByRole('button', { name: 'Moderate' }).getAttribute('aria-pressed')).toBe('true');
   });
 
+  test('an activity tapped after a recording stays when a second one says another', async () => {
+    const request = makeRequest({ fill: { ...FILL, unclear: [] } });
+    request.onFill = (n) => (n > 1 ? { status: 200, body: { ...FILL, unclear: [], products: [{ ...FILL.products[0], amount: 8 }], visit: { ...FILL.visit, activity: 'heavy' } } } : null);
+    await openSheet(request);
+    say('first');
+    await screen.findByRole('button', { name: /^Taurus SC — .*6 fl oz/ });
+    const tapped = screen.getAllByRole('button', { pressed: true }).find((button) => ['Light', 'Moderate'].includes(button.textContent));
+    fireEvent.click(tapped);
+    say('second');
+    await screen.findByRole('button', { name: /^Taurus SC — .*8 fl oz/ });
+    expect(tapped.getAttribute('aria-pressed')).toBe('true');
+  });
+
   test('a Check holds Complete until it is dismissed', async () => {
     const request = makeRequest({ fill: { ...FILL, products: [], visit: { pests: ['Ants'], otherPest: '', areas: ['Outside'], method: '', linearFt: null, activity: 'light', heard: 'ants outside light' }, unclear: [{ heard: 'the fuzzy one', reason: 'ambiguous_product' }, { heard: 'and another', reason: 'unclear_amount' }] } });
     await openSheet(request);

@@ -976,7 +976,7 @@ function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null
   // `visitMethod` is the How row's pick, which a row follows until it has its own.
   // An amount set by hand is the tech's, even the same one a note had filled.
   const updateRow = useCallback((productId, patch, visitMethod) => {
-    const own = 'totalAmount' in patch ? { ...patch, amountFilled: '' } : patch;
+    const own = ['totalAmount', 'amountUnit', 'sprayedGallons', 'rateInput'].some((key) => key in patch) ? { ...patch, amountFilled: '', amountByHand: true } : patch;
     setRows((prev) => prev.map((row) => (row.productId === productId ? patchedRow(row, own, ctx, visitMethod) : row)));
   }, [ctx]);
   // A product the technician adds: its row, this visit's strength and sprayers for it, and its amount when it is an outside spray.
@@ -1071,9 +1071,10 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
   const [editAmounts, setEditAmounts] = useState(() => Boolean(ctx.protocolSeeded));
   const [form, setForm] = useState(() => ({
     pests: new Set(), otherPest: '', areas: new Set(), method: DEFAULT_METHOD, methodPicked: false, linearFt: '', activity: '', note: '',
-    tipId: '', customTip: '', sweptEaves: false,
+    tipId: '', customTip: '', sweptEaves: false, byHand: {},
   }));
-  const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
+  // Set by the tech: voice fill leaves it alone until the tech empties it.
+  const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value, byHand: { ...prev.byHand, [key]: value !== '' } })), []);
   // Each dictated chunk joins what is already in the box.
   const appendNote = useCallback((text) => {
     setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));

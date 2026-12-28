@@ -409,13 +409,19 @@ const CHECKED_ALL = /\b(?:checked|inspected|looked|walked|went)\s+(?:everywhere|
 const LEFT_OUT = /\b(?:excluded|skipped|blocked|obstructed)\b/i;
 const leftOut = (sentence) => sentence.split(/,|\band\b/i).some((piece) => LEFT_OUT.test(piece) && !DENIED_BEFORE.test(piece.slice(0, piece.search(LEFT_OUT))));
 const saysUnchecked = (part) => UNCHECKED.test(part) || leftOut(part) || exceptionTo(part) === 'look';
+// Only a "not" about the look itself counts: "no live termites found, checked everywhere" checked everywhere.
+function saysCheckedAll(sentence) {
+  const [said] = sentence.split(ADVICE_START);
+  if (OTHER_DAY.test(said)) return false;
+  return said.replace(new RegExp(NONE_SEEN, 'gi'), ' ').split(/,|\b(?:and|but|then)\b/i).some((piece) => CHECKED_ALL.test(piece) && !DENIED_BEFORE.test(piece));
+}
 
 function uncheckedIn(note) {
   const parts = sentencesOf(note).map((part) => part.trim()).filter(saysUnchecked);
   const refusedBy = (part) => (NOT_FOR_REPORT.exec(part) || REFUSED_WORDS.exec(part))?.[0].toLowerCase();
   const uncheckedRefused = parts.map(refusedBy).find(Boolean) || '';
   if (parts.length) return { notChecked: uncheckedRefused ? '' : parts.map(asSentence).join(' '), uncheckedRefused };
-  const all = sentencesOf(note).some((part) => CHECKED_ALL.test(part) && !DENIED_BEFORE.test(part) && !OTHER_DAY.test(part));
+  const all = sentencesOf(note).some(saysCheckedAll);
   return { notChecked: all ? 'None' : '', uncheckedRefused: '' };
 }
 

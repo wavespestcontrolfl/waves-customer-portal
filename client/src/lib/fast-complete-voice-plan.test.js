@@ -2,7 +2,7 @@
 // which it leaves alone, and which become Checks. Pure, so each rule is pinned
 // on its own; the sheet wiring is in FastCompleteSheet.voice-fill.test.jsx.
 import { describe, expect, test } from 'vitest';
-import { plainReason, planLawnVoiceFill, planVoiceFill, unresolvedChecks } from './fast-complete-voice-plan';
+import { plainReason, planLawnVoiceFill, planVoiceFill, takenBack, unresolvedChecks } from './fast-complete-voice-plan';
 
 const SPRAY = new Set(['spot_treatment', 'perimeter_spray']);
 const row = (id, over = {}) => ({
@@ -27,10 +27,10 @@ const CATALOG = [{ id: 'a', name: 'Product a' }, { id: 'b', name: 'Product b' },
 const NO_VISIT = { pests: [], otherPest: '', areas: [], method: '', linearFt: null, activity: '', heard: '' };
 const product = (productId, over = {}) => ({ productId, amount: null, unit: '', sameAsLast: false, method: '', heard: `heard ${productId}`, ...over });
 
-function plan({ products = [], visit = NO_VISIT, rows = [houseRow('a')], form = FORM, ctx = {}, unclear = [], ...fill } = {}) {
+function plan({ products = [], visit = NO_VISIT, rows = [houseRow('a')], form = FORM, ctx = {}, unclear = [], filled = {}, ...fill } = {}) {
   // ctx.rows are the rows as the sheet opened (the house mix at its starting amounts).
   const context = { rating: { allowed: true }, rows: [houseRow('a')], products: CATALOG, commonProducts: [], ...ctx };
-  return planVoiceFill({ fill: { products, visit, unclear, customerNote: '', officeNote: '', ...fill }, rows, form, ctx: context, ops: OPS });
+  return planVoiceFill({ fill: { products, visit, unclear, customerNote: '', officeNote: '', ...fill }, rows, form, ctx: context, ops: OPS, filled });
 }
 const texts = (result) => result.checks.map((c) => c.text);
 
@@ -281,6 +281,20 @@ describe('the tech is trusted (owner 2026-12-28): newer words correct a fill, ne
   test.each(['duplicate_product', 'negated_product'])('%s lost nothing, so nothing is asked', (reason) => {
     expect(plan({ unclear: [{ heard: 'the same one', reason }] }).checks).toEqual([]);
   });
+});
+
+test('an activity the tech tapped is kept, even the same one an earlier fill set', () => {
+  const said = { filled: { activity: 'light' }, visit: { ...NO_VISIT, activity: 'heavy' } };
+  expect(plan({ ...said, form: { ...FORM, activity: 'light', byHand: { activity: true } } }).formPatch.activity).toBeUndefined();
+  expect(plan({ ...said, form: { ...FORM, activity: 'light' } }).formPatch.activity).toBe('heavy');
+});
+
+test('a product the note takes back leaves unless the tech set its amount', () => {
+  const filledRow = row('a', { totalAmount: '4', amountUnit: 'fl_oz', amountFilled: '4|fl_oz' });
+  const back = (rows) => takenBack({ notUsed: ['a'] }, rows, new Set(['a']));
+  expect(back([filledRow])).toEqual(['a']);
+  expect(back([{ ...filledRow, amountFilled: '', amountByHand: true }])).toEqual([]);
+  expect(back([{ ...filledRow, totalAmount: '', amountFilled: '', amountByHand: true }])).toEqual(['a']);
 });
 
 describe('a How the tech tapped themselves', () => {

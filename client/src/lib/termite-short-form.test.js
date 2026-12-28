@@ -272,6 +272,11 @@ describe('termite inspection note and record', () => {
     ['Checked everywhere except the attic, boxes in the way.', 'Checked everywhere except the attic, boxes in the way.'],
     ['Checked everything but the crawlspace.', 'Checked everything but the crawlspace.'],
     ['Checked everywhere. No areas were excluded.', 'None'],
+    ['No live termites found, checked everywhere.', 'None'],
+    ['No live termites found and inspected all areas.', 'None'],
+    ['No live termites found, checked everywhere, recommend a yearly inspection.', 'None'],
+    ['No live termites found, not everything was checked.', ''],
+    ['Last visit, checked everywhere.', ''],
     ['Checked everywhere. No live termites except in the garage.', 'None'],
   ])('a place left out is never reported as checked: %j', (note, notChecked) => { expect(readInspectionNote(note).notChecked).toBe(notChecked); });
 
