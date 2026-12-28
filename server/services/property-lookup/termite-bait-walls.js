@@ -46,9 +46,11 @@ function showsSharedWall(aiAnalysis) {
 }
 
 // The lot the drawing is of has the typed street and ZIP (the county's city is not always the mailing one); neither has a unit.
-function isTypedLot(address, { situsAddress, situsZip }) {
+function isTypedLot(address, { situsAddress: line, situsCity, situsZip }) {
   const { wholeHomeAddress } = require('../lead-draft-measurements')._private;
   const { samePremiseDisplay } = require('../lead-address-unverified');
+  // Sarasota's line carries its own city, state and ZIP ("1 TEST ST SARASOTA FL, 34237"); Manatee's is the street alone.
+  const situsAddress = String(line || '').replace(new RegExp(`\\s+${situsCity} FL,? ${situsZip}$`, 'i'), '');
   const typedZip = WHOLE_ADDRESS.exec(String(address).trim())?.[1];
   return Boolean(situsZip) && typedZip === String(situsZip).slice(0, 5) && [address, situsAddress].every(wholeHomeAddress) && samePremiseDisplay(address, `${situsAddress}, FL ${situsZip}`);
 }

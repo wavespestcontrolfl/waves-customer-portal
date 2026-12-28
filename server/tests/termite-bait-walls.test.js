@@ -315,7 +315,7 @@ describe('a pest visit reads the same drawing (owner 2026-12-24)', () => {
 describe('a Sarasota home (owner 2026-12-28)', () => {
   const LOT_ID = '9999990001';
   const TYPED = '1 Test St, Sarasota, FL 34237';
-  const sarasota = (record = {}) => home({ _parcel: { ...PARCEL, county: 'Sarasota', paoParcelId: LOT_ID, situsZip: '34237' }, ...record }, { pool: 'NO' });
+  const sarasota = (record = {}) => home({ _parcel: { ...PARCEL, county: 'Sarasota', paoParcelId: LOT_ID, situsAddress: '1 TEST ST SARASOTA FL, 34237', situsCity: 'SARASOTA', situsZip: '34237' }, ...record }, { pool: 'NO' });
   const page = `<img data-src="/sketches/9999/99/0001/_BLD/${LOT_ID}_001-1.GIF" /><table>
     <tr class="gridrow"><td>1</td><td>Main Living Area Res/Condo</td><td>1,800</td></tr></table>`;
   let picture;
@@ -354,6 +354,17 @@ describe('a Sarasota home (owner 2026-12-28)', () => {
     process.env.GATE_TERMITE_SARASOTA_WALLS = 'false';
     process.env.GATE_TERMITE_COUNTY_WALLS = 'true';
     const result = sarasota();
+    expect(await ask(result)).toBe(result);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['another house number', '2 TEST ST SARASOTA FL, 34237'],
+    ['another street', '1 OTHER ST SARASOTA FL, 34237'],
+    ['a unit', '1 TEST ST UNIT 2 SARASOTA FL, 34237'],
+    ['another ZIP in its line', '1 TEST ST SARASOTA FL, 34231'],
+  ])('keeps the formula, with no request, when the lot has %s', async (_name, situsAddress) => {
+    const result = sarasota({ _parcel: { ...sarasota().propertyRecord._parcel, situsAddress } });
     expect(await ask(result)).toBe(result);
     expect(global.fetch).not.toHaveBeenCalled();
   });
