@@ -30,37 +30,43 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const CLOSED = { confirmed: 'Referrer confirmed', gone: 'No longer waiting in Referrals → Queue' };
 
 const keyFor = (customerId) => `${KEY_PREFIX}${customerId}`;
-const last10 = (column) => `right(regexp_replace(coalesce(${column}, ''), '[^0-9]', '', 'g'), 10)`;
+// phoneIdentityKey (utils/phone.js) in SQL: a US number by its ten digits however it was typed, any other country's
+// by its full number, and null (which matches nothing) for anything else.
+const phoneKey = (column) => {
+  const digits = `regexp_replace(coalesce(${column}, ''), '[^0-9]', '', 'g')`;
+  return `(case when ${digits} ~ '^1[0-9]{10}$' then right(${digits}, 10) when ltrim(${column}) like '+%' then '+' || ${digits}
+    when length(${digits}) = 10 then ${digits} end)`;
+};
 
 // One card per friend: a customer on a plan whose phone an open referral names. A phone that already converted or
 // paid a referral is settled (creditReferralOnFirstService pays once per phone). Profiles that share the phone are
-// one friend: the first one that joined.
+// one friend: the first one that joined. A household never refers itself.
 async function listJoinedReferrals(conn = db, { customerId = null } = {}) {
   const friends = conn('customers').whereNull('deleted_at').whereRaw(inbound.ON_PLAN_SQL)
-    .whereRaw(`length(${last10('phone')}) = 10`)
+    .whereRaw(`${phoneKey('phone')} is not null`)
     .modify((qb) => {
       if (INTERNAL_TEST_CUSTOMERS.length) {
         qb.whereNotIn(conn.raw("lower(coalesce(first_name, '') || ' ' || coalesce(last_name, ''))"), INTERNAL_TEST_CUSTOMERS);
       }
     })
-    .select(conn.raw(`distinct on (${last10('phone')}) id, first_name, last_name, waveguard_tier, monthly_rate, ${last10('phone')} as digits`))
-    .orderByRaw(`${last10('phone')}, created_at, id`);
+    .select(conn.raw(`distinct on (${phoneKey('phone')}) id, first_name, last_name, phone, email, account_id, waveguard_tier, monthly_rate, ${phoneKey('phone')} as phone_key`))
+    .orderByRaw(`${phoneKey('phone')}, created_at, id`);
   const rows = await conn('referrals as r')
-    .join(friends.as('f'), 'f.digits', conn.raw(last10('r.referee_phone')))
+    .join(friends.as('f'), 'f.phone_key', conn.raw(phoneKey('r.referee_phone')))
     .join('customers as m', 'm.id', 'r.referrer_customer_id')
     .whereNull('m.deleted_at')
-    .whereRaw(`${last10('m.phone')} <> f.digits`)
     .whereIn('r.status', engine.CONVERTIBLE_STATUSES)
     .whereNull('r.converted_at')
-    .whereNotExists(conn('referrals as o').whereRaw(`${last10('o.referee_phone')} = f.digits`)
+    .whereNotExists(conn('referrals as o').whereRaw(`${phoneKey('o.referee_phone')} = f.phone_key`)
       .where((q) => q.whereNotNull('o.converted_at').orWhere('o.first_service_completed', true)).select(conn.raw('1')))
     .modify((qb) => { if (customerId) qb.where('f.id', customerId); })
     .orderBy('r.created_at', 'asc')
     .select('f.id as customer_id', 'f.first_name', 'f.last_name', 'f.waveguard_tier', 'f.monthly_rate',
       'r.id as referral_id', 'r.promoter_id', 'r.referrer_customer_id', 'r.created_at',
-      'm.first_name as member_first', 'm.last_name as member_last');
+      'm.first_name as member_first', 'm.last_name as member_last',
+      conn.raw('to_jsonb(f) as friend'), conn.raw("jsonb_build_object('id', m.id, 'account_id', m.account_id, 'phone', m.phone, 'email', m.email) as member"));
   const cards = new Map();
-  for (const row of rows) {
+  for (const row of rows.filter((r) => !inbound.sameHousehold(r.friend, r.member))) {
     const card = cards.get(row.customer_id) || {
       customerId: row.customer_id, name: tidyName(`${row.first_name || ''} ${row.last_name || ''}`) || 'a new customer',
       tier: row.waveguard_tier, monthlyRate: Number(row.monthly_rate), referrals: [],

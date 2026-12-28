@@ -965,7 +965,7 @@ jest.mock('../services/customer-credit', () => ({
       expect(postCreditMovement).toHaveBeenCalledTimes(2);
     });
 
-    test('stays quiet for a settled phone, a rejected referral, an archived friend and the referrer themselves', async () => {
+    test('stays quiet for a settled phone, a rejected referral, an archived friend, the referrer\'s own household and another country\'s number', async () => {
       const paid = await tom();
       await refer(paid.phone, { status: 'signed_up', converted_at: new Date() });
       await refer(paid.phone);
@@ -973,7 +973,18 @@ jest.mock('../services/customer-credit', () => ({
       await refer((await tom({ deleted_at: new Date() })).phone);
       await db('customers').where({ id: jane.id }).update(plan);
       await refer(jane.phone);
+      await refer((await tom({ account_id: jane.account_id })).phone);
+      await db('customers').where({ id: jane.id }).update({ email: 'jane@example.com' });
+      await refer((await tom({ email: 'Jane@example.com' })).phone);
+      await tom({ phone: '+12079460958' });
+      await refer('+442079460958');
       await expect(joined.syncReferralJoinedBells()).resolves.toEqual(none);
+    });
+
+    test('a friend with a number from another country is matched by the full number', async () => {
+      await tom({ phone: '+44 20 7946 0958' });
+      await refer('+442079460958');
+      await expect(joined.syncReferralJoinedBells()).resolves.toEqual({ ...none, raised: 1 });
     });
 
     test('two members who gave the same friend, a milestone and rewards paid at once are left to the Queue', async () => {
