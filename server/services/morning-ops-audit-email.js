@@ -24,6 +24,7 @@ const { numberSection } = require('./number-checks');
 const { emailTitle: lsaTitle } = require('./ads/lsa-simulation');
 const { loadNightWorkerLines } = require('./night-worker-lines');
 const { loadAgentLines } = require('./agent-lines');
+const { readDashboard } = require('./dashboard-reader');
 
 const SEND_MARKER_KEY = 'morning-ops-audit-email';
 const AUTO_DISPATCH_MARKER_KEY = 'auto-dispatch-audit-email';
@@ -257,9 +258,9 @@ function extractMetaLines(checks, isFriday, nowDate) {
 
 const SEEN_LIST_BROKE = { key: 'seen_items', label: 'What you have already seen', ok: false, error: 'not readable, so everything open is listed', items: [], meta: {} };
 
-function composeMorningOpsAuditEmail({ checks: ran, isFriday, priorState, autoDispatchNote, nightLines = [], agentLines: fromAgents, nowDate = new Date() }) {
+function composeMorningOpsAuditEmail({ checks: ran, isFriday, priorState, autoDispatchNote, nightLines = [], agentLines: fromAgents, readerLines, nowDate = new Date() }) {
   const checks = priorState?.unreadable ? [...ran, SEEN_LIST_BROKE] : ran;
-  const agentLines = [fromAgents, numberSection(ran)].flat().filter(Boolean);
+  const agentLines = [fromAgents, numberSection(ran), readerLines].flat().filter(Boolean);
   const allItems = checks.flatMap((c) => c.items || []);
   const brokenChecks = checks.filter((c) => !c.ok);
   const selection = selectSurfacedItems(allItems, priorState);
@@ -319,6 +320,7 @@ const DEFAULT_DEPS = {
   loadCrossCheck: loadAutoDispatchCrossCheck,
   loadNightLines: loadNightWorkerLines,
   loadAgentLines,
+  readDashboard,
   stampSentToday,
   saveState: saveBaselineState,
 };
@@ -336,7 +338,8 @@ async function runMorningOpsAuditEmail(opts = {}) {
     deps.loadNightLines(conn, nowDate),
     deps.loadAgentLines(conn, nowDate),
   ]);
-  const composed = composeMorningOpsAuditEmail({ checks, isFriday, priorState, autoDispatchNote, nightLines, agentLines, nowDate });
+  const readerLines = await deps.readDashboard(conn, nowDate, checks);
+  const composed = composeMorningOpsAuditEmail({ checks, isFriday, priorState, autoDispatchNote, nightLines, agentLines, readerLines, nowDate });
   if (isDisabled()) {
     logger.info(`[morning-ops-audit] disabled — would send "${composed.subject}"`);
     return { skipped: 'disabled', ...composed };
