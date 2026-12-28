@@ -180,7 +180,7 @@ describe('auth — fail closed', () => {
 
 describe('no request limit for the Claude key', () => {
   const request = (token, originalUrl = '/api/mcp-admin') => ({ originalUrl, headers: token ? { authorization: `Bearer ${token}` } : {} });
-  const { hasSignedMcpAdminKey } = mcpAdminRouter;
+  const { isClaudeKeyRequest } = require('../middleware/rate-limit-key');
 
   test('the 61st and later requests in a minute are still answered', async () => {
     const statuses = [];
@@ -189,21 +189,20 @@ describe('no request limit for the Claude key', () => {
   });
 
   test('the global limiter skips the signed key on this endpoint only', () => {
-    expect(hasSignedMcpAdminKey(request(ownerKey()))).toBe(true);
-    expect(hasSignedMcpAdminKey(request(ownerKey(), '/api/admin/customers'))).toBe(false);
-    expect(hasSignedMcpAdminKey(request(ownerKey(), '/api/mcp-admin-other'))).toBe(false);
+    expect(isClaudeKeyRequest(request(ownerKey()))).toBe(true);
+    expect(isClaudeKeyRequest(request(ownerKey(), '/api/admin/customers'))).toBe(false);
+    expect(isClaudeKeyRequest(request(ownerKey(), '/api/mcp-admin-other'))).toBe(false);
     const source = require('fs').readFileSync(require('path').join(__dirname, '../index.js'), 'utf8');
-    expect(source.match(/const limiter = rateLimit\([\s\S]*?\n}\);/)?.[0]).toMatch(/\|\| hasSignedMcpAdminKey\(req\)/);
+    expect(source.match(/const limiter = rateLimit\([\s\S]*?\n}\);/)?.[0]).toContain('|| isClaudeKeyRequest(req)');
   });
 
   test('a screen read_admin_data opens does not count against the owner\'s own login; a forged marker still does', () => {
-    const { ADMIN_READ_HEADER, adminReadMarkerValue, isAdminReadRequest } = require('../utils/redact-request-url');
+    const { ADMIN_READ_HEADER, adminReadMarkerValue } = require('../utils/redact-request-url');
     const call = (marker, remoteAddress) => ({ method: 'GET', headers: { [ADMIN_READ_HEADER]: marker }, socket: { remoteAddress } });
-    expect(isAdminReadRequest(call(adminReadMarkerValue([2]), '127.0.0.1'))).toBe(true);
-    expect(isAdminReadRequest(call('guessed', '127.0.0.1'))).toBe(false);
-    expect(isAdminReadRequest(call(adminReadMarkerValue([2]), '203.0.113.9'))).toBe(false);
-    const source = require('fs').readFileSync(require('path').join(__dirname, '../index.js'), 'utf8');
-    expect(source.match(/const limiter = rateLimit\([\s\S]*?\n}\);/)?.[0]).toContain("|| (req.method === 'GET' && isAdminReadRequest(req))");
+    expect(isClaudeKeyRequest(call(adminReadMarkerValue([2]), '127.0.0.1'))).toBe(true);
+    expect(isClaudeKeyRequest(call('guessed', '127.0.0.1'))).toBe(false);
+    expect(isClaudeKeyRequest(call(adminReadMarkerValue([2]), '203.0.113.9'))).toBe(false);
+    expect(isClaudeKeyRequest({ ...call(adminReadMarkerValue([2]), '127.0.0.1'), method: 'POST' })).toBe(false);
   });
 
   test.each([
@@ -212,7 +211,7 @@ describe('no request limit for the Claude key', () => {
     ['a key signed with another secret', signMcpAdminKey({ technicianId: OWNER.id, tokenVersion: 3, jti: 'x' }, 'not-the-secret')],
     ['an expired key', jwt.sign({ type: 'mcp_read', technicianId: OWNER.id, tokenVersion: 3, jti: 'old', exp: 1 }, SECRET)],
   ])('%s still counts against the global limiter', (_label, token) => {
-    expect(hasSignedMcpAdminKey(request(token))).toBe(false);
+    expect(isClaudeKeyRequest(request(token))).toBe(false);
   });
 });
 

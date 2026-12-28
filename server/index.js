@@ -452,10 +452,9 @@ app.use(staffMaintenance);
 const {
   rateLimitKey,
   unauthenticatedAuthLimitKey,
+  isClaudeKeyRequest,
 } = require('./middleware/rate-limit-key');
 
-const { hasSignedMcpAdminKey } = require('./routes/mcp-admin');
-const { isAdminReadRequest } = require('./utils/redact-request-url');
 const limiter = rateLimit({
   windowMs: config.rateLimit.windowMs,
   max: config.rateLimit.max,
@@ -467,10 +466,8 @@ const limiter = rateLimit({
   // its own soft ATTRIBUTION budget and always redirects.
   skip: (req) => process.env.NODE_ENV !== 'production'
     || (req.method === 'GET' && String(req.originalUrl || '').startsWith('/api/public/newsletter/e/'))
-    // The owner's Claude key is unlimited (owner 2026-12-28), and so are the screens it opens: read_admin_data
-    // calls this server back on the owner's login, which would use up the allowance his own portal runs on.
-    || hasSignedMcpAdminKey(req)
-    || (req.method === 'GET' && isAdminReadRequest(req)),
+    // The owner's Claude key is unlimited (owner 2026-12-28).
+    || isClaudeKeyRequest(req),
 });
 // The disabled payer-statement-pay surface must ALWAYS look like Not Found —
 // even ahead of the global /api/ limiter — so an IP that already exhausted the

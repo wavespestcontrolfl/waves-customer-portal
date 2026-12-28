@@ -445,19 +445,7 @@ async function mcpAdminAuth(req, res, next) {
 }
 
 // The Claude key has no request limit (owner 2026-12-28: "Just make it
-// unlimited"): server/index.js skips the global /api limiter for these requests.
-// Anything on this path without a signed, unexpired key still counts there.
-function hasSignedMcpAdminKey(req) {
-  if (!/^\/api\/mcp-admin\/?(\?|$)/.test(req.originalUrl || '')) return false;
-  const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) return false;
-  try {
-    return Boolean(verifyMcpAdminKey(header.slice(7), config.jwt.secret));
-  } catch {
-    return false;
-  }
-}
-
+// unlimited"): middleware/rate-limit-key.js isClaudeKeyRequest skips the global one.
 router.post('/', mcpAdminAuth, (req, res) => createMcpRpc({
   tools: toolsFor(req.mcpActor),
   serverInfo: { name: 'waves-admin', version: '1.0.0' },
@@ -475,6 +463,5 @@ const mcpAdminPreParsers = [noStore, mcpAdminAuth, express.json({ limit: '64kb' 
 
 module.exports = router;
 module.exports.mcpAdminPreParsers = mcpAdminPreParsers;
-module.exports.hasSignedMcpAdminKey = hasSignedMcpAdminKey;
 module.exports.TOOL_FIELDS = TOOL_FIELDS;
 module.exports._private = { shapeAnswer, capStrings, toolsFor, SERVER_INSTRUCTIONS, CALENDAR_DAY_PATHS };
