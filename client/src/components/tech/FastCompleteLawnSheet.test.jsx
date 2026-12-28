@@ -2465,6 +2465,25 @@ describe('weed spots and the spot area', () => {
     for (const id of [P_LEAD, P_CERT]) expect(sentProduct(id).areaValue).toBeUndefined();
   });
 
+  test.each([
+    ['Spot treatment', 'spot_treatment'],
+    ['Broadcast spray', 'broadcast_spray'],
+  ])('a surfactant the program has no line for goes in its product\'s tank and follows its gallons: %s', async (label, method) => {
+    const catalog = [
+      { id: P_LEAD, name: 'Celsius WG', category: 'herbicide', formulation: 'WG', default_rate_per_1000: 0.085, default_unit: 'oz', inventory_on_hand: 5 },
+      { id: P_SURF, name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant', formulation: 'SL', default_rate: 0.32, default_unit: 'fl_oz/gal' },
+      ...CATALOG,
+    ];
+    const ctx = weedContext(null, { plannedProducts: { source: 'plan', items: [PLANNED[0]], month: 10, weedMix: null, addOns: [] } });
+    await openSheet({ request: makeRequest({ ctx }), props: { catalog } });
+    fireEvent.click(surfactantBox('Celsius WG'));
+    pickMethod(editorFor('Celsius WG'), label);
+    pressGallons('4');
+    await analyzeAndComplete();
+    expect(sentProduct(P_LEAD)).toMatchObject({ applicationMethod: method });
+    expect(sentProduct(P_SURF)).toMatchObject({ applicationMethod: method, totalAmount: 1.28, amountUnit: 'fl_oz', rate: 0.32, rateUnit: 'fl_oz/gal' });
+  });
+
   test('two products in one tank share its water: a product mixed in less water alone never goes down above its own rate', async () => {
     await open();
     // Blind calls for 1 gallon per 1,000 sq ft, the lead for 2. In the lead's 2 gallons, 4 gallons cover 2,000 sq ft: 0.149 x 2.

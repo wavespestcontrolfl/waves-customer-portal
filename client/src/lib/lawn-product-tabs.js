@@ -52,6 +52,16 @@ export function surfactantOf(catalog, monthIds) {
   return lawn.find((product) => month.includes(idOf(product.id))) || [...lawn].sort((a, b) => (onHandOf(b) || 0) - (onHandOf(a) || 0))[0] || null;
 }
 
+/**
+ * The rows with an added surfactant put down the way the products it goes in are, so it is in their tank and follows their gallons. A way the
+ * technician picked for it stands, and so does its own when one of them goes down that way.
+ */
+export function withSurfactantMethod(rows) {
+  const methods = rows.filter(takesSurfactant).map((row) => row.method).filter(Boolean);
+  if (!methods.length) return rows;
+  return rows.map((row) => (row.added && !row.methodPicked && isSurfactant(row.product) && !methods.includes(row.method) ? { ...row, method: methods[0] } : row));
+}
+
 // The portal's calculator mixes a lawn spray in this much water when its label gives none (product-use-rates.js).
 const USUAL_WATER = 2;
 const isSpread = (row) => normalizeApplicationMethod(row.method) === 'granular_broadcast';

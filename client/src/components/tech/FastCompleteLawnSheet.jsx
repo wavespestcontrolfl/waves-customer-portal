@@ -146,7 +146,7 @@ import { newSodOf, sodLineOf, sodRowNote, sodWords, splitHeldPlanned } from '../
 import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import { surfactantSpotPlan, tankWarningsForRow } from '../../lib/lawn-tank-warnings';
 import { MAX_GALLONS, convertAmount, gallonsDose, gallonsOf, isGallonSpot, withLawnGallons } from '../../lib/lawn-weed-gallons';
-import { inSharedWater, surfactantOf, takesSurfactant, tankKeyOf } from '../../lib/lawn-product-tabs';
+import { inSharedWater, surfactantOf, takesSurfactant, tankKeyOf, withSurfactantMethod } from '../../lib/lawn-product-tabs';
 import LawnProductTabs, { VisitProducts } from './LawnProductTabs';
 import { areaRateOf, tankRateOf } from '../../lib/spray-gallons';
 import { MOST_LAWN_GALLONS, atLawnSize, dialText, inUsageUnit, lawnRateText, lawnSizeWarnings, lawnTank, rateWorkedOut, spotAmountText, visitLawnSqft } from '../../lib/lawn-sheet-rows';
@@ -916,7 +916,8 @@ const figuringArea = (row, lawnSqft) => {
 function derivedSurfactantAmount(row, area) {
   const plan = surfactantSpotPlan(row);
   if (!plan || row.dimension !== 'liquid') return null;
-  const gallons = (area / 1000) * plan.carrier;
+  // The gallons picked for its tank, else what the area takes.
+  const gallons = row.sprayedGallons || row.gallonsOther ? gallonsOf(row, MOST_LAWN_GALLONS) || 0 : (area / 1000) * plan.carrier;
   const inFlOz = plan.flOzPerGal * gallons;
   const shown = row.unitPicked
     ? { amount: convertAmount(inFlOz, 'fl_oz', row.amountUnit, row.dimension), unit: row.amountUnit }
@@ -1024,6 +1025,8 @@ function withTankGallons(rows) {
     if (!mate) return row;
     const shared = { sprayedGallons: mate.sprayedGallons, gallonsOther: mate.gallonsOther };
     if (row.spotRule) return { ...row, ...shared };
+    // A surfactant is a share of the tank, worked out from its gallons (derivedSurfactantAmount).
+    if (surfactantSpotPlan(row)) return { ...row, ...shared, totalAmount: '', fromPlan: false, rateChanged: true };
     const tank = tankOf(row);
     return tank ? { ...row, ...lawnGallonsPatch(inUsageUnit(row), tank, shared), fromPlan: false, rateChanged: true } : row;
   });
@@ -1974,7 +1977,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   const areas = liveCtx.troubleAreas;
   const rows = useMemo(
     () => {
-      const sized = inSharedWater(products.rows.map((row) => atLawnSize(row, lawnSqft, propertyAreas.wholeLawn)));
+      const sized = inSharedWater(withSurfactantMethod(products.rows).map((row) => atLawnSize(row, lawnSqft, propertyAreas.wholeLawn)));
       const spotted = sized.map((row) => withSpotRules(row, { spotRules: ctx.spotRules, weedMix, lawnSqft }));
       return withLawnGallons(withTankGallons(spotted), lawnSqft).map((row) => withDerivedAmount(row, lawnSqft));
     },
