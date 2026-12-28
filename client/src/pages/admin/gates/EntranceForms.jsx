@@ -7,14 +7,15 @@ import { adminFetch } from '../../../utils/admin-fetch';
 import { KINDS, bodyOf, formOf, gatesPath, isChanged, mapHref, ownBodyOf, reason } from './gateWords';
 
 const addEntrance = (hoodId, form, own) => adminFetch(`${gatesPath(own)}/${hoodId}/entries`, { method: 'POST', body: JSON.stringify((own ? ownBodyOf : bodyOf)(form)) });
-const changeEntrance = ({ id, code }, form, own) => adminFetch(`${gatesPath(own)}/entries/${id}`, { method: 'PATCH', body: JSON.stringify(own ? ownBodyOf(form, code) : bodyOf(form)) });
+const changeEntrance = (id, form, own) => adminFetch(`${gatesPath(own)}/entries/${id}`, { method: 'PATCH', body: JSON.stringify((own ? ownBodyOf : bodyOf)(form)) });
 const retireEntrance = (id) => adminFetch(`/admin/neighborhood-access/entries/${id}`, { method: 'PATCH', body: JSON.stringify({ action: 'retire' }) });
 
 const blank = (first) => ({ gateLabel: first ? 'Main gate' : '', accessType: 'keypad', code: '', instructions: '', gateLocation: '', unconfirmed: false });
 
 // A technician's have a name and a keypad code: the kind, the instructions and the map point are the office's.
 function EntranceFields({ form, own, onChange }) {
-  const typed = (key) => (event) => onChange({ ...form, [key]: event.target.value });
+  // A leading space never gets in, so a box of spaces is an empty one and the browser asks for it.
+  const typed = (key) => (event) => onChange({ ...form, [key]: event.target.value.trimStart() });
   const box = (key, props) => <Input value={form[key]} onChange={typed(key)} autoComplete="off" {...props} />;
   return (
     <>
@@ -26,9 +27,9 @@ function EntranceFields({ form, own, onChange }) {
           </Select>
         </Field>}
       </div>
-      {form.accessType === 'keypad' ? <Field label="Code">{box('code', { maxLength: 100 })}</Field> : (
+      {form.accessType === 'keypad' ? <Field label="Code">{box('code', { maxLength: 100, required: true })}</Field> : (
         <Field label="How to get in" help={form.accessType === 'pass' ? 'Never the pass or QR code itself.' : undefined}>
-          <Textarea rows={3} value={form.instructions} onChange={typed('instructions')} maxLength={1000} />
+          <Textarea rows={3} value={form.instructions} onChange={typed('instructions')} maxLength={1000} required />
         </Field>
       )}
       {!own && <Field label="Map point for directions">{box('gateLocation', { maxLength: 2048, placeholder: 'Google Maps link or 27.4321, -82.4567' })}</Field>}
@@ -39,16 +40,18 @@ function EntranceFields({ form, own, onChange }) {
 // Where the boxes of a new entrance are kept. The others are under their own id, from the first thing typed in them.
 const NEW = 'new';
 
-// What Save sends. A neighborhood has one map point, so an entrance that gives it up goes before one that takes it.
+// What Save sends. A neighborhood has one map point, so an entrance that gives it up goes before one that takes it. Each has
+// the `name` its card shows, for a refusal.
 function changesOf(hoodId, changed, drafts, added, own) {
-  const edits = changed.map((entry) => ({ key: entry.id, form: drafts[entry.id], send: () => changeEntrance(entry, drafts[entry.id], own) }));
+  const edits = changed.map((entry) => ({ key: entry.id, name: entry.gateLabel, form: drafts[entry.id], send: () => changeEntrance(entry.id, drafts[entry.id], own) }));
   const pinned = ({ form }) => Boolean(form.gateLocation.trim());
   return [...edits.filter((edit) => !pinned(edit)), ...edits.filter(pinned),
-    ...(added ? [{ key: NEW, form: drafts[NEW], send: () => addEntrance(hoodId, drafts[NEW], own) }] : [])];
+    ...(added ? [{ key: NEW, name: drafts[NEW].gateLabel.trim() || 'New entrance', send: () => addEntrance(hoodId, drafts[NEW], own) }] : [])];
 }
 
-/** `adding` shows only the boxes of a new entrance. `onDone` after everything was saved, `onBack` for the way out. */
-export default function EntranceForms({ hood: { id, entries: all }, own = false, adding, ask, onUnsaved, onChanged, onDone, onBack }) {
+/** `adding` shows only the boxes of a new entrance. `onDone` after everything was saved, `onBack` for the way out. `once` lets one
+ *  thing at a time happen to the neighborhood. */
+export default function EntranceForms({ hood: { id, entries: all }, own = false, adding, ask, once, onUnsaved, onChanged, onDone, onBack }) {
   const entries = own ? all.filter(({ accessType }) => accessType === 'keypad') : all;
   const [start] = useState(() => blank(!all.length));
   const [drafts, setDrafts] = useState(adding ? { [NEW]: start } : {});
@@ -59,24 +62,29 @@ export default function EntranceForms({ hood: { id, entries: all }, own = false,
   const unsaved = changed.length > 0 || added;
   useEffect(() => { onUnsaved(unsaved); return () => onUnsaved(false); }, [unsaved, onUnsaved]);
 
-  const save = async (event) => {
+  const save = (event) => {
     event.preventDefault();
-    setState({ busy: 'save' });
-    const changes = changesOf(id, changed, drafts, added, own);
-    const saved = [];
-    try {
-      for (const { key, send } of changes) { await send(); saved.push(key); }
-    } catch (error) {
-      if (saved.length) await onChanged();
-      for (const key of saved) setDraft(key);
-      setState({ failed: 'save', why: `${changes[saved.length].form.gateLabel.trim() || 'New entrance'} was not saved. ${reason(error)}` });
-      return;
-    }
-    await onChanged();
-    onDone();
+    return once(async () => {
+      setState({ busy: 'save' });
+      const changes = changesOf(id, changed, drafts, added, own);
+      const saved = [];
+      try {
+        for (const { key, send } of changes) { await send(); saved.push(key); }
+      } catch (error) {
+        const { key, name } = changes[saved.length];
+        // Changed or retired by somebody else meanwhile (409), or gone (404): what is on file is read again.
+        if (saved.length || [404, 409].includes(error.status)) await onChanged();
+        // Another code is on file by now: its box shows that one, not what was typed over the old one.
+        for (const settled of error.code === 'entry_changed' ? [...saved, key] : saved) setDraft(settled);
+        setState({ failed: 'save', why: `${name} was not saved. ${reason(error)}` });
+        return;
+      }
+      await onChanged();
+      onDone();
+    });
   };
 
-  const retire = async (entry) => {
+  const retire = (entry) => once(async () => {
     if (!(await ask(`Retire ${entry.gateLabel}? It stops showing to staff and is kept for history.`, { confirmLabel: 'Retire' }))) return;
     setState({ busy: entry.id });
     try {
@@ -87,7 +95,7 @@ export default function EntranceForms({ hood: { id, entries: all }, own = false,
     } catch (error) {
       setState({ failed: entry.id, why: `Not retired. ${reason(error)}` });
     }
-  };
+  });
 
   // Its empty Name would hold back Save for the others.
   const dropNew = async () => { if (!added || await ask('Drop the new entrance?', { confirmLabel: 'Drop' })) setDraft(NEW); };

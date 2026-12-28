@@ -1,21 +1,20 @@
 // admin-ui-standard: v1
 // Codes customers gave in a text, a call or an email. The office reads each beside the customer's own words, then saves it.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   CodeFields, bodyFromDraft, draftFromRow, kindLabel, phoneLabel, sourceLabel, visitChoices,
 } from '../../../components/admin/AccessCodePanels';
 import { InfoSheet, OpenRow, RowCard } from '../../../components/protocols/SheetRows';
 import { ActionFeedback, Button } from '../../../components/ui';
+import { useAdminDialogs } from '../../../hooks/useAdminDialogs';
+import useOneAtATime from '../../../hooks/useOneAtATime';
 import { adminFetch } from '../../../utils/admin-fetch';
 import useOfficeList, { readPages } from '../followUps/useOfficeList';
 import PickSearch from './PickSearch';
 import { reason } from './gateWords';
 
-const askCodes = () => readPages('/admin/access-codes/found', ['items']).catch((error) => {
-  // Switched off, or not for this person: no code waits here.
-  if ([403, 404].includes(error.status)) return { items: [] };
-  throw error;
-});
+const askCodes = () => readPages('/admin/access-codes/found', ['items']);
 const saveCode = (id, body) => adminFetch(`/admin/access-codes/${id}/accept`, { method: 'POST', body: JSON.stringify(body) });
 const dismissCode = (id) => adminFetch(`/admin/access-codes/${id}/dismiss`, { method: 'POST' });
 const linkCode = (id, customerId) => adminFetch(`/admin/access-codes/${id}/link`, { method: 'POST', body: JSON.stringify({ customerId }) });
@@ -40,10 +39,13 @@ function startOf(row) {
   return { choices, draft, ready: draft.life === 'visit' ? Boolean(draft.scheduledServiceId) || !choices.length : Boolean(homeOf(row)) };
 }
 
-// Sends one thing at a time, then does `after`, so a row that was settled is gone before its buttons are free.
+// Sends one thing at a time, then does `after`, so a row that was settled is gone before its buttons are free. `sure` can still stop
+// it: a question, asked under the same hold, so that a second tap does not ask it again.
 function useSend(after) {
   const [state, setState] = useState({}); // { busy, failed }
-  const send = async (button, ask, refused) => {
+  const once = useOneAtATime();
+  const send = (button, ask, refused, sure = () => true) => once(async () => {
+    if (!(await sure())) return;
     setState({ busy: button });
     try {
       await ask();
@@ -52,14 +54,17 @@ function useSend(after) {
     } catch (error) {
       setState({ failed: `${refused} ${reason(error)}` });
     }
-  };
+  });
   return { ...state, send };
 }
 
-function SaveForm({ row, onSaved }) {
-  const { choices, draft: start } = startOf(row);
+// `onUnsaved` hears whether something was changed here that Save has not sent yet.
+function SaveForm({ row, onSaved, onUnsaved }) {
+  const [{ choices, draft: start }] = useState(() => startOf(row));
   const [draft, setDraft] = useState(start);
   const { busy, failed, send } = useSend(onSaved);
+  const unsaved = JSON.stringify(draft) !== JSON.stringify(start);
+  useEffect(() => { onUnsaved(unsaved); return () => onUnsaved(false); }, [unsaved, onUnsaved]);
   return (
     <div className="space-y-4">
       <CodeFields idPrefix="message-code" draft={draft} setDraft={setDraft} choices={choices} busy={Boolean(busy)} homes={row.propertyChoices} needHome={!homeOf(row)} />
@@ -93,13 +98,21 @@ function LinkForm({ row, onLinked }) {
 
 function CodeSheet({ row, onSaved, onLinked, onClose }) {
   const { customerId, code, instructions, sourceQuote } = row;
+  const [unsaved, setUnsaved] = useState(false);
+  const { ask, dialog } = useAdminDialogs();
+  const navigate = useNavigate();
+  // What was typed is not dropped without a question: on the way out, and on the way to the customer.
+  const leave = async (then) => { if (!unsaved || await ask('Leave without saving?', { confirmLabel: 'Leave' })) then(); };
+  const profile = `/admin/customers?customerId=${customerId}`;
+  const opens = unsaved ? { onOpen: () => leave(() => navigate(profile)) } : { to: profile };
   return (
-    <InfoSheet title={sourceLabel(row)} swipeToClose={false} onClose={onClose}>
+    <InfoSheet title={sourceLabel(row)} swipeToClose={false} onClose={() => leave(onClose)}>
+      {dialog}
       <RowCard>
-        <OpenRow name={whoOf(row)} {...(customerId ? { to: `/admin/customers?customerId=${customerId}` } : { note: instructions, value: code })} />
+        <OpenRow name={whoOf(row)} {...(customerId ? opens : { note: instructions, value: code })} />
         {sourceQuote && <li className="whitespace-pre-line break-words px-4 py-3 text-14">{quoted(sourceQuote)}</li>}
       </RowCard>
-      {customerId ? <SaveForm key={row.updatedAt} row={row} onSaved={onSaved} /> : <LinkForm row={row} onLinked={onLinked} />}
+      {customerId ? <SaveForm key={row.updatedAt} row={row} onSaved={onSaved} onUnsaved={setUnsaved} /> : <LinkForm row={row} onLinked={onLinked} />}
     </InfoSheet>
   );
 }
@@ -108,15 +121,18 @@ const noteOf = (row) => [
   kindLabel(row.kind), row.life === 'visit' && 'one visit', row.propertyChoices.length > 1 && homeOf(row)?.label,
 ].filter(Boolean).join(', ');
 
-// Its first button does all of it when nothing is left to choose. Otherwise it opens the code, as its name does.
+// Its first button does all of it when nothing is left to choose. Otherwise it opens the code, as its name does. Dismiss asks first:
+// a dismissed code does not come back. The question is the row's own, so it goes when the row changes.
 function CodeRow({ row, onOpen, onChanged }) {
   const { busy, failed, send } = useSend(onChanged);
+  const { ask, dialog } = useAdminDialogs();
   const { id, customerId, suggestedCustomer: maybe, code, instructions, sourceQuote } = row;
   const { draft, ready } = startOf(row);
   const save = () => (ready ? send('Save', () => saveCode(id, bodyFromDraft(draft, row)), 'Not saved.') : onOpen());
   const link = () => (maybe ? send('Link', () => linkCode(id, maybe.id), 'Not linked.') : onOpen());
   const [first, act] = customerId ? ['Save', save] : ['Link', link];
   const who = whoOf(row);
+  const dismiss = () => send('Dismiss', () => dismissCode(id), 'Not dismissed.', () => ask(`Dismiss the code from ${who}?`, { confirmLabel: 'Dismiss' }));
   return (
     <OpenRow name={who} value={code} onOpen={onOpen} expanded
       note={<>
@@ -127,12 +143,12 @@ function CodeRow({ row, onOpen, onChanged }) {
       action={(
         <span className="flex w-24 shrink-0 flex-col gap-2">
           <Button aria-label={`${first} the code from ${who}`} loading={busy === first} disabled={Boolean(busy)} onClick={act}>{first}</Button>
-          <Button variant="ghost" aria-label={`Dismiss the code from ${who}`} loading={busy === 'Dismiss'} disabled={Boolean(busy)}
-            onClick={() => send('Dismiss', () => dismissCode(id), 'Not dismissed.')}>Dismiss</Button>
+          <Button variant="ghost" aria-label={`Dismiss the code from ${who}`} loading={busy === 'Dismiss'} disabled={Boolean(busy)} onClick={dismiss}>Dismiss</Button>
         </span>
       )}>
       {sourceQuote && <p className="m-0 whitespace-pre-line break-words px-4 pb-3 text-14">{quoted(sourceQuote)}</p>}
       {failed && <ActionFeedback error className="px-4 pb-3">{failed}</ActionFeedback>}
+      {dialog}
     </OpenRow>
   );
 }
