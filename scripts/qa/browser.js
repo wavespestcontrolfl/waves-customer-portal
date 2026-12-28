@@ -50,6 +50,10 @@ async function previewServer(root, requestedUrl) {
 // On a phone the bottom tabs load their first page before they are tapped (`warmTab` on each page).
 const PHONE_TAB_PRELOADS = {
   '/admin/schedule': { services: [], technicians: [] },
+  '/admin/schedule/reminders': { reminders: [] },
+  '/admin/schedule/held-visits': { heldVisits: [] },
+  '/admin/schedule/unassigned': { visits: [] },
+  '/admin/schedule/recurring-alerts': { alerts: [] },
   '/admin/communications/log': { messages: [] },
   '/admin/communications/blocked-numbers': { numbers: [] },
   '/admin/leads': { leads: [], total: 0 },

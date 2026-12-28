@@ -108,6 +108,10 @@ async function main() {
       ], stats: [] };
       // A phone loads its other tabs' first lists in the background.
       else if (api === '/admin/schedule') body = { date: url.searchParams.get('date'), services: [], technicians: [] };
+      else if (api === '/admin/schedule/reminders') body = { reminders: [] };
+      else if (api === '/admin/schedule/held-visits') body = { heldVisits: [] };
+      else if (api === '/admin/schedule/unassigned') body = { visits: [] };
+      else if (api === '/admin/schedule/recurring-alerts') body = { alerts: [] };
       else if (api === '/admin/leads') body = { leads: [], total: 0 };
       else if (api === '/admin/communications/log') body = { messages: [], page: 1, hasMore: false };
       else if (api === '/ai/admin/calls') body = { calls: [] };
