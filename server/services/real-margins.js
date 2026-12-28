@@ -22,6 +22,7 @@ const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
 const { loadVisitRates } = require('./tech-cost-rates');
 const { monthWindow, officeLedgerCost } = require('./monthly-financial-snapshot');
 const jobCosting = require('./job-costing');
+const featureGates = require('../config/feature-gates');
 
 const PERIODS = [3, 12]; // months, the running one included
 // First match wins, so a specialty is found before the plain word it contains.
@@ -107,8 +108,9 @@ async function uncostedByRecord(db, rows) {
     .map((use) => ({ product_id: use.product_id, qty: use.quantity_applied, unit: use.quantity_unit, line: 0 }))]));
 }
 
-/** Today's cost card of every technician in the visits, or the owner's card for one who has none. */
+/** Today's cost card of every technician in the visits, or the owner's card for one who has none. No cards, so no Yours column, while job costing has them switched off. */
 async function cardsByTechnician(db, technicianIds, today) {
+  if (!featureGates.techCostRatesLive()) return new Map();
   const { resolveOwnerTechnician } = require('./ops-buyer-metrics');
   const owner = await resolveOwnerTechnician(db);
   const fallback = owner.id ? await loadVisitRates(db, owner.id, today) : null;
@@ -118,6 +120,16 @@ async function cardsByTechnician(db, technicianIds, today) {
 }
 
 const DEFAULT_DRIVE = { minutes: jobCosting.DEFAULT_DRIVE_MINUTES_PER_STOP, miles: jobCosting.DEFAULT_DRIVE_MILES_PER_STOP };
+
+/** A visit's time at a cost card. Pay and the vehicle are each rounded once, as job costing rounds them, then shared out. */
+function cardCents(card, onJob, drive) {
+  const hours = (onJob + drive.minutes) / 60;
+  const labor = Math.round((onJob / 60) * card.laborPerWorkedHourCents);
+  const van = Math.round(hours * card.vehicle.fixedPerWorkedHourCents);
+  const pay = Math.round(hours * card.laborPerWorkedHourCents);
+  const vehicle = Math.round((drive.miles * card.vehicle.perMileTenThousandths) / 100 + hours * card.vehicle.fixedPerWorkedHourCents);
+  return { labor, drive: pay - labor + vehicle - van, van };
+}
 
 /** One visit's minutes, and its time in cents on both bases. */
 function timeOf(visit, { rateOn, drives, cards, buyerRate }) {
@@ -136,11 +148,7 @@ function timeOf(visit, { rateOn, drives, cards, buyerRate }) {
     drive: drive.minutes,
     drove,
     tracked: drove && Boolean(leg),
-    yours: card && {
-      labor: Math.round((onJob / 60) * card.laborPerWorkedHourCents),
-      drive: Math.round((drive.minutes / 60) * card.laborPerWorkedHourCents + (drive.miles * card.vehicle.perMileTenThousandths) / 100),
-      van: Math.round(((onJob + drive.minutes) / 60) * card.vehicle.fixedPerWorkedHourCents),
-    },
+    yours: card && cardCents(card, onJob, drive),
     buyer: { labor: Math.round((onJob / 60) * buyerRate * 100), drive: Math.round((drive.minutes / 60) * buyerRate * 100), van: 0 },
   };
 }
@@ -245,8 +253,8 @@ async function catalogOf(db, visits, now) {
   const rows = await db('products_catalog as pc').leftJoin('vendor_pricing as vp', 'vp.id', 'pc.best_vendor_pricing_id').whereIn('pc.id', ids)
     .select('pc.id', 'pc.name', 'pc.best_price', 'pc.best_price_status', 'pc.best_vendor', 'pc.container_size', 'vp.price as vendor_price', 'vp.previous_price',
       eligibleVendorPricing(db('vendor_pricing').whereRaw('vendor_pricing.id = pc.best_vendor_pricing_id'), now).select(db.raw('true')).as('quote_stands'),
-      db.raw(`EXISTS (SELECT 1 FROM price_history ph WHERE ph.product_id = vp.product_id AND ph.vendor_id = vp.vendor_id
-        AND ph.price = vp.previous_price AND ph.quantity = vp.quantity) AS previous_same_pack`),
+      db.raw(`(SELECT ph.quantity FROM price_history ph WHERE ph.product_id = vp.product_id AND ph.vendor_id = vp.vendor_id
+        AND ph.price = vp.previous_price ORDER BY ph.recorded_at DESC LIMIT 1) = vp.quantity AS previous_same_pack`),
       db.raw("to_char(COALESCE(vp.last_checked_at, pc.best_price_updated_at) AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') as price_day"));
   return new Map(rows.map((row) => [row.id, row]));
 }
@@ -259,8 +267,10 @@ async function officeLine(db, visits, from) {
   const own = visits.filter((visit) => visit.month === month);
   const { startDate, endDate } = monthWindow(month);
   const booked = await officeLedgerCost(db, startDate, endDate);
-  // Whatever month its visit was in: a finished visit's costs hold it.
-  const carried = await officeLedgerCost(db, startDate, endDate, { visitIds: finished(db).whereNotNull('jc.scheduled_service_id').select('jc.scheduled_service_id') });
+  // Whatever month its visit was in: a finished visit's costs hold it, once they are as large as the bills tied to it.
+  const holders = finished(db).select('jc.scheduled_service_id').whereRaw(`jc.total_cost - jc.labor_cost - jc.drive_cost - jc.products_cost
+    >= (SELECT SUM(e.amount) FROM expenses e WHERE e.scheduled_service_id = jc.scheduled_service_id)`);
+  const carried = await officeLedgerCost(db, startDate, endDate, { visitIds: holders });
   const bills = (toCents(booked) - toCents(carried)) / 100;
   const { yours, buyer } = figures(own);
   const after = (basis) => basis && { kept: basis.kept, after: Math.round((basis.kept - bills) * 100) / 100 };

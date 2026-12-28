@@ -93,6 +93,7 @@ postgres('real margins (live Postgres)', () => {
   afterAll(async () => { if (database) await database.destroy(); });
 
   beforeEach(async () => {
+    process.env.GATE_TECH_COST_RATES = 'true';
     trx = await database.transaction();
     mockConnection = trx;
     customerId = randomUUID();
@@ -129,6 +130,12 @@ postgres('real margins (live Postgres)', () => {
     expect(mosquito.yours).toEqual(lawn.yours);
     expect(mosquito.buyer).toEqual(lawn.buyer);
     expect(margins).toMatchObject({ buyerRate: 30, reconciled: true });
+  });
+
+  it('has no Yours column while the cost cards are switched off', async () => {
+    await visit('2026-12-10', 'Lawn Care Service', { labor_cost: 40, total_cost: 40, revenue: 100 });
+    process.env.GATE_TECH_COST_RATES = 'false';
+    expect(serviceOf(await read(), 'lawn')).toMatchObject({ yours: null, buyer: { kept: 70 } });
   });
 
   it('charges the usual drive with no tracked trip, and none to a visit another one drove for', async () => {
@@ -241,7 +248,8 @@ postgres('real margins (live Postgres)', () => {
       id: productId, cost: 9.5, amounts: [{ unit: 'lb', amount: 16.5 }], uses: 3, unpriced: 1, price: 30, pack: '50 lb', previousPrice: 28.5, priceDate: '2026-12-02',
     })]);
     // An old price of another pack says nothing about this one.
-    await trx('price_history').where(history).update({ quantity: '25 lb' });
+    await trx('price_history').where(history).update({ quantity: '25 lb', recorded_at: '2026-12-01T12:00:00Z' });
+    await trx('price_history').insert({ ...history, recorded_at: '2026-01-01T12:00:00Z' }); // the same dollars for this pack, long before
     expect((await lines())[0]).toMatchObject({ price: 30, previousPrice: null });
     await trx('price_history').where({ product_id: productId }).update({ quantity: '50 lb' });
     // Each month has its own visits, costs and products, and they add up to the service.
@@ -275,9 +283,12 @@ postgres('real margins (live Postgres)', () => {
     await bill(10, { scheduled_service_id: id });
     await bill(7, { scheduled_service_id: await visit('2026-10-11', 'Lawn Care Service', { total_cost: 7 }) }); // billed the month after its visit
     expect((await read()).office).toMatchObject({ bills: 25, buyer: { kept: 70, after: 45 } });
+    // Until the visit's costs take the bill in, it stays with the office.
+    await bill(3, { scheduled_service_id: await visit('2026-11-13', 'Lawn Care Service', {}) });
+    expect((await read()).office).toMatchObject({ bills: 28, buyer: { kept: 70, after: 42 } });
     // A cancelled visit is not on the screen, so its bill stays with the office.
     await bill(5, { scheduled_service_id: await visit('2026-11-12', 'Lawn Care Service', { total_cost: 5 }, { scheduled: { status: 'cancelled' } }) });
-    expect((await read()).office).toMatchObject({ bills: 30, buyer: { kept: 70, after: 40 } });
+    expect((await read()).office).toMatchObject({ bills: 33, buyer: { kept: 70, after: 37 } });
   });
 
   it('adds product lines up to the booked cents of each visit', async () => {
