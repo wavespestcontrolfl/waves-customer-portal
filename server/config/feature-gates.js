@@ -1889,9 +1889,8 @@ const gates = {
   // Even when on, it only opens a PR for human review (never auto-merges).
   backlinkProfileSync: process.env.GATE_BACKLINK_PROFILE_SYNC === 'true',
 
-  // Hermes Worker — machine-to-machine claim/report contract for the Hermes
-  // (Docker) acquisition agent. Off in prod until the worker is deployed and
-  // HERMES_SERVICE_TOKEN is set; the auth middleware also fails closed without it.
+  // Sign-in for the outside uptime check (middleware/link-worker-auth.js, the MacBook Air); its own switch is
+  // GATE_HERMES_WATCHDOG. Named for Hermes, whose own doors were removed 2026-12-28.
   hermesWorker: isProd ? process.env.GATE_HERMES_WORKER === 'true' : true,
 
   // Link Prospect Outreach — master switch for the outreach lane: serves outreach

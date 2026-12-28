@@ -8444,38 +8444,15 @@ leaves the request pending, acks, and raises one deduped Billing bell
 `/api/admin/push/vapid-key` (GET; deliberate — the VAPID public key is
 public by protocol).
 `/api/health` (GET; liveness probe, no data).
-`/api/integrations/backlink-worker/claim` (GET) accepts `mode=draft|acquire`:
-`outreach` defaults to drafting and `signup` to acquisition. Drafting requires
-`GATE_OUTREACH_DRAFTER`; acquisition requests return an empty claim because
-execution is restricted to the in-process signup runner. That runner requires
-both authority/runner gates, a current executable free-path authority and a
-reserved daily slot; its citation executor claims signup lanes only. `/report` (POST) binds new leases
-to that authenticated provider and mode; a draft lease cannot report placement.
-The in-process browser must atomically begin the reserved submission before a
-placement report is accepted. Existing unstamped leases retain their report
-contract during rollout. Reports never establish `live` or `indexed` truth.
-`/api/integrations/*-worker` mounts (hermes workers; each authenticates
-via its own HMAC-signed header check inside the router — an
-unauthenticated internal route here is P0). `watchdog-worker` (GET
+`/api/integrations/watchdog-worker` (the outside uptime check on the MacBook
+Air; authenticates via an HMAC-signed header check inside the router — an
+unauthenticated internal route here is P0. The other `*-worker` doors, their
+keys and the shared bearer token were removed 2026-12-28) (GET
 `/status`, key `hermes_watchdog`, gate `GATE_HERMES_WATCHDOG`) serves the
 external agent watchdog a counts-only health snapshot — no customer data,
 no item titles, no error text (job_health.last_error is only digit-masked),
 no sub-read error messages; adding any free-text field is P0. `reasons` are
 count-free stable keys — a count inside a key re-pages one incident.
-`commitments-worker` (GET `/open`, key `hermes_commitments`, capability
-`commitments_read`, gate `GATE_HERMES_COMMITMENTS`) reads existing open Waves
-call commitments. HMAC only; backlink/watchdog keys and legacy bearer cannot
-read it. Dark gate precedes the global `/api/` limiter (`commitmentsDarkGuard`, mounted in server/index.js), the 30/minute IP limiter and auth/audit. Privacy
-headers cover every response. Strict offset/limit-only query, max 100 rows
-plus a has-more probe. Response includes obligation description, bounded
-verbatim evidence with source anchors, identifiers, deadlines, record version,
-and selected fulfillment hints; no contact fields, raw transcript, recording
-URL, full customer row, or unrestricted JSON. Quotes may themselves contain
-customer information: private case evidence only, never a shared wiki/log.
-Reads never refresh/extract/fulfill or send; existing HMAC nonce/audit writes
-remain. Failed audit finalization returns 503, not data. Coverage is stored
-open call commitments, not SMS/email completeness or freshly verified state.
-Offset pages are not a snapshot; absence cannot establish completion.
 Customer authentication (`server/routes/auth.js`, mounted at `/api/auth`):
 `POST /send-code`, `/verify-code`, `/refresh`, `/logout` are unauthenticated
 by definition. send-code and verify-code sit behind the `server/index.js`

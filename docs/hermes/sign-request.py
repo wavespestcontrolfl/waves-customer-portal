@@ -5,25 +5,17 @@ Usage (from a Hermes skill; read the secret in Python, never in shell — the
 dashboard's secret-redactor mangles secrets interpolated into shell commands):
 
     from sign_request import signed_headers
-    import requests, json
+    import requests
 
-    url = f"{PORTAL_URL}/api/integrations/backlink-worker/claim?type=outreach&n=5"
+    url = f"{PORTAL_URL}/api/integrations/watchdog-worker/status"
     r = requests.get(url, headers=signed_headers("GET", url))
-
-    url2 = f"{PORTAL_URL}/api/integrations/backlink-worker/report"
-    body = json.dumps(payload).encode()          # sign EXACTLY the bytes you send
-    r = requests.post(url2, data=body,
-                      headers={**signed_headers("POST", url2, body),
-                               "Content-Type": "application/json"})
 
 Contract (must match server/middleware/link-worker-auth.js):
   signature = HMAC-SHA256(secret,
       f"{timestamp}\n{nonce}\n{method}\n{canonical_target}\n{body_sha256}")
   canonical_target = path + "?" + query params sorted by key (percent-encoded);
   body_sha256 = sha256 of the RAW request bytes (empty-byte hash for GET).
-Key ids: "hermes" (backlink claim/report) reads /data/workspace/.waves-link-worker-secret;
-"hermes_vendor" (vendor price/login) reads /data/workspace/.waves-link-worker-secret-vendor;
-"hermes_watchdog" (agent watchdog /status) reads /data/workspace/.waves-link-worker-secret-watchdog.
+Key id: "hermes_watchdog" (agent watchdog /status) reads /data/workspace/.waves-link-worker-secret-watchdog.
 A key's secret comes from the portal's own env name instead (SECRET_ENV) when that is
 set: a host that runs under `railway run --service waves-customer-portal`, like the
 outside watchdog on the MacBook Air (ops/outside-watchdog/), keeps no copy on disk.
@@ -36,17 +28,11 @@ import time
 from urllib.parse import urlsplit, parse_qsl, quote
 
 SECRET_FILES = {
-    "hermes": "/data/workspace/.waves-link-worker-secret",
-    "hermes_vendor": "/data/workspace/.waves-link-worker-secret-vendor",
-    "hermes_commitments": "/data/workspace/.waves-link-worker-secret-commitments",
     "hermes_watchdog": "/data/workspace/.waves-link-worker-secret-watchdog",
 }
 # The env names the portal reads for the same keys (KEY_RECORDS secretEnv in
 # server/middleware/link-worker-auth.js; a test pins the two together).
 SECRET_ENV = {
-    "hermes": "LINK_WORKER_SECRET_HERMES",
-    "hermes_vendor": "LINK_WORKER_SECRET_HERMES_VENDOR",
-    "hermes_commitments": "LINK_WORKER_SECRET_HERMES_COMMITMENTS",
     "hermes_watchdog": "LINK_WORKER_SECRET_HERMES_WATCHDOG",
 }
 
