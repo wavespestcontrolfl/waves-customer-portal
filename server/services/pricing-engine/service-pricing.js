@@ -3,6 +3,7 @@
 // ============================================================
 const { validDateOnly } = require('../../utils/date-only');
 const { lawnTreatmentKey } = require('../../config/one-time-lawn-names');
+const { BED_BUG_HEAT_SERVICE_KEY } = require('../../utils/bed-bug-heat-service');
 const {
   GLOBAL, PROPERTY_TYPE_ADJ, PEST, LAWN_TIERS, LAWN_SOLD_TIERS, LAWN_PRICING_V2, BERMUDA_SUPPRESSION_COST_DEFAULTS, LAWN_BERMUDA_REMOVAL_SPRAYS_PER_YEAR, LAWN_FREQS,
   LAWN_TABLE_MAX_SQFT, LAWN_TRACK_DISPLAY, GRASS_TYPE_ALIASES, LAWN_ONE_LANE, LAWN_BRACKETS,
@@ -9645,6 +9646,9 @@ function buildBedBugHybridProtocol(heatProtocol) {
   };
 }
 
+// Heat and hybrid book their own catalog row; a chemical line carries no key and books the bed bug row by its engine key.
+const bedBugCatalogKey = (method) => (method === 'CHEMICAL' ? {} : { catalogServiceKey: BED_BUG_HEAT_SERVICE_KEY });
+
 function buildBedBugQuoteRequired(normalized, reason, warnings = []) {
   const label = `${bedBugMethodLabel(normalized.method)} — ${normalized.rooms} room(s) — Quote Required`;
   const detail = reason === 'PREP_REFUSED'
@@ -9652,6 +9656,7 @@ function buildBedBugQuoteRequired(normalized, reason, warnings = []) {
     : 'Inspection and custom quote required before treatment.';
   return {
     service: BED_BUG.service,
+    ...bedBugCatalogKey(normalized.method),
     label,
     method: normalized.method,
     rooms: normalized.rooms,
@@ -9683,6 +9688,7 @@ function bedBugCommonResult(normalized, fields) {
   const price = fields.price;
   return {
     service: BED_BUG.service,
+    ...bedBugCatalogKey(normalized.method),
     label: fields.label,
     method: normalized.method,
     rooms: normalized.rooms,

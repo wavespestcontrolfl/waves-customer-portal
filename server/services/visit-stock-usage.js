@@ -35,6 +35,11 @@ const SEALING = [
 ];
 const SEALING_AND_TRAPS = [...SEALING, count('Zip ties', [/zip ties with screw hole/i])];
 const GLUE_BOARDS = [count('Glue boards', [/glue board/i])];
+const BED_BUG_COVERS = [
+  count('Interceptor cups', [/bed bug interceptor/i]),
+  count('King encasements', [/encasement, king/i]),
+  count('Queen encasements', [/encasement, queen/i]),
+];
 // By the visit's service key, else its form (project-types.js). No glue boards on rodent work (owner 2026-12-28).
 const MATERIALS = {
   rodent_exclusion: SEALING,
@@ -43,11 +48,8 @@ const MATERIALS = {
   german_roach_knockdown: GLUE_BOARDS,
   palmetto_roach_knockdown: GLUE_BOARDS,
   cockroach: GLUE_BOARDS,
-  bed_bug_treatment: [
-    count('Interceptor cups', [/bed bug interceptor/i]),
-    count('King encasements', [/encasement, king/i]),
-    count('Queen encasements', [/encasement, queen/i]),
-  ],
+  bed_bug_treatment: BED_BUG_COVERS,
+  bed_bug_heat_treatment: BED_BUG_COVERS,
 };
 const MOST_USED = 999;
 

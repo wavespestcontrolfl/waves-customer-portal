@@ -396,7 +396,7 @@ product facts and photos, plus:
 ### One-time pest (`one_time_pest`)
 Catalog: `one_time_pest_control`, `fire_ant`, `tick_control`,
 `bee_wasp_removal`, `mud_dauber_removal`, `pest_initial_cleanout`,
-`bed_bug_treatment`. These use the basic form: the typed one-time pest form
+`bed_bug_treatment`, `bed_bug_heat_treatment`. These use the basic form: the typed one-time pest form
 was retired on 2026-07-30 and bed bug on 2026-07-31. Facts are the same as
 recurring pest, without the `pests_found_where` gap entry.
 

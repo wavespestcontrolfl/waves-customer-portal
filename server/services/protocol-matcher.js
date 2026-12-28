@@ -1,5 +1,6 @@
 const { CARD_KEYS } = require('./reservice-pest-card');
 const { NATIVE_CARD_KEY } = require('./roach-kind');
+const { BED_BUG_HEAT_SERVICE_KEY } = require('../utils/bed-bug-heat-service');
 const { isMistingDesignConsultation, isMistingSystemServiceUnconfigured } = require('../utils/mosquito-misting-system');
 
 // A rule's `serviceKeys` are the catalog service keys it claims: a booking
@@ -19,6 +20,7 @@ const MATCH_RULES = [
     visit: 1,
     reason: 'bed_bug_heat_scope_review',
     explicitStage: true,
+    serviceKeys: [BED_BUG_HEAT_SERVICE_KEY],
     terms: ['heat', 'hybrid'],
   },
   {
@@ -769,6 +771,8 @@ function matchServiceProtocol(protocols, serviceType, { serviceKey = null, month
     matchedVisit,
     matched: !!matchedRule,
     reason: matchedRule?.reason || 'category_default',
+    // Booked on the heat row: sold heat work, so its later visit still gets the follow-up card (followupVisitMatch).
+    soldHeat: serviceKey === BED_BUG_HEAT_SERVICE_KEY,
   };
 }
 
@@ -785,7 +789,7 @@ function followupVisitMatch(match, isFollowup) {
   if (!isFollowup || !match?.program || /^(?:reservice_|american_roach_exterior$)/.test(match.reason)) return match;
   // The rule that lists this card in followupOf, else the program's catch-all *_followup rule (one with no followupOf).
   const rules = MATCH_RULES.filter((entry) => entry.programKey === match.programKey && (entry.followupOf || /_followup$/.test(entry.reason || '')));
-  const rule = rules.find((entry) => entry.followupOf?.includes(match.reason)) || rules.find((entry) => !entry.followupOf);
+  const rule = rules.find((entry) => entry.followupOf?.includes(match.soldHeat ? 'bed_bug_treatment' : match.reason)) || rules.find((entry) => !entry.followupOf);
   if (!rule) return match;
   const visit = findVisit(match.program, rule.visit);
   return visit ? { ...match, matchedVisit: visit, matched: true, reason: rule.reason } : match;

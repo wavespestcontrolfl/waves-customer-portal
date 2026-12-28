@@ -557,12 +557,19 @@ const {
   fallbackCadenceFields: computeFallbackCadenceFields,
   resolveScheduleCatalogMatch: resolveCatalogMatchForSchedule,
 } = require('../services/estimate-lawn-mosquito-match');
+const { soldBedBugHeatKey } = require('../utils/bed-bug-heat-service');
+
+// Heat and hybrid bed bug work has its own row; a key staff picked on the line wins, and with no live heat row the matcher below decides.
+function soldBedBugHeatRow(line, serviceIndex) {
+  if (line?.serviceKey || line?.service_key) return null;
+  return serviceIndex.byKey.get(normalizeServiceKey(soldBedBugHeatKey(line))) || null;
+}
 
 function serviceCatalogMatch(line, serviceIndex, opts = {}) {
   if (normalizeServiceKey(line?.service || '') === 'area_addon') {
     return serviceIndex.byKey.get(normalizeServiceKey(line?.catalogServiceKey || '')) || null;
   }
-  return soldLawnTreatmentRow(line, serviceIndex) || reconcileLawnMosquitoMatch(line, lineServiceCatalogMatch(line, serviceIndex), serviceIndex, opts, {
+  return soldLawnTreatmentRow(line, serviceIndex) || soldBedBugHeatRow(line, serviceIndex) || reconcileLawnMosquitoMatch(line, lineServiceCatalogMatch(line, serviceIndex), serviceIndex, opts, {
     cadenceFromEstimateLine, orderedLawnKeysForLine,
   });
 }

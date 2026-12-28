@@ -13221,7 +13221,7 @@ export function CompletionPanel({
     || service.completionProfile?.serviceKey === "rodent_inspection"
     || service.completionProfile?.serviceKey === "termite_inspection")
     && service.inspectionCreditAvailable === true;
-  const isBedBugVisit = service.completionProfile?.serviceKey === "bed_bug_treatment"
+  const isBedBugVisit = ["bed_bug_treatment", "bed_bug_heat_treatment"].includes(service.completionProfile?.serviceKey)
     || /\bbed\s*bugs?\b/.test(String(service.serviceType || "").toLowerCase());
   // Rodent trapping skips the spray tracer for the same reason bed bug does:
   // nothing is sprayed on a trapping stop, so "Trace where we sprayed" has

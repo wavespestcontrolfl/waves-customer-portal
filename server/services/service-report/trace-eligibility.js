@@ -270,6 +270,7 @@ const SERVICE_KEY_RULES = {
   termite_cartridge_replacement: { eligible: false, reason: 'bait_station_lane' },
   // never lanes
   bed_bug_treatment: { eligible: false, reason: 'interior_only_lane' },
+  bed_bug_heat_treatment: { eligible: false, reason: 'interior_only_lane' },
   termite_slab_pretreat: { eligible: false, reason: 'compliance_project_lane' },
   wdo_inspection: { eligible: false, reason: 'inspection_lane' },
   lawn_inspection: { eligible: false, reason: 'inspection_lane' },

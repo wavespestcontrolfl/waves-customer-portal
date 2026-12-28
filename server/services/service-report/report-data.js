@@ -76,6 +76,7 @@ const {
 } = require('../visual-service-notes');
 const { resolveTechPhotoUrl } = require('../tech-photo');
 const { minutesFromElapsed } = require('../../utils/duration-minutes');
+const { isBedBugServiceKey } = require('../../utils/bed-bug-heat-service');
 const {
   formatTechnicianForCustomer,
   isGenericTechnicianLabel,
@@ -1207,7 +1208,7 @@ async function resolveTracedExteriorZone(record, knex = db, { precomputedTraceVe
         if (/\bbed\s*bugs?\b/i.test(String(scheduledRow.service_type || ''))) return false;
         const { resolveCompletionProfileForScheduledService } = require('../service-completion-profiles');
         const laneProfile = await resolveCompletionProfileForScheduledService(scheduledRow, knex);
-        if (laneProfile?.serviceKey === 'bed_bug_treatment') return false;
+        if (isBedBugServiceKey(laneProfile?.serviceKey)) return false;
       }
     } catch { /* label fallback above already ran; proceed to the lookup */ }
   }
@@ -4979,7 +4980,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     try {
       const { resolveCompletionProfileForScheduledService } = require('../service-completion-profiles');
       laneProfile = await resolveCompletionProfileForScheduledService(scheduledServiceRow, knex);
-      interiorOnlyLane = laneProfile?.serviceKey === 'bed_bug_treatment';
+      interiorOnlyLane = isBedBugServiceKey(laneProfile?.serviceKey);
       trapLaneNoSprayMap = trapLaneNoSprayMap || laneProfile?.findingsType === 'rodent_trapping';
     } catch { laneProfileLookupFailed = true; /* label fallback stands for the legacy belts */ }
   }
