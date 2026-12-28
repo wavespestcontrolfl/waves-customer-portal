@@ -256,7 +256,7 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     const items = await kindOf('visit-overdue:').load();
     expect(items).toHaveLength(3);
     expect(items.map(({ id }) => id)).toEqual(expect.arrayContaining([elsewhere.id, unit.id]));
-    expect(items.find(({ id }) => ![elsewhere.id, unit.id].includes(id))).toMatchObject({ id: stop.map(({ id }) => id).sort()[0], spec: { why: '3 services at this stop are still open.' } });
+    expect(items.find(({ id }) => ![elsewhere.id, unit.id].includes(id))).toMatchObject({ id: stop.map(({ id }) => id).sort()[0], spec: { why: 'More than one service was open at this stop.' } });
   });
 
   test('stock: running low clears on a restock, a missing unit once it is set', async () => {

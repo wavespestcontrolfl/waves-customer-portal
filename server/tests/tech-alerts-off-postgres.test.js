@@ -212,7 +212,7 @@ describeDb('technician alerts off', () => {
       await db('scheduled_services').insert({ ...same, ...over, id, customer_id: customerId, service_type: 'Fixture Lawn' });
       return id;
     };
-    const stops = [first, await sibling(), await sibling(), await sibling({ service_address_line1: '200 Other Lane' })];
+    const stops = [first, await sibling({ service_address_line2: '' }), await sibling(), await sibling({ service_address_line1: '200 Other Lane' })];
     await Promise.all(stops.map((visitId) => visits.pushTrackingNotice({
       technicianId: admin, visitId, stage: 1, cardId: randomUUID(), pushTitle: 'Leave now for your visit', pushBody: 'Fixture', customer: 'Fixture Alpha', url: '/admin/dispatch?tab=schedule',
       promisedWindow: { start_at: new Date(Date.now() - 105 * 60000).toISOString(), end_at: new Date(Date.now() + 15 * 60000).toISOString() },

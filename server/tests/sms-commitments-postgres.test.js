@@ -5436,8 +5436,8 @@ postgres('SMS commitments on PostgreSQL', () => {
     });
 
     test('our own words give the day; the service the reader named stays', async () => {
-      const row = await promise('come out for the lawn', { quote: 'We will come out tomorrow' });
-      expect(row.sms_context.calendar).toMatchObject({ type: 'visit', day: tomorrow, service: 'lawn' });
+      const row = await promise('come out for the lawn at 3 PM', { quote: 'We will come out tomorrow' });
+      expect(row.sms_context.calendar).toMatchObject({ type: 'visit', day: tomorrow, clock: '15:00', service: 'lawn' });
     });
 
     test('put on hold is off the schedule (owner 2026-12-28)', async () => {

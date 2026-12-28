@@ -172,7 +172,7 @@ const liveVisits = (conn, customerId, propertyId) => conn('scheduled_services').
 // What to store with the promise at intake, or null. "We'll cancel your visit" with no day means the one they have next.
 async function intakePromise(conn, { item: read, message, previous, customerId, propertyId }) {
   const item = inFull(read);
-  const promise = calendarPromise(item, message, previous);
+  const promise = calendarPromise(read, message, previous);
   if (!promise) return null;
   // "Your lawn and pest visits": two services are two things to show, so the ordinary rules judge it.
   const lines = linesOfServiceName(`${read.description} ${item.quote || ''}`);

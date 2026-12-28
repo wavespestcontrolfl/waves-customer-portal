@@ -223,7 +223,7 @@ async function loadOverdueVisits() {
   }
   return [...stops.values()].map(([row, ...more]) => item({
     id: row.id, area: 'Schedule', name: nameOf(row) || 'A customer', templates: [(who) => `${possessive(who)} visit is overdue`],
-    why: more.length ? `${more.length + 1} services at this stop are still open.` : row.service_type || 'It is still open.', dueDate: row.day,
+    why: more.length ? 'More than one service was open at this stop.' : row.service_type || 'It is still open.', dueDate: row.day,
     link: `/admin/schedule?date=${row.day}&appointment=${row.id}`, subject: { type: 'visit', id: String(row.id) },
     doneWhen: 'visit_closed_or_moved', customerId: row.customer_id, refs: { scheduledServiceId: String(row.id) },
   }));
