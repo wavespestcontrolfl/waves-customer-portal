@@ -97,17 +97,8 @@ describe('rodent intent → catalog service (owner directive)', () => {
   test('trapping mention maps to Rodent Trapping Service', () => {
     expect(R('I need rat trapping')).toBe('rodent_trapping');
   });
-  test('trapping + exclusion maps to the dedicated bundle SKU (P2)', () => {
-    expect(R('rats, need trapping and exclusion to seal them out')).toBe('rodent_trapping_exclusion');
-  });
-  test('trapping + exclusion falls back to rodent_exclusion when the bundle row is absent (P2)', () => {
-    const withoutBundle = CATALOG.filter((s) => s.service_key !== 'rodent_trapping_exclusion');
-    const row = resolveCallBookingCatalogService({
-      extracted: {},
-      transcription: 'rats, need trapping and exclusion to seal them out',
-      services: withoutBundle,
-    });
-    expect(row?.service_key).toBe('rodent_exclusion');
+  test('trapping + exclusion books the trapping: there is no package for both', () => {
+    expect(R('rats, need trapping and exclusion to seal them out')).toBe('rodent_trapping');
   });
   test('a non-rodent call never maps to a rodent service', () => {
     expect(R('I have ants in the kitchen')).toBeUndefined();

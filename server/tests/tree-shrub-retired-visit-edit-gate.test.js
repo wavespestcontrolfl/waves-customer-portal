@@ -402,6 +402,7 @@ describe('retiredSaleKeysVouchedByAcceptedEstimate', () => {
     };
     expect(vouchedBy({ trapOnlyRetainer: { plan: 'plus', billing: 'monthly' } })).toEqual([['trap_only_retainer_plus'], ['trap_only_retainer_plus']]);
     expect(vouchedBy({ areaAddOns: [{ key: 'web_sweep' }] })).toEqual([['area_addon_web_sweep'], ['area_addon_web_sweep']]);
+    expect(vouchedBy({ rodentWireMesh: { meshLinearFeet: 40 }, rodentBirdBoxes: { birdBoxQuantity: 2 } }).map((keys) => keys.sort())).toEqual([['rodent_bird_box', 'rodent_wire_mesh'], ['rodent_bird_box', 'rodent_wire_mesh']]);
     expect(vouchedBy({ rodentTrapping: {} })).toEqual([[], []]);
     gate.restore();
   });
