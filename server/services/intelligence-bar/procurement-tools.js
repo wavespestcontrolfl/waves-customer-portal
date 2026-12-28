@@ -2044,7 +2044,7 @@ async function getRestockQueue(input, actionContext) {
   const asks = actionContext.isAdmin === true && !input.request_id
     ? await require('../item-asks').listAsks({ isAdmin: true, status }) : [];
   return { asks_not_listed_total: asks.length, asks_not_listed: asks.slice(0, limit).map((ask) => ({ name: ask.name, kind: ask.kind, quantity: ask.quantity, reason: ask.reason,
-    status: ask.status, asked_by: ask.askedBy, similar_on_file: ask.onFile?.name || null, created: ask.createdAt })),
+    status: ask.status, still_deciding: ask.deciding, price_each: ask.priceCents == null ? null : ask.priceCents / 100, asked_by: ask.askedBy, similar_on_file: ask.onFile?.name || null, created: ask.createdAt })),
   requests: requests.slice(0, limit).map(row => ({
     id: row.id, product_id: row.productId, product: row.productName, category: row.productCategory,
     status: row.status, priority: row.priority, requested_quantity: row.requestedQuantity, unit: row.unit,
@@ -2052,7 +2052,7 @@ async function getRestockQueue(input, actionContext) {
     vendor_sku: row.vendorSku, vendor_product_url: row.vendorProductUrl, order: row.order,
     needed_by: row.neededBy, reason: row.reason, source: row.source, created: row.createdAt,
   })), ...pageOf(requests.length, Math.min(requests.length, limit)), status_filter: status,
-  note: 'Request status records staff workflow. The separate order field is the actual known vendor-order state. total counts requests only; asks_not_listed (counted in asks_not_listed_total) are technician asks for things with no catalog product; the office answers them on the Order screen, not with a tool.' };
+  note: 'Request status records staff workflow. The separate order field is the actual known vendor-order state. total counts requests only; asks_not_listed (counted in asks_not_listed_total) are things to buy that have no catalog product, asked for by a technician or added by the office; still_deciding means the office has not said yes to buying it. The office answers them on the Buy screen, not with a tool.' };
 }
 
 // The only approval authority is the server execution context and its fresh

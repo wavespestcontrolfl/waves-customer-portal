@@ -8,7 +8,8 @@ import { directionLines, itemMixWarnings, mixOrderWarnings, sheetTanks } from "@
 import ProtocolTankSheet from "./ProtocolTankSheet";
 import ProtocolMixTable from "../../components/admin/ProtocolMixTable";
 import { moaText } from "../../lib/moa-text";
-import { formatGenericTag, genericForProduct } from "../../lib/approved-product-generics";
+import { genericFirst } from "@generic-first";
+import { genericForProduct } from "../../lib/approved-product-generics";
 import TreeShrubFieldGuide from "../../components/admin/TreeShrubFieldGuide";
 import ProductDocumentLink from "../../components/ProductDocumentLink";
 import { EPA_REG_PATTERN, productLabelLink } from "../../lib/product-label";
@@ -270,6 +271,7 @@ function formatProtocolCost(value) {
 }
 
 function ProductLineRow({ line, muted }) {
+  const { name, tag } = genericFirst(line.name, genericForProduct(line.name));
   return (
     <div className="flex items-baseline gap-3 py-1 border-b border-hairline border-zinc-100 last:border-b-0">
       <div className="min-w-0 flex-1">
@@ -285,10 +287,8 @@ function ProductLineRow({ line, muted }) {
               IF
             </span>
           )}
-          <span className="font-medium">{line.name}</span>
-          {genericForProduct(line.name) && (
-            <span className="font-normal text-ink-secondary">{formatGenericTag(genericForProduct(line.name))}</span>
-          )}
+          <span className="font-medium">{name}</span>
+          <span className="font-normal text-ink-secondary">{tag}</span>
         </div>
         {line.detail && (
           <div className="text-14 text-ink-tertiary leading-normal">

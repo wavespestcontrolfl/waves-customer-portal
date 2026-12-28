@@ -40,7 +40,7 @@ describe('lawn-tank-warnings', () => {
   });
 
   it.each([
-    ['Certainty Turf Herbicide', 'Certainty'], ['Atticus Sertay', 'Certainty'], ['Halo 75WDG Select', 'SedgeHammer'],
+    ['Certainty Turf Herbicide', 'Certainty'], ['Atticus Sertay', 'Certainty'], ['Halo 75WDG Select', 'SedgeHammer'], ['Empero Herbicide', 'SedgeHammer'],
     ['Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide', 'SedgeHammer'],
     ['Recognition Post Emergent Herbicide', 'Recognition'],
   ])('says %s needs surfactant only while it is missing', (name, short) => {

@@ -76,7 +76,7 @@ const PLACES = [
 const listed = (areas) => areas.split(/\s+/).filter(Boolean);
 
 // Made for the bar's own screen or for a technician's own day: nothing to answer here.
-const NOT_FOR_CLAUDE = new Set(['offer_choices', 'make_chart', 'find_admin_edits', 'get_my_route', 'get_my_truck_kit', 'get_mix_coach', 'get_stop_details', 'get_lawn_stop_context']);
+const NOT_FOR_CLAUDE = new Set(['offer_choices', 'make_chart', 'find_admin_edits', 'get_my_route', 'get_my_truck_kit', 'get_my_cart', 'get_mix_coach', 'get_stop_details', 'get_lawn_stop_context']);
 
 // The same for the screens read_admin_data opens, by exact endpoint (after `/admin/`).
 const SCREEN_PLACES = [

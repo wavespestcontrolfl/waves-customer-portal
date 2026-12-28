@@ -127,6 +127,12 @@ Use for: "what tier is Henderson?", "is this account active?"`,
     },
   },
   {
+    name: 'get_my_cart',
+    description: `What is in the technician's own cart and where each product stands: not sent yet, asked, being ordered or ordered. No prices.
+Use for: "what's in my cart?", "did my order go in?"`,
+    input_schema: { type: 'object', properties: {} },
+  },
+  {
     name: 'search_knowledge_base',
     description: `Search the approved Pest ID entries and the pest/lawn knowledge base for treatment advice, pest identification, or SWFL-specific guidance. A pest_id result wins when another result disagrees about a species.
 Use for: "how do I treat chinch bugs in St. Augustine?", "what causes brown patch in Bermuda?", "fire ant mound treatment protocol"`,
@@ -314,6 +320,7 @@ const TECH_TOOL_HANDLERS = {
   get_protocol: (input, { technician }) => getProtocol(input, { technician }),
   get_mix_sheet: (input, { techId, technician }) => getMixSheet(input, { techId, technician }),
   check_customer_status: (input, { techId, technician }) => checkCustomerStatus(input, techId, { technician }),
+  get_my_cart: (_input, { techId }) => require('./tech-cart-action').readMyCart(techId),
   search_knowledge_base: (input, { forTech, technician }) => searchKnowledgeBase(input.query, { forTech, technician }),
   search_staff_documents: (input, { technician }) => require('./staff-document-search').searchStaffDocuments(input, { technician }),
   get_weather_conditions: async ({ when }, { techId }) => (when === 'today' || when === 'tomorrow'

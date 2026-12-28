@@ -1685,7 +1685,13 @@ function leadContactedMovedOn(s) {
 // was booked for them, after the call started (loadCallQuoteMovedOn). Nothing else: not read_at, not a call row, not a
 // lead's status.
 // A live call's next step is also done once every promise we made on that call is kept (owner 2026-12-27).
-const liveCallNextStepSettled = (s) => callQuoteSettled(s) || (!s.callQuoteUnknown && s.call?.promisesKept ? 'Everything promised on the call was done' : null);
+// Another alert about the same call, or the same customer's next call, says the same thing: one per problem.
+const liveCallNextStepSettled = (s) => {
+  const settled = callQuoteSettled(s);
+  if (settled || s.callQuoteUnknown || !s.call) return settled;
+  if (s.call.promisesKept) return 'Everything promised on the call was done';
+  return s.call.covered ? 'Covered by a newer alert for this customer' : null;
+};
 // "Step in on an upset caller" is about the call while it is live.
 const liveCallOver = (s) => (s.call?.ended ? 'The call ended' : null);
 const callQuoteSettled = (s) => {

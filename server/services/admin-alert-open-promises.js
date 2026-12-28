@@ -44,13 +44,15 @@ async function loadOpenTextPromises(conn, items, now = new Date()) {
     .select('s.customer_id', conn.raw(`${SENT_AT} as at`), 'cc.description', conn.raw("jsonb_typeof(cc.sms_context->'calendar') = 'object' as calendar"));
   // A quote promise lets go when a quote was sent, and reached the customer, after THAT text: never one sent earlier and
   // accepted since, and never a pest quote for a promised lawn one (call-estimate-service-match.js; unknown counts).
-  const { handedOffWithin, whereEstimateCustomerOwnership } = require('./call-commitments');
+  const { handedOffWithin, HANDOFF_COLS, latestHandoffAt, whereEstimateCustomerOwnership } = require('./call-commitments');
   const { linesOfServiceName, estimatesCoverAskedLines } = require('./call-estimate-service-match');
   const owed = [];
   for (const row of promises) {
-    const sent = row.calendar ? []
+    const quotes = row.calendar ? []
       : await whereEstimateCustomerOwnership(handedOffWithin(conn('estimates'), new Date(row.at)), row.customer_id)
-        .where('estimates.sent_at', '>', row.at).select('estimates.estimate_data', 'estimates.service_interest', 'estimates.pricing_authority');
+        .select(...HANDOFF_COLS(conn), 'estimate_data', 'service_interest', 'pricing_authority');
+    // Accepting an older link is not the quote we promised, and a resend that was held back still stamps sent_at.
+    const sent = quotes.filter((quote) => latestHandoffAt({ ...quote, accept_witness_at: null }) > new Date(row.at));
     if (!estimatesCoverAskedLines(linesOfServiceName(row.description), sent)) owed.push(row);
   }
   const { gateEnvValue } = require('../config/feature-gates');
@@ -82,7 +84,30 @@ function waitsOnPromise(promise, retiredAt = null) {
   return counts(promise.calendarAt) || counts(promise.quoteAt) || (!retiredAt && Boolean(promise.unreadAt));
 }
 
-/** @returns {Promise<Map<string, { ended: boolean, promisesKept: boolean }>>} by Twilio call sid */
+const SAME_PROBLEM_MS = 60 * 60000;
+
+// The call's "next step" alert is covered by the alert its lead, missed call or voicemail raised after it, by the next step
+// of the same customer's next call within the hour, or by the open follow-up list that names a promise of this call. Only
+// one that asks for something covers it: never an FYI, nor a row of the activity log. (The call ids are
+// live-call-early-summary.js hasExistingCallActionBell's.)
+async function coveredCalls(conn, calls) {
+  const { rows } = await conn.raw(`SELECT n.metadata->>'callSid' AS sid FROM notifications n
+      JOIN call_log cl ON cl.twilio_call_sid = n.metadata->>'callSid'
+    WHERE n.recipient_type = 'admin' AND n.category = 'live_call_next_step' AND cl.id = ANY(?::uuid[]) AND EXISTS (
+      SELECT 1 FROM notifications o WHERE o.recipient_type = 'admin' AND o.id <> n.id
+        AND o.metadata->>'severity' IS DISTINCT FROM 'fyi' AND o.metadata->>'feed' IS DISTINCT FROM 'activity' AND (
+        (o.created_at >= n.created_at AND o.category IN ('lead', 'new_lead', 'missed_call', 'voicemail_callback')
+          AND (o.metadata->>'callSid' = cl.twilio_call_sid OR cl.id::text IN (o.metadata->'payload'->>'callLogId', o.metadata->>'callLogId', o.metadata->'subject'->>'id')))
+        OR (o.category = 'live_call_next_step' AND o.metadata->>'customerId' = n.metadata->>'customerId'
+          AND o.created_at > n.created_at AND o.created_at <= n.created_at + ? * interval '1 millisecond')
+        OR (o.done_at IS NULL AND starts_with(o.metadata->>'dedupeKey', 'followup-sla-rolling:') AND EXISTS (
+          SELECT 1 FROM call_commitments cc WHERE cc.call_log_id = cl.id AND cc.status = 'open'
+            AND COALESCE(o.metadata->'missed_commitment_ids', '[]'::jsonb) @> to_jsonb(cc.id::text)))))`,
+  [calls.map((call) => call.id), SAME_PROBLEM_MS]);
+  return new Set((rows || []).map((row) => row.sid));
+}
+
+/** @returns {Promise<Map<string, { ended: boolean, promisesKept: boolean, covered: boolean }>>} by Twilio call sid */
 async function loadCallsSettled(conn, callSids) {
   const settled = new Map();
   if (!callSids.length) return settled;
@@ -92,9 +117,10 @@ async function loadCallsSettled(conn, callSids) {
     ? await conn('call_commitments').whereIn('call_log_id', calls.map((call) => call.id)).where({ party: 'waves' })
       .whereRaw(`NOT COALESCE(${require('./call-commitments').staleAiRowSql('call_commitments')}, false)`).select('call_log_id', 'status')
     : [];
+  const covered = calls.length ? await coveredCalls(conn, calls) : new Set();
   for (const call of calls) {
     const own = promises.filter((row) => String(row.call_log_id) === String(call.id));
-    settled.set(call.twilio_call_sid, { ended: callEnded(call),
+    settled.set(call.twilio_call_sid, { ended: callEnded(call), covered: covered.has(call.twilio_call_sid),
       promisesKept: own.length > 0 && own.every((row) => row.status === 'fulfilled') });
   }
   return settled;

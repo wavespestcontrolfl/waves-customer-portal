@@ -49,7 +49,7 @@ const CROSSCHECK = bifenthrinLawn([1.2, 1.6, 2], { ...TALSTAR_LAWN, note: 'At mo
 const CYZMIC = { ...DEMAND, note: 'Around the home, never on the lawn.' };
 const SCION = { ...CYZMIC };
 
-// Halosulfuron, 75%: SedgeHammer and Halo. 0.32 fl oz a gallon is 1.28 fl oz in 4 gal; 2 teaspoons is 8.
+// Halosulfuron, 75%: SedgeHammer, Halo and Empero. 0.32 fl oz a gallon is 1.28 fl oz in 4 gal; 2 teaspoons is 8.
 const HALOSULFURON = { ...LAWN, unit: 'g', carrierGalPer1000: 2 };
 const halosulfuron = (kyllinga) => [
   ...inFlowZone(['Nutsedge spots', kyllinga], [null, null, 1.8], { ...HALOSULFURON, way: 'spots', note: 'Add nonionic surfactant, 2 teaspoons a gallon.' }),
@@ -119,6 +119,7 @@ module.exports = {
   'Bifen I/T': [...BIFENTHRIN_HOME, ...bifenthrinLawn([null, null, 2], TALSTAR_LAWN)],
   'Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide': halosulfuron('Kyllinga spots'),
   'Halo 75WDG Select': halosulfuron('Kyllinga spots, slows it only'),
+  'Empero Herbicide': halosulfuron('Kyllinga spots, slows it only'),
   'Sedgehammer Plus Halosulfuron-Methyl 5% Post Emergent Soluble Herbicide': each(['Nutsedge'], [null, null, 13.5], { ...LAWN, unit: 'g', carrierGalPer1000: 1, note: 'The surfactant is already in it.' }),
   'Torocity Herbicide': [
     ...each(['Weed spots on grass the label lists'], [null, null, 0.083], { ...LAWN, unit: 'fl oz', carrierGalPer1000: 1, way: 'spots', warn: 'Spots only.' }),

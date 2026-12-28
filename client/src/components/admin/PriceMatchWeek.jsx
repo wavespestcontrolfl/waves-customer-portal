@@ -137,7 +137,7 @@ function Smaller({ items }) {
   return (
     <details className="mb-4">
       <summary className="cursor-pointer text-ui-body">Smaller ones ({items.length})</summary>
-      <ul className="mt-2 grid gap-1">
+      <ul className="mt-2 grid list-none gap-1 p-0">
         {items.map((item) => (
           <li key={`${item.key} ${item.size}`} className="break-words text-ui-body text-ink-secondary u-nums">
             {item.name}: paid {money(item.latest.price)}{item.best && item.overpaidPerUnit > 0 ? `, ${betterPrice(item.best)}` : ""}
@@ -190,8 +190,8 @@ function Generics({ pairs, possible }) {
       {known.map((pair) => <Generic key={`${pair.brandId} ${pair.generic}`} pair={pair} />)}
       {unknown.length > 0 && (
         <details className="p-4">
-          <summary className="cursor-pointer text-ui-body">No price to compare, do not use ({unknown.length})</summary>
-          <ul className="mt-2 grid gap-1">
+          <summary className="cursor-pointer text-ui-body">No price we can buy at now, do not buy yet ({unknown.length})</summary>
+          <ul className="mt-2 grid list-none gap-1 p-0">
             {unknown.map((pair) => <li key={`${pair.brandId} ${pair.generic}`} className="break-words text-ui-body text-ink-secondary">{pair.generic}, for {pair.brand}</li>)}
           </ul>
         </details>

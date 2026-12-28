@@ -179,10 +179,10 @@ const CLOTHIANIDIN_FAMILY = {
 };
 const GENERIC_PAIR_FAMILIES = [
   samePairFamily('mesotrione_40', 'Tenacity + Torocity', { cap: 16 / 43.56, unit: 'fl_oz', capSummary: '16 fl oz/A a year' }, ['100-1267', '91234-75'], 'tenacity|torocity'),
-  samePairFamily('azoxystrobin_50_wdg', 'Heritage WDG + Azoxy 50WDG', { cap: 160 / 43.56, unit: 'oz', capSummary: '10 lb/A a year' }, ['100-1093', '89442-35'], 'heritage\\s*wdg|azoxy\\s*50\\s*wdg'),
+  samePairFamily('azoxystrobin_50_wdg', 'Heritage WDG + Azoxy 50WDG + Strobe 50WG', { cap: 160 / 43.56, unit: 'oz', capSummary: '10 lb/A a year' }, ['100-1093', '89442-35', '53883-343'], 'heritage\\s*wdg|azoxy\\s*50\\s*wdg|strobe\\s*50\\s*wg'),
   samePairFamily('fludioxonil_sc', 'Medallion SC + Fludioxonil SC', { cap: 6, unit: 'fl_oz', capSummary: '6 fl oz/1,000 sq ft a year' }, ['100-1448', '42750-255'], 'medallion\\s*sc|fludioxonil\\s*sc'),
-  // SedgeHammer's label counts a 12-month period, Halo's a season.
-  samePairFamily('halosulfuron_75', 'SedgeHammer 75% + Halo 75WDG', { cap: (16 / 3) / 43.56, unit: 'oz', capSummary: '5 1/3 oz/A in 12 months', window: 'rolling365' }, ['81880-1', '89442-34'], 'halo\\s*75\\s*wdg|sedgehammer\\s*(?:halosulfuron-methyl\\s*)?75'),
+  // SedgeHammer's label counts a 12-month period, Halo's and Empero's a season.
+  samePairFamily('halosulfuron_75', 'SedgeHammer 75% + Halo 75WDG + Empero', { cap: (16 / 3) / 43.56, unit: 'oz', capSummary: '5 1/3 oz/A in 12 months', window: 'rolling365' }, ['81880-1', '89442-34', '91234-31'], 'empero(?!\\s*q)|halo\\s*75\\s*wdg|sedgehammer\\s*(?:halosulfuron-methyl\\s*)?75'),
   CHLORANTRANILIPROLE_FAMILY,
   CLOTHIANIDIN_FAMILY,
   // Lawn only: tree and shrub drenches are measured by trunk or height, and tree-shrub-neonic-ledger.js counts those.

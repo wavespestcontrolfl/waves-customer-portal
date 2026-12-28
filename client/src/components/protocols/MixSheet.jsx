@@ -9,6 +9,7 @@ import { ProductPhotoById } from "../ProductPhoto";
 import { RateSlider } from "../admin/MixParts";
 import { VisitRatesContext } from "../admin/useVisitRate";
 import { useShownYear, yearWords } from "../admin/YearUse";
+import { measureWith } from "../../lib/measure-with";
 import { mixingOnly } from "../../lib/quiet-notes";
 import { ProductWarning, useQuiet, useStepNote } from "../ProductWarnings";
 import { keepVisitRates, visitRate } from "../../lib/visit-rates";
@@ -141,10 +142,11 @@ const addTitle = (use, size) => (use.sprayer ? `Add to ${SPRAYERS.find(([gallons
 // What to add, and what it covers.
 function AddCard({ product, use, size, mix, rate, onRate, onCarrier, water, whole, carrier, labelWater }) {
   const picture = <ProductPhotoById productId={product.id} size={44} enlarge={product.name} />;
+  const measure = size === "gallons" && measureWith(product.name, mix.formatted);
   return (
     <RowCard title={addTitle(use, size)}>
       {water && <OpenRow name="Water" value={water.text} />}
-      <OpenRow name={<span className="flex items-center gap-3">{picture}{product.name}</span>} value={<output>{mix.formatted}</output>} />
+      <OpenRow name={<span className="flex items-center gap-3">{picture}{product.name}</span>} note={measure && `Measure with: ${measure}`} value={<output>{mix.formatted}</output>} />
       {size === "sqft" && product.spreader && <DialRows spreader={product.spreader} rate={Number(rate)} />}
       {mix.wholeBags > 0 && <OpenRow name={`${mix.bagWeightLb} lb bags`} note={mix.leftoverLb > 0 && `${mix.leftoverLb} lb left over`} value={mix.wholeBags} />}
       {use.rateText && <OpenRow name="Rate" value={mix.limit || use.rateText} />}
