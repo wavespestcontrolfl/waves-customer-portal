@@ -127,7 +127,8 @@ const KEEP_OPEN_CONTACT_CATEGORIES = [
 ];
 // Pre-deploy unpriced-series rows stored under 'alert' stay protected from both quiet-72h and age30
 // alongside new rows filed under 'billing' (owner ruling 2026-12-06).
-const KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES = ['unpriced-series:'];
+// So is "call <customer> to rebook" for a visit on hold (visit-hold.js): it stays until the hold ends (owner 2026-12-28).
+const KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES = ['unpriced-series:', 'visit-hold-day14:'];
 const isKeptMoneyDedupeKey = (meta) => KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
   .some((prefix) => String(meta?.dedupeKey || '').startsWith(prefix));
 const KEPT_MONEY_DEDUPE_SQL = KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
