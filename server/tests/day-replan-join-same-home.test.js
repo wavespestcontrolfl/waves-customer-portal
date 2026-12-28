@@ -240,6 +240,22 @@ describe('the limits', () => {
     expect(out.changes.filter((c) => c.fromMin >= H(14))).toEqual([]);
   });
 
+  // Days a random comparison with an unpruned search found: the first join met drives too much on the trip home, and a
+  // cheaper one that re-times one more household comes later. [hour, y, x (minutes from the start), work, movable, home]
+  test.each([
+    [[[12, -1, -4, 24, true, 'A'], [13, -14, -3, 50, false], [14, -1, -4, 51, false, 'A'], [15, 10, 0, 58, true], [16, 17, 9, 49, true]]],
+    [[[10, -13, -28, 31, true, 'A'], [11, -5, -17, 35, true], [12, 8, -26, 55, true], [13, -13, -28, 55, true, 'A'], [14, 8, 30, 44, true], [16, -22, 26, 30, true]]],
+    [[[8, 16, -2, 41, false, 'A'], [9, -6, -37, 41, true], [10, 12, -24, 23, true], [11, 4, 35, 43, false], [12, 16, -2, 28, true, 'A']]],
+  ])('a join over the drive limit never hides one inside it', (day) => {
+    const stops = day.map(([hour, y, x, workMin, movable, homeKey], i) => ({
+      id: `s${i}`, lat: HQ.lat + y / 150, lng: HQ.lng + x / 150, slotStartMin: H(hour), slotWidthMin: 60, workMin, movable, pref: null,
+      customerId: homeKey || `c${i}`, ...(homeKey ? { homeKey } : {}),
+    }));
+    const legMin = (a, b) => 2 + Math.hypot(a.lat - b.lat, a.lng - b.lng) * 150;
+    const out = planDay({ stops, origin: HQ, departureMin: H(8), legMin, options: { joinAllowanceMin: 10 } });
+    expect(out).toMatchObject({ accepted: true, reason: 'same_home_joined', movedHouseholds: 3 });
+  });
+
   test('countSplitStays counts the extra stays per home', () => {
     const stops = ['a', 'a', null, 'b', 'a', 'b'].map((homeKey) => ({ homeKey }));
     expect(countSplitStays(stops, [0, 1, 2, 3, 5, 4])).toBe(1);

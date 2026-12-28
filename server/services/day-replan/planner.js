@@ -770,7 +770,8 @@ function shouldPruneJoinBranch(ctx, best, order, idx, movedHh) {
   if (ctx.joinLimit == null) return false;
   const splits = countSplitStays(ctx.stops, [...order, idx]);
   if (splits >= ctx.currentSplits || movedHh > JOIN_MAX_HOUSEHOLDS_PER_STAY * (ctx.currentSplits - splits)) return true;
-  return Boolean(best) && (splits > best.splits || (splits === best.splits && movedHh > best.movedHouseholds));
+  // A plan over the drive limit (its trip home counted) loses to any plan inside it, so it hides nothing.
+  return Boolean(best) && best.driveMin <= ctx.joinLimit && (splits > best.splits || (splits === best.splits && movedHh > best.movedHouseholds));
 }
 
 /** Every order, depth first. Prunes infeasible, over-cap, or over-iteration prefixes. */
