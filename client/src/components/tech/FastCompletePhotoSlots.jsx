@@ -73,7 +73,9 @@ export function usePhotoSlotState({ base, slots: slotDefs }) {
       const prepared = await prepareCompletionPhoto(file);
       setPhoto(key, prepared);
       if (serviceId) {
-        await saveGuidedPhoto(serviceId, { id: `${key}-${Date.now()}`, slot: key, data: prepared.data, name: prepared.name, capturedAt: prepared.capturedAt }, visitIdentity).catch(() => {});
+        // A photo the phone could not keep must not leave the one it replaced to come back when the sheet reopens.
+        await saveGuidedPhoto(serviceId, { id: `${key}-${Date.now()}`, slot: key, data: prepared.data, name: prepared.name, capturedAt: prepared.capturedAt }, visitIdentity)
+          .catch(() => removeGuidedSlot(serviceId, key, visitIdentity).catch(() => {}));
       }
     } catch (err) {
       setErrors((prev) => ({ ...prev, [key]: err?.message || 'Could not prepare that photo.' }));

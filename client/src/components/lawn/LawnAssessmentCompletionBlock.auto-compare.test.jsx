@@ -2,8 +2,9 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import LawnAssessmentCompletionBlock from "./LawnAssessmentCompletionBlock";
+import LawnAssessmentCompletionBlock, { uploadOriginalPhotosInBackground } from "./LawnAssessmentCompletionBlock";
 import { AUTO_COMPARE_DELAY_MS } from "./useAutoLawnComparison";
+import { adminFetch } from "../../utils/admin-fetch";
 
 vi.mock("../../lib/photo-exif", () => ({ extractPhotoExif: vi.fn(async () => null) }));
 vi.mock("../../utils/admin-fetch", () => ({ adminFetch: vi.fn(async () => ({ ok: true })) }));
@@ -163,5 +164,47 @@ describe("LawnAssessmentCompletionBlock automatic comparison", () => {
     expect(assessCalls[1].photos).toHaveLength(3);
 
     expect(document.body.textContent).not.toMatch(/Retry AI|unavailable/);
+  });
+
+  it("Confirm tapped during the background read sends each full-size photo once, not twice", async () => {
+    adminFetch.mockClear();
+    let resolveAssess;
+    const request = vi.fn((path) => {
+      if (path.endsWith("/assess")) return new Promise((resolve) => { resolveAssess = resolve; });
+      if (path.endsWith("/confirm")) return Promise.resolve({ confirmed: true, assessment: { id: "la-ai-2", confirmed_by_tech: true, turf_density: 80, weed_suppression: 80, color_health: 80, stress_damage: 80 } });
+      return Promise.resolve({ shotListEnabled: true, assessment: null });
+    });
+    const ref = React.createRef();
+    render(<LawnAssessmentCompletionBlock ref={ref} compact service={SERVICE} request={request} />);
+    await waitFor(() => expect(screen.queryByTestId("lawn-photo-mode-pending")).toBeNull());
+    fireEvent.change(screen.getByLabelText("Add turf photos"), {
+      target: { files: [new File(["f"], "front.jpg", { type: "image/jpeg" }), new File(["c"], "close.jpg", { type: "image/jpeg" })] },
+    });
+    await screen.findByLabelText("Slot for photo 2");
+    await settle();
+
+    // The background read and Confirm both hold the same reply.
+    act(() => ref.current.confirm());
+    resolveAssess({
+      success: true,
+      assessment: { id: "la-ai-2", turf_density: 80, weed_suppression: 80, color_health: 80, stress_damage: 80 },
+      photoIds: [{ id: "ph-1", index: 0 }, { id: "ph-2", index: 1 }],
+    });
+    await screen.findByText("Photos confirmed");
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+
+    const originals = adminFetch.mock.calls.map(([url]) => url).filter((url) => url.endsWith("/original")).sort();
+    expect(originals).toEqual(["/admin/lawn-assessment/photos/ph-1/original", "/admin/lawn-assessment/photos/ph-2/original"]);
+  });
+
+  it("a full-size photo whose send was refused is tried the next time, and one that went through is not sent again", async () => {
+    adminFetch.mockClear();
+    adminFetch.mockRejectedValueOnce(Object.assign(new Error("too large"), { status: 413 }));
+    const photos = [{ rawFile: new File(["f"], "front.jpg", { type: "image/jpeg" }) }];
+    const ids = [{ id: "ph-retry", index: 0 }];
+    await uploadOriginalPhotosInBackground(ids, photos);
+    await uploadOriginalPhotosInBackground(ids, photos);
+    await uploadOriginalPhotosInBackground(ids, photos);
+    expect(adminFetch).toHaveBeenCalledTimes(2);
   });
 });

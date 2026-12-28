@@ -104,11 +104,15 @@ export async function readLawnAssessmentPhoto(file) {
 // Quietly archive full-res phone originals in the background after /assess
 // succeeds. Sequential with one silent retry on network/5xx error; never
 // blocks closeout or surfaces an error banner on weak cell signal.
+// One send per photo: the background read and Confirm can both hold the same
+// /assess reply. A send that failed frees the photo for a later try.
+const originalsStarted = new Set();
 export async function uploadOriginalPhotosInBackground(photoIds, capturedPhotos) {
   if (!Array.isArray(photoIds) || !photoIds.length) return;
   for (const entry of photoIds) {
     const rawFile = capturedPhotos?.[entry?.index]?.rawFile;
-    if (!entry?.id || !rawFile) continue;
+    if (!entry?.id || !rawFile || originalsStarted.has(entry.id)) continue;
+    originalsStarted.add(entry.id);
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const body = new FormData();
@@ -120,7 +124,8 @@ export async function uploadOriginalPhotosInBackground(photoIds, capturedPhotos)
         });
         break;
       } catch (err) {
-        if (attempt === 1 || (err?.status >= 400 && err?.status < 500)) break;
+        const status = err?.status;
+        if (attempt === 1 || (status >= 400 && status < 500)) { originalsStarted.delete(entry.id); break; }
         await new Promise((r) => setTimeout(r, 1500));
       }
     }
