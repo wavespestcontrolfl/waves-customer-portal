@@ -125,6 +125,16 @@ suite('a change Claude asks for', () => {
     expect(await bells()).toEqual([expect.objectContaining({ done_at: expect.any(Date) })]);
   });
 
+  test('a tap refused because the record changed uses up the request, and its bell closes', async () => {
+    await rename();
+    const [item] = await waiting();
+    await db('customers').where({ id: customer }).update({ city: 'Englewood' });
+    expect((await confirm(item.card)).status).toBe(409);
+    expect(await cityNow()).toBe('Englewood');
+    expect(await waiting()).toEqual([]);
+    expect((await bells())[0].done_at).not.toBeNull();
+  });
+
   test('an old request whose record is gone cannot open but can be dropped, and its bell closes', async () => {
     await rename();
     const [item] = await waiting();

@@ -5880,8 +5880,7 @@ router.post('/confirm-action', async (req, res, next) => {
     const committed = await commitPendingAction(req, {
       id: String(req.body?.pending_action_id || '').trim(),
       contractHash: req.body?.contract_hash ? String(req.body.contract_hash).trim() : null,
-    });
-    if (committed.status === 200) await ApprovalsBell.settle(getAdminActorId(req));
+    }).finally(() => ApprovalsBell.settle(getAdminActorId(req))); // A refusal or an error can use up the card too.
     res.status(committed.status).json(committed.body);
   } catch (err) {
     logger.error(`[intelligence-bar] confirm-action failed (code=${err.code || 'unknown'})`);
