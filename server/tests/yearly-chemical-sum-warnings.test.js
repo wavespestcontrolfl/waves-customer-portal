@@ -384,6 +384,8 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
   test.each([
     ['Tenacity Herbicide', '100-1267', 'Torocity Herbicide', '91234-75', 0.184, 'fl_oz'],
     ['Heritage WDG', '100-1093', 'Azoxy 50WDG Select', '89442-35', 1.9, 'oz'],
+    ['Heritage WDG', '100-1093', 'Strobe 50WG', '53883-343', 1.9, 'oz'],
+    ['Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide', '81880-1-10163', 'Empero Herbicide', '91234-31', 1.8, 'g'],
     ['Medallion SC', '100-1448', 'Fludioxonil SC Fungicide', '42750-255', 3.1, 'fl_oz'],
     ['Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide', '81880-1-10163', 'Halo 75WDG Select', '89442-34', 1.8, 'g'],
     ['Acelepryn Insecticide', '100-1489', 'Asenra Insecticide', '91234-365', 0.46, 'fl_oz'],
@@ -409,7 +411,7 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     expect(over.warnings[0].message).toContain('THIS APPLICATION WOULD EXCEED IT');
     // The names alone find the same pair; a neighbour with another label does not.
     expect(matchChemicalSumFamily({ name: brand })?.family.key).toBe(matchChemicalSumFamily({ name: generic })?.family.key);
-    for (const name of ['Heritage G', 'Artavia 2 SC (Azoxy)', 'Sedgehammer Plus Halosulfuron-Methyl 5% Post Emergent Soluble Herbicide']) expect(matchChemicalSumFamily({ name })).toBeNull();
+    for (const name of ['Heritage G', 'Quali-Pro Strobe Pro SC', 'Empero Q-Pak', 'Artavia 2 SC (Azoxy)', 'Sedgehammer Plus Halosulfuron-Methyl 5% Post Emergent Soluble Herbicide']) expect(matchChemicalSumFamily({ name })).toBeNull();
   });
 
   test('a December sulfentrazone spray still counts in January, and a Merit 2F shrub drench never counts against the lawn', async () => {

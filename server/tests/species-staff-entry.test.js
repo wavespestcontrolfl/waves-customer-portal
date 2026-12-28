@@ -1,5 +1,12 @@
 'use strict';
 
+// Every shipped entry is approved, so these tests hold one back as a draft would be.
+const mockHeld = new Set();
+jest.mock('../services/species-catalog-approval', () => {
+  const actual = jest.requireActual('../services/species-catalog-approval');
+  return { ...actual, isApproved: (entry) => !mockHeld.has(entry?.slug) && actual.isApproved(entry) };
+});
+
 const catalog = require('../services/species-catalog');
 const { isApproved } = require('../services/species-catalog-approval');
 const { fieldChecksForSpecies } = require('../services/species-field-checks');
@@ -79,12 +86,19 @@ describe('what to look for on a stop', () => {
   });
 
   test('an entry opens only when approved, and its look-alikes are named', () => {
-    const draft = catalog.listEntries().find((entry) => !isApproved(entry));
-    expect(approvedStaffEntry(draft.slug)).toBeNull();
     expect(approvedStaffEntry('no-such-pest')).toBeNull();
     expect(approvedStaffEntry('chinch-bug').slug).toBe('chinch-bug');
     expect(lookAlikesOf('chinch-bug')).toEqual([expect.objectContaining({ id: 'big-eyed-bug', name: expect.any(String), difference: expect.stringMatching(/beneficial/) })]);
-    const drafts = new Set(catalog.listEntries().filter((entry) => !isApproved(entry)).map((entry) => entry.slug));
-    expect(catalog.listEntries().flatMap((entry) => lookAlikesOf(entry.slug)).filter((other) => drafts.has(other.id))).toEqual([]);
+  });
+
+  test('a draft entry never opens, and is never named as a look-alike', () => {
+    expect(lookAlikesOf('chinch-bug').map((other) => other.id)).toContain('big-eyed-bug');
+    mockHeld.add('big-eyed-bug');
+    try {
+      expect(approvedStaffEntry('big-eyed-bug')).toBeNull();
+      expect(lookAlikesOf('chinch-bug').map((other) => other.id)).not.toContain('big-eyed-bug');
+    } finally {
+      mockHeld.clear();
+    }
   });
 });

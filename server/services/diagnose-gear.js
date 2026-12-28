@@ -64,7 +64,8 @@ async function gearFor(slugs, viewer) {
   });
   const missing = [...new Set(shown.flatMap(([, gear]) => gear.filter((one) => one.missing).map(({ key }) => GEAR[key].name)))];
   const asked = await openAskLabels({ kind: 'equipment', names: missing, viewer });
-  return new Map(shown.map(([slug, gear]) => [slug, withGearPhotos(gear.map((one) => ({ ...one, name: GEAR[one.key].name, asked: asked.get(GEAR[one.key].name) || null })))]));
+  return new Map(shown.map(([slug, gear]) => [slug, withGearPhotos(gear.map((one) => ({ ...one, name: GEAR[one.key].name, asked: asked.get(GEAR[one.key].name) || null })))
+    .map(({ steps, ...tool }) => tool)])); // Diagnose does not open how to run it
 }
 
 module.exports = { gearFor, GEAR_FOR };

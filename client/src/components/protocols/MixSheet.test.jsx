@@ -413,3 +413,11 @@ it("finds a fertilizer by its grade and a product by an ingredient with a comma"
     expect(screen.getByRole("button", { name })).toBeVisible();
   }
 });
+
+it("says what to measure a tank amount with", async () => {
+  const taurus = { id: "t", name: "Taurus SC", useSiteRates: [rate("p", "Outside band", "pest", { defaultRate: 0.4 })] };
+  answers["/tech/knowledge/reference?section=products"] = async () => reply({ products: [taurus] });
+  await open(["pest"]);
+  choose("Product", "Taurus SC");
+  expect(rows("Add to tank")[0]).toBe("Taurus SCMeasure with: Tip-to-pour bottle1.6 fl oz");
+});

@@ -45,9 +45,10 @@ it("says why a cheap price is not the best: a guessed delivery, another seller, 
   adminFetch.mockResolvedValue({ matches: [], result: result({ best: null, offers: [
     offer({ shipping: { amount: 15, estimated: true }, delivered: 114, rate: 114 / 78, lessThanPaid: -15, found: true }), offer({ id: "o3", seller: "Somebody LLC", shipping: { amount: 0, estimated: true } }), offer({ id: "o4", generic: true, action: "ask_match", brand: "Zorvex SC", approvedOn: "2026-12-02", url: "javascript:alert(1)" }),
     offer({ id: "o5", generic: true, action: "ask_match", approvedOn: null }), offer({ id: "o6", action: "ask_match", deliveryKnown: false, shipping: null, rate: null, pack: null }),
+    offer({ id: "o7", generic: true, action: "not_cheaper", brand: "Zorvex SC", approvedOn: "2026-12-02" }),
   ] }) });
   await ask("zorvex");
-  const [guess, seller, generic, takenBack, unnamed] = lines();
+  const [guess, seller, generic, takenBack, unnamed, dearer] = lines();
   expect(guess).toHaveTextContent("$114.00 delivered for 78 oz, $1.46 an oz$15.00 more than we last paid");
   expect(guess).toHaveTextContent("$99.00 plus about $15.00 delivery, our guess · checked Dec 20 by the weekly check");
   expect(seller).toHaveTextContent("delivery probably free, our guess");
@@ -58,6 +59,7 @@ it("says why a cheap price is not the best: a guessed delivery, another seller, 
   expect(unnamed).toHaveTextContent("$99.00 before delivery");
   expect(unnamed).toHaveTextContent("delivery cost not known");
   expect(unnamed).toHaveTextContent("does not say if it is the brand or a generic");
+  expect(dearer).toHaveTextContent("Not shown to cost less than its brand. Do not buy it.");
   expect(within(generic).queryByRole("link")).toBeNull();
   expect(screen.getByText(/No clear best price yet/)).toBeInTheDocument();
 });

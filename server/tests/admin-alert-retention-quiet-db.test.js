@@ -67,6 +67,16 @@ maybeDescribe('admin alert quiet policy (live Postgres)', () => {
     expect(meta(row).retention).toMatchObject({ run: now.toISOString(), rule: 'quiet72' });
   });
 
+  test('the day-14 hold alert outlives three quiet days and thirty days; it closes when the hold ends (owner 2026-12-28)', async () => {
+    const hold = await bell({ category: 'schedule', created_at: ago(40 * 24), metadata: { dedupeKey: 'visit-hold-day14:fixture', doneWhen: 'hold_ended' } });
+    const other = await bell({ category: 'schedule', created_at: ago(40 * 24), metadata: { dedupeKey: 'visit-hold-other:fixture' } });
+    await run('true');
+    expect((await get(other.id)).done_at).not.toBeNull();
+    runIds.push(now.toISOString());
+    await retention.runAdminAlertRetention({ now, mode: 'true', scope });
+    expect((await get(hold.id)).done_at).toBeNull();
+  });
+
   test('a person\'s earlier read stands', async () => {
     const readAt = ago(90);
     const read = await bell({ read_at: readAt });

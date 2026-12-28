@@ -426,8 +426,8 @@ const SKIP = !process.env.DATABASE_URL;
 
   test('the week is Monday to Sunday Eastern, also when the clocks change in it, and counts an order with no restock request', async () => {
     const env = { AUTO_ORDER_MAX_WEEKLY_CENTS: '500' };
-    // Not the real schema yet: another store's orders will have no request (Amazon). The transaction puts the rule back.
-    await mockTrx.raw('ALTER TABLE vendor_orders ALTER COLUMN restock_request_id DROP NOT NULL');
+    // Bare amounts, without the request or the Amazon cart a real row belongs to. The transaction puts the rule back.
+    await mockTrx.raw('ALTER TABLE vendor_orders DROP CONSTRAINT vendor_orders_one_owner_check');
     const left = async (now) => { let cents = 0; while (!(await weeklyCapRefusal(mockTrx, { cents: cents + 100, now: new Date(now), env }))) cents += 100; return cents; };
     // Clocks go forward on Sunday 2030-03-10 and back on Sunday 2030-11-03.
     await spend(100, { at: new Date('2030-03-04T04:59:59Z') }); // Sunday 11:59:59 PM, the week before

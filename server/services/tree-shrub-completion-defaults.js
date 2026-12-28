@@ -11,6 +11,9 @@ const ORNAMENTAL_MIN_MONTHS_APART = 5;
 // Quali-Pro T/I is Snapshot's generic: one bed's doses of either count together.
 const SNAPSHOT = /\b(?:snapshot|quali-?pro\s*t\/i)\b/i;
 const MAX_SNAPSHOT_LB_PER_1000 = 600 / 43.56;
+// The rate the program puts down (owner 2026-12-28). The label's middle rate, 150 lb an acre, is printed as 3.45 lb per
+// 1,000 sq ft; four rounds of that rounded figure are 13.8 lb, just over the label's 600 lb an acre (13.77 lb) in 12 months.
+const SNAPSHOT_PROGRAM_LB_PER_1000 = 3.4;
 
 // Calendar dates are compared at UTC noon, independent of server TZ/DST.
 function dayNumber(value) {
@@ -107,9 +110,7 @@ function treeShrubDueReason(key, history, scheduledDate, propertyId, zone = 'oth
       if (rate == null) return 'Review prior Snapshot rates before adding another application.';
       total += rate;
     }
-    // A weed-specific rate has not been selected yet. Reserve the label's
-    // highest possible rate instead of assuming the low end is appropriate.
-    if (total + SNAPSHOT_LABEL_MAX_LB_PER_1000 > MAX_SNAPSHOT_LB_PER_1000) return 'Select a weed rate and review Snapshot’s rolling annual limit.';
+    if (total + SNAPSHOT_PROGRAM_LB_PER_1000 > MAX_SNAPSHOT_LB_PER_1000) return 'Another Snapshot round would go over the label’s 12-month limit.';
   } else if (annual.some(row => palmFeedingTooSoon(row.application_date, scheduledDate))) {
     return 'The last palm feeding was less than three months ago.';
   }
@@ -161,6 +162,6 @@ async function filterTreeShrubDefaults({ db, scheduled, entries, zone = inferTre
 }
 
 module.exports = {
-  treeShrubDueReason, filterTreeShrubDefaults, palmFeedingTooSoon, PALM_SPACING_LOOKBACK_DAYS,
+  SNAPSHOT_PROGRAM_LB_PER_1000, treeShrubDueReason, filterTreeShrubDefaults, palmFeedingTooSoon, PALM_SPACING_LOOKBACK_DAYS,
   loadTreeShrubApplicationHistory, hasUnidentifiedApplication, UNIDENTIFIED_PRODUCT_REASON, ORNAMENTAL_13_0_13,
 };

@@ -106,7 +106,7 @@ function lawnWork(input, ctx, missing) {
 
 const workWords = ({ skipped, seen }) => [
   skipped.length && `Planned but not used: ${skipped.map((item) => item.productName).join(', ')}`,
-  `The front yard photo shows ${seen.length ? seen.join(', ') : 'no major problem'}`,
+  seen ? `The front yard photo shows ${seen.length ? seen.join(', ') : 'no major problem'}` : 'The lawn photos were confirmed on the lawn sheet',
 ].filter(Boolean);
 
 const rateUnit = (unit) => {

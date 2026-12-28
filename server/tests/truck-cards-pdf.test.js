@@ -63,3 +63,9 @@ test('a warning too long for a page stays whole, on one page', async () => {
 test('an amount keeps its value when the PDF has no sign for its fraction', () => {
   expect(printable('1⅓ to ⅔ lb, 1½ max, ≥10 → stop')).toBe('1 1/3 to 2/3 lb, 1½ max, >=10 -> stop');
 });
+
+test('a program row names the generic first, and says whose EPA number it prints', () => {
+  const rows = truckCardSheets(data, { sheet: 'programs' })[0].blocks[0].rows.map(({ cells }) => cells[1].map(({ text }) => text));
+  expect(rows).toContainEqual(['Navigator SC', 'or Taurus SC', 'Taurus SC EPA 53883-279']);
+  expect(rows).toContainEqual(['Atticus Antapex WSG', 'formerly Alpine WSG', 'EPA 91234-401']);
+});

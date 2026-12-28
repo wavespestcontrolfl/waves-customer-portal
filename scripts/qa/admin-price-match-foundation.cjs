@@ -20,6 +20,14 @@ const weekFixture = () => (process.env.PRICE_MATCH_WEEK ? JSON.parse(fs.readFile
     best: { price: 88, vendor: "Fixture vendor", generic: "Fixture Generic SC", action: "ask_match", url: "https://example.invalid/generic", shipping: null },
   }],
   watch: { endingSoon: [], wentUp: [{ itemNumber: "ZX-1", name: "Fixture regulator, 1 pint", price: 64, up: { quote: 4 }, quote: { price: 60, expiresOn: "2026-12-02", ended: true } }] },
+  generics: {
+    pairs: [
+      { brandId: "b1", brand: "Fixture Termiticide SC", generic: "Fixture Generic SC", on: true, bought: true, verdict: "cheaper", lessPct: 0.12, brandPrice: { delivered: 100, pack: "78 fl oz", store: "Fixture vendor", rate: 1.282, per: "oz" }, genericPrice: { delivered: 88, pack: "78 fl oz", store: "Fixture vendor", rate: 1.128, per: "oz" } },
+      { brandId: "b2", brand: "Fixture Dust", generic: "Fixture Copy Dust", on: false, bought: false, verdict: "not_cheaper", lessPct: -0.12, brandPrice: { delivered: 84.95, pack: "5 lb", store: "Fixture vendor", rate: 1.062, per: "oz" }, genericPrice: { delivered: 18.99, pack: "1 lb", store: "Fixture vendor", rate: 1.187, per: "oz" } },
+      { brandId: "b3", brand: "Fixture Gel", generic: "Fixture Copy Gel", on: false, bought: false, verdict: "no_price", lessPct: null, brandPrice: null, genericPrice: null },
+    ],
+    possible: [{ product: "Fixture Fungicide", possible: "Fixture Copy Fungicide", lessPct: 0.4, price: { delivered: 50, pack: "1 pt", store: "Fixture vendor", rate: 3.125, per: "oz" }, possiblePrice: { delivered: 30, pack: "1 pt", store: "Fixture vendor", rate: 1.875, per: "oz" } }],
+  },
   myList: [{ key: "p2", name: "Fixture bait", status: "asked", wantedPrice: 20, priceNow: 22, readOn: "2026-12-27" }],
 });
 const output = path.join(root, ".tmp/admin-price-match-foundation");

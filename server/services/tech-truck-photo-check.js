@@ -1105,46 +1105,6 @@ function evaluateTruckPhotoChecks(rows, now = new Date()) {
   };
 }
 
-/**
- * Read-only monthly scorecard reader.
- * Returns `status: 'owner_missing'` while `GATE_TECH_TRUCK_PHOTO_CHECK` is off so the
- * monthly aggregator awards 100% weight protection instead of penalizing technicians.
- */
-async function readTruckPhotoMonthlyScore(rawTechnicianId, window, opts = {}, conn = db) {
-  const technicianId = requireUuid(rawTechnicianId, 'INVALID_TECHNICIAN', 'technicianId');
-  if (!isPlainObject(window)) fail(400, 'INVALID_WINDOW', 'window must be { from, to }.');
-  const from = validCalendarDate(window.from instanceof Date ? etDateString(window.from) : window.from);
-  const to = validCalendarDate(window.to instanceof Date ? etDateString(window.to) : window.to);
-  if (!from || !to || from > to) fail(400, 'INVALID_WINDOW', 'window must be a valid YYYY-MM-DD range.');
-
-  if (!techTruckPhotoCheckLive()) {
-    return {
-      technicianId,
-      window: { from, to },
-      status: 'owner_missing',
-      score: null,
-      totalChecks: 0,
-      passedChecks: 0,
-      failedChecks: 0,
-      pendingRetakeChecks: 0,
-      reusedChecks: 0,
-    };
-  }
-
-  const now = opts.now instanceof Date ? opts.now : new Date();
-  const rows = await conn('tech_truck_photo_checks')
-    .where('technician_id', technicianId)
-    .andWhere('payday_date', '>=', from)
-    .andWhere('payday_date', '<=', to)
-    .orderBy('payday_date', 'asc');
-
-  return {
-    technicianId,
-    window: { from, to },
-    ...evaluateTruckPhotoChecks(rows, now),
-  };
-}
-
 module.exports = {
   PROMPT_VERSION,
   PHOTO_SLOTS,
@@ -1159,7 +1119,6 @@ module.exports = {
   resolveTruckPhotoReview,
   evaluateTruckPhotoChecks,
   resolveEligiblePayday,
-  readTruckPhotoMonthlyScore,
   _private: {
     validatePhotoList,
     normalizeAndHashPhotos,

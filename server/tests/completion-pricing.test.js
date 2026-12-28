@@ -23,6 +23,16 @@ describe('completion estimate evidence', () => {
     expect(matchServiceLine({ ...job, recurring_pattern: 'monthly' }, [line]).status).toBe('unmatched');
     expect(matchServiceLine({ service_type: 'Pest' }, [line]).status).toBe('unmatched');
   });
+  test('a visit booked while exclusion and trapping were one service keeps its price from either line', () => {
+    const job = { service_id: 'old', service_key_snapshot: 'rodent_exclusion', is_recurring: false };
+    const [exclusion, trapping, inspection] = ['rodent_exclusion_only', 'rodent_trapping', 'rodent_inspection']
+      .map((serviceKey) => ({ source: 'one_time', serviceId: serviceKey, serviceKey }));
+    expect(matchServiceLine(job, [exclusion, inspection]).line).toBe(exclusion);
+    expect(matchServiceLine(job, [trapping, inspection]).line).toBe(trapping);
+    expect(matchServiceLine(job, [exclusion, trapping]).status).toBe('ambiguous');
+    expect(matchServiceLine(job, [inspection]).status).toBe('unmatched');
+    expect(matchServiceLine({ ...job, service_id: 'rodent_trapping', service_key_snapshot: 'rodent_trapping' }, [exclusion]).status).toBe('unmatched');
+  });
   test('a lawn rounds job is the 9x lawn plan, and no other cadence', () => {
     const lawn = { source: 'recurring', serviceId: 'lawn' };
     const job = { service_id: 'lawn', is_recurring: true, recurring_pattern: 'lawn_rounds_9' };

@@ -181,7 +181,8 @@ describe('infra tools load on every admin context, admin-only', () => {
   test('tech portal context stays isolated — no infra tools, no infra prompt', async () => {
     await withServer(async (baseUrl) => {
       const call = await queryModelCall(baseUrl, 'tech', 'tech');
-      expect(call.tools.map(t => t.name)).toEqual([]);
+      // Only the technician's own carded action (tech-tools is stubbed empty here).
+      expect(call.tools.map(t => t.name)).toEqual(['add_customer']);
       expect(call.system[0].text).not.toContain('INFRASTRUCTURE (read-only, except the owner-only confirmation-card actions listed below)');
     });
   });

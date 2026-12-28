@@ -423,8 +423,8 @@ const SERVICE_KEY_ALIASES = {
   rodent_bait: ['rodent_bait_quarterly'],
   rodent_bait_station: ['rodent_bait_quarterly'],
   rodent_bait_stations: ['rodent_bait_quarterly'],
-  rodent_trapping: ['rodent_exclusion'],
-  rodent_exclusion: ['rodent_exclusion'],
+  rodent_sanitation: ['rodent_sanitation_standard'],
+  rodent_exclusion: ['rodent_exclusion_only'], // the key itself is the old two-in-one service, no longer sold
   trenching: ['termite_liquid'],
   termite_liquid: ['termite_liquid'],
   wdo: ['wdo_inspection'],
@@ -613,7 +613,7 @@ function lineServiceCatalogMatch(line, serviceIndex) {
     ...aliasCandidatesForKey(explicitKey, line),
     ...aliasCandidatesForKey(rawKey, line),
     ...aliasCandidatesForKey(labelKey, line),
-  ].filter(Boolean);
+  ].filter((key) => key && key !== 'rodent_exclusion');
 
   // Recurring palm (owner ruling 2026-08-11, codex #3349 r3 P1): the
   // estimator's two-application palm line carries service 'palm_injection',
@@ -776,7 +776,7 @@ function lineServiceCatalogMatch(line, serviceIndex) {
   const text = `${rawKey} ${labelKey}`.replace(/_/g, ' ');
   const pick = (...keys) => keys.map((key) => serviceIndex.byKey.get(key)).find(Boolean);
   if (/rodent|rat|mouse/.test(text) && /bait|station|monitor|monthly/.test(text)) return pick('rodent_bait_quarterly');
-  if (/rodent|rat|mouse|exclusion|trapping/.test(text)) return pick('rodent_exclusion');
+  if (/trapping|exclusion/.test(text)) return pick(/trapping/.test(text) ? 'rodent_trapping' : 'rodent_exclusion_only');
   if (/termite|wdo|subterranean|sentricon/.test(text) && /install|station|bait/.test(text)) return pick('termite_bait');
   if (/termite|wdo/.test(text) && /inspect|letter/.test(text)) return pick('wdo_inspection');
   if (/termite|trench|liquid/.test(text)) return pick('termite_liquid');
@@ -787,7 +787,7 @@ function lineServiceCatalogMatch(line, serviceIndex) {
   // tick-only lines go to the separate tick_control service. Flea is tested
   // first so a combined "flea and tick" line keeps resolving to flea_tick.
   if (/flea/.test(text)) return pick('flea_tick');
-  if (/tick/.test(text)) return pick('tick_control') || pick('flea_tick');
+  if (/tick/.test(text)) return pick('tick_control', 'flea_tick');
   if (/fire\s*ant/.test(text)) return pick('fire_ant');
   if (/bee|wasp|hornet|yellow/.test(text)) return pick('bee_wasp_removal');
   if (/pest|roach|ant|spider/.test(text)) {

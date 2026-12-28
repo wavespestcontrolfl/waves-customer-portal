@@ -22,12 +22,12 @@ function show(program, visit, visitId = null) {
 }
 const mixes = () => screen.getAllByRole("heading", { name: /^Mix/ }).map((title) => within(title.closest("section")).getAllByText(/^Add /).map((amount) => amount.textContent));
 
-it("bed bug: the mattress spray and the one that never goes on a mattress are two mixes", () => {
+it("bed bug: Crossfire alone, on treatment 1 and on a follow-up", () => {
   show("bed_bug", 2);
-  expect(mixes()).toEqual([["Add 13 fl oz"], ["Add 20 g"]]);
+  expect(mixes()).toEqual([["Add 13 fl oz"]]);
   cleanup();
   show("bed_bug", 3);
-  expect(mixes()).toHaveLength(2);
+  expect(mixes()).toHaveLength(1);
 });
 
 it("products the program puts in one tank stay one mix", () => {
@@ -64,8 +64,7 @@ it("every mix says the gallons its amounts are for, and how a product is let dow
   cleanup();
   show("bed_bug", 2);
   expect(screen.getByText("Amounts for 1 gal.")).toBeInTheDocument();
-  expect(screen.getByText("1 gal treats 1,000 sq ft of sprayed area.")).toBeInTheDocument();
-  expect(screen.getByText("13 fl oz plus 115 fl oz of water makes 1 gal")).toBeInTheDocument();
+  expect(screen.getByText(/^13 fl oz plus 115 fl oz of water makes 1 gal, for 1,000 sq ft/)).toBeInTheDocument();
 });
 
 describe("a pest re-service where the customer mentioned spiders", () => {

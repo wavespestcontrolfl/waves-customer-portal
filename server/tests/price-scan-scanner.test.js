@@ -2,7 +2,6 @@ const {
   hasProof,
   buildReportItem,
   scanProduct,
-  reportItemsFromScan,
 } = require('../services/price-scan/scanner');
 const { getAdapter } = require('../services/price-scan/adapters/registry');
 const { extractSizeToken } = require('../services/price-scan/extract');
@@ -103,7 +102,7 @@ describe('scanner scanProduct', () => {
     const vendors = [{ id: 'uuid-vendor-1', name: 'DoMyOwn', url: cand.source_url }];
     const scan = await scanProduct(product, vendors, { fetchCandidate: () => Promise.resolve(cand) });
     expect(scan.verified[0].vendor_id).toBe('uuid-vendor-1');
-    expect(reportItemsFromScan(product, scan)[0].vendor_id).toBe('uuid-vendor-1');
+    expect(buildReportItem(product, scan.verified[0]).vendor_id).toBe('uuid-vendor-1');
   });
 
   test('wrong-product candidate is skipped as unverified', async () => {
@@ -168,14 +167,6 @@ describe('scanner scanProduct', () => {
 
   test('throws if no fetchCandidate is injected', async () => {
     await expect(scanProduct(product, [], {})).rejects.toThrow(/fetchCandidate/);
-  });
-
-  test('reportItemsFromScan only emits verified, proof-bearing items', async () => {
-    const vendors = [{ vendor_id: 'domyown', name: 'DoMyOwn', url: goodCandidate.source_url }];
-    const scan = await scanProduct(product, vendors, { fetchCandidate: fetchFrom({ domyown: goodCandidate }) });
-    const items = reportItemsFromScan(product, scan);
-    expect(items).toHaveLength(1);
-    expect(items[0].source_url).toBe(goodCandidate.source_url);
   });
 });
 

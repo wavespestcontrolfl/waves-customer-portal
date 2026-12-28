@@ -137,7 +137,7 @@ function Smaller({ items }) {
   return (
     <details className="mb-4">
       <summary className="cursor-pointer text-ui-body">Smaller ones ({items.length})</summary>
-      <ul className="mt-2 grid gap-1">
+      <ul className="mt-2 grid list-none gap-1 p-0">
         {items.map((item) => (
           <li key={`${item.key} ${item.size}`} className="break-words text-ui-body text-ink-secondary u-nums">
             {item.name}: paid {money(item.latest.price)}{item.best && item.overpaidPerUnit > 0 ? `, ${betterPrice(item.best)}` : ""}
@@ -166,6 +166,48 @@ function Rises({ lines, act }) {
   );
 }
 
+const packPrice = ({ delivered, pack, store, rate, per }) => `${money(delivered)} for ${pack} at ${store}, ${money(rate)} ${per === "oz" ? "an ounce" : "each"}`;
+const percent = (share) => `${Math.max(1, Math.round(Math.abs(share) * 100))}%`;
+
+function Generic({ pair }) {
+  const { brand, generic, on, verdict, brandPrice, genericPrice, lessPct } = pair;
+  const cheaper = verdict === "cheaper";
+  return (
+    <Line name={generic} tag={<Badge tone={cheaper ? "neutral" : "alert"}>{cheaper ? `${percent(lessPct)} cheaper` : "Do not use"}</Badge>}>
+      <Quiet>{packPrice(genericPrice)}</Quiet>
+      <Quiet>{brand}: {packPrice(brandPrice)}</Quiet>
+      {cheaper !== on && <Quiet>{on ? "Still switched on" : "Switched off now"}</Quiet>}
+    </Line>
+  );
+}
+
+// Is each approved generic cheaper than its brand, per ounce? Only a price on both sides is an answer.
+function Generics({ pairs, possible }) {
+  const known = pairs.filter((pair) => pair.verdict !== "no_price").sort((a, b) => b.lessPct - a.lessPct);
+  const unknown = pairs.filter((pair) => pair.verdict === "no_price");
+  return (
+    <Section title="Generics against their brand" empty={known.length ? null : "No generic has a price on both sides yet."}>
+      {known.map((pair) => <Generic key={`${pair.brandId} ${pair.generic}`} pair={pair} />)}
+      {unknown.length > 0 && (
+        <details className="p-4">
+          <summary className="cursor-pointer text-ui-body">No price we can buy at now, do not buy yet ({unknown.length})</summary>
+          <ul className="mt-2 grid list-none gap-1 p-0">
+            {unknown.map((pair) => <li key={`${pair.brandId} ${pair.generic}`} className="break-words text-ui-body text-ink-secondary">{pair.generic}, for {pair.brand}</li>)}
+          </ul>
+        </details>
+      )}
+      {possible.length > 0 && (
+        <CardBody>
+          <h3 className="text-ui-body font-medium">Possible new ones, not approved</h3>
+          {possible.map((row) => (
+            <Quiet key={`${row.product} ${row.possible}`}>{row.possible} for {row.product}: {packPrice(row.possiblePrice)}, {percent(row.lessPct)} less</Quiet>
+          ))}
+        </CardBody>
+      )}
+    </Section>
+  );
+}
+
 function WeekSections({ week, act }) {
   const { wentUp, endingSoon } = week.watch;
   return (
@@ -185,6 +227,7 @@ function WeekSections({ week, act }) {
         {week.myList.length > 0 && <CardBody><Quiet>Emailed to you every Monday. Mark sees nothing until you send it.</Quiet></CardBody>}
         {week.myList.map((row) => <Listed key={row.id} row={row} {...act} />)}
       </Section>
+      {week.generics && <Generics {...week.generics} />}
       {week.points && (
         <Section title="SiteOne points">
           <CardBody>

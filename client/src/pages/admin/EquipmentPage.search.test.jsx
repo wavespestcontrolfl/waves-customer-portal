@@ -244,12 +244,13 @@ describe('the list reads like Inventory', () => {
     await screen.findByText(TRUCK.name);
     const form = await openEdit(TRUCK.name);
     fireEvent.change(form.getByLabelText('Miles'), { target: { value: '62000' } });
+    fireEvent.change(form.getByLabelText('Plate'), { target: { value: 'TEST01' } });
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search equipment' }), { target: { value: 'meter' } });
     expect(form.getByLabelText('Miles')).toHaveValue(62000);
     fireEvent.click(form.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(listReads).toBe(2));
     const put = fetch.mock.calls.find(([, options]) => options?.method === 'PUT');
-    expect(JSON.parse(put[1].body).current_miles).toBe(62000);
+    expect(JSON.parse(put[1].body)).toMatchObject({ current_miles: 62000, license_plate: 'TEST01' });
   });
 
   it.each(['admin', 'technician'])("a tap on an opened item's picture shows it large, and closing leaves the item open (%s)", async (role) => {

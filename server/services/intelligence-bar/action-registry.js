@@ -39,6 +39,7 @@ const MODULES = [
   ['procurement-tools', 'PROCUREMENT_TOOLS', 'executeProcurementTool'],
   ['revenue-tools', 'REVENUE_TOOLS', 'executeRevenueTool'],
   ['tech-tools', 'TECH_TOOLS', 'executeTechTool'],
+  ['tech-action-tools', 'TECH_ACTION_TOOLS', 'executeTechActionTool'],
   ['truck-kit-tools', 'TRUCK_KIT_TOOLS', 'executeTruckKitTool'],
   ['review-tools', 'REVIEW_TOOLS', 'executeReviewTool'],
   ['comms-tools', 'COMMS_TOOLS', 'executeCommsTool'],
@@ -126,6 +127,12 @@ const MODULES = [
 const ajv = new Ajv({ strict: false, allErrors: true, coerceTypes: false });
 addFormats(ajv);
 const actions = new Map();
+// What a technician may reach: the reads in tech-tools, and the carded actions in tech-action-tools, which are theirs alone.
+const TECH_MODULES = new Set(['tech-tools.js', 'tech-action-tools.js']);
+function roleFits(moduleName, p) {
+  if (moduleName === 'tech-action-tools') return p.role === 'technician' && p.approval === 'ui_confirm';
+  return p.role === 'admin' || (p.role === 'technician_or_admin' && moduleName === 'tech-tools' && p.kind === 'read');
+}
 const policyErrors = [];
 for (const [moduleName, exportName, executeName] of MODULES) {
   const mod = require(`./${moduleName}`);
@@ -136,8 +143,7 @@ for (const [moduleName, exportName, executeName] of MODULES) {
     if (!p || p.module !== `${moduleName}.js` || p.approval !== approval
       || !['read', 'internal_write', 'external_action'].includes(p.kind)
       || (p.kind === 'read') !== (approval === null)
-      || !['admin', 'technician_or_admin'].includes(p.role)
-      || (p.role === 'technician_or_admin' && (moduleName !== 'tech-tools' || p.kind !== 'read'))
+      || !roleFits(moduleName, p)
       // A tool without a reviewed data scope is unreachable: not discoverable,
       // not executable, and refused by the task-context guards (scope-policy.js).
       || !validScope(p)
@@ -256,11 +262,13 @@ const GATED_ACTIONS = {
   make_chart: scope => scope.charts === true,
 };
 
+// Which logins an action's role in action-policy.json admits.
+const LOGINS_FOR = { admin: ['admin'], technician: ['technician'], technician_or_admin: ['admin', 'technician'] };
 function allowed(action, scope = {}) {
   const { role, context, fullAccess } = scope;
-  if (!action) return false;
+  if (!action || !LOGINS_FOR[action.role].includes(role)) return false;
   if (context === 'agent_estimate' && !AGENT_ESTIMATE_TOOL_NAMES.has(action.id)) return false;
-  if (role !== 'admin') return role === 'technician' && action.role === 'technician_or_admin';
+  if (role !== 'admin') return true;
   if (context === 'tech') return action.role === 'technician_or_admin';
   if (GATED_ACTIONS[action.id] && !GATED_ACTIONS[action.id](scope)) return false;
   // The dedicated lead-drafting rail has its own per-user gate and narrower
@@ -469,7 +477,7 @@ function execute(name, input, { role, context, techContext, actionContext = {} }
   const pins = Object.fromEntries(Object.entries(actionContext.executionPins || {}).filter(([key]) => key.startsWith('_')));
   const executionInput = { ...input, ...pins,
     ...(WRITE_TWO_STEP_TOOL_NAMES.has(name) ? { confirmed: actionContext.confirmed === true } : {}) };
-  return action.executor(name, executionInput, action.module === 'tech-tools.js' ? (techContext || {}) : actionContext);
+  return action.executor(name, executionInput, ...(TECH_MODULES.has(action.module) ? [{ ...techContext }, actionContext] : [actionContext]));
 }
 
 module.exports = { actions, policyErrors, DISCOVERY_TOOL, EVERY_PAGE_TOOL_NAMES, initialTools, discover, validateInput, allowed, execute };

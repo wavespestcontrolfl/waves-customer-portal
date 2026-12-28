@@ -1,7 +1,8 @@
 /**
  * Link-worker auth — per-provider HMAC request signing for the
- * /api/integrations/*-worker machine-to-machine routes, with a bounded
- * bearer transition for the external Hermes workers.
+ * /api/integrations/*-worker machine-to-machine routes. The outside uptime
+ * check is the one caller left: Hermes, its other keys and its bearer token
+ * were removed 2026-12-28 (owner "Yes.").
  *
  * Plan of record: docs/design/backlink-manager-plan.md §12 (signing contract),
  * §3.4c (request audit), §1/§14 (ordered rollout). Summary:
@@ -20,17 +21,9 @@
  *    ATOMICALLY, insert-first, into seo_link_worker_nonces (a unique
  *    violation rejects the request before any handler runs). Rows are swept
  *    only once their SIGNED timestamp can no longer validate.
- *  - The `hermes` identity ALSO accepts the legacy HERMES_SERVICE_TOKEN
- *    bearer (Authorization: Bearer / X-Hermes-Token) with identical
- *    capability limits, because the external Hostinger skills cannot be
- *    updated atomically with a server deploy. Bearer removal is the dated
- *    §14 step-1b follow-up, evidenced by this module's audit rows.
  *  - EVERY accepted authentication inserts a seo_link_worker_requests row
  *    (result='authenticated') BEFORE the handler runs — empty claims leave
  *    evidence too — and the handler finalizes it via finalizeWorkerRequest.
- *
- * No new env is required for existing traffic: with no LINK_WORKER_SECRET_*
- * set, bearer-authenticated workers keep working exactly as before (dark).
  */
 const crypto = require('crypto');
 const db = require('../models/db');
@@ -47,23 +40,11 @@ const SWEEP_PROBABILITY = 0.04;
 
 // Fixed key registry: key id → provider record. Capabilities are derived ONLY
 // after signature verification; a caller-supplied provider field is ignored.
-// The vendor credential exists so the price/login workers can migrate off the
-// shared bearer BEFORE HERMES_SERVICE_TOKEN is retired (§14 step 1b).
 const KEY_RECORDS = {
-  hermes_commitments: { provider: 'hermes', secretEnv: 'LINK_WORKER_SECRET_HERMES_COMMITMENTS', endpoints: ['commitments_read'] },
-  hermes: { provider: 'hermes', secretEnv: 'LINK_WORKER_SECRET_HERMES', endpoints: ['claim', 'report'] },
-  hermes_vendor: { provider: 'hermes', secretEnv: 'LINK_WORKER_SECRET_HERMES_VENDOR', endpoints: ['vendor_price', 'vendor_login'] },
   // The external agent watchdog (docs/hermes/waves-agent-watchdog-skill.md):
-  // its own secret and a read-only capability, one identity per lane. HMAC
-  // only — the bearer transition below is deliberately NOT extended to it.
+  // its own secret and a read-only capability.
   hermes_watchdog: { provider: 'hermes', secretEnv: 'LINK_WORKER_SECRET_HERMES_WATCHDOG', endpoints: ['watchdog'] },
 };
-
-// Transitional bearer identity (§1 ordered rollout): same provider record and
-// capability limits as the HMAC `hermes` key, logged as auth_scheme='bearer'.
-// It is accepted on every legacy hermesAuth mount until each has its own key.
-const BEARER_KEY_ID = 'hermes-bearer';
-const BEARER_ENDPOINTS = ['claim', 'report', 'vendor_price', 'vendor_login'];
 
 const WORKER_PATH_RE = /^\/api\/integrations\/[^/]*-worker(\/|$)/;
 
@@ -174,33 +155,15 @@ async function verifyHmac(req, endpoint) {
   return { keyId, provider: record.provider, authScheme: 'hmac', nonce };
 }
 
-function verifyBearer(req) {
-  const expected = process.env.HERMES_SERVICE_TOKEN;
-  if (!expected) return { status: 503, error: 'hermes worker not configured' };
-  const header = req.headers.authorization || '';
-  const provided = header.startsWith('Bearer ') ? header.slice(7) : (req.headers['x-hermes-token'] || '');
-  if (!safeEqual(provided, expected)) return { status: 401, error: 'invalid worker token' };
-  return { keyId: BEARER_KEY_ID, provider: 'hermes', authScheme: 'bearer' };
-}
-
-/**
- * Auth middleware factory. `endpoint` is the audit/capability endpoint for the
- * mounted route — a string, or a function (req) => string for routers that
- * serve both claim and report.
- */
+/** Auth middleware for one route. `endpoint` is its audit and capability name. */
 function linkWorkerAuth(endpoint) {
   return async function linkWorkerAuthMiddleware(req, res, next) {
     try {
       if (!isEnabled('hermesWorker')) {
         return res.status(403).json({ error: 'hermes worker integration disabled' });
       }
-      const ep = typeof endpoint === 'function' ? endpoint(req) : endpoint;
-      const hasHmacHeaders = Boolean(req.headers['x-waves-key-id'] || req.headers['x-waves-signature']);
-      const identity = hasHmacHeaders ? await verifyHmac(req, ep) : verifyBearer(req);
+      const identity = await verifyHmac(req, endpoint);
       if (identity.status) return res.status(identity.status).json({ error: identity.error });
-      if (identity.authScheme === 'bearer' && !BEARER_ENDPOINTS.includes(ep)) {
-        return res.status(403).json({ error: 'endpoint not permitted for this key' });
-      }
 
       // §3.4c: the audit row is INSERTED (result='authenticated') before the
       // handler runs, in its own statement, so an empty claim — or a handler
@@ -213,7 +176,7 @@ function linkWorkerAuth(endpoint) {
           method: req.method.toUpperCase(),
           path: req.baseUrl + req.path,
           query: Object.keys(req.query || {}).length ? JSON.stringify(req.query) : null,
-          endpoint: ep,
+          endpoint,
           nonce: identity.nonce || null,
         })
         .returning('id');

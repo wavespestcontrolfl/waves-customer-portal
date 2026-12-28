@@ -1760,7 +1760,8 @@ const AREA_ADDONS = {
   adminPerJob: 8,             // booking + invoicing of ONE job (the whole add-on group), charged once
   items: {
     // Snapshot 2.5TG at 3.45 lb/1,000 ($2.99/lb). Label: 600 lb/acre = 13.8 lb per
-    // 1,000 sq ft in 12 months, at least 60 days apart (owner ruling 2026-10-08).
+    // 1,000 sq ft in 12 months, at least 60 days apart (owner ruling 2026-10-08). It goes down at 3.4 lb (owner
+    // 2026-12-28, "same price"), so the material cost below stays as priced.
     bed_pre_emergent: {
       name: 'Bed Pre-Emergent Weed Control',
       serviceKey: 'area_addon_bed_pre_emergent',
@@ -1770,7 +1771,7 @@ const AREA_ADDONS = {
       setupMin: 6,
       minPer1000: 8,
       tiers: [1000, 2000, 3500],
-      // 4 x 3.45 lb = the label's 13.8 lb per 1,000 sq ft in 12 months, program applications counted.
+      // 4 x 3.4 lb = 13.6 lb, under the label's 600 lb/acre (13.77 lb per 1,000 sq ft) in 12 months, program applications counted.
       maxPerYear: 4,
       minDaysApart: 60,
       limitProduct: 'Snapshot 2.5TG',
