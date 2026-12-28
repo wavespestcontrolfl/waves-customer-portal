@@ -2476,6 +2476,40 @@ describe('weed spots and the spot area', () => {
     expect(sentProduct(P_LEAD).totalAmount).toBeCloseTo(4.819, 3);
   });
 
+  describe('two whole-lawn sprays in one tank, one mixed in 1 gallon per 1,000 sq ft alone and one in 2', () => {
+    const lawnSpray = (productId, name, ratePer1000, carrierGalPer1000) => addOn(productId, name, { applicationMethod: 'broadcast_spray', ratePer1000, rateUnit: 'fl_oz', carrierGalPer1000 });
+    const twoSprays = () => weedContext(MIX({ mode: 'none', productIds: [], groupProductIds: [], surfactant: null }), {
+      plannedProducts: { source: 'plan', items: [PLANNED[0]], month: 10, weedMix: null, addOns: [lawnSpray(P_BLIND, 'Blind Herbicide', 1, 1), lawnSpray(P_CERT, 'Cert Herbicide', 0.5, 2)] },
+    });
+
+    test('gallons picked before the second product still give each its own rate, and taking one off brings the other back', async () => {
+      await open(twoSprays());
+      const amount = () => within(screen.getByRole('group', { name: 'Blind Herbicide' })).getByText(/fl oz/).textContent;
+      tapCard('Blind Herbicide');
+      pressGallons('4');
+      expect(amount()).toContain('4 fl oz');
+      tapCard('Cert Herbicide');
+      expect(amount()).toContain('2 fl oz');
+      tapCard('Cert Herbicide');
+      expect(amount()).toContain('4 fl oz');
+      tapCard('Cert Herbicide');
+      await analyzeAndComplete();
+      // 4 gallons at 2 per 1,000 sq ft cover 2,000 sq ft.
+      expect(sentProduct(P_BLIND)).toMatchObject({ totalAmount: 2, amountUnit: 'fl_oz' });
+      expect(sentProduct(P_CERT)).toMatchObject({ totalAmount: 1, amountUnit: 'fl_oz' });
+    });
+
+    test('an amount typed after the gallons stands when a product joins the tank', async () => {
+      await open(twoSprays());
+      tapCard('Blind Herbicide');
+      pressGallons('4');
+      fireEvent.change(amountIn(editorFor('Blind Herbicide')), { target: { value: '3' } });
+      tapCard('Cert Herbicide');
+      await analyzeAndComplete();
+      expect(sentProduct(P_BLIND)).toMatchObject({ totalAmount: 3, amountUnit: 'fl_oz' });
+    });
+  });
+
   test('"Other" opens a number box; a new pick replaces the gallons', async () => {
     await open();
     tapCard('Lead WG');
@@ -2868,6 +2902,22 @@ describe('suggested from this lawn', () => {
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     await submit();
     expect(sentGuide()).toEqual({ v: 1, cards: [] });
+  });
+
+  test('Arena picked in the tab first leaves the photo card\'s check to answer: "Found" records the find on it, once', async () => {
+    answer([CARDS.chinch()]);
+    await open(guideContext({ lawnReportTies: true }));
+    tapCard('Arena 50 WDG');
+    await analyze();
+    await suggested();
+    const card = () => within(cardGroup('Insects: check for chinch bugs'));
+    fireEvent.click(card().getByRole('button', { name: 'Found at the edge. Add it' }));
+    expect(card().getByRole('button', { name: /on the sheet/ }).disabled).toBe(true);
+    fireEvent.change(amountIn(editorFor('Arena 50 WDG')), { target: { value: '2' } });
+    await waitFor(() => expect(completeButton().disabled).toBe(false));
+    await submit();
+    expect(sentGuide().cards).toEqual([{ kind: 'chinch', shown: true, checked: 'found', taken: true, productIds: [P_ARENA] }]);
+    expect(completeCalls()[0].body.products.filter((p) => p.productId === P_ARENA)).toHaveLength(1);
   });
 
   test('the dry-spot card adds the wetting agent with one tap; no check, no dismiss', async () => {

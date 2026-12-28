@@ -1011,11 +1011,16 @@ function withSpotRules(row, { spotRules, weedMix, lawnSqft }) {
   return { ...measured, spotArea: wholeLawn ? positiveNumber(lawnSqft) : null };
 }
 
-// Gallons picked for a tank are every product's in it, one added after the pick too. An amount the technician entered stands.
+// An amount typed or said for a whole-lawn spray replaces the gallons picked for it: gallons still on such a row are what its amount comes from.
+const gallonsReplaced = (row, patch) => ('totalAmount' in patch && !('sprayedGallons' in patch) && normalizeApplicationMethod(row.method) !== 'spot_treatment' ? { sprayedGallons: '', gallonsOther: false } : {});
+
+// Gallons picked for a tank are every product's in it, one added after the pick too, and each amount follows the tank's water when a product
+// joins or leaves it. An amount the technician entered stands.
 function withTankGallons(rows) {
   const picked = rows.filter((row) => tankKeyOf(row) && (row.gallonsOther || gallonsOf(row, MOST_LAWN_GALLONS)));
   return rows.map((row) => {
-    const mate = !row.gallonsOther && !row.sprayedGallons && !row.amountEntered && picked.find((other) => tankKeyOf(other) === tankKeyOf(row));
+    const own = !row.spotRule && gallonsOf(row, MOST_LAWN_GALLONS) && row;
+    const mate = own || (!row.gallonsOther && !row.sprayedGallons && !row.amountEntered && picked.find((other) => tankKeyOf(other) === tankKeyOf(row)));
     if (!mate) return row;
     const shared = { sprayedGallons: mate.sprayedGallons, gallonsOther: mate.gallonsOther };
     if (row.spotRule) return { ...row, ...shared };
@@ -1065,7 +1070,7 @@ const plannedRows = (ctx, catalog) => rowsForPlanned(splitHeldPlanned(uniquePlan
 
 function withVoiceAmountFlags(row, patch) {
   const hasAmt = patch ? ('totalAmount' in patch && patch.totalAmount !== '' && patch.totalAmount != null) : (row.totalAmount !== '' && row.totalAmount != null);
-  return hasAmt ? { ...row, ...(patch || {}), fromPlan: false, rateChanged: true, amountPicked: true, amountEntered: true } : { ...row, ...(patch || {}), fromPlan: false };
+  return hasAmt ? { ...row, ...gallonsReplaced(row, patch || row), ...(patch || {}), fromPlan: false, rateChanged: true, amountPicked: true, amountEntered: true } : { ...row, ...(patch || {}), fromPlan: false };
 }
 
 function useProductRows(ctx, catalog, initialDraft = null) {
@@ -1100,7 +1105,7 @@ function useProductRows(ctx, catalog, initialDraft = null) {
       if (toSpot) return { ...row, ...patch, totalAmount: '', fromPlan: false, methodPicked: true };
       return {
         ...row,
-        ...patch, ...('method' in patch && { methodPicked: true }),
+        ...gallonsReplaced(row, patch), ...patch, ...('method' in patch && { methodPicked: true }),
         // An amount the tech changed is no longer the plan's, and the plan's
         // rate no longer describes the row.
         ...('totalAmount' in patch || 'amountUnit' in patch ? { fromPlan: false, rateChanged: true, amountByHand: true } : {}),
@@ -1111,7 +1116,10 @@ function useProductRows(ctx, catalog, initialDraft = null) {
   }, [spotRules]);
   const addProduct = useCallback((product, { planned = null, guided } = {}) => {
     touched.current.add(String(product.id).toLowerCase());
-    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [...prev, productRow(product, { added: true, planned, guided, spotRules, visitId })]));
+    setRows((prev) => (prev.some((row) => row.productId === product.id)
+      // Picked before the photo card's check was answered: the answer is that card's.
+      ? prev.map((row) => (guided && row.productId === product.id ? { ...row, guided } : row))
+      : [...prev, productRow(product, { added: true, planned, guided, spotRules, visitId })]));
   }, [spotRules, visitId]);
   const removeRow = useCallback((productId) => {
     touched.current.add(String(productId).toLowerCase());
@@ -2275,7 +2283,8 @@ function TreatmentGuide({ newSod = null, guide, checks, onCheck, rows, catalog, 
         <h4 id={titleId} className="tech-protocol-addons-title">Suggested from this lawn</h4>
       </div>
       {visible.map((card) => {
-        const onSheet = cardOnSheet(card, on);
+        // A product picked in the tabs leaves the card's check to answer: picking it is no find.
+        const onSheet = cardOnSheet(card, on) && !(card.check && checks[card.kind] !== 'found');
         return (
           <div key={card.kind} className="tech-guide-card" role="group" aria-label={`${card.title} suggestion`}>
             <p className="tech-protocol-addon-name">{card.title}</p>
