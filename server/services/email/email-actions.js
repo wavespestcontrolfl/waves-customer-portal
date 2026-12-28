@@ -1789,7 +1789,8 @@ const PARAGRAPH_RULE = 'Layout: the greeting alone on the first line, then two o
 const GENERIC_GREETING_RE = /^(hi|hello|hey)(?: there)?(?=\s*[,!])/i;
 const PERSON_NAME_RE = /^\p{L}[\p{L}\p{M}'\u2019-]{1,24}(?: \p{L}[\p{L}\p{M}'\u2019.-]{0,24}){1,3}$/u;
 const NOT_A_PERSON_RE = /\b(?:llc|inc|corp|ltd|co|company|rentals?|propert(?:y|ies)|management|realty|group|vacation|homes|hoa|association|trust|partners|services?|office|desk|team|department|dept|billing|accounts?|accounting|sales|support|admin|info|manager|maintenance|pest|control|unknown|the|dr|mrs?|ms)\b/i;
-function greetLeadByName(text, { email, extracted }) {
+function greetLeadByName(text, { email, extracted, tone }) {
+  if (tone !== 'lead') return text;
   const personName = (extracted || parseSavedClassification(email.extracted_data)?.extracted)?.person_name;
   const { firstName, lastName } = parseExtractedPersonName(personName, email.from_name);
   const fullName = `${firstName} ${lastName}`.trim();
@@ -2660,8 +2661,7 @@ async function draftReplyForEmail(email, { customer = null, tone = 'service', le
     const escapeHtml = (v) => String(v)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-    const draftText = stripPlaceholderSignOff(result.text);
-    const replyText = tone === 'lead' ? greetLeadByName(draftText, { email, extracted }) : draftText;
+    const replyText = greetLeadByName(stripPlaceholderSignOff(result.text), { email, extracted, tone });
     const effectiveLeadId = leadId || email.lead_id || null;
     const autoReplyEligibility = await resolveLeadAutoSendPermission({
       email, tone, extracted, classification, automatedSender, effectiveLeadId,
