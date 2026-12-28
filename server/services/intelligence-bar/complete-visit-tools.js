@@ -357,6 +357,43 @@ function cardLines(preview) {
   ];
 }
 
+// ── The card for the ear ─────────────────────────────────────────────────
+
+// Said in the glasses before pressing twice finishes the visit (owner 2026-12-28: "Waves would read out the products and the
+// amount first"). It says all that he approves. The phone counts 15 seconds after the last word and the server 60 from the
+// first, so a longer card is not read: it waits on the phone.
+const ALOUD_WORDS_MAX = 90;
+const UNITS_ALOUD = { tsp: 'teaspoons', fl_oz: 'fluid ounces', gal: 'gallons', g: 'grams', oz: 'ounces', lb: 'pounds', each: '' };
+const COLLECTED_ALOUD = {
+  auto_charge_eligible: 'It charges the saved card if Auto Pay allows it.',
+  payer: 'It goes to the company that pays for them.',
+  invoice: 'It is for the customer to pay.',
+};
+
+const stop = (text) => String(text).trim().replace(/[.!?]*$/, '.');
+
+function billAloud(bill) {
+  if (!(bill.invoice > 0)) return 'No bill.';
+  return `The bill is ${usd(bill.invoice)}, before any credit on file. ${COLLECTED_ALOUD[bill.collection] || COLLECTED_ALOUD.invoice}`;
+}
+
+/** The whole card as one spoken text that ends in how to say yes, or null when it has to be read on the phone. */
+function cardAloud(preview) {
+  if (preview.products.some((product) => product.over_limit)) return null;
+  const said = [
+    `Finish ${preview.service} for ${preview.customer_name}.`,
+    ...preview.products.map((p) => `${p.amount.replace(/ (.+)$/, (_all, unit) => ` ${UNITS_ALOUD[unit.replace(/ /g, '_')] ?? unit}`).trim()} of ${p.name}, ${p.method}.`),
+    `Treated ${preview.areas.join(' and ').toLowerCase()}${preview.pests.length ? ` for ${preview.pests.join(' and ')}` : ''}.`,
+    ...preview.answers.map((item) => stop(answerLine(item))),
+    `The report says: ${stop(preview.report)}`,
+    preview.may_reword && 'The online report may reword that.',
+    preview.has_phone ? 'It goes to the customer by text, and a review ask if one is due.' : 'There is no phone number on file, so no text goes out.',
+    billAloud(preview.bill),
+    'Press twice to finish and send.',
+  ].filter(Boolean).join(' ');
+  return said.split(/\s+/).length <= ALOUD_WORDS_MAX ? said : null;
+}
+
 // ── Confirm ──────────────────────────────────────────────────────────────
 
 const TEXT_OUTCOMES = {
@@ -376,6 +413,7 @@ function doneResult(plan, body) {
     appointment_id: plan.appointment_id,
     customer_name: plan.customer_name,
     invoice_id: body.invoiceId || null,
+    ...(TEXT_OUTCOMES[body.completionSmsStatus] ? {} : { aloud: 'The visit is finished, but the report text did not go out. Look at your phone.' }),
     note: `The visit is completed. ${text} ${invoice}`,
   };
 }
@@ -428,4 +466,4 @@ async function executeCompleteVisitTool(toolName, input = {}, actionContext = {}
   }
 }
 
-module.exports = { COMPLETE_VISIT_TOOLS, executeCompleteVisitTool, cardLines };
+module.exports = { COMPLETE_VISIT_TOOLS, executeCompleteVisitTool, cardLines, cardAloud };
