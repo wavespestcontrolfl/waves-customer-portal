@@ -2442,11 +2442,8 @@ function initScheduledJobs() {
           }
         }
         try {
-          const dispatched = await runExclusive('vendor-order-dispatch', async () => {
-            const run = await require('./procurement/order-dispatch').runVendorOrderDispatch();
-            await require('./procurement/amazon-orders').markDeadOrders(); // after the run: its failure cannot stop an order
-            return run;
-          });
+          const dispatched = await runExclusive('vendor-order-dispatch', () => require('./procurement/order-dispatch').runVendorOrderDispatch());
+          await require('./procurement/amazon-orders').markDeadOrders(); // after the run: its failure cannot stop an order
           // Nested under the sequence lease this cannot be held elsewhere; a
           // skip is an error to surface, not a silent day's delay.
           if (dispatched?.skipped === true) throw new Error(`vendor order dispatch skipped (${dispatched.reason || 'lease held'})`);
