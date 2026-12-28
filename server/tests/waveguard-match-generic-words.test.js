@@ -77,3 +77,12 @@ describe('catalog match needs a distinctive word', () => {
     expect(lines.map((l) => l.product.name)).toEqual(['Southern Ag Manganese Sulfate']);
   });
 });
+
+test('a product name counts only from the start of a word: "root zone" is not T-Zone', () => {
+  const { linesFromProtocolText } = require('../services/job-card')._test;
+  const catalog = [{ id: 'tzone', name: 'T-Zone SE' }, { id: 'sequestar', name: 'Sequestar 6% Fe EDDHA Soluble Micronutrient' }];
+  const ids = (primary) => linesFromProtocolText({ primary }, catalog).map((line) => line.product.id);
+  expect(ids('Sequestar 6% Fe EDDHA: dissolve in water, pour at the root zone and water in')).toEqual(['sequestar']);
+  expect(ids('Palm food: spread it over the root zone')).toEqual([]);
+  expect(ids('T-Zone SE on broadleaf weeds')).toEqual(['tzone']);
+});
