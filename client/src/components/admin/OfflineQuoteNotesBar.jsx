@@ -22,7 +22,7 @@ const SERVICE_FLAG_LABELS = [
   ['svcOnetimeLawn', 'One-time Lawn'],
   ['svcOnetimeMosquito', 'One-time Mosquito'],
   ['svcPlugging', 'Sod Plugging'],
-  ['svcTrenching', 'Termite Liquid Treatment'],
+  ['svcTrenching', 'Termite Trenching'],
   ['svcBoracare', 'Bora-Care'],
   ['svcPreslab', 'Pre-Slab'],
   ['svcFoam', 'Drain Foam'],

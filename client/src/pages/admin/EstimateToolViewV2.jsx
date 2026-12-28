@@ -8332,6 +8332,7 @@ function EstimateToolViewV2({
               />
               <SubGroupLabel className="mt-3">Termite</SubGroupLabel>{" "}
               <CheckboxV2 k="svcWdo" label="WDO Inspection Service" />{" "}
+              <CheckboxV2 k="svcTrenching" label="Termite Trenching Service" />{" "}
               <CheckboxV2 k="svcBoracare" label="Bora-Care Wood Treatment Service" />
               <CheckboxV2 k="svcPreslab" label="Slab Pre-Treat Termite Service" />
               {hasAnyTermiteSelection && (
@@ -8401,8 +8402,7 @@ function EstimateToolViewV2({
                     </>
                   )}
                   {form.svcTrenching && (
-                    <>{/* No longer sold (owner 2026-12-28): shows only on an estimate that already has it. */}
-                      <CheckboxV2 k="svcTrenching" label="Termite Liquid Treatment Service" />
+                    <>
                       <Field label="Trenching Product" id="estimate-trenchingProductKey" className="mb-4">
                         <SelectV2
                           k="trenchingProductKey"

@@ -15347,7 +15347,7 @@ function retiredSaleKeysVouchedByAcceptedEstimate(linkedEstimate) {
   const { recurringSvcList: rows, oneTimeList } = acceptanceServiceLists(data);
   if (require('../services/estimate-german-roach-replay').soldGermanCleanout(data)) vouched.add('german_roach');
   // One-time work off the list since 2026-12-27: whoever was quoted it can still be booked for it.
-  oneTimeList.flatMap((row) => [row.catalogServiceKey, `area_addon_${row.addOnKey}`, row.service, retiredSaleKeyForLabel(row.name), { one_time_lawn: 'lawn_care_one_time', trenching: 'termite_liquid', Trenching: 'termite_liquid' }[row.treatmentType || row.service || row.name]])
+  oneTimeList.flatMap((row) => [row.catalogServiceKey, `area_addon_${row.addOnKey}`, row.service, retiredSaleKeyForLabel(row.name), { one_time_lawn: 'lawn_care_one_time' }[row.treatmentType || row.service]])
     .filter((key) => REMOVED_SERVICES[key]).forEach((key) => vouched.add(key));
   for (const svc of linkedEstimate.status === 'accepted' ? rows : rows.filter((row) => recurringServiceKey(row) === 'tree_shrub' && soldOfficeFourVisits(data))) {
     const prefix = VOUCHED_ESTIMATE_FAMILY_PREFIX[recurringServiceKey(svc)];
@@ -30472,6 +30472,7 @@ router.get('/services-dropdown', async (req, res, next) => {
           S('Termite Installation Setup', 60, 'termite_installation_setup'),
           // One-Time
           S('Termite Spot Treatment Service', 60, 'termite_spot_treatment'),
+          S('Termite Trenching Service', 60, 'termite_trenching'),
           { name: 'Termite Bait Station Cartridge Replacement', duration: 60, priceMin: 20, priceMax: 20, serviceKey: 'termite_cartridge_replacement', excludedFromPercentDiscount: false },
           S('Slab Pre-Treat Termite Service', 60, 'termite_slab_pretreat'),
         ]},

@@ -1256,7 +1256,7 @@ describe('saved bifenthrin label checks follow the bottle on server replay', () 
 
   // Public price ranges sweep every product with a label check made for its current bottle; a bifenthrin row priced without the
   // mark would leave the range (its review makes the pre-slab value NaN).
-  test('the public price ranges count the label check on the bifenthrin slab product, and price no trenching (the sweep carries the mark)', () => {
+  test('the public price ranges count the label check on both bifenthrin products (the sweep carries the mark)', () => {
     const sp = require('../services/pricing-engine/service-pricing');
     const { computePublicPricingRanges } = require('../services/pricing-engine/public-ranges');
     const preslab = jest.spyOn(sp, 'pricePreSlabTermiticide');
@@ -1265,8 +1265,8 @@ describe('saved bifenthrin label checks follow the bottle on server replay', () 
       computePublicPricingRanges({ refresh: true });
       const bifenthrin = (spy) => spy.mock.results.map((r) => r.value).filter((r) => ['talstar_p', 'bifen_it'].includes(r.productKey));
       expect(bifenthrin(preslab).length).toBeGreaterThan(0);
-      expect(trench).not.toHaveBeenCalled();
-      for (const r of bifenthrin(preslab)) expect(r.labelConfirmed).toBe(true);
+      expect(bifenthrin(trench).length).toBeGreaterThan(0);
+      for (const r of [...bifenthrin(preslab), ...bifenthrin(trench)]) expect(r.labelConfirmed).toBe(true);
       expect(bifenthrin(preslab).every((r) => !r.requiresManualReview)).toBe(true);
     } finally {
       preslab.mockRestore();

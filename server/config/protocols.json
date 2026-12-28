@@ -4873,7 +4873,7 @@
       "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC (or Taurus SC); Dominion 2L (or Imidacloprid 2F Select T/I — structural label; do not use T&O-only LESCO Bandit 2F on termite jobs).",
       "Inspection boundary: a real-estate WDO inspection (FDACS-13645) is a paid inspection and is never free for WaveGuard members; members get a separate free annual termite inspection. Never promise a free attic or free WDO inspection.",
       "Guarantee boundary: never verbally promise a termite guarantee or damage warranty in the field. Only the written terms of a customer's signed agreement or purchased bond apply, and all termite quotes go through office review.",
-      "Bait vs liquid: Waves-owned Trelona ATBS stations are primary for prevention (annual monitoring = 1 standalone full annual inspection plus 1 quick check on a bundled pest visit; active feeding gets 60-90 day rechecks (our rule)). Liquid trenching is no longer sold (owner 2026-12-28): for active subterranean termites the office quotes bait stations, foam or spot treatment. A liquid job already booked still follows its own card."
+      "Bait vs liquid: Waves-owned Trelona ATBS stations are primary for prevention (annual monitoring = 1 standalone full annual inspection plus 1 quick check on a bundled pest visit; active feeding gets 60-90 day rechecks (our rule)). Liquid trenching is for active subterranean infestations."
     ],
     "safety_rules": [
       "Obtain and verify the signed Florida consumer notice (FDACS-13692) and required customer disclosures before work begins; post any required treatment notice on site.",
@@ -4890,7 +4890,7 @@
         "visit_type": "Real-Estate WDO Inspection (Form FDACS-13645)",
         "stepsOnly": true,
         "primary": "Real-Estate WDO Inspection (Form FDACS-13645)\nInspect foundation, plumbing penetrations, garage, attic access, windows, bath traps, expansion joints, moisture\nDocument swarmers, wings, mud tubes, damaged wood, conducive conditions, evidence of prior treatment, and inaccessible areas on Florida WDO Inspection Report form FDACS-13645\nCollect wide and close-up photos of findings, inaccessible zones, and posted inspection notice",
-        "secondary": "If active activity or damage is found, prepare a separate bait, foam, or Bora-Care estimate after the inspection\nDo not state any warranty or guarantee on Form FDACS-13645\nEscalate active structural findings immediately",
+        "secondary": "If active activity or damage is found, prepare a separate bait, liquid, foam, or Bora-Care estimate after the inspection\nDo not state any warranty or guarantee on Form FDACS-13645\nEscalate active structural findings immediately",
         "material_cost": "0.00",
         "labor_cost": "inspection",
         "tiers": {

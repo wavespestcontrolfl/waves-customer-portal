@@ -7367,14 +7367,13 @@ quote on request (cached pages). `/api/public/pricing-ranges` no longer carries
 the key from its snapshot first; no blog price card names it). On `/api/estimates/:token/data` a
 one-price cockroach row carries `pricingModel: "cockroach_flat"` and the `cockroach_treatment` page copy; a vehicle row (`vehicle_german_roach`) carries `vehicle_cockroach_treatment`;
 rows of quotes sent before are unchanged. Online booking of `cockroach_control` still needs no advance notice.
-Trenching price row retired (2026-12-28, owner): `/api/public/pricing-ranges` no longer carries `termite_trenching`, and no blog
-price card names it. The site dropped the key first (astro #1143). The engine still prices a sent quote.
 Rodent price rows retired (2026-12-28, owner): `/api/public/pricing-ranges` no longer carries `rodent_wire_mesh`,
 `rodent_bird_boxes` or `trap_only_retainer`: none is sold on its own. The paired astro PR drops the keys from its
 snapshot first, because the site refuses a feed that is missing a snapshot key. The engine still prices them for quotes already sent.
-Termite Liquid Treatment retired (2026-12-28, owner): `/api/public/services/menu` no longer lists `termite_liquid`.
-`/api/public/quote/calculate` still accepts the key from a page saved before then, as a request the office answers.
-The `termite_trenching` row in `/api/public/pricing-ranges` stays until the site drops that key from its snapshot.
+Termite Trenching back on sale (2026-12-28, owner): `/api/public/services/menu` lists `termite_trenching` again (quote on request) and
+`/api/public/pricing-ranges` carries its row again, both off for a few hours that day. `termite_liquid` stays off the menu;
+`/api/public/quote/calculate` still accepts that key from a page saved before then, as a request the office answers.
+This goes live before the paired astro PR adds the key back to its snapshot, because the site refuses a feed that is missing one.
 Turf Specialties Pricing V2 (`GATE_TURF_PRICING_V2`, dark, owner 2026-12-02):
 off = `/api/public/pricing-ranges`, `/api/public/services/menu`, and
 `/api/public/quote/calculate` stay byte-identical; on = `lawn_plugging` sweeps

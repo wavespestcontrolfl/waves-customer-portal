@@ -3,7 +3,8 @@
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
-const { priceFoamDrill, priceRecurringFoam, priceTrenching } = require('../services/pricing-engine/service-pricing');
+const { priceFoamDrill, priceRecurringFoam, priceTrenching, BIFENTHRIN_LABEL_BOTTLE } = require('../services/pricing-engine/service-pricing');
+const { calculatePerimeter } = require('../services/pricing-engine/property-calculator');
 const { computePublicPricingRanges } = require('../services/pricing-engine/public-ranges');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
 const { serviceExcludedFromPercentDiscount } = require('../services/pricing-engine/discount-engine');
@@ -119,7 +120,7 @@ describe('Termite & WDO PR A: Foam guard, replay, bond exclusion, trench clamp, 
     expect(res.warnings.some((w) => /clamped to 60%/i.test(w))).toBe(true);
   });
 
-  test('public-ranges removes WaveGuard % claim on termite bait, publishes no trenching row, and sweeps 20 foam points', () => {
+  test('public-ranges removes WaveGuard % claim on termite bait, starts trenching at 1 ft, and sweeps 20 foam points', () => {
     const ranges = computePublicPricingRanges({ refresh: true });
     const bait = ranges.services.find((s) => s.key === 'termite_bait_monitoring');
     const trench = ranges.services.find((s) => s.key === 'termite_trenching');
@@ -128,7 +129,20 @@ describe('Termite & WDO PR A: Foam guard, replay, bond exclusion, trench clamp, 
     expect(bait.notes).not.toMatch(/discount up to/i);
     expect(bait.notes).toMatch(/Counts toward your WaveGuard multi-service tier/i);
     expect(foam.high).toBe(priceFoamDrill(20, {}).price);
-    expect(trench).toBeUndefined(); // no longer sold (owner 2026-12-28)
+
+    // The 1 ft starting price on smallest typical profile matches calculatePerimeter(1085, 'simple')
+    const minTrench = Math.min(...Object.keys(SPECIALTY.trenching.products).map((productKey) => priceTrenching({ footprint: 1085 }, {
+      perimeterLF: calculatePerimeter(1085, 'simple'),
+      productKey,
+      applicationRate: 'standard',
+      trenchDepthFt: 1,
+      warrantyTier: 'none',
+      concretePct: 0.2,
+      labelConfirmed: true,
+      labelBottle: BIFENTHRIN_LABEL_BOTTLE,
+    }).price));
+    expect(trench.low).toBe(Math.floor(minTrench));
+    expect(trench.low).toBeLessThan(2100);
   });
 
   test('FL Rule 12A-1.009: commercial WDO & termite inspections are taxable, residential exempt', async () => {

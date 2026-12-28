@@ -289,7 +289,7 @@ const FORMERLY_PUBLIC_KEYS = new Set([
   'pest_general_semiannual', 'palm_injection_semiannual', 'palm_injection', 'lawn_care_quarterly',
   'german_roach_initial', 'german_roach', 'tick_control', 'mud_dauber_removal',
   'termite_bond_10yr', 'termite_bond_5yr', 'termite_bond_1yr', 'termite_monitoring', 'foam_recurring',
-  'foam_drill', 'termite_pretreatment', 'termite_spot_treatment', 'termite_trenching', 'termite_liquid',
+  'foam_drill', 'termite_pretreatment', 'termite_spot_treatment', 'termite_liquid',
   'rodent_exclusion', 'rodent_exclusion_only', 'rodent_trapping_exclusion', 'rodent_trapping_sanitation',
   'rodent_trapping_exclusion_sanitation', 'rodent_wire_mesh', 'rodent_bird_box', 'rodent_general_one_time',
   'rodent_sanitation_light', 'rodent_sanitation_standard', 'rodent_sanitation_heavy',
