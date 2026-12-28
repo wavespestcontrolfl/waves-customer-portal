@@ -154,7 +154,8 @@ function madeUpOf({ estimate, lines }, amount) {
     return total === amount ? parts.map(([label, price]) => row(label, usd(price))) : [];
   }
   if (/sanitation/.test(lines[0].sourceLine?.service || '')) return sanitationRows(estimate, amount);
-  const visits = lines[0].source === 'recurring' ? 0 : Number(lines[0].sourceLine?.visits);
+  // The Cockroach Treatment's row counts `treatments`; the retired German cleanout's, `visits`.
+  const visits = lines[0].source === 'recurring' ? 0 : Number(lines[0].sourceLine?.visits ?? lines[0].sourceLine?.treatments);
   return visits > 1 ? [row('Visits included', String(visits))] : [];
 }
 

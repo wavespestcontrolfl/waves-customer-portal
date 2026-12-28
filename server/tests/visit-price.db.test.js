@@ -42,13 +42,13 @@ describeDb('the price of a visit (PostgreSQL)', () => {
   afterEach(async () => { GATES.forEach((gate) => delete process.env[gate]); const trx = mockPg; mockPg = database; await trx.rollback(); });
   afterAll(() => database?.destroy());
 
-  async function visit(serviceKey, { services, status = 'accepted', billing = {}, ...fields } = {}) {
+  async function visit(serviceKey, { services, status = 'accepted', billing = {}, sold = {}, ...fields } = {}) {
     const customerId = randomUUID();
     await mockPg('customers').insert({ id: customerId, first_name: 'Fixture', last_name: 'Customer', phone: '+15005550006',
       address_line1: ADDRESS.line1, city: ADDRESS.city, zip: ADDRESS.zip, ...billing });
     let estimateId = null;
     if (services) {
-      const engineInputs = { homeSqFt: 2000, stories: 1, lotSqFt: 8000, services };
+      const engineInputs = { homeSqFt: 2000, stories: 1, lotSqFt: 8000, services, ...sold };
       const result = mapV1ToLegacyShape(generateEstimate(engineInputs));
       const [estimate] = await mockPg('estimates').insert({ customer_id: customerId, status, address: `${ADDRESS.line1}, ${ADDRESS.city}, FL ${ADDRESS.zip}`,
         onetime_total: result.oneTime.total, estimate_data: JSON.stringify({ engineInputs, result }), token: randomUUID() }).returning('id');
@@ -96,8 +96,8 @@ describeDb('the price of a visit (PostgreSQL)', () => {
     expect((await visitPrice({ ...row, estimated_price: '315.00' })).amount).toBe('$315');
   });
 
-  test('a cockroach treatment says how many visits its price covers', async () => {
-    expect(await visitPrice(await visit('german_roach', { services: { germanRoach: {} }, estimated_price: 350 })))
+  test.each([['cockroach_control', {}], ['german_roach', { germanRoachReplay: { price: 350, visits: 2 } }]])('%s says how many visits its price covers', async (key, sold) => {
+    expect(await visitPrice(await visit(key, { services: { germanRoach: {} }, sold, estimated_price: 350 })))
       .toMatchObject({ amount: '$350', rows: [{ label: 'Visits included', price: '2' }], groups: [] });
   });
 
