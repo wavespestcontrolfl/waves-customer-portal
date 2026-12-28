@@ -42,7 +42,7 @@ export const mainSteps = ({ service, primaryLines }) => primaryLines.filter((lin
 // Section titles and the notice come from the server, which prints the same ones on the PDF.
 function SopContent({ sop, pdf, layer, onProduct }) {
   const [safety, steps, ifNeeded, notes] = sop.labels.sections;
-  if (sop.pretreat) return <><PretreatCard card={sop.pretreat} />{pdf}</>;
+  if (sop.pretreat) return <><PretreatCard card={sop.pretreat} layer={layer} />{pdf}</>;
   return <>
     {pdf}
     {sop.products.length > 0 && <Section title="Products">{sop.products.map((product, i) => <ProductSlide key={i} product={product} onOpen={onProduct && (() => onProduct(product))} />)}</Section>}

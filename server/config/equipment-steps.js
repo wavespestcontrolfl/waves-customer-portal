@@ -1,5 +1,5 @@
 /**
- * How to run a piece of equipment, by its key in visit-gear.js. The Brief and the SOP open it from the equipment's picture (owner 2026-12-28).
+ * How to run a piece of equipment, by its key in visit-gear.js (Tank #2's pump is on the pre-treat card, pretreat-card.js). The Brief and the SOP open it from the equipment's picture (owner 2026-12-28).
  *
  * Only the maker's own instructions and our own settings. What no manual we hold says is left out, so the mist blower and the hand
  * spreader have no page yet. A setting reads "Not tested" until the owner has tested that sprayer.
@@ -35,7 +35,7 @@ const EQUIPMENT_STEPS = {
     steps('Shut down', 'Turn the pump pressure to 0.', 'Move the throttle to low.', 'Turn the switch off, then the fuel off.'),
   ],
   tank_2_pump: [
-    settings([['Pressure while spraying', NOT_TESTED]]),
+    settings([['Pressure at the pump', NOT_TESTED]]),
     lines('Safety', 'Never start it with pressure on.', 'Never go over 150 PSI, the pump’s limit.'),
     steps('Start', 'Check the pump oil.', 'Look for leaks and worn hoses.', 'Turn the pump pressure to 0.', 'Let the pump run 10 seconds.'),
     steps('Spray', 'Hold the gun open and set the pressure.', 'If the pressure drops, check the tip first. Do not turn the pressure up.'),

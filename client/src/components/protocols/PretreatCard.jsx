@@ -5,6 +5,7 @@ import React, { useState } from "react";
 import { HelpCircle, Package } from "lucide-react";
 import { computePretreatChemistry, lookupPretreatProduct } from "../../lib/termitePretreatRates";
 import ProductPhoto from "../ProductPhoto";
+import { StepsSheet } from "../schedule/EquipmentSection";
 import { ActionFeedback, Button, Field, Input, Select, Tab, TabList, Tabs } from "../ui";
 import SheetRows, { OpenRow, RowCard } from "./SheetRows";
 
@@ -50,15 +51,18 @@ export function pretreatMix(product, job, sizes) {
 }
 
 const Icon = ({ of: Shape }) => <span className="flex h-14 w-14 shrink-0 items-center justify-center text-ink-secondary"><Shape size={28} aria-hidden /></span>;
-// A tap on the picture shows it large, except on a row that is itself a link.
-const Item = ({ url, name, ...row }) => <OpenRow name={name} {...row} picture={url ? <ProductPhoto url={url} size={56} enlarge={row.href ? undefined : name} /> : <Icon of={Package} />} />;
+// A tap on the picture shows it large, except on a row that opens something itself.
+const Item = ({ url, name, ...row }) => <OpenRow name={name} {...row} picture={url ? <ProductPhoto url={url} size={56} enlarge={row.href || row.onOpen ? undefined : name} /> : <Icon of={Package} />} />;
 
-function Bring({ job, product, mix, pictures }) {
+function Bring({ job, product, mix, pictures, steps = {}, layer }) {
+  const [open, setOpen] = useState(null);
   const tank = mix.sprayer === TANK;
+  // What a tap on a sprayer or the pump opens: how to run it.
+  const opens = (key, name) => steps[key] && (() => setOpen({ name, steps: steps[key] }));
   return <>
     <RowCard title="Spray">
-      <Item url={pictures[mix.sprayer.picture]} name={mix.sprayer.name} note={`${mix.sprayer.gallons} gal`} />
-      {tank && <Item url={pictures.pump} name="Udor pump" />}
+      <Item url={pictures[mix.sprayer.picture]} name={mix.sprayer.name} note={`${mix.sprayer.gallons} gal`} onOpen={opens(mix.sprayer.picture, mix.sprayer.name)} />
+      {tank && <Item url={pictures.pump} name="Udor pump" onOpen={opens("pump", "Udor pump")} />}
       {tank && <Item url={pictures.gun} name="LESCO MAG1 gun" />}
       {tank && <OpenRow picture={<Icon of={HelpCircle} />} name="Low-pressure tip" note="Not picked yet" />}
       <Item url={product.picture} name={product.name} value={mix.ounces > 0 && `${number(mix.ounces)} fl oz`} />
@@ -73,6 +77,7 @@ function Bring({ job, product, mix, pictures }) {
       <Item url={product.labelPicture || product.picture} href={product.labelUrl || undefined} name={`${product.name} label`} />
       <Item url={pictures.sticker} name="Treatment sticker" />
     </RowCard>
+    {open && <StepsSheet item={open} layer={layer} onClose={() => setOpen(null)} />}
   </>;
 }
 
@@ -156,7 +161,7 @@ function Finish({ job, product, mix, sizes }) {
 
 const BODY = { Bring, Check, Mix, Spray, Finish };
 
-function Steps({ card }) {
+function Steps({ card, layer }) {
   const [job, setJob] = useState("Slab");
   const [step, setStep] = useState("Bring");
   const [name, setName] = useState(card.products[0].name);
@@ -173,12 +178,12 @@ function Steps({ card }) {
       {card.products.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
     </Select></Field>}
     <Tabs value={step} onValueChange={setStep}><TabList aria-label="Steps" className="flex justify-between sm:justify-center sm:gap-8">{STEPS.map((each) => <Tab key={each} value={each}>{each}</Tab>)}</TabList></Tabs>
-    <Body {...{ job, product, sizes, onSize }} mix={pretreatMix(product, job, sizes)} pictures={card.pictures} />
+    <Body {...{ job, product, sizes, onSize }} mix={pretreatMix(product, job, sizes)} pictures={card.pictures} steps={card.steps} layer={layer} />
     {next && <Button variant="primary" density="touch" className="w-full" onClick={() => setStep(next)}>{next}</Button>}
   </>;
 }
 
-export default function PretreatCard({ card }) {
+export default function PretreatCard({ card, layer }) {
   if (card.notReady) return <ActionFeedback error>{`${card.notReady} was sold on this job, but it is not cleared for pre-treats yet. Call the office before you mix.`}</ActionFeedback>;
-  return <Steps card={card} />;
+  return <Steps card={card} layer={layer} />;
 }

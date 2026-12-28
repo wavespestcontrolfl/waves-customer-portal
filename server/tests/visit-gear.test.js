@@ -2,7 +2,7 @@
 // The equipment a visit calls for: its checklist, its products and the protocol's own steps. Synthetic products.
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-const { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withPumps, GEAR, VISIT_GEAR } = require('../services/visit-gear');
+const { gearFor, gearForCard, gearForVisit, gearPhotos, withGearPhotos, withLawnRig, GEAR, VISIT_GEAR } = require('../services/visit-gear');
 const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 const { withoutBaitGun } = require('../models/migrations/20261224200000_no_bait_gun');
 const { withSoilToolsOptional } = require('../models/migrations/20261226234000_lawn_sprinkler_gauges_not_soil_tools');
@@ -154,20 +154,16 @@ describe('visit gear', () => {
     expect(await gearForCard({ facts, procedure: { programKey: 'pest', visitNumber: 1 }, products: [], conn: down })).toBeNull();
   });
 
-  test('the pump that sprays the visit leads its equipment, and Truck never lists it', () => {
-    const pumps = (over, products) => withPumps(gearFor({ required: [[]], products, ...over }), products).map(({ key }) => key).filter((key) => /rig|pump/.test(key));
+  test('the pump leads the equipment of a lawn it sprays, and Truck never lists it', () => {
     const tank = [use({ name: 'Sample liquid' }, { tank: true })];
-    const lawn = { services: [{ name: 'Lawn Care' }], isLawn: true };
-    expect(gearFor({ required: [[]], products: tank, ...lawn }).map(({ key }) => key)).not.toContain('lawn_rig');
-    expect(pumps(lawn, tank)).toEqual(['lawn_rig']);
-    expect(pumps(lawn, [])).toEqual([]);
-    const pretreat = (over) => [use({ name: 'Termidor SC' }, { sprayers: ['tank_110_2'], ...over })];
-    expect(pumps({ services: [{ name: 'Termite' }] }, pretreat())).toEqual(['tank_2_pump']);
-    expect(pumps({ services: [{ name: 'Termite' }] }, pretreat({ selected: false }))).toEqual([]);
+    const lawn = (products) => gearFor({ services: [{ name: 'Lawn Care' }], required: [[]], products, isLawn: true });
+    expect(lawn(tank).map(({ key }) => key)).not.toContain('lawn_rig');
+    expect(withLawnRig(lawn(tank))).toEqual([{ key: 'lawn_rig', name: 'Honda and Udor pump' }, ...lawn(tank)]);
+    expect(withLawnRig(lawn([]))).toEqual(lawn([]));
   });
 
   test('every page of steps belongs to a real piece of equipment, and a sprayer without a test says so', () => {
-    expect(Object.keys(EQUIPMENT_STEPS).filter((key) => !GEAR[key])).toEqual([]);
+    expect(Object.keys(EQUIPMENT_STEPS).filter((key) => !GEAR[key])).toEqual(['tank_2_pump']);
     for (const page of Object.values(EQUIPMENT_STEPS)) for (const { title, rows, lines } of page) expect([title, (rows || lines).length > 0]).toEqual([title, true]);
     const settings = (key) => Object.fromEntries(EQUIPMENT_STEPS[key].find(({ title }) => title === 'Settings').rows);
     expect(settings('lawn_rig')).toEqual({ Tip: 'Yellow, 2 gal/min', 'Pressure while spraying': 'Not tested', 'Walk time, 1,000 sq ft': 'Not tested' });

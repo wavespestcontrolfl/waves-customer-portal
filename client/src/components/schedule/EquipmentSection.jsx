@@ -6,7 +6,8 @@ import SheetRows, { InfoSheet, OpenRow, RowCard } from '../protocols/SheetRows';
 import { Section, gearPicture } from './SlideParts';
 import { Slide } from './SlideRow';
 
-function StepsSheet({ item, layer, onClose }) {
+/** How to run one piece of equipment, over the screen it was tapped on. */
+export function StepsSheet({ item, layer, onClose }) {
   return (
     <InfoSheet title={item.name} note={item.flow} layer={layer} onClose={onClose}>
       {item.steps.map(({ title, rows, lines, ordered }) => (rows
