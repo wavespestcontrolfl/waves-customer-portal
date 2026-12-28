@@ -8,10 +8,15 @@ const CODE = {
     const petRoutes = require('./routes/pets');
     app.use('/api/pets', express.json({ limit: '1mb' }), petRoutes);
     app.use('/api/cats', require('./routes/cats'));
+    app.use('/api/cats/guarded', require('./routes/cats').napGuard);
+    app.use('/api/staff-cats', require('./routes/cats').staffRouter);
+    // app.use('/api/old-cats', require('./routes/cats'));
     app.get('/api/health', (req, res) => res.json({ ok: true }));`,
-  'server/routes/pets.js': `router.get('/:id/photos', h); router.use('/toys', require('./toys'));`,
-  'server/routes/toys.js': `router.route('/squeaky').post(h);`,
-  'server/routes/cats.js': `router.get('/naps', h);`,
+  'server/routes/pets.js': `const router = express.Router(); router.get('/:id/photos', h); router.use('/toys', require('./toys')); module.exports = router;`,
+  'server/routes/toys.js': `const router = express.Router();\nrouter.route('/squeaky').post(h);\n// router.get('/retired-toy', h);\nmodule.exports = router;`,
+  'server/routes/cats.js': `const router = express.Router(); const staffRouter = express.Router();
+    router.get('/naps', h); staffRouter.get('/logs', h);
+    module.exports = router; module.exports.staffRouter = staffRouter; module.exports.napGuard = napGuard;`,
   'server/config/gates.js': `// GATE_GONE was switched off\nconst on = process.env.GATE_LIVE; const b = gate('SHORT_NAME');`,
 };
 
@@ -43,6 +48,16 @@ test('removing a file fails the docs that name it or link to it', () => {
 test('a route is looked for in its own router, not in any router with the same ending', () => {
   expect(missesFor('`GET /api/cats/:id/photos`')).toEqual(['/api/cats/:id/photos']);
   expect(missesFor('`GET /api/pets/naps`')).toEqual(['/api/pets/naps']);
+});
+
+test('only the router a mount names serves its routes, never a guard exported beside it', () => {
+  expect(missesFor('`/api/cats/naps` `/api/staff-cats/logs`')).toEqual([]);
+  expect(missesFor('`/api/cats/guarded/naps` `/api/cats/logs` `/api/staff-cats/naps`'))
+    .toEqual(['/api/cats/guarded/naps', '/api/cats/logs', '/api/staff-cats/naps']);
+});
+
+test('a commented-out route or mount is gone', () => {
+  expect(missesFor('`/api/pets/toys/retired-toy` `/api/old-cats/naps`')).toEqual(['/api/old-cats/naps', '/api/pets/toys/retired-toy']);
 });
 
 test('a gate that only a comment still names is gone', () => {
