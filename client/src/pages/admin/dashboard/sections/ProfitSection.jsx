@@ -8,7 +8,7 @@ import {
 import DashboardSection from "../DashboardSection";
 import RouteCalculators from "../RouteCalculators";
 import { KnownTile, KpiStrip, KpiTile } from "../KpiTile";
-import EbitdaBridgeCard, { hasBridge } from "../EbitdaBridgeCard";
+import BookEbitda, { hasBooks } from "../BookEbitda";
 import { ebitdaHead, techHead } from "../section-headlines";
 
 // Hidden until the time clock has shifts.
@@ -94,8 +94,8 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory, opsMetrics }) {
 // financial.activeTechs counts active staff who can be sent on visits.
 const LEADERBOARD_MIN_TECHS = 3;
 
-// PROFIT: are the jobs profitable (job margin, productivity), and is the company profitable after marketing and
-// overhead (the bridge)? The two stand side by side and never mix.
+// PROFIT: are the jobs profitable (job margin, productivity), and is the company profitable after every
+// booked cost (EBITDA)? The two stand side by side and never mix.
 export default function ProfitSection({
   kpis,
   kpisLoading,
@@ -115,10 +115,10 @@ export default function ProfitSection({
         </KpiStrip>
       </div>
 
-      {(!ebitda || hasBridge(ebitda)) && (
+      {(!ebitda || hasBooks(ebitda)) && (
         <ChartCard {...ebitdaHead(ebitda)} className="mb-4 md:mb-5">
           <DashboardFeed {...feed("ebitda", ebitda, "profitability")}>
-            <EbitdaBridgeCard bridge={ebitda} />
+            <BookEbitda books={ebitda} />
           </DashboardFeed>
         </ChartCard>
       )}

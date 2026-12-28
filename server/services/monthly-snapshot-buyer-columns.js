@@ -29,7 +29,8 @@ const { autopayActivePredicate } = require('./autopay-eligibility');
 const { LABEL_ONLY_REALIGN_LANES } = require('./self-booking-plan-sync');
 const { resolveOwnerTechnician, ownerStopRows, standardStopMinutes } = require('./ops-buyer-metrics');
 
-const ADD_BACK_CATEGORIES = ['Interest', 'Depreciation'];
+// Booked costs that are not the business's running costs. Home Office is the owner's home rent and home bills (owner 2026-12-28).
+const NOT_IN_EBITDA = ['Interest', 'Depreciation', 'Home Office'];
 const MATURE_PLAN_MONTHS = 12;
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -89,11 +90,11 @@ async function ownerFieldTime(db, financials, startDate, endDate) {
   return { hours, allowance: owner.onPayroll ? 0 : timeAllowance(hours, rate), onPayroll: owner.onPayroll };
 }
 
-/** The P&L's EBITDA: net income with depreciation (the asset schedule) and interest (ledger categories) added back. */
+/** The P&L's EBITDA: net income with depreciation (the asset schedule) and the NOT_IN_EBITDA ledger categories added back. */
 function ebitdaOf(pnl) {
   const categories = (pnl.operatingExpenses && pnl.operatingExpenses.categories) || [];
   const addedBack = categories
-    .filter((c) => ADD_BACK_CATEGORIES.includes(c.name))
+    .filter((c) => NOT_IN_EBITDA.includes(c.name))
     .reduce((sum, c) => sum + num(c.amount), 0);
   return round2(num(pnl.netIncome) + num((pnl.deductions || {}).depreciation) + addedBack);
 }
@@ -364,5 +365,5 @@ module.exports = {
   prepaidOwed,
   planVisitJoins,
   buyerColumns,
-  ADD_BACK_CATEGORIES,
+  NOT_IN_EBITDA,
 };

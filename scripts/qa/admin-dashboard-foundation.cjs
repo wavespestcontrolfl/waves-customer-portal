@@ -99,7 +99,7 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/ads/capital-allocation') return { channels: [] };
   if (api === '/admin/dashboard/kpi-history') return { series: {} };
   if (api === '/admin/kpi-targets') return { targets: [] };
-  if (api === '/admin/dashboard/ebitda-bridge') return { rows: [], revenue: 0 };
+  if (api === '/admin/dashboard/ebitda-bridge') return { lines: [], leftOut: [], revenue: 0, ebitda: 0 };
   if (api === '/admin/dashboard/ops-buyer-metrics') return { errors: {}, ownerReliance: null, revenuePerRouteDay: null, routeFill: null, returnVisitRate: null };
   if (api === '/admin/dashboard/buyer-view') return { months: { count: 0 }, revenue: {}, recurring: {}, planRevenueKept: {}, grossMargin: {}, ownerProfit: {}, officeCost: {} };
   if (api === '/admin/dashboard/mrr-bridge') return { months: [] };

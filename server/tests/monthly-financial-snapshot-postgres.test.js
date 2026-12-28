@@ -102,7 +102,7 @@ postgres('monthly financial snapshot (live Postgres)', () => {
       await expense('Office Expenses', '50.25', '2026-10-15');
       await expense('Utilities', '75.00', '2026-10-31'); // last day: in
       await expense('Software & Technology', '20.00', '2026-10-10');
-      await expense('Home Office', '10.00', '2026-10-20');
+      await expense('Home Office', '10.00', '2026-10-20'); // the owner's home: out
       await expense('Insurance', '400.00', '2026-10-05'); // field cost: out
       await expense('Vehicle Expenses', '300.00', '2026-10-05');
       await expense('Advertising & Marketing', '200.00', '2026-10-05');
@@ -113,7 +113,7 @@ postgres('monthly financial snapshot (live Postgres)', () => {
       await expense(null, '15.00', '2026-10-05'); // uncategorized: not office
       await expense('Office Expenses', '999.00', '2026-09-30'); // the day before: out
       await expense('Office Expenses', '999.00', '2026-11-01'); // the day after: out
-      expect(await svc.officeLedgerCost(trx, '2026-10-01', '2026-10-31')).toBe(255.25);
+      expect(await svc.officeLedgerCost(trx, '2026-10-01', '2026-10-31')).toBe(245.25);
     });
 
     it('an empty month is 0', async () => {
@@ -347,7 +347,7 @@ postgres('monthly financial snapshot (live Postgres)', () => {
     });
 
     describe('the books refresh', () => {
-      const NOW = new Date('2026-12-21T10:35:00Z'); // last three closed months: November, October, September
+      const NOW = new Date('2026-12-21T10:35:00Z'); // the twelve closed months: December 2025 to November
       const refresh = () => svc.refreshRecentMonthBooks({ now: NOW, db: trx });
       const stored = (month) => trx('monthly_financial_snapshots').where({ month }).first();
       // October as the full run left it, with values only that run may write.
@@ -388,12 +388,12 @@ postgres('monthly financial snapshot (live Postgres)', () => {
         expect(await trx('monthly_financial_snapshots').select('month')).toHaveLength(1);
       });
 
-      it('stops at three closed months', async () => {
-        for (const month of ['2026-09-01', '2026-08-01']) await trx('monthly_financial_snapshots').insert({ month, office_cost: 5, paid_stops: 1 });
-        await expense('Utilities', '60.00', '2026-09-10');
-        await expense('Utilities', '60.00', '2026-08-10');
-        expect(await refresh()).toEqual(['2026-09-01']);
-        expect(Number((await stored('2026-08-01')).office_cost)).toBe(5);
+      it('stops at twelve closed months', async () => {
+        for (const month of ['2025-12-01', '2025-11-01']) await trx('monthly_financial_snapshots').insert({ month, office_cost: 5, paid_stops: 1 });
+        await expense('Utilities', '60.00', '2025-12-10');
+        await expense('Utilities', '60.00', '2025-11-10');
+        expect(await refresh()).toEqual(['2025-12-01']);
+        expect(Number((await stored('2025-11-01')).office_cost)).toBe(5);
       });
 
       it('final figures are kept when the balance ledger no longer covers the month', async () => {

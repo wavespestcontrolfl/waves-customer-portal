@@ -169,29 +169,9 @@ const FIXTURES = {
     today: "2026-07-04",
   },
   "/admin/dashboard/ebitda-bridge": {
-    rows: [
-      { key: "revenue", label: "Revenue", amount: 497, kind: "start" },
-      { key: "cogs", label: "COGS (labor · materials · drive)", amount: -114, kind: "minus" },
-      { key: "gross_profit", label: "Gross profit", amount: 383, kind: "subtotal", marginPct: 77 },
-      { key: "marketing", label: "Marketing (ads · retainers · referral rewards)", amount: -50, kind: "minus" },
-      { key: "contribution", label: "Contribution", amount: 333, kind: "subtotal", marginPct: 67 },
-      { key: "overhead", label: "Overhead (vehicle · insurance · software · admin)", amount: -160, kind: "minus" },
-      { key: "ebitda", label: "Adjusted EBITDA", amount: 173, kind: "result", marginPct: 34.8 },
-    ],
-    revenue: 497,
-    cogs: 114,
-    grossProfit: 383,
-    grossMarginPct: 77,
-    marketing: { adSpend: 50, fixedCosts: 0, referralRewards: 0, total: 50 },
-    contribution: 333,
-    contributionMarginPct: 67,
-    overhead: { vehicle: 28, insurance: 13, software: 12, admin: 107, total: 160 },
-    overheadEntered: true,
-    ebitda: 173,
-    ebitdaMarginPct: 34.8,
-    monthFraction: 0.033,
-    period: { from: "2026-07-01", to: "2026-07-01", label: "This month", elapsedDays: 1, daysInMonth: 31 },
-    uncostedRevenue: 0,
+    revenue: 497, ebitda: 173, marginPct: 34.8, leftOut: [],
+    lines: [{ key: "supplies", label: "Job supplies", amount: 224 }, { key: "software", label: "Software and AI", amount: 100 }],
+    period: { from: "2026-07-01", to: "2026-07-01" },
   },
   "/admin/dashboard/ops-buyer-metrics": {
     errors: {},
@@ -353,10 +333,10 @@ describe("DashboardPageV2 sections", () => {
       expect(screen.queryByText(gone)).not.toBeInTheDocument();
     }
     expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("35% of revenue is left after job costs, marketing and overhead"),
+      screen.getByText("35% of revenue is left after costs so far this month"),
     );
     expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("Adjusted EBITDA"),
+      screen.getAllByText("EBITDA")[0],
     );
     // Buyer view: the two numbers the scorecard above it does not show.
     expect(document.getElementById("today")).toBeInTheDocument();

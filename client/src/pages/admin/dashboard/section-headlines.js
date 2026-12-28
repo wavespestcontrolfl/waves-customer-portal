@@ -47,19 +47,13 @@ export function funnelHead(feed, when) {
   return headed("Lead funnel", leads >= ENOUGH && `${pct(completed, leads)}% of leads are won, ${completed} of ${leads}`, when);
 }
 
-// With no overhead entered the bridge stops at what is left after job costs and marketing. Owner pay, interest and taxes are
-// never in it (server/services/ebitda-bridge.js), so the words name the costs taken off.
-function profitWords({ revenue, rows, overheadEntered, overheadBasis, ebitda, contribution }) {
-  const left = overheadEntered ? ebitda : contribution;
-  if (!rows?.length || !(revenue > 0 || left < 0)) return null;
-  const overhead = overheadBasis === "pricing_defaults" ? "estimated overhead" : "overhead";
-  const costs = overheadEntered ? `job costs, marketing and ${overhead}` : "job costs and marketing";
-  if (left < 0) return `You are ${money(-left)} short after ${costs}`;
-  return `${pct(left, revenue)}% of revenue is left after ${costs}`;
-}
-export function ebitdaHead(bridge) {
-  const month = bridge?.period;
-  return headed("Adjusted EBITDA bridge", bridge && profitWords(bridge), "this month", month && `${month.elapsedDays} of ${month.daysInMonth} days`);
+// Every booked cost is taken off but interest, depreciation and the owner's home (server/services/book-costs.js).
+export function ebitdaHead(books) {
+  const { revenue, ebitda } = books || {};
+  let say = null;
+  if (ebitda < 0) say = `Costs are ${money(-ebitda)} more than revenue so far this month`;
+  else if (revenue > 0) say = `${pct(ebitda, revenue)}% of revenue is left after costs so far this month`;
+  return headed("EBITDA", say);
 }
 
 export function techHead(techs, when) {

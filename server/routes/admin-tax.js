@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
+const { recordAuditEvent } = require('../services/audit-log');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { etParts, etDateString, validCalendarDate, addETDays } = require('../utils/datetime-et');
 const { loadAdvisorAlerts, formatAdvisorReport } = require('../services/tax-advisor-records');
@@ -736,6 +737,24 @@ router.post('/expenses', async (req, res, next) => {
       aiCategorizeError,
     });
   } catch (err) { next(err); }
+});
+
+// Move a charge to another category (services/expense-category-move.js). Its amount and date stay the bank's.
+router.patch('/expenses/:id', async (req, res, next) => {
+  try {
+    const { moveExpense } = require('../services/expense-category-move');
+    const ids = [req.params.id, req.body?.categoryId];
+    if (!ids.every((id) => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(id)))) return res.status(400).json({ error: 'Pick a category' });
+    const moved = await moveExpense(db, ...ids);
+    await recordAuditEvent({
+      actor_type: 'technician', actor_id: req.technicianId || null, action: 'finance.expense.move',
+      resource_type: 'expense', resource_id: req.params.id, metadata: moved, ip_address: req.ip, user_agent: req.get?.('user-agent') || null,
+    });
+    res.json({ success: true });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
 });
 
 router.delete('/expenses/:id', async (req, res, next) => {

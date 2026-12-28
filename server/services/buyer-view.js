@@ -158,7 +158,7 @@ function ownerProfitMetric({ window }, rates = {}) {
     monthsCounted: profit.months,
     sdeMonthsCounted: sde.months,
     ownerPay: { officeMonths, fieldMonths, months: window.length, missingMonths },
-    basis: 'EBITDA (P&L net income with depreciation and interest added back) less the owner\'s own time: office hours x office rate '
+    basis: 'EBITDA (P&L net income with depreciation, interest and the owner\'s home costs added back) less the owner\'s own time: office hours x office rate '
       + 'and field hours x field wage. The books hold no pay for the owner. SDE is the same EBITDA before any owner pay. '
       + `${timeCounted('office time', window, 'owner_allowance')} ${timeCounted('field time', window, 'owner_field_allowance')} `
       + `${currentRateNote('owner office rate', rates, 'officeHourly')} ${currentRateNote('owner field wage', rates, 'fieldHourly')}`,

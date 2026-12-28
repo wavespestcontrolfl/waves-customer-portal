@@ -27,7 +27,7 @@ const logger = require('./logger');
 
 // Office categories, by expense_categories.name. Insurance, vehicle, ads, card fees,
 // interest, taxes, supplies and depreciation are left out on purpose: field or non-office
-// costs. Card fees are not an expenses-ledger category at all (they come from the synced
+// costs, and Home Office is the owner's home (NOT_IN_EBITDA). Card fees are not an expenses-ledger category at all (they come from the synced
 // Stripe ledger), so they cannot leak in here.
 const OFFICE_CATEGORIES = [
   'Legal & Professional',
@@ -35,7 +35,6 @@ const OFFICE_CATEGORIES = [
   'Utilities',
   'Software & Technology',
   'AI Tools',
-  'Home Office',
 ];
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -299,9 +298,9 @@ async function runMonthlyFinancialSnapshots({ now = new Date(), catchUp = false,
   return { skipped: null, months: written };
 }
 
-// How far back a late or edited expense still changes a stored month: the last three closed months. Older rows stay as
+// How far back a late, moved or edited expense still changes a stored month: the twelve closed months the buyer view reads. Older rows stay as
 // they are (backfill-monthly-financial-snapshots.js re-writes them by hand).
-const BOOKS_REFRESH_MONTHS = 3;
+const BOOKS_REFRESH_MONTHS = 12;
 
 const sameFigure = (a, b) => (a == null || b == null ? a == b : Number(a) === Number(b));
 
