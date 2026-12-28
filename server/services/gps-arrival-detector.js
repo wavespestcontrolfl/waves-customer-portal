@@ -805,7 +805,7 @@ async function arrivalAtCurrentJob({ techStatus, point, config }) {
     };
   }
 
-  // Rolling slowly past the tapped home to a nearer linked one: the engine turning off decides which it is.
+  // Standing still, engine on, with another linked home nearer: the engine turning off decides which it is.
   if (point?.engine_off !== true) {
     const nearest = await nearestLinkedHome({ techStatus, config });
     if (nearest && nearest.service.id !== service.id) return { ok: false, reason: 'nearer_linked_home', distanceMeters: distance };
