@@ -5,11 +5,10 @@
  * complete-visit-tools.js owns the card, the bill and the completion. A line says which visits are its own, what its Complete
  * sheet asks for, and what that sheet adds to the /complete body. Pest is the first (owner 2026-12-24). Tree & shrub and the
  * lawn re-service (owner "Yes, build the glasses plan in that order" 2026-12-28) are dark behind GATE_IB_COMPLETE_TREE_LAWN;
- * rodent trapping and mosquito visits behind GATE_IB_COMPLETE_TRAP_MOSQUITO. Off, they are refused as any other kind. Each reads the visit through its own sheet's context, so it takes no
- * visit that sheet would not.
+ * rodent trapping and mosquito visits behind GATE_IB_COMPLETE_TRAP_MOSQUITO. Off, they are refused as any other kind. Each
+ * reads the visit through its own sheet's context, so it takes no visit that sheet would not.
  */
 const db = require('../../models/db');
-const { dateOnlyString } = require('../../utils/date-only');
 const { etDateString } = require('../../utils/datetime-et');
 const { serviceKeys: TRAPPING_KEYS } = require('../../../shared/rodent-trapping-short-form.json');
 const { serviceKeys: MOSQUITO_KEYS, mixes: MOSQUITO_MIXES } = require('../../../shared/mosquito-short-form.json');
@@ -23,7 +22,11 @@ const PRODUCT_METHOD_WORDS = { station_check: 'station check' };
 // The pest sheet's own areas (fast-complete-voice-fill.js PEST_SHEET_*; the unit test holds them equal).
 const AREAS = ['Inside', 'Outside', 'Garage'];
 
+// What a kind of visit has nothing of its own for.
+const NOTHING_MORE = { mixed: () => [], counted: () => false, work: () => null, workWords: () => [], workRefusal: () => null };
+
 const PEST = {
+  ...NOTHING_MORE,
   serviceLine: 'pest',
   keys: new Set(['pest_general_monthly', 'pest_general_bimonthly', 'pest_general_quarterly', 'pest_general_semiannual', 'pest_re_service']),
   methods: ['spot_treatment', 'perimeter_spray', 'bait_placement', 'granular_broadcast'],
@@ -49,6 +52,7 @@ const feet = (sqft) => Number(sqft).toLocaleString('en-US');
 const savedSize = (what, sqft, estimated) => (sqft > 0 ? ` (the ${estimated ? 'estimated' : 'saved'} ${what} is ${feet(sqft)})` : '');
 
 const TREE_SHRUB = {
+  ...NOTHING_MORE,
   serviceLine: 'tree_shrub',
   keys: new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'tree_shrub_program']),
   methods: ['foliar_spray', 'soil_drench', 'granular_broadcast'],
@@ -74,6 +78,7 @@ function rotationChecked(products, ctx) {
 }
 
 const LAWN_RESERVICE = {
+  ...NOTHING_MORE,
   serviceLine: 'lawn',
   keys: new Set(['lawn_re_service']),
   methods: ['spot_treatment', 'broadcast_spray', 'granular_broadcast', 'soil_drench', 'foliar_spray', 'bait_placement'],
@@ -156,6 +161,7 @@ function trapBody({ check, count, caught, actions, used, stations, rodent }) {
 }
 
 const TRAPPING = {
+  ...NOTHING_MORE,
   serviceLine: 'rodent',
   keys: new Set(TRAPPING_KEYS),
   oneTime: true, noAsks: true, noProducts: true,
@@ -197,6 +203,7 @@ function mosquitoBody({ products, ctx }) {
 }
 
 const MOSQUITO = {
+  ...NOTHING_MORE,
   serviceLine: 'mosquito',
   keys: new Set(MOSQUITO_KEYS),
   oneTime: true, noAsks: true,

@@ -195,7 +195,7 @@ function readProduct(said, kind, missing) {
     missing.push(options.length ? `which "${said.name}": ${options.join(', ')}` : `which product "${said?.name || ''}" is: no product in Inventory has that name`);
     return null;
   }
-  const measure = kind.line.counted?.(row) ? 'count' : voice().productMeasure(row);
+  const measure = kind.line.counted(row) ? 'count' : voice().productMeasure(row);
   const units = voice().UNITS_BY_MEASURE[measure];
   const unit = voice().sheetUnit(said.unit, measure);
   const amount = Number(said.amount);
@@ -206,28 +206,32 @@ function readProduct(said, kind, missing) {
   return hasAmount && unit && applied ? { row, amount, unit, ...applied, tank: said.tank } : null;
 }
 
+// Where, and what for. Only the pest sheet records what a product was for.
+function readPlace(input, line, missing) {
+  const areas = line.areas.filter((area) => (input.areas || []).includes(area));
+  if (line.areas.length && !areas.length) missing.push('where they treated (inside, outside, garage)');
+  return { areas, pests: [...new Set((line === PEST && input.pests ? input.pests : []).map((pest) => String(pest).trim()).filter(Boolean))] };
+}
+
 // Everything the operator still has to say, asked in one go.
 function readWork(input, kind) {
   const missing = [];
   const { line } = kind;
-  const said = [...(line.mixed?.(input, kind.ctx) || []), ...(Array.isArray(input.products) ? input.products : [])];
+  const said = [...line.mixed(input, kind.ctx), ...(Array.isArray(input.products) ? input.products : [])];
   if (line.noProducts && said.length) return ownSheet('A product on that visit has to be added there.', 'own_questions');
   if (!line.noProducts && !said.length) missing.push('which products were used, and how much of each');
   const products = said.map((entry) => readProduct(entry, kind, missing)).filter(Boolean);
-  const areas = kind.line.areas.filter((area) => (input.areas || []).includes(area));
-  if (kind.line.areas.length && !areas.length) missing.push('where they treated (inside, outside, garage)');
-  const counts = line.work?.(input, kind.ctx, missing);
+  const { areas, pests } = readPlace(input, line, missing);
+  const counts = line.work(input, kind.ctx, missing);
   const report = String(input.report || '').trim();
   if (!report) missing.push('what was done, for the customer’s report');
   if (missing.length) return refusal(`Ask the operator: ${missing.join('; ')}.`, 'missing_details', { missing });
   if (new Set(products.map((p) => p.row.id)).size !== products.length) return refusal('The same product is listed twice. Ask for one total amount.', 'duplicate_product');
-  const own = products.map(({ row }) => line.refuses(row)).find(Boolean) || (counts && line.workRefusal(kind.ctx, counts));
+  const own = products.map(({ row }) => line.refuses(row)).find(Boolean) || line.workRefusal(kind.ctx, counts);
   if (own) return ownSheet(own, 'own_questions');
-  // Only the pest sheet records what a product was for.
-  const pests = [...new Set((kind.line === PEST && input.pests ? input.pests : []).map((pest) => String(pest).trim()).filter(Boolean))];
   const banned = report.length > REPORT_MAX ? ['too long'] : customerCopyViolations([report, ...pests].join('. '));
   if (banned.length) return refusal(`The report can’t go to a customer as written (${banned.join(', ')}). Reword it.`, 'report_wording');
-  return { products, areas, pests, report, counts, counted: counts ? line.workWords(counts) : [] };
+  return { products, areas, pests, report, counts, counted: line.workWords(counts) };
 }
 
 function productLine(product, { areas, pests }, { line, ctx }) {
