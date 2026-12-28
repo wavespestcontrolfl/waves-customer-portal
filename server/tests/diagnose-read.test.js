@@ -262,10 +262,10 @@ test('a label on a stop is checked for the stop, and what was picked only fills 
   };
   const bahia = await guide({ line: 'lawn', grassType: 'bahia' });
   const unknown = await guide({ line: 'lawn', grassType: null });
-  expect([bahia.pickJob, unknown.pickJob]).toEqual([false, true]);
+  expect([bahia.pickJob, unknown.pickJob]).toEqual([null, { line: 'lawn', grassType: null }]);
   looks(picked([], { shows: 'label', text_name: 'LESCO Crosscheck Plus', text: 'EPA Reg. No. 10404-120' }));
   const { result: off } = await read({ line: 'lawn', grassType: 'bahia' });
-  expect([JSON.stringify(off.text), off.pickJob]).toEqual([bahia.text, true]);
+  expect([JSON.stringify(off.text), off.pickJob]).toEqual([bahia.text, { line: null, grassType: null }]);
   expect(unknown.text).not.toBe(bahia.text);
   expect((await guide({ line: 'lawn', grassType: null }, { line: 'lawn', grassType: 'bahia' })).text).toBe(bahia.text);
   expect((await guide({ line: 'lawn', grassType: 'bahia' }, { line: 'pest', grassType: 'zoysia' })).text).toBe(bahia.text);
@@ -275,6 +275,7 @@ test('what Use puts down now: the answer\'s products, or none once the stop make
   const lawn = { id: 'v1', row: { id: 'v1' }, line: 'lawn', grassType: 'st_augustine', otherGrasses: [], cultivar: null, taurusHigh: true };
   expect((await usesFor(['doveweed'], lawn)).doveweed.length).toBeGreaterThan(0);
   expect(await usesFor(['doveweed', 'made-up'], { ...lawn, grassType: 'bahia' })).toEqual({ doveweed: [], 'made-up': [] });
+  expect(await usesFor(['doveweed'], { ...lawn, grassType: null, unread: true })).toEqual({}); // not learned, so nothing to drop
 });
 
 test('the look-alikes of every pick fit in one look', () => {

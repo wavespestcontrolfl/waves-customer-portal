@@ -132,8 +132,10 @@ async function answersFor(slugs, visit) {
   }));
 }
 
-/** The product ids Use would put down on this stop as it is now, by slug; none for one that reads Ask Adam. */
+/** The product ids Use would put down on this stop as it is now, by slug; none for one that reads Ask Adam. Nothing at all when the stop
+ *  could not be fully read: that is no reason to drop a pick. */
 async function usesFor(slugs, visit) {
+  if (visit.unread) return {};
   const answers = await answersFor(slugs, visit);
   return Object.fromEntries([...answers].map(([slug, { answer, use }]) => [slug, answer === 'use' ? use.products.map(({ id }) => id) : []]));
 }

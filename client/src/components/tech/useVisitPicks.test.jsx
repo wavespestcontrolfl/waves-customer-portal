@@ -82,7 +82,7 @@ it('a pick its answer no longer gives this visit is dropped before the screen ad
   expect(adminFetch).toHaveBeenCalledWith('/tech/snap-id/visit/v1/uses?slugs=ghost-ant,cat-flea');
 });
 
-it('one already put on a saved draft comes off when its answer no longer gives it', async () => {
+it('one already on a saved draft stays with what was recorded, though its answer no longer gives it', async () => {
   uses(() => says({ uses: { 'cat-flea': ['GEL'] } }));
   keepVisitPick('v1', 'pest', 'GEL', true, 'cat-flea');
   const first = open([]);
@@ -90,8 +90,31 @@ it('one already put on a saved draft comes off when its answer no longer gives i
   first.show([ON]);
   first.close();
   uses(() => says({ uses: { 'cat-flea': [] } }));
-  const again = open([ON]);
-  await waitFor(() => expect(again.remove).toHaveBeenCalledWith('GEL'));
+  const again = open([{ ...ON, amountEntered: true, totalAmount: '4' }]);
+  await waitFor(() => expect(visitPicks('v1', 'pest')).toEqual([]));
+  expect(again.remove).not.toHaveBeenCalled();
+  again.close();
+  expect(open([ON]).remove).not.toHaveBeenCalled(); // nor on the next opening
+});
+
+it('undoing Use leaves a product an amount was recorded for', () => {
+  keepVisitPick('v1', 'pest', 'GEL');
+  const first = open([]);
+  first.show([ON]);
+  first.close();
+  keepVisitPick('v1', 'pest', 'GEL', false);
+  expect(open([{ ...ON, amountEntered: true }]).remove).not.toHaveBeenCalled();
+});
+
+it('one taken off while the check is out is not put back', async () => {
+  let answer;
+  uses(() => new Promise((resolve) => { answer = () => resolve(says({ uses: { 'ghost-ant': ['GEL'] } })); }));
+  keepVisitPick('v1', 'pest', 'GEL', true, 'ghost-ant');
+  const sheet = open([ON]);
+  sheet.show([]);
+  await act(async () => answer());
+  expect(visitPicks('v1', 'pest')).toEqual([]);
+  expect(sheet.add).not.toHaveBeenCalled();
 });
 
 it.each([['no signal', () => { throw new Error('offline'); }], ['a server error', () => ({ ok: false })]])('with %s the pick stands', async (_what, answer) => {

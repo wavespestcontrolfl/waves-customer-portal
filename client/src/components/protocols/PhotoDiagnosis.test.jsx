@@ -238,7 +238,7 @@ it("nothing on the list, nothing wrong and too dark each still end in Not sure",
 });
 
 it("a label is read with its text and can be checked for a job", async () => {
-  Object.assign(result, { shows: "label", rows: [], pickJob: true, text: { category: "label", name: "LESCO Crosscheck Plus", confidence: "medium", extractedText: "EPA Reg. No. 10404-120", safetyNotes: [], fieldGuidance: [] } });
+  Object.assign(result, { shows: "label", rows: [], pickJob: { line: null, grassType: null }, text: { category: "label", name: "LESCO Crosscheck Plus", confidence: "medium", extractedText: "EPA Reg. No. 10404-120", safetyNotes: [], fieldGuidance: [] } });
   await diagnose({ line: "pest" });
   expect(screen.getByText("LESCO Crosscheck Plus")).toBeVisible();
   expect(within(screen.getByRole("region", { name: "Check for" })).getByRole("button", { name: "Check" })).toBeVisible();
@@ -253,9 +253,10 @@ it("on a visit a label is read for that visit, with no other job to pick", async
 });
 
 it("on a lawn whose grass is not on file a label waits for the grass, and is checked with it", async () => {
-  Object.assign(result, { shows: "label", rows: [], pickJob: true, text: { category: "label", name: "LESCO Crosscheck Plus", confidence: "medium", extractedText: "EPA Reg. No. 10404-120", safetyNotes: [], fieldGuidance: [] } });
+  Object.assign(result, { shows: "label", rows: [], pickJob: { line: "lawn", grassType: null }, text: { category: "label", name: "LESCO Crosscheck Plus", confidence: "medium", extractedText: "EPA Reg. No. 10404-120", safetyNotes: [], fieldGuidance: [] } });
   await diagnose({ line: "lawn", visitId: "v1" });
   expect(button("Check")).toBeDisabled();
+  expect(screen.queryByLabelText("Service")).toBeNull(); // the stop says it is a lawn
   fireEvent.change(screen.getByLabelText("Grass type"), { target: { value: "bahia" } });
   await tap("Check");
   expect(adminFetch).toHaveBeenLastCalledWith("/tech/snap-id/read", expect.objectContaining({ body: expect.objectContaining({ visitId: "v1", labelJob: { line: "lawn", grassType: "bahia" } }) }));
