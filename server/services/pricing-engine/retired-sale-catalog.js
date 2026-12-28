@@ -86,6 +86,7 @@ const REMOVED_SERVICES = {
   trap_only_retainer_plus: 'Plus Trap-Only Retainer',
   trap_only_retainer_monthly: 'Monthly Trap-Only Retainer',
   rodent_monitoring: 'Monthly Rodent Bait Station',
+  rodent_exclusion: 'Rodent Exclusion & Trapping',
   rodent_wire_mesh: 'Rodent Wire Mesh Exclusion',
   rodent_bird_box: 'Roof-Entry Cover / Bird Box',
   rodent_trapping_exclusion: 'Rodent Trapping & Exclusion',
@@ -103,6 +104,14 @@ const removedServiceKey = (text) => {
   const name = text.trim().toLowerCase().replace(/\s+service$/, '').replace(/ (?:\+|and) /g, ' & ');
   return Object.keys(REMOVED_SERVICES).find((key) => REMOVED_SERVICES[key].toLowerCase() === name) || null;
 };
+
+// The retired catalog key a text spells out ("rodent wire mesh"). Rodent Exclusion is sold, and its name reads like the key of the
+// combined service it replaced, so that one counts only as the key itself.
+function retiredKeySpelledOut(text) {
+  const typed = text.trim().toLowerCase();
+  const key = typed.replace(/\s+/g, '_');
+  return retiredSaleServiceKeys().has(key) && (key !== 'rodent_exclusion' || typed === key) ? key : null;
+}
 
 function retiredSaleServiceKeys() {
   const keys = new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'lawn_care_quarterly', 'german_roach_initial', 'german_roach', 'top_dressing', 'dethatching', ...Object.keys(REMOVED_SERVICES)]);
@@ -227,7 +236,7 @@ function labelMayNameRetiredSale(text) {
   const activeRetired = retiredSaleServiceKeys();
   if ([...activeRetired].some((key) => !RETIRED_SALE_LABEL_MATCHERS[key])) return true;
   return !!retiredSaleKeyForLabel(text) || REMOVED_SHORT_NAMES.has(text.trim().toLowerCase())
-    || activeRetired.has(text.trim().toLowerCase().replace(/\s+/g, '_'));
+    || !!retiredKeySpelledOut(text);
 }
 
 // A saved quote that prices top dressing or dethatching cannot be reopened by the customer: accepting it would
@@ -247,6 +256,7 @@ module.exports = {
   namesRetiredLawnWork,
   estimateSellsRetiredLawnWork,
   labelMayNameRetiredSale,
+  retiredKeySpelledOut,
   retiredSaleKeyForLabel,
   RETIRED_SALE_SERVICE_KEYS,
   retiredSaleServiceKeys,

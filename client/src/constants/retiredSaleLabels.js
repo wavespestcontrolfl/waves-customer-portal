@@ -44,6 +44,7 @@ export const REMOVED_SERVICES = {
   trap_only_retainer_plus: 'Plus Trap-Only Retainer',
   trap_only_retainer_monthly: 'Monthly Trap-Only Retainer',
   rodent_monitoring: 'Monthly Rodent Bait Station',
+  rodent_exclusion: 'Rodent Exclusion & Trapping',
   rodent_wire_mesh: 'Rodent Wire Mesh Exclusion',
   rodent_bird_box: 'Roof-Entry Cover / Bird Box',
   rodent_trapping_exclusion: 'Rodent Trapping & Exclusion',
