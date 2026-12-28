@@ -80,6 +80,7 @@ function handler(table) {
         if (where?.id != null) row = findById(where.id);
         else if (where?.statement_id != null) row = followups[where.statement_id];
         if (!row) return 0;
+        if (where.status && row.status !== where.status) return 0;
         if (whereInClause && !whereInClause.vals.includes(row.status)) return 0;
         Object.assign(row, patch);
         return 1;
@@ -218,6 +219,48 @@ describe('fireStep guards', () => {
     expect(r.fired).toBe(false);
     expect(followups[10]).toMatchObject({ status: 'paused', paused_reason: 'no_ap_email' });
     expect(sentEmails).toHaveLength(0);
+  });
+});
+
+describe('a change made while the reminder email is going out', () => {
+  const due = { id: 10, payer_id: 5, status: 'sent', total: 100, due_date: '2026-06-01', token: 't', terms_snapshot: 'net30' };
+  // The change lands after fireStep read the sequence and before the send returns.
+  const during = (change, result = { sent: true }) => { mockSendTemplate = async () => { await change(); return result; }; };
+
+  test.each([
+    ['an office stop', () => Followups.stopSequence(10, { reason: 'office' }), { status: 'stopped', stopped_reason: 'office' }],
+    ['an office pause', () => Followups.pauseSequence(10, { reason: 'office' }), { status: 'paused', paused_reason: 'office' }],
+    ['a payment', () => Followups.stopOnStatementSettled(10), { status: 'completed' }],
+  ])('%s stays, and the email that went out still counts', async (_name, change, expected) => {
+    statements[10] = { ...due };
+    during(change);
+    await Followups.fireStep(10, 0);
+    expect(followups[10]).toMatchObject({ ...expected, next_touch_at: null, step_index: 1, touches_sent: 1 });
+  });
+
+  test('a stop is not turned into a pause when the email then fails', async () => {
+    statements[10] = { ...due };
+    during(() => Followups.stopSequence(10, { reason: 'office' }), { sent: false, reason: 'suppressed' });
+    await Followups.fireStep(10, 0);
+    expect(followups[10]).toMatchObject({ status: 'stopped', stopped_reason: 'office', step_index: 0 });
+    expect(followups[10].paused_reason).toBeUndefined();
+  });
+
+  test('"send now" on a paused sequence does not restart one that was just stopped', async () => {
+    statements[10] = { ...due };
+    followups[10] = { id: 1, statement_id: 10, status: 'paused', step_index: 0, touches_sent: 0 };
+    let reads = 0;
+    mockDbHandler = (table) => {
+      const q = handler(table);
+      if (table !== 'payer_statement_followups') return q;
+      const first = q.first.bind(q);
+      // The stop lands right after "send now" reads the paused row.
+      q.first = async () => { const row = await first(); reads += 1; if (reads === 1) followups[10].status = 'stopped'; return row; };
+      return q;
+    };
+    expect(await Followups.sendNextStepNow(10)).toEqual({ ok: false, error: 'stopped' });
+    expect(sentEmails).toHaveLength(0);
+    expect(followups[10].status).toBe('stopped');
   });
 });
 

@@ -34,6 +34,7 @@ import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot"
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import PageSwipe from "../../components/admin/PageSwipe";
 import { UiSurface } from "../../components/ui";
+import KeptRoom from "../../components/KeptRoom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailability";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -158,7 +159,12 @@ function AboveTab({ role, tab, ...field }) {
   if (tab !== TABS.SCHEDULE) return null;
   if (role === "admin") return <AdminAlertCards onVisitMoved={field.onVisitMoved} />;
   if (role !== "technician") return null;
-  return <Suspense fallback={null}><FieldNotices {...field} /></Suspense>;
+  // What waits for them is counted from today's visits: until those are read, its room is held.
+  return (
+    <KeptRoom id="schedule|field" waiting={field.today === undefined}>
+      <Suspense fallback={null}><FieldNotices {...field} /></Suspense>
+    </KeptRoom>
+  );
 }
 
 // The tabs this login sees and the one that is open.

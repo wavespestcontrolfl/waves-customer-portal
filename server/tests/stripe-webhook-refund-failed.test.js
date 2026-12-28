@@ -781,7 +781,7 @@ describe('dispute reopen takes the card surcharge back out of invoices.total (B0
 
   beforeEach(() => {
     jest.clearAllMocks();
-    jest.spyOn(NotificationService, 'notifyAdmin').mockResolvedValue(undefined);
+    jest.spyOn(NotificationService, 'notifyAdmin').mockResolvedValue({ id: 'saved-alert' });
     db.mockImplementation((table) => query(table));
     beforeTransaction = null;
     afterPaymentRead = null;

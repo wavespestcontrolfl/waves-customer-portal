@@ -205,27 +205,32 @@ async function fireStep(statementId, stepIndex, { forceRetry = false } = {}) {
   // don't pause — the winner owns the outcome; re-evaluate on the next tick so a
   // winner that later fails isn't skipped past.
   if (result.inFlight) return { fired: false, reason: 'in_flight' };
-  if (!result.ok && !result.deduped) {
-    await db('payer_statement_followups').where({ id: seq.id }).update({
+  if (!result.ok) {
+    const reason = result.reason || result.error || 'delivery_failed';
+    // Only while still active: a stop, a pause or a settled statement that landed during the send stays as it is.
+    await db('payer_statement_followups').where({ id: seq.id, status: 'active' }).update({
       status: 'paused',
-      paused_reason: result.reason || result.error || 'delivery_failed',
+      paused_reason: reason,
       next_touch_at: null,
       updated_at: db.fn.now(),
     });
-    logger.warn(`[payer-statement-followups] paused S-${stmt.id} dunning — ${result.reason || result.error || 'delivery_failed'}`);
-    return { fired: false, reason: result.reason || result.error || 'delivery_failed' };
+    logger.warn(`[payer-statement-followups] paused S-${stmt.id} dunning — ${reason}`);
+    return { fired: false, reason };
   }
 
   const nextIndex = stepIndex + 1;
   const nextAt = nextTouchAtFor(stmt.due_date, nextIndex);
-  await db('payer_statement_followups').where({ id: seq.id }).update({
+  const touch = {
     step_index: nextIndex,
     touches_sent: seq.touches_sent + (result.deduped ? 0 : 1),
     last_touch_at: db.fn.now(),
-    next_touch_at: nextAt,
-    status: nextAt ? 'active' : 'completed',
     updated_at: db.fn.now(),
-  });
+  };
+  // The office may have paused or stopped the reminders, or the statement settled, while the email was going out.
+  // The email still counts, but the status and next date set meanwhile stay.
+  const stillActive = await db('payer_statement_followups').where({ id: seq.id, status: 'active' })
+    .update({ ...touch, next_touch_at: nextAt, status: nextAt ? 'active' : 'completed' });
+  if (!stillActive) await db('payer_statement_followups').where({ id: seq.id }).update(touch);
   logger.info(`[payer-statement-followups] S-${stmt.id} ${step.id} ${result.deduped ? 'deduped' : 'sent'} → step ${nextIndex}${nextAt ? '' : ' (chain complete)'}`);
   return { fired: !result.deduped, step: step.id };
 }
@@ -373,7 +378,8 @@ async function sendNextStepNow(statementId) {
   if (!config.steps[seq.step_index]) return { ok: false, error: 'No further reminders to send' };
 
   if (seq.status !== 'active') {
-    await db('payer_statement_followups').where({ id: seq.id }).update({ status: 'active', updated_at: db.fn.now() });
+    // From the status just read only: a stop that lands first wins, and fireStep then refuses.
+    await db('payer_statement_followups').where({ id: seq.id, status: seq.status }).update({ status: 'active', updated_at: db.fn.now() });
   }
   // Explicit operator retry: walk past a terminally-blocked key to a fresh
   // generation so a reminder whose key was once suppressed actually reaches AP.

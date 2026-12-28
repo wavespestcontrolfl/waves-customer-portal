@@ -117,6 +117,45 @@ describeOrSkip('recurring end-of-plan alerts on GET /api/admin/schedule/recurrin
     for (const name of ['twoLeft', 'endingLater', 'formerExhausted', 'ongoingWithVisits']) expect(byPlan[name]).toEqual([]);
   });
 
+  test('open queue rows that no longer apply are dropped without a check each', async () => {
+    const past = { day: -100, status: 'completed' };
+    const stale = {
+      refilled: { visits: [past, { day: 7, status: 'pending' }, { day: 30, status: 'confirmed' }] },
+      later: { visits: [past, { day: 60, status: 'pending' }] },
+      ongoingAhead: { ongoing: true, visits: [past, { day: 7, status: 'pending' }] },
+      left: { customer: customers.former, visits: [past] },
+      cancelled: { visits: [past] },
+      lapsed: { visits: [past] },
+    };
+    const queueRow = (name, extra = {}) => ({
+      recurring_parent_id: plans[name], customer_id: stale[name]?.customer || customers.live, alert_type: 'plan_ending',
+      last_visit_date: day(5), recurring_pattern: 'quarterly', remaining_visits: 1, ...extra,
+    });
+    for (const [name, plan] of Object.entries(stale)) await addPlan(name, plan);
+    // A plan on hold stays listed, even with visits ahead.
+    await addPlan('onHold', { visits: [past, { day: 7, status: 'pending' }, { day: 30, status: 'pending' }] });
+    let queries = 0;
+    const onQuery = () => { queries += 1; };
+    const read = async () => { queries = 0; const alerts = await fetchAlerts(); return { alerts, queries }; };
+    await db('recurring_plan_alerts').insert([
+      queueRow('cancelled', { resolved_at: new Date(), resolved_action: 'cancel_series' }),
+      queueRow('lapsed', { resolved_at: new Date(), resolved_action: 'let_lapse' }),
+    ]);
+    db.on('query', onQuery);
+    try {
+      await read();
+      const before = await read();
+      await db('recurring_plan_alerts').insert(Object.keys(stale).map((name) => queueRow(name)));
+      const after = await read();
+      expect(after.alerts.map((a) => a.parentId).sort()).toEqual(before.alerts.map((a) => a.parentId).sort());
+      expect(after.queries).toBe(before.queries);
+      await db('recurring_plan_alerts').insert(queueRow('onHold', { alert_type: 'plan_lapsed' }));
+      expect((await read()).alerts).toEqual(expect.arrayContaining([
+        expect.objectContaining({ parentId: plans.onHold, alertType: 'plan_lapsed', remainingVisits: 2 }),
+      ]));
+    } finally { db.removeListener('query', onQuery); }
+  });
+
   test('plans that cannot alert add no queries', async () => {
     const countQueries = async () => {
       let queries = 0;

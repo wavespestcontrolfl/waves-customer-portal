@@ -251,8 +251,11 @@ async function purgeExpiredTasks() {
   await db('ib_pending_actions').where('expires_at', '<=', db.fn.now())
     .whereRaw("params->'_ib_task_context' IS NOT NULL")
     .update({ params: db.raw("params - '_ib_task_context'") });
+  // What Claude asked for waits until the owner decides it (voice-waiting.js), however long that takes.
   return db('ib_tasks').where('expires_at', '<=', db.fn.now())
-    .where('lease_expires_at', '<=', db.fn.now()).del();
+    .where('lease_expires_at', '<=', db.fn.now())
+    .whereRaw(`NOT (COALESCE(request->>'asked_by', '') = 'claude' AND EXISTS (
+      SELECT 1 FROM ib_pending_actions card WHERE card.task_id = ib_tasks.id AND card.status = 'pending'))`).del();
 }
 
 module.exports = { continuationError, REQUEST_KEY_RE, begin, checkpoint, claimResume, get, list, requestStartedAt, snapshot, requestHash, withoutImages, purgeExpiredTasks, hasLegacySearchAndThinking, stripLegacySearchBlocks, legacySearchReferencedNames };

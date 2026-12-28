@@ -774,6 +774,9 @@ opens also sends one phone banner (kind `dispute_opened`, the payment sound, non
 dispute ended, with nothing left to do, goes to the Feed without ringing; a won dispute that needs reconciling rings.
 Also ringing since then: a phone booking that overlaps the schedule, an appointment notice that reached nobody, a paid deposit
 not credited, and a customer who opts out of, or asks for a call back from, a billing call.
+Every opened dispute raises one alert, "Billing — Answer a $X payment dispute" (`raiseDisputeOpenedAlert` in
+`server/routes/stripe-webhook.js`, key `dispute-opened:<dispute id>`). If it cannot be saved, the Stripe event fails, so
+Stripe sends it again until the alert is there. A person answers the dispute in Stripe, then marks the alert done.
 
 New-lead email banner (owner 2026-11-04, "ring new"): a lead created from an email, and a follow-up email that completed a quote request, put ONE phone
 banner on the owner's phone at any hour (kind `new_lead_email`, the New lead sound). The writer (`email-actions.js`) keys the
@@ -1294,6 +1297,12 @@ visits to bill by hand, stale visits, edited reviews). It stamps no `doneWhen` u
 
 An item with `derived: true` comes from an older raw `notifyAdmin` call that never stamped
 the eight parts (a dashboard standing condition is not one of these: it is `derived: false`).
+**Claude asked for a change** (owner 2026-12-28; `server/services/intelligence-bar/approvals-bell.js`). Category `system`, owner login only
+(`ownerOnly`), headline "System — approve or drop what Claude asked for", why "Nothing changes until you tap it.", link `/admin/approvals`,
+done-when `requests_decided`, who `person`, dedupeKey `approvals:<login id>`. One row for the page, not one per request: each new request rings
+on the same row. It closes when the last request is confirmed or dropped, and neither the 3-day nor the 30-day rule closes it. The words name no
+request, so nothing on it goes out of date.
+
 **A technician added or changed a gate code** (owner 2026-12-27; `ringGateChange` in `server/services/technician-gates.js`, raised by the `/mine` writes of
 `server/routes/admin-neighborhood-access.js`). Category `access_codes`, headline "Schedule — check the gate code at Alder Run", why "<technician> changed a gate
 code.", link the neighborhood on Gates, done-when `code_checked`, who `person`, dedupeKey `gate-code-by-tech:<entry id>`. Each change rings, on the same row for the

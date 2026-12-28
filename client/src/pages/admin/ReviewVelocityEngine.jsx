@@ -1782,6 +1782,15 @@ function DrawerSection({ title, children }) {
 // ══════════════════════════════════════════════════════════════
 // BATCH MODAL
 // ══════════════════════════════════════════════════════════════
+// What a batch did, in words. Only a text that went out is sent: one held for the morning
+// or for a retry is queued, and a refused one failed.
+export function batchSaid(results) {
+  const failed = results.filter((r) => !r.ok).length;
+  const queued = results.filter((r) => r.ok && (r.deferred || r.queued)).length;
+  const sent = results.length - failed - queued;
+  if (failed + queued === 0) return `${sent} review requests sent`;
+  return `Review requests: ${[`${sent} sent`, queued && `${queued} queued`, failed && `${failed} failed`].filter(Boolean).join(" · ")}`;
+}
 function BatchModal({
   selectedIds,
   customers,
@@ -1816,13 +1825,10 @@ function BatchModal({
       total: targets.length,
     });
     onBatchStart?.();
-    let ok = 0,
-      fail = 0;
+    const results = [];
     try {
       for (let i = 0; i < targets.length; i++) {
-        const result = await sendReviewRequest(targets[i]);
-        if (result.ok) ok++;
-        else fail++;
+        results.push(await sendReviewRequest(targets[i]));
         setProgress({
           done: i + 1,
           total: targets.length,
@@ -1832,11 +1838,11 @@ function BatchModal({
       onBatchEnd?.();
       setSending(false);
     }
-    addLog("batch", `Batch review request: ${ok} sent, ${fail} failed`);
-    showToast(
-      fail === 0 ? `${ok} review requests sent` : `${ok} sent · ${fail} failed`,
-    );
-    setSelectedIds(new Set());
+    const said = batchSaid(results);
+    addLog("batch", said);
+    showToast(said);
+    // The customers it could not text stay ticked.
+    setSelectedIds(new Set(targets.filter((_, i) => !results[i].ok).map((c) => c.id)));
     onClose();
   };
   return (

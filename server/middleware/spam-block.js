@@ -27,6 +27,7 @@ const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { normalizePhone, isValidNanpNumber } = require('../utils/phone');
 const { knownCallerPhoneExists, voiceKnownCallerPhoneExists, customerPhoneLookupKey } = require('../utils/known-caller-phone');
 const { applyOpenLeadPredicate } = require('../services/lead-statuses');
+const { junkOpenLeadRingsLive } = require('../config/feature-gates');
 
 const SILENT_VOICEMAIL_TTL_DAYS = 90;
 const SILENT_VOICEMAIL_TTL_MS = SILENT_VOICEMAIL_TTL_DAYS * 86400 * 1000;
@@ -136,6 +137,11 @@ async function handleSilentVoicemailBlock({ from, to, channel, twilioSid, signal
   try {
     if (await voiceKnownCallerPhoneExists(db, from)) {
       logger.info(`[spam-block] Bypassed silent_voicemail for known customer ${maskPhone(from)} (sid=${twilioSid || 'n/a'})`);
+      return { blocked: false };
+    }
+    // The number was marked junk before this person became a lead: a number with an open lead cannot be marked junk.
+    if (junkOpenLeadRingsLive() && (await hasActiveStaffOrOpenLead(db, from)).lead) {
+      logger.info(`[spam-block] Bypassed silent_voicemail for an open lead ${maskPhone(from)} (sid=${twilioSid || 'n/a'})`);
       return { blocked: false };
     }
   } catch (err) {

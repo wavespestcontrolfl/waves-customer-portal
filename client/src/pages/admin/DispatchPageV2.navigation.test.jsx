@@ -440,7 +440,7 @@ it.each(['success', 'failure', 'new-failure'])('keeps the latest same-day outcom
       if (nextDayLoads === 1) return older.promise;
       if (outcome === 'new-failure') return Promise.reject(new Error('Latest error'));
     }
-    return Promise.resolve(schedulePayload('2026-10-01', 'Current schedule'));
+    return Promise.resolve(schedulePayload(url === '/admin/schedule?date=2026-09-30' ? '2026-09-30' : '2026-10-01', 'Current schedule'));
   });
   const setOpenCreateHandler = vi.fn();
   render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-30']}>

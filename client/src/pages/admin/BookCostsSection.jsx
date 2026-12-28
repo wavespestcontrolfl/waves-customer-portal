@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
+import KeptRoom from "../../components/KeptRoom";
 import SmoothLine from "../../components/dashboard/SmoothLine";
 import { BarRow, CHART_BAR, CHART_BAR_SOFT, ChartCard, fmtMonth } from "../../components/dashboard/chartPrimitives";
 import { ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Select, buttonStyles, cn } from "../../components/ui";
@@ -138,7 +139,7 @@ export default function BookCostsSection({ api }) {
   };
 
   if (error) return <ActionFeedback error onRetry={load} className="min-h-20">{error}</ActionFeedback>;
-  if (!costs) return <ActionFeedback className="min-h-20">Loading costs...</ActionFeedback>;
+  if (!costs) return <KeptRoom id="costs" waiting><ActionFeedback className="min-h-20">Loading costs...</ActionFeedback></KeptRoom>;
   const picker = (
     <div className="w-32 shrink-0">
       <Select aria-label="Month" value={costs.month} onChange={pickMonth}>
@@ -147,7 +148,7 @@ export default function BookCostsSection({ api }) {
     </div>
   );
   return (
-    <>
+    <KeptRoom id="costs"><div className="space-y-5">
       <ChartCard {...costsHead(costs)} action={picker} animate>
         {costs.warning && <div className="mb-2 text-14 text-alert-fg">{costs.warning}</div>}
         <Lines key={costs.month} lines={costs.lines} onPick={setCharge} />
@@ -164,6 +165,6 @@ export default function BookCostsSection({ api }) {
         )}
       </div>
       {charge && <MoveCharge charge={charge} api={api} onClose={() => setCharge(null)} onMoved={() => { setCharge(null); load(); }} />}
-    </>
+    </div></KeptRoom>
   );
 }
