@@ -6,6 +6,7 @@
  *   node scripts/doc-audit.js daily [hours]   what the last merges may have made untrue (default 26 hours)
  *   node scripts/doc-audit.js area [date]     this week's area and its docs
  *   node scripts/doc-audit.js score           outdated mentions now and 7 days ago
+ *   node scripts/doc-audit.js check           fails when this branch altered a ruling, or a file that is not a doc
  *
  * Reads git and files only. Writes nothing in the checkout.
  */
@@ -132,6 +133,36 @@ function score(root, now = Date.now()) {
   return { now: missingAt(root, MAIN).length, weekAgo: before ? missingAt(root, before).length : null };
 }
 
+// ── check ───────────────────────────────────────────────────────────────
+
+const RULING = /\b(owner|adam|virginia)\b[^\n]{0,80}\d{4}-\d{2}-\d{2}|\brulings?\b|\b(owner|adam) (said|asked|decided|approved|ok|yes)\b/i;
+const MAY_CHANGE = /\.md$|^scripts\/doc-references-baseline\.json$/;
+const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
+const passages = (text) => text.split(/\n\s*\n|\n(?=\s*(?:[-*]|\d+\.|\|)\s)/).map(oneLine).filter(Boolean);
+
+/** The sentences of a passage that are not in the new text word for word. */
+function alteredSentences(passage, now) {
+  const lost = passage.split(/(?<=[.;:!?]["')*]*) /).filter((sentence) => !now.includes(sentence));
+  return lost.length ? lost : [`(words added inside) ${passage.slice(0, 200)}`];
+}
+
+/**
+ * What this branch did that a doc job may not do alone: change a file that is
+ * not a doc, or alter a passage that cites a ruling. A passage moved whole to
+ * another changed doc is fine.
+ */
+function checkBranch(root) {
+  const base = git(root, 'merge-base', MAIN, 'HEAD').trim();
+  const names = git(root, 'diff', '--no-renames', '--name-only', base, 'HEAD').split('\n').filter(Boolean);
+  const docs = names.filter((file) => file.endsWith('.md'));
+  const at = (commit, file) => (git(root, 'ls-tree', '--name-only', commit, '--', file).trim() ? git(root, 'show', `${commit}:${file}`) : '');
+  const now = docs.map((doc) => oneLine(at('HEAD', doc))).join('\n');
+  const rulings = docs.flatMap((doc) => passages(at(base, doc))
+    .filter((passage) => RULING.test(passage) && !now.includes(passage))
+    .flatMap((passage) => alteredSentences(passage, now).map((sentence) => `${doc} :: ${sentence}`)));
+  return { notDocs: names.filter((file) => !MAY_CHANGE.test(file)), rulings };
+}
+
 const COMMANDS = {
   daily(hours) {
     const found = daily(ROOT, Number(hours) || 26);
@@ -149,14 +180,21 @@ const COMMANDS = {
     const { now, weekAgo } = score(ROOT);
     console.log(`Outdated mentions in current docs: ${now} now, ${weekAgo ?? 'unknown'} a week ago.`);
   },
+  check() {
+    const { notDocs, rulings } = checkBranch(ROOT);
+    if (notDocs.length) console.error(`Not a doc, so not this job's to change:\n${notDocs.join('\n')}`);
+    if (rulings.length) console.error(`Text that cites a ruling and is no longer there word for word (${rulings.length}):\n${rulings.join('\n')}`);
+    if (notDocs.length || rulings.length) process.exit(1);
+    console.log('Only docs changed, and every passage that cites a ruling is untouched.');
+  },
 };
 
-module.exports = { AREAS, areaForDate, areaOf, daily, score };
+module.exports = { AREAS, areaForDate, areaOf, checkBranch, daily, score };
 
 if (require.main === module) {
   const command = COMMANDS[process.argv[2]];
   if (!command) {
-    console.error('Usage: node scripts/doc-audit.js daily [hours] | area [date] | score');
+    console.error('Usage: node scripts/doc-audit.js daily [hours] | area [date] | score | check');
     process.exit(1);
   }
   command(process.argv[3]);

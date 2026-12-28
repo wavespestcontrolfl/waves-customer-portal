@@ -2,7 +2,7 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { AREAS, areaForDate, areaOf, daily, score } = require('../../scripts/doc-audit');
+const { AREAS, areaForDate, areaOf, checkBranch, daily, score } = require('../../scripts/doc-audit');
 
 let root;
 // Git hooks export GIT_DIR and friends; a test repo must not inherit them.
@@ -75,4 +75,35 @@ test('ten weeks in a row cover every area once, and a week keeps its area', () =
   expect(new Set(Array.from({ length: AREAS.length }, (_, n) => week(n))).size).toBe(AREAS.length);
   expect(areaOf('docs/lawn-material-audit.md')).toBe('Lawn, plants and pests');
   expect(areaOf('docs/merge-lock.md')).toBe('How we work and shared lists');
+});
+
+describe('what a doc job may change', () => {
+  const RULING = '- Tips are split by hour (owner 2026-10-12, "never by job").\n  It covers both crews.';
+  const branch = (files) => {
+    const main = git('rev-parse', 'HEAD').trim();
+    merge('job', files, 0);
+    git('update-ref', 'refs/remotes/origin/main', main);
+    return checkBranch(root);
+  };
+  beforeEach(() => merge('Rules', { 'docs/tips.md': `# Tips\n\nPaid on Friday.\n\n${RULING}\n`, 'docs/pay.md': '# Pay\n' }, 1));
+
+  test('a corrected fact, a rewrapped ruling and a ruling moved whole all pass', () => {
+    expect(branch({ 'docs/tips.md': `# Tips\n\nPaid on Monday.\n\n${RULING.replace('\n  ', ' ')}\n` })).toEqual({ notDocs: [], rulings: [] });
+    expect(branch({ 'docs/tips.md': '# Tips\n', 'docs/pay.md': `# Pay\n\n${RULING}\n` })).toEqual({ notDocs: [], rulings: [] });
+  });
+
+  test.each([
+    ['dropped', ''],
+    ['softened', RULING.replace('never', 'usually not')],
+    ['given a new date', RULING.replace('2026-10-12', '2026-10-13')],
+    ['changed in the words around it', RULING.replace('both crews', 'one crew')],
+    ['added to', RULING.replace('\n  It', '\n  This is history now. It')],
+  ])('a ruling that is %s is caught', (_, text) => {
+    const { rulings } = branch({ 'docs/tips.md': `# Tips\n\nPaid on Friday.\n\n${text}\n` });
+    expect(rulings.length).toBeGreaterThan(0);
+  });
+
+  test('a change to code is caught', () => {
+    expect(branch({ 'server/bells.js': 'const bellLimit = 9;' }).notDocs).toEqual(['server/bells.js']);
+  });
 });

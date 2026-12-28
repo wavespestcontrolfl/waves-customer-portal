@@ -6,14 +6,15 @@ Three scheduled jobs keep the .md files matching the code. A script finds what t
 
 1. Work in a fresh worktree of `origin/main`. Follow `CLAUDE.md`, `AGENTS.md` and the `waves-ship` skill.
 2. **Facts may be corrected**: a moved file, a retired feature, a changed route, a wrong number that the code settles.
-3. **Adam's rules, rulings and decisions may not be changed, softened or dropped.** Moving one keeps its words and its date. When a ruling and the code disagree, change neither: list it for Adam in the PR.
+3. **Adam's rules, rulings and decisions may not be changed, softened or dropped.** Moving one keeps its words and its date. When a ruling and the code disagree, change neither: list it for Adam in the PR. If what a ruling describes is gone, leave its text and add a separate line after it with the date and the merge.
 4. Prove each correction from live code: open the file, and name `file:line` or the merge in the PR. If you cannot prove it, leave the text alone and list it as not settled.
 5. A gate's real state is only in production. Write what the code does, never "on" or "off" from a doc.
 6. Change docs only (`.md` files and `scripts/doc-references-baseline.json`). No code, prices, customer messages, live records, gates or Railway changes. No secrets or customer details.
 7. If an open PR already changes the same lines, leave them and note the PR.
 8. Say a thing is retired, with its date and merge, where a reader could still act on it. Otherwise shorten: remove the dead sentence. Never add a second copy of a fact; point to the one place that holds it.
-9. One draft PR for each run. If the last run's PR is still open, add to it instead of opening another. It needs Codex, the full tests and Adam's yes, like any PR. Never merge it yourself.
-10. Nothing to fix is a good result. Say so in one line and open no PR.
+9. Name the branch `docs/upkeep-<date>` and run `node scripts/doc-audit.js check` before each push. It fails when the branch changed a file that is not a doc, or a passage that cites a ruling and is no longer there word for word. Put that text back; never word around the check. CI runs it too on these branches.
+10. One draft PR for each run. If the last run's PR is still open, add to it instead of opening another. It needs Codex, the full tests and Adam's yes, like any PR. Never merge it yourself.
+11. Nothing to fix is a good result. Say so in one line and open no PR.
 
 ## Daily: did yesterday's merges make a doc untrue?
 
