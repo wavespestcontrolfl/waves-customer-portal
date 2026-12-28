@@ -34,7 +34,7 @@ describe('the governed rate, one place', () => {
   test('each chemical add-on resolves its numeric rate by catalog key', () => {
     expect(governed.governedRateFor(ARENA)).toEqual({ ratePer1000: 0.2203, highest: 0.294, rateUnit: 'oz', productName: 'Arena 50 WDG' });
     expect(governed.governedRateFor(ACEL)).toEqual({ ratePer1000: 0.184, highest: 0.184, rateUnit: 'fl_oz', productName: 'Acelepryn Insecticide' });
-    expect(governed.governedRateFor(SNAP)).toEqual({ ratePer1000: 3.45, highest: 3.45, rateUnit: 'lb', productName: 'Snapshot 2.5TG' });
+    expect(governed.governedRateFor(SNAP)).toEqual({ ratePer1000: 3.4, highest: 3.4, rateUnit: 'lb', productName: 'Snapshot 2.5TG' });
     expect(governed.governedRateFor('area_addon_fire_ant_yard')).toEqual({ ratePer1000: 2, highest: 2, rateUnit: 'lb', productName: 'Topchoice Granular Insecticide' });
     expect(governed.governedRateFor('area_addon_hardscape_weed')).toEqual({ ratePer1000: 16, highest: 16, rateUnit: 'fl_oz', productName: 'Roundup QuikPro SC' });
     expect(governed.governedRateFor(SWEEP)).toBeNull();
@@ -460,7 +460,7 @@ describe('a row recorded above the governed rate is flagged, never blocked', () 
     const acel = { product_name: 'Acelepryn Insecticide', area_addon_key: ACEL };
     expect(governed.rateFindings([row({ ...acel, application_rate: 0.002, rate_unit: 'gal' })])).toEqual([expect.objectContaining({ limitType: 'area_addon_governed_rate' })]);
     expect(governed.rateFindings([row({ ...acel, application_rate: 0.001, rate_unit: 'gal' })])).toEqual([]);
-    // Snapshot is governed in lb: 60 oz = 3.75 lb is over 3.45, 50 oz = 3.125 lb is under.
+    // Snapshot is governed in lb: 60 oz = 3.75 lb is over 3.4, 50 oz = 3.125 lb is under.
     const snap = { product_name: 'Snapshot 2.5TG', area_addon_key: SNAP };
     expect(governed.rateFindings([row({ ...snap, application_rate: 60, rate_unit: 'oz' })])).toHaveLength(1);
     expect(governed.rateFindings([row({ ...snap, application_rate: 50, rate_unit: 'oz' })])).toEqual([]);
