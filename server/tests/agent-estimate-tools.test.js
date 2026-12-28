@@ -835,6 +835,18 @@ describe('Agent Estimate draft tool', () => {
     expect(await terms({ pricing_authority: 'CLIENT_FALLBACK' })).toBeUndefined();
   });
 
+  test('a cleanout the engine still prices on its own row counts as the germanRoach that was asked for', async () => {
+    const { database } = makeDatabase();
+    mockDb.mockImplementation(database);
+    mockTransactionDb = database;
+    const preview = async (service) => {
+      mockGenerateEstimate.mockReturnValueOnce({ summary: { oneTimeTotal: 550 }, lineItems: [{ service, price: 550, total: 550, visits: 4 }] });
+      return (await _private.computeAgentDraftPreview({ ...INPUT, engineInputs: { homeSqFt: 2000, lotSqFt: 10000, services: { germanRoach: {} } } })).error;
+    };
+    expect(await preview('german_roach')).toBeUndefined();
+    expect(await preview('flea_package')).toMatch(/emitted no line for: germanRoach/);
+  });
+
   test('will not revise an Agent Estimate draft that belongs to another lead', async () => {
     const existing = {
       id: 'estimate-other',

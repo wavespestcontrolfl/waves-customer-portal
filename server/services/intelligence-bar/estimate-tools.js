@@ -1309,6 +1309,8 @@ function agentCoverageServiceKey(rawKey) {
     commercial_mosquito: 'mosquito',
     commercial_termite_bait: 'termite_bait',
     commercial_rodent_bait: 'rodent_bait',
+    // A saved or restaurant cleanout still prices on its own row.
+    german_roach_cleanout: 'cockroach_control',
   })[key] || key;
 }
 

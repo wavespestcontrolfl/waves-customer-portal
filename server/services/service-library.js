@@ -531,12 +531,18 @@ function recurrenceWords(recurrence) {
 async function holdsGermanRoachCleanout(customerId, retiredRows) {
   const row = retiredRows.find((one) => one.service_key === 'german_roach');
   if (!row) return false;
-  const visit = await db('scheduled_services').where({ customer_id: customerId })
-    .whereNotIn('status', ['cancelled', 'no_show'])
-    .where('scheduled_date', '>=', etDateString(addETDays(new Date(), -180)))
-    .where((q) => q.where({ service_id: row.id }).orWhere({ service_key_snapshot: 'german_roach' }))
-    .first('id');
-  return !!visit;
+  const { retiredSaleKeyForLabel } = require('./pricing-engine/retired-sale-catalog');
+  const visits = () => db('scheduled_services as v').where('v.customer_id', customerId)
+    .whereNotIn('v.status', ['cancelled', 'no_show'])
+    .where('v.scheduled_date', '>=', etDateString(addETDays(new Date(), -180)));
+  const lines = [
+    ...await visits().select('v.service_id', 'v.service_key_snapshot', 'v.service_type as label'),
+    ...await visits().join('scheduled_service_addons as a', 'a.scheduled_service_id', 'v.id')
+      .select('a.service_id', 'a.service_key_snapshot', 'a.service_name as label'),
+  ];
+  // One booked by typing its name has no catalog row or key.
+  return lines.some((line) => line.service_id === row.id || line.service_key_snapshot === 'german_roach'
+    || retiredSaleKeyForLabel(line.label) === 'german_roach');
 }
 
 async function retiredSaleKeysHeldBy(customerId, retiredRows = null) {

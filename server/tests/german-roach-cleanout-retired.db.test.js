@@ -43,6 +43,16 @@ postgres('booking a German roach cleanout', () => {
     await visit(over);
     expect(await refused()).toEqual([]);
   });
+  test('one booked by typing its name, alone or added to another visit, lets the rest of its visits be booked', async () => {
+    const typed = { service_id: null, service_key_snapshot: null };
+    await visit(typed);
+    expect(await refused()).toEqual([]);
+    await db('scheduled_services').where({ customer_id: customerId }).update({ service_type: 'General Pest Control' });
+    expect(await refused()).toEqual(['german_roach']);
+    const { id } = await db('scheduled_services').where({ customer_id: customerId }).first('id');
+    await db('scheduled_service_addons').insert({ scheduled_service_id: id, service_name: 'German Roach Cleanout Service' });
+    expect(await refused()).toEqual([]);
+  });
   test.each([['cancelled', { status: 'cancelled' }], ['done a year ago', { scheduled_date: etDateString(addETDays(new Date(), -365)) }]])('one %s does not', async (_name, over) => {
     await visit(over);
     expect(await refused()).toEqual(['german_roach']);
