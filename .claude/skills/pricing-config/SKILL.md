@@ -60,7 +60,9 @@ environment that carries the row (prod does), **editing
 
 - **Pricing floors** (2026-07-17 disarmed every margin/program floor):
   residential recurring lawn prices off the market table
-  (`GATE_LAWN_COST_PLUS_LIST` is OFF in production, owner 2026-11-06), and
+  (`GATE_LAWN_COST_PLUS_LIST` is OFF in production, owner 2026-11-06; the
+  switch was removed 2026-11-29, #8934, and only saved quotes still replay
+  that list), and
   the lawn 35% margin is a review line only: discounts apply in full (owner
   2026-11-02). **Lawn $55 minimum after discounts** (owner 2026-11-06,
   `lawn_pricing_v2.minimumPerVisitAfterDiscount`, live since 2026-11-11; a

@@ -89,7 +89,8 @@ V1 page components, the per-flag gates (`DashboardGate` / `DispatchGate` /
 DispatchPageV2 under tabs); `/admin/schedule` redirects to
 `/admin/dispatch?tab=schedule`. The admin shell is `AdminLayoutV2`.
 
-`KnowledgePage.jsx` and its `pages/admin/knowledge/*` slices are Tier 1 as
+`KnowledgeHubPage.jsx` and its `pages/admin/knowledge/*` and
+`pages/admin/knowledge-base/*` slices are Tier 1 as
 well (Tailwind + `components/ui`, spec §5.7) — review a Knowledge change as
 Tier 1, and never introduce a `D` palette there.
 

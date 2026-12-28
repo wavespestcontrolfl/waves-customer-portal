@@ -214,7 +214,6 @@ anywhere in this list):
   `services/ai-assistant/assistant.js` (the live texting and portal-chat
   assistant), only when the escalate tool sets its optional
   `not_supported: true`. The keyword classifier plays no part.
-  (`managed-assistant.js` is not loaded at runtime and records nothing.)
 - `phone-agent` — `recordGap()` called from Sandy's human handoff
   (`voice-agent/relay-transfer.js`, right after a confirmed
   `transfer_to_office`) that Sandy marks `not_supported: true` (an optional
