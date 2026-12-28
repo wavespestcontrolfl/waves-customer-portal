@@ -48,6 +48,8 @@ describe('what to look for on a stop', () => {
     expect(new Set(all.map(({ slug }) => slug)).size).toBe(all.length);
     expect(names(treeShrub('2026-07-01'))).not.toContain('cold-damage');
     expect(names(lawn('2026-11-01'))).toContain('chinch-bug');
+    for (const month of ['12', '01', '02']) expect(names(lawn(`2026-${month}-15`))).toContain('cold-stress-turf');
+    expect(names(lawn('2026-03-15'))).not.toContain('cold-stress-turf');
     for (let month = 1; month <= 12; month += 1) {
       const shrubs = problemsForStop(treeShrub(`2026-${String(month).padStart(2, '0')}-15`)).filter((problem) => problem.section !== 'Palms');
       expect(shrubs.filter((problem) => /palm/.test(problem.id))).toEqual([]);

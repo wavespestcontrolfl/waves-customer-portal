@@ -4,6 +4,7 @@
     { "slug": "chinch-bug", "months": [3, 4, 5, 10, 11] },
     { "slug": "large-patch", "months": [10, 11] },
     { "slug": "take-all-root-rot", "months": [10, 11] },
+    { "slug": "cold-stress-turf", "months": [12, 1, 2] },
     { "slug": "bermudagrass" },
     { "slug": "doveweed", "months": [] },
     { "slug": "purple-nutsedge", "months": [] },
