@@ -5244,7 +5244,7 @@ function contactEmailOnFile(slots, phoneKey) {
 
 async function contactNotificationChoices(customerId) {
   const ContactPrefs = require('../services/contact-notification-prefs');
-  const { getServiceContactSlots, withAccountPrimaryContact, slotWithheldFromReports, phoneKeyOf } = require('../services/customer-contact');
+  const { getServiceContactSlots, withAccountPrimaryContact, serviceReportWithheldFromSlot, phoneKeyOf } = require('../services/customer-contact');
   const customer = await db('customers').where({ id: customerId }).whereNull('deleted_at').first();
   if (!customer) return null;
   const [accountRow, rows, optins] = await Promise.all([
@@ -5274,7 +5274,7 @@ async function contactNotificationChoices(customerId) {
         ...ContactPrefs.effectiveContactPreferences(accountRow, own, { emailAvailable }),
         hasOwnChoices: !!own,
         emailAvailable,
-        reportsWithheld: slotWithheldFromReports(forReports, slot),
+        reportsWithheld: serviceReportWithheldFromSlot(forReports, slot),
         consentAttestedAt: own?.consent_attested_at || null,
         smsOptin: key ? optinByKey.get(key) || 'none' : 'none',
       };
@@ -5357,6 +5357,33 @@ router.put('/:id/contact-notification-prefs/:slot', requireAdmin, async (req, re
       });
     }
     logger.info(`[customers] contact notification prefs updated for ${req.params.id} slot ${slotNo}: ${JSON.stringify({ fields: Object.keys(updates).sort() })}`);
+    res.json({ success: true, ...(await contactNotificationChoices(req.params.id)) });
+  } catch (err) { next(err); }
+});
+
+// PUT /api/admin/customers/:id/contacts/:slot/tenant-reports   body { ok, expectedPerson }   (admin only)
+// Records that the customer said yes to this tenant getting the service reports, or takes it back
+// (customer-contact.js serviceReportWithheldFromSlot). Sends nothing: it applies from the next report on.
+router.put('/:id/contacts/:slot/tenant-reports', requireAdmin, async (req, res, next) => {
+  try {
+    const { getServiceContactSlots, withTenantReportOk, slotPersonKey } = require('../services/customer-contact');
+    const { value, error } = Joi.object({ ok: Joi.boolean().strict().required(), expectedPerson: Joi.string().trim().max(320).required() }).validate(req.body || {});
+    if (error) return res.status(400).json({ error: error.message });
+    const refusal = await withCustomerCommsLock(db, req.params.id, async (trx) => {
+      const customer = await trx('customers').where({ id: req.params.id }).whereNull('deleted_at').forUpdate().first();
+      if (!customer) return { status: 404, error: 'Customer not found' };
+      const slot = getServiceContactSlots(customer)[Number(req.params.slot) - 1];
+      if (slot?.contactRole?.toLowerCase() !== 'tenant') return { status: 409, error: 'That contact is not listed as a tenant. Reload the customer and try again.' };
+      const person = slotPersonKey(slot);
+      if (!person || person !== slotPersonKey({ phone: slot.phone && value.expectedPerson, email: value.expectedPerson })) {
+        return { status: 409, error: 'That contact changed while saving. Reload the customer and try again.' };
+      }
+      const prefs = withTenantReportOk(customer, slot, { ok: value.ok, by: req.technicianId });
+      await trx('customers').where({ id: customer.id }).update({ service_preferences: JSON.stringify(prefs), updated_at: db.fn.now() });
+      await auditCustomerMutation(req, 'customer.tenant_reports.update', customer.id, { slot: Number(req.params.slot), ok: value.ok }, true, trx);
+      return null;
+    });
+    if (refusal) return res.status(refusal.status).json({ error: refusal.error });
     res.json({ success: true, ...(await contactNotificationChoices(req.params.id)) });
   } catch (err) { next(err); }
 });

@@ -587,8 +587,10 @@ async function loadServiceRecord(recordId) {
       'customers.phone as customer_phone',
       // The account's role and profile link: the report rule withholds
       // findings from occupants of a managed rental (customer-contact.js
-      // slotWithheldFromReports).
+      // slotWithheldFromReports). service_preferences holds the customer's yes
+      // for a tenant (serviceReportWithheldFromSlot).
       'customers.contact_role',
+      'customers.service_preferences',
       'customers.account_id',
       'customers.is_primary_profile',
       ...SERVICE_CONTACT_COLUMNS.map((column) => `customers.${column}`),
@@ -682,6 +684,7 @@ async function sendServiceReportV1Email(recordId, {
       email: service.customer_email,
       phone: service.customer_phone,
       contact_role: service.contact_role,
+      service_preferences: service.service_preferences,
       account_id: service.account_id,
       is_primary_profile: service.is_primary_profile,
       ...Object.fromEntries(SERVICE_CONTACT_COLUMNS.map((column) => [column, service[column]])),

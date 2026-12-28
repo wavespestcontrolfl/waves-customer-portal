@@ -35,6 +35,8 @@ const SERVER_OWNED_PREF_KEYS = [
   'auto_linked_sms_contacts',
   // Who in the office saved the second phone, and when (services/call-second-phone.js): what lets it name the customer.
   'staff_saved_second_phone',
+  // Tenants the customer said may have the service reports, who recorded it and when (customer-contact.js).
+  'tenant_report_oks',
 ];
 
 // `next` with every server-owned key carried over from `raw` (the stored blob).

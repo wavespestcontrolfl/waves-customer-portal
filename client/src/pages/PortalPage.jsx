@@ -4999,11 +4999,11 @@ function ScheduleTab({ customer, properties = [], activePropertyId: activeProper
   // What an on-location contact is told they get. The report text follows the
   // account holder's own visit-complete text, so the wording carries that condition.
   const CONTACT_TEXTS_COPY = 'appointment texts and, when your own visit-complete texts are on, a text with the service report link after each visit';
-  // The report text never goes to a contact our records mark as a tenant, or
-  // to any contact on a property manager's account
-  // (customer-contact.js slotWithheldFromReports). A contact added here has
+  // The report text goes to a contact our records mark as a tenant only once
+  // the customer says yes, and to no occupant on a property manager's account
+  // (customer-contact.js serviceReportWithheldFromSlot). A contact added here has
   // no recorded role, so the copy promises only what the records decide.
-  const CONTACT_REPORT_EXCEPTION_COPY = ' Contacts our records list as tenants, and contacts on a property manager\'s account other than a manager or landlord, get appointment texts only.';
+  const CONTACT_REPORT_EXCEPTION_COPY = ' Contacts our records list as tenants get appointment texts only, unless you tell us they may have the reports. So do contacts on a property manager\'s account other than a manager or landlord.';
   // The entries the contact card renders (one house, or the profile list).
   const contactCardEntries = perPropertyTexts
     ? propertyPrefs.filter((p) => p.id === activePropertyId)
@@ -15432,7 +15432,7 @@ function ReportIssueOverlay({ open, onClose, onSubmitted, customer, propertyAddr
               </div>
               <div style={{ fontSize: 22, fontWeight: 700, color: B.glassNavy, marginTop: 16 }}>Request sent</div>
               <div style={{ fontSize: 15, color: B.textBody, marginTop: 8, lineHeight: 1.55 }}>
-                Waves will review this and follow up, usually within one business hour between 8 AM and 8 PM.
+                Waves will review this, and we&rsquo;ll reply as soon as we can.
                 {urgency === 'urgent' && isProblemCategory ? ' Urgent requests are prioritized for the next available response.' : ''}
               </div>
               {submittedNote && (

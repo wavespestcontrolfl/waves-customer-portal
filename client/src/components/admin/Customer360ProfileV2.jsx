@@ -8002,8 +8002,9 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
     setSaving(true);
     setSaveErr("");
     try {
-      const payload = contactPhone ? { ...patch, expectedPhoneKey: contactPhone } : patch;
-      const response = await adminFetch(`/admin/customers/${customerId}/contact-notification-prefs/${slot}`, {
+      const { tenantReports, ...choices } = patch;
+      const payload = tenantReports || (contactPhone ? { ...choices, expectedPhoneKey: contactPhone } : choices);
+      const response = await adminFetch(`/admin/customers/${customerId}/${tenantReports ? `contacts/${slot}/tenant-reports` : `contact-notification-prefs/${slot}`}`, {
         method: "PUT",
         body: JSON.stringify(payload),
       });
@@ -8038,6 +8039,7 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
       )}
       {contacts.map((contact) => {
         const open = openSlot === contact.slot;
+        const isTenant = String(contact.contactRole || "").toLowerCase() === "tenant";
         const [way, look, face] = open ? ["Close", "ghost", <X key="x" size={20} aria-hidden />] : ["Edit", "primary", "Edit"];
         return (
           <div key={contact.slot} className="px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md mb-2">
@@ -8048,8 +8050,8 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                 </div>
                 <div className="text-14 text-ink-secondary [overflow-wrap:anywhere]">{[phoneLabel(contact.phone), contact.email].filter(Boolean).join(" · ")}</div>
                 <div className="text-14 text-ink-secondary">{summaryFor(contact)}</div>
-                {contact.reportsWithheld && (
-                  <div className="text-14 text-ink-secondary">Service reports are withheld from this contact (tenant, real estate agent, seller, or managed-account rule).</div>
+                {contact.reportsWithheld && !isTenant && (
+                  <div className="text-14 text-ink-secondary">Service reports are withheld from this contact (real estate agent, seller, or managed-account rule).</div>
                 )}
                 {!contact.phone && (
                   <div className="text-14 text-ink-secondary">Email-only contact: choices are kept by phone number, so there is nothing to set here.</div>
@@ -8059,6 +8061,13 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                 <Button variant={look} onClick={() => { setSaveErr(""); setOpenSlot(open ? null : contact.slot); }} aria-label={`${way} notification choices for ${contact.name || `contact ${contact.slot}`}`}>{face}</Button>
               )}
             </div>
+            {isTenant && (contact.phone || contact.email) && (
+              <div className="flex items-center justify-between gap-2 py-1">
+                <span className="text-14 text-ink-secondary min-w-0">Customer said yes to service reports</span>
+                <Switch aria-label={`Customer said yes to service reports for ${contact.name || `contact ${contact.slot}`}`} checked={!contact.reportsWithheld} disabled={!isAdmin || saving}
+                  onChange={(next) => save(contact.slot, { tenantReports: { ok: !!next, expectedPerson: contact.phone || contact.email } })} />
+              </div>
+            )}
             {open && (
               <div className="mt-2 border-t border-hairline border-zinc-200 pt-2">
                 <div className="flex items-center justify-between py-1">
@@ -8104,6 +8113,7 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
           </div>
         );
       })}
+      {saveErr && openSlot === null && <div className="text-14 text-alert-fg">{saveErr}</div>}
     </div>
   );
 }

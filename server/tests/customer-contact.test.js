@@ -509,3 +509,47 @@ describe('contactSlotMayLogIn — GATE_CONTACT_LOGIN_HOLDER_ONLY', () => {
     expect(loginAttestedPrefs({ service_preferences: { a: 1 } }, [], true)).toEqual({ a: 1, login_attested_phone_keys: [] });
   });
 });
+
+describe('a tenant gets the service reports only when the customer said yes (owner 2026-12-28)', () => {
+  const contact = require('../services/customer-contact');
+  const { resolveProjectEmailRecipient } = require('../services/project-email');
+  const ok = (person_key) => ({ person_key, by: 'admin-1', at: '2026-12-28T15:00:00.000Z' });
+  const row = (overrides = {}) => ({
+    id: 'cust-1', first_name: 'Pat', phone: '+19415550101', email: 'pat@example.com', is_primary_profile: true, contact_role: null,
+    service_contact_name: 'Terry Tenant', service_contact_phone: '+19415550303', service_contact_email: 'terry@example.com', service_contact_role: 'tenant',
+    ...overrides,
+  });
+  const emails = (customer) => contact.getServiceReportEmailRecipients(customer, {}).map((r) => r.email).sort();
+
+  test.each([
+    ['nothing recorded', {}, false],
+    ['a yes for this tenant', { service_preferences: { tenant_report_oks: [ok('9415550303')] } }, true],
+    ['the same yes read as text', { service_preferences: JSON.stringify({ tenant_report_oks: [ok('9415550303')] }) }, true],
+    ['a yes for the tenant before them', { service_preferences: { tenant_report_oks: [ok('9415550999')] } }, false],
+    ['a yes with no record of who took it', { service_preferences: { tenant_report_oks: [{ person_key: '9415550303' }] } }, false],
+    ['a yes on a property manager account', { contact_role: 'property_manager', service_preferences: { tenant_report_oks: [ok('9415550303')] } }, true],
+    ['an email-only tenant with a yes', { service_contact_phone: null, service_preferences: { tenant_report_oks: [ok('terry@example.com')] } }, true],
+    ['a yes never opens an agent', { service_contact_role: 'real_estate_agent', service_preferences: { tenant_report_oks: [ok('9415550303')] } }, false],
+    ['nor an occupant with no role on a manager account', { contact_role: 'property_manager', service_contact_role: null, service_preferences: { tenant_report_oks: [ok('9415550303')] } }, false],
+  ])('%s', (_name, overrides, gets) => {
+    expect(emails(row(overrides))).toEqual(gets ? ['pat@example.com', 'terry@example.com'] : ['pat@example.com']);
+  });
+
+  test('taking the yes back closes the reports again and leaves the other settings alone', () => {
+    const [slot] = contact.getServiceContactSlots(row());
+    const yes = row({ service_preferences: { interior: true } });
+    yes.service_preferences = contact.withTenantReportOk(yes, slot, { ok: true, by: 'admin-1' });
+    expect(emails(yes)).toContain('terry@example.com');
+    expect(yes.service_preferences.interior).toBe(true);
+    yes.service_preferences = contact.withTenantReportOk(yes, slot, { ok: false, by: 'admin-1' });
+    expect(emails(yes)).toEqual(['pat@example.com']);
+  });
+
+  test('the yes opens service reports only: the project report still goes to the customer, and the tenant still gets no tracker link and no full access', () => {
+    const yes = row({ service_preferences: { tenant_report_oks: [ok('9415550303')] } });
+    expect(resolveProjectEmailRecipient(yes, { applyReportRule: true }).email).toBe('pat@example.com');
+    const [slot] = contact.getServiceContactSlots(yes);
+    expect(contact.enRouteTrackerVarsForContact(yes, slot, { trackClause: 'Track it: x', trackUrl: 'https://x' })).toEqual({ track_clause: '', track_url: '' });
+    expect(require('../services/contact-access-grants').slotEligibleForFullAccess(yes, '9415550303')).toBe(false);
+  });
+});
