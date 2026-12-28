@@ -7942,6 +7942,20 @@ router.get('/arrivals', requireAdmin, async (req, res, next) => {
   }
 });
 
+// POST /api/admin/dispatch/roads: the roads for the lines on Board's map. A POST for its size only: it changes nothing but the count of
+// paid Google requests. { routes: [{ id, from, stops }] } to { roads: { [id]: [{ lat, lng }] } }.
+router.post('/roads', requireAdmin, async (req, res, next) => {
+  const roads = require('../services/scheduling/roads');
+  const routes = roads.readRoutes(req.body);
+  if (!routes) return res.status(400).json({ error: 'routes is not a list of places' });
+  try {
+    return res.json({ roads: await roads.loadRoads(routes) });
+  } catch (err) {
+    logger.error(`[dispatch/roads] lookup failed: ${err.message}`);
+    return next(err);
+  }
+});
+
 // GET /api/admin/dispatch/jobs/:id — drawer hydration.
 //
 // Richer payload than dispatch:job_update (the broadcast event):

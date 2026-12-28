@@ -4,7 +4,8 @@
  * Lean Scoreboard v3 read-only snapshot builders (owner ruling 2026-12-18 "ok do your picks"):
  * 3 Daily Rings (pausing & freezing at clock-out, 29 CFR §785.11-.13; cancelled-stop exemption),
  * Planned-Week Pace Bar (4-shift per_shift protection; strict plan-count price privacy — zero dollar figures),
- * Dynamic Sales Ladder snapshot via authoritative rate resolver, and Paid-to-the-Cent Friday proof (zero customer PII).
+ * Dynamic Sales Ladder snapshot via authoritative rate resolver, and Paid-to-the-Cent Friday proof (the technician's own
+ * paycheck lines name the customer of their own sales, owner 2026-12-28; the owner's sold-plan proof names none).
  */
 const { readWeekShareSummary, MAX_PER_SHIFT_BAR_SHIFTS } = require('./production-share');
 const { whereFieldIdle, readFieldPauseReason } = require('./tech-field-activity');
@@ -16,19 +17,10 @@ const { SOURCE_TYPE: COMMISSION_SOURCE_TYPE } = require('./payroll-commission');
 const { loadMilestonePlanEvents, buildMilestoneEntries } = require('./payroll-commission-milestones');
 const { loadEmploymentStateByTech } = require('./technician-employment-periods');
 const { PayrollError } = require('./payroll-w4');
+const { readCheckLines, planLabelOf } = require('./tech-scoreboard-pay-lines');
 const { STAFF_WORK_DATE_SQL, staffWeekStartForWorkDate } = require('../utils/staff-time-work-date');
 
 const EXEMPT_CANCEL_STATUSES = new Set(['cancelled']);
-const CATEGORY_LABELS = Object.freeze({
-  pest: 'Pest plan',
-  mosquito: 'Mosquito plan',
-  termite: 'Termite plan',
-  rodent: 'Rodent plan',
-  lawn: 'Lawn plan',
-  tree_shrub: 'Tree & shrub plan',
-  commercial: 'Commercial plan',
-  one_time: 'One-time job',
-});
 const toInt = (val) => Math.max(0, Math.round(Number(val) || 0));
 const ringPct = (done, target) => (target > 0 ? Math.min(100, Math.round((done * 100) / target)) : null);
 const toMs = (val) => { const t = val ? Date.parse(val) : NaN; return Number.isFinite(t) ? t : null; };
@@ -138,9 +130,27 @@ async function readWeeklyPaceSummary(conn, technicianId, today) {
   } catch (err) { if (err instanceof PayrollError) return fallback; throw err; }
 }
 
-function formatFinalizedCheck(row) {
+// What payroll stored on the check: the figures its amounts open into.
+const CHECK_FIGURES = Object.freeze({
+  regular_minutes: 'regularMinutes',
+  overtime_minutes: 'overtimeMinutes',
+  pto_pay_cents: 'ptoPayCents',
+  holiday_pay_cents: 'holidayPayCents',
+  minimum_week_pay_cents: 'minimumWeekPayCents',
+  holiday_work_premium_cents: 'holidayWorkPremiumCents',
+  health_allowance_cents: 'healthAllowanceCents',
+  line_overtime_premium_cents: 'lineOvertimePremiumCents',
+  federal_income_tax_cents: 'federalIncomeTaxCents',
+  social_security_cents: 'socialSecurityCents',
+  medicare_cents: 'medicareCents',
+  additional_medicare_cents: 'additionalMedicareCents',
+  simple_deferral_cents: 'simpleDeferralCents',
+});
+
+function formatFinalizedCheck(row, payLines) {
   if (!row) return null;
-  return { weekStart: row.week_start, payDate: row.pay_date, grossCents: Number(row.gross_cents) || 0, regularPayCents: Number(row.regular_pay_cents) || 0, overtimePayCents: Number(row.overtime_pay_cents) || 0, commissionCents: Number(row.commission_cents) || 0, reviewBonusCents: Number(row.review_bonus_cents) || 0, productionShareCents: Number(row.production_share_cents) || 0, techRewardsCents: Number(row.tech_rewards_cents) || 0, netCents: Number(row.net_cents) || 0 };
+  const figures = Object.fromEntries(Object.entries(CHECK_FIGURES).map(([column, name]) => [name, Number(row[column]) || 0]));
+  return { ...figures, hourlyRateCents: Math.round(Number(row.hourly_rate) * 100) || 0, payLines, weekStart: row.week_start, payDate: row.pay_date, grossCents: Number(row.gross_cents) || 0, regularPayCents: Number(row.regular_pay_cents) || 0, overtimePayCents: Number(row.overtime_pay_cents) || 0, commissionCents: Number(row.commission_cents) || 0, reviewBonusCents: Number(row.review_bonus_cents) || 0, productionShareCents: Number(row.production_share_cents) || 0, techRewardsCents: Number(row.tech_rewards_cents) || 0, netCents: Number(row.net_cents) || 0 };
 }
 
 function classifyCommissionSettlements(entries, paidByEntry) {
@@ -158,7 +168,7 @@ function classifyCommissionSettlements(entries, paidByEntry) {
     due -= openCents;
     const offsetSettledCents = remaining - openCents;
     const status = commCents === 0 && refundCountedCents > 0 ? 'refunded' : (openCents > 0 ? 'open' : (offsetSettledCents > 0 ? 'offset_settled' : 'paid'));
-    return { id: e.id, paymentOn: e.payment_on, acceptedOn: e.accepted_on, planLabel: CATEGORY_LABELS[String(e.service_category || '').toLowerCase()] || 'Sold plan', basisType: e.basis_type || 'collected', milestoneLabel: e.milestone_label || null, rateBps: Number(e.rate_bps) || STARTER_FLOOR_BPS, countedCents: Number(e.counted_cents) || 0, commissionCents: commCents, refundCountedCents, paidCents, openCents, offsetSettledCents, status };
+    return { id: e.id, paymentOn: e.payment_on, acceptedOn: e.accepted_on, planLabel: planLabelOf(e.service_category), basisType: e.basis_type || 'collected', milestoneLabel: e.milestone_label || null, rateBps: Number(e.rate_bps) || STARTER_FLOOR_BPS, countedCents: Number(e.counted_cents) || 0, commissionCents: commCents, refundCountedCents, paidCents, openCents, offsetSettledCents, status };
   });
 }
 
@@ -166,8 +176,9 @@ async function readFridayPayProof(conn, technicianId, today, clockStatus) {
   const latestCheck = await conn('payroll_checks as c').join('payroll_runs as r', 'r.id', 'c.run_id')
     .where({ 'c.technician_id': technicianId, 'c.status': 'finalized', 'r.status': 'finalized' }).where('c.pay_date', '<=', today)
     .orderBy([{ column: 'c.pay_date', order: 'desc' }, { column: 'c.week_start', order: 'desc' }])
-    .first(conn.raw("to_char(c.week_start, 'YYYY-MM-DD') as week_start"), conn.raw("to_char(c.pay_date, 'YYYY-MM-DD') as pay_date"), 'c.gross_cents', 'c.regular_pay_cents', 'c.overtime_pay_cents', 'c.commission_cents', 'c.review_bonus_cents', 'c.production_share_cents', 'c.tech_rewards_cents', 'c.net_cents');
-  // Own sold-plan commission proof: zero customers join, authoritative payroll rate & refund-offset settlement mirror of desiredLines
+    .first(conn.raw("to_char(c.week_start, 'YYYY-MM-DD') as week_start"), conn.raw("to_char(c.pay_date, 'YYYY-MM-DD') as pay_date"), 'c.gross_cents', 'c.regular_pay_cents', 'c.overtime_pay_cents', 'c.commission_cents', 'c.review_bonus_cents', 'c.production_share_cents', 'c.tech_rewards_cents', 'c.net_cents', 'c.id', 'c.hourly_rate', ...Object.keys(CHECK_FIGURES).map((column) => `c.${column}`));
+  const checkLines = latestCheck ? await readCheckLines(conn, technicianId, latestCheck.id) : [];
+  // The owner's sold-plan commission proof: zero customers join, authoritative payroll rate & refund-offset settlement mirror of desiredLines
   // (includes both invoice-based commission_entries and Offer v11 2-half recurring milestone entries).
   const entries = await conn('commission_entries as n').join('commission_sales as s', 's.id', 'n.sale_id').leftJoin('commission_plan_events as pe', 'pe.sale_id', 's.id')
     .where({ 's.technician_id': technicianId, 'n.technician_id': technicianId }).where('n.payment_on', '<=', today)
@@ -180,7 +191,7 @@ async function readFridayPayProof(conn, technicianId, today, clockStatus) {
     .whereRaw("lower(split_part(source_id, ':', 1)) = ANY(?::text[])", [entryIds])
     .select(conn.raw("lower(split_part(source_id, ':', 1)) as entry_id"), conn.raw('SUM(amount_cents)::bigint as paid_cents')).groupByRaw("lower(split_part(source_id, ':', 1))") : [];
   const paidMap = new Map(paidRows.map((r) => [r.entry_id, Number(r.paid_cents) || 0]));
-  return { routeOpen: clockStatus === 'clocked_in', latestCheck: formatFinalizedCheck(latestCheck), ownSoldPlanLines: classifyCommissionSettlements(allEntries, paidMap).slice(0, 10) };
+  return { routeOpen: clockStatus === 'clocked_in', latestCheck: formatFinalizedCheck(latestCheck, checkLines), ownSoldPlanLines: classifyCommissionSettlements(allEntries, paidMap).slice(0, 10) };
 }
 
 // Resolve each count band with the same rate rules used at acceptance. The client
@@ -203,13 +214,9 @@ function salesSnapshot(ladder, { asOfDate, priorMonthQualityScore, isNewHireGrac
   };
 }
 
-function personalProof({ latestCheck, routeOpen, ownSoldPlanLines }) {
-  // A line amount together with its locked percentage can expose a customer's price.
-  return { latestCheck, routeOpen, ownSoldPlanLines: ownSoldPlanLines.map(
-    ({ id, paymentOn, acceptedOn, planLabel, milestoneLabel, rateBps, status }) =>
-      ({ id, paymentOn, acceptedOn, planLabel, milestoneLabel, rateBps, status }),
-  ) };
-}
+// What a plan was sold for (ownSoldPlanLines) stays with the owner. The technician's own sales, with the customer and the
+// commission, are the pay lines (tech-scoreboard-pay-lines.js).
+const personalProof = ({ latestCheck, routeOpen }) => ({ latestCheck, routeOpen });
 
 async function readLeanV3Snapshot(conn, technicianId, options) {
   const { today, asOfDate, isCurrentMonth = true, now = new Date(), includeAdminNotes } = options;

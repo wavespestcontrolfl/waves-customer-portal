@@ -96,7 +96,9 @@ describe('summarizeMonthlyReviews', () => {
     });
     expect(capped.latestReview.overCap).toBe(true);
     expect(capped.latestReview.amountCents).toBe(0);
-    expect(capped.recent).toHaveLength(3);
+    // Every review of the month is listed, and the list adds up to what was earned.
+    expect(capped.lines).toHaveLength(16);
+    expect(capped.lines.reduce((total, line) => total + line.amountCents, 0)).toBe(capped.earnedCents);
   });
 
   test('includes paid reviews and step catch-ups (both owed and already paid) in monthly earnings total', () => {
@@ -129,7 +131,7 @@ describe('summarizeMonthlyReviews', () => {
     const lowered = summarizeMonthlyReviews(tenPaidPlusOneEarned, loweredPolicy);
     expect(lowered).toMatchObject({ count: 11, paidCount: 10, countedCount: 10, earnedCents: 15000 });
     expect(lowered.latestReview).toMatchObject({ earnedDate: '2027-03-11', amountCents: 0, overCap: true });
-    expect(lowered.recent[1]).toMatchObject({ earnedDate: '2027-03-10', amountCents: 1500, overCap: false });
+    expect(lowered.lines[1]).toMatchObject({ earnedDate: '2027-03-10', amountCents: 1500, overCap: false });
   });
 });
 

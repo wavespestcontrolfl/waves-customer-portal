@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { getAdminUser } from "../../../lib/adminAuth";
 import { formatETDate, formatETDateOnly, formatETTime } from "../../../lib/timezone";
 import { addStaffCalendarDays } from "../../../lib/staffTimeDate";
@@ -79,6 +80,8 @@ export const effectivePayRate = (tech, fallbackRate = DEFAULT_LABOR_RATE) => {
   return resolveLaborRate(fallbackRate);
 };
 export const ymdOnly = (v) => (v == null ? "" : String(v).slice(0, 10));
+// A cell with nothing in it: a dash in the wide table, no row on a phone card.
+export const PHONE_HIDDEN = "max-[1100px]:!hidden";
 // The new-look Staff tabs. Tag tones: amber waits for a person, red was refused or disputed.
 export const STATUS_TONE = { pending: "warn", edited: "warn", rejected: "alert", disputed: "alert", voided: "alert", approved: "strong", exported: "strong", active: "strong" };
 // A stored value in plain words: "admin_time" -> "Admin time".

@@ -103,6 +103,10 @@ function cockroachSoldTerms(estData) {
   return !price || positive(row.footprintUsed) ? { ...(price ? { price } : {}), sized: true } : { price };
 }
 
+// Whether a quote sold a German roach cleanout, a home's or a restaurant's, so its visits still book as sold. An estimate that kept
+// only its inputs counts when they name a retired level; without one it prices as the Cockroach Treatment.
+const soldGermanCleanout = (estData) => storedRows(estData, isCleanoutRow).length > 0 || !!legacyTermsFromInputs(estData);
+
 const germanRoachReplayOverrides = (estData) => ({
   germanRoachReplay: germanRoachSoldTerms(estData) || undefined,
   cockroachReplay: cockroachSoldTerms(estData) || undefined,
@@ -130,4 +134,4 @@ async function soldAsTwoVisitCleanout(conn, visit) {
   return !(await atCommercialProperty(conn, visit, data));
 }
 
-module.exports = { cockroachSoldTerms, germanRoachSoldTerms, germanRoachReplayOverrides, soldAsTwoVisitCleanout };
+module.exports = { cockroachSoldTerms, germanRoachSoldTerms, germanRoachReplayOverrides, soldGermanCleanout, soldAsTwoVisitCleanout };

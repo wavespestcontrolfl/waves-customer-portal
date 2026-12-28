@@ -26,11 +26,10 @@ const RING_RADIUS = 44;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 const STAY_FALLBACKS = {
-  no_hire_date: { value: 'Hire date not on file', note: 'Add a hire date on file to track anniversary dates.' },
-  hire_date_invalid: { value: 'Hire date needs correction', note: 'Update the hire date on the staff profile.' },
-  hired_future: { value: 'Starts after hire date', note: 'Starts once employment begins.' },
-  all_complete: { value: 'All milestones earned', note: 'All anniversary milestones are settled.' },
-  retired: { value: 'Not active', note: 'Anniversary stay bonuses are not part of the current pay plan.' },
+  no_hire_date: 'Hire date not on file',
+  hire_date_invalid: 'Hire date needs correction',
+  hired_future: 'Starts after hire date',
+  all_complete: 'All milestones earned',
 };
 
 function fmtScore(value) {
@@ -128,7 +127,7 @@ function MoneySummaryCard({ scoreboard }) {
 function InstantReviewNotice({ reviews, monthLabel }) {
   if (!reviews.latestReview) return null;
   const latest = reviews.latestReview;
-  return <Card className="flex flex-wrap items-center justify-between gap-2 waves-tint-success p-3" role="status" aria-label="Latest review notice">
+  return <Card className="waves-tint-success p-3" role="status" aria-label="Latest review notice">
     <div className="grid gap-0.5">
       <span className="text-ui-body font-semibold">
         Latest review landed on {dayLabel(latest.earnedDate)} — {latest.overCap ? 'monthly cap reached' : `+${centsToDollars(latest.amountCents)}`}
@@ -138,16 +137,20 @@ function InstantReviewNotice({ reviews, monthLabel }) {
         {reviews.stepReached && reviews.stepAmountCents ? ` · All capped reviews upgraded to ${centsToDollars(reviews.stepAmountCents)} each.` : '.'}
       </span>
     </div>
-    <Badge tone="strong">{reviews.count} {reviews.count === 1 ? 'review' : 'reviews'}</Badge>
   </Card>;
 }
 
 function partStatusBadge(part) {
   if (part.status === 'owner_missing') {
-    return <Badge>{part.key === 'productUse' ? 'Full points for now' : 'Full points (waiting on office)'}</Badge>;
+    return <Badge>{part.key === 'productUse' ? 'Full points, not scored yet' : 'Full points, waiting on office'}</Badge>;
   }
   if (part.status === 'low_volume') return <Badge>Re-weighted (low volume)</Badge>;
   return null;
+}
+
+// A tag already says why a part has no measured score, so its detail is left out.
+function PartDetail({ part }) {
+  return partStatusBadge(part) || <span className="text-ui-caption text-ink-secondary">{part.detail}</span>;
 }
 
 function PartsCard({ parts }) {
@@ -161,17 +164,14 @@ function PartsCard({ parts }) {
       </THead>
       <TBody>
         {weighted.map(part => <TR key={part.key}>
-          <TD data-label="Part">
+          <TD>
             <div className="grid gap-0.5">
               <span className="font-medium">{part.label}</span>
               <span className="text-ui-caption text-ink-secondary">{part.target}</span>
             </div>
           </TD>
           <TD data-label="Details">
-            <div className="flex flex-wrap items-center gap-2">
-              {partStatusBadge(part)}
-              <span className="text-ui-caption text-ink-secondary">{part.detail}</span>
-            </div>
+            <PartDetail part={part} />
           </TD>
           <TD nums align="right" data-label="Weight">{part.weight}%</TD>
           <TD nums align="right" data-label="Score">{part.status === 'low_volume' ? 'Re-weighted' : `${fmtScore(part.score)}%`}</TD>
@@ -209,7 +209,7 @@ function StayBonusCard({ stayBonus }) {
       <h3 className="m-0 text-ui-title font-semibold waves-heading">Anniversary stay bonus</h3>
     </div>
     {fallback
-      ? <Stat label="Next milestone" value={fallback.value} note={fallback.note} />
+      ? <Stat label="Next milestone" value={fallback} />
       : <Stat
         label={`${stayBonus.years}-year stay bonus (${stayBonus.status === 'due' ? 'Due for payroll' : 'Upcoming'})`}
         value={`${centsToDollars(stayBonus.amountCents)} on ${dayLabel(stayBonus.dueDate)}`}

@@ -17,7 +17,7 @@ jest.mock('../models/db', () => {
 const { dispatchWithFallback } = require('../services/llm/call');
 const { yearUseForProduct } = require('../services/product-card-facts');
 const { orderStateFor } = require('../services/inventory-restock-queue');
-const { readDiagnosis } = require('../services/diagnose-read');
+const { checkLabel, readDiagnosis } = require('../services/diagnose-read');
 const { PROBLEMS, photoSettles, withLookAlikes } = require('../services/diagnose-library');
 const { allAnswers, usesFor } = require('../services/diagnose-answers');
 const ANSWERS = require('../data/diagnose-answers.json');
@@ -271,11 +271,29 @@ test('a label on a stop is checked for the stop, and what was picked only fills 
   expect((await guide({ line: 'lawn', grassType: 'bahia' }, { line: 'pest', grassType: 'zoysia' })).text).toBe(bahia.text);
 });
 
+test('a label already read is checked for another job by its words, as a photo of it would be', async () => {
+  const visit = { id: 'v1', line: 'lawn', grassType: null };
+  const labelJob = { line: 'lawn', grassType: 'bahia' };
+  looks(picked([], { shows: 'label', text_name: 'LESCO Crosscheck Plus', text: 'EPA Reg. No. 10404-120' }));
+  const { result } = await read({ visit, labelJob });
+  const label = { name: result.text.name, text: result.text.extractedText };
+  expect(checkLabel({ label, visit, labelJob })).toMatchObject({ ok: true, photos: [], result: { shows: 'label', rows: [], text: result.text, pickJob: result.pickJob } });
+  expect(checkLabel({ label: { name: '', text: null }, visit, labelJob })).toMatchObject({ ok: false, status: 400 });
+  expect(checkLabel({ label, visit, labelJob: { line: 'roof' } })).toMatchObject({ ok: false, status: 400 });
+});
+
 test('what Use puts down now: the answer\'s products, or none once the stop makes it Ask Adam', async () => {
   const lawn = { id: 'v1', row: { id: 'v1' }, line: 'lawn', grassType: 'st_augustine', otherGrasses: [], cultivar: null, taurusHigh: true };
   expect((await usesFor(['doveweed'], lawn)).doveweed.length).toBeGreaterThan(0);
   expect(await usesFor(['doveweed', 'made-up'], { ...lawn, grassType: 'bahia' })).toEqual({ doveweed: [], 'made-up': [] });
-  expect(await usesFor(['doveweed'], { ...lawn, grassType: null, unread: true })).toEqual({}); // not learned, so nothing to drop
+  expect(await usesFor(['doveweed'], { ...lawn, grassType: null, unread: ['grass'] })).toEqual({}); // not learned, so nothing to drop
+});
+
+test('a grass that could not be read says nothing about a flea pick, and the other way round', async () => {
+  const pest = { id: 'v1', row: { id: 'v1' }, line: 'pest', grassType: null, otherGrasses: [], cultivar: null, taurusHigh: true, fleaFollowup: true };
+  expect(await usesFor(['cat-flea'], { ...pest, unread: ['grass'] })).toEqual({ 'cat-flea': [] });
+  expect(await usesFor(['cat-flea'], { ...pest, unread: ['flea'] })).toEqual({});
+  expect((await usesFor(['ghost-ant'], { ...pest, unread: ['flea', 'grass'] }))['ghost-ant'].length).toBeGreaterThan(0);
 });
 
 test('the look-alikes of every pick fit in one look', () => {

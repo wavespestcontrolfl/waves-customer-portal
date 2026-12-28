@@ -132,11 +132,18 @@ async function answersFor(slugs, visit) {
   }));
 }
 
-/** The product ids Use would put down on this stop as it is now, by slug; none for one that reads Ask Adam. Nothing at all when the stop
- *  could not be fully read: that is no reason to drop a pick. */
+// Whether an answer turns on a fact of the stop that could not be read.
+const TURNS_ON = {
+  grass: ({ slug }) => sectionOf(slug) === 'Lawn',
+  flea: ({ slug }) => slug === 'cat-flea',
+  taurus: ({ use }) => (use?.products || []).some((name) => COUNTED_YEARLY.test(name)),
+};
+const notLearned = (slug, unread = []) => BY_SLUG.has(slug) && unread.some((fact) => TURNS_ON[fact](BY_SLUG.get(slug)));
+
+/** The product ids Use would put down on this stop as it is now, by slug; none for one that reads Ask Adam. An answer that turns on a
+ *  fact that could not be read is left out: that is no reason to drop its pick. */
 async function usesFor(slugs, visit) {
-  if (visit.unread) return {};
-  const answers = await answersFor(slugs, visit);
+  const answers = await answersFor(slugs.filter((slug) => !notLearned(slug, visit.unread)), visit);
   return Object.fromEntries([...answers].map(([slug, { answer, use }]) => [slug, answer === 'use' ? use.products.map(({ id }) => id) : []]));
 }
 

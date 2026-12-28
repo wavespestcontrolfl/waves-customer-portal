@@ -259,7 +259,13 @@ it("on a lawn whose grass is not on file a label waits for the grass, and is che
   expect(screen.queryByLabelText("Service")).toBeNull(); // the stop says it is a lawn
   fireEvent.change(screen.getByLabelText("Grass type"), { target: { value: "bahia" } });
   await tap("Check");
-  expect(adminFetch).toHaveBeenLastCalledWith("/tech/snap-id/read", expect.objectContaining({ body: expect.objectContaining({ visitId: "v1", labelJob: { line: "lawn", grassType: "bahia" } }) }));
+  const { body } = adminFetch.mock.lastCall[1];
+  expect(body).toMatchObject({ visitId: "v1", label: { name: "LESCO Crosscheck Plus", text: "EPA Reg. No. 10404-120" }, labelJob: { line: "lawn", grassType: "bahia" } });
+  expect(body).not.toHaveProperty("images"); // the words already read, so no second paid read
+  answers["/tech/snap-id/read"] = async () => reply({ error: "Try again." }, false);
+  await tap("Check");
+  expect(screen.getByRole("alert")).toHaveTextContent("Try again.");
+  expect(screen.getByText("LESCO Crosscheck Plus")).toBeVisible(); // still there to check again
 });
 
 it("another photo drops the answer; a read that failed keeps the photos", async () => {

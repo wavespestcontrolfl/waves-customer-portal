@@ -351,7 +351,7 @@ function packForEstimate(estimate) {
   return PACKS[copyCategoryForEstimate(estimate)];
 }
 
-const MULTI_VISIT_ONE_TIME_KEYS = new Set(['german_roach', 'flea', 'bed_bug', 'rodent_trapping']);
+const MULTI_VISIT_ONE_TIME_KEYS = new Set(['german_roach', 'cockroach_treatment', 'flea', 'bed_bug', 'rodent_trapping']);
 const MULTI_VISIT_ONE_TIME_RX = /german[\s_-]*roach|\broach[\s_-]+cleanout\b|\bflea(?:s|[\s_-]|\b)|\bbed[\s_-]*bugs?\b|\brodent[\s_-]*trapping\b/i;
 
 function parseEstimateDataSafe(estimate) {
@@ -403,7 +403,7 @@ function itemIsMultiVisitOneTime(item) {
 
 function inputObjectHasMultiVisit(obj) {
   if (!obj || typeof obj !== 'object') return false;
-  return ['germanRoach', 'flea', 'bedBug', 'rodentTrapping'].some((key) => {
+  return ['germanRoach', 'pestInitialRoach', 'flea', 'bedBug', 'rodentTrapping'].some((key) => {
     const val = obj[key];
     return val === true || (Boolean(val) && typeof val === 'object' && val.enabled !== false);
   });

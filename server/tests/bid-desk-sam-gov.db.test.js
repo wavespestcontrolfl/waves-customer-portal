@@ -27,6 +27,7 @@ const sourceDueMigration = require('../models/migrations/20261023020000_bid_desk
 const sourceActiveMigration = require('../models/migrations/20261023030000_bid_desk_source_active');
 const service = require('../services/bid-desk');
 const sam = require('../services/bid-desk/sam-gov');
+const samKey = require('../services/bid-desk/sam-key-expiry');
 const { raiseAdminAlert, composeAdminAlert } = require('../services/admin-alert-compose');
 const { raiseAdminAlertWithReopen } = require('../services/admin-alert-episodes');
 
@@ -471,6 +472,47 @@ describeDb('Bid Desk SAM.gov reader (PostgreSQL)', () => {
     } finally {
       delete process.env.SAM_GOV_DAILY_CALLS;
     }
+  });
+
+  describe('API key reminder', () => {
+    const run = (day, apiKey = 'sample-key-one') => samKey.remindSamKeyExpiry({ now: new Date(`${day}T12:25:00Z`), apiKey });
+    const seen = async () => (await mockPg('system_settings').where({ key: samKey.SETTING_KEY }).first('value'))?.value;
+    beforeEach(() => mockPg('system_settings').where({ key: samKey.SETTING_KEY }).del());
+
+    test('the first key counts from 2026-10-23: quiet at 15 days, rings at 14 with one key', async () => {
+      expect(await run('2027-01-06')).toEqual({ expiresOn: '2027-01-21', rang: false });
+      expect(raiseAdminAlert).not.toHaveBeenCalled();
+      expect(await run('2027-01-07')).toEqual({ expiresOn: '2027-01-21', rang: true });
+      const [category, spec, opts] = raiseAdminAlert.mock.calls[0];
+      expect([category, opts.dedupeKey]).toEqual(['system', 'bid-desk:sam-key:2027-01-21']);
+      expect(spec.why).toContain('Jan 21');
+      expect(await seen()).not.toContain('sample-key-one');
+    });
+
+    test('a new key closes the open bell and starts a new 90 days', async () => {
+      await run('2027-01-07');
+      await mockPg('notifications').insert({
+        recipient_type: 'admin', category: 'system', title: 'Sample', metadata: JSON.stringify({ dedupeKey: 'bid-desk:sam-key:2027-01-21' }),
+      });
+      raiseAdminAlert.mockClear();
+      expect(await run('2027-01-10', 'sample-key-two')).toEqual({ expiresOn: '2027-04-10', rang: false });
+      expect(raiseAdminAlert).not.toHaveBeenCalled();
+      const bell = await mockPg('notifications').whereRaw("metadata->>'dedupeKey' = 'bid-desk:sam-key:2027-01-21'").first('metadata');
+      expect(String(bell.metadata.autoCleared)).toBe('true');
+    });
+
+    test('the poll runs the reminder first, so a key that has already ended still rings', async () => {
+      const refused = jest.fn(async () => ({ ok: false, status: 403 }));
+      await expect(sam.runSamGovPoll({ now: new Date('2027-01-22T12:25:00Z'), fetchImpl: refused, apiKey: 'sample-key-one' })).rejects.toThrow('HTTP 403');
+      expect(raiseAdminAlert.mock.calls.map(([, , opts]) => opts.dedupeKey)).toEqual(['bid-desk:sam-key:2027-01-21']);
+    });
+
+    test('a failed reminder never stops the poll', async () => {
+      raiseAdminAlert.mockRejectedValue(new Error('bell down'));
+      const refused = jest.fn(async () => ({ ok: false, status: 403 }));
+      await expect(sam.runSamGovPoll({ now: new Date('2027-01-10T12:25:00Z'), fetchImpl: refused, apiKey: 'sample-key-one' })).rejects.toThrow('HTTP 403');
+      expect(refused).toHaveBeenCalled();
+    });
   });
 
   describe('automatic dates', () => {

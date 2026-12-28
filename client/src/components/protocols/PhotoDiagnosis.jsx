@@ -21,7 +21,8 @@ const NOT_SURE = "not-sure";
 const RED = { color: "var(--waves-ring-alert)" };
 
 async function readPhotos(photos, ask) {
-  const body = { ...ask, images: photos.map(({ data, mediaType }) => ({ data, mediaType })) };
+  // A label already read is checked again by its words, never by a second paid read.
+  const body = ask.label ? ask : { ...ask, images: photos.map(({ data, mediaType }) => ({ data, mediaType })) };
   const res = await adminFetch("/tech/snap-id/read", { method: "POST", body }).catch(() => { throw new Error("Check your connection and try again."); });
   const answer = await res.json().catch(() => ({}));
   if (!res.ok || !answer.result) throw new Error(answer.error || "Could not read the photos. Try again.");
@@ -189,7 +190,7 @@ export default function PhotoDiagnosis({ line = "", grass = "st_augustine", visi
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       <div ref={answers} tabIndex={-1} aria-live="polite" className="space-y-5 outline-none empty:hidden">{read && <Answer key={read.shownAt} read={read} photos={photos} visitId={visitId} line={line} isAdmin={isAdmin} />}</div>
       {/* On a visit the read already checked the label for that visit, unless its service or its grass is not known. */}
-      {read?.result.pickJob && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} known={read.result.pickJob} onJob={setJob} onCheck={() => diagnose({ ...ask, labelJob: { line: job.serviceType, grassType: job.grassType } })} />]} />}
+      {read?.result.pickJob && <SheetRows title="Check for" lines={[<LabelJob key="job" job={job} known={read.result.pickJob} onJob={setJob} onCheck={() => diagnose({ ...ask, label: { name: read.result.text.name, text: read.result.text.extractedText }, labelJob: { line: job.serviceType, grassType: job.grassType } })} />]} />}
       {read && other}
     </InfoSheet>
   );

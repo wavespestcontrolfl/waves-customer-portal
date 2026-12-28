@@ -3,7 +3,8 @@
  *
  * GET /?month=YYYY-MM           { scoreboard }: the signed-in technician's Monthly Scorecard v2 (6 parts,
  *                               flat monthly bonus, monthly reviews + step, streak, busy-season top prize,
- *                               flat stay bonus, YTD commission). No customer PII.
+ *                               flat stay bonus, YTD commission). The one customer detail is the
+ *                               name on the technician's own commission lines (owner 2026-12-28).
  * GET /year-statement?year=YYYY { statement }: the signed-in technician's pay statement for one calendar year,
  *                               from their finalized paychecks (services/tech-rewards-year-statement.js).
  * GET /availability             { available }: light check for showing the Scoreboard tab.

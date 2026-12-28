@@ -97,13 +97,30 @@ it('one already on a saved draft stays with what was recorded, though its answer
   expect(open([ON]).remove).not.toHaveBeenCalled(); // nor on the next opening
 });
 
-it('undoing Use leaves a product an amount was recorded for', () => {
+it('one on a saved draft that no longer fits comes off when nothing was entered for it', async () => {
+  uses(() => says({ uses: { 'cat-flea': ['GEL'] } }));
+  keepVisitPick('v1', 'pest', 'GEL', true, 'cat-flea');
+  const first = open([]);
+  await waitFor(() => expect(first.add).toHaveBeenCalled());
+  first.show([ON]);
+  first.close();
+  uses(() => says({ uses: { 'cat-flea': [] } }));
+  const again = open([ON]);
+  await waitFor(() => expect(again.remove).toHaveBeenCalledWith('GEL'));
+});
+
+it.each([
+  ['an amount entered', { amountEntered: true }, true], ['an amount typed on the pest sheet', { amountTyped: true, totalAmount: '4' }, true],
+  ['gallons sprayed', { sprayedGallons: '2', rateAutoSized: true, totalAmount: '1.6' }, true], ['a gel or bait amount', { totalAmount: '4' }, true],
+  ['last time\'s amount', { fromLast: true, totalAmount: 4 }, false], ['the plan\'s amount', { fromPlan: true, totalAmount: '4' }, false],
+  ['the amount for the home', { rateAutoSized: true, plannedGallons: 1, totalAmount: '0.8' }, false],
+])('undoing Use with %s on the row: stays %s', (_what, row, stays) => {
   keepVisitPick('v1', 'pest', 'GEL');
   const first = open([]);
   first.show([ON]);
   first.close();
   keepVisitPick('v1', 'pest', 'GEL', false);
-  expect(open([{ ...ON, amountEntered: true }]).remove).not.toHaveBeenCalled();
+  expect(open([{ ...ON, ...row }]).remove).toHaveBeenCalledTimes(stays ? 0 : 1);
 });
 
 it('one taken off while the check is out is not put back', async () => {

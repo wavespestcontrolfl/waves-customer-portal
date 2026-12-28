@@ -180,7 +180,9 @@ function breakdownIdentityFields(item, service, estData, result, list) {
   const treatmentType = directTreatment || (service === 'one_time_lawn' && !catalogServiceKey
     ? legacyOneTimeLawnTreatment(estData, result, list, item)
     : null);
-  return { catalogServiceKey, ...(treatmentType ? { treatmentType } : {}), ...(service === 'one_time_lawn' ? soldLawnLabel(item, treatmentType) : {}) };
+  // Marks the one-price cockroach treatment, whose page copy differs from a plan's first-visit roach fee.
+  const soldFlat = item.pricingModel === 'cockroach_flat' ? { pricingModel: 'cockroach_flat' } : {};
+  return { catalogServiceKey, ...soldFlat, ...(treatmentType ? { treatmentType } : {}), ...(service === 'one_time_lawn' ? soldLawnLabel(item, treatmentType) : {}) };
 }
 
 function registerBreakdownDedupe(seen, baseKey, catalogKey, rows) {

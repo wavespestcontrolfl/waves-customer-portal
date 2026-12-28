@@ -3709,52 +3709,24 @@ export function calculateEstimate(inputs) {
 
   /* ── Roach (standalone specialty) ────────────────────────── */
   if (svcRoach && !isCommercial) {
-    const rt = roachType;
-    if (rt === 'REGULAR') {
-      if (R.pestRoachMod !== 'REGULAR') {
-        specItems.push({
-          service: 'pest_initial_roach',
-          name: 'Cockroach Treatment Service',
-          price: ROACH_HOME_PRICE,
-          det: 'Two visits',
-          pricingModel: 'cockroach_flat',
-          source: 'standalone_native_cockroach_treatment',
-          standalone: true,
-          roachType: 'regular',
-          noRecurringDiscount: true,
-        });
-      } else {
-        addSkippedService({
-          skippedDuplicateRoachLine: true,
-          skippedService: 'standalone_native_cockroach_treatment',
-          skippedReason: 'recurring_pest_initial_roach_already_covers_regular_roach',
-        });
-      }
+    if (roachType === 'REGULAR' && R.pestRoachMod === 'REGULAR') {
+      addSkippedService({
+        skippedDuplicateRoachLine: true,
+        skippedService: 'standalone_native_cockroach_treatment',
+        skippedReason: 'recurring_pest_initial_roach_already_covers_regular_roach',
+      });
     } else {
-      const price = ROACH_HOME_PRICE;
-      const visits = 2;
-      const bothSelected = R.pestRoachMod === 'GERMAN';
-      const bothWarning = 'German initial knockdown and German Roach Cleanout are both selected. Verify this is intentional.';
-      if (bothSelected) {
-        addManualReviewReason('german_roach_initial_and_cleanout_both_selected');
-        addRoutingWarning(bothWarning);
-      }
       specItems.push({
-        service: 'german_roach',
-        name: `German Roach Cleanout Service — ${visits} Visit Program`,
-        price,
-        det: 'Gel+IGR+monitoring',
-        source: 'german_roach_cleanout_selected',
-        pricingModel: 'german_roach_flat_cleanout',
-        visits,
-        setupCharge: 0,
-        total: price,
+        service: 'pest_initial_roach',
+        name: 'Cockroach Treatment Service',
+        price: ROACH_HOME_PRICE,
+        det: 'Two visits',
+        pricingModel: 'cockroach_flat',
+        catalogServiceKey: 'cockroach_control',
+        source: roachType === 'REGULAR' ? 'standalone_native_cockroach_treatment' : 'german_roach_cleanout_selected',
+        standalone: true,
+        roachType: 'regular',
         noRecurringDiscount: true,
-        requiresManualReview: bothSelected,
-        manualReviewReasons: bothSelected
-          ? ['german_roach_initial_and_cleanout_both_selected']
-          : [],
-        warnings: bothSelected ? [bothWarning] : [],
       });
     }
   }
@@ -4256,6 +4228,7 @@ export function calculateEstimate(inputs) {
           warnings: s.warnings || [],
           source: s.source,
           pricingModel: s.pricingModel,
+          ...(s.catalogServiceKey ? { catalogServiceKey: s.catalogServiceKey } : {}),
           visits: s.visits,
           setupCharge: s.setupCharge,
           total: s.total,

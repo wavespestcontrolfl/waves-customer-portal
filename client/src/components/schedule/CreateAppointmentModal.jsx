@@ -54,7 +54,7 @@ import {
   percentageDiscountDollars,
 } from '../../lib/discountStack';
 import { useDiscountStackingState, ensureStackingFresh } from '../../hooks/useDiscountStacking';
-import { labelNamesRetiredSale, retiredSaleServiceKeys, setLawnStandardRetired } from '../../constants/retiredSaleLabels';
+import { labelNamesRetiredSale, retiredSaleKeyForLabel, retiredSaleServiceKeys, setLawnStandardRetired } from '../../constants/retiredSaleLabels';
 import { propertyRelationshipChip } from '../../lib/contact-roles';
 import { addressAskQuery, formatPickedAddress } from '../../lib/addressAsks';
 import AddressAskBox from './AddressAskBox';
@@ -2394,12 +2394,12 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // the new customer) vouches for its own retired lines on the server
     // (retiredSaleKeysVouchedByAcceptedEstimate), so they stay. A quote owned
     // by another customer is unlinked, lines and all, by the estimate effect
-    // below (codex r2 on #4855).
-    const keptQuote = defaultEstimateId && linkedEstimate?.status === 'accepted'
-      && (!linkedEstimate.customerId || String(linkedEstimate.customerId) === String(customerId || ''))
+    // below (codex r2 on #4855). A German roach cleanout is honored at any status.
+    const keptQuote = defaultEstimateId && linkedEstimate && (!linkedEstimate.customerId || String(linkedEstimate.customerId) === String(customerId || ''))
       ? String(linkedEstimate.id)
       : null;
-    const drops = (line) => lineIsRetiredSale(line) && !(keptQuote && String(line.sourceEstimateId ?? '') === keptQuote);
+    const honored = (line) => linkedEstimate.status === 'accepted' || [line.serviceKey, retiredSaleKeyForLabel(line.name)].includes('german_roach');
+    const drops = (line) => lineIsRetiredSale(line) && !(keptQuote && String(line.sourceEstimateId ?? '') === keptQuote && honored(line));
     setServices((arr) => (arr.some(drops) ? arr.filter((line) => !drops(line)) : arr));
     // The previous customer's search results (a retired row among them) are
     // not offered to the next one while their own search is in flight.

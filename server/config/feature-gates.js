@@ -188,6 +188,7 @@
  *   GATE_IB_EN_ROUTE=true (the Intelligence Bar's mark_en_route write tool, owner ruling 2026-12-24: an admin can mark ONE of today's visits En route by running the Schedule page's status handler (PUT /admin/schedule/:id/status) in process, on a confirm card (never owner-direct). It MESSAGES THE CUSTOMER that their technician is on the way. Needs GATE_IB_PLATFORM. Read at call time via ibEnRouteLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, sending nothing.)
  *   GATE_IB_SPLIT_VISIT=true (the Intelligence Bar's split_visit write tool, owner ruling 2026-12-24: an admin can separate ONE service from a shared stop by running the day board's split (visit-groups.js splitChild) on a confirm card (never owner-direct). It sends nothing and can't be put back. Needs GATE_IB_PLATFORM. Read at call time via ibSplitVisitLive(), strict 'true'; unset = kill)
  *   GATE_IB_COMPLETE_VISIT=true (the Intelligence Bar's complete_visit write tool, owner ruling 2026-12-24: an admin can complete ONE of today's regular pest visits or pest re-services by running the Complete sheet's own completion (complete-scheduled-service.js) on a confirm card (never owner-direct) that lists the products, the report, what the customer is sent and the bill. It asks for anything missing. Needs GATE_IB_PLATFORM. Read at call time via ibCompleteVisitLive(), strict 'true'; unset = kill)
+ *   GATE_IB_COMPLETE_TREE_LAWN=true (needs GATE_IB_COMPLETE_VISIT; complete_visit also takes regular tree & shrub visits and lawn re-services, owner "Yes, build the glasses plan in that order" 2026-12-28. Same card, same completion, same refusals: it asks for the product, amount and method, and the square feet where that method or product needs them. It has a gate because it messages the customer and can bill or charge a saved card. With GATE_GLASSES_PRESS_FINISH on, these cards take the double press too. Read at call time via ibCompleteTreeLawnLive(), strict 'true', dark by default; off = these visits are refused like any other kind. Kill: unset.)
  *   GATE_IB_PLACE_CALL=true (the Intelligence Bar's place_call write tool, owner ruling 2026-12-24: an admin can call ONE customer or lead at a number saved on their record by running the Call button's handler (POST /admin/communications/call) in process on a confirm card (never owner-direct). Waves rings the staff phone first; the customer is dialed only on press 1. Needs GATE_IB_PLATFORM. Read at call time — ibPlaceCallLive())
  *   GATE_IB_SEND_CONTRACT=true (the Intelligence Bar's send_contract write tool, owner ruling 2026-12-24: an admin can send ONE document that already exists for ONE customer, or remind them about it, with the delivery behind the Contracts page's Email, SMS and Remind buttons, on a confirm card (never owner-direct). Only to the customer's own email or phone on file; it never makes or changes a document. Needs GATE_IB_PLATFORM. Read at call time — ibSendContractLive())
  *   GATE_IB_NEW_CONTRACT=true (the Intelligence Bar's new_contract write tool, owner ruling 2026-12-24: an admin can fill in ONE new document for ONE customer and send it, with the Contracts page's own create handler (POST /admin/document-templates/:key/contracts) and delivery, on a confirm card (never owner-direct) that shows every blank and the whole document. Only blanks the operator filled in; only to the customer's own email or phone on file. Needs GATE_IB_PLATFORM. Read at call time — ibNewContractLive())
@@ -226,6 +227,7 @@
  *   GATE_INVENTORY_MARGIN_WATCHDOG=true (owner 2026-11-27: daily read-only one-way inventory cost-spike and cross-service gross margin watchdog. Alerts via one dedupe-keyed admin notification when an approved vendor cost jumps >10% above catalog baseline, when any watched non-lawn service's modeled gross margin drops below 35%, or when required material COGS mappings are missing/broken. Never mutates retail prices and never auto-cuts prices on cheaper generic substitutes. Strict === 'true', read at call time via inventoryMarginWatchdogLive(); dark by default. Kill = unset.)
  *   GATE_INVENTORY_MANUAL_PRICE_COSTS=true (Keep saved shipping, tax rate and an omitted pack size on manual price edits for the same vendor item. Recalculate delivered cost and vendor selection. Off by default. Can affect future quotes and orders.)
  *   GATE_GAS_STATIONS=true (owner 2026-12-24: a technician low on gas can look up regular gas prices along the day's route and add a station as a stop, services/gas-stations.js. At most 900 lookups a month, under Google's 1,000 free. Strict === 'true', read at call time via gasStationsLive(); ships DARK. Paid API, so the owner flips it. Kill = unset: the Truck page shows low gas with no lookup.)
+ *   GATE_BOARD_ROADS=true (owner 2026-12-28: the lines on the map of Schedule > Board follow the roads, services/scheduling/roads.js. At most 2,000 Google requests a month, $10 at list price. Strict === 'true', read at call time via boardRoadsLive(); ships DARK. Paid API, so the owner flips it. Kill = unset: straight lines.)
  *   GATE_TECH_CART_ORDERS=true (owner 2026-12-23: technicians fill a cart on Schedule and ask for it, $500 a week each before the office is told it is over. The office buys: from a store the portal can order from (SiteOne through the Mac) at the store's own total, through services/procurement/cart-order-dispatch.js as source cart_order under GATE_AUTO_ORDER, GATE_AUTO_ORDER_SITEONE and the AUTO_ORDER_MAX_* caps; from any other store by hand. Strict === 'true', read at call time via techCartOrdersLive(); ships DARK. SPENDS MONEY once the Mac runner is on, so the owner flips it. Kill = unset: no new orders, and a line still waiting to be placed goes back to the cart.)
  *   GATE_OFFICE_CART_ORDERS=true (owner 2026-12-23: two taps in the office's cart on Schedule. Order asks the store for its own total on one store's lines and buys nothing; Buy approves exactly that total and sends them to services/procurement/cart-order-dispatch.js as one store order, source cart_order, under GATE_AUTO_ORDER, GATE_AUTO_ORDER_SITEONE and the AUTO_ORDER_MAX_* caps. No weekly limit; a price or a Buy older than 2 hours is never used. Strict === 'true', read at call time via officeCartOrdersLive(); ships DARK. SPENDS MONEY once the Mac runner is on, so the owner flips it. Kill = unset: no new orders, and a line still waiting goes back to the cart.)
  *   GATE_FULL_AUTO_INVENTORY=true (owner 2026-12-04 "build live now": turns the Friday 6:15 AM ET full-auto inventory estimator live for Taurus SC and LESCO Crosscheck Plus ONLY on Branch #238, queuing same-day SiteOne Will Call orders for the 6:30 AM Mac SiteOne runner under isolated $200/order and $450/month caps while blocking legacy auto_reorder SiteOne claims. Strict === 'true', read at call time via fullAutoInventoryLive(); ships DARK by default; off = shadow-only ($0, zero orders placed). Kill = unset — stops both Friday enqueue and mid-checkout Mac placement.)
@@ -5274,6 +5276,11 @@ function ibCompleteVisitLive() {
   return process.env.GATE_IB_COMPLETE_VISIT === 'true' && gateEnvValue('GATE_IB_PLATFORM');
 }
 
+// GATE_IB_COMPLETE_TREE_LAWN read at CALL time: strict `=== 'true'`, dark. It messages customers and can bill. Kill: unset.
+function ibCompleteTreeLawnLive() {
+  return process.env.GATE_IB_COMPLETE_TREE_LAWN === 'true' && ibCompleteVisitLive();
+}
+
 // GATE_IB_ENTER_EXPENSE read at CALL time: strict `=== 'true'`, dark, and it needs GATE_IB_PLATFORM. The Intelligence
 // Bar's enter_expense tool (services/intelligence-bar/enter-expense-tools.js). It writes the books. Kill: unset.
 function ibEnterExpenseLive() {
@@ -8232,6 +8239,7 @@ module.exports.ibSocialPostLive = ibSocialPostLive;
 module.exports.ibEnRouteLive = ibEnRouteLive;
 module.exports.ibSplitVisitLive = ibSplitVisitLive;
 module.exports.ibCompleteVisitLive = ibCompleteVisitLive;
+module.exports.ibCompleteTreeLawnLive = ibCompleteTreeLawnLive;
 module.exports.ibPlaceCallLive = ibPlaceCallLive;
 module.exports.ibSendContractLive = ibSendContractLive;
 module.exports.ibNewContractLive = ibNewContractLive;
@@ -10619,6 +10627,12 @@ function gasStationsLive(env = process.env) {
 }
 // GATE_GAS_STATIONS reader, on its own line so gate PRs never conflict.
 module.exports.gasStationsLive = gasStationsLive;
+// GATE_BOARD_ROADS read at CALL time (owner 2026-12-28, DARK by default). Strict `=== 'true'`. Paid Google lookups.
+function boardRoadsLive(env = process.env) {
+  return env.GATE_BOARD_ROADS === 'true';
+}
+// GATE_BOARD_ROADS reader, on its own line so gate PRs never conflict.
+module.exports.boardRoadsLive = boardRoadsLive;
 
 // GATE_LINKED_JOBS_ONE_INVOICE read at CALL time (owner 2026-12-24, DARK by default). Strict `=== 'true'`.
 function linkedJobsOneInvoiceLive(env = process.env) {

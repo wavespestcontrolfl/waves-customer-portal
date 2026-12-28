@@ -17,15 +17,14 @@ describe('admin estimate roach UI copy', () => {
     expect(source).toContain('recurringRoachType');
   });
 
-  test('the live admin estimator keeps standalone native and German cleanouts explicit', () => {
+  test('the live admin estimator sells a home one cockroach treatment and keeps the kitchen cleanout for a business', () => {
     const source = readRepoFile('client/src/pages/admin/EstimateToolViewV2.jsx');
 
-    expect(source).toContain('Standalone Native Cockroach Treatment');
+    expect(source).not.toContain('Standalone Native Cockroach Treatment');
+    expect(source).toMatch(/isCommercialEstimateInput\(form\) \? \(\s*<Field label="Service Type"/);
     expect(source).toContain('German Roach Cleanout');
     expect(source).toContain('Cockroach Treatment Service');
-    expect(source).toContain('Standalone / Specialty Services');
     expect(source).toContain('Service Type');
-    expect(source).toContain('German Roach Cleanout is a separate specialty program');
 
     // One home price (owner 2026-12-26): the form no longer asks how bad it is.
     expect(source).not.toMatch(/germanRoachSeverity|Infestation Severity|\$450|\$550/);
@@ -42,9 +41,8 @@ describe('admin estimate roach UI copy', () => {
     const source = readRepoFile('client/src/lib/estimateEngine.js');
 
     expect(source).toContain("source: 'recurring_pest_roach_activity'");
-    expect(source).toContain("source: 'standalone_native_cockroach_treatment'");
-    expect(source).toContain("source: 'german_roach_cleanout_selected'");
-    expect(source).toContain("pricingModel: 'german_roach_flat_cleanout'");
+    expect(source).toContain("'standalone_native_cockroach_treatment' : 'german_roach_cleanout_selected'");
+    expect(source).toContain("pricingModel: 'cockroach_flat'");
     expect(source).toContain("skippedService: 'standalone_native_cockroach_treatment'");
     expect(source).toContain("skippedReason: 'recurring_pest_initial_roach_already_covers_regular_roach'");
     expect(source).not.toContain("name: 'German Roach (3-visit)'");
