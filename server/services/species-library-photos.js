@@ -26,13 +26,13 @@ const LICENSES = Object.freeze({
 
 function photoProblems(record) {
   const problems = [];
-  if (!/^[a-z0-9-]+$/.test(record?.id || '')) problems.push('id');
+  if (!/^[a-z0-9-]+$/.test(record.id || '')) problems.push('id');
   // An AI picture (owner 2026-12-26) has no photographer or license to name, and may not claim one.
   // Neither does a photo from a yard we service (ourPhoto, owner 2026-12-28): its caption says so.
-  if (record?.aiMade || record?.ourPhoto) return problems.concat(['author', 'license', 'source'].filter((field) => record[field]));
-  if (!String(record?.author || '').trim()) problems.push('author');
-  if (!Object.hasOwn(LICENSES, record?.license || '')) problems.push('license');
-  if (!/^https:\/\/\S+$/.test(record?.source || '')) problems.push('source');
+  if (record.aiMade || record.ourPhoto) return problems.concat(['author', 'license', 'source'].filter((field) => record[field]));
+  if (!String(record.author || '').trim()) problems.push('author');
+  if (!Object.hasOwn(LICENSES, record.license || '')) problems.push('license');
+  if (!/^https:\/\/\S+$/.test(record.source || '')) problems.push('source');
   return problems;
 }
 
