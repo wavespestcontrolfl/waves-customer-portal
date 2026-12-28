@@ -9,6 +9,7 @@ vi.mock("../../utils/admin-fetch", () => ({ adminFetch }));
 vi.mock("../../hooks/useVisiblePageRefresh", () => ({ default: (callback) => { refresh.callback = callback; } }));
 
 import PriceMatchWeek from "./PriceMatchWeek";
+import { forgetProductPhotos } from "../../lib/productPhotos";
 
 const paid = (price, on) => ({ price, on });
 const finding = (extra = {}) => ({
@@ -25,8 +26,15 @@ const show = async (value) => {
   await screen.findByText(/^We spent/);
 };
 
-beforeEach(() => { adminFetch.mockReset(); });
-afterEach(cleanup);
+// The product pictures are read by id, once for the screen. Each test says which ids have one.
+const photos = (byId = {}) => {
+  forgetProductPhotos();
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ photos: byId }) })));
+};
+const pictures = () => [...document.querySelectorAll("img")].map((img) => img.getAttribute("src"));
+
+beforeEach(() => { adminFetch.mockReset(); photos(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it("shows two sizes of one product apart, and that SiteOne asks more now", async () => {
   await show(week({ week: [finding({ priceNow: 109 }), finding({ name: "ZORVEX SC 16 fl oz.", title: "ZORVEX SC 16 fl oz.", size: "null|16" })] }));
@@ -251,6 +259,47 @@ it("shows the email part it is given between his list and the generics, also bef
     generics: { pairs: [{ brandId: "b", brand: "Zorvex SC", generic: "Good", on: true, verdict: "cheaper", brandPrice: price, genericPrice: price, lessPct: 0.2 }], possible: [] },
     points: { available: 2000, readOn: "2026-12-01" },
   })));
-  const order = [screen.getByRole("heading", { name: "My list for Mark" }), screen.getByText("The email part"), screen.getByRole("heading", { name: "Generics against their brand" }), screen.getByRole("heading", { name: "SiteOne points" })];
+  const order = [screen.getByRole("heading", { name: "My list for Mark" }), screen.getByText("The email part"), screen.getByRole("heading", { name: "Generics against their brand" }), screen.getByText("2,500 more SiteOne points are needed to cash in")];
   for (let i = 1; i < order.length; i += 1) expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("draws the SiteOne points as a bar against the 4,500 to cash in: what is missing on top, each number once", async () => {
+  await show(week({ points: { available: 2000, readOn: "2026-12-01" } }));
+  const chart = screen.getByRole("figure");
+  expect(chart).toHaveTextContent("2,500 more SiteOne points are needed to cash in");
+  expect(chart).toHaveTextContent("Points against the 4,500 needed, read Dec 1");
+  expect(chart).toHaveTextContent("Points now2,000");
+  expect(chart.textContent.match(/2,000|2,500|4,500/g)).toEqual(["2,500", "4,500", "2,000"]);
+  expect(chart.querySelector(".waves-chart-mark")).toHaveStyle({ width: `${(2000 / 4500) * 100}%` });
+  expect(screen.queryByRole("heading", { name: "SiteOne points" })).toBeNull();
+});
+
+it("says the points are enough once they reach 4,500, with a full bar and no reading day when none is known", async () => {
+  await show(week({ points: { available: 4620, readOn: null } }));
+  const chart = screen.getByRole("figure");
+  expect(chart).toHaveTextContent("The SiteOne points are enough to cash in");
+  expect(chart).toHaveTextContent("Points against the 4,500 needed");
+  expect(chart).not.toHaveTextContent("read");
+  expect(chart.querySelector(".waves-chart-mark")).toHaveStyle({ width: "100%" });
+});
+
+it("shows each catalog product's own picture beside its name, by its id; a line outside the catalog keeps the space, and what we never bought has no place for one", async () => {
+  photos({ a: "https://signed.example/a", b: "https://signed.example/b", g: "https://signed.example/g" });
+  const price = { delivered: 80, pack: "1 qt", store: "Seller", rate: 2.5, per: "oz" };
+  const rise = (extra) => ({ price: 64, up: { quote: 4 }, quote: { price: 60, expiresOn: "2026-12-02", ended: true }, ...extra });
+  await show(week({
+    week: [finding({ productId: "a" }), finding({ key: "t1", name: "Loose bag", title: "Loose bag", size: "x", productId: null })],
+    rest: [{ key: "r1", size: "s", productId: "b", name: "Small one", latest: paid(30, "2026-12-01"), overpaidPerUnit: 0, best: null }],
+    watch: { endingSoon: [], wentUp: [rise({ itemNumber: "ZX-2", name: "Bought regulator", productId: "b", boughtInYear: 2 }), rise({ itemNumber: "ZX-3", name: "Sheet item", productId: null, boughtInYear: 0 })] },
+    myList: [{ id: "row-1", key: "a", productId: "a", name: "Listed bait", status: "open" }],
+    generics: { pairs: [{ brandId: "a", genericId: "g", brand: "Zorvex SC", generic: "Quillmark SC", on: true, verdict: "cheaper", brandPrice: price, genericPrice: price, lessPct: 0.2 }], possible: [] },
+  }));
+  await waitFor(() => expect(pictures()).toEqual(["a", "b", "b", "a", "g"].map((id) => `https://signed.example/${id}`)));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  // A tap on a picture shows it large, under the product's name.
+  expect(screen.getByRole("button", { name: "Enlarge picture of Zorvex SC, 32 fl oz" })).toBeInTheDocument();
+  // Names line up in a list of catalog products: the line without a picture keeps its place for one.
+  const place = (name) => screen.getByRole("heading", { name }).closest(".p-4").querySelector(".w-11");
+  expect(place("Loose bag")).toBeEmptyDOMElement();
+  expect(place("Sheet item")).toBeNull();
 });

@@ -3,6 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../utils/admin-fetch";
 import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, cn } from "../ui";
+import { BesideProductPhoto } from "../ProductPhoto";
+import { BarRows, Exhibit } from "../dashboard/exhibits";
+import { count } from "../../lib/chartHeadlines";
 import PriceMatchSearch from "./PriceMatchSearch";
 import { safeExternalHref } from "../../pages/admin/inventoryCompactHelpers";
 
@@ -31,15 +34,21 @@ function Section({ title, children }) {
 }
 
 // One item: its name, its facts, then its choices as [label, button props] on one row. The first choice is the
-// yellow one. Three swipe on a phone; two share its width.
-function Line({ name, tag, children, actions = [], failure }) {
-  return (
-    <div className="border-b border-hairline border-zinc-200 p-4 last:border-b-0">
+// yellow one. Three swipe on a phone; two share its width. A list of catalog products gives `productId` (null for an
+// item outside the catalog), and each line then has its picture beside the name.
+function Line({ name, tag, productId, children, actions = [], failure }) {
+  const facts = (
+    <>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <h3 className="min-w-0 break-words text-ui-body font-medium">{name}</h3>
         {tag}
       </div>
       {children}
+    </>
+  );
+  return (
+    <div className="border-b border-hairline border-zinc-200 p-4 last:border-b-0">
+      {productId === undefined ? facts : <BesideProductPhoto productId={productId} top enlarge={name}>{facts}</BesideProductPhoto>}
       {actions.length > 0 && (
         <div role="group" aria-label={`${name} choices`} className={cn("u-action-row mt-3 flex gap-2", actions.length > 2 && "u-mobile-slider")}>
           {actions.map(([label, props], index) => (
@@ -86,7 +95,7 @@ function Finding({ finding, act }) {
   const ask = askFor(finding);
   const at = `week ${finding.key} ${finding.size}`;
   return (
-    <Line name={nameWithSize(finding)} actions={findingActions(finding, act, at)} failure={failureAt(act, at)}>
+    <Line name={nameWithSize(finding)} productId={finding.productId} actions={findingActions(finding, act, at)} failure={failureAt(act, at)}>
       {yearlySaving > 0 && <Quiet>Could save about {dollars(yearlySaving)} a year</Quiet>}
       <Quiet>Paid {money(latest.price)} on {day(latest.on)}</Quiet>
       {(finding.priceNow > latest.price || finding.overQuote) && (
@@ -111,7 +120,7 @@ function riseFrom({ up, quote, last, first }) {
   return { price: paid.price, why: `We paid ${money(paid.price)} on ${day(paid.on)}` };
 }
 
-function Rise({ line, act }) {
+function Rise({ line, act, pictures }) {
   const before = riseFrom(line);
   const at = `rise ${line.itemNumber}`;
   const choice = {
@@ -119,7 +128,7 @@ function Rise({ line, act }) {
     seenPrice: line.price, wantedPrice: before.price, wantedFrom: "SiteOne", status: "open",
   };
   return (
-    <Line name={line.name} actions={[["Add to list", { disabled: act.busy, onClick: () => act.decide(choice, at) }]]} failure={failureAt(act, at)}>
+    <Line name={line.name} productId={pictures ? line.productId : undefined} actions={[["Add to list", { disabled: act.busy, onClick: () => act.decide(choice, at) }]]} failure={failureAt(act, at)}>
       <p className="text-ui-body text-alert-fg u-nums">Up from {money(before.price)} to {money(line.price)}</p>
       <Quiet>{before.why}</Quiet>
     </Line>
@@ -132,7 +141,7 @@ function Listed({ row, act }) {
   const actions = choices.filter(([status]) => status !== row.status)
     .map(([status, label]) => [label, { disabled: act.busy, onClick: () => act.decide({ ...row, status }, at) }]);
   return (
-    <Line name={row.name} tag={<Badge>{row.status === "asked" ? "Asked Mark" : "To ask"}</Badge>} actions={actions} failure={failureAt(act, at)}>
+    <Line name={row.name} productId={row.productId} tag={<Badge>{row.status === "asked" ? "Asked Mark" : "To ask"}</Badge>} actions={actions} failure={failureAt(act, at)}>
       {row.wantedPrice != null && <Quiet>You want {money(row.wantedPrice)}</Quiet>}
       {row.priceNow != null && <Quiet>SiteOne shows {money(row.priceNow)}, read {day(row.readOn)}</Quiet>}
       {row.note && <Quiet>{row.note}</Quiet>}
@@ -169,7 +178,9 @@ function Smaller({ items }) {
       <ul className="m-0 grid list-none gap-1 p-0">
         {items.map((item) => (
           <li key={`${item.key} ${item.size}`} className="break-words text-ui-body text-ink-secondary u-nums">
-            {item.name}: paid {money(item.latest.price)}{item.best && item.overpaidPerUnit > 0 ? `, ${betterPrice(item.best)}` : ""}
+            <BesideProductPhoto productId={item.productId} enlarge={item.name}>
+              {item.name}: paid {money(item.latest.price)}{item.best && item.overpaidPerUnit > 0 ? `, ${betterPrice(item.best)}` : ""}
+            </BesideProductPhoto>
           </li>
         ))}
       </ul>
@@ -177,9 +188,10 @@ function Smaller({ items }) {
   );
 }
 
-// Prices that went up: what we buy first, then what is only on Mark's sheets, folded away.
+// Prices that went up: what we buy first, then what is only on Mark's sheets, folded away. Only what we buy is in
+// the catalog, so only those lines have a picture.
 function Rises({ lines, act }) {
-  const show = (line) => <Rise key={line.itemNumber} line={line} act={act} />;
+  const show = (line) => <Rise key={line.itemNumber} line={line} act={act} pictures={line.boughtInYear > 0} />;
   const bought = lines.filter((line) => line.boughtInYear > 0);
   const others = lines.filter((line) => !(line.boughtInYear > 0));
   return (
@@ -202,7 +214,7 @@ function Generic({ pair }) {
   const { brand, generic, on, verdict, brandPrice, genericPrice, lessPct } = pair;
   const cheaper = verdict === "cheaper";
   return (
-    <Line name={generic} tag={<Badge tone={cheaper ? "neutral" : "alert"}>{cheaper ? `${percent(lessPct)} cheaper` : "Do not use"}</Badge>}>
+    <Line name={generic} productId={pair.genericId} tag={<Badge tone={cheaper ? "neutral" : "alert"}>{cheaper ? `${percent(lessPct)} cheaper` : "Do not use"}</Badge>}>
       <Quiet>{packPrice(genericPrice)}</Quiet>
       <Quiet>{brand}: {packPrice(brandPrice)}</Quiet>
       {cheaper && !on && <Quiet>Switched off now</Quiet>}
@@ -226,7 +238,11 @@ function Generics({ pairs, possible }) {
         <details>
           <summary className={cn(SUMMARY, "px-4")}>No price we can buy at now, do not buy yet ({unknown.length})</summary>
           <ul className="m-0 grid list-none gap-1 px-4 pb-4">
-            {unknown.map((pair) => <li key={`${pair.brandId} ${pair.generic}`} className="break-words text-ui-body text-ink-secondary">{pair.generic}, for {pair.brand}</li>)}
+            {unknown.map((pair) => (
+              <li key={`${pair.brandId} ${pair.generic}`} className="break-words text-ui-body text-ink-secondary">
+                <BesideProductPhoto productId={pair.genericId} enlarge={pair.generic}>{pair.generic}, for {pair.brand}</BesideProductPhoto>
+              </li>
+            ))}
           </ul>
         </details>
       )}
@@ -257,7 +273,7 @@ function WeekLists({ week, act }) {
       {wentUp.length > 0 && <Rises lines={wentUp} act={act} />}
       {endingSoon.length > 0 && (
         <Section title="Mark's price ends soon">
-          {endingSoon.map((line) => <Line key={line.itemNumber} name={line.name}><Quiet>{money(line.quote.price)} until {day(line.quote.expiresOn)}</Quiet></Line>)}
+          {endingSoon.map((line) => <Line key={line.itemNumber} name={line.name} productId={line.productId}><Quiet>{money(line.quote.price)} until {day(line.quote.expiresOn)}</Quiet></Line>)}
         </Section>
       )}
       {week.myList.length > 0 && (
@@ -269,17 +285,26 @@ function WeekLists({ week, act }) {
   );
 }
 
+// The words over the points bar, from its own numbers (how these rules work: lib/chartHeadlines.js).
+const POINTS_TO_CASH_IN = 4500;
+const pointsHeadline = ({ available, readOn }) => ({
+  say: available >= POINTS_TO_CASH_IN ? "The SiteOne points are enough to cash in" : `${count(POINTS_TO_CASH_IN - available)} more SiteOne points are needed to cash in`,
+  sub: `Points against the ${count(POINTS_TO_CASH_IN)} needed${readOn ? `, read ${day(readOn)}` : ""}`,
+});
+
 // What to know, under the email: the generics check and the SiteOne points.
 function WeekFacts({ week }) {
   return (
     <>
       {week.generics && <Generics {...week.generics} />}
       {week.points && (
-        <Section title="SiteOne points">
+        <Card className="mb-4 min-w-0 overflow-hidden">
           <CardBody>
-            <Quiet>{week.points.available.toLocaleString("en-US")} of the 4,500 needed to cash in{week.points.readOn ? `, read ${day(week.points.readOn)}` : ""}</Quiet>
+            <Exhibit card={false} headline={pointsHeadline(week.points)}>
+              <BarRows max={POINTS_TO_CASH_IN} rows={[{ key: "points", label: "Points now", value: count(week.points.available), amount: week.points.available }]} />
+            </Exhibit>
           </CardBody>
-        </Section>
+        </Card>
       )}
     </>
   );

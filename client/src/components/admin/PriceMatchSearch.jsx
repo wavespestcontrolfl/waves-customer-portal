@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { adminFetch } from "../../utils/admin-fetch";
 import { safeExternalHref } from "../../pages/admin/inventoryCompactHelpers";
 import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, SearchInput } from "../ui";
+import { BesideProductPhoto } from "../ProductPhoto";
 import { BrandName } from "./BrandLogo";
 
 const money = (value) => `$${Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -94,7 +95,7 @@ function Result({ result: { product, offers, best, paid, ask, deals = [] }, list
   const onlyGenerics = offers.length > 0 && offers.every((offer) => offer.generic) && !product.genericOf.length;
   return (
     <Card className="min-w-0 overflow-hidden">
-      <CardHeader><h2 className="text-ui-body font-medium">{product.name}</h2></CardHeader>
+      <CardHeader><BesideProductPhoto productId={product.id} enlarge={product.name}><h2 className="text-ui-body font-medium">{product.name}</h2></BesideProductPhoto></CardHeader>
       <CardBody>
         {product.genericOf.length > 0 && <Quiet>Approved generic for {product.genericOf.join(" and ")}</Quiet>}
         {paid.map((line) => <Quiet key={`${line.title} ${line.on}`}>We last paid SiteOne {money(line.price)}{line.perOz ? ` (${money(line.perOz)} an oz)` : ""} for {line.name} on {day(line.on)}</Quiet>)}
@@ -118,7 +119,9 @@ function Matches({ matches, result, onPick }) {
         <ul className="m-0 list-none p-0">
           {matches.map((match) => (
             <li key={match.id} className="border-b border-hairline border-zinc-200 last:border-b-0">
-              <Button variant="ghost" className="w-full !justify-start text-left" onClick={() => onPick(match)}>{match.name}</Button>
+              <Button variant="ghost" className="h-auto w-full !justify-start whitespace-normal py-2 text-left" onClick={() => onPick(match)}>
+                <BesideProductPhoto productId={match.id} as="span">{match.name}</BesideProductPhoto>
+              </Button>
             </li>
           ))}
         </ul>

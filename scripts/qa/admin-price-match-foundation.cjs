@@ -13,11 +13,13 @@ const {
 } = require("./browser");
 const root = path.resolve(__dirname, "../..");
 const paid = (price, on) => ({ price, on });
+// A made-up product picture: the screen reads every picture by product id.
+const PICTURE = "data:image/svg+xml;utf8,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2044%2044'%3E%3Crect%20x='12'%20y='8'%20width='20'%20height='30'%20rx='4'%20fill='teal'/%3E%3C/svg%3E";
 // PRICE_MATCH_WEEK=<file> shows another week than this made-up one.
 const weekFixture = () => (process.env.PRICE_MATCH_WEEK ? JSON.parse(fs.readFileSync(process.env.PRICE_MATCH_WEEK, "utf8")) : {
   from: "2026-11-24", spent: 1000, overpaid: 30, overpaidPct: 0.03, savedFromList: 12, savedFrom: "2026-12-24", rest: [], points: { available: 2000, readOn: "2026-12-01" },
   week: [{
-    key: "p1", name: "Fixture Termiticide SC 78 fl oz. Bottle", latest: paid(100, "2026-12-20"), lowest: paid(90, "2026-06-01"), overpaidPerUnit: 12, risePerUnit: 10, yearlySaving: 200,
+    key: "p1", productId: "p1", name: "Fixture Termiticide SC 78 fl oz. Bottle", latest: paid(100, "2026-12-20"), lowest: paid(90, "2026-06-01"), overpaidPerUnit: 12, risePerUnit: 10, yearlySaving: 200,
     best: { price: 88, vendor: "Fixture vendor", generic: "Fixture Generic SC", action: "ask_match", url: "https://example.invalid/generic", shipping: null },
   }],
   watch: { endingSoon: [], wentUp: [{ itemNumber: "ZX-1", name: "Fixture regulator, 1 pint", price: 64, up: { quote: 4 }, quote: { price: 60, expiresOn: "2026-12-02", ended: true } }] },
@@ -29,7 +31,7 @@ const weekFixture = () => (process.env.PRICE_MATCH_WEEK ? JSON.parse(fs.readFile
     ],
     possible: [{ product: "Fixture Fungicide", possible: "Fixture Copy Fungicide", lessPct: 0.4, price: { delivered: 50, pack: "1 pt", store: "Fixture vendor", rate: 3.125, per: "oz" }, possiblePrice: { delivered: 30, pack: "1 pt", store: "Fixture vendor", rate: 1.875, per: "oz" } }],
   },
-  myList: [{ key: "p2", name: "Fixture bait", status: "asked", wantedPrice: 20, priceNow: 22, readOn: "2026-12-27" }],
+  myList: [{ key: "p2", productId: null, name: "Fixture bait", status: "asked", wantedPrice: 20, priceNow: 22, readOn: "2026-12-27" }],
 });
 const output = path.join(root, ".tmp/admin-price-match-foundation");
 // A draft that is over is an earlier email: it leaves the waiting list for the list below it.
@@ -119,6 +121,7 @@ async function main() {
         else if (key === "GET /api/admin/price-match/week") body = weekFixture();
         else if (key === "GET /api/tech/dictation/availability") body = { available: false };
         else if (key === "GET /api/admin/inventory/stats") body = { restockRequests: { open: 0 }, approvals: { pending: 0 } };
+        else if (key === "GET /api/admin/inventory/photos") body = { photos: { p1: PICTURE } };
         else if (key === "GET /api/admin/price-match/drafts") {
           const earlier = url.searchParams.get("status") === "history";
           const drafts = [draft].filter((d) => !empty && isOver(d) === earlier);
@@ -179,6 +182,13 @@ async function main() {
         .getByRole("button", { name: "Send", exact: true })
         .waitFor();
       await waitForFonts(page);
+      // The one catalog product with a picture shows it beside its name, a full tap wide; the list row without one keeps the place.
+      const picture = page.getByRole("button", { name: "Enlarge picture of Fixture Termiticide SC 78 fl oz. Bottle" });
+      await picture.waitFor();
+      // The picture is read lazily, so its box is there before it is. Wait for the picture itself, then measure it.
+      await page.waitForFunction((img) => img.complete && img.naturalWidth > 0, await picture.locator("img").elementHandle());
+      assert.equal(await picture.locator("img").evaluate((img) => img.offsetWidth), 44);
+      assert.equal(await page.locator("main img[src^='data:image/svg+xml']").count(), 1);
       const geometry = await page.getByLabel("Draft review").evaluate((el) => {
         const r = el.getBoundingClientRect();
         return { left: r.left, right: r.right, width: innerWidth };
