@@ -308,6 +308,8 @@ describe('general ways of speaking, 2026-12-28', () => {
     ['the city after the name', 'please cancel jon carver ellenton january 5th', cancel({ person: 'jon carver ellenton', current_day: '2027-01-05' }), { appointment_id: 'jon-pest' }],
     ['today instead of tomorrow', 'put tom nguyen today at 1 instead of tomorrow', move({ person: 'tom nguyen', current_day: '2026-12-22', day: '2026-12-21', time: '13:00' }), { appointment_id: 'tom-pest', new_date: '2026-12-21', new_time_window: '1 PM' }],
     ['a name with its s and no apostrophe', 'alice brandts property gate code is 1243', { action: 'save_access', person: 'alice brandts', gate_code: '1243' }, { customer_id: 'alice', property_gate_code: '1243' }],
+    ['the property gate is his own', 'Property gate at Jane Doe\'s, the code is zero three six nine', { action: 'save_access', person: 'Jane Doe', community_gate_code: '0369' }, { customer_id: 'jane', property_gate_code: '0369' }],
+    ['the neighborhood gate stays that', 'Jane Doe\'s neighborhood gate code is 0369', { action: 'save_access', person: 'Jane Doe', community_gate_code: '0369' }, { customer_id: 'jane', neighborhood_gate_code: '0369' }],
     ['a gallon', 'I dropped a jug and lost a gallon of Taurus SC', lost, { product_name: 'Taurus SC', movement_type: 'damaged_lost', quantity: 1, unit: 'gal' }],
   ])('a card: %s', async (why, words, heard, input) => {
     expect((await check(words, heard)).toolUse?.input).toEqual(input);

@@ -796,10 +796,15 @@ async function settleDoubt(result, doubt, words, covers) {
   return sure ? { kind: 'action', toolUse: result.toolUse } : bar(doubt);
 }
 
+// "The property gate" is the customer's own, whatever the model heard; the neighborhood's gate is named as such.
+const SHARED_GATE = /\b(?:community|communities|neighborhood|neighbourhood|subdivision|development|hoa|association|main|front entrance)\b/;
+const ownGate = (fields, words) => (fields.community_gate_code && !fields.gate_code && /\bproperty gate\b/.test(norm(words)) && !SHARED_GATE.test(norm(words))
+  ? { ...fields, gate_code: fields.community_gate_code, community_gate_code: '' } : fields);
+
 /** The model's fields checked against the words: { kind: 'action', toolUse } | { kind: 'ask', question, choices } | { kind: 'full_bar', reason }. */
 async function ground(heard, { words: spoken, screen, now, find: lookups = LOOKUPS, technicianId, covers = null }) {
   const find = readOnce(lookups);
-  const { fields: said, words } = withoutReason(cleaned(heard), spoken, now);
+  const { fields: said, words } = withoutReason(ownGate(cleaned(heard), spoken), spoken, now);
   const fields = withHowOften(said, words);
   const left = leftOver(fields, words, now);
   const unread = notFollowed(fields, left);

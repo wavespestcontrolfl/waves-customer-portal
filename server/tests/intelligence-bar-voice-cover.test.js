@@ -40,6 +40,11 @@ describe('a card in doubt', () => {
   test.each([
     ['a new provider', "scrub Tom Nguyen's visit tomorrow, he's switching to Orkin", { action: 'cancel_visit', person: 'Tom Nguyen', current_day: '2026-12-22', left_over: "he's switching to Orkin" }],
     ['when it suits', 'Jane Doe is swamped mornings, move her to the 30th', { action: 'move_visit', person: 'Jane Doe', day: '2026-12-30', left_over: 'is swamped mornings' }],
+    ['done already', 'I moved Jane Doe to Wednesday at nine already', { action: 'move_visit', person: 'Jane Doe', day: '2026-12-23', time: '09:00' }],
+    ['only asked about', 'Alice Brandt was asking about moving to January eighth at eleven', { action: 'move_visit', person: 'Alice Brandt', day: '2027-01-08', time: '11:00' }],
+    ['how long it takes', 'Move Karen Whitlock to Saturday at two, that yard is a three hour job', { action: 'move_visit', person: 'Karen Whitlock', day: '2026-12-26', time: '14:00', left_over: 'that yard is a three hour job' }],
+    ['another address', "Move Karen Whitlock to the thirtieth at two, she'll be unpacked at the other address by then", { action: 'move_visit', person: 'Karen Whitlock', day: '2026-12-30', time: '14:00', left_over: "she'll be unpacked at the other address by then" }],
+    ['the house is sold', 'Cancel Tom Nguyen tomorrow, he sold the place on Bay Road', { action: 'cancel_visit', person: 'Tom Nguyen', current_day: '2026-12-22', left_over: 'he sold the place on Bay Road' }],
     ['the fee', "cancel Alice Brandt's visit and waive the fee", { action: 'cancel_visit', person: 'Alice Brandt', left_over: 'waive the fee' }],
     ['a new house', 'Alice Brandt has a new house, move her to January 7th', { action: 'move_visit', person: 'Alice Brandt', day: '2027-01-07', left_over: 'has a new house' }],
   ])('never left to a model: %s', async (why, words, heard) => {
