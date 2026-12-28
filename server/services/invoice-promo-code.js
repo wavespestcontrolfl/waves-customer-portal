@@ -265,20 +265,24 @@ async function assertNoPendingPromoCode(invoice, conn = db, message = 'A promo c
 const SAVED_CARD_PROMO_REFUSAL = 'This invoice has a promo code that could not be applied, so the card was not charged. Try again. If it happens again, switch the code off in Discounts to charge the full amount.';
 
 /**
- * What a saved-card quote may take off for a waiting code: 0 when the charge
- * would void the code instead (expired, switched off, used up, not eligible),
- * so the quoted total is the total the charge collects.
+ * What a waiting code will do to a saved-card charge, so the quoted total is
+ * the total the charge collects: `applied` comes off this invoice, and
+ * `leftover` stays on the account as credit (the charge may apply it next).
+ * Both are 0 when the charge would void the code instead (expired, switched
+ * off, used up, not eligible).
  */
-async function redeemablePromoCredit(invoice, conn = db) {
-  const amount = await strictPendingPromoCredit(invoice, conn);
-  if (!(amount > 0)) return 0;
+async function projectedPromoRedemption(invoice, conn = db) {
+  const none = { applied: 0, leftover: 0 };
+  const applied = await strictPendingPromoCredit(invoice, conn);
+  if (!(applied > 0)) return none;
   const row = await conn('invoice_promo_codes').where({ invoice_id: invoice.id, status: 'entered' }).first();
   const discount = row && await conn('discounts').where({ id: row.discount_id }).first();
-  if (!row || await discountVoidReason(conn, row, discount, invoice)) return 0;
+  if (!row || await discountVoidReason(conn, row, discount, invoice)) return none;
   const max = Number(discount.promo_code_max_uses);
-  if (max > 0 && Number(discount.promo_code_current_uses || 0) >= max) return 0;
+  if (max > 0 && Number(discount.promo_code_current_uses || 0) >= max) return none;
   const payerOwned = await invoicePayerOwnership(invoice, conn) === 'payer_owned';
-  return payerOwned || await isRenewalUnpayableForPromo(invoice, conn) ? 0 : amount;
+  if (payerOwned || await isRenewalUnpayableForPromo(invoice, conn)) return none;
+  return { applied, leftover: round2(Number(row.credit_amount) - applied) };
 }
 
 // Lock order of the payment setup (discount, customer, then the caller's invoice) for a charge that will redeem a code.
@@ -515,7 +519,7 @@ module.exports = {
   strictPendingPromoCredit,
   invoiceIdsWithPendingPromo,
   assertNoPendingPromoCode,
-  redeemablePromoCredit,
+  projectedPromoRedemption,
   prelockForSavedCardCharge,
   redeemPromoUnderChargeLock,
   promoCodeViewForInvoice,

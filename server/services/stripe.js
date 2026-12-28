@@ -2530,8 +2530,8 @@ const StripeService = {
     }
 
     // A waiting promo code comes off before the charge, so it comes off the quote.
-    let projectedCreditApplied = (Number(invoice.credit_applied) || 0)
-      + await require('./invoice-promo-code').redeemablePromoCredit(invoice);
+    const promo = await require('./invoice-promo-code').projectedPromoRedemption(invoice);
+    let projectedCreditApplied = (Number(invoice.credit_applied) || 0) + promo.applied;
     // Same eligibility as the charge path's apply (gate AND the customer's
     // opt-in, owner ruling 2026-08-28) — an opted-out customer's quote must
     // be the gross total, or the confirmed quote and the charge disagree
@@ -2544,7 +2544,7 @@ const StripeService = {
         total: invoice.total,
         creditApplied: projectedCreditApplied,
         amountPaid: invoice.amount_paid,
-        balance: balance || 0,
+        balance: (balance || 0) + promo.leftover,
       });
       projectedCreditApplied = projection.newCreditApplied;
     }

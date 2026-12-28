@@ -174,6 +174,18 @@ postgres('saved-card charge on an invoice with a promo code waiting', () => {
     expect(mockIntents.create).not.toHaveBeenCalled();
   });
 
+  test('credit the code leaves on the account counts in the quote, so the quoted total is accepted', async () => {
+    jest.replaceProperty(gates, 'autoApplyAccountCredit', true);
+    await db('customers').where({ id: customerId }).update({ account_credits: 0.2, auto_apply_account_credit: true });
+    const inv = await invoice({ subtotal: 25.2, total: 25.2 });
+    await enter(inv);
+    const quote = await StripeService.quoteInvoiceSavedCardCharge(inv.id, cardId);
+    expect(quote).toMatchObject({ total: 0, coveredByCredit: true });
+    await expect(charge(inv, { expectedTotal: quote.total })).resolves.toMatchObject({ covered_by_credit: true });
+    expect(mockIntents.create).not.toHaveBeenCalled();
+    expect(await balance()).toBe(0);
+  });
+
   test('staff who approved a card charge are asked again when the code now covers the bill', async () => {
     const inv = await invoice({ subtotal: 20, total: 20 });
     await enter(inv);

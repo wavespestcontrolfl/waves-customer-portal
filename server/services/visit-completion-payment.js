@@ -220,6 +220,9 @@ async function collectAutopayForVisitCompletion(database, { visit, invoice, pack
     await require('./stripe').chargeInvoiceWithSavedCard(invoice.id, method.id, {
       requireAutopayForCustomerId: customer.id, requireVisitCompletionPacketId: packet.id,
       refuseWhenDunningStopped: true, deferReceiptDelivery: true,
+    }).catch(async (err) => {
+      await ringPromoChargeBlocked(err, invoice.id);
+      throw err;
     });
     return { charged: true, reason: null };
   }
@@ -354,7 +357,6 @@ async function collectVisitCompletionInvoice(packetId, database = db) {
       else if (autopayResult.reason) reason = autopayResult.reason;
     }
   } catch (err) {
-    await ringPromoChargeBlocked(err, invoice.id);
     const verdict = classifyVisitPaymentError(err);
     if (verdict.outcome) outcome = verdict.outcome; // decline / office_required keep the initial 'suppressed'
     reason = verdict.reason;
