@@ -62,7 +62,7 @@ describe('a technician', () => {
     fireEvent.click(screen.getByLabelText('Equipment'));
     fireEvent.click(screen.getByRole('button', { name: 'One more' }));
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
-    expect(await screen.findByText('Not sent. Check your signal and tap Ask again.')).toBeInTheDocument();
+    expect(await screen.findByText('Not sent. Check your signal and try again.')).toBeInTheDocument();
     onPost = () => reply({ id: ASK });
     asks = [itemAsk({ name: 'wasp foam' })];
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
@@ -88,11 +88,20 @@ describe('a technician', () => {
 });
 
 describe('the office', () => {
-  it('has no ask button, marks an ask bought, and asks first before it says no', async () => {
+  it('puts an item that is not listed on the list itself', async () => {
+    mount('admin');
+    fireEvent.click(await screen.findByRole('button', { name: '+ Item' }));
+    fireEvent.change(screen.getByLabelText('What is it?'), { target: { value: 'Soil injector' } });
+    fireEvent.click(screen.getByLabelText('Equipment'));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    expect(await screen.findByText('Added to the list.')).toBeInTheDocument();
+    expect(Object.fromEntries(sent('/item-asks')[0])).toMatchObject({ name: 'Soil injector', kind: 'equipment', quantity: '1' });
+  });
+
+  it('marks an ask bought, and asks first before it says no', async () => {
     asks = [officeAsk({ onFile: { name: 'Synthetic Foam II', hidden: true } })];
     mount('admin');
     const list = await screen.findByRole('list', { name: 'Asked for, not listed' });
-    expect(screen.queryByRole('button', { name: 'Not listed? Ask for it' })).toBeNull();
     expect(list).toHaveTextContent('similar in Inventory');
     fireEvent.click(within(list).getByRole('button', { name: /^Synthetic foam/ }));
     expect(list).toHaveTextContent('Wasp nests');

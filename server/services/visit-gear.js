@@ -70,6 +70,10 @@ const GEAR = {
   bags: { name: 'Contractor bags', machine: 'contractor-bags' },
   spill_kit: { name: 'Spill kit', machine: 'spill-kit' },
   drill: { name: 'Drill, 3/8 in bit and #4 plugs', machine: 'Milwaukee M18 drill driver' },
+  // What Diagnose names beside the sprayers and spreaders (diagnose-gear.js).
+  bulb_duster: { name: 'Bulb duster', machine: 'B&G Bulb Dust-R hand duster' },
+  soil_injector: { name: 'Soil injector', machine: 'FlowZone soil injector kit' },
+  bucket: { name: 'Measured bucket', machine: 'epackagesupply-5-gal-bucket-with-screw-on-lid' },
   injector: { name: 'Air injector', machine: 'Arborjet QUIK-jet Air' },
 };
 

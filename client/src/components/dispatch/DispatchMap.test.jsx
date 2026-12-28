@@ -160,3 +160,11 @@ it('outlines a storm warning, and does not move the map for it', () => {
   expect(google.areas).toEqual([storm]);
   expect(google.map.fitBounds).toHaveBeenCalledTimes(1);
 });
+
+it('the line does not go back to a stop the truck left open, and nobody has to have a next stop', () => {
+  render(map({ routes: [route('111', 'Ann', [stop('a', 'Stop A.', { left: true, arrival: null }), stop('b', 'Stop B.'), stop('c', 'Stop C.')])] }));
+  expect(google.lines.at(-1)[1]).toHaveLength(3);
+  cleanup();
+  render(map({ routes: [{ ...route('111', 'Ann', [stop('a', 'Stop A.', { left: true, arrival: null })]), next: undefined }] }));
+  expect(words()).toEqual(['Ann Sample']);
+});

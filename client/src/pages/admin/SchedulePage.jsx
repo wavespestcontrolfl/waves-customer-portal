@@ -10635,19 +10635,6 @@ export function TreeShrubCloseoutBlock({
           {blocks.length > 4 ? ` ${blocks.length - 4} more warning(s).` : ""} Warning only — you can still complete this visit.
         </div>
       )}
-      <div
-        style={{
-          background: colors.card,
-          border: `1px solid ${colors.border}`,
-          borderRadius: 10,
-          padding: 10,
-          color: colors.muted,
-          fontSize: 12,
-          lineHeight: 1.4,
-        }}
-      >
-        Recommended for Tree &amp; Shrub closeout: ordinance, plant inventory, pollinator status, pest/life stage, YTD Snapshot/fertilizer, product actuals, and photos. Missing items warn without blocking closeout.
-      </div>
       <select
         value={value.ordinanceZone || fertilizerContext?.ordinanceZone || "other_unknown"}
         onChange={(e) => setField("ordinanceZone", e.target.value)}

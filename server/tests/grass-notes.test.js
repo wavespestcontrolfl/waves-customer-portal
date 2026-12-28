@@ -12,6 +12,13 @@ test('a product the grass cannot take says so, and what to use', () => {
   expect(on('bahia')('Torocity Herbicide')).toMatch(/^Not on Bahia\./);
 });
 
+test('Anuew EZ stays on Bermuda, as the lawn protocol and the catalog have it', () => {
+  const anuew = 'Anuew EZ Plant Growth Regulator';
+  expect(['st_augustine', 'zoysia', 'bahia'].map((grass) => on(grass)(anuew))).toEqual(['Not on St. Augustine.', 'Not on Zoysia.', 'Not on Bahia.']);
+  expect(on('bermuda')(anuew)).toBeNull();
+  expect(targets[anuew].map(({ siteLabel }) => siteLabel)).toEqual(['Bermuda lawn only']);
+});
+
 test('nothing it suggests is a product that same grass cannot take', () => {
   const suggested = { 'Celsius mix': 'Celsius WG', 'Three-Way': 'LESCO Three-Way Selective Herbicide', Certainty: 'Certainty Turf Herbicide' };
   for (const { shortName } of PRODUCT_GRASS_RULES) {

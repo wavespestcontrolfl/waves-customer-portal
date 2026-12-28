@@ -34,7 +34,10 @@ const CARE = {
 // Not on the label for that grass, though the finish screen calls it a caution.
 const ALSO_NOT_ON = { torocity: ['bahia'] };
 
-const ruleFor = (name) => PRODUCT_GRASS_RULES.find(({ pattern }) => new RegExp(pattern, 'i').test(name || ''));
+// A Waves rule its label does not have: the lawn protocol keeps Anuew EZ on Bermuda.
+const PLAN_RULES = [{ key: 'anuew', pattern: '\\banuew\\b', restrictOn: ['st_augustine', 'zoysia', 'bahia'] }];
+
+const ruleFor = (name) => [...PRODUCT_GRASS_RULES, ...PLAN_RULES].find(({ pattern }) => new RegExp(pattern, 'i').test(name || ''));
 const keepsOff = ({ key, restrictOn }) => [...restrictOn, ...(ALSO_NOT_ON[key] || [])];
 
 // Bahia has no lawn program, so its visit shows no products: what to use and what to leave on the truck.

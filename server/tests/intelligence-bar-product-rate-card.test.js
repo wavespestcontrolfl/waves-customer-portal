@@ -117,6 +117,57 @@ test('Velista starts at 14.2 g for large patch, Acelepryn is for caterpillars on
   expect((await card('Dismiss 64 oz'))[0].warning).toMatch(/sand with under 1% organic matter/);
 });
 
+test('Primo Maxx, Chelated Iron Plus and Dimension 18-0-10 give the label rates, under the catalog\'s names', async () => {
+  const DIMENSION = 'LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer';
+  const card = async (name) => { mockCatalog = [{ name, active: true, label_verified_at: VERIFIED }]; return (await ask({ product_name: name, water_gal: 6 }, TECH)).uses; };
+  const ratesOf = ({ rates }) => rates.map(({ rate }) => parseFloat(rate));
+  for (const name of ['Primo Maxx', 'Primo Maxx Plant Growth Regulator for Turf']) {
+    const [use, ...others] = await card(name);
+    expect([use.use, others.length, ratesOf(use)]).toEqual(['St. Augustine lawn', 0, [0.1, 0.125, 0.15]]);
+    expect(use.rates[0]).toMatchObject({ start_here: true, covers_sqft: 3000 });
+  }
+  for (const name of ['LESCO Chelated Iron Plus', 'LESCO 12-0-0 Chelated Iron Plus']) {
+    const [use] = await card(name);
+    expect(ratesOf(use)).toEqual([6, 7.5, 9]);
+    expect(use.rates[0]).toMatchObject({ start_here: true, amount: '12 fl oz', covers_sqft: 2000 });
+  }
+  expect((await card(DIMENSION)).map((use) => [use.use, ...ratesOf(use)])).toEqual([['Before crabgrass comes up', 4.04], ['Crabgrass just coming up', 5.46]]);
+});
+
+test('the seventeen products added on 2026-12-28 give a technician their label rates, never in mL', async () => {
+  const { LABELS } = require('../models/migrations/20261228080000_label_rates_for_seventeen_products');
+  const card = async (name) => { mockCatalog = [{ name, active: true, label_verified_at: VERIFIED }]; return (await ask({ product_name: name.split(/[ (]/).slice(0, 3).join(' '), area_sqft: 5000 }, TECH)).uses; };
+  const ratesOf = (uses, name) => uses.find(({ use }) => use === name).rates.map(({ rate }) => parseFloat(rate));
+  const byName = {};
+  for (const { name } of LABELS) {
+    byName[name] = await card(name);
+    expect([name, byName[name]?.length > 0]).toEqual([name, true]);
+    expect(JSON.stringify(byName[name])).not.toMatch(/\bmL\b/);
+  }
+  expect(LABELS).toHaveLength(17);
+  const xtra = byName['Acelepryn Xtra'];
+  expect(ratesOf(xtra, 'White grubs')).toEqual([0.23, 0.345, 0.458]); // 10 to 20 fl oz an acre
+  expect(ratesOf(xtra, 'Armyworms')).toEqual([0.093, 0.276, 0.458]);
+  expect(xtra[0].rates[0]).toMatchObject({ rate: '0.23 fl oz per 1,000 sq ft', amount: '1.15 fl oz', water_gal: 10 });
+  const [anuew, ...otherGrass] = byName['Anuew EZ Plant Growth Regulator'];
+  expect([anuew.use, otherGrass.length]).toEqual(['Bermuda lawn only', 0]);
+  expect(ratesOf([anuew], 'Bermuda lawn only')).toEqual([0.4, 0.8, 1.2]);
+  expect(ratesOf(byName['LESCO Stonewall 0-0-7'], 'Weed prevention')).toEqual([4.02, 5.34]);
+  expect(ratesOf(byName['LESCO Stonewall 0.37% 18-0-10'], 'Weed prevention')).toEqual([3.1, 4.04, 5.5]);
+  expect(ratesOf(byName['Heritage G'], 'Fairy ring')).toEqual([4]);
+  expect(ratesOf(byName['Xonerate 2SC Herbicide'], 'Crabgrass in St. Augustine')).toEqual([0.207]);
+  expect(byName['Xonerate 2SC Herbicide'][0].warning).toMatch(/90°F/);
+  expect(byName['Extinguish Plus'].find(({ use }) => use === 'Fire ants, whole yard').rates[0]).toMatchObject({ rate: '1.5 lb an acre', amount: '2.75 oz' });
+  expect(byName['Topchoice Granular Insecticide'][0]).toMatchObject({ warning: expect.stringMatching(/Certified applicator/), rates: [expect.objectContaining({ amount: '10 lb' })] });
+});
+
+test('no step of a feeding bag puts down more than 1 lb of nitrogen', () => {
+  const targets = require('../config/target-rates');
+  for (const [name, nitrogen] of [['LESCO 24-0-11 with PolyPlus OPTI', 0.24], ['LESCO Stonewall 0.37% 18-0-10', 0.18], ['LESCO Stonewall 0.43% 15-0-15 50% PolyPlus OPTI45 Pre-Emergent Plus Fertilizer', 0.15]]) {
+    for (const { rateMax } of targets[name]) expect(rateMax * nitrogen).toBeLessThan(1.005);
+  }
+});
+
 test('Strobe Pro in a backpack takes the label\'s 5 gal per 1,000 sq ft, so it stays under 0.62 fl oz a gallon', async () => {
   const [name] = Object.entries(require('../config/target-rates')).find(([, uses]) => uses.some((use) => use.spotGalPer1000 === 5));
   mockCatalog = [{ name, active: true, label_verified_at: VERIFIED }];

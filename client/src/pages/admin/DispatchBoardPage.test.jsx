@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const board = vi.hoisted(() => ({ now: {}, arrivals: {}, storms: {}, maps: 0, map: null, visit: null, person: null }));
 vi.mock('../../hooks/useDispatchBoard', () => ({ useDispatchBoard: () => board.now }));
 vi.mock('./board/routes', async (load) => ({ ...await load(), useArrivals: () => board.arrivals }));
+vi.mock('./board/closest', () => ({ useClosest: () => ({}) }));
 vi.mock('./board/stormWarnings', () => ({ useStormWarnings: () => board.storms }));
 vi.mock('../../components/dispatch/JobDrawer', () => ({ default: (props) => { board.visit = props; return null; } }));
 vi.mock('./board/TechnicianSheet', () => ({ default: (props) => { board.person = props; return null; } }));

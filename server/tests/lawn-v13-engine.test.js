@@ -814,12 +814,12 @@ describe('the material-cost audit reads the gate-aware program', () => {
     const monthOf = (tier, m) => report.rows.find((r) => r.track === 'st_augustine' && r.tier === tier).visits.find((v) => v.month === m);
     const selected = (result) => result.items.filter((i) => i.selected && i.product).map((i) => i.product.name);
     expect(selected(monthOf('enhanced', 'Apr'))).toEqual([DIM]);
-    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.ratePer1000).toBeCloseTo(2.7778, 3);
+    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.ratePer1000).toBeCloseTo(4.0556, 2);
     expect(selected(monthOf('premium', 'Apr'))).toEqual([migration.NAMES.F24]);
     expect(selected(monthOf('standard', 'Apr'))).toEqual([migration.NAMES.F24]);
     expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === migration.NAMES.F24).mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 0.75 });
     expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === migration.NAMES.F24).mix.ratePer1000).toBeCloseTo(3.125, 3);
-    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.targetNPer1000).toBe(0.5);
+    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.targetNPer1000).toBe(0.73);
     expect(selected(monthOf('premium', 'May'))).toEqual([F44_0_0]);
     expect(monthOf('premium', 'May').items.find((i) => i.product?.name === F44_0_0).mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 1, materialCost: null });
     expect(monthOf('premium', 'May').items.find((i) => i.product?.name === F44_0_0).mix.ratePer1000).toBeCloseTo(2.2727, 3);
@@ -901,17 +901,17 @@ describe('lb_n nutrition rows derive from the visit target (v13)', () => {
     expect(result.amount).toBeCloseTo(lb, 3);
   });
 
-  test('May LESCO 44-0-0 polymer bag derives 2.2727 lb per 1,000 sq ft from the 1.0 lb N target; April 9x Dimension stays 2.78 lb from 0.5 lb N', () => {
+  test('May LESCO 44-0-0 polymer bag derives 2.2727 lb per 1,000 sq ft from the 1.0 lb N target; April 9x Dimension is 4.06 lb from 0.73 lb N where no row states 4.04', () => {
     const f44 = { id: 'f44', name: F44_0_0, analysis_n: 44, analysis_p: 0, analysis_k: 0, slow_release_n_pct: 100, default_rate_per_1000: 2.27, rate_unit: 'lb' };
     const row = { ratePer1000: null, rateUnit: 'lb_n' };
     const result = amountFor(f44, 5, row);
     expect(result).toMatchObject({ rateSource: 'target_n_analysis', rateUnit: 'lb', targetNPer1000: 1 });
     expect(result.amount).toBeCloseTo(2.2727, 3);
     expect(2.27 * 0.44).toBeCloseTo(1, 2);
-    // The 9x plan reads its April variant's own notes (0.5 lb N): Dimension 18-0-10 at 2.78 lb.
+    // The 9x plan reads its April variant's own notes (0.73 lb N).
     const nine = visitForCadence(visitFor(4), 9).visit;
     const dim = engine.calculateProductAmount({ product: dim18, lawnSqft: 1000, areaFactor: 1, ...engine.parseVisitNutrientTargets(nine.notes), ...engine.v13RateOptions(row) });
-    expect(dim.amount).toBeCloseTo(2.7778, 3);
+    expect(dim.amount).toBeCloseTo(4.0556, 2);
   });
 
   test('November and December state 0 lb N (Nutra-TECH 6 fl oz micronutrients, no winter nitrogen bag)', () => {

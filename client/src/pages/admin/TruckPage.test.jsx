@@ -167,6 +167,15 @@ describe('TruckPage', () => {
     expect(screen.getByTestId('address').textContent).toBe('?tab=truck&tech=t1');
   });
 
+  it.each(['admin', 'technician'])('Photos opens the truck photos (%s)', async (role) => {
+    mount(role);
+    fireEvent.click(await screen.findByRole('button', { name: 'Photos' }));
+    const photos = within(await screen.findByRole('dialog', { name: 'Truck photos' }));
+    expect(await photos.findByLabelText('Take Chemical box')).toBeTruthy();
+    fireEvent.click(photos.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('leaves out what has no reading, and says so when nothing loads', async () => {
     answers['/tech/truck-day'] = { date: etDateString(), trucks: [], gas: {}, missingGateCodes: [] };
     const page = mount('admin', '/admin/dispatch?tab=truck&tech=t2');

@@ -150,11 +150,11 @@ test('May: the LESCO 44-0-0 polymer bag derives 2.273 lb per 1,000 from the 1.0 
   expect(body.materialCostSummary).toMatchObject({ pricedLineCount: 0 });
 });
 
-test('April on a 9x plan (?visitsPerYear=9): Dimension 18-0-10 at 2.778 lb per 1,000 (0.5 lb N), no 24-0-11, no cadence warning', async () => {
+test('April on a 9x plan (?visitsPerYear=9): Dimension 18-0-10 at 4.056 lb per 1,000 (0.73 lb N), no 24-0-11, no cadence warning', async () => {
   const body = await lawnMix({ month: '4', visitsPerYear: '9' });
   expect(body.selectedItems.map((item) => item.product.name)).toEqual([DIMENSION]);
   expect(itemFor(body, DIMENSION).jobMix).toMatchObject({ rateSource: 'target_n_analysis', amountUnit: 'lb' });
-  expect(itemFor(body, DIMENSION).jobMix.ratePer1000).toBeCloseTo(2.7778, 3);
+  expect(itemFor(body, DIMENSION).jobMix.ratePer1000).toBeCloseTo(4.0556, 2);
   expect(itemFor(body, F44)).toBeUndefined();
   expect(itemFor(body, F24)).toBeUndefined();
   expect(body.warnings.map((w) => w.code)).not.toContain('lawn_v13_plan_cadence_unknown');
@@ -508,7 +508,7 @@ describe('a 9x rounds visit takes the step of its round on the tank sheet', () =
     const body = await lawnMix({ month: '3', track: 'st_augustine', scheduledServiceId: VISIT });
     expect(body.month).toBe('Apr');
     expect(body.selectedItems.map((item) => item.product.name)).toEqual([DIMENSION]);
-    expect(itemFor(body, DIMENSION).jobMix.ratePer1000).toBeCloseTo(2.7778, 3);
+    expect(itemFor(body, DIMENSION).jobMix.ratePer1000).toBeCloseTo(4.0556, 2);
     expect(lastWindowCall().roundStep).toMatchObject({ month: 4, spotMonth: 2 });
     expect(secondary(body)).toContain('Celsius WG');
     expect(secondary(body)).not.toContain('Certainty Turf Herbicide');

@@ -5,6 +5,7 @@ import {
 import { validateTypedFindings } from '../../../server/services/service-report/activity-indicators.js';
 import { customerCopyViolations } from '../../../server/services/service-report/technician-report-copy.js';
 import { INSPECTION_RESULTS, INSPECTION_TERMITES, inspectionFindings, readInspectionNote } from './termite-short-form';
+import * as spoken from '../../../server/services/termite-visit-record.js';
 import { PROJECT_TYPES } from '../../../server/services/project-types.js';
 
 const TERMIDOR = { id: 'sc', name: 'Termidor SC', epa_reg_number: '7969-210', active_ingredient: 'Fipronil 9.1%' };
@@ -259,5 +260,33 @@ describe('termite inspection note and record', () => {
     expect(inspectionFindings({ result: 'No activity', termite: 'Drywood', checkedAll: 'Yes', notChecked: 'Attic', notice: 'Yes', heard: { areas: [], found: ['Old tubes.'], advice: [] } })).toEqual({
       areas_not_inspected: 'None', termite_type: 'None observed', activity_status: 'No activity', inspection_notice_affixed: 'Yes',
     });
+  });
+});
+
+// A visit finished from the glasses is worked out on the server (termite-visit-record.js): it must record what this form would.
+describe('the spoken finish records the same treatment', () => {
+  const NAVIGATOR = { id: 'nav', name: 'Navigator SC', epa_reg_number: '93182-23' };
+  const PRODUCTS = [TERMIDOR, FOAM, BORA, NAVIGATOR, { id: 'x', name: 'Gharda fipronil', epa_reg_number: '93182-23' }, { id: 'l', name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120' }, { id: 'p', name: 'Talstar P 1 gal', epa_reg_number: '279-3206' }, { id: 'u', name: 'New Termiticide', epa_reg_number: '1-2' }];
+  const bare = ({ trench_size, ...values }) => values; // the spoken finish records no trench size he did not say
+
+  test.each(['trench', 'rod', 'drill', 'foam', 'spot', 'wood'])('%s: strength, ounces, application and findings', (work) => {
+    for (const strength of [undefined, '0.09%', '0.125%']) {
+      const rows = PRODUCTS.map((product) => withSoilMix(row(product, { gallons: '48', totalAmount: '20', soilStrength: strength }), work));
+      const products = rows.map(({ product, info }) => {
+        const said = spoken.termiteProduct(product, work, strength);
+        expect(said).toEqual(info);
+        return { row: product, amount: 20, unit: 'fl_oz', mix: said.kind === 'mix' ? { ...said, gallons: 48 } : null };
+      });
+      const heard = { termite: 'Drywood termites', evidence: ['Frass / pellets'], areas: ['Attic framing'] };
+      expect(rows.map(({ product }) => spoken.termiteApplication(product, work))).toEqual(termiteProducts({ work, rows, feet: '120', heard }).map((line) => line.applicationMethod));
+      for (const at of rows.keys()) {
+        const visit = { work, feet: 120, depth: 1, strength, notice: true, ...heard, products: [products[at]] };
+        expect(bare(spoken.termiteValues(visit))).toEqual(bare(termiteFindings({ work, rows: [rows[at]], feet: '120', depth: '1', notice: 'Yes', heard })));
+      }
+    }
+  });
+
+  test('the same gallons for the feet and depth', () => {
+    for (const [feet, depth] of [[120, 1], [87, 1.5], [33, 2]]) expect(spoken.soilGallons(feet, depth)).toBe(labelGallons({ work: 'trench', feet, depth }));
   });
 });

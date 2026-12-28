@@ -416,3 +416,206 @@ describe('tree & shrub visits and lawn re-services', () => {
     expect(complete).not.toHaveBeenCalled();
   });
 });
+
+test('a product can carry nothing past the card: extra fields in the call never reach the completion', async () => {
+  const plain = await preview();
+  const tank = { productId: 'other', totalAmount: 99, applicationMethod: 'bait_placement', sprayedGallons: 40 };
+  const extra = await preview({ products: INPUT.products.map((product) => ({ ...product, tank, row: { id: 'other' }, totalAmount: 99 })) });
+  expect(plain.preview).toBe(true);
+  expect(extra._version.body).toEqual(plain._version.body);
+  expect(extra.products).toEqual(plain.products);
+});
+
+describe('rodent trapping and mosquito visits', () => {
+  const Short = require('../services/termite-treatment-fast-context');
+  const FROM_BEFORE = new Date(Date.now() - 5 * 86400000);
+  let short;
+  const say = (over) => ({ areas: undefined, pests: undefined, products: undefined, report: 'Checked the attic.', ...over });
+  const bodyOf = async (over) => (await preview(say(over)))._version.body;
+
+  beforeEach(() => {
+    process.env.GATE_IB_COMPLETE_TRAP_MOSQUITO = 'true';
+    jest.spyOn(require('../services/away-watch'), 'visitInAwayWatchWindow').mockResolvedValue(false);
+    jest.spyOn(Short, 'buildRodentTrappingFastContext').mockImplementation(async () => short);
+    jest.spyOn(Short, 'buildMosquitoFastContext').mockImplementation(async () => short);
+  });
+  afterEach(() => { delete process.env.GATE_IB_COMPLETE_TRAP_MOSQUITO; });
+
+  const visit = (serviceKey, serviceType, category, more) => {
+    row.service_type = serviceType;
+    profile = { ...profile, category, serviceKey };
+    short = { ok: true, eligible: true, reason: null, service: { ...ctx.service, serviceKey, serviceType, isRecurring: false }, ...more };
+  };
+  const trapping = (more) => visit('rodent_trapping', 'Rodent Trapping Service', 'rodent', { trapsOut: false, ...more });
+  const mosquito = (more) => visit('mosquito_monthly', 'Monthly Mosquito Control Service', 'mosquito', { typed: false, mix: 'start', products: [
+    { id: 'm1', name: 'Suspend Polyzone', formulation: 'SC' }, { id: 'm2', name: 'Tekko Pro IGR', inventory_unit: 'fl_oz' },
+    { id: 'm3', name: 'Summit Mosquito Dunk Tablets', formulation: 'tablet' }], ...more });
+  const mapped = (created = FROM_BEFORE) => { tables.termite_stations = [1, 2, 3].map((n) => ({ id: `s${n}`, station_number: n, created_at: created })); };
+
+  test('a first trapping visit asks only for the traps set, and says so in the glasses', async () => {
+    trapping();
+    expect((await preview(say())).missing).toEqual(['how many traps were set']);
+    const card = await preview(say({ traps: { set: 8, rodent: 'Roof rat', caught: 0, actions: ['Traps reset'] } }));
+    expect(card._version.body).toMatchObject({ products: [], structuredFindings: { type: 'rodent_trapping', values: { species: 'Roof rat', trap_visit_type: 'Initial setup', traps_checked: '8' } } });
+    expect(card._version.body.structuredFindings.values).not.toHaveProperty('captures');
+    expect(card._version.body.structuredFindings.values).not.toHaveProperty('trap_actions');
+    expect(plainCard({ toolName: 'complete_visit', params: INPUT, preview: card, contract: contract(card) }).aloud)
+      .toMatch(/^Finish Rodent Trapping Service for Pat Tester\. 8 traps set for roof rat\. They come out of stock\. The report says/);
+  });
+
+  test('a trap check with no map records what was checked, caught and taken off the truck', async () => {
+    trapping({ trapsOut: true });
+    expect((await preview(say({ traps: { checked: 8 } }))).missing).toEqual(['how many rodents were caught']);
+    const body = await bodyOf({ traps: { checked: 8, caught: 0, actions: ['Traps reset'], from_truck: 2 } });
+    expect(body).toMatchObject({ trapsUsed: 2, structuredFindings: { values: { species: 'Unknown', trap_visit_type: 'Follow-up check', traps_checked: '8', captures: '0', trap_actions: 'Traps reset' } } });
+    expect(body).not.toHaveProperty('termiteStations');
+    expect((await preview(say({ traps: { checked: 8, caught: 1, caught_in: [4] } }))).counted[0]).toBe('8 traps checked, 1 caught');
+  });
+
+  test('with no earlier visit on file, traps he checked, caught in or brought back are still a check, never a setup', async () => {
+    trapping();
+    const back = await bodyOf({ traps: { checked: 3, caught: 0, from_truck: -3 } });
+    expect(back).toMatchObject({ trapsUsed: -3, structuredFindings: { values: { trap_visit_type: 'Follow-up check', traps_checked: '3' } } });
+    expect((await bodyOf({ traps: { checked: 8, caught: 0 } })).structuredFindings.values.trap_visit_type).toBe('Follow-up check');
+    const missing = async (traps) => (await preview(say({ traps }))).missing;
+    expect(await missing({ set: 3, from_truck: -3 })).toEqual(['how many traps were checked', 'how many rodents were caught']);
+    expect(await missing({ caught: 1 })).toEqual(['how many traps were checked']);
+    expect(await missing({ checked: 8, caught: 0, set: 2 })).toEqual(['how many new traps came off the truck']);
+  });
+
+  test('traps on the map: the numbers have to add up before a card is made', async () => {
+    trapping(); mapped();
+    const missing = async (traps) => (await preview(say({ traps }))).missing;
+    expect(await missing({ checked: 2, caught: 0 })).toEqual(['which trap numbers they could not reach (the map has 3 traps)']);
+    expect(await missing({ checked: 3, caught: 1 })).toEqual(['which trap numbers caught something']);
+    expect(await missing({ checked: 3, caught: 1, caught_in: [9] })).toEqual(['which traps: the map has no trap 9']);
+    expect(await missing({ checked: 3, caught: 0, caught_in: [1] })).toEqual(['how many rodents were caught, and in which traps']);
+    const body = await bodyOf({ traps: { checked: 2, caught: 1, caught_in: [1], not_reached: [3] } });
+    expect(body.termiteStations).toEqual([{ id: 's1', status: 'activity', touched: true }, { id: 's2', status: 'ok' }, { id: 's3', status: 'inaccessible', touched: true }]);
+    expect(body.structuredFindings.values).toMatchObject({ trap_visit_type: 'Follow-up check', traps_checked: '2', captures: '1' });
+  });
+
+  test('a map made today, all traps taken out, or a product goes to the phone', async () => {
+    trapping(); mapped(new Date());
+    expect(await preview(say({ traps: { checked: 3, caught: 0 } }))).toMatchObject({ code: 'own_questions' });
+    mapped();
+    expect(await preview(say({ traps: { checked: 3, caught: 0, actions: ['All traps removed (final check)'] } }))).toMatchObject({ code: 'own_questions' });
+    expect(await preview(say({ products: [{ name: 'Talstar', amount: 1, unit: 'oz' }] }))).toMatchObject({ code: 'own_questions' });
+  });
+
+  test('mosquito: the gallons become this visit’s own mix, at the phone form’s rates', async () => {
+    mosquito();
+    const card = await preview(say({ tank_gallons: 3 }));
+    expect(card.products).toMatchObject([{ name: 'Suspend Polyzone', amount: '3.3 fl oz', method: 'foliar spray in 3 gallons of mix' }, { name: 'Tekko Pro IGR', amount: '3 fl oz' }]);
+    expect(card._version.body).toMatchObject({ protocolActionsCompleted: ['Directed barrier treatment'], structuredObservations: [],
+      products: [{ productId: 'm1', applicationMethod: 'foliar_spray', totalAmount: 3.3, amountUnit: 'fl_oz', rate: 1.1, rateUnit: 'fl_oz/gal', sprayedGallons: 3, targets: ['Mosquitoes'] }, { productId: 'm2' }] });
+    expect((await preview(say({ tank_gallons: 0 }))).missing).toContain('how many gallons were sprayed');
+  });
+
+  test.each(['none', 'callback'])('mosquito, mix %s: gallons that name no product are asked about, even beside a dunk', async (mix) => {
+    mosquito({ mix });
+    const dunk = { name: 'dunk', amount: 2, unit: 'each' };
+    expect((await preview(say({ tank_gallons: 3, products: [dunk] }))).missing).toEqual(['which product was sprayed, and how much of it']);
+    const body = await bodyOf({ tank_gallons: 3, products: [dunk, { name: 'Polyzone', amount: 3, unit: 'fl oz' }] });
+    expect(body.products.map((p) => [p.productId, p.totalAmount])).toEqual([['m3', 2], ['m1', 3]]);
+  });
+
+  test('mosquito dunks are counted, and the one-time spray keeps its own form', async () => {
+    mosquito();
+    const dunks = { products: [{ name: 'dunk', amount: 2, unit: 'each' }] };
+    expect(await bodyOf(dunks)).toMatchObject({ protocolActionsCompleted: ['Larvicide applied to labeled water source'], products: [{ applicationMethod: 'spot_treatment', totalAmount: 2, amountUnit: 'each', applicationArea: 'Standing-water source' }] });
+    short.typed = true;
+    expect(await bodyOf(dunks)).toMatchObject({ structuredFindings: { type: 'mosquito_event', values: { treatment_completed: 'Larvicide applied' } } });
+  });
+
+  test('off, both are refused', async () => {
+    delete process.env.GATE_IB_COMPLETE_TRAP_MOSQUITO;
+    ctx.eligible = false;
+    mosquito();
+    expect(await preview(say({ tank_gallons: 3 }))).toMatchObject({ code: 'wrong_visit_type' });
+  });
+});
+
+describe('termite treatments', () => {
+  const Short = require('../services/termite-treatment-fast-context');
+  let termite;
+  const say = (over) => ({ areas: undefined, pests: undefined, products: [{ name: 'Termidor SC' }], report: 'Treated around the home.', ...over });
+  const missing = async (over) => (await preview(say(over))).missing;
+  const bodyOf = async (over) => (await preview(say(over)))._version.body;
+  const RUN = { feet: 120, depth_ft: 1, notice_posted: true };
+
+  beforeEach(() => {
+    process.env.GATE_IB_COMPLETE_TERMITE = 'true';
+    jest.spyOn(require('../services/away-watch'), 'visitInAwayWatchWindow').mockResolvedValue(false);
+    row.service_type = 'Termite Trenching Service';
+    profile = { ...profile, category: 'termite', serviceKey: 'termite_trenching' };
+    termite = { ok: true, eligible: true, reason: null, bookedWork: 'trench', tracedFeet: null, quotedFeet: 118, homeFeet: 200, quotedDepthFt: 1,
+      service: { ...ctx.service, serviceKey: 'termite_trenching', serviceType: row.service_type, isRecurring: false },
+      products: [
+        { id: 't1', name: 'Termidor SC', formulation: 'SC', epa_reg_number: '7969-210', active_ingredient: 'Fipronil 9.1%' },
+        { id: 't2', name: 'Termidor Foam', formulation: 'foam', epa_reg_number: '499-563', active_ingredient: 'Fipronil 0.005%' },
+        { id: 't3', name: 'Mystery Termiticide', formulation: 'SC', epa_reg_number: '1-2' }],
+    };
+    jest.spyOn(Short, 'buildTermiteTreatmentFastContext').mockImplementation(async () => termite);
+  });
+  afterEach(() => { delete process.env.GATE_IB_COMPLETE_TERMITE; });
+
+  test('a trench job asks for the feet, the depth and the notice, and names what is on file', async () => {
+    expect(await missing()).toEqual(['how many feet were treated (118 on file)', 'how many feet deep (1 quoted)', 'whether the treatment notice is posted']);
+    expect(await missing({ termite: { ...RUN, notice_posted: false } })).toEqual(['to post the notice first, then say it is posted']);
+    expect(await missing({ products: undefined, termite: RUN })).toEqual(['which products were used, and how much of each']);
+  });
+
+  test('the gallons come from the feet and depth, and the glasses read them back', async () => {
+    const card = await preview(say({ termite: RUN }));
+    expect(card.products).toMatchObject([{ name: 'Termidor SC', amount: '38.4 fl oz', method: 'soil drench in 48 gallons of 0.06% mix', over_limit: false }]);
+    expect(card._version.body.products).toEqual([expect.objectContaining({ productId: 't1', applicationMethod: 'soil_drench', totalAmount: 38.4, amountUnit: 'fl_oz', rate: 0.8, rateUnit: 'fl_oz/gal', areaValue: 120, areaUnit: 'linear_ft' })]);
+    expect(plainCard({ toolName: 'complete_visit', params: INPUT, preview: card, contract: contract(card) }).aloud)
+      .toMatch(/38\.4 fluid ounces of Termidor SC, soil drench in 48 gallons of 0\.06% mix\. Trenching, 120 feet, 1 foot deep\. Notice posted\./);
+  });
+
+  test('gallons he says win, a stronger mix is his to say, and ounces of concentrate are never taken for gallons', async () => {
+    const said = (amount, unit, more) => ({ products: [{ name: 'Termidor SC', amount, unit }], termite: { ...RUN, ...more } });
+    expect((await bodyOf(said(40, 'gal'))).products[0].totalAmount).toBe(32);
+    expect((await bodyOf(said(40, 'gal', { strength: '0.125%' }))).products[0]).toMatchObject({ rate: 1.6, totalAmount: 64 });
+    expect((await bodyOf({ tank_gallons: 40, termite: RUN })).products[0].totalAmount).toBe(32);
+    expect(await missing(said(32, 'oz'))).toEqual(['how many gallons of Termidor SC mix']);
+  });
+
+  test('with two products the gallons are asked for, never split', async () => {
+    const both = [{ name: 'Termidor SC' }, { name: 'Termidor Foam', amount: 20, unit: 'oz' }];
+    expect(await missing({ products: both, termite: RUN })).toEqual(['how many gallons of Termidor SC mix']);
+    both[0] = { name: 'Termidor SC', amount: 48, unit: 'gal' };
+    expect((await bodyOf({ products: both, termite: RUN })).products.map((p) => p.applicationMethod)).toEqual(['soil_drench', 'foam']);
+  });
+
+  test('foam and drilled work ask no feet; a mix there needs its gallons', async () => {
+    termite.bookedWork = 'foam';
+    const foam = [{ name: 'Termidor Foam', amount: 20, unit: 'oz' }];
+    expect(await missing({ products: foam })).toEqual(['whether the treatment notice is posted']);
+    const { structuredFindings, products } = await bodyOf({ products: foam, termite: { notice_posted: false, areas: ['Wall void'], kind: 'Drywood termites' } });
+    expect(structuredFindings.values).toMatchObject({ treatment_method: 'Foam / void injection', posted_notice: 'No', target_termite: 'Drywood termites', areas_treated: 'Wall void' });
+    expect(structuredFindings.values).not.toHaveProperty('linear_feet_or_stations');
+    expect(products[0]).toMatchObject({ applicationArea: 'Wall void', targets: ['Drywood termites'] });
+    expect(await missing({ termite: { work: 'drill', notice_posted: true } })).toEqual(['how many gallons of Termidor SC mix']);
+  });
+
+  test('a product with no strength on file goes to the phone, and off, the visit is refused', async () => {
+    expect(await preview(say({ products: [{ name: 'Mystery Termiticide', amount: 2, unit: 'oz' }], termite: RUN }))).toMatchObject({ code: 'own_questions' });
+    delete process.env.GATE_IB_COMPLETE_TERMITE;
+    ctx.eligible = false;
+    expect(await preview(say({ termite: RUN }))).toMatchObject({ code: 'wrong_visit_type' });
+  });
+
+  test('every value it can record is one the typed form accepts', async () => {
+    const { validateTypedFindings } = require('../services/service-report/activity-indicators');
+    const { termite: fields } = require('../services/intelligence-bar/complete-visit-tools').COMPLETE_VISIT_TOOLS[0].input_schema.properties;
+    const of = (key) => fields.properties[key].items.enum;
+    for (const work of fields.properties.work.enum) {
+      for (const kind of fields.properties.kind.enum) {
+        const { structuredFindings } = await bodyOf({ products: [{ name: 'Termidor SC', amount: 10, unit: 'gal' }], termite: { ...RUN, work, kind, evidence: of('evidence'), areas: of('areas') } });
+        expect(validateTypedFindings({ ...structuredFindings, enforceRequired: true })).toMatchObject({ ok: true, missing: [] });
+      }
+    }
+  });
+});

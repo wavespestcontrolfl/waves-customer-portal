@@ -110,3 +110,9 @@ describe('product-use-rates and All-Inventory Mix Calculator', () => {
     for (const serviceLine of ['lawn', null]) expect(resolveProductUseSites(product, { serviceLine }).defaultSite.site).toBe('turf');
   });
 });
+
+test('a bait under a pound is in ounces and is never rounded to nothing', () => {
+  const [, yard] = require('../config/target-rates')['Extinguish Plus'];
+  const amount = (sqft) => calculateProductMix({ product: { name: 'Extinguish Plus', label_verified_at: '2026-12-28', use_site_rates: [yard] }, siteKey: yard.site, sqft }).formattedAmount;
+  expect([100, 1000, 43560].map(amount)).toEqual(['0.0544 oz (1.54 g)', '0.55 oz', '1.5 lb']);
+});

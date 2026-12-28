@@ -12,6 +12,7 @@ import useIsMobile from '../../hooks/useIsMobile';
 import { getAdminUser } from '../../lib/adminAuth';
 import { etDateString } from '../../lib/timezone';
 import TruckCheck from './truck/TruckCheck';
+import TruckPhotos from './truck/TruckPhotos';
 import { TruckFirst, TruckList, TruckNeeds, truckName } from './truck/TruckViews';
 import useTruckDay from './truck/useTruckDay';
 
@@ -78,23 +79,25 @@ export default function TruckPage({ renderHubHeader }) {
   const { rows, day, later, gasPrices, pickDay, error, reload, recheck } = useTruckDay();
   const plan = { date: day, gasPrices, onChange: reload };
   const change = (changes) => setParams((had) => withParams(had, changes), { replace: true });
-  const [checked, setChecked] = useState(false);
-  const openCheck = () => { setChecked(false); change({ check: '1' }); };
+  const [saved, setSaved] = useState('');
+  const openCheck = (check) => { setSaved(''); change({ check }); };
   const closeCheck = () => change({ check: null });
+  const savedCheck = (words) => { setSaved(words); closeCheck(); reload(); };
 
   return (
     <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6">
-      {renderHubHeader({ actions: [{ label: 'Check', onClick: openCheck }] })}
+      {renderHubHeader({ actions: [{ label: 'Check', onClick: () => openCheck('1') }, { label: 'Photos', onClick: () => openCheck('photos') }] })}
       <StockOrdersProvider isAdmin={isAdmin} onStale={recheck}>
         {day && <MobileDayStrip date={day} min={etDateString()} onSelect={pickDay} />}
-        {checked && <ActionFeedback className="mb-4">Truck check saved.</ActionFeedback>}
+        {saved && <ActionFeedback className="mb-4">{saved}</ActionFeedback>}
         <LoadState rows={rows} error={error} reload={reload} />
         {rows && isAdmin && <OfficeTrucks rows={rows} openId={params.get('tech')} onOpen={(tech) => change({ tech })} wide={wide} later={later} plan={plan} />}
         {rows && !isAdmin && <TechnicianTruck row={rows[0]} later={later} plan={plan} />}
         <OrderCart />
       </StockOrdersProvider>
       {/* A link can open it too: the reminder that a check is due, and old links to its former page. */}
-      {params.get('check') === '1' && <TruckCheck isAdmin={isAdmin} onClose={closeCheck} onSaved={() => { setChecked(true); closeCheck(); reload(); }} />}
+      {params.get('check') === '1' && <TruckCheck isAdmin={isAdmin} onClose={closeCheck} onSaved={() => savedCheck('Truck check saved.')} />}
+      {params.get('check') === 'photos' && <TruckPhotos onClose={closeCheck} onSaved={() => savedCheck('Truck photos saved.')} />}
     </UiSurface>
   );
 }

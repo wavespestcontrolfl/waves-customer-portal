@@ -108,7 +108,7 @@ describe('the v13 recipe carries the rounds-only February variant', () => {
     expect(feb.primary).toBe('LESCO 24-0-11 with PolyPlus OPTI — 2.1 lb per 1,000 sq ft (0.5 lb N), spreader');
     expect(engine.parseVisitNutrientTargets(feb.notes).targetNPer1000).toBe(0.5);
     expect(Object.keys(stepOf(track, 4).cadenceVariants)).toEqual(['9']);
-    expect(stepOf(track, 4).cadenceVariants['9'].primary).toContain('2.78 lb per 1,000 sq ft (0.5 lb N)');
+    expect(stepOf(track, 4).cadenceVariants['9'].primary).toContain('4.04 lb per 1,000 sq ft (0.73 lb N, 0.4 lb K2O)');
     expect(v13[track].visits.filter((v) => v.roundVariants).map((v) => v.month)).toEqual(['Feb']);
   });
 
@@ -139,11 +139,11 @@ describe('visitForPlan gives each round its step', () => {
     if (!['2', '3'].includes(round)) expect(visit.primary).toBe(stepOf('st_augustine', MAP[round]).primary);
   });
 
-  test('round 2 is the 9x April bag: Dimension 18-0-10, 2.78 lb, 0.5 lb N', async () => {
+  test('round 2 is the 9x April bag: Dimension 18-0-10, 4.04 lb, 0.73 lb N', async () => {
     const { visit } = await forRound('2027-02-10');
     expect(visit.primary).toContain('LESCO Dimension 0.21% 18-0-10');
-    expect(visit.primary).toContain('2.78 lb per 1,000 sq ft (0.5 lb N)');
-    expect(engine.parseVisitNutrientTargets(visit.notes).targetNPer1000).toBe(0.5);
+    expect(visit.primary).toContain('4.04 lb per 1,000 sq ft (0.73 lb N, 0.4 lb K2O)');
+    expect(engine.parseVisitNutrientTargets(visit.notes).targetNPer1000).toBe(0.73);
   });
 
   test('round 3 is February\'s 24-0-11 at the rounds rate: 3.1 lb, 0.75 lb N', async () => {
@@ -182,7 +182,7 @@ describe('visitForPlan gives each round its step', () => {
   });
 
   test('round 2 is round 2 whatever the track: the 9x April bag on all three', async () => {
-    for (const track of TRACKS) expect((await forRound('2027-03-01', track)).visit.primary).toContain('2.78 lb per 1,000 sq ft (0.5 lb N)');
+    for (const track of TRACKS) expect((await forRound('2027-03-01', track)).visit.primary).toContain('4.04 lb per 1,000 sq ft (0.73 lb N, 0.4 lb K2O)');
   });
 
   test('a 12x visit and a legacy 9x visit (every_6_weeks, custom 42 days) keep the calendar month, the 0.5 lb N February bag and the April variant rules', async () => {
@@ -306,7 +306,7 @@ function protocolTables(track = 'st_augustine') {
     ...weedMix(3),
     // April: the 12x polymer bag is not in the fixture; the 9x Dimension row and spots are.
     // The stored gate is the April month's (North Port bans N and P Apr 1 to Sep 30), copied onto the 9x Dimension row.
-    row(4, NAMES.DIM, { role: 'nutrition', default_in_plan: true, rate_unit: 'lb_n', gates: { targetN: '0.5 lb N/1000', planVisitsPerYear: 9, northPortBlocked: true } }),
+    row(4, NAMES.DIM, { role: 'nutrition', default_in_plan: true, rate_per_1000: 4.04, rate_unit: 'lb', gates: { targetN: '0.73 lb N/1000', targetK2O: '0.4 lb K2O/1000', planVisitsPerYear: 9, northPortBlocked: true } }),
     row(4, NAMES.ART, { role: 'fungicide_spot', application_mode: 'spot', rate_unit: 'label_rate', gates: { trigger: 'mapped_take_all_spring_2' }, sort_order: 20 }),
     row(8, NAMES.NT, { default_in_plan: true, rate_per_1000: 12, rate_unit: 'fl oz', carrier_gal_per_1000: 1, gates: { requiresZeroNP: true } }),
     row(8, NAMES.K20, { role: 'potassium', default_in_plan: true, rate_per_1000: 5, rate_unit: 'fl oz', carrier_gal_per_1000: 1, gates: { requiresZeroNP: true, northPortProductWindow: true } }),
@@ -511,12 +511,12 @@ describe('buildPlanForService on a rounds visit', () => {
     expect(bag.mix.amount).toBeCloseTo(31.25, 1);
   });
 
-  test('round 2 (Feb 10): Dimension 18-0-10 at 2.78 lb (0.5 lb N) from the April window', async () => {
+  test('round 2 (Feb 10): Dimension 18-0-10 at 4.04 lb (0.73 lb N) from the April window', async () => {
     const plan = await planFor({ date: '2027-02-10' });
     expect(plan.protocol.structured.window.key).toBe(WINDOW_KEYS[4]);
     const bag = plan.mixCalculator.items.find((item) => item.product?.name === NAMES.DIM);
-    expect(bag.mix.ratePer1000).toBeCloseTo(2.78, 2);
-    expect(bag.mix.targetNPer1000).toBe(0.5);
+    expect(bag.mix.ratePer1000).toBeCloseTo(4.04, 2);
+    expect(bag.mix.rateSource).toBe('protocol_rate');
   });
 
   test('round 6 (Jul 20) and round 7 (Sep 5): the August and September steps (label-rate Nutra-TECH alone; K-Acetate retired)', async () => {
@@ -703,7 +703,7 @@ describe('North Port holds the round-3 nitrogen bag from April 1', () => {
     const plan = await planFor({ date, city: 'North Port' });
     const bag = itemFor(plan, NAMES.DIM);
     expect(bag.selected).toBe(true);
-    expect(bag.mix.ratePer1000).toBeCloseTo(2.78, 2);
+    expect(bag.mix.ratePer1000).toBeCloseTo(4.04, 2);
     expect(notesOf(plan, NAMES.DIM)).not.toContain('northPortBlocked');
     expect(plan.propertyGate.warnings.map((w) => w.code)).not.toContain('lawn_rounds_north_port_nitrogen');
     expect(JSON.stringify(plan.propertyGate.warnings)).not.toMatch(/Not allowed in North Port/);

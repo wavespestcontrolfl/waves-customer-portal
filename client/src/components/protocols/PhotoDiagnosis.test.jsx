@@ -4,12 +4,14 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { adminFetch } from "../../lib/adminFetch";
+import { adminFetch as sendForm } from "../../utils/admin-fetch";
 import { visitPicks, visitRate } from "../../lib/visit-rates";
 import { fileToImagePart } from "../../utils/ibImages";
 import PhotoDiagnosis from "./PhotoDiagnosis";
 
 const setCount = vi.fn();
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
+vi.mock("../../utils/admin-fetch", () => ({ adminFetch: vi.fn() }));
 vi.mock("../../utils/ibImages", () => ({ fileToImagePart: vi.fn() }));
 vi.mock("../schedule/StockOrders", () => ({ useStockOrders: () => ({ isAdmin: true, setCount, stateOf: ({ order }) => ({ order, busy: false, error: "" }) }) }));
 
@@ -30,6 +32,7 @@ let answers;
 beforeEach(() => {
   localStorage.clear();
   setCount.mockReset();
+  sendForm.mockReset().mockResolvedValue({ id: "ask" });
   result = { shows: "problem", grass: "unknown", lawnGrass: null, text: null, check: "Look at the body color", open: null, rows: [GHOST, PHARAOH] };
   answers = {
     "/tech/snap-id/read": async () => reply({ id: "r1", readAt: "2026-12-27T12:00:00Z", result }),
@@ -102,6 +105,57 @@ it("off a visit there is Order and no Use", async () => {
   expect(screen.queryByRole("button", { name: "Use" })).toBeNull();
   await tap("Order Advion Ant Bait Gel");
   expect(setCount).toHaveBeenCalledWith(expect.objectContaining({ productId: "GEL", ordersReadAt: "2026-12-27T12:00:00Z" }), ORDER, 1);
+});
+
+const FLOWZONE = { key: "backpack_sprayer", name: "FlowZone backpack", flow: "Up to 1.12 gal/min", photo: null, asked: null };
+const DUSTER = { key: "bulb_duster", name: "Bulb duster", note: "With the extension", photo: null, asked: null, missing: true };
+const geared = (row, ...gear) => ({ ...row, answer: { ...row.answer, gear } });
+const asks = () => sendForm.mock.calls.map(([path, { method, body }]) => [path, method, Object.fromEntries(body)]);
+
+it("shows the equipment we have, either one where two do it, with nothing to order", async () => {
+  result.rows = [geared(GHOST, FLOWZONE, { ...FLOWZONE, key: "bg_sprayer", name: "B&G sprayer", flow: "Large pin" })];
+  await diagnose({ line: "pest", isAdmin: true });
+  await tap(/^Ghost Ant/);
+  expect(within(screen.getByRole("list", { name: "Equipment" })).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["FlowZone backpack", "or B&G sprayer"]);
+  expect(screen.queryByRole("button", { name: /^Order (FlowZone|B&G)/ })).toBeNull();
+});
+
+it("orders equipment we do not have, once, and still says so when the row is opened again", async () => {
+  result.rows = [geared(GHOST, DUSTER)];
+  await diagnose({ line: "pest", isAdmin: true });
+  await tap(/^Ghost Ant/);
+  expect(screen.getByText("Not in Equipment")).toBeVisible();
+  await tap("Order Bulb duster");
+  expect(asks()).toEqual([["/admin/inventory/item-asks", "POST", { clientId: expect.any(String), name: "Bulb duster", kind: "equipment", quantity: "1", reason: "From Diagnose" }]]);
+  await tap(/^Ghost Ant/);
+  await tap(/^Ghost Ant/);
+  expect(screen.getByText("On the list")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Order Bulb duster" })).toBeNull();
+});
+
+it("a technician asks for it, and one that does not go can be sent again as the same ask", async () => {
+  result.rows = [geared(GHOST, DUSTER)];
+  sendForm.mockRejectedValueOnce(new Error("offline"));
+  await diagnose({ line: "pest" });
+  await tap(/^Ghost Ant/);
+  await tap("Ask Bulb duster");
+  expect(screen.getByRole("alert")).toHaveTextContent("Not sent. Check your signal and try again.");
+  await tap(/^Ghost Ant/); // closed and opened again: its answer may only have been lost on the way back
+  await tap(/^Ghost Ant/);
+  await tap("Ask Bulb duster");
+  expect(screen.getByText("Asked")).toBeVisible();
+  const [first, second] = asks().map(([, , fields]) => fields.clientId);
+  expect(second).toBe(first);
+});
+
+it("a better product with no stock unit is ordered by its name", async () => {
+  const better = { line: "Works better.", products: [{ id: "K", name: "Kieserite", order: { orderSize: null, onList: null, byName: true } }], amount: "3 lb per palm", grass: [] };
+  result.rows = [{ ...GHOST, answer: { ...GHOST.answer, better } }];
+  await diagnose({ line: "pest", isAdmin: true });
+  await tap(/^Ghost Ant/);
+  await tap("Order Kieserite");
+  expect(asks()[0][2]).toMatchObject({ name: "Kieserite", kind: "product", quantity: "1" });
+  expect(setCount).not.toHaveBeenCalled();
 });
 
 it("a yearly limit reached is said beside the product, and Use stays", async () => {

@@ -142,19 +142,19 @@ describe('toast', () => {
 describe('record maintenance form', () => {
   it('does not save a task name of only spaces', () => {
     render(<MaintenanceForm equipmentId="eq-1" schedules={[]} onDone={() => {}} />);
-    fireEvent.change(inputAfter('Task Name *'), { target: { value: '   ' } });
+    fireEvent.change(screen.getByLabelText('Task *'), { target: { value: '   ' } });
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
-    fireEvent.change(inputAfter('Task Name *'), { target: { value: 'Oil change' } });
+    fireEvent.change(screen.getByLabelText('Task *'), { target: { value: 'Oil change' } });
     expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();
   });
 
   it('a follow-up needs its date: without one the nightly reminder never fires', () => {
     render(<MaintenanceForm equipmentId="eq-1" schedules={[]} onDone={() => {}} />);
-    fireEvent.change(inputAfter('Task Name *'), { target: { value: 'Oil change' } });
+    fireEvent.change(screen.getByLabelText('Task *'), { target: { value: 'Oil change' } });
     fireEvent.click(screen.getByLabelText('Follow-up needed'));
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     expect(screen.getByText('Needed for the reminder')).toBeInTheDocument();
-    fireEvent.change(inputAfter('Follow-up Date'), { target: { value: '2027-01-15' } });
+    fireEvent.change(inputAfter('Follow-up date'), { target: { value: '2027-01-15' } });
     expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();
     expect(screen.queryByText('Needed for the reminder')).not.toBeInTheDocument();
   });

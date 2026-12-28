@@ -280,6 +280,7 @@ function renderServiceSopPdf(detail) {
     title: service.name, eyebrow: labels.eyebrow, reference: generatedDate, tagline: labels.tagline, footer: `Rev ${revision}  /  ${generatedDate}`,
     sections: [
       { lines: textLines([detail.effectiveDate && 'Effective ' + detail.effectiveDate, about || 'Service procedure', labels.notice].filter(Boolean)) },
+      { title: 'Price', lines: textLines((detail.priceList || []).flatMap(({ title, rows }) => rows.map(({ label, price }) => `${title}: ${label}, ${price}`))) },
       { title: safety, lines: textLines(detail.safetyRules) },
       { title: steps, lines: textLines(detail.primaryLines) },
       { title: ifNeeded, lines: textLines(detail.secondaryLines) },
