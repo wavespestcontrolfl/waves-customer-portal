@@ -333,7 +333,7 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
       ['2026-12-19', '2026-12-12', '2026-12-19'],
     ]);
     expect(mockNotifyDoneColumns).not.toHaveBeenCalledWith(expect.objectContaining({
-      resolution: 'All open stops closed and billed',
+      resolution: 'Nothing to close out in the latest check',
     }));
   });
 });

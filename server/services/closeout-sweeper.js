@@ -243,7 +243,8 @@ async function settleOpenCloseoutBells(conn, now) {
   if (!openRows.length) return 0;
   const donePatch = NotificationService._private.doneColumns({
     by: 'closeout-sweeper',
-    resolution: 'All open stops closed and billed',
+    // An item can also leave this check by aging out (loadStuckVisits, loadUnbilledCompletedVisits), still open or unbilled.
+    resolution: 'Nothing to close out in the latest check',
     at: now,
     keepExisting: true,
     conn,
