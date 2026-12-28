@@ -13,15 +13,6 @@ const VoiceWaiting = require('./voice-waiting');
 const keyFor = (actorId) => `approvals:${actorId}`;
 const failed = (step) => (err) => { logger.error(`[approvals-bell] ${step} failed (code=${err.code || err.name || 'unknown'})`); };
 
-/** A new request rings, on the same row while it is open. The card is already saved, so a bell that fails loses nothing. */
-function ring(actorId, cardId) {
-  return raiseAdminAlert('system', {
-    area: 'System', action: 'approve or drop what Claude asked for', why: 'Nothing changes until you tap it.', severity: 'needs-you',
-    link: '/admin/approvals', subject: { type: 'check', id: 'approvals' }, doneWhen: 'requests_decided', who: 'person',
-  }, { bell: true, dedupeKey: keyFor(actorId), dedupeVersion: String(cardId), refreshOnDedupe: true, bumpOnRefresh: true,
-    metadata: { ownerOnly: true, autoCleared: false } }).catch(failed('ring'));
-}
-
 /** After a decision. Under the bell's own lock, so a request saved meanwhile either is counted here or rings after. The
  * decision already happened, so nothing that goes wrong here may reach its answer. */
 async function settle(actorId) {
@@ -32,6 +23,17 @@ async function settle(actorId) {
       await closeAdminAlertKeys(trx, [keyFor(actorId)], 'decided', { resolution: 'Every request was decided' });
     });
   } catch (err) { failed('settle')(err); }
+}
+
+/** A new request rings, on the same row while it is open. The card is already saved, so a bell that fails loses nothing.
+ * A request decided before its bell rang would leave the bell on with nothing behind it, so what waits is counted again. */
+async function ring(actorId, cardId) {
+  await raiseAdminAlert('system', {
+    area: 'System', action: 'approve or drop what Claude asked for', why: 'Nothing changes until you tap it.', severity: 'needs-you',
+    link: '/admin/approvals', subject: { type: 'check', id: 'approvals' }, doneWhen: 'requests_decided', who: 'person',
+  }, { bell: true, dedupeKey: keyFor(actorId), dedupeVersion: String(cardId), refreshOnDedupe: true, bumpOnRefresh: true,
+    metadata: { ownerOnly: true, autoCleared: false } }).catch(failed('ring'));
+  await settle(actorId);
 }
 
 module.exports = { ring, settle };

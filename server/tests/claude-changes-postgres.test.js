@@ -116,6 +116,25 @@ suite('a change Claude asks for', () => {
     expect((await bells())[0].done_at).not.toBeNull();
   });
 
+  test('a request decided before its bell rang leaves no bell behind', async () => {
+    await rename();
+    const [item] = await waiting();
+    await db('notifications').whereIn('id', (await bells()).map(({ id }) => id)).del();
+    await confirm(item.card);
+    await require('../services/intelligence-bar/approvals-bell').ring(owner, item.id);
+    expect(await bells()).toEqual([expect.objectContaining({ done_at: expect.any(Date) })]);
+  });
+
+  test('an old request whose record is gone cannot open but can be dropped, and its bell closes', async () => {
+    await rename();
+    const [item] = await waiting();
+    await db('ib_pending_actions').where({ id: item.id }).update({ expires_at: new Date(Date.now() - 1000), params: db.raw("jsonb_set(params::jsonb, '{customer_id}', to_jsonb(?::text))", [crypto.randomUUID()]) });
+    expect((await send('POST', `${IB}/show-again`, staff(), { pending_action_id: item.id })).status).toBeGreaterThanOrEqual(400);
+    expect((await send('POST', `${IB}/cancel-action`, staff(), { pending_action_id: item.id })).status).toBe(200);
+    expect(await waiting()).toEqual([]);
+    expect((await bells())[0].done_at).not.toBeNull();
+  });
+
   test('a card that ran out is made again, however long the request waited', async () => {
     await rename();
     const [item] = await waiting();

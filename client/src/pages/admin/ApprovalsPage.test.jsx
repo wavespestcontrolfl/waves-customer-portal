@@ -76,12 +76,16 @@ test('a card that ended is made again at the tap', async () => {
   expect(sent()).toEqual([['show-again', { pending_action_id: 'card-1' }]]);
 });
 
-test('a refusal is said on the page and the request stays', async () => {
-  serve([item(1, false)], { 'show-again': 'That post already went out.' });
+test('a request whose card can no longer be made says why and can still be dropped', async () => {
+  serve([item(1, false)], { 'show-again': 'That record is gone.' });
   page();
   await press('Review: Sample change 1');
-  expect(await screen.findByText('That post already went out.')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Review: Sample change 1' })).toBeEnabled();
+  expect(await screen.findByText('That record is gone.')).toBeInTheDocument();
+  expect(sent().map(([name]) => name)).toEqual(['show-again']);
+  await press('Drop');
+  expect(await screen.findByText('All done')).toBeInTheDocument();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(sent().at(-1)).toEqual(['cancel-action', { pending_action_id: 'card-1' }]);
 });
 
 test('a list that did not load says so and offers Retry, never All done', async () => {

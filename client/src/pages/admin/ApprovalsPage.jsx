@@ -20,6 +20,26 @@ function ApprovalRow({ item, busy, onReview }) {
   );
 }
 
+// Its card could not be made, for example because the record is gone: say why, and let it be dropped.
+function RefusedRequest({ item, problem, onDropped }) {
+  const [failed, setFailed] = useState(problem);
+  const [busy, setBusy] = useState(false);
+  const drop = async () => {
+    setBusy(true);
+    try {
+      await adminFetch("/admin/intelligence-bar/cancel-action", { method: "POST", body: JSON.stringify({ pending_action_id: item.id }) });
+      onDropped();
+    } catch (err) { setFailed(err.message || "That was not dropped."); setBusy(false); }
+  };
+  return (
+    <div className="grid gap-3">
+      <h2 className="m-0 text-18 font-semibold text-ink-primary [overflow-wrap:anywhere]">{item.title}</h2>
+      <ActionFeedback error>{failed}</ActionFeedback>
+      <Button variant="ghost" className="justify-self-start" loading={busy} onClick={drop}>Drop</Button>
+    </div>
+  );
+}
+
 function ApprovalDialog({ open, next, onClose, onDecided, onNext }) {
   const [settled, setSettled] = useState(false);
   return (
@@ -27,7 +47,9 @@ function ApprovalDialog({ open, next, onClose, onDecided, onNext }) {
       <DialogBody className="relative">
         <CloseButton className="absolute right-2 top-2" onClick={onClose} />
         <div className="pr-10">
-          <PendingActionsCard waiting cancelLabel="Drop" actions={[open.card]} onResolved={() => { setSettled(true); onDecided(open.item); }} />
+          {open.card
+            ? <PendingActionsCard waiting cancelLabel="Drop" actions={[open.card]} onResolved={() => { setSettled(true); onDecided(open.item); }} />
+            : <RefusedRequest item={open.item} problem={open.problem} onDropped={onClose} />}
         </div>
         {settled && next && <Button onClick={() => onNext(next)}>Next</Button>}
       </DialogBody>
@@ -58,8 +80,7 @@ export default function ApprovalsPage() {
     try {
       const { pendingAction } = await adminFetch("/admin/intelligence-bar/show-again", { method: "POST", body: JSON.stringify({ pending_action_id: item.id }) });
       setOpen({ item, card: { ...pendingAction, receivedAt: Date.now() } });
-      setFailed("");
-    } catch (err) { setFailed(err.message || "That did not open."); }
+    } catch (err) { setOpen({ item, problem: err.message || "That did not open." }); }
     setBusy("");
   };
   const decided = (item) => setItems((was) => was.filter(({ taskId }) => taskId !== item.taskId));
@@ -79,7 +100,7 @@ export default function ApprovalsPage() {
           </Card>
         )}
       </div>
-      {open && <ApprovalDialog key={open.card.id} open={open} next={items.find(({ taskId }) => taskId !== open.item.taskId)} onClose={() => { setOpen(null); load(); }} onDecided={decided} onNext={review} />}
+      {open && <ApprovalDialog key={open.card?.id || open.item.id} open={open} next={items.find(({ taskId }) => taskId !== open.item.taskId)} onClose={() => { setOpen(null); load(); }} onDecided={decided} onNext={review} />}
     </UiSurface>
   );
 }
