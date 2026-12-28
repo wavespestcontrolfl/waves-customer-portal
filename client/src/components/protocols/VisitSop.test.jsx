@@ -31,6 +31,11 @@ describe("SOP on the visit", () => {
     expect(calls(fetchMock).filter(([url]) => !url.includes("/photos"))).toEqual([["/admin/protocols/visit-sop/v1", "GET"]]);
   });
 
+  it("lists the service's prices when the SOP has them", async () => {
+    open(async () => answer({ ...sop, priceList: [{ title: "Trapping", rows: [{ label: "Each extra check", price: "$95" }] }] }));
+    expect(within(await screen.findByRole("region", { name: "Trapping" })).getByRole("listitem")).toHaveTextContent("Each extra check$95");
+  });
+
   it("shows each product and tool with its picture, and its label and SDS or that none is on file", async () => {
     forgetProductPhotos();
     const products = [{ id: "p1", product: "Fixture Bait", epa: "123-456", labelUrl: "https://example.test/label.pdf", sdsUrl: "https://example.test/sds.pdf" }, { id: "p2", product: "Fixture Dust" }];

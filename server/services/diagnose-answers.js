@@ -11,7 +11,9 @@ const { COUNTED_NAME_SOURCE } = require('../../shared/taurus-concentration.cjs')
 const { approvalContentHash } = require('./species-catalog-approval');
 const logger = require('./logger');
 const { yearUseForProduct, yearUseOf } = require('./product-card-facts');
+const { gearFor } = require('./diagnose-gear');
 const { orderStateFor } = require('./inventory-restock-queue');
+const { openAskLabels } = require('./item-asks');
 const { approvedStaffEntry, staffEntry } = require('./species-staff-entry');
 
 const SECTIONS = { lawn: 'Lawn', palms: 'Palms', shrubs: 'Shrubs' };
@@ -57,10 +59,10 @@ const shape = (row, products) => ({
 /** Every answer as the owner reads it, with the ones he approved marked. */
 async function allAnswers() {
   const rows = [...BY_SLUG.values()];
-  const [products, approved] = await Promise.all([productsByName(rows), approvals().select('slug', 'content_hash')]);
+  const [products, approved, gear] = await Promise.all([productsByName(rows), approvals().select('slug', 'content_hash'), gearFor(rows.map(({ slug }) => slug), { isAdmin: true })]);
   const hashes = new Map(approved.map((row) => [row.slug, row.content_hash]));
   return rows.map((row) => ({ row, entry: approvedStaffEntry(row.slug) })).filter(({ entry }) => entry).map(({ row, entry }) => ({
-    ...shape(row, products), name: entry.common_name, section: sectionOf(row.slug), photo: staffEntry(entry, []).libraryPhotos[0] || null, approved: hashes.get(row.slug) === row.hash,
+    ...shape(row, products), gear: gear.get(row.slug), name: entry.common_name, section: sectionOf(row.slug), photo: staffEntry(entry, []).libraryPhotos[0] || null, approved: hashes.get(row.slug) === row.hash,
   }));
 }
 
@@ -105,6 +107,15 @@ function lawnRate(amount) {
   return rate ? { ratePer1000: Number(rate), unit } : null;
 }
 
+// A product with no stock unit cannot go on the list by the container, so it goes on by name, as something not listed does.
+async function ordersOf(products, viewer) {
+  const orders = await orderStateFor([...new Set(products.map(({ id }) => id))], viewer);
+  const noUnit = products.filter(({ id }) => { const order = orders.get(String(id)); return order && !order.orderSize && !order.onList; });
+  const asked = await openAskLabels({ kind: 'product', names: [...new Set(noUnit.map(({ name }) => name))], viewer });
+  noUnit.forEach(({ id, name }) => orders.set(String(id), { ...orders.get(String(id)), onList: asked.get(name) || null, byName: true }));
+  return orders;
+}
+
 function technicianPart(part, section, visit, { orders, years }) {
   return {
     ...part,
@@ -123,12 +134,11 @@ async function answersFor(slugs, visit) {
   const products = await productsByName(mine);
   const shaped = new Map(mine.map((row) => [row.slug, { ...shape(row, products), section: sectionOf(row.slug) }]));
   const parts = [...shaped.values()].flatMap(({ use, better }) => [use, better].filter(allReady));
-  const ids = [...new Set(parts.flatMap((part) => part.products.map(({ id }) => id)))];
-  const [orders, years] = await Promise.all([orderStateFor(ids, visit.viewer), yearUses(parts, visit)]);
+  const [orders, years, gear] = await Promise.all([ordersOf(parts.flatMap((part) => part.products), visit.viewer), yearUses(parts, visit), gearFor([...shaped.keys()], visit.viewer)]);
   return new Map(slugs.map((slug) => {
     const { hash: _hash, use, better, ...answer } = shaped.get(slug) || {};
     if (!answer.answer || (use && (!allReady(use) || waitsForAdam({ slug, section: answer.section, use }, visit)))) return [slug, { answer: 'adam', check: answer.check, sign: answer.sign }];
-    return [slug, { ...answer, use: use && technicianPart(use, answer.section, visit, { orders, years }), better: allReady(better) ? technicianPart(better, answer.section, visit, { orders, years }) : null }];
+    return [slug, { ...answer, gear: gear.get(slug), use: use && technicianPart(use, answer.section, visit, { orders, years }), better: allReady(better) ? technicianPart(better, answer.section, visit, { orders, years }) : null }];
   }));
 }
 

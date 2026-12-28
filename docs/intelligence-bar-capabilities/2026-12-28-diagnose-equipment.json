@@ -1,0 +1,27 @@
+[
+  {
+    "id": "80054d3592366fb92a4c416d",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/hooks/useSendAsk.js",
+      "line": 22,
+      "handler": "send"
+    },
+    "operation": {
+      "method": "POST",
+      "endpoint": "/admin/inventory/item-asks",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "XPwYpD4D4m1vg_zP27drJuMuATr06tz3MVxzQZlGH7I",
+    "evidence": [
+      "client/src/components/protocols/PhotoDiagnosis.test.jsx",
+      "client/src/pages/admin/InventoryItemAsks.test.jsx",
+      "server/tests/item-asks.db.test.js"
+    ],
+    "exception": {
+      "review": "Diagnose shows our equipment (owner 2026-12-28): traced to server/services/item-asks.js and the item-asks route in server/routes/admin-inventory.js.",
+      "reason": "A person puts something we do not have on the Order list, from Diagnose or the Order screen. It buys and adds nothing. A person decides; not offered to the assistant."
+    }
+  }
+]

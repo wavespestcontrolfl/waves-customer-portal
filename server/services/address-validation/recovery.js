@@ -40,7 +40,7 @@ const ENABLED = () => process.env.ADDRESS_RECOVERY_ENABLED !== 'false';
 // Literal default (NOT chained to GEMINI_EXTRACTION_MODEL): an extraction
 // rollback must not silently downgrade street recovery.
 const RECOVERY_MODEL = () => process.env.GEMINI_RECOVERY_MODEL
-  || 'gemini-2.5-pro';
+  || 'gemini-3.8-flash';
 
 // Bounded: the call-processing pass awaits these while holding a claim whose
 // heartbeat beats on a timer, so an unbounded fetch reads as a hang and

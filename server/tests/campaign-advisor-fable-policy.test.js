@@ -96,12 +96,12 @@ beforeEach(() => {
 });
 
 describe('adsAdvisor policy wiring', () => {
-  test('Fable 5.1 primary at effort high, OpenAI report-writer fallback, deep-catalog model', () => {
+  test('Fable 5.2 primary at effort high, OpenAI report-writer fallback, deep-catalog model', () => {
     const policy = MODELS.TEXT_POLICIES.adsAdvisor;
     expect(policy.name).toBe('adsAdvisor');
     expect(policy.primary).toEqual({ provider: 'anthropic', model: MODELS.ADS_ADVISOR, effort: 'high' });
     expect(policy.fallback).toEqual({ provider: 'openai', model: MODELS.OPENAI_REPORT_WRITER });
-    expect(MODELS.ADS_ADVISOR).toBe(process.env.MODEL_ADS_ADVISOR || 'claude-fable-5-1');
+    expect(MODELS.ADS_ADVISOR).toBe(process.env.MODEL_ADS_ADVISOR || 'claude-fable-5-2');
     expect(MODELS.MODEL_CATALOG[MODELS.ADS_ADVISOR].requires).toBe('deep');
   });
 

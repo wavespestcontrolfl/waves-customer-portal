@@ -25,7 +25,6 @@ export default function ProposalBidForm({ buildings, onDownload, disabled }) {
   return <UiSurface as={Card}>
     <CardHeader><CardTitle>Required bid form</CardTitle></CardHeader>
     <CardBody className="space-y-4 text-14">
-      <p className="text-zinc-600">Fill a supported original form with saved proposal prices. The download retains every page of the uploaded PDF. Review the completed form and finish signatures, dates, and attestations before submission.</p>
       <label className="block">Form layout<Select disabled={busy || disabled} value={template} onChange={(e) => { setTemplate(e.target.value); setPageNumber(BID_FORM_PROFILES[e.target.value].page); setMapping({}); }}>
         {Object.entries(BID_FORM_PROFILES).map(([key, value]) => <option key={key} value={key}>{value.label}</option>)}
       </Select></label>
@@ -46,6 +45,7 @@ export default function ProposalBidForm({ buildings, onDownload, disabled }) {
       {template === 'north_port_pr27_02' ? <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {[['companyName', 'Company name'], ['authorizedName', 'Authorized person’s printed name'], ['shippingMethod', 'Shipping method'], ['leadTime', 'Delivery lead time'], ['comments', 'Quoter comments']].map(([key, label]) => <label key={key}>{label}<Input value={details[key]} maxLength={key === 'comments' ? 120 : 80} disabled={busy || disabled} onChange={(e) => setDetails((prev) => ({ ...prev, [key]: e.target.value }))} /></label>)}
       </div> : <label className="block max-w-xs">OCIP deduct alternate (enter 0 if none)<Input type="number" min="0" step="0.01" value={details.ocipDeduct} disabled={busy || disabled} onChange={(e) => setDetails((prev) => ({ ...prev, ocipDeduct: e.target.value }))} /></label>}
+      <p className="text-zinc-600">Sign and date the form before you submit it.</p>
       {error && <p role="alert" className="text-alert-fg">{error}</p>}
       <Button disabled={busy || disabled || !file || !lines.length} onClick={download}><Download size={15} /> {busy ? 'Preparing form…' : 'Download filled bid form'}</Button>
     </CardBody>

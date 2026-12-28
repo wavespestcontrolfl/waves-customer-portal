@@ -4935,9 +4935,7 @@ export default function TaxPage() {
                 alert: Boolean(unpaid && unpaid.total_outstanding > 500),
                 sub: unpaid
                   ? `${unpaid.invoice_count} unpaid ›`
-                  : unpaidRead.error
-                    ? "Unavailable"
-                    : "Loading…",
+                  : !unpaidRead.error && "Loading…",
                 accentSub: Boolean(unpaid),
                 extra:
                   unpaid?.aging?.over_90 > 0 ? (

@@ -3,6 +3,7 @@
 // Names, signs and amounts are the approved library's and the approved answers' own, never the model's. A read is paid, so it starts
 // only with Diagnose. Staff only; for now only the owner's login has it.
 import React, { useEffect, useRef, useState } from "react";
+import { useSendAsk } from "../../hooks/useSendAsk";
 import { adminFetch } from "../../lib/adminFetch";
 import { dropWaiting, keepPhotos, photoOwner, waitingPhotos } from "../../lib/diagnose-waiting";
 import { keepVisitPick, visitPicks } from "../../lib/visit-rates";
@@ -88,8 +89,26 @@ function UseButton({ visitId, line, slug, use, onUse }) {
   return <Button className="min-h-11 flex-1" variant={used ? "row" : "primary"} onClick={tap}>{used ? "Added" : "Use"}</Button>;
 }
 
-function OrderButton({ product, ordersReadAt, named }) {
+const NO_PHOTOS = [];
+// Equipment we do not have, or a product with no stock unit: one goes on the Order list by its name. `tries`: by name, what was sent
+// since the read, so a closed row opens with it still said and a second try is the same ask.
+function AskButton({ item: { kind, name, asked }, tries, isAdmin, className }) {
+  if (!tries.has(name)) tries.set(name, { current: {}, sent: false });
+  const tried = tries.get(name);
+  const [error, setError] = useState("");
+  const [now, setNow] = useState(tried.sent);
+  const { sending, send } = useSendAsk(() => { tried.sent = true; setNow(true); }, setError, tried);
+  if (asked || now) return <span role="status" className="text-14 text-ink-secondary">{asked || (isAdmin ? "On the list" : "Asked")}</span>;
+  const verb = isAdmin ? "Order" : "Ask";
+  return <div className={className}>
+    {error && <div role="alert" className="mb-2 text-14" style={RED}>{error}</div>}
+    <Button variant="row" className="min-h-11 w-full" loading={sending} disabled={sending} aria-label={`${verb} ${name}`} onClick={() => send({ name, kind, quantity: 1, reason: "From Diagnose" }, NO_PHOTOS)}>{verb}</Button>
+  </div>;
+}
+
+function OrderButton({ product, ordersReadAt, named, ask }) {
   const stockOrders = useStockOrders();
+  if (product.order?.byName) return ask({ kind: "product", name: product.name, asked: product.order.onList }, "flex-1");
   if (!stockOrders || !product.order) return null;
   const item = { productId: product.id, name: product.name, order: product.order, ordersReadAt };
   const state = stockOrders.stateOf(item);
@@ -103,13 +122,13 @@ function OrderButton({ product, ordersReadAt, named }) {
   );
 }
 
-function Actions({ part, better, visitId, line, slug, readAt, onUse }) {
+function Actions({ part, better, visitId, line, slug, readAt, onUse, ask }) {
   const single = part.products.length === 1;
   return <>
     {part.products.map(({ id, yearUse }) => <YearUse key={id} yearUse={yearUse} red="var(--waves-ring-alert)" muted="inherit" />)}
     <div className={single ? "mt-3 flex items-center gap-2" : "mt-3 space-y-2"}>
       {!better && visitId && <UseButton visitId={visitId} line={line} slug={slug} use={part} onUse={onUse} />}
-      {part.products.map((product) => <OrderButton key={product.id} product={product} ordersReadAt={readAt} named={!single} />)}
+      {part.products.map((product) => <OrderButton key={product.id} product={product} ordersReadAt={readAt} named={!single} ask={ask} />)}
     </div>
   </>;
 }
@@ -143,6 +162,7 @@ function Rows({ read, photos, visitId, line, isAdmin }) {
   const [open, setOpen] = useState(opened);
   const timed = useRef(false);
   const used = useRef(new Set());
+  const tries = useRef(new Map());
   const use = (slug, on) => {
     used.current[on ? "add" : "delete"](slug);
     // Two names can share a product: one taken back is off both.
@@ -158,6 +178,7 @@ function Rows({ read, photos, visitId, line, isAdmin }) {
     timed.current = true;
   };
   const names = rows.map(({ name }) => name).join(", ") || "nothing on the list fits";
+  const order = (item, className) => <AskButton item={item} tries={tries.current} isAdmin={isAdmin} className={className} />;
   const ask = (slug, about) => <AskAdam read={{ ...read, tapped: slug }} photos={photos} about={about} stopKey={visitId && `row:${visitId}`} isAdmin={isAdmin} />;
   return (
     <RowCard>
@@ -165,7 +186,7 @@ function Rows({ read, photos, visitId, line, isAdmin }) {
         <OpenRow key={slug} picture={photo && <PestPhotoThumb photo={photo} large />} name={name} note={note} expanded={open === slug} onOpen={() => tap(slug)}>
           <div className="px-4 pb-4">
             {caution && <div className="mb-3">{caution}</div>}
-            <DiagnoseAnswer answer={answer} actions={(part, better) => <Actions part={part} better={better} visitId={visitId} line={line} slug={slug} readAt={readAt} onUse={(on) => use(slug, on)} />} />
+            <DiagnoseAnswer answer={answer} order={order} actions={(part, better) => <Actions part={part} better={better} visitId={visitId} line={line} slug={slug} readAt={readAt} onUse={(on) => use(slug, on)} ask={order} />} />
             {(isAdmin || answer.answer === "adam") && ask(slug, name)}
           </div>
         </OpenRow>

@@ -587,13 +587,13 @@ describe("110-gallon tank reference", () => {
     }
   });
 
-  it("a hand-shaker bait says Hand shaker", () => {
+  it("a hand-spreader bait says Hand spreader", () => {
     const plan = fixture();
     plan.items = [{ selected: false, conditional: true, product: { id: "adv", name: "Synthetic bait granule", labelVerifiedAt: "2026-01-01" },
-      tankAmounts: { application: "spreader", applicator: "hand_shaker", ratePer1000: 3, rateUnit: "lb", per100Gal: null, fullTank: null, backpack4Gal: null } }];
+      tankAmounts: { application: "spreader", applicator: "hand_spreader", ratePer1000: 3, rateUnit: "lb", per100Gal: null, fullTank: null, backpack4Gal: null } }];
     const { container } = render(<ProtocolTankSheet plan={plan} />);
     for (const surface of [container]) {
-      expect(within(surface).getByText("Hand shaker")).toBeInTheDocument();
+      expect(within(surface).getByText("Hand spreader")).toBeInTheDocument();
       expect(within(surface).queryByText("Spreader")).not.toBeInTheDocument();
     }
   });

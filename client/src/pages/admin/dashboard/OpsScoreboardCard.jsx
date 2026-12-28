@@ -27,10 +27,11 @@ function voicemailMetrics(aiCalls) {
   if (!aiCalls || aiCalls.error) return { value: "—", sub: "call data unavailable", alert: false };
   const total = (aiCalls.aiHandled || 0) + (aiCalls.transferred || 0) + (aiCalls.humanAnswered || 0) + (aiCalls.voicemail || 0);
   if (total === 0) return null;
+  const transferred = aiCalls.transferred > 0 ? ` · ${fmtInt(aiCalls.transferred)} transferred` : "";
   const vmPct = Math.round(((aiCalls.voicemail || 0) / total) * 100);
   return {
     value: `${vmPct}%`,
-    sub: `${fmtInt(aiCalls.voicemail || 0)} VM · ${fmtInt(aiCalls.aiHandled || 0)} AI · ${fmtInt(aiCalls.humanAnswered || 0)} staff`,
+    sub: `${fmtInt(aiCalls.voicemail || 0)} VM · ${fmtInt(aiCalls.aiHandled || 0)} AI · ${fmtInt(aiCalls.humanAnswered || 0)} staff${transferred}`,
     alert: vmPct >= 20,
   };
 }

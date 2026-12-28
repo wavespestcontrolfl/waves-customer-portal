@@ -28,7 +28,8 @@ function Amounts({ title, rows }) {
   );
 }
 
-export default function Earnings({ board }) {
+// `statementPath` is the picked technician's when the owner looks.
+export default function Earnings({ board, statementPath = '/tech/rewards-scoreboard/year-statement' }) {
   const { commission, reviews } = board;
   const latestCheck = board.leanV3.fridayPay?.latestCheck;
   const sold = commissionRows(commission);
@@ -42,7 +43,7 @@ export default function Earnings({ board }) {
       ]} />
       <section className={CARD}>
         <h3 className="m-0 mb-2 text-18 font-medium text-zinc-900">Pay statement</h3>
-        <YearStatement titled={false} path="/tech/rewards-scoreboard/year-statement" />
+        <YearStatement titled={false} path={statementPath} />
       </section>
     </div>
   );

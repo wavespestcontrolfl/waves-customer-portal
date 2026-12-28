@@ -212,6 +212,23 @@ describe('flea and bed bug visits, on the same lines', () => {
     expect(sent.antapex).toMatchObject({ totalAmount: 20, amountUnit: 'g', rate: 20 });
   });
 
+  test('a flea visit is recorded at the strength picked on the mix sheet, its planned gallons kept', async () => {
+    const sheet = await openVisit('flea', { homeSqft: 2000, mixed: { antapex: { label: 'High', amount: 30, unit: 'g', per: 'gallon' } } });
+    shows(ANTAPEX, '30 g per gallon');
+    shows(ANTAPEX, '2 gal · 60 g');
+    const sent = await sentProducts(sheet);
+    expect(sent.antapex).toMatchObject({ totalAmount: 60, amountUnit: 'g', rate: 30 });
+    expect(sent.tekko).toMatchObject({ totalAmount: 1.32, amountUnit: 'fl_oz', rate: 0.66 });
+  });
+
+  test.each(['bedbug', 'bedbug2'])('a bed bug visit is recorded at the strength picked on the mix sheet (%s)', async (key) => {
+    const sheet = await openVisit(key, { mixed: { antapex: { label: 'High', amount: 30, unit: 'g', per: 'gallon' } } });
+    if (key === 'bedbug') tapGallons('MGK Crossfire Bed Bug Concentrate', '½');
+    if (!isOnVisit(ANTAPEX)) tapProduct(ANTAPEX);
+    tapGallons(ANTAPEX, '1');
+    expect((await sentProducts(sheet)).antapex).toMatchObject({ totalAmount: 30, amountUnit: 'g', rate: 30 });
+  });
+
   test('a follow-up where nothing is found records no product', async () => {
     const sheet = await openVisit('bedbug2');
     expect(isOnVisit(ANTAPEX)).toBe(false);

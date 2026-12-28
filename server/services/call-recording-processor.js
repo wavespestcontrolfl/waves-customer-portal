@@ -631,7 +631,7 @@ async function recheckCallBookingConflicts({
 const OPENAI_TRANSCRIPTIONS_API = 'https://api.openai.com/v1/audio/transcriptions';
 const OPENAI_RESPONSES_API = 'https://api.openai.com/v1/responses';
 const OPENAI_TRANSCRIPTION_MODEL = process.env.OPENAI_TRANSCRIPTION_MODEL || 'gpt-transcribe';
-const OPENAI_TRANSCRIPT_LABEL_MODEL = process.env.OPENAI_TRANSCRIPT_LABEL_MODEL || process.env.OPENAI_MODEL || 'gpt-5-mini';
+const OPENAI_TRANSCRIPT_LABEL_MODEL = process.env.OPENAI_TRANSCRIPT_LABEL_MODEL || process.env.OPENAI_MODEL || 'gpt-6.1-terra';
 const OPENAI_COMPLETENESS_FALLBACK_SECONDS = Number(process.env.OPENAI_COMPLETENESS_FALLBACK_SECONDS) || 600;
 const OPENAI_COMPLETENESS_FALLBACK_CHARS = Number(process.env.OPENAI_COMPLETENESS_FALLBACK_CHARS) || 7000;
 const OPENAI_TRANSCRIPTION_PROMPT = `Transcribe this phone call recording for Waves Pest Control (pest control and lawn care, Southwest Florida).
@@ -683,14 +683,14 @@ function modelSupportsKeywordHints(model) {
 // Default tracks the newest stable Flash: Google retired gemini-2.5-flash
 // (rolling 404 brown-outs starting 2026-07-09), so a dead default here means
 // the fallback transcriber fails exactly when OpenAI needs it.
-const GEMINI_TRANSCRIPTION_MODEL = process.env.GEMINI_TRANSCRIPTION_MODEL || 'gemini-3.5-flash';
+const GEMINI_TRANSCRIPTION_MODEL = process.env.GEMINI_TRANSCRIPTION_MODEL || 'gemini-3.6-flash';
 // Gemini-leg model for the V2 extraction route below (also the legacy env
 // name, kept so an existing GEMINI_EXTRACTION_MODEL override still governs
 // the gemini leg). NOTE: the dictation decoder and street recovery have
 // their own vars (GEMINI_CONTACT_DECODER_MODEL / GEMINI_RECOVERY_MODEL)
 // with literal defaults, so an extraction rollback never silently degrades
 // the mishear-recovery lanes.
-const GEMINI_EXTRACTION_MODEL = process.env.GEMINI_EXTRACTION_MODEL || 'gemini-2.5-pro';
+const GEMINI_EXTRACTION_MODEL = process.env.GEMINI_EXTRACTION_MODEL || 'gemini-3.8-flash';
 // V2 extraction route — owner-locked 2026-07-18 off the 25-call bake-off run
 // through the EXACT V2 contract (identical prompt + ajv validate + normalize):
 // gpt-5.6-sol led consensus agreement 97.8% with 25/25 contract-valid vs the
@@ -737,7 +737,7 @@ const CALL_EXTRACTION_ROUTE = Object.freeze({
 // which made V1 the only lane without a zero-deploy rollback lever.
 // 2026-07-09: the old gemini-2.5-flash default 404'd (model retired by
 // Google) and six calls died unprocessed — keep this on a live model.
-const GEMINI_EXTRACTION_V1_MODEL = process.env.GEMINI_EXTRACTION_V1_MODEL || 'gemini-3.5-flash';
+const GEMINI_EXTRACTION_V1_MODEL = process.env.GEMINI_EXTRACTION_V1_MODEL || 'gemini-3.6-flash';
 // Backup route for the V1 extractor: when its Gemini leg fails for a PROVIDER
 // reason (2026-10-21: Gemini 402 "prepayment credits are depleted" failed 19 of
 // 19 recorded calls three times each), the same prompt goes through the house

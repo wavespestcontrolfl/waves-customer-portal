@@ -1,13 +1,10 @@
 // @vitest-environment jsdom
-// PR 1 (Order screen): Sticker Mule auto-reorder card was removed from the
-// Order tab (PR 3 deletes the remaining robot code). Keep the pure parser
-// test intact while verifying the card no longer mounts or fetches on Order.
+// The Sticker Mule auto-reorder card is gone from the Order tab and must not come back.
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import InventoryPage from './InventoryPage';
-import { parseDollarsToCents } from '../../components/admin/StickerMuleAutoOrderCard';
 import { IntelligenceBarPageDataProvider } from '../../hooks/useIntelligenceBarPageData';
 
 vi.mock('../../hooks/useRenderedTabBeacon', () => ({ default: () => {} }));
@@ -43,16 +40,6 @@ afterEach(() => {
 });
 
 describe('Sticker Mule auto-order policy card removed from Order tab', () => {
-  it('parseDollarsToCents converts decimal strings cleanly to integer cents without float drift', () => {
-    expect(parseDollarsToCents('')).toEqual({ ok: true, cents: null });
-    expect(parseDollarsToCents('350')).toEqual({ ok: true, cents: 35000 });
-    expect(parseDollarsToCents('19.99')).toEqual({ ok: true, cents: 1999 });
-    expect(parseDollarsToCents('$600.5')).toEqual({ ok: true, cents: 60050 });
-    expect(parseDollarsToCents('0.50').ok).toBe(false);
-    expect(parseDollarsToCents('abc').ok).toBe(false);
-    expect(parseDollarsToCents('12.345').ok).toBe(false);
-  });
-
   it.each([
     ['admin', 'To buy'],
     ['technician', 'My asks'],

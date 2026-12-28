@@ -43,12 +43,10 @@ describe('classifyBooking', () => {
     expect(classifyBooking({ source: 'admin_manual' })).toBe('staff');
     expect(classifyBooking({ source: 'admin' })).toBe('staff');
   });
-  test('GAP: an admin-sourced row with source_estimate_id set is counted as staff, not guessed as customer self-serve', () => {
-    // Per the brief: the customer-facing estimate-accept flow never stamps a
-    // distinct `source`, so this row is indistinguishable from a staff
-    // conversion by the data alone. classifyBooking only sees source/
-    // self_booking_id/source_action, so this is bucketed as staff.
-    expect(classifyBooking({ source: 'admin', source_estimate_id: 'est-1' })).toBe('staff');
+  test('an admin-sourced row linked to an estimate is staff unless the records show the customer booked it', () => {
+    const row = { id: 'visit-1', source: 'admin', source_estimate_id: 'est-1' };
+    expect(classifyBooking(row)).toBe('staff');
+    expect(classifyBooking(row, new Set(['visit-1']))).toBe('customer_self_serve');
   });
 });
 
