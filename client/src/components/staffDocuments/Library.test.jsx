@@ -234,7 +234,7 @@ test('what is still to sign comes first and once, then each kind of document, an
   expect(screen.getAllByRole('heading').map(heading => heading.textContent)).toEqual(['To sign', 'Policies', 'Procedures', 'Forms']);
   // The handbook is above, so not here too. A technician sees no office notes, and nothing of the office's.
   expect(rowsIn('Policies')).toEqual(['Vehicle policy']);
-  expect(screen.queryByRole('button', { name: 'New' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'New document' })).not.toBeInTheDocument();
   expect(paths()).not.toContain('/onboarding/team');
 
   fireEvent.click(screen.getByRole('button', { name: 'Sign Employee handbook' }));
@@ -293,7 +293,7 @@ test('the office also sees drafts, overdue reviews and who has signed', async ()
 
 test('the office writes a document, and revises the latest version of one', async () => {
   openLibrary({ office: true });
-  fireEvent.click(await screen.findByRole('button', { name: 'New' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'New document' }));
   expect(screen.getByRole('heading', { name: 'New document' })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Documents' }));
   fireEvent.click(await screen.findByRole('button', { name: /Vehicle policy/ }));

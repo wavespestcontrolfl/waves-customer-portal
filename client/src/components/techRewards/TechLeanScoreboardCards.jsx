@@ -59,7 +59,7 @@ export function DailyRingsStrip({ dailyRings }) {
   const badge = clockBadgeLabel(dailyRings);
   return <Card className="grid gap-3 p-4" aria-label="Today's daily rings">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div><h3 className="m-0 text-ui-title font-semibold waves-heading">Today&apos;s rings</h3><p className="m-0 text-ui-caption text-ink-secondary">{dailyRings.pausedAtClockOut ? 'Paused at clock-out — off-duty time is yours.' : 'Route stops, on-time arrival quality, and 2-hour reports.'}</p></div>
+      <h3 className="m-0 text-ui-title font-semibold waves-heading">Today&apos;s rings</h3>
       <Badge tone={badge.tone}>{badge.label}</Badge>
     </div>
     <ThreeRingsRow dailyRings={dailyRings} />
@@ -79,31 +79,30 @@ export function WeeklyPaceCard({ weeklyPace }) {
       </p></div>
       <div className="flex flex-wrap items-center gap-2">{weeklyPace.fourDayBarProtected && <Badge tone="strong">4-shift bar protected</Badge>}<Badge tone={weeklyPace.aboveBar ? 'strong' : 'neutral'}>{label}</Badge></div>
     </div>
-    {weeklyPace.configured ? <div className="grid gap-1.5">
+    {weeklyPace.configured && <div className="grid gap-1.5">
       <div className="h-2.5 w-full overflow-hidden waves-progress-track" role="progressbar" aria-label="Weekly pace progress" aria-valuenow={fillPct} aria-valuemin={0} aria-valuemax={100}><div className="h-full waves-progress-fill" style={{ width: `${fillPct}%` }} /></div>
-      <p className="m-0 text-ui-caption text-ink-secondary">{weeklyPace.pacePct != null ? `${weeklyPace.pacePct}% of weekly pace bar.` : 'Pace updates as shifts complete.'} Payroll confirms any route share.</p>
-    </div> : <p className="m-0 text-ui-caption text-ink-secondary">Weekly route pace appears once route-share settings are active on your profile.</p>}
+      {weeklyPace.pacePct != null && <p className="m-0 text-ui-caption text-ink-secondary">{weeklyPace.pacePct}% of the bar</p>}
+    </div>}
   </Card>;
 }
 
 function ladderBadgeText(s) {
   const effective = fmtRate(s.effectiveRateBps);
-  if (!s.gateEnabled) return `Shadow preview · ${effective} live`;
+  if (!s.gateEnabled) return `Off · pays ${effective}`;
   if (s.qualityGateMet === false) return `Quality floor · ${effective}`;
   return `Tiers active · ${s.tierLabel} ${effective}`;
 }
 
 function ladderSummaryLine(s) {
-  if (!s.gateEnabled && s.hasLadderEvents === false) return `Shadow ladder activates when the Dynamic Sales Ladder turns on; flat ${fmtRate(s.effectiveRateBps)} currently pays.`;
   const parts = [`${s.activePlans90d} active`, s.earlyCancels90d > 0 ? `${s.earlyCancels90d} early cancel excluded` : '', s.exemptCancels90d > 0 ? `${s.exemptCancels90d} move/sale exempt` : ''].filter(Boolean);
-  const next = s.nextTierLabel ? `${s.plansToNextTier} more recurring ${s.plansToNextTier === 1 ? 'plan' : 'plans'} to ${s.nextTierLabel} (${fmtRate(s.nextTierRateBps)}).` : 'Top Producer tier (15%) reached on Pest, Mosquito, Termite & Rodent plans.';
+  const next = s.nextTierLabel ? `${s.plansToNextTier} more recurring ${s.plansToNextTier === 1 ? 'plan' : 'plans'} to ${s.nextTierLabel} (${fmtRate(s.nextTierRateBps)})` : 'Top Producer reached';
   return `${s.effectivePlans90d} effective plans (${parts.join(', ')}) · ${next}`;
 }
 
 function ladderPrepayLine(s) {
   return [
-    s.prepayAwaitingVisit2Cents > 0 ? `Annual prepay awaiting Visit #2: ${centsToDollars(s.prepayAwaitingVisit2Cents)}.` : '',
-    s.pendingRefundOffsetCents > 0 ? `Refund offset carried to future origination commissions only: ${centsToDollars(s.pendingRefundOffsetCents)}.` : '',
+    s.prepayAwaitingVisit2Cents > 0 ? `Waiting for the second visit, paid for the year: ${centsToDollars(s.prepayAwaitingVisit2Cents)}.` : '',
+    s.pendingRefundOffsetCents > 0 ? `Refunds coming off future sales commissions only: ${centsToDollars(s.pendingRefundOffsetCents)}.` : '',
   ].filter(Boolean).join(' ');
 }
 
@@ -113,7 +112,7 @@ export function SalesLadderCard({ salesLadder }) {
   const prepayLine = ladderPrepayLine(salesLadder);
   return <Card className="grid gap-3 p-4" aria-label="Dynamic sales ladder">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div><h3 className="m-0 text-ui-title font-semibold waves-heading">Dynamic sales ladder (rolling 90 days)</h3><p className="m-0 text-ui-caption text-ink-secondary">{ladderSummaryLine(salesLadder)}</p></div>
+      <div><h3 className="m-0 text-ui-title font-semibold waves-heading">Sales ladder, last 90 days</h3>{!showShadowEmpty && <p className="m-0 text-ui-caption text-ink-secondary">{ladderSummaryLine(salesLadder)}</p>}</div>
       <Badge tone={salesLadder.gateEnabled ? 'strong' : 'neutral'}>{ladderBadgeText(salesLadder)}</Badge>
     </div>
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">{LADDER_RUNGS.map((rung) => {
@@ -124,11 +123,11 @@ export function SalesLadderCard({ salesLadder }) {
     })}</div>
     {salesLadder.qualityGateMet === false && <p className="m-0 text-ui-caption font-medium text-alert-fg">Prior month scored below {salesLadder.qualityGateMinScore}: new sales earn the 5% Starter floor until monthly score returns to {salesLadder.qualityGateMinScore}+.</p>}
     {prepayLine && <p className="m-0 text-ui-caption text-ink-secondary">{prepayLine}</p>}
-    <p className="m-0 text-ui-caption text-ink-secondary">Zero cliff from dollar 1 · Pest, Mosquito, Termite &amp; Rodent up to 15% · Lawn, tree &amp; shrub, commercial &amp; one-time 5% flat.{!salesLadder.gateEnabled ? ` Flat ${fmtRate(salesLadder.effectiveRateBps)} pays until ladder activation.` : ''}</p>
+    <p className="m-0 text-ui-caption text-ink-secondary">Lawn, tree and shrub, commercial and one-time: always 5%</p>
   </Card>;
 }
 
-const PayMetric = ({ label, value, note }) => <div className="grid gap-1 waves-surface-tile p-3"><span className="text-ui-caption text-ink-secondary">{label}</span><span className="text-ui-title font-semibold text-ink-primary u-nums">{value}</span><span className="text-ui-caption text-ink-secondary">{note}</span></div>;
+const PayMetric = ({ label, value, note }) => <div className="grid gap-1 waves-surface-tile p-3"><span className="text-ui-caption text-ink-secondary">{label}</span><span className="text-ui-title font-semibold text-ink-primary u-nums">{value}</span>{note && <span className="text-ui-caption text-ink-secondary">{note}</span>}</div>;
 
 // The owner's preview. The technician's own amounts are pages/admin/scoreboard/Earnings.jsx, without what a plan was sold for.
 export function FridayPayCard({ fridayPay }) {
@@ -137,24 +136,24 @@ export function FridayPayCard({ fridayPay }) {
   const lines = fridayPay.ownSoldPlanLines || [];
   return <Card className="grid gap-3 p-4" aria-label="Latest finalized paycheck">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div><h3 className="m-0 text-ui-title font-semibold waves-heading">Latest finalized paycheck</h3></div>
+      <h3 className="m-0 text-ui-title font-semibold waves-heading">Latest finalized paycheck</h3>
       {check && <Badge tone="strong">Payday {dayLabel(check.payDate)}</Badge>}
     </div>
     {check ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       <PayMetric label="Net paycheck" value={centsToDollars(check.netCents)} note={`Gross ${centsToDollars(check.grossCents)}`} />
       <PayMetric label="Base + OT" value={centsToDollars(check.regularPayCents + check.overtimePayCents)} note={`Week of ${dayLabel(check.weekStart)}`} />
       <PayMetric label="Commission + Reviews" value={centsToDollars(check.commissionCents + check.reviewBonusCents)} note={`${centsToDollars(check.commissionCents)} comm · ${centsToDollars(check.reviewBonusCents)} rev`} />
-      <PayMetric label="Route share + Rewards" value={centsToDollars(check.productionShareCents + check.techRewardsCents)} note="Confirmed on paycheck" />
+      <PayMetric label="Route share + Rewards" value={centsToDollars(check.productionShareCents + check.techRewardsCents)} />
     </div> : <p className="m-0 text-ui-caption text-ink-secondary">No finalized paycheck recorded yet.</p>}
     {lines.length > 0 && <div className="grid gap-2">
-      <h4 className="m-0 text-ui-body font-medium">Your sold-plan commission proof</h4>
-      <Table aria-label="Sold-plan commission proof">
+      <h4 className="m-0 text-ui-body font-medium">Sold plans</h4>
+      <Table aria-label="Sold-plan commission proof" layout="records">
         <THead><TR><TH>Date</TH><TH>Plan</TH><TH align="right">Rate</TH><TH align="right">Basis</TH><TH align="right">Commission</TH><TH>Status</TH></TR></THead>
         <TBody>{lines.map((line) => <TR key={line.id}>
           <TD>{dayLabel(line.paymentOn)}{line.basisType === 'milestone' ? ` · ${line.milestoneLabel || 'Milestone'}` : ''}</TD>
-          <TD>{line.planLabel}</TD><TD nums align="right">{fmtRate(line.rateBps)}</TD>
-          <TD nums align="right">{centsToDollars(line.countedCents)}{line.basisType === 'milestone' ? ' (plan)' : ''}</TD><TD nums align="right">{centsToDollars(line.commissionCents)}</TD>
-          <TD><Badge tone={line.status === 'paid' || line.status === 'offset_settled' ? 'strong' : 'neutral'}>{PROOF_STATUS[line.status] || 'Open'}</Badge></TD>
+          <TD data-label="Plan">{line.planLabel}</TD><TD nums align="right" data-label="Rate">{fmtRate(line.rateBps)}</TD>
+          <TD nums align="right" data-label="Basis">{centsToDollars(line.countedCents)}{line.basisType === 'milestone' ? ' (plan)' : ''}</TD><TD nums align="right" data-label="Commission">{centsToDollars(line.commissionCents)}</TD>
+          <TD data-label="Status"><Badge tone={line.status === 'paid' || line.status === 'offset_settled' ? 'strong' : 'neutral'}>{PROOF_STATUS[line.status] || 'Open'}</Badge></TD>
         </TR>)}</TBody>
       </Table>
     </div>}

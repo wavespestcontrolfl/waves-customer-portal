@@ -319,7 +319,7 @@ describe("Contracts Templates search-only list & direct send flow", () => {
     expect(templateSearch).toHaveAttribute("type", "search");
     expect(templateSearch).toHaveAttribute("placeholder", "Search");
 
-    const newButton = screen.getByRole("button", { name: "New template" });
+    const newButton = screen.getByRole("button", { name: "New Contract" });
     expect(newButton).toHaveClass("ui-btn-primary");
     expect(newButton).not.toHaveClass("ui-btn-secondary");
 

@@ -78,8 +78,8 @@ function LibraryList({ reads: { list, toSign, profile }, filter: { search, at },
   return (
     <>
       {office && (
-        <AdminMobileAction target={mobileActionTarget} label="New" onClick={create}>
-          <div className="flex justify-end"><Button onClick={create}>New</Button></div>
+        <AdminMobileAction target={mobileActionTarget} label="Document" aria-label="New document" onClick={create}>
+          <div className="flex justify-end"><Button aria-label="New document" onClick={create}>+ Document</Button></div>
         </AdminMobileAction>
       )}
       <SearchInput aria-label="Search documents" className="min-h-12" value={search} onChange={(event) => onFilter({ search: event.target.value, at })} />

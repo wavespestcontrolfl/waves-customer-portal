@@ -41,6 +41,9 @@ describe('server-side service booking policy (service-booking-policy.js)', () =>
     const now = new Date('2026-12-08T15:00:00Z'); // 10:00 AM ET
     expect(evaluateBookingSlotPolicy({ serviceKeys: ['german_roach'], date: '2026-12-09', startTime: '14:00', now }))
       .toMatchObject({ ok: false, code: 'PREP_LEAD_TIME', requiredHours: 48 });
+    // The Cockroach Treatment takes no notice online (owner 2026-12-28).
+    expect(evaluateBookingSlotPolicy({ serviceKeys: ['cockroach_control'], serviceLabels: ['Cockroach Treatment Service'], date: '2026-12-09', startTime: '09:00', now }))
+      .toEqual({ ok: true });
     expect(evaluateBookingSlotPolicy({ serviceKeys: ['german_roach'], date: '2026-12-10', startTime: '10:00', now }))
       .toEqual({ ok: true });
     expect(evaluateBookingSlotPolicy({ serviceKeys: ['flea_tick'], date: '2026-12-10', startTime: '09:00', now }))

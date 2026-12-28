@@ -297,3 +297,39 @@ test('a refusal is a failure in the completion’s words; trouble after it compl
   complete.mockImplementationOnce(async () => { db.mockImplementation(() => { throw new Error('gone'); }); throw new Error('lost'); });
   expect(await confirm(card)).toMatchObject({ outcome_unknown: true });
 });
+
+describe('the card read out in the glasses', () => {
+  const aloud = async (extra) => { const card = await preview(extra); return plainCard({ toolName: 'complete_visit', params: INPUT, preview: card, contract: contract(card) }).aloud; };
+
+  test('says who, every product and amount, the report, what is sent and the bill, then how to say yes', async () => {
+    expect(await aloud()).toBe('Finish Quarterly Pest Control for Pat Tester. 4 fluid ounces of Suspend SC, perimeter spray. Treated outside. '
+      + 'The report says: Treated the outside of the home for ants. It goes to the customer by text with a pay link, maybe by email too, and a review ask if one is due. '
+      + 'The bill is $107.00, before any credit on file. It is for the customer to pay. Press twice to finish and send.');
+  });
+  test.each([
+    ['a card that will be charged', () => { bill.collection = 'auto_charge_eligible'; }, 'It charges the saved card if Auto Pay allows it.'],
+    ['another payer', () => { bill.collection = 'payer'; }, 'It goes to the company that pays for them.'],
+    ['no bill', () => { bill = { found: true, prediction: 'confident', will_invoice: false, collection: null, reason: 'Covered', notes: [] }; }, 'No bill.'],
+    ['no phone number', () => { ctx.service.hasPhone = false; }, 'no text goes out. The report may still be emailed'],
+  ])('names %s', async (_label, change, words) => {
+    change();
+    expect(await aloud()).toContain(words);
+  });
+  test('a product over its visit limit, or a card too long to hear, has no words for the ear', async () => {
+    jest.spyOn(Completion, 'exceedsVisitLimit').mockReturnValueOnce(true);
+    expect(await aloud()).toBeUndefined();
+    expect(await aloud({ report: 'Treated the outside of the home for ants. '.repeat(12) })).toBeUndefined();
+  });
+  test('a report text that did not go out is said after the press', async () => {
+    const card = await preview();
+    expect(await confirm(card)).not.toHaveProperty('aloud');
+    complete.mockResolvedValue({ status: 200, body: { ...DONE, completionSmsStatus: 'failed' } });
+    expect((await confirm(card)).aloud).toMatch(/did not go out/);
+  });
+  test('a bill that was read out but never made is said after the press; a visit with no bill says nothing', async () => {
+    complete.mockResolvedValue({ status: 200, body: { ...DONE, invoiceId: null, invoiceStatus: null, invoiceTotal: null } });
+    expect((await confirm(await preview())).aloud).toBe('The visit is finished, but no invoice was made. Look at your phone.');
+    bill = { found: true, prediction: 'confident', will_invoice: false, collection: null, reason: 'Covered', notes: [] };
+    expect(await confirm(await preview())).not.toHaveProperty('aloud');
+  });
+});

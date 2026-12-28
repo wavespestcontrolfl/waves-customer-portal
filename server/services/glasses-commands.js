@@ -16,11 +16,13 @@ const Wallet = require('./intelligence-bar/spoken-wallet');
 const { UUID_RE } = require('./intelligence-bar/task-context');
 const { etDateString } = require('../utils/datetime-et');
 const { barAuthorization } = require('./glasses-pass');
+const { glassesPressFinishLive } = require('../config/feature-gates');
 
 const FULL_LANE = 'glasses_full_bar';
 const KEPT_FOR_SHORT_PATH_USD = 2;
 const ANSWERS_WITHIN = '3 minutes';
 const PRESS_WITHIN = '60 seconds'; // the phone gives him 15 seconds after the sentence; this is the server's own limit
+const PRESS_ANSWER_MS = 3500; // the phone waits 5 seconds for the answer to a press; finishing a visit can take longer
 const LONGEST_SAID = 300;
 const CHOICES_SAID = 3;
 
@@ -34,12 +36,14 @@ const SAY = {
   failed: 'That did not work. Look at your phone.',
   later: "That takes longer. I'll send it to your phone.",
   done: 'Done.',
+  working: 'Working on it. Your phone tells you if something goes wrong.',
   notDone: 'That did not go through. Look at your phone.',
   notSure: 'I could not check that. Look at your phone.',
 };
 
-/** How a card ends: 'press' (press twice on the glasses) or 'phone'. This is the one place that decides; today, always the phone. */
-const endsFor = () => 'phone';
+/** What is said before pressing twice confirms the card (owner "Yes." 2026-12-28), or null: it waits on the phone. The card's own
+ * words decide (plain-card.js `aloud`): a card without them, or a second card beside it, never takes a press. */
+const pressWords = (cards) => (cards.length === 1 && glassesPressFinishLive() && cards[0].contract?.plain?.aloud) || null;
 
 // ── What is said aloud ──────────────────────────────────────────────
 
@@ -48,13 +52,15 @@ const orList = (items) => (items.length > 1 ? `${items.slice(0, -1).join('; ')};
 const ONLY_ASKS = /^(?:which|what|who|whose|when|where|how|do|does|did|is|are|was|should|shall|can|could|would|will)\b[^.!?]*\?$/i;
 
 /** Whether a line of the full bar may be said: every tool behind it worked and is marked for that (action-policy.json,
- * say_aloud). Looking for a tool or offering choices looks nothing up: then only a question is said, never a claim. */
+ * say_aloud). Looking for a tool, offering choices, or a change that still needs something (asks_aloud) looks nothing up:
+ * then only a question is said, never a claim. */
 function mayBeSaid(payload, line) {
   const { actions, DISCOVERY_TOOL } = require('./intelligence-bar/action-registry');
   const { OFFER_CHOICES_TOOL_NAME } = require('./intelligence-bar/choice-tools');
   const steps = payload.toolActivity.filter((step) => step.tool !== DISCOVERY_TOOL.name);
-  if (!steps.every((step) => step.status === 'done' && actions.get(step.tool)?.say_aloud === true)) return false;
-  return steps.some((step) => step.tool !== OFFER_CHOICES_TOOL_NAME) || ONLY_ASKS.test(line);
+  const asking = (step) => glassesPressFinishLive() && actions.get(step.tool)?.asks_aloud === true;
+  if (!steps.every((step) => asking(step) || (step.status === 'done' && actions.get(step.tool)?.say_aloud === true))) return false;
+  return (!steps.some(asking) && steps.some((step) => step.tool !== OFFER_CHOICES_TOOL_NAME)) || ONLY_ASKS.test(line);
 }
 
 /** The first line of a full answer when it is one sentence for the ear, else null. Never a cut sentence. */
@@ -68,11 +74,11 @@ function firstSentence(text) {
 function cardAnswer(payload) {
   const cards = payload.pendingActions;
   const [card] = cards;
-  const ends = cards.length === 1 ? endsFor(payload) : 'phone';
+  const aloud = pressWords(cards);
   const label = card.contract?.plain?.title || card.contract?.action_label;
   const what = payload.voiceFast ? payload.response.replace(/ Nothing changes until you confirm\.$/, '') : label && `${label.replace(/[.?!]$/, '')}.`;
-  const say = cards.length > 1 ? `${cards.length} changes wait on your phone.` : [what, ends === 'phone' && SAY.card].filter(Boolean).join(' ');
-  return { outcome: 'card', say, ends, cardId: card.id, cardHash: card.contract_hash, action: card.tool };
+  const say = cards.length > 1 ? `${cards.length} changes wait on your phone.` : [what, SAY.card].filter(Boolean).join(' ');
+  return { outcome: 'card', say: aloud || say, ends: aloud ? 'press' : 'phone', cardId: card.id, cardHash: card.contract_hash, action: card.tool };
 }
 
 /** The short path's own question, with its choices when there are few enough to hear. */
@@ -197,8 +203,20 @@ async function press(holder, { cardId, cardHash }) {
   const [row] = await db('glasses_commands as c').where({ 'c.pass_id': holder.passId, 'c.card_id': cardId, 'c.card_hash': cardHash, 'c.ends': 'press' })
     .whereNull('c.pressed_at').where('c.press_until', '>', db.fn.now())
     .whereNotExists(db('glasses_commands as newer').where({ 'newer.pass_id': holder.passId }).whereRaw('newer.seq > c.seq').select(db.raw('1')))
-    .update({ pressed_at: db.fn.now() }).returning('seq');
-  if (!row) return { done: false, say: SAY.notDone };
+    .update({ pressed_at: db.fn.now() }).returning(['seq', 'request_id']);
+  if (!row || !glassesPressFinishLive()) return { done: false, say: SAY.notDone };
+  const work = confirm(holder, row.seq, { cardId, cardHash });
+  const late = new Promise((resolve) => { setTimeout(resolve, PRESS_ANSWER_MS).unref(); });
+  const answer = await Promise.race([work, late]);
+  if (answer) return answer;
+  // He is told now, and hears of it again only when something went wrong.
+  void work.then(({ done, say }) => done || tellPhone(holder, row.request_id, { body: say.replace(/ Look at your phone\.$/, ''), silent: false }))
+    .catch((err) => logger.warn(`[glasses-commands] the phone was not told (${err.code || err.name || 'error'})`));
+  return { done: true, say: SAY.working };
+}
+
+/** The card's change itself, and what is said about it. Never throws once it ran. */
+async function confirm(holder, seq, { cardId, cardHash }) {
   let result = null;
   try {
     const { commitPendingAction } = require('../routes/admin-intelligence-bar');
@@ -208,23 +226,25 @@ async function press(holder, { cardId, cardHash }) {
     logger.error(`[glasses-commands] confirm failed (${err.code || err.name || 'error'})`);
   }
   const outcome = result?.body?.outcome || (result ? 'refused' : 'outcome_unknown');
-  await db('glasses_commands').where({ seq: row.seq }).update({ press_outcome: outcome });
-  const say = { completed: SAY.done, outcome_unknown: SAY.notSure }[outcome] || SAY.notDone;
-  return { done: outcome === 'completed', say };
+  await db('glasses_commands').where({ seq }).update({ press_outcome: outcome })
+    .catch((err) => logger.warn(`[glasses-commands] outcome not saved (${err.code || err.name || 'error'})`));
+  const trouble = result?.body?.result?.aloud; // it went through, but he has to look
+  const say = { completed: trouble || SAY.done, outcome_unknown: SAY.notSure }[outcome] || SAY.notDone;
+  return { done: outcome === 'completed' && !trouble, say };
 }
 
 // ── The answer came after the phone stopped waiting ─────────────────
 
-/** One quiet notification on the iPhone that asked, under the sign-in of its pass. It names nobody and opens this command
+/** One notification, quiet unless something went wrong, on the iPhone that asked, under the sign-in of its pass. It names nobody and opens this command
  * (`requestId`), also when he has said another one since. The page's own sign-in lasts 12 hours, the pass a week: here the pass must stand, also now that the answer is ready. */
-async function tellPhone(holder, requestId) {
+async function tellPhone(holder, requestId, { body = 'Your answer is ready.', silent = true } = {}) {
   const apns = require('./apns');
   const rows = await require('./tech-visit-notifications').namedDeviceRows(holder.tech.id, db, 'true')
     .whereRaw("ps.subscription_data::jsonb->>'session_sid' = ?", [holder.sid])
     .whereExists(db('glasses_passes').where({ id: holder.passId, session_sid: holder.sid }).whereNull('ended_at').where('expires_at', '>', db.fn.now()).select(db.raw('1')));
   for (const row of rows) {
     const { topic, environment } = typeof row.subscription_data === 'string' ? JSON.parse(row.subscription_data) : row.subscription_data;
-    await apns.send(row.device_token, { title: 'Waves', body: 'Your answer is ready.', url: `/admin/schedule?spoken=${requestId}`, silent: true, tag: 'glasses-answer' },
+    await apns.send(row.device_token, { title: 'Waves', body, url: `/admin/schedule?spoken=${requestId}`, silent, tag: 'glasses-answer' },
       { topic, production: environment === 'production' });
   }
 }

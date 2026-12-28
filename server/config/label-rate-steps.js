@@ -90,9 +90,9 @@ const GRAMS = 28.3495;
 const inGrams = (ounces) => { const each = ounces * GRAMS >= 5 ? 10 : 100; return Math.round(ounces * GRAMS * each) / each; };
 
 // In the program with a range in its own line, and no rate of its own in the catalog.
-const PROGRAM_ONLY = { 'Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide': between(0.37, 0.73).map((step, i) => (i === 1 ? { ...step, start: true } : step)), // the program's 0.5 is nearest medium
-  'Dismiss 64 oz': between(0.18, 0.275), 'Acelepryn Insecticide': between(0.046, 0.092), Velista: between(0.3, 0.7) };
-const DRY = /WDG|WG|^Velista$|(?<!Liquid )Herbicide$/;
+const PROGRAM_ONLY = { 'Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide': between(0.37, 0.73).map((step, i) => (i === 1 ? { ...step, start: true } : step)) }; // the program's 0.5 is nearest medium
+const DRY = /WDG|WG|(?<!Liquid )Herbicide$/;
+// Water: 2 gal per 1,000 sq ft, which every label here allows (owner 2026-12-28).
 function programUse(name) {
   const steps = LABEL_RATE_STEPS[name] || PROGRAM_ONLY[name];
   if (!steps) return [];

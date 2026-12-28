@@ -8844,25 +8844,20 @@ function EstimateToolViewV2({
               {form.svcRoach && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
                   {" "}
-                  <div className="text-14 font-medium text-zinc-900 mb-2">
-                    Standalone / Specialty Services
-                  </div>
-                  <Field label="Service Type" className="mb-0" id="estimate-roachType">
-                    <SelectV2
-                      k="roachType"
-                      options={[
-                        {
-                          value: "REGULAR",
-                          label: "Standalone Native Cockroach Treatment",
-                        },
-                        { value: "GERMAN", label: "German Roach Cleanout" },
-                      ]}
-                    />
-                  </Field>{" "}
-                  {form.roachType === "GERMAN" && (
-                    <div className="text-14 text-ink-secondary mt-2">
-                      {isCommercialEstimateInput(form) || editMode ? "" : "Two visits, $350. "}
-                      German Roach Cleanout is a separate specialty program, not the German version of native cockroach treatment.
+                  {/* A home buys one treatment for any roach (owner 2026-12-27). A business kitchen still has its own cleanout. */}
+                  {isCommercialEstimateInput(form) ? (
+                    <Field label="Service Type" className="mb-0" id="estimate-roachType">
+                      <SelectV2
+                        k="roachType"
+                        options={[
+                          { value: "REGULAR", label: "Cockroach Treatment" },
+                          { value: "GERMAN", label: "German Roach Cleanout" },
+                        ]}
+                      />
+                    </Field>
+                  ) : (
+                    <div className="text-14 text-ink-secondary">
+                      {editMode ? "" : "Two visits, $350. "}For German roaches and native roaches.
                     </div>
                   )}
                   {form.roachType === "REGULAR" &&
@@ -8887,8 +8882,7 @@ function EstimateToolViewV2({
                           />
                         </Field>
                         <div className="text-14 text-ink-secondary mt-2">
-                          Leave blank to use the engine's footprint-bracket
-                          price.
+                          Leave blank to use the standard price.
                         </div>
                         <RoachOverrideAppliedNote
                           estimate={estimate}

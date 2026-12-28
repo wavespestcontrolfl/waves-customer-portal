@@ -52,7 +52,7 @@ describe('Newsletter subscriber dialogs', () => {
     render(<SubscribersView />);
 
     await screen.findByText('reader@example.com');
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add subscriber' }));
     let dialog = await screen.findByRole('dialog', { name: 'Add subscriber' });
     fireEvent.change(within(dialog).getByLabelText(/Email address/), {
       target: { value: 'new@example.com' },
@@ -60,7 +60,7 @@ describe('Newsletter subscriber dialogs', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(fetchMock.mock.calls.some(([, options = {}]) => options.method === 'POST')).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add subscriber' }));
     dialog = await screen.findByRole('dialog', { name: 'Add subscriber' });
     fireEvent.change(within(dialog).getByLabelText(/Email address/), {
       target: { value: 'new@example.com' },
@@ -94,7 +94,7 @@ describe('Newsletter subscriber dialogs', () => {
     vi.stubGlobal('fetch', fetchMock);
     const posts = () => fetchMock.mock.calls.filter(([, options = {}]) => options.method === 'POST').map(([, options]) => JSON.parse(options.body));
     const openWith = async (email) => {
-      fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Add subscriber' }));
       const dialog = await screen.findByRole('dialog', { name: 'Add subscriber' });
       fireEvent.change(within(dialog).getByLabelText(/Email address/), { target: { value: email } });
       return dialog;
@@ -127,7 +127,7 @@ describe('Newsletter subscriber dialogs', () => {
     vi.stubGlobal('fetch', vi.fn((url, options = {}) => Promise.resolve(options.method === 'POST' ? answers.shift() : subscriberList())));
     render(<SubscribersView />);
     await screen.findByText('reader@example.com');
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add subscriber' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add subscriber' });
     fireEvent.change(within(dialog).getByLabelText(/Email address/), { target: { value: 'not-an-address' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
@@ -145,7 +145,7 @@ describe('Newsletter subscriber dialogs', () => {
     vi.stubGlobal('fetch', fetchMock);
     render(<SubscribersView />);
     await screen.findByText('reader@example.com');
-    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add subscriber' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add subscriber' });
     const box = within(dialog).getByLabelText(/Email address/);
     fireEvent.change(box, { target: { value: 'gone@example.com' } });
@@ -372,7 +372,7 @@ describe('Newsletter subscriber list reads', () => {
     expect(screen.queryByText(/630|582/)).not.toBeInTheDocument();
     expect(screen.queryByRole('heading')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^(Active|Pending|Unsubscribed|Bounced|All)/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button').map((b) => b.textContent.trim())).toEqual(['Add', 'Import', 'Export', 'Unsubscribe']);
+    expect(screen.getAllByRole('button').map((b) => b.textContent.trim())).toEqual(['Subscriber', 'Import', 'Export', 'Unsubscribe']);
     expect(screen.getByRole('searchbox')).toHaveAttribute('placeholder', 'Search');
   });
 

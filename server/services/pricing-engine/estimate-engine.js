@@ -2903,16 +2903,15 @@ function generateEstimate(rawInput, opts) {
       hasActiveCommercialPestPlan: hasMonthlyCommercialPest,
     }));
   } else if (services.germanRoach && !useCommercialManualQuote(services.germanRoach, 'pest_control')) {
-    const result = priceGermanRoach(property, {
-      soldTerms: input.germanRoachReplay,
-      source: 'german_roach_cleanout_selected',
-    });
-    if (recurringPestRoachType === 'german') {
+    // Sold as the one Cockroach Treatment (owner 2026-12-27). A quote already made keeps its cleanout row and its German-only overlap check.
+    const source = 'german_roach_cleanout_selected';
+    const [result, overlappingPlanRoach] = input.germanRoachReplay
+      ? [priceGermanRoach(property, { soldTerms: input.germanRoachReplay, source }), ['german']]
+      : [pricePestInitialRoach(property, { roachType: 'regular', standalone: true, soldTerms: input.cockroachReplay, source }), ['german', 'regular']];
+    if (overlappingPlanRoach.includes(recurringPestRoachType)) {
       const reason = 'german_roach_initial_and_cleanout_both_selected';
-      const warning = 'German initial knockdown and German Roach Cleanout are both selected. Verify this is intentional.';
-      result.requiresManualReview = true;
-      result.manualReviewReasons = uniqueStrings([...(result.manualReviewReasons || []), reason]);
-      result.warnings = uniqueStrings([...(result.warnings || []), warning]);
+      const warning = 'The pest plan already has a roach fee and a Cockroach Treatment is also on this quote. Verify this is intentional.';
+      Object.assign(result, { requiresManualReview: true, manualReviewReasons: uniqueStrings([result.manualReviewReasons, reason].flat()), warnings: uniqueStrings([result.warnings, warning].flat()) });
       addManualReviewReason(reason);
       addRoutingWarning(warning);
     }
@@ -2926,7 +2925,9 @@ function generateEstimate(rawInput, opts) {
   if (services.pestInitialRoach && !useCommercialManualQuote(services.pestInitialRoach, 'pest_control')) {
     const pestInitialRoachOptions = serviceOptions(services.pestInitialRoach);
     const standaloneRoachMeta = normalizeRoachType(pestInitialRoachOptions.roachType || 'regular');
-    if (recurringPestRoachType === 'regular' && standaloneRoachMeta.roachType === 'regular') {
+    if (lineItems.some((line) => line.service === 'pest_initial_roach' && line.standalone)) {
+      addSkippedService({ skippedDuplicateRoachLine: true, skippedService: 'standalone_native_cockroach_treatment', skippedReason: 'cockroach_treatment_already_on_quote' });
+    } else if (recurringPestRoachType === 'regular' && standaloneRoachMeta.roachType === 'regular') {
       addSkippedService({
         skippedDuplicateRoachLine: true,
         skippedService: 'standalone_native_cockroach_treatment',

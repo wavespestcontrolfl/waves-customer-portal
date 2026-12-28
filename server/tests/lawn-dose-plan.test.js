@@ -48,7 +48,7 @@ describe('the lawn dose on a visit card', () => {
   });
 
   test('keeps a condition written in the line itself, whole numbers included', () => {
-    expect(dose({ raw: lineFor('Mar', 'Dismiss') })).toMatchObject({ reason: 'Green kyllinga and sedge spots', conditions: ['Under 85°F', 'No rain or irrigation for 24 hours'] });
+    expect(dose({ raw: lineFor('Mar', 'Dismiss') })).toMatchObject({ reason: 'Green kyllinga and sedge spots', conditions: ['Under 85°F', 'No rain or irrigation for 24 hours', 'Not on coarse sand with under 1% organic matter'] });
     expect(dose({ raw: lineFor('Jun', 'Celsius WG') }).conditions).toEqual(['Alone: no Certainty and no surfactant (summer)', 'Mornings', 'Watered turf only']);
   });
 
